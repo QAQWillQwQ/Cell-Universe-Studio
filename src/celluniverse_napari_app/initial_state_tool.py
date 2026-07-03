@@ -101,6 +101,7 @@ AUTO_DETECT_CONFIG_PRESETS = [
     AUTO_LUMEN_CONFIG_FALLBACK,
 ]
 DEFAULT_ELLIPSOID_OPACITY = 1.0
+DEFAULT_CENTER_POINT_SIZE = 5
 BACKGROUND_RING_SEGMENTS = 24
 BACKGROUND_RINGS_PER_AXIS = 1
 SELECTED_RING_SEGMENTS = 48
@@ -517,6 +518,35 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.ellipsoid_visibility_button.setCheckable(True)
         self.ellipsoid_visibility_button.setChecked(True)
         self.ellipsoid_visibility_button.clicked.connect(self.toggle_ellipsoid_shells)
+        self.center_visibility_button = QtWidgets.QPushButton("Hide Cell Centers")
+        self.center_visibility_button.setCheckable(True)
+        self.center_visibility_button.setChecked(True)
+        self.center_visibility_button.clicked.connect(self.toggle_cell_centers)
+        self.center_point_size = QtWidgets.QSpinBox()
+        self.center_point_size.setRange(1, 10)
+        self.center_point_size.setValue(DEFAULT_CENTER_POINT_SIZE)
+        self.center_point_size.setMinimumWidth(96)
+        self.center_point_size.setMaximumWidth(120)
+        self.center_point_size.valueChanged.connect(self.set_center_point_size_from_spin)
+        self.center_point_size_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.center_point_size_slider.setRange(1, 10)
+        self.center_point_size_slider.setValue(DEFAULT_CENTER_POINT_SIZE)
+        self.center_point_size_slider.valueChanged.connect(self.set_center_point_size_from_slider)
+        center_size_widget = QtWidgets.QWidget()
+        center_size_widget.setObjectName("FullWidthControl")
+        center_size_layout = QtWidgets.QVBoxLayout(center_size_widget)
+        center_size_layout.setContentsMargins(0, 0, 0, 0)
+        center_size_layout.setSpacing(8)
+        center_size_value_row = QtWidgets.QHBoxLayout()
+        center_size_value_row.setContentsMargins(0, 0, 0, 0)
+        center_size_value_row.setSpacing(10)
+        center_size_title = QtWidgets.QLabel("center size")
+        center_size_title.setObjectName("MutedLabel")
+        center_size_value_row.addWidget(center_size_title)
+        center_size_value_row.addStretch(1)
+        center_size_value_row.addWidget(self.center_point_size)
+        center_size_layout.addLayout(center_size_value_row)
+        center_size_layout.addWidget(self.center_point_size_slider)
         self.voxel_status = QtWidgets.QLabel("TIFF metadata not loaded yet.")
         self.voxel_status.setWordWrap(True)
         self.voxel_status.setObjectName("MutedLabel")
@@ -547,6 +577,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.addRow(voxel_compact_widget)
         voxel_form.addRow(opacity_widget)
         voxel_form.addRow("shell display", self.ellipsoid_visibility_button)
+        voxel_form.addRow("center display", self.center_visibility_button)
+        voxel_form.addRow(center_size_widget)
         voxel_form.addRow("metadata", self.voxel_status)
         controls.addWidget(voxel_group)
 
@@ -2003,6 +2035,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _ellipsoid_shells_visible(self) -> bool:
         return not hasattr(self, "ellipsoid_visibility_button") or self.ellipsoid_visibility_button.isChecked()
 
+    def _cell_centers_visible(self) -> bool:
+        return not hasattr(self, "center_visibility_button") or self.center_visibility_button.isChecked()
+
+    def _center_point_size_value(self) -> int:
+        if not hasattr(self, "center_point_size"):
+            return DEFAULT_CENTER_POINT_SIZE
+        return int(self.center_point_size.value())
+
     def toggle_ellipsoid_shells(self) -> None:
         visible = self._ellipsoid_shells_visible()
         self.ellipsoid_visibility_button.setText("Hide Ellipsoid Shells" if visible else "Show Ellipsoid Shells")
@@ -2015,6 +2055,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._remove_napari_layer("manual ellipsoid rings")
                 self._remove_napari_layer("selected ellipsoid rings")
                 self._remove_napari_layer("selected XYZ axes")
+
+    def toggle_cell_centers(self) -> None:
+        visible = self._cell_centers_visible()
+        self.center_visibility_button.setText("Hide Cell Centers" if visible else "Show Cell Centers")
+        self.update_napari_edit_layers()
+
+    def set_center_point_size_from_slider(self, value: int) -> None:
+        if hasattr(self, "center_point_size"):
+            self.center_point_size.blockSignals(True)
+            self.center_point_size.setValue(int(value))
+            self.center_point_size.blockSignals(False)
+        self.update_napari_edit_layers()
+
+    def set_center_point_size_from_spin(self, value: int) -> None:
+        if hasattr(self, "center_point_size_slider"):
+            self.center_point_size_slider.blockSignals(True)
+            self.center_point_size_slider.setValue(int(value))
+            self.center_point_size_slider.blockSignals(False)
+        self.update_napari_edit_layers()
 
     def _sync_napari_cells(self) -> None:
         assert self.napari_viewer is not None
@@ -2065,7 +2124,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._center_layer_cell_indices = [index for index, _ in center_items]
         centers = np.asarray([[cell.z, cell.y, cell.x] for cell in center_cells], dtype=float)
         colors = [(1.0, 0.04, 0.02, 0.94) for _ in center_cells]
-        sizes = [9.0 for _ in center_cells]
+        sizes = [float(self._center_point_size_value()) for _ in center_cells]
         if not center_cells:
             self._remove_napari_layer(MANUAL_CENTER_LAYER_NAME)
             return
@@ -2151,8 +2210,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             pass
 
     def _style_high_priority_point_layer(self, layer) -> None:
+        layer_name = getattr(layer, "name", "")
+        visible = self._cell_centers_visible() if layer_name == MANUAL_CENTER_LAYER_NAME else True
         for attr, value in (
-            ("visible", True),
+            ("visible", visible),
             ("opacity", 1.0),
             ("blending", "translucent_no_depth"),
         ):
@@ -2503,7 +2564,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             scale = self._layer_scale()
             self._sync_center_point_layer(scale)
-            control_points, _, _ = self._selected_control_points()
+            control_points, control_colors, control_sizes = self._selected_control_points()
             if "selected 3D center and XYZ handles" in self.napari_viewer.layers and control_points:
                 control_layer = self.napari_viewer.layers["selected 3D center and XYZ handles"]
                 # Programmatic layer.data changes fire napari's layer data
@@ -2512,6 +2573,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 # another user drag, which prevents recursive refresh freezes.
                 control_layer.data = np.asarray(control_points, dtype=float)
                 control_layer.scale = scale
+                try:
+                    control_layer.face_color = self._napari_color_argument(control_colors)
+                    control_layer.size = np.asarray(control_sizes, dtype=float)
+                except Exception:
+                    pass
                 self._style_high_priority_point_layer(control_layer)
                 self._last_control_data = np.asarray(control_layer.data, dtype=float).copy()
             elif "selected 3D center and XYZ handles" in self.napari_viewer.layers:
@@ -2597,12 +2663,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return [], [], []
         handle_points, handle_colors = self._selected_handle_points()
         center = np.asarray([cell.z, cell.y, cell.x], dtype=float)
-        center_size = max(7.0, min(18.0, 0.24 * (cell.a + cell.b + cell.c)))
+        center_visible = self._cell_centers_visible()
+        center_size = float(self._center_point_size_value()) if center_visible else 0.01
+        center_color = (1.0, 0.02, 0.02, 0.85) if center_visible else (1.0, 0.02, 0.02, 0.0)
         handle_size = 4.8
         return (
             [center] + handle_points,
-            [(1.0, 0.02, 0.02, 0.85)] + handle_colors,
-            [max(center_size, 10.0)] + [handle_size] * len(handle_points),
+            [center_color] + handle_colors,
+            [center_size] + [handle_size] * len(handle_points),
         )
 
     def _sync_selected_cell_from_control_layer(
@@ -3044,6 +3112,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _center_point_hit_index(self, event) -> int | None:
         if self.napari_viewer is None:
             return None
+        if not self._cell_centers_visible():
+            return None
         layer_name = MANUAL_CENTER_LAYER_NAME
         if layer_name not in self.napari_viewer.layers:
             return None
@@ -3071,7 +3141,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer = self.napari_viewer.layers[layer_name]
         if len(getattr(layer, "data", [])) == 0:
             return None
-        return self._pick_layer_point_index(event, layer, radius=CONTROL_PICK_RADIUS)
+        hit_index = self._pick_layer_point_index(event, layer, radius=CONTROL_PICK_RADIUS)
+        if hit_index == 0 and not self._cell_centers_visible():
+            return None
+        return hit_index
 
     def _select_control_point(self, point_index: int) -> None:
         if self.napari_viewer is None:
