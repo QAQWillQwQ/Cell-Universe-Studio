@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets
 
+from .algorithm_monitor import AlgorithmMonitor
 from .initial_state_tool import InitialStateBuilder
 from .theme import apply_theme
 
@@ -234,17 +235,116 @@ class VideoExportPanel(QtWidgets.QWidget):
         self.stop_btn.setEnabled(False)
 
 
+class HomePage(QtWidgets.QWidget):
+    def __init__(self, open_page, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._open_page = open_page
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(42, 36, 42, 42)
+        layout.setSpacing(24)
+
+        title = QtWidgets.QLabel("Cell Genesis Studio")
+        title.setObjectName("HomeTitle")
+        subtitle = QtWidgets.QLabel(
+            "Local tools for building initial cell states, monitoring algorithm output, and exporting embryo review media."
+        )
+        subtitle.setObjectName("HomeSubtitle")
+        subtitle.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+
+        card_grid = QtWidgets.QGridLayout()
+        card_grid.setHorizontalSpacing(18)
+        card_grid.setVerticalSpacing(18)
+        card_grid.addWidget(
+            self._card(
+                "Cell Initializer",
+                "Open one TIFF frame, run Cell Lumen detection, edit 3D ellipsoid cells, and save Initial_frame.csv.",
+                "Open Cell Initializer",
+                "initializer",
+            ),
+            0,
+            0,
+        )
+        card_grid.addWidget(
+            self._card(
+                "Algorithm Monitor",
+                "Watch a running CellUniverse output folder, render the newest frame first, and inspect prediction outlines with GT centers.",
+                "Open Algorithm Monitor",
+                "monitor",
+            ),
+            0,
+            1,
+        )
+        card_grid.addWidget(
+            self._card(
+                "Showcase Video Export",
+                "Create MP4 review videos from existing TIFF stacks, lineage CSV files, and fixed ground truth data.",
+                "Open Video Export",
+                "video",
+            ),
+            1,
+            0,
+            1,
+            2,
+        )
+        layout.addLayout(card_grid)
+        layout.addStretch(1)
+
+    def _card(
+        self,
+        title: str,
+        body: str,
+        button_text: str,
+        page_key: str,
+    ) -> QtWidgets.QWidget:
+        card = QtWidgets.QFrame()
+        card.setObjectName("HomeCard")
+        card_layout = QtWidgets.QVBoxLayout(card)
+        card_layout.setContentsMargins(24, 22, 24, 24)
+        card_layout.setSpacing(12)
+        title_label = QtWidgets.QLabel(title)
+        title_label.setObjectName("HomeCardTitle")
+        body_label = QtWidgets.QLabel(body)
+        body_label.setObjectName("HomeCardBody")
+        body_label.setWordWrap(True)
+        button = QtWidgets.QPushButton(button_text)
+        button.clicked.connect(lambda: self._open_page(page_key))
+        card_layout.addWidget(title_label)
+        card_layout.addWidget(body_label)
+        card_layout.addStretch(1)
+        card_layout.addWidget(button)
+        return card
+
+
 class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Cell Genesis Studio")
         self.resize(1680, 1040)
         self._build_appearance_bar()
-        tabs = QtWidgets.QTabWidget()
-        tabs.setObjectName("MainTabs")
-        tabs.addTab(InitialStateBuilder(), "Manual Initial Builder")
-        tabs.addTab(VideoExportPanel(), "Showcase Video Export")
-        self.setCentralWidget(tabs)
+        self.pages = QtWidgets.QStackedWidget()
+        self.page_keys: dict[str, int] = {}
+        self._add_page("home", HomePage(self.open_page))
+        self._add_page("initializer", InitialStateBuilder())
+        self._add_page("monitor", AlgorithmMonitor())
+        self._add_page("video", VideoExportPanel())
+        self.setCentralWidget(self.pages)
+        self.open_page("home")
+
+    def _add_page(self, key: str, widget: QtWidgets.QWidget) -> None:
+        self.page_keys[key] = self.pages.addWidget(widget)
+
+    def open_page(self, key: str) -> None:
+        index = self.page_keys.get(key)
+        if index is None:
+            return
+        self.pages.setCurrentIndex(index)
+        for button_key, button in getattr(self, "nav_buttons", {}).items():
+            button.setChecked(button_key == key)
 
     def _build_appearance_bar(self) -> None:
         toolbar = QtWidgets.QToolBar("Appearance")
@@ -254,6 +354,20 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
         title = QtWidgets.QLabel("Cell Genesis Studio")
         title.setObjectName("AppTitle")
+
+        self.nav_buttons: dict[str, QtWidgets.QPushButton] = {}
+        nav_specs = [
+            ("home", "Home"),
+            ("initializer", "Cell Initializer"),
+            ("monitor", "Algorithm Monitor"),
+            ("video", "Video Export"),
+        ]
+        for key, label in nav_specs:
+            button = QtWidgets.QPushButton(label)
+            button.setObjectName("NavButton")
+            button.setCheckable(True)
+            button.clicked.connect(lambda checked=False, page_key=key: self.open_page(page_key))
+            self.nav_buttons[key] = button
 
         spacer = QtWidgets.QWidget()
         spacer.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
@@ -268,6 +382,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.theme_combo.currentIndexChanged.connect(self._theme_changed)
 
         toolbar.addWidget(title)
+        for button in self.nav_buttons.values():
+            toolbar.addWidget(button)
         toolbar.addWidget(spacer)
         toolbar.addWidget(appearance_label)
         toolbar.addWidget(self.theme_combo)

@@ -171,9 +171,46 @@ def stylesheet(theme: Theme) -> str:
         letter-spacing: 0px;
     }}
 
+    QLabel#HomeTitle {{
+        color: {theme.text};
+        font-size: 34px;
+        font-weight: 800;
+        letter-spacing: 0px;
+    }}
+
+    QLabel#HomeSubtitle {{
+        color: {theme.muted};
+        font-size: 15px;
+        font-weight: 600;
+    }}
+
+    QFrame#HomeCard {{
+        background: {theme.panel};
+        border: 1px solid {theme.border};
+        border-radius: 14px;
+    }}
+
+    QLabel#HomeCardTitle {{
+        color: {theme.text};
+        font-size: 20px;
+        font-weight: 800;
+    }}
+
+    QLabel#HomeCardBody {{
+        color: {theme.muted};
+        font-size: 13px;
+        line-height: 1.35em;
+    }}
+
     QLabel#MutedLabel, QLabel#WorkflowLabel {{
         color: {theme.muted};
         font-weight: 600;
+    }}
+
+    QPushButton#NavButton {{
+        min-height: 24px;
+        padding: 5px 10px;
+        border-radius: 7px;
     }}
 
     QTabWidget::pane {{
