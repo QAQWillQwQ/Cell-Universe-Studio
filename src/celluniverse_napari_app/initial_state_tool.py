@@ -4,7 +4,9 @@ import csv
 import math
 import os
 import re
+import threading
 import traceback
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -114,6 +116,34 @@ CONTROL_PICK_RADIUS = 16.0
 CENTER_PICK_RADIUS = 12.0
 MANUAL_CENTER_LAYER_NAME = "manual cell centers"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
+TIFF_EXTENSIONS = {".tif", ".tiff"}
+SEQUENCE_CACHE_SIZE = 3
+SEQUENCE_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
+SEQUENCE_PLAY_INTERVAL_MS = 200
+SEQUENCE_LOAD_DEBOUNCE_MS = 35
+
+
+def natural_tiff_sort_key(path: Path) -> tuple[tuple[tuple[int, object], ...], str, str]:
+    """Return a stable key that orders TIFF names by their numeric parts."""
+
+    parts = re.split(r"(\d+)", path.name.casefold())
+    tokens = tuple((1, int(part)) if part.isdigit() else (0, part) for part in parts if part)
+    return tokens, path.name.casefold(), path.name
+
+
+def discover_tiff_sequence(directory: Path) -> list[Path]:
+    """Return the TIFF files directly inside a directory in natural frame order."""
+
+    root = Path(directory).expanduser()
+    if not root.is_dir():
+        return []
+    paths = [path for path in root.iterdir() if path.is_file() and path.suffix.lower() in TIFF_EXTENSIONS]
+    return sorted(paths, key=natural_tiff_sort_key)
+
+
+def _frame_number_from_path(path: Path, fallback: int = 0) -> int:
+    matches = re.findall(r"\d+", path.stem)
+    return int(matches[-1]) if matches else int(fallback)
 
 
 @dataclass
@@ -183,6 +213,103 @@ def read_volume(path: Path) -> np.ndarray:
         return np.stack(gray_pages, axis=0)
 
     raise ValueError(f"Cannot read TIFF stack: {path}")
+
+
+def _read_compatible_sequence_frame(path: Path, shape: tuple[int, int, int], dtype_name: str) -> np.ndarray:
+    volume = np.asarray(read_volume(path))
+    if volume.ndim != 3:
+        raise ValueError(f"{path.name} is not a 3D TIFF stack after loading: shape={volume.shape}")
+    if tuple(volume.shape) != tuple(shape):
+        raise ValueError(
+            f"All TIFF frames in one folder must have the same shape. "
+            f"Expected {shape}, but {path.name} has {tuple(volume.shape)}."
+        )
+    expected_dtype = np.dtype(dtype_name)
+    if volume.dtype != expected_dtype:
+        raise ValueError(
+            f"All TIFF frames in one folder must have the same data type. "
+            f"Expected {expected_dtype}, but {path.name} uses {volume.dtype}."
+        )
+    return volume
+
+
+class TiffSequenceStore:
+    """Load TIFF frames once and share a bounded cache with napari and the editor."""
+
+    def __init__(self, paths: list[Path], first_volume: np.ndarray) -> None:
+        self.paths = tuple(paths)
+        self.shape = tuple(int(value) for value in first_volume.shape)
+        self.dtype = first_volume.dtype
+        self._lock = threading.RLock()
+        self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
+        self._cache_bytes = 0
+        self._put_locked(0, first_volume)
+
+    def peek(self, index: int) -> np.ndarray | None:
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            volume = self._cache.pop(index, None)
+            if volume is not None:
+                self._cache[index] = volume
+            return volume
+        finally:
+            self._lock.release()
+
+    def load(self, index: int) -> np.ndarray:
+        with self._lock:
+            cached = self._cache.pop(index, None)
+            if cached is not None:
+                self._cache[index] = cached
+                return cached
+            volume = _read_compatible_sequence_frame(
+                self.paths[index],
+                self.shape,
+                self.dtype.str,
+            )
+            self._put_locked(index, volume)
+            return volume
+
+    def _put_locked(self, index: int, volume: np.ndarray) -> None:
+        previous = self._cache.pop(index, None)
+        if previous is not None:
+            self._cache_bytes -= int(previous.nbytes)
+        self._cache[index] = volume
+        self._cache_bytes += int(volume.nbytes)
+        while len(self._cache) > 1 and (
+            len(self._cache) > SEQUENCE_CACHE_SIZE
+            or self._cache_bytes > SEQUENCE_CACHE_BUDGET_BYTES
+        ):
+            _, removed = self._cache.popitem(last=False)
+            self._cache_bytes -= int(removed.nbytes)
+
+
+class _SequenceFrameLoadSignals(QtCore.QObject):
+    finished = QtCore.pyqtSignal(int, int, object, object)
+
+
+class _SequenceFrameLoadTask(QtCore.QRunnable):
+    def __init__(
+        self,
+        store: TiffSequenceStore,
+        generation: int,
+        index: int,
+        signals: _SequenceFrameLoadSignals,
+    ) -> None:
+        super().__init__()
+        self.store = store
+        self.generation = generation
+        self.index = index
+        self.signals = signals
+
+    @QtCore.pyqtSlot()
+    def run(self) -> None:
+        try:
+            volume = self.store.load(self.index)
+        except Exception as exc:
+            self.signals.finished.emit(self.generation, self.index, None, exc)
+            return
+        self.signals.finished.emit(self.generation, self.index, volume, None)
 
 
 def native_contrast_limits(volume: np.ndarray) -> tuple[float, float]:
@@ -385,6 +512,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
         super().__init__(parent)
         self.volume: np.ndarray | None = None
         self.volume_path: Path | None = None
+        self.volume_source_path: Path | None = None
+        self.volume_paths: list[Path] = []
+        self.current_volume_index = 0
+        self._sequence_volume = None
+        self._sequence_store: TiffSequenceStore | None = None
+        self._sequence_shape: tuple[int, int, int] | None = None
+        self._sequence_dtype: np.dtype | None = None
+        self._loaded_volume_index = 0
+        self._sequence_load_generation = 0
+        self._requested_sequence_index: int | None = None
+        self._pending_sequence_loads: set[tuple[int, int]] = set()
+        self._sequence_load_signals = _SequenceFrameLoadSignals()
+        self._sequence_load_signals.finished.connect(self._on_sequence_frame_loaded)
+        self._sequence_thread_pool = QtCore.QThreadPool(self)
+        self._sequence_thread_pool.setMaxThreadCount(2)
+        self._syncing_sequence_step = False
+        self._napari_dims_event_viewer = None
         self.cells: list[ManualCell] = []
         self.selected_index: int = -1
         self._pair_counter = 1
@@ -435,6 +579,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drag_feedback_timer.setInterval(max(1, int(round(1000.0 / DRAG_REFRESH_FPS))))
         self._drag_feedback_timer.setTimerType(QtCore.Qt.PreciseTimer)
         self._drag_feedback_timer.timeout.connect(self._flush_pending_drag_feedback)
+        self.sequence_play_timer = QtCore.QTimer(self)
+        self.sequence_play_timer.setInterval(SEQUENCE_PLAY_INTERVAL_MS)
+        self.sequence_play_timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self.sequence_play_timer.timeout.connect(self._advance_sequence_playback)
+        self._sequence_frame_request_timer = QtCore.QTimer(self)
+        self._sequence_frame_request_timer.setSingleShot(True)
+        self._sequence_frame_request_timer.setInterval(SEQUENCE_LOAD_DEBOUNCE_MS)
+        self._sequence_frame_request_timer.timeout.connect(self._start_requested_sequence_frame_load)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.setAcceptDrops(True)
         self._install_drop_event_filter()
@@ -463,7 +615,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         main.addWidget(controls_scroll, 0)
 
         workflow = QtWidgets.QLabel(
-            "Workflow: 1. Open one frame real TIFF stack.  "
+            "Workflow: 1. Open one real TIFF stack or a folder of TIFF frames.  "
             "2. Use the napari 3D editor to place and resize cells.  "
             "3. Finish each cell.  4. Save Initial_frame.csv."
         )
@@ -477,15 +629,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.frame_spin.setRange(0, 9999)
         self.frame_spin.setValue(0)
         self.tif_path = QtWidgets.QLineEdit()
-        self.tif_path.setPlaceholderText("Choose one real TIFF stack first")
-        choose_tif = QtWidgets.QPushButton("Open frame TIFF first")
+        self.tif_path.setPlaceholderText("Choose one TIFF stack or a folder of TIFF frames")
+        choose_tif = QtWidgets.QPushButton("Open one TIFF")
         choose_tif.clicked.connect(self.choose_tif)
+        choose_tiff_folder = QtWidgets.QPushButton("Open TIFF folder")
+        choose_tiff_folder.clicked.connect(self.choose_tiff_folder)
+        input_buttons = QtWidgets.QWidget()
+        input_buttons_layout = QtWidgets.QHBoxLayout(input_buttons)
+        input_buttons_layout.setContentsMargins(0, 0, 0, 0)
+        input_buttons_layout.setSpacing(8)
+        input_buttons_layout.addWidget(choose_tif)
+        input_buttons_layout.addWidget(choose_tiff_folder)
         load_initial = QtWidgets.QPushButton("Load initial CSV")
         load_initial.clicked.connect(self.choose_initial_csv)
         open_napari = QtWidgets.QPushButton("Open 3D Napari Adjuster")
         open_napari.clicked.connect(self.open_napari_adjuster)
         load_form.addRow("frame", self.frame_spin)
-        load_form.addRow(self.tif_path, choose_tif)
+        load_form.addRow(self.tif_path)
+        load_form.addRow(input_buttons)
         load_form.addRow(load_initial)
         load_form.addRow(open_napari)
         controls.addWidget(load_group)
@@ -745,10 +906,29 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host_layout = QtWidgets.QVBoxLayout(self.viewer_host)
         self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
         self.viewer_host_layout.addWidget(self.workspace_status, 1)
-        focus_napari = QtWidgets.QPushButton("Focus 3D Napari Editor")
-        focus_napari.clicked.connect(self.open_napari_adjuster)
+        self.sequence_controls = QtWidgets.QWidget()
+        self.sequence_controls.setObjectName("SequenceControls")
+        sequence_layout = QtWidgets.QHBoxLayout(self.sequence_controls)
+        sequence_layout.setContentsMargins(0, 8, 0, 0)
+        sequence_layout.setSpacing(10)
+        self.sequence_play_button = QtWidgets.QPushButton("Play")
+        self.sequence_play_button.setObjectName("SequencePlayButton")
+        self.sequence_play_button.setMinimumWidth(84)
+        self.sequence_play_button.clicked.connect(self.toggle_sequence_playback)
+        self.sequence_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.sequence_slider.setObjectName("SequenceSlider")
+        self.sequence_slider.setRange(0, 0)
+        self.sequence_slider.setTracking(True)
+        self.sequence_slider.valueChanged.connect(self._on_sequence_slider_changed)
+        self.sequence_frame_label = QtWidgets.QLabel("Frame 1 of 1")
+        self.sequence_frame_label.setObjectName("SequenceFrameLabel")
+        self.sequence_frame_label.setMinimumWidth(190)
+        sequence_layout.addWidget(self.sequence_play_button)
+        sequence_layout.addWidget(self.sequence_slider, 1)
+        sequence_layout.addWidget(self.sequence_frame_label)
+        self.sequence_controls.hide()
         workspace_layout.addWidget(self.viewer_host, 1)
-        workspace_layout.addWidget(focus_napari)
+        workspace_layout.addWidget(self.sequence_controls)
         main.addWidget(workspace, 1)
 
         self._install_shortcuts()
@@ -771,6 +951,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         spin.setValue(value)
         return spin
 
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        self._sequence_load_generation += 1
+        self._requested_sequence_index = None
+        self._pending_sequence_loads.clear()
+        self._sequence_frame_request_timer.stop()
+        self._sequence_thread_pool.clear()
+        self._stop_sequence_playback()
+        app = QtWidgets.QApplication.instance()
+        if app is not None and self._drop_event_filter_installed:
+            app.removeEventFilter(self)
+            self._drop_event_filter_installed = False
+        super().closeEvent(event)
+
     @property
     def selected_cell(self) -> ManualCell | None:
         if 0 <= self.selected_index < len(self.cells):
@@ -781,7 +974,36 @@ class InitialStateBuilder(QtWidgets.QWidget):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open frame tif", "", "TIFF files (*.tif *.tiff);;All files (*)")
         if not path:
             return
-        self.load_tif(Path(path))
+        self._load_tiff_with_error_dialog(Path(path))
+
+    def choose_tiff_folder(self) -> None:
+        start = str(self.volume_source_path or Path.home())
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, "Open TIFF frame folder", start)
+        if not path:
+            return
+        try:
+            self.load_tiff_folder(Path(path))
+        except Exception as exc:
+            self._show_tiff_load_error(Path(path), exc)
+
+    def _load_tiff_with_error_dialog(self, path: Path) -> bool:
+        try:
+            if path.is_dir():
+                self.load_tiff_folder(path)
+            else:
+                self.load_tif(path)
+            return True
+        except Exception as exc:
+            self._show_tiff_load_error(path, exc)
+            return False
+
+    def _show_tiff_load_error(self, path: Path, exc: Exception) -> None:
+        self._log_napari_error("load_tiff_input", exc)
+        QtWidgets.QMessageBox.critical(
+            self,
+            "TIFF load failed",
+            f"Cannot load TIFF input:\n{path}\n\n{exc}",
+        )
 
     def _install_drop_event_filter(self) -> None:
         if self._drop_event_filter_installed:
@@ -794,18 +1016,29 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         if event.type() == QtCore.QEvent.KeyPress and self._handle_edit_key(event):
             return True
+        if event.type() in (QtCore.QEvent.DragEnter, QtCore.QEvent.DragMove, QtCore.QEvent.Drop):
+            if not self._accepts_global_drop_for(watched):
+                return super().eventFilter(watched, event)
         if event.type() in (QtCore.QEvent.DragEnter, QtCore.QEvent.DragMove):
-            tif_path = self._first_tif_from_mime(event.mimeData())
-            if tif_path is not None:
+            if self._tiff_inputs_from_mime(event.mimeData()):
                 event.acceptProposedAction()
                 return True
         if event.type() == QtCore.QEvent.Drop:
-            tif_path = self._first_tif_from_mime(event.mimeData())
-            if tif_path is not None:
+            if self._tiff_inputs_from_mime(event.mimeData()):
                 event.acceptProposedAction()
-                self.load_tif(tif_path)
+                self._load_tiff_mime_with_error_dialog(event.mimeData())
                 return True
         return super().eventFilter(watched, event)
+
+    def _accepts_global_drop_for(self, watched: QtCore.QObject) -> bool:
+        if not self.isVisible():
+            return False
+        current: QtCore.QObject | None = watched
+        while current is not None:
+            if current is self:
+                return True
+            current = current.parent()
+        return False
 
     def _handle_edit_key(self, event: QtGui.QKeyEvent) -> bool:
         # Allow a quick global workflow key before mode checks.
@@ -874,46 +1107,123 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return False
 
     def dragEnterEvent(self, event: QtGui.QDragEnterEvent) -> None:
-        tif_path = self._first_tif_from_mime(event.mimeData())
-        if tif_path is not None:
+        if self._tiff_inputs_from_mime(event.mimeData()):
             event.acceptProposedAction()
         else:
             super().dragEnterEvent(event)
 
     def dragMoveEvent(self, event: QtGui.QDragMoveEvent) -> None:
-        tif_path = self._first_tif_from_mime(event.mimeData())
-        if tif_path is not None:
+        if self._tiff_inputs_from_mime(event.mimeData()):
             event.acceptProposedAction()
         else:
             super().dragMoveEvent(event)
 
     def dropEvent(self, event: QtGui.QDropEvent) -> None:
-        tif_path = self._first_tif_from_mime(event.mimeData())
-        if tif_path is not None:
+        if self._tiff_inputs_from_mime(event.mimeData()):
             event.acceptProposedAction()
-            self.load_tif(tif_path)
+            self._load_tiff_mime_with_error_dialog(event.mimeData())
         else:
             super().dropEvent(event)
 
-    def _first_tif_from_mime(self, mime: QtCore.QMimeData) -> Path | None:
+    def _tiff_inputs_from_mime(self, mime: QtCore.QMimeData) -> list[Path]:
         candidates: list[str] = []
         if mime.hasUrls():
             candidates.extend(url.toLocalFile() for url in mime.urls() if url.isLocalFile())
         if mime.hasText():
             candidates.extend(line.strip().strip("'\"") for line in mime.text().splitlines())
+        inputs: list[Path] = []
+        seen: set[Path] = set()
         for candidate in candidates:
             if not candidate:
                 continue
             path = Path(candidate).expanduser()
-            if path.suffix.lower() in {".tif", ".tiff"} and path.is_file():
-                return path
-        return None
+            if path in seen:
+                continue
+            if path.is_dir():
+                if discover_tiff_sequence(path):
+                    inputs.append(path)
+                    seen.add(path)
+            elif path.is_file() and path.suffix.lower() in TIFF_EXTENSIONS:
+                inputs.append(path)
+                seen.add(path)
+        return inputs
+
+    def _first_tif_from_mime(self, mime: QtCore.QMimeData) -> Path | None:
+        """Compatibility helper for older callers that only need one input path."""
+
+        inputs = self._tiff_inputs_from_mime(mime)
+        return inputs[0] if inputs else None
+
+    def _load_tiff_mime_with_error_dialog(self, mime: QtCore.QMimeData) -> bool:
+        inputs = self._tiff_inputs_from_mime(mime)
+        if not inputs:
+            return False
+        first = inputs[0]
+        try:
+            if first.is_dir():
+                self.load_tiff_folder(first)
+            else:
+                files = [path for path in inputs if path.is_file()]
+                if len(files) > 1:
+                    self.load_tiff_paths(files, source_path=files[0].parent)
+                else:
+                    self.load_tif(first)
+            return True
+        except Exception as exc:
+            self._show_tiff_load_error(first, exc)
+            return False
 
     def load_tif(self, path: Path) -> None:
+        path = Path(path).expanduser()
+        if not path.is_file() or path.suffix.lower() not in TIFF_EXTENSIONS:
+            raise ValueError(f"Not a readable TIFF file: {path}")
+        self.load_tiff_paths([path], source_path=path)
+
+    def load_tiff_folder(self, path: Path) -> None:
+        directory = Path(path).expanduser()
+        files = discover_tiff_sequence(directory)
+        if not files:
+            raise ValueError("The selected folder does not contain any .tif or .tiff files.")
+        self.load_tiff_paths(files, source_path=directory)
+
+    def load_tiff_paths(self, paths: list[Path], *, source_path: Path | None = None) -> None:
+        files = sorted(
+            {
+                Path(path).expanduser()
+                for path in paths
+                if Path(path).expanduser().is_file()
+                and Path(path).expanduser().suffix.lower() in TIFF_EXTENSIONS
+            },
+            key=natural_tiff_sort_key,
+        )
+        if not files:
+            raise ValueError("No readable TIFF files were provided.")
+
+        first_volume = np.asarray(read_volume(files[0]))
+        if first_volume.ndim != 3:
+            raise ValueError(f"A frame must load as a 3D TIFF stack, but {files[0].name} has shape {first_volume.shape}.")
+        sequence_store = TiffSequenceStore(files, first_volume)
+        sequence_volume = self._build_sequence_volume(sequence_store, first_volume)
+
         self._stop_control_drag()
-        self.volume = read_volume(path)
-        self.volume_path = path
-        self.tif_path.setText(str(path))
+        self._sequence_load_generation += 1
+        self._sequence_frame_request_timer.stop()
+        self._sequence_thread_pool.clear()
+        self._pending_sequence_loads.clear()
+        self._requested_sequence_index = None
+        self.sequence_play_timer.stop()
+        self.sequence_play_button.setText("Play")
+        self.volume_paths = files
+        self.current_volume_index = 0
+        self.volume_source_path = Path(source_path).expanduser() if source_path is not None else files[0]
+        self.volume_path = files[0]
+        self.volume = first_volume
+        self._sequence_store = sequence_store
+        self._sequence_shape = sequence_store.shape
+        self._sequence_dtype = sequence_store.dtype
+        self._loaded_volume_index = 0
+        self._sequence_volume = sequence_volume
+        self.tif_path.setText(str(self.volume_source_path))
         self._manual_ring_cell_ids.clear()
         self._background_selected_cell_id = None
         self._background_selected_cell_index = None
@@ -922,13 +1232,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for spin in voxel_spins:
             spin.blockSignals(True)
         try:
-            self._apply_tif_voxel_size_if_available(path)
+            self._apply_tif_voxel_size_if_available(files[0])
         finally:
             for spin in voxel_spins:
                 spin.blockSignals(False)
-        match = "".join(ch if ch.isdigit() else " " for ch in path.stem).split()
-        if match:
-            self.frame_spin.setValue(int(match[-1]))
+        self.frame_spin.setValue(_frame_number_from_path(files[0], 0))
         self._cached_base.clear()
         self.cells.clear()
         self.selected_index = -1
@@ -942,8 +1250,207 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.x_spin.setValue(x / 2)
             self.y_spin.setValue(y / 2)
             self.z_spin.setValue(z / 2)
-        self.refresh_views()
+        self._configure_sequence_controls()
+        self._remove_napari_volume_layer()
         self.open_napari_adjuster()
+
+    def _build_sequence_volume(self, store: TiffSequenceStore, first_volume: np.ndarray):
+        if len(store.paths) == 1:
+            return first_volume
+        try:
+            import dask.array as da
+            from dask import delayed
+        except Exception as exc:
+            raise RuntimeError("Loading a TIFF folder requires the dask package.") from exc
+
+        frames = []
+        for index in range(len(store.paths)):
+            delayed_frame = delayed(store.load, pure=False)(index)
+            frames.append(da.from_delayed(delayed_frame, shape=store.shape, dtype=store.dtype))
+        return da.stack(frames, axis=0)
+
+    def _load_sequence_frame(self, index: int) -> np.ndarray:
+        if self._sequence_store is None:
+            raise RuntimeError("The TIFF sequence is not initialized.")
+        return self._sequence_store.load(index)
+
+    def _configure_sequence_controls(self) -> None:
+        count = len(self.volume_paths)
+        self.sequence_slider.blockSignals(True)
+        self.sequence_slider.setRange(0, max(0, count - 1))
+        self.sequence_slider.setValue(min(self.current_volume_index, max(0, count - 1)))
+        self.sequence_slider.blockSignals(False)
+        self.sequence_controls.setVisible(count > 1)
+        self.sequence_play_button.setEnabled(count > 1)
+        self._update_sequence_frame_label()
+
+    def _update_sequence_frame_label(self) -> None:
+        count = len(self.volume_paths)
+        if count == 0:
+            self.sequence_frame_label.setText("No TIFF frames")
+            return
+        index = min(max(0, self.current_volume_index), count - 1)
+        self.sequence_frame_label.setText(f"{index + 1} of {count}   {self.volume_paths[index].name}")
+
+    def _on_sequence_slider_changed(self, index: int) -> None:
+        try:
+            self.set_sequence_index(index)
+        except Exception as exc:
+            self.sequence_slider.blockSignals(True)
+            self.sequence_slider.setValue(self.current_volume_index)
+            self.sequence_slider.blockSignals(False)
+            path = self.volume_paths[index] if 0 <= index < len(self.volume_paths) else (self.volume_source_path or Path("."))
+            self._show_tiff_load_error(path, exc)
+            self._stop_sequence_playback()
+
+    def set_sequence_index(self, index: int) -> None:
+        if not self.volume_paths:
+            return
+        target = min(max(0, int(index)), len(self.volume_paths) - 1)
+        if target != self.current_volume_index:
+            self._stop_control_drag()
+            self.current_volume_index = target
+            self.volume_path = self.volume_paths[target]
+            self.frame_spin.setValue(_frame_number_from_path(self.volume_path, target))
+            self._cached_base.clear()
+            z, y, x = self._sequence_shape or self.volume.shape
+            for spin, maximum in ((self.x_spin, x - 1), (self.y_spin, y - 1), (self.z_spin, z - 1)):
+                spin.setMaximum(max(1, maximum))
+
+        self._request_sequence_frame(target)
+
+        self.sequence_slider.blockSignals(True)
+        self.sequence_slider.setValue(target)
+        self.sequence_slider.blockSignals(False)
+        self._update_sequence_frame_label()
+        self._sync_napari_time_step(target)
+
+    def _request_sequence_frame(self, index: int) -> None:
+        if self._sequence_store is None:
+            return
+        cached = self._sequence_store.peek(index)
+        if cached is not None:
+            self._accept_loaded_sequence_frame(self._sequence_load_generation, index, cached)
+            return
+        self._requested_sequence_index = index
+        self._sequence_frame_request_timer.start()
+
+    def _start_requested_sequence_frame_load(self) -> None:
+        index = self._requested_sequence_index
+        self._requested_sequence_index = None
+        if index is None or index != self.current_volume_index or self._sequence_store is None:
+            return
+        cached = self._sequence_store.peek(index)
+        if cached is not None:
+            self._accept_loaded_sequence_frame(self._sequence_load_generation, index, cached)
+            return
+        key = (self._sequence_load_generation, index)
+        if key in self._pending_sequence_loads:
+            return
+        self._pending_sequence_loads.add(key)
+        task = _SequenceFrameLoadTask(
+            self._sequence_store,
+            self._sequence_load_generation,
+            index,
+            self._sequence_load_signals,
+        )
+        self._sequence_thread_pool.start(task)
+
+    @QtCore.pyqtSlot(int, int, object, object)
+    def _on_sequence_frame_loaded(self, generation: int, index: int, volume: object, error: object) -> None:
+        self._pending_sequence_loads.discard((generation, index))
+        if generation != self._sequence_load_generation:
+            return
+        if error is not None:
+            if index == self.current_volume_index:
+                failed_path = self.volume_paths[index]
+                self._restore_loaded_sequence_index()
+                self._stop_sequence_playback()
+                self._show_tiff_load_error(failed_path, error if isinstance(error, Exception) else RuntimeError(str(error)))
+            return
+        if isinstance(volume, np.ndarray):
+            self._accept_loaded_sequence_frame(generation, index, volume)
+
+    def _accept_loaded_sequence_frame(self, generation: int, index: int, volume: np.ndarray) -> None:
+        if generation != self._sequence_load_generation or index != self.current_volume_index:
+            return
+        self.volume = volume
+        self._loaded_volume_index = index
+        self._cached_base.clear()
+        if hasattr(self, "xy_canvas"):
+            self.xy_canvas.set_bgr(self._render_plane("xy"))
+            self.xz_canvas.set_bgr(self._render_plane("xz"))
+            self.yz_canvas.set_bgr(self._render_plane("yz"))
+
+    def _restore_loaded_sequence_index(self) -> None:
+        if not self.volume_paths:
+            return
+        index = min(max(0, self._loaded_volume_index), len(self.volume_paths) - 1)
+        self.current_volume_index = index
+        self.volume_path = self.volume_paths[index]
+        self.frame_spin.setValue(_frame_number_from_path(self.volume_path, index))
+        self.sequence_slider.blockSignals(True)
+        self.sequence_slider.setValue(index)
+        self.sequence_slider.blockSignals(False)
+        self._update_sequence_frame_label()
+        self._sync_napari_time_step(index)
+
+    def _sync_napari_time_step(self, index: int) -> None:
+        if self.napari_viewer is None or self._syncing_sequence_step or len(self.volume_paths) <= 1:
+            return
+        dims = getattr(self.napari_viewer, "dims", None)
+        if dims is None or len(getattr(dims, "current_step", ())) < 4:
+            return
+        if int(round(float(dims.current_step[0]))) == int(index):
+            return
+        self._syncing_sequence_step = True
+        try:
+            dims.set_current_step(0, int(index))
+        finally:
+            self._syncing_sequence_step = False
+
+    def _connect_napari_time_axis(self) -> None:
+        if self.napari_viewer is None or self._napari_dims_event_viewer is self.napari_viewer:
+            return
+        self.napari_viewer.dims.events.current_step.connect(self._on_napari_current_step_changed)
+        self._napari_dims_event_viewer = self.napari_viewer
+
+    def _on_napari_current_step_changed(self, event=None) -> None:
+        if self._syncing_sequence_step or self.napari_viewer is None or len(self.volume_paths) <= 1:
+            return
+        current_step = tuple(getattr(self.napari_viewer.dims, "current_step", ()))
+        if len(current_step) < 4:
+            return
+        index = min(max(0, int(round(float(current_step[0])))), len(self.volume_paths) - 1)
+        if index == self.current_volume_index:
+            return
+        try:
+            self.set_sequence_index(index)
+        except Exception as exc:
+            path = self.volume_paths[index]
+            self._show_tiff_load_error(path, exc)
+            self._sync_napari_time_step(self.current_volume_index)
+            self._stop_sequence_playback()
+
+    def toggle_sequence_playback(self) -> None:
+        if len(self.volume_paths) <= 1:
+            self._stop_sequence_playback()
+            return
+        if self.sequence_play_timer.isActive():
+            self._stop_sequence_playback()
+            return
+        self.sequence_play_button.setText("Pause")
+        self.sequence_play_timer.start()
+
+    def _advance_sequence_playback(self) -> None:
+        if len(self.volume_paths) <= 1:
+            self._stop_sequence_playback()
+            return
+        self._on_sequence_slider_changed((self.current_volume_index + 1) % len(self.volume_paths))
+
+    def _stop_sequence_playback(self) -> None:
+        self.sequence_play_timer.stop()
+        self.sequence_play_button.setText("Play")
 
     def _apply_tif_voxel_size_if_available(self, path: Path) -> None:
         found: list[str] = []
@@ -1480,10 +1987,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return None
         if values.shape[0] < 3:
             return None
-        # napari 3D point events are ordered in [z, y, x].
-        z_value = float(values[0])
-        y_value = float(values[1])
-        x_value = float(values[2])
+        # Napari prepends non spatial axes such as time. The final three
+        # coordinates are always the displayed [z, y, x] volume position.
+        z_value = float(values[-3])
+        y_value = float(values[-2])
+        x_value = float(values[-1])
         return self._clamp_world_point(x_value, y_value, z_value)
 
     def _record_last_world_click(self, event) -> tuple[float, float, float] | None:
@@ -1638,6 +2146,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _reset_workspace_after_successful_save(self) -> None:
         self.volume = None
         self.volume_path = None
+        self.volume_source_path = None
+        self.volume_paths.clear()
+        self.current_volume_index = 0
+        self._sequence_volume = None
+        self._sequence_store = None
+        self._sequence_shape = None
+        self._sequence_dtype = None
+        self._loaded_volume_index = 0
+        self._sequence_load_generation += 1
+        self._requested_sequence_index = None
+        self._pending_sequence_loads.clear()
+        self._sequence_frame_request_timer.stop()
+        self._sequence_thread_pool.clear()
         self._napari_volume_path = None
         self._napari_volume_data_id = None
         self._cached_base.clear()
@@ -1660,9 +2181,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._background_ring_refresh_timer.stop()
         self._drag_feedback_timer.stop()
         self._napari_sync_timer.stop()
+        self._stop_sequence_playback()
         self._background_rings_dirty = True
 
         self.tif_path.clear()
+        self._configure_sequence_controls()
         self.frame_spin.setValue(0)
         self.category_combo.blockSignals(True)
         self.category_combo.setCurrentIndex(0)
@@ -1916,6 +2439,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _layer_scale(self) -> tuple[float, float, float]:
         return (self.voxel_z.value(), self.voxel_y.value(), self.voxel_x.value())
 
+    def _volume_layer_data(self):
+        if len(self.volume_paths) > 1 and self._sequence_volume is not None:
+            return self._sequence_volume
+        return self.volume
+
+    def _volume_layer_scale(self) -> tuple[float, ...]:
+        spatial_scale = self._layer_scale()
+        data = self._volume_layer_data()
+        if data is not None and int(getattr(data, "ndim", 0)) == 4:
+            return (1.0, *spatial_scale)
+        return spatial_scale
+
     def open_napari_adjuster(self) -> None:
         if self.volume is None:
             QtWidgets.QMessageBox.warning(self, "No frame", "Open a frame TIFF stack before opening Napari.")
@@ -1998,20 +2533,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _sync_napari_volume(self, *, force: bool) -> None:
         if self.napari_viewer is None or self.volume is None or self.volume_path is None:
             return
+        volume_data = self._volume_layer_data()
+        if volume_data is None:
+            return
+        volume_source = self.volume_source_path or self.volume_path
         existing_layer = self._napari_volume_layer()
         if (
             not force
-            and self._napari_volume_path == self.volume_path
-            and self._napari_volume_data_id == id(self.volume)
+            and self._napari_volume_path == volume_source
+            and self._napari_volume_data_id == id(volume_data)
             and existing_layer is not None
         ):
             self._apply_volume_display_settings(existing_layer)
+            self._connect_napari_time_axis()
+            self._sync_napari_time_step(self.current_volume_index)
             return
 
         self._remove_napari_volume_layer()
         volume_kwargs = {
             "name": "real frame volume",
-            "scale": self._layer_scale(),
+            "scale": self._volume_layer_scale(),
             "colormap": self.colormap_combo.currentText() if hasattr(self, "colormap_combo") else "viridis",
             "rendering": "mip",
             "interpolation3d": "linear",
@@ -2019,14 +2560,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             # Reuse the array already loaded for editing and bounds checks.
             # viewer.open(path) loaded a second host copy of large TIFF stacks.
-            volume_layer = self.napari_viewer.add_image(self.volume, **volume_kwargs)
+            volume_layer = self.napari_viewer.add_image(volume_data, **volume_kwargs)
         except TypeError:
             volume_kwargs.pop("interpolation3d", None)
-            volume_layer = self.napari_viewer.add_image(self.volume, **volume_kwargs)
+            volume_layer = self.napari_viewer.add_image(volume_data, **volume_kwargs)
         self._napari_volume_layer_name = volume_layer.name
-        self._napari_volume_path = self.volume_path
-        self._napari_volume_data_id = id(self.volume)
+        self._napari_volume_path = volume_source
+        self._napari_volume_data_id = id(volume_data)
         self._apply_volume_display_settings(volume_layer)
+        self._connect_napari_time_axis()
+        self._sync_napari_time_step(self.current_volume_index)
 
     def _napari_volume_layer(self):
         if self.napari_viewer is None or not self._napari_volume_layer_name:
@@ -2055,7 +2598,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_layer_attr_if_changed(layer, "colormap", self.colormap_combo.currentText())
 
     def _apply_volume_display_settings(self, layer) -> None:
-        self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
+        self._set_layer_attr_if_changed(layer, "scale", self._volume_layer_scale())
         self._set_layer_attr_if_changed(
             layer,
             "colormap",
@@ -3127,8 +3670,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         scale = np.asarray(self._layer_scale(), dtype=float)
         data_scaled = data * scale
 
-        direct_click = np.asarray([click[0], click[1], click[2]], dtype=float) * scale
-        swapped_click = np.asarray([click[2], click[1], click[0]], dtype=float) * scale
+        spatial_click = np.asarray(click[-3:], dtype=float)
+        direct_click = spatial_click * scale
+        swapped_click = spatial_click[::-1] * scale
         direct_dist = np.linalg.norm(data_scaled - direct_click[None, :], axis=1)
         swapped_dist = np.linalg.norm(data_scaled - swapped_click[None, :], axis=1)
         if direct_dist.min() <= swapped_dist.min():

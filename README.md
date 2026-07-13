@@ -76,13 +76,14 @@ npm ci --cache /tmp/cell_genesis_npm_cache --logs-dir /tmp/cell_genesis_npm_logs
 
 Manual initial cell setup now uses an embedded 3D editing workflow:
 
-- The embedded napari 3D editor is the primary workspace. Opening a TIFF stack loads the volume into the right-side 3D panel with `viridis` as the default colormap.
+- The embedded napari 3D editor is the primary workspace. Opening a TIFF stack loads the volume into the 3D panel on the right with `viridis` as the default colormap.
 - The app opens in a polished dark appearance by default. The top `Appearance` selector can switch the PyQt shell between dark and light mode without changing the loaded data.
-- A TIFF stack can be opened either from the file picker or by dragging a local `.tif` / `.tiff` file directly onto the app window, including the embedded 3D viewer area.
+- A TIFF stack can be opened from the file picker or dragged directly onto the app window. A folder that contains several TIFF stacks can also be selected or dragged into the 3D viewer. The files are sorted by the numbers in their names, such as `t1.tif`, `t2.tif`, and `t10.tif`.
+- A TIFF folder is shown as one lazy 4D napari image. Only the frames needed for display are read from disk. Napari and the editor share a limited frame cache, and frame reading runs outside the interface thread. The time scale stays at `1`, while the Z, Y, and X voxel values control the spatial scale. The frame slider, file name label, play button, and napari time slider stay synchronized.
 - The cell kind selector starts at `Non Selected`. Choosing a cell kind creates the current editable 3D ellipsoid candidate.
 - Voxel size is read from ImageJ or OME TIFF metadata when available. The voxel controls remain as an override for TIFF files that do not contain reliable physical size metadata.
 - The PyQt window only keeps the dataset, category, numeric fine tuning, and save controls. The older XY/XZ/YZ projection panes are intentionally not shown in the main workflow.
-- The `Open 3D Napari Adjuster` button focuses the embedded 3D viewer and synchronizes the current manual cells, red center points, transparent ellipsoid rings, and draggable boundary handles. Clicking a red center point selects that cell; dragging the selected red center updates the cell center, and dragging the green X, cyan Y, or orange Z handles updates each radius.
+- The `Open 3D Napari Adjuster` button opens the embedded 3D viewer and synchronizes the current manual cells, red center points, transparent ellipsoid rings, and draggable boundary handles. Clicking a red center point selects that cell; dragging the selected red center updates the cell center, and dragging the green X, cyan Y, or orange Z handles updates each radius.
 - `Auto Detect Cells (Cell Lumen & PCA)` runs the C++ `celluniverse --cell-lumen` entry point on the currently opened TIFF frame, streams progress into the app, imports detected centers and ellipsoid radii as editable cells, and skips preview TIFF writing so the first editable result appears faster.
 - `Clean Auto Detect` removes only the cells created by the auto detection pass, leaving manually created cells in place.
 - The bundled default config points to the concentrated single file density switch candidate YAML. It is useful for testing the integrated flow, but the YAML itself is marked as a candidate that still needs a fresh verification run before it should be treated as final.
