@@ -219,6 +219,21 @@ class TiffSequenceEditorTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_embedded_workspace_hides_napari_duplicate_time_slider(self) -> None:
+        editor = self.make_editor()
+        dims_widget = QtWidgets.QWidget()
+        dims_widget.show()
+        editor.napari_viewer = SimpleNamespace(
+            window=SimpleNamespace(
+                _qt_viewer=SimpleNamespace(dims=dims_widget),
+            )
+        )
+        try:
+            self.assertTrue(editor._hide_napari_dimension_controls())
+            self.assertTrue(dims_widget.isHidden())
+        finally:
+            editor.close()
+
     def test_napari_time_slider_drives_current_frame_and_qt_slider(self) -> None:
         self.make_sequence()
         editor = self.make_editor()

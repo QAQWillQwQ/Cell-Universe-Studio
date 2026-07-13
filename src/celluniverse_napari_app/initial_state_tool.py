@@ -2494,9 +2494,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _embed_napari_window(self) -> None:
         if self.napari_viewer is None:
             return
-        qt_window = getattr(self.napari_viewer.window, "qt_viewer", None)
-        if qt_window is None:
-            qt_window = getattr(self.napari_viewer.window, "_qt_window", None)
+        qt_window = self._napari_qt_viewer_widget()
         if qt_window is None:
             return
         if self._embedded_napari_widget is not None and self._embedded_napari_widget is not qt_window:
@@ -2512,7 +2510,32 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 qt_window.menuBar().hide()
             self.viewer_host_layout.addWidget(qt_window, 1)
             self._embedded_napari_widget = qt_window
+        self._hide_napari_dimension_controls()
         qt_window.show()
+
+    def _napari_qt_viewer_widget(self):
+        if self.napari_viewer is None:
+            return None
+        window = getattr(self.napari_viewer, "window", None)
+        qt_viewer = getattr(window, "_qt_viewer", None)
+        if qt_viewer is None:
+            qt_viewer = getattr(window, "qt_viewer", None)
+        if qt_viewer is not None:
+            return qt_viewer
+        qt_window = getattr(window, "_qt_window", None)
+        return getattr(qt_window, "_qt_viewer", None)
+
+    def _hide_napari_dimension_controls(self) -> bool:
+        """Hide napari's duplicate time slider in the embedded workspace."""
+        qt_viewer = self._napari_qt_viewer_widget()
+        dims_widget = getattr(qt_viewer, "dims", None)
+        if dims_widget is None:
+            return False
+        stop = getattr(dims_widget, "stop", None)
+        if callable(stop):
+            stop()
+        dims_widget.hide()
+        return True
 
     def sync_napari(self) -> bool:
         if self.napari_viewer is None or self.volume is None:
