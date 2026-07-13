@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import inspect
+import os
+import unittest
+from dataclasses import dataclass, field
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
+os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/cell_genesis_numba_test")
+os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
+
+import numpy as np
+from qtpy import QtWidgets
+
+from celluniverse_napari_app.geometry import _ring_samples, make_cell_rings
+from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, ManualCell
+
+try:
+    from napari.components import ViewerModel
+    from napari.utils._proxies import ReadOnlyWrapper
+    from napari.utils.interactions import mouse_move_callbacks, mouse_press_callbacks, mouse_release_callbacks
+except Exception:  # pragma: no cover - makes the suite report a clean skip outside the app runtime
+    ViewerModel = None
+
+
+@dataclass
+class MouseEvent:
+    type: str
+    is_dragging: bool = False
+    modifiers: list[str] = field(default_factory=list)
+    position: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    pos: np.ndarray = field(default_factory=lambda: np.zeros(2))
+    view_direction: list[float] = field(default_factory=lambda: [1.0, 0.0, 0.0])
+    up_direction: list[float] = field(default_factory=lambda: [0.0, 1.0, 0.0])
+    dims_displayed: list[int] = field(default_factory=lambda: [0, 1, 2])
+
+
+def mouse_event(**kwargs):
+    return ReadOnlyWrapper(MouseEvent(**kwargs), exceptions=("handled",))
+
+
+def make_cell(index: int) -> ManualCell:
+    return ManualCell(
+        name=f"M{index:04d}",
+        frame=0,
+        category="mature",
+        x=float(8 + index % 16),
+        y=float(8 + (index // 16) % 16),
+        z=float(4 + (index // 256) % 8),
+        a=4.0,
+        b=3.0,
+        c=2.0,
+    )
+
+
+class GeometryPerformanceTests(unittest.TestCase):
+    def test_ring_samples_are_cached_and_gpu_friendly(self) -> None:
+        cell = make_cell(0)
+        first_samples = _ring_samples(16, 1)
+        second_samples = _ring_samples(16, 1)
+        self.assertIs(first_samples, second_samples)
+        rings = make_cell_rings(cell, segments=16, rings_per_axis=1)
+        self.assertEqual(len(rings), 3)
+        self.assertTrue(all(ring.dtype == np.float32 for ring in rings))
+
+
+@unittest.skipIf(ViewerModel is None, "Napari runtime is not available")
+class EditLayerPerformanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_editor(self, cell_count: int) -> InitialStateBuilder:
+        editor = InitialStateBuilder()
+        editor.volume = np.zeros((16, 32, 32), dtype=np.uint8)
+        editor.volume_path = Path("/tmp/cell_genesis_performance_test.tif")
+        editor.cells = [make_cell(index) for index in range(cell_count)]
+        editor.selected_index = cell_count // 2
+        editor._interaction_mode = "edit"
+        editor.napari_viewer = ViewerModel(ndisplay=3)
+        editor._sync_napari_volume(force=False)
+        editor._sync_napari_cells()
+        return editor
+
+    def test_static_layers_exclude_selected_cell_at_1000_cells(self) -> None:
+        editor = self.make_editor(1000)
+        try:
+            self.assertNotIn(editor.selected_index, editor._center_layer_cell_indices)
+            self.assertNotIn(editor.selected_cell.name, editor._manual_ring_cell_ids)
+            self.assertEqual(len(editor._center_layer_cell_indices), 999)
+            self.assertEqual(len(editor._manual_ring_cell_ids), 999 * 3)
+        finally:
+            editor.close()
+
+    def test_selection_change_rebuilds_only_affected_background_chunk(self) -> None:
+        editor = self.make_editor(1000)
+        try:
+            writes = {name: 0 for name in editor._background_ring_layer_names()}
+            for layer_name in writes:
+                editor.napari_viewer.layers[layer_name].events.data.connect(
+                    lambda event, name=layer_name: writes.__setitem__(name, writes[name] + 1)
+                )
+            editor._select_existing_cell(editor.selected_index + 1)
+            changed_layers = [name for name, count in writes.items() if count]
+            self.assertEqual(len(changed_layers), 1)
+
+            writes = {name: 0 for name in editor._background_ring_layer_names()}
+            for layer_name in writes:
+                editor.napari_viewer.layers[layer_name].events.data.connect(
+                    lambda event, name=layer_name: writes.__setitem__(name, writes[name] + 1)
+                )
+            editor._select_existing_cell(editor.selected_index + 100)
+            changed_layers = [name for name, count in writes.items() if count]
+            self.assertEqual(len(changed_layers), 2)
+
+            layer_names = [layer.name for layer in editor.napari_viewer.layers]
+            highest_background = max(layer_names.index(name) for name in editor._background_ring_layer_names())
+            self.assertLess(highest_background, layer_names.index("selected ellipsoid rings"))
+            self.assertLess(layer_names.index("selected XYZ axes"), layer_names.index("manual cell centers"))
+            self.assertLess(
+                layer_names.index("manual cell centers"),
+                layer_names.index("selected 3D center and XYZ handles"),
+            )
+        finally:
+            editor.close()
+
+    def test_chunk_opacity_and_visibility_do_not_leave_stale_layers(self) -> None:
+        editor = self.make_editor(300)
+        try:
+            self.assertEqual(len(editor._background_ring_layer_names()), 5)
+            writes = {"background": 0}
+            for layer_name in editor._background_ring_layer_names():
+                editor.napari_viewer.layers[layer_name].events.data.connect(
+                    lambda event: writes.__setitem__("background", writes["background"] + 1)
+                )
+            editor.ellipsoid_opacity.setValue(0.4)
+            self.assertEqual(writes["background"], 0)
+            for layer_name in editor._background_ring_layer_names():
+                self.assertAlmostEqual(editor.napari_viewer.layers[layer_name].opacity, 0.4)
+
+            editor.ellipsoid_visibility_button.setChecked(False)
+            editor.toggle_ellipsoid_shells()
+            self.assertEqual(editor._background_ring_layer_names(), [])
+            editor.ellipsoid_visibility_button.setChecked(True)
+            editor.toggle_ellipsoid_shells()
+            self.assertEqual(len(editor._background_ring_layer_names()), 5)
+        finally:
+            editor.close()
+
+    def test_live_drag_never_writes_static_layers(self) -> None:
+        editor = self.make_editor(300)
+        try:
+            viewer = editor.napari_viewer
+            control = viewer.layers["selected 3D center and XYZ handles"]
+            centers = viewer.layers["manual cell centers"]
+            writes = {"background": 0, "centers": 0}
+            for layer_name in editor._background_ring_layer_names():
+                viewer.layers[layer_name].events.data.connect(
+                    lambda event: writes.__setitem__("background", writes["background"] + 1)
+                )
+            centers.events.data.connect(lambda event: writes.__setitem__("centers", writes["centers"] + 1))
+
+            start_x = editor.selected_cell.x
+            start_radii = (editor.selected_cell.a, editor.selected_cell.b, editor.selected_cell.c)
+            editor._start_control_drag(0)
+            for offset in range(1, 11):
+                moved = np.asarray(control.data, dtype=np.float32).copy()
+                moved[0, 2] += 0.1 * offset
+                control.data = moved  # simulate Napari's native Points mover
+                editor._sync_live_control_drag(0)
+
+            editor._sync_live_control_drag(0, finalize=True)
+            self.assertEqual(writes, {"background": 0, "centers": 0})
+            self.assertIsNone(editor._dragging_control_point)
+            self.assertFalse(editor._drag_feedback_timer.isActive())
+            self.assertFalse(editor._background_ring_refresh_timer.isActive())
+            self.assertGreater(editor.selected_cell.x, start_x)
+            self.assertEqual((editor.selected_cell.a, editor.selected_cell.b, editor.selected_cell.c), start_radii)
+        finally:
+            editor.close()
+
+    def test_axis_handle_changes_only_its_radius(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            control = editor.napari_viewer.layers["selected 3D center and XYZ handles"]
+            before = (editor.selected_cell.a, editor.selected_cell.b, editor.selected_cell.c)
+            moved = np.asarray(control.data, dtype=np.float32).copy()
+            moved[2, 2] += 2.0
+            editor._start_control_drag(2)
+            control.data = moved
+            editor._sync_live_control_drag(2, finalize=True)
+            after = (editor.selected_cell.a, editor.selected_cell.b, editor.selected_cell.c)
+            self.assertGreater(after[0], before[0])
+            self.assertEqual(after[1:], before[1:])
+        finally:
+            editor.close()
+
+    def test_native_points_drag_runs_before_custom_generator(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            layer = editor.napari_viewer.layers["selected 3D center and XYZ handles"]
+            for mode in ("view", "edit", "view", "edit"):
+                editor.set_interaction_mode(mode)
+                callbacks = list(layer.mouse_drag_callbacks)
+                custom_indices = [
+                    index
+                    for index, callback in enumerate(callbacks)
+                    if getattr(callback, "__self__", None) is editor
+                    and getattr(callback, "__func__", None) is InitialStateBuilder._on_control_layer_drag
+                ]
+                self.assertEqual(len(custom_indices), 1)
+                self.assertEqual(custom_indices[0], len(callbacks) - 1)
+                if mode == "edit":
+                    native_index = next(
+                        index for index, callback in enumerate(callbacks) if callback.__name__ == "select"
+                    )
+                    self.assertLess(native_index, custom_indices[0])
+            self.assertTrue(inspect.isgeneratorfunction(InitialStateBuilder._on_control_layer_drag))
+        finally:
+            editor.close()
+
+    def test_real_napari_press_move_release_finishes_drag(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            layer = editor.napari_viewer.layers["selected 3D center and XYZ handles"]
+            position = tuple(float(value) for value in layer.data[0])
+            centers = editor.napari_viewer.layers["manual cell centers"]
+            writes = {"background": 0, "centers": 0}
+            for layer_name in editor._background_ring_layer_names():
+                editor.napari_viewer.layers[layer_name].events.data.connect(
+                    lambda event: writes.__setitem__("background", writes["background"] + 1)
+                )
+            centers.events.data.connect(lambda event: writes.__setitem__("centers", writes["centers"] + 1))
+
+            mouse_press_callbacks(layer, mouse_event(type="mouse_press", position=position))
+            self.assertIsNotNone(editor._dragging_control_point)
+            mouse_move_callbacks(
+                layer,
+                mouse_event(type="mouse_move", position=position, is_dragging=True),
+            )
+            editor._flush_pending_drag_feedback()
+            mouse_release_callbacks(layer, mouse_event(type="mouse_release", position=position))
+
+            self.assertIsNone(editor._dragging_control_point)
+            self.assertFalse(editor._drag_feedback_timer.isActive())
+            self.assertEqual(writes, {"background": 0, "centers": 0})
+        finally:
+            editor.close()
+
+    def test_same_tiff_volume_is_not_added_twice(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            layer = editor._napari_volume_layer()
+            editor._sync_napari_volume(force=False)
+            self.assertIs(editor._napari_volume_layer(), layer)
+            image_layers = [candidate for candidate in editor.napari_viewer.layers if candidate.name == "real frame volume"]
+            self.assertEqual(len(image_layers), 1)
+        finally:
+            editor.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

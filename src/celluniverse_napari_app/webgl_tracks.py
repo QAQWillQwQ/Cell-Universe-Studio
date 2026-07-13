@@ -1,0 +1,534 @@
+from __future__ import annotations
+
+import functools
+import json
+import shutil
+import socket
+import socketserver
+import sys
+import threading
+import urllib.parse
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+
+
+PROJECT_ROOT = Path("/Users/wangyiding/CellUniverse")
+DEFAULT_INTRACKTIVE_ROOT = PROJECT_ROOT / "inTRACKtive"
+DEFAULT_VIEWER_PORT = 5177
+DEFAULT_DATA_PORT = 8027
+DEFAULT_REMOTE_ZARR = "https://public.czbiohub.org/royerlab/zoo/Zebrafish/tracks_zebrafish_bundle.zarr/"
+
+
+def import_qt_webengine_widgets():
+    """Load QtWebEngine only when the WebGL page is actually opened.
+
+    QtWebEngine embeds Chromium and initializes separate OpenGL resources. If
+    this import happens during normal app startup, it can corrupt napari/VisPy
+    rendering in the Cell Initializer page on some macOS setups. Keeping the
+    import lazy lets the scientific napari workflow start with a clean GL stack.
+    """
+    try:
+        from PyQt5 import QtWebEngineWidgets
+    except Exception as exc:  # pragma: no cover - depends on the local Qt install.
+        return None, exc
+    return QtWebEngineWidgets, None
+
+
+class ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+
+
+class CORSRequestHandler(SimpleHTTPRequestHandler):
+    """Serve local Zarr files in a way the embedded browser can read."""
+
+    def __init__(self, *args, enable_logging: bool = False, **kwargs) -> None:
+        self.enable_logging = enable_logging
+        super().__init__(*args, **kwargs)
+
+    def end_headers(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "*")
+        super().end_headers()
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, format: str, *args) -> None:
+        if self.enable_logging:
+            super().log_message(format, *args)
+
+
+def find_available_port(starting_port: int) -> int:
+    port = starting_port
+    while True:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sock.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+        port += 1
+
+
+class WebGLTracksPanel(QtWidgets.QWidget):
+    """Embed the local inTRACKtive WebGL viewer inside Cell Genesis Studio.
+
+    This page deliberately targets track point clouds and lineage paths first.
+    Raw TIFF volume rendering needs a separate WebGL volume renderer and should
+    not be mixed into this initial integration.
+    """
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.viewer_process: QtCore.QProcess | None = None
+        self.install_process: QtCore.QProcess | None = None
+        self.data_server: ThreadingHTTPServer | None = None
+        self.data_server_thread: threading.Thread | None = None
+        self.data_server_root: Path | None = None
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(12)
+
+        splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+        layout.addWidget(splitter, 1)
+
+        controls_scroll = QtWidgets.QScrollArea()
+        controls_scroll.setWidgetResizable(True)
+        controls_scroll.setObjectName("ControlsScroll")
+        controls_scroll.setMinimumWidth(430)
+        controls_scroll.setMaximumWidth(560)
+
+        controls = QtWidgets.QWidget()
+        controls.setObjectName("ControlPanel")
+        controls_layout = QtWidgets.QVBoxLayout(controls)
+        controls_layout.setContentsMargins(12, 12, 12, 12)
+        controls_layout.setSpacing(14)
+
+        summary = QtWidgets.QLabel(
+            "WebGL Track Viewer embeds the local inTRACKtive frontend. It uses the local browser GPU for "
+            "fast point cloud and lineage track visualization. It is not a raw TIFF volume renderer yet."
+        )
+        summary.setObjectName("WorkflowLabel")
+        summary.setWordWrap(True)
+        controls_layout.addWidget(summary)
+
+        viewer_box = QtWidgets.QGroupBox("Step 1: inTRACKtive viewer")
+        viewer_form = QtWidgets.QFormLayout(viewer_box)
+        self.repo_line = QtWidgets.QLineEdit(str(DEFAULT_INTRACKTIVE_ROOT))
+        viewer_form.addRow("repo folder", self._path_picker(self.repo_line, folder=True))
+
+        self.viewer_port = QtWidgets.QSpinBox()
+        self.viewer_port.setRange(1024, 65535)
+        self.viewer_port.setValue(DEFAULT_VIEWER_PORT)
+        viewer_form.addRow("viewer port", self.viewer_port)
+
+        viewer_buttons = QtWidgets.QGridLayout()
+        self.install_btn = QtWidgets.QPushButton("Install npm deps")
+        self.install_webengine_btn = QtWidgets.QPushButton("Install PyQtWebEngine")
+        self.start_btn = QtWidgets.QPushButton("Start embedded viewer")
+        self.reload_btn = QtWidgets.QPushButton("Reload viewer")
+        self.external_btn = QtWidgets.QPushButton("Open in browser")
+        self.stop_btn = QtWidgets.QPushButton("Stop viewer")
+        self.stop_btn.setEnabled(False)
+        self.install_btn.clicked.connect(self.install_dependencies)
+        self.install_webengine_btn.clicked.connect(self.install_pyqt_webengine)
+        self.start_btn.clicked.connect(self.start_viewer)
+        self.reload_btn.clicked.connect(self.load_viewer)
+        self.external_btn.clicked.connect(self.open_external_browser)
+        self.stop_btn.clicked.connect(self.stop_viewer)
+        viewer_buttons.addWidget(self.install_btn, 0, 0)
+        viewer_buttons.addWidget(self.install_webengine_btn, 0, 1)
+        viewer_buttons.addWidget(self.start_btn, 1, 0)
+        viewer_buttons.addWidget(self.reload_btn, 1, 1)
+        viewer_buttons.addWidget(self.external_btn, 2, 0)
+        viewer_buttons.addWidget(self.stop_btn, 2, 1)
+        viewer_form.addRow(viewer_buttons)
+        controls_layout.addWidget(viewer_box)
+
+        data_box = QtWidgets.QGroupBox("Step 2: Track Zarr data")
+        data_form = QtWidgets.QFormLayout(data_box)
+        self.zarr_line = QtWidgets.QLineEdit()
+        data_form.addRow("local zarr", self._path_picker(self.zarr_line, folder=True))
+        self.data_url_line = QtWidgets.QLineEdit()
+        self.data_url_line.setPlaceholderText("Leave empty to use the inTRACKtive default dataset.")
+        data_form.addRow("data url", self.data_url_line)
+
+        data_buttons = QtWidgets.QGridLayout()
+        self.serve_zarr_btn = QtWidgets.QPushButton("Serve selected Zarr")
+        self.use_demo_btn = QtWidgets.QPushButton("Use official demo")
+        self.clear_data_btn = QtWidgets.QPushButton("Use viewer default")
+        self.stop_data_btn = QtWidgets.QPushButton("Stop data server")
+        self.stop_data_btn.setEnabled(False)
+        self.serve_zarr_btn.clicked.connect(self.serve_selected_zarr)
+        self.use_demo_btn.clicked.connect(lambda: self.data_url_line.setText(DEFAULT_REMOTE_ZARR))
+        self.clear_data_btn.clicked.connect(self.data_url_line.clear)
+        self.stop_data_btn.clicked.connect(self.stop_data_server)
+        data_buttons.addWidget(self.serve_zarr_btn, 0, 0)
+        data_buttons.addWidget(self.use_demo_btn, 0, 1)
+        data_buttons.addWidget(self.clear_data_btn, 1, 0)
+        data_buttons.addWidget(self.stop_data_btn, 1, 1)
+        data_form.addRow(data_buttons)
+        controls_layout.addWidget(data_box)
+
+        note_box = QtWidgets.QGroupBox("Scope note")
+        note_layout = QtWidgets.QVBoxLayout(note_box)
+        note = QtWidgets.QLabel(
+            "This page is the safe first step for inTRACKtive integration. TIFF volume rendering in WebGL is "
+            "possible, but it needs a new volume texture pipeline, chunk loading, transfer functions, and GPU "
+            "ray marching. It should be built as a separate viewer mode after the track workflow is stable."
+        )
+        note.setWordWrap(True)
+        note_layout.addWidget(note)
+        controls_layout.addWidget(note_box)
+
+        log_box = QtWidgets.QGroupBox("Runtime log")
+        log_layout = QtWidgets.QVBoxLayout(log_box)
+        self.log = QtWidgets.QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(3000)
+        log_layout.addWidget(self.log)
+        controls_layout.addWidget(log_box, 1)
+
+        controls_scroll.setWidget(controls)
+        splitter.addWidget(controls_scroll)
+
+        viewer_panel = QtWidgets.QFrame()
+        viewer_panel.setObjectName("NapariFrame")
+        viewer_layout = QtWidgets.QVBoxLayout(viewer_panel)
+        viewer_layout.setContentsMargins(12, 12, 12, 12)
+        viewer_layout.setSpacing(8)
+        title = QtWidgets.QLabel("Embedded WebGL Track Workspace")
+        title.setObjectName("WorkflowLabel")
+        viewer_layout.addWidget(title)
+
+        qt_webengine_widgets, webengine_error = import_qt_webengine_widgets()
+        if qt_webengine_widgets is None:
+            self.web_view = None
+            fallback = QtWidgets.QPlainTextEdit()
+            fallback.setReadOnly(True)
+            fallback.setPlainText(
+                "PyQtWebEngine is not available in this Python environment.\n\n"
+                "Click Install PyQtWebEngine, then restart Cell Genesis Studio.\n\n"
+                "Terminal command:\n"
+                f"{sys.executable} -m pip install --force-reinstall --no-user PyQtWebEngine==5.15.7\n\n"
+                f"Import error:\n{webengine_error}\n\n"
+                "You can still use Open in browser after starting the viewer."
+            )
+            viewer_layout.addWidget(fallback, 1)
+        else:
+            self.web_view = qt_webengine_widgets.QWebEngineView()
+            settings = self.web_view.settings()
+            for attribute_name in ("WebGLEnabled", "Accelerated2dCanvasEnabled"):
+                attribute = getattr(qt_webengine_widgets.QWebEngineSettings, attribute_name, None)
+                if attribute is not None:
+                    settings.setAttribute(attribute, True)
+            self.web_view.loadFinished.connect(self._web_view_load_finished)
+            self.web_view.setHtml(self._placeholder_html("Click Start embedded viewer to launch local inTRACKtive."))
+            viewer_layout.addWidget(self.web_view, 1)
+
+        splitter.addWidget(viewer_panel)
+        splitter.setSizes([470, 1180])
+        self._log("WebGL Tracks page ready.")
+        self._log("First run needs npm install inside the inTRACKtive repo if node_modules is missing.")
+
+    def _path_picker(
+        self,
+        line: QtWidgets.QLineEdit,
+        *,
+        folder: bool = False,
+    ) -> QtWidgets.QWidget:
+        box = QtWidgets.QWidget()
+        layout = QtWidgets.QHBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        button = QtWidgets.QPushButton("Browse")
+
+        def choose() -> None:
+            current = line.text() or str(PROJECT_ROOT)
+            if folder:
+                path = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose folder", current)
+            else:
+                path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Choose file", current, "All files (*)")
+            if path:
+                line.setText(path)
+
+        button.clicked.connect(choose)
+        layout.addWidget(line, 1)
+        layout.addWidget(button)
+        return box
+
+    def _placeholder_html(self, message: str) -> str:
+        safe_message = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return f"""
+        <!doctype html>
+        <html>
+        <body style="margin:0;background:#050506;color:#f2f2f3;font-family:-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;">
+          <div style="height:100vh;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;">
+            <div>
+              <h1 style="font-size:28px;margin:0 0 10px;">Cell Genesis Studio WebGL Tracks</h1>
+              <p style="font-size:15px;color:#b8b9bd;max-width:720px;line-height:1.45;">{safe_message}</p>
+            </div>
+          </div>
+        </body>
+        </html>
+        """
+
+    def _viewer_root(self) -> Path:
+        return Path(self.repo_line.text()).expanduser()
+
+    def _viewer_base_url(self) -> str:
+        return f"http://127.0.0.1:{self.viewer_port.value()}/"
+
+    def _npm_program(self) -> str | None:
+        npm = shutil.which("npm")
+        if npm:
+            return npm
+        for candidate in ("/opt/homebrew/bin/npm", "/usr/local/bin/npm"):
+            if Path(candidate).is_file():
+                return candidate
+        return None
+
+    def _node_program(self) -> str | None:
+        node = shutil.which("node")
+        if node:
+            return node
+        for candidate in ("/opt/homebrew/bin/node", "/usr/local/bin/node"):
+            if Path(candidate).is_file():
+                return candidate
+        return None
+
+    def _vite_program(self) -> Path | None:
+        root = self._viewer_root()
+        for candidate in (
+            root / "node_modules" / ".bin" / "vite",
+            root / "node_modules" / "vite" / "bin" / "vite.js",
+        ):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def _viewer_url(self) -> str:
+        data_url = self.data_url_line.text().strip()
+        if not data_url:
+            return self._viewer_base_url()
+        viewer_state = {
+            "dataUrl": data_url,
+            "curTime": 0,
+            "minTime": -6,
+            "maxTime": 5,
+            "maxPointsPerTimepoint": 0,
+            "pointBrightness": 1.0,
+            "selectedPointIds": [],
+            "showTracks": True,
+            "showTrackHighlights": True,
+            "cameraPosition": [-4, 0, 0],
+            "cameraTarget": [0, 0, 0],
+            "pointSize": 0.1,
+            "trackWidthFactor": 1,
+            "colorBy": False,
+            "colorByEvent": {
+                "name": "uniform",
+                "label": 0,
+                "type": "default",
+                "action": "default",
+                "numCategorical": None,
+            },
+            "colormapTracks": "coolwarm",
+            "colormapCellsCategorical": "glasbey",
+            "colormapCellsContinuous": "viridis",
+            "selectionMode": "BOX",
+            "sphereSelector": {
+                "position": [0, 0, 0],
+                "scale": [1, 1, 1],
+                "rotation": [0, 0, 0],
+                "visible": False,
+            },
+        }
+        encoded = urllib.parse.urlencode(
+            {"viewerState": json.dumps(viewer_state, separators=(",", ":"))}
+        )
+        return f"{self._viewer_base_url()}#{encoded}"
+
+    def install_dependencies(self) -> None:
+        root = self._viewer_root()
+        if not (root / "package.json").is_file():
+            self._log(f"Cannot find package.json in {root}")
+            return
+        if self.install_process is not None:
+            self._log("npm install is already running.")
+            return
+        npm = self._npm_program()
+        if npm is None:
+            self._log("Cannot find npm. Install Node.js or add npm to PATH.")
+            return
+        self._log(f"$ cd {root}")
+        self._log("$ npm ci --cache /tmp/cell_genesis_npm_cache --logs-dir /tmp/cell_genesis_npm_logs")
+        self.install_process = QtCore.QProcess(self)
+        self.install_process.setProgram(npm)
+        self.install_process.setArguments(
+            [
+                "ci",
+                "--cache",
+                "/tmp/cell_genesis_npm_cache",
+                "--logs-dir",
+                "/tmp/cell_genesis_npm_logs",
+            ]
+        )
+        self.install_process.setWorkingDirectory(str(root))
+        self.install_process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.install_process.readyReadStandardOutput.connect(self._read_install_output)
+        self.install_process.finished.connect(self._install_finished)
+        self.install_btn.setEnabled(False)
+        self.install_process.start()
+
+    def install_pyqt_webengine(self) -> None:
+        if self.install_process is not None:
+            self._log("An install process is already running.")
+            return
+        self._log(f"$ {sys.executable} -m pip install --force-reinstall --no-user PyQtWebEngine==5.15.7")
+        self._log("[APP] Restart Cell Genesis Studio after this install finishes.")
+        self.install_process = QtCore.QProcess(self)
+        self.install_process.setProgram(sys.executable)
+        self.install_process.setArguments(
+            ["-m", "pip", "install", "--force-reinstall", "--no-user", "PyQtWebEngine==5.15.7"]
+        )
+        self.install_process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.install_process.readyReadStandardOutput.connect(self._read_install_output)
+        self.install_process.finished.connect(self._install_finished)
+        self.install_webengine_btn.setEnabled(False)
+        self.install_process.start()
+
+    def start_viewer(self) -> None:
+        root = self._viewer_root()
+        if not (root / "package.json").is_file():
+            self._log(f"Cannot start viewer. Missing package.json: {root}")
+            return
+        vite = self._vite_program()
+        if vite is None:
+            self._log("inTRACKtive JavaScript dependencies are missing or incomplete.")
+            self._log("Click Install npm deps, or run this in Terminal:")
+            self._log(f"cd {root} && npm ci --cache /tmp/cell_genesis_npm_cache --logs-dir /tmp/cell_genesis_npm_logs")
+            return
+        if self.viewer_process is not None:
+            self._log("Viewer process is already running; reloading the embedded page.")
+            self.load_viewer()
+            return
+        node = self._node_program()
+        if node is None:
+            self._log("Cannot find node. Install Node.js or add node to PATH.")
+            return
+
+        port = self.viewer_port.value()
+        self._log(f"$ cd {root}")
+        self._log(f"$ node {vite} --host 127.0.0.1 --port {port}")
+        self.viewer_process = QtCore.QProcess(self)
+        self.viewer_process.setProgram(node)
+        self.viewer_process.setArguments([str(vite), "--host", "127.0.0.1", "--port", str(port)])
+        self.viewer_process.setWorkingDirectory(str(root))
+        self.viewer_process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.viewer_process.readyReadStandardOutput.connect(self._read_viewer_output)
+        self.viewer_process.finished.connect(self._viewer_finished)
+        self.start_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.viewer_process.start()
+        QtCore.QTimer.singleShot(2500, self.load_viewer)
+
+    def stop_viewer(self) -> None:
+        if self.viewer_process is None:
+            return
+        self._log("[APP] stopping inTRACKtive dev server")
+        self.viewer_process.terminate()
+        QtCore.QTimer.singleShot(2500, self._kill_viewer_if_needed)
+
+    def _kill_viewer_if_needed(self) -> None:
+        if self.viewer_process is not None and self.viewer_process.state() != QtCore.QProcess.NotRunning:
+            self.viewer_process.kill()
+
+    def load_viewer(self) -> None:
+        url = self._viewer_url()
+        self._log(f"[APP] loading {url}")
+        if self.web_view is None:
+            return
+        self.web_view.load(QtCore.QUrl(url))
+
+    def _web_view_load_finished(self, ok: bool) -> None:
+        if ok:
+            self._log("[APP] embedded WebGL page loaded.")
+        else:
+            self._log("[APP] embedded WebGL page failed to load. Use Open in browser to separate WebGL from napari.")
+
+    def open_external_browser(self) -> None:
+        if self.viewer_process is None:
+            self.start_viewer()
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl(self._viewer_url()))
+
+    def serve_selected_zarr(self) -> None:
+        zarr_path = Path(self.zarr_line.text()).expanduser()
+        if not zarr_path.exists() or not zarr_path.is_dir():
+            self._log(f"Choose an existing .zarr directory first: {zarr_path}")
+            return
+        if zarr_path.suffix != ".zarr":
+            self._log("The selected folder does not end with .zarr. Serving it anyway, but inTRACKtive expects a Zarr bundle.")
+        self.stop_data_server()
+        port = find_available_port(DEFAULT_DATA_PORT)
+        root = zarr_path.parent
+        handler = functools.partial(CORSRequestHandler, directory=str(root), enable_logging=False)
+        self.data_server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+        self.data_server_root = root
+        self.data_server_thread = threading.Thread(target=self.data_server.serve_forever, daemon=True)
+        self.data_server_thread.start()
+        zarr_name = urllib.parse.quote(zarr_path.name)
+        data_url = f"http://127.0.0.1:{port}/{zarr_name}/"
+        self.data_url_line.setText(data_url)
+        self.stop_data_btn.setEnabled(True)
+        self._log(f"[APP] serving {root}")
+        self._log(f"[APP] data url set to {data_url}")
+
+    def stop_data_server(self) -> None:
+        if self.data_server is None:
+            return
+        self._log("[APP] stopping local Zarr data server")
+        self.data_server.shutdown()
+        self.data_server.server_close()
+        self.data_server = None
+        self.data_server_thread = None
+        self.data_server_root = None
+        self.stop_data_btn.setEnabled(False)
+
+    def _read_viewer_output(self) -> None:
+        if self.viewer_process is None:
+            return
+        text = bytes(self.viewer_process.readAllStandardOutput()).decode("utf-8", errors="replace")
+        if text:
+            self._log(text.rstrip())
+
+    def _read_install_output(self) -> None:
+        if self.install_process is None:
+            return
+        text = bytes(self.install_process.readAllStandardOutput()).decode("utf-8", errors="replace")
+        if text:
+            self._log(text.rstrip())
+
+    def _viewer_finished(self, exit_code: int, status: QtCore.QProcess.ExitStatus) -> None:
+        self._log(f"[APP] inTRACKtive viewer stopped exit={exit_code} status={status}")
+        self.viewer_process = None
+        self.start_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+
+    def _install_finished(self, exit_code: int, status: QtCore.QProcess.ExitStatus) -> None:
+        self._log(f"[APP] install process finished exit={exit_code} status={status}")
+        self.install_process = None
+        self.install_btn.setEnabled(True)
+        self.install_webengine_btn.setEnabled(True)
+
+    def _log(self, text: str) -> None:
+        self.log.appendPlainText(text)
+        self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        self.stop_data_server()
+        self.stop_viewer()
+        super().closeEvent(event)

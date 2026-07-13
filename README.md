@@ -6,6 +6,7 @@ Main goals:
 
 - Load CellUniverse `cells.csv`, real tif, synth tif, and fixed GT in one place.
 - Show prediction centers, GT centers, and ellipsoid wire outlines with a small number of Napari layers.
+- Embed the local inTRACKtive WebGL viewer for fast GPU point cloud and lineage track review.
 - Keep all prediction outlines in one Napari Shapes layer with per shape colors, instead of many color layers.
 - Export separate overlay files only for quick 2D or slice review without changing the original algorithm outputs.
 - Provide a base for MP4 and GIF export.
@@ -49,6 +50,29 @@ The Finder launched app writes its runtime log to:
 ```bash
 tail -f /tmp/cell_genesis_studio.log
 ```
+
+WebGL track viewer:
+
+- The `WebGL Tracks` page embeds the local `/Users/wangyiding/CellUniverse/inTRACKtive` frontend with `PyQtWebEngine`.
+- This viewer uses the local browser GPU through Three.js/WebGL. It is intended for cell center point clouds and lineage track paths, not raw TIFF volume rendering.
+- The app bundle normally runs with the `napari` conda environment, so that environment must have `PyQtWebEngine`:
+
+```bash
+conda activate napari
+python -m pip install --force-reinstall --no-user PyQtWebEngine==5.15.7
+```
+
+- The first WebGL run also needs JavaScript dependencies inside the local inTRACKtive repo:
+
+```bash
+cd /Users/wangyiding/CellUniverse/inTRACKtive
+npm ci --cache /tmp/cell_genesis_npm_cache --logs-dir /tmp/cell_genesis_npm_logs
+```
+
+- After that, open Cell Genesis Studio, go to `WebGL Tracks`, and click `Start embedded viewer`.
+- If you already have a local `tracks_bundle.zarr`, choose it in `Step 2` and click `Serve selected Zarr`. The app will serve that local folder with CORS headers and pass the generated local URL into inTRACKtive.
+- The WebGL page is loaded lazily because QtWebEngine/Chromium and napari/VisPy both use OpenGL resources. If you use WebGL Tracks and then see a corrupted napari canvas, restart the app before returning to TIFF editing.
+- Raw TIFF GPU volume rendering is a separate future viewer mode. It should use WebGL volume textures and transfer functions instead of trying to force inTRACKtive's track point cloud renderer to behave like napari.
 
 Manual initial cell setup now uses an embedded 3D editing workflow:
 

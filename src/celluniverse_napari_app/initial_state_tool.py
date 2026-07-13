@@ -4,7 +4,6 @@ import csv
 import math
 import os
 import re
-import time
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -104,6 +103,7 @@ DEFAULT_ELLIPSOID_OPACITY = 1.0
 DEFAULT_CENTER_POINT_SIZE = 5
 BACKGROUND_RING_SEGMENTS = 24
 BACKGROUND_RINGS_PER_AXIS = 1
+BACKGROUND_CELLS_PER_LAYER = 64
 SELECTED_RING_SEGMENTS = 48
 SELECTED_RINGS_PER_AXIS = 3
 DRAG_RING_SEGMENTS = 16
@@ -394,8 +394,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drag_mode: tuple[str, str] | None = None
         self._dragging_control_point: int | None = None
         self._control_drag_callback_installed = False
+        self._control_drag_layer = None
         self.napari_viewer = None
         self._napari_volume_path: Path | None = None
+        self._napari_volume_data_id: int | None = None
         self._napari_volume_layer_name: str | None = None
         self._syncing_napari = False
         self._napari_keys_bound = False
@@ -406,6 +408,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._interaction_mode = "view"
         self._napari_auto_mouse_bound = False
         self._background_rings_dirty = True
+        self._background_selected_cell_id: str | None = None
+        self._background_selected_cell_index: int | None = None
+        self._background_ring_layer_cells: dict[str, list[str]] = {}
         self._manual_ring_cell_ids: list[str] = []
         self._center_layer_cell_indices: list[int] = []
         self._busy_dialog: QtWidgets.QDialog | None = None
@@ -415,8 +420,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_preset_config: Path = DEFAULT_CELL_LUMEN_CONFIG
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
-        self._last_drag_tick = 0.0
-        self._drag_update_enabled = True
+        self._drag_update_enabled = False
+        self._pending_drag_moved_index: int | None = None
         self._last_world_click_position: tuple[float, float, float] | None = None
         self._build_ui()
         self._napari_sync_timer = QtCore.QTimer(self)
@@ -425,6 +430,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._background_ring_refresh_timer = QtCore.QTimer(self)
         self._background_ring_refresh_timer.setSingleShot(True)
         self._background_ring_refresh_timer.timeout.connect(self._refresh_background_ring_layer)
+        self._drag_feedback_timer = QtCore.QTimer(self)
+        self._drag_feedback_timer.setSingleShot(True)
+        self._drag_feedback_timer.setInterval(max(1, int(round(1000.0 / DRAG_REFRESH_FPS))))
+        self._drag_feedback_timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self._drag_feedback_timer.timeout.connect(self._flush_pending_drag_feedback)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.setAcceptDrops(True)
         self._install_drop_event_filter()
@@ -900,18 +910,29 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return None
 
     def load_tif(self, path: Path) -> None:
+        self._stop_control_drag()
         self.volume = read_volume(path)
         self.volume_path = path
         self.tif_path.setText(str(path))
         self._manual_ring_cell_ids.clear()
-        self._apply_tif_voxel_size_if_available(path)
+        self._background_selected_cell_id = None
+        self._background_selected_cell_index = None
+        self._background_ring_layer_cells.clear()
+        voxel_spins = (self.voxel_x, self.voxel_y, self.voxel_z)
+        for spin in voxel_spins:
+            spin.blockSignals(True)
+        try:
+            self._apply_tif_voxel_size_if_available(path)
+        finally:
+            for spin in voxel_spins:
+                spin.blockSignals(False)
         match = "".join(ch if ch.isdigit() else " " for ch in path.stem).split()
         if match:
             self.frame_spin.setValue(int(match[-1]))
         self._cached_base.clear()
         self.cells.clear()
-        self._mark_background_rings_dirty()
         self.selected_index = -1
+        self._mark_background_rings_dirty()
         self.cell_list.clear()
         self.category_combo.setCurrentIndex(0)
         z, y, x = self.volume.shape
@@ -1295,8 +1316,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_background_rings_dirty()
         self._reload_list(select=min(self.selected_index, len(self.cells) - 1))
         self._append_auto_log(f"Cleaned {removed} auto detected cells.")
-        if removed:
-            self.update_napari_edit_layers()
 
     def load_initial_csv(self, path: Path) -> None:
         loaded: list[ManualCell] = []
@@ -1367,7 +1386,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._creating_candidate = False
 
     def _add_cell_or_pair_impl(self, category: str | None = None, *, center: tuple[float, float, float] | None = None) -> None:
-        self.open_napari_adjuster()
+        if self.napari_viewer is None:
+            self.open_napari_adjuster()
         category = category or self.category_combo.currentData()
         frame = self.frame_spin.value()
         x, y, z = self._candidate_center(center)
@@ -1501,9 +1521,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             removed_names = [current.name]
             del self.cells[self.selected_index]
         self.selected_index = -1
-        self._dragging_control_point = None
-        self._drag_update_enabled = False
-        self._last_drag_tick = 0.0
+        self._stop_control_drag()
         if self.napari_viewer is not None:
             for name in removed_names:
                 self._remove_manual_ring_entry(name)
@@ -1540,9 +1558,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         deleted_name = self.cells[self.selected_index].name
         del self.cells[self.selected_index]
         self._mark_background_rings_dirty()
-        self._dragging_control_point = None
-        self._drag_update_enabled = False
-        self._last_drag_tick = 0.0
+        self._stop_control_drag()
         if self.napari_viewer is not None:
             self._remove_napari_layer("selected 3D center and XYZ handles")
             self._remove_napari_layer("selected XYZ axes")
@@ -1553,7 +1569,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def select_relative(self, delta: int) -> None:
         if not self.cells:
             return
-        self._reload_list(select=max(0, min(len(self.cells) - 1, self.selected_index + delta)), refresh=False)
+        self._select_existing_cell(max(0, min(len(self.cells) - 1, self.selected_index + delta)))
+
+    def _select_existing_cell(self, index: int) -> None:
+        if not (0 <= index < len(self.cells)):
+            return
+        self.cell_list.blockSignals(True)
+        try:
+            self.cell_list.setCurrentRow(index)
+        finally:
+            self.cell_list.blockSignals(False)
+        self.select_cell(index)
 
     def select_cell(self, index: int) -> None:
         self.selected_index = index
@@ -1562,22 +1588,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _reload_list(self, select: int = -1, *, refresh: bool = True) -> None:
         self.cell_list.blockSignals(True)
-        self.cell_list.clear()
-        for cell in self.cells:
-            done = "✓" if cell.finalized else "…"
-            pair = f" {cell.pair_role}" if cell.pair_role else ""
-            self.cell_list.addItem(
-                f"{done} {cell.name}{pair}  {CATEGORY_DISPLAY[cell.category]}  "
-                f"x={cell.x:.1f} y={cell.y:.1f} z={cell.z:.1f}  "
-                f"a/b/c={cell.a:.1f}/{cell.b:.1f}/{cell.c:.1f}"
-            )
-        self.cell_list.blockSignals(False)
-        if self.cells:
-            select = max(0, min(len(self.cells) - 1, select))
-            self.cell_list.setCurrentRow(select)
-            self.selected_index = select
-        else:
-            self.selected_index = -1
+        try:
+            self.cell_list.clear()
+            for cell in self.cells:
+                done = "✓" if cell.finalized else "…"
+                pair = f" {cell.pair_role}" if cell.pair_role else ""
+                self.cell_list.addItem(
+                    f"{done} {cell.name}{pair}  {CATEGORY_DISPLAY[cell.category]}  "
+                    f"x={cell.x:.1f} y={cell.y:.1f} z={cell.z:.1f}  "
+                    f"a/b/c={cell.a:.1f}/{cell.b:.1f}/{cell.c:.1f}"
+                )
+            if self.cells:
+                select = max(0, min(len(self.cells) - 1, select))
+                self.cell_list.setCurrentRow(select)
+                self.selected_index = select
+            else:
+                self.selected_index = -1
+        finally:
+            self.cell_list.blockSignals(False)
         self._cell_to_controls()
         if refresh:
             self.refresh_views()
@@ -1611,16 +1639,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.volume = None
         self.volume_path = None
         self._napari_volume_path = None
+        self._napari_volume_data_id = None
         self._cached_base.clear()
         self.cells.clear()
         self.selected_index = -1
         self._manual_ring_cell_ids.clear()
+        self._background_selected_cell_id = None
+        self._background_selected_cell_index = None
+        self._background_ring_layer_cells.clear()
         self._center_layer_cell_indices.clear()
         self._last_control_data = None
         self._drag_mode = None
+        self._dragging_control_point = None
+        self._drag_update_enabled = False
+        self._pending_drag_moved_index = None
+        self._control_drag_callback_installed = False
+        self._control_drag_layer = None
         self._auto_detect_csv = None
         self._napari_volume_layer_name = None
         self._background_ring_refresh_timer.stop()
+        self._drag_feedback_timer.stop()
         self._napari_sync_timer.stop()
         self._background_rings_dirty = True
 
@@ -1671,7 +1709,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell.c = self.c_spin.value()
         self._clamp_cell_to_volume(cell)
         self._update_selected_list_item()
-        self._mark_background_rings_dirty(schedule=True)
         self.update_napari_edit_layers()
 
     def pick_coordinate(self, plane: str, u: float, v: float, phase: str) -> None:
@@ -1713,7 +1750,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._clamp_cell_to_volume(cell)
         self._cell_to_controls()
         self._update_selected_list_item()
-        self._mark_background_rings_dirty(schedule=True)
         self.update_napari_edit_layers()
         if phase == "release":
             self._drag_mode = None
@@ -1856,7 +1892,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._clamp_cell_to_volume(cell)
         self._cell_to_controls()
         self._update_selected_list_item()
-        self._mark_background_rings_dirty(schedule=True)
         self.update_napari_edit_layers()
 
     def scale_selected(self, delta: float) -> None:
@@ -1868,7 +1903,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell.c = max(1.0, cell.c + delta * 0.5)
         self._cell_to_controls()
         self._update_selected_list_item()
-        self._mark_background_rings_dirty(schedule=True)
         self.update_napari_edit_layers()
 
     def _clamp_cell_to_volume(self, cell: ManualCell) -> None:
@@ -1908,7 +1942,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._install_napari_key_bindings()
                 self._install_napari_auto_mouse_gate()
                 self._embed_napari_window()
-            self._sync_napari_volume(force=True)
+            # _sync_napari_volume already detects a changed path or missing
+            # layer.  Forcing here used to reload and re-upload the TIFF every
+            # time a cell was added or the editor was focused.
+            self._sync_napari_volume(force=False)
             self.sync_napari()
             self._embed_napari_window()
             if self.napari_viewer is not None and getattr(self.napari_viewer, "dims", None) is not None:
@@ -1962,17 +1999,33 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is None or self.volume is None or self.volume_path is None:
             return
         existing_layer = self._napari_volume_layer()
-        if not force and self._napari_volume_path == self.volume_path and existing_layer is not None:
+        if (
+            not force
+            and self._napari_volume_path == self.volume_path
+            and self._napari_volume_data_id == id(self.volume)
+            and existing_layer is not None
+        ):
             self._apply_volume_display_settings(existing_layer)
             return
 
         self._remove_napari_volume_layer()
-        loaded_layers = self.napari_viewer.open(str(self.volume_path))
-        if not loaded_layers:
-            raise RuntimeError(f"Napari could not open TIFF file: {self.volume_path}")
-        volume_layer = loaded_layers[0]
+        volume_kwargs = {
+            "name": "real frame volume",
+            "scale": self._layer_scale(),
+            "colormap": self.colormap_combo.currentText() if hasattr(self, "colormap_combo") else "viridis",
+            "rendering": "mip",
+            "interpolation3d": "linear",
+        }
+        try:
+            # Reuse the array already loaded for editing and bounds checks.
+            # viewer.open(path) loaded a second host copy of large TIFF stacks.
+            volume_layer = self.napari_viewer.add_image(self.volume, **volume_kwargs)
+        except TypeError:
+            volume_kwargs.pop("interpolation3d", None)
+            volume_layer = self.napari_viewer.add_image(self.volume, **volume_kwargs)
         self._napari_volume_layer_name = volume_layer.name
         self._napari_volume_path = self.volume_path
+        self._napari_volume_data_id = id(self.volume)
         self._apply_volume_display_settings(volume_layer)
 
     def _napari_volume_layer(self):
@@ -1991,6 +2044,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._remove_napari_layer(name)
         self._napari_volume_layer_name = None
         self._napari_volume_path = None
+        self._napari_volume_data_id = None
 
     def apply_colormap_to_volume(self) -> None:
         if self.napari_viewer is None:
@@ -1998,39 +2052,40 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer = self._napari_volume_layer()
         if layer is None:
             return
-        try:
-            layer.colormap = self.colormap_combo.currentText()
-        except Exception as exc:
-            self._log_napari_error("apply_colormap_to_volume", exc)
+        self._set_layer_attr_if_changed(layer, "colormap", self.colormap_combo.currentText())
 
     def _apply_volume_display_settings(self, layer) -> None:
-        try:
-            layer.scale = self._layer_scale()
-        except Exception as exc:
-            self._log_napari_error("apply_volume_scale", exc)
-        try:
-            layer.colormap = self.colormap_combo.currentText() if hasattr(self, "colormap_combo") else "viridis"
-        except Exception as exc:
-            self._log_napari_error("apply_volume_colormap", exc)
+        self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
+        self._set_layer_attr_if_changed(
+            layer,
+            "colormap",
+            self.colormap_combo.currentText() if hasattr(self, "colormap_combo") else "viridis",
+        )
+        self._set_layer_attr_if_changed(layer, "rendering", "mip")
         for attr in ("interpolation3d", "interpolation2d"):
-            try:
-                setattr(layer, attr, "linear")
-            except Exception:
-                pass
+            self._set_layer_attr_if_changed(layer, attr, "linear")
 
     def set_ellipsoid_opacity_from_slider(self, value: int) -> None:
         if hasattr(self, "ellipsoid_opacity"):
             self.ellipsoid_opacity.blockSignals(True)
             self.ellipsoid_opacity.setValue(float(value) / 100.0)
             self.ellipsoid_opacity.blockSignals(False)
-        self.update_napari_edit_layers()
+        self._apply_ellipsoid_opacity_to_layers()
 
     def set_ellipsoid_opacity_from_spin(self, value: float) -> None:
         if hasattr(self, "ellipsoid_opacity_slider"):
             self.ellipsoid_opacity_slider.blockSignals(True)
             self.ellipsoid_opacity_slider.setValue(int(round(float(value) * 100)))
             self.ellipsoid_opacity_slider.blockSignals(False)
-        self.update_napari_edit_layers()
+        self._apply_ellipsoid_opacity_to_layers()
+
+    def _apply_ellipsoid_opacity_to_layers(self) -> None:
+        if self.napari_viewer is None:
+            return
+        opacity = self.ellipsoid_opacity.value()
+        for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings"]:
+            if layer_name in self.napari_viewer.layers:
+                self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "opacity", opacity)
 
     def _ellipsoid_shells_visible(self) -> bool:
         return not hasattr(self, "ellipsoid_visibility_button") or self.ellipsoid_visibility_button.isChecked()
@@ -2052,28 +2107,41 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.update_napari_edit_layers()
                 self._refresh_background_ring_layer()
             else:
-                self._remove_napari_layer("manual ellipsoid rings")
+                self._remove_background_ring_layers()
                 self._remove_napari_layer("selected ellipsoid rings")
                 self._remove_napari_layer("selected XYZ axes")
 
     def toggle_cell_centers(self) -> None:
         visible = self._cell_centers_visible()
         self.center_visibility_button.setText("Hide Cell Centers" if visible else "Show Cell Centers")
-        self.update_napari_edit_layers()
+        self._apply_center_point_style_to_layers()
 
     def set_center_point_size_from_slider(self, value: int) -> None:
         if hasattr(self, "center_point_size"):
             self.center_point_size.blockSignals(True)
             self.center_point_size.setValue(int(value))
             self.center_point_size.blockSignals(False)
-        self.update_napari_edit_layers()
+        self._apply_center_point_style_to_layers()
 
     def set_center_point_size_from_spin(self, value: int) -> None:
         if hasattr(self, "center_point_size_slider"):
             self.center_point_size_slider.blockSignals(True)
             self.center_point_size_slider.setValue(int(value))
             self.center_point_size_slider.blockSignals(False)
-        self.update_napari_edit_layers()
+        self._apply_center_point_style_to_layers()
+
+    def _apply_center_point_style_to_layers(self) -> None:
+        if self.napari_viewer is None:
+            return
+        scale = self._layer_scale()
+        self._sync_center_point_layer(scale)
+        layer_name = "selected 3D center and XYZ handles"
+        if layer_name in self.napari_viewer.layers:
+            _, colors, sizes = self._selected_control_points()
+            layer = self.napari_viewer.layers[layer_name]
+            self._set_layer_attr_if_changed(layer, "face_color", self._napari_color_argument(colors))
+            self._set_layer_attr_if_changed(layer, "size", np.asarray(sizes, dtype=float))
+            self._style_high_priority_point_layer(layer)
 
     def _sync_napari_cells(self) -> None:
         assert self.napari_viewer is not None
@@ -2083,8 +2151,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sync_center_point_layer(scale)
 
             control_points, control_colors, control_sizes = self._selected_control_points()
-            self._control_drag_callback_installed = False
             if control_points:
+                control_layer_existed = "selected 3D center and XYZ handles" in self.napari_viewer.layers
                 control_layer = self._replace_points_layer(
                     "selected 3D center and XYZ handles",
                     np.asarray(control_points, dtype=float),
@@ -2095,7 +2163,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if control_layer is not None:
                     self._style_high_priority_point_layer(control_layer)
                     self._set_layer_mode(control_layer, "select")
-                    self._connect_napari_event(control_layer, "data", self._napari_controls_changed)
+                    if not control_layer_existed:
+                        self._connect_napari_event(control_layer, "data", self._napari_controls_changed)
                     self._attach_control_layer_drag_callback(control_layer)
                     try:
                         self.napari_viewer.layers.selection.active = control_layer
@@ -2119,10 +2188,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         if LEGACY_FINALIZED_CENTER_LAYER_NAME in self.napari_viewer.layers:
             self._remove_napari_layer(LEGACY_FINALIZED_CENTER_LAYER_NAME)
-        center_items = [(index, cell) for index, cell in enumerate(self.cells)]
+        # The selected center already lives in the tiny control layer.  Keeping
+        # it out of this static layer means a live drag never uploads all N
+        # centers just to move one point.
+        center_items = [
+            (index, cell)
+            for index, cell in enumerate(self.cells)
+            if index != self.selected_index
+        ]
         center_cells = [cell for _, cell in center_items]
         self._center_layer_cell_indices = [index for index, _ in center_items]
-        centers = np.asarray([[cell.z, cell.y, cell.x] for cell in center_cells], dtype=float)
+        centers = np.asarray([[cell.z, cell.y, cell.x] for cell in center_cells], dtype=np.float32)
         colors = [(1.0, 0.04, 0.02, 0.94) for _ in center_cells]
         sizes = [float(self._center_point_size_value()) for _ in center_cells]
         if not center_cells:
@@ -2130,13 +2206,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         if MANUAL_CENTER_LAYER_NAME in self.napari_viewer.layers:
             centers_layer = self.napari_viewer.layers[MANUAL_CENTER_LAYER_NAME]
-            centers_layer.data = centers
-            centers_layer.scale = scale
-            try:
-                centers_layer.face_color = self._napari_color_argument(colors)
-                centers_layer.size = np.asarray(sizes, dtype=float)
-            except Exception:
-                pass
+            current_centers = np.asarray(centers_layer.data)
+            if current_centers.shape != centers.shape or not np.array_equal(current_centers, centers):
+                centers_layer.data = centers
+            self._set_layer_attr_if_changed(centers_layer, "scale", scale)
+            self._set_layer_attr_if_changed(centers_layer, "size", np.asarray(sizes, dtype=float))
         else:
             centers_layer = self._replace_points_layer(MANUAL_CENTER_LAYER_NAME, centers, colors, sizes, scale)
             if centers_layer is not None:
@@ -2155,9 +2229,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         scale: tuple[float, float, float],
     ):
         assert self.napari_viewer is not None
-        if name in self.napari_viewer.layers:
-            self._remove_napari_layer(name)
         if len(points) == 0:
+            if name in self.napari_viewer.layers:
+                self._remove_napari_layer(name)
             return None
         if len(sizes) > 1:
             point_sizes = np.asarray(sizes, dtype=float)
@@ -2174,6 +2248,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "scale": scale,
             "out_of_slice_display": True,
         }
+        if name in self.napari_viewer.layers:
+            layer = self.napari_viewer.layers[name]
+            new_points = np.asarray(points, dtype=np.float32)
+            current_points = np.asarray(layer.data)
+            if current_points.shape != new_points.shape or not np.array_equal(current_points, new_points):
+                layer.data = new_points
+            self._set_layer_attr_if_changed(layer, "scale", scale)
+            self._set_layer_attr_if_changed(layer, "size", point_sizes)
+            self._set_layer_attr_if_changed(layer, "face_color", self._napari_color_argument(colors))
+            return layer
         try:
             return self.napari_viewer.add_points(points, **kwargs)
         except TypeError:
@@ -2197,6 +2281,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return np.asarray(colors[0], dtype=float)
         return np.asarray(colors, dtype=float)
 
+    def _set_layer_attr_if_changed(self, layer, name: str, value: object) -> None:
+        """Avoid layer events when a visual property already has the requested value."""
+        try:
+            current = getattr(layer, name)
+            if name == "colormap" and isinstance(value, str) and getattr(current, "name", None) == value:
+                return
+            if isinstance(current, np.ndarray) or isinstance(value, np.ndarray):
+                if np.array_equal(np.asarray(current), np.asarray(value)):
+                    return
+            elif current == value:
+                return
+            setattr(layer, name, value)
+        except Exception:
+            pass
+
     def _connect_napari_event(self, layer, event_name: str, callback) -> None:
         try:
             getattr(layer.events, event_name).connect(callback)
@@ -2204,10 +2303,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
 
     def _set_layer_mode(self, layer, mode: str) -> None:
-        try:
-            layer.mode = mode
-        except Exception:
-            pass
+        self._set_layer_attr_if_changed(layer, "mode", mode)
 
     def _style_high_priority_point_layer(self, layer) -> None:
         layer_name = getattr(layer, "name", "")
@@ -2217,31 +2313,36 @@ class InitialStateBuilder(QtWidgets.QWidget):
             ("opacity", 1.0),
             ("blending", "translucent_no_depth"),
         ):
-            try:
-                setattr(layer, attr, value)
-            except Exception:
-                pass
-
-    def _raise_layer_to_top(self, name: str) -> None:
-        if self.napari_viewer is None or name not in self.napari_viewer.layers:
-            return
-        layers = self.napari_viewer.layers
-        try:
-            layer = layers[name]
-            current_index = list(layers).index(layer)
-            target_index = max(0, len(layers) - 1)
-            if current_index != target_index:
-                layers.move(current_index, target_index)
-        except Exception as exc:
-            self._log_napari_error(f"raise_layer_to_top:{name}", exc)
+            self._set_layer_attr_if_changed(layer, attr, value)
 
     def _raise_interaction_point_layers(self) -> None:
         if self.napari_viewer is None:
             return
+        ordered_names = [
+            layer_name
+            for layer_name in (
+                "selected ellipsoid rings",
+                "selected XYZ axes",
+                MANUAL_CENTER_LAYER_NAME,
+                "selected 3D center and XYZ handles",
+            )
+            if layer_name in self.napari_viewer.layers
+        ]
         for layer_name in (MANUAL_CENTER_LAYER_NAME, "selected 3D center and XYZ handles"):
-            if layer_name in self.napari_viewer.layers:
-                self._style_high_priority_point_layer(self.napari_viewer.layers[layer_name])
-                self._raise_layer_to_top(layer_name)
+            if layer_name not in self.napari_viewer.layers:
+                continue
+            self._style_high_priority_point_layer(self.napari_viewer.layers[layer_name])
+        layers = self.napari_viewer.layers
+        if [layer.name for layer in list(layers)[-len(ordered_names) :]] == ordered_names:
+            return
+        for layer_name in ordered_names:
+            try:
+                layer = layers[layer_name]
+                current_index = list(layers).index(layer)
+                target_index = len(layers)
+                layers.move(current_index, target_index)
+            except Exception as exc:
+                self._log_napari_error(f"raise_interaction_layer:{layer_name}", exc)
 
     def set_interaction_mode(self, mode: str) -> None:
         self._interaction_mode = "edit" if mode == "edit" else "view"
@@ -2272,6 +2373,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             layer = self.napari_viewer.layers[layer_name]
             self._set_layer_mode(layer, "select")
+            self._attach_control_layer_drag_callback(layer)
             self.napari_viewer.layers.selection.active = layer
         except Exception:
             pass
@@ -2282,11 +2384,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for layer_name in (
             "selected 3D center and XYZ handles",
             MANUAL_CENTER_LAYER_NAME,
-            "manual ellipsoid rings",
             "selected XYZ axes",
         ):
             if layer_name in self.napari_viewer.layers:
                 self._set_layer_mode(self.napari_viewer.layers[layer_name], "pan_zoom")
+                if layer_name == "selected 3D center and XYZ handles":
+                    self._attach_control_layer_drag_callback(self.napari_viewer.layers[layer_name])
         volume_layer = self._napari_volume_layer()
         if volume_layer is not None:
             try:
@@ -2307,9 +2410,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         opacity: float,
     ) -> None:
         assert self.napari_viewer is not None
-        if name in self.napari_viewer.layers:
-            self._remove_napari_layer(name)
         if not paths:
+            if name in self.napari_viewer.layers:
+                self._remove_napari_layer(name)
+            return
+        if name in self.napari_viewer.layers:
+            layer = self.napari_viewer.layers[name]
+            layer.data = paths
+            self._set_layer_attr_if_changed(layer, "scale", scale)
+            self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(colors))
+            self._set_layer_attr_if_changed(layer, "edge_width", max(edge_width, 0.1))
+            self._set_layer_attr_if_changed(layer, "opacity", opacity)
             return
         try:
             self.napari_viewer.add_shapes(
@@ -2335,48 +2446,100 @@ class InitialStateBuilder(QtWidgets.QWidget):
             except Exception:
                 pass
 
+    def _background_ring_layer_name(self, chunk_index: int) -> str:
+        return "manual ellipsoid rings" if chunk_index == 0 else f"manual ellipsoid rings {chunk_index:04d}"
+
+    def _background_ring_layer_names(self) -> list[str]:
+        if self.napari_viewer is None:
+            return []
+        return [
+            layer.name
+            for layer in self.napari_viewer.layers
+            if layer.name == "manual ellipsoid rings" or layer.name.startswith("manual ellipsoid rings ")
+        ]
+
+    def _remove_background_ring_layers(self) -> None:
+        for layer_name in self._background_ring_layer_names():
+            self._remove_napari_layer(layer_name)
+        self._background_ring_layer_cells.clear()
+
     def _sync_background_ring_layer(self, scale: tuple[float, float, float], *, force: bool) -> None:
         if self.napari_viewer is None:
             return
+        selected_cell_id = self.selected_cell.name if self.selected_cell is not None else None
+        selected_cell_index = self.selected_index if self.selected_cell is not None else None
+        selection_changed = selected_cell_id != self._background_selected_cell_id
         if not self._ellipsoid_shells_visible():
-            self._remove_napari_layer("manual ellipsoid rings")
+            self._remove_background_ring_layers()
             self._manual_ring_cell_ids.clear()
+            self._background_selected_cell_id = selected_cell_id
+            self._background_selected_cell_index = selected_cell_index
             self._background_rings_dirty = True
             return
-        if not force and not self._background_rings_dirty and "manual ellipsoid rings" in self.napari_viewer.layers:
-            layer = self.napari_viewer.layers["manual ellipsoid rings"]
-            layer.scale = scale
-            layer.opacity = self.ellipsoid_opacity.value()
+
+        if not force and not self._background_rings_dirty and not selection_changed:
+            for layer_name in self._background_ring_layer_names():
+                layer = self.napari_viewer.layers[layer_name]
+                self._set_layer_attr_if_changed(layer, "scale", scale)
+                self._set_layer_attr_if_changed(layer, "opacity", self.ellipsoid_opacity.value())
             return
 
-        rings: list[np.ndarray] = []
-        ring_colors: list[tuple[float, float, float, float]] = []
-        ring_owner_ids: list[str] = []
-        if self.cells:
-            self._append_auto_log(
-                f"Drawing {len(self.cells)} editable ellipsoid shells with low detail background rings."
+        chunk_count = (len(self.cells) + BACKGROUND_CELLS_PER_LAYER - 1) // BACKGROUND_CELLS_PER_LAYER
+        full_rebuild = self._background_rings_dirty or (force and not selection_changed)
+        if full_rebuild:
+            chunk_indices = set(range(chunk_count))
+            next_layer_cells: dict[str, list[str]] = {}
+        else:
+            chunk_indices: set[int] = set()
+            for cell_index in (self._background_selected_cell_index, selected_cell_index):
+                if cell_index is not None and 0 <= cell_index < len(self.cells):
+                    chunk_indices.add(cell_index // BACKGROUND_CELLS_PER_LAYER)
+            next_layer_cells = dict(self._background_ring_layer_cells)
+
+        expected_layer_names = {self._background_ring_layer_name(index) for index in range(chunk_count)}
+        if full_rebuild:
+            for layer_name in self._background_ring_layer_names():
+                if layer_name not in expected_layer_names:
+                    self._remove_napari_layer(layer_name)
+
+        for chunk_index in sorted(chunk_indices):
+            start = chunk_index * BACKGROUND_CELLS_PER_LAYER
+            stop = min(len(self.cells), start + BACKGROUND_CELLS_PER_LAYER)
+            rings: list[np.ndarray] = []
+            ring_colors: list[tuple[float, float, float, float]] = []
+            ring_owner_ids: list[str] = []
+            for cell_index in range(start, stop):
+                if cell_index == selected_cell_index:
+                    continue
+                cell = self.cells[cell_index]
+                cell_rings = make_cell_rings(
+                    cell,
+                    segments=BACKGROUND_RING_SEGMENTS,
+                    rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
+                    radius_scale=1.0,
+                )
+                rings.extend(cell_rings)
+                ring_colors.extend([self._rgba_for_cell(cell, alpha=1.0)] * len(cell_rings))
+                ring_owner_ids.extend([cell.name] * len(cell_rings))
+            layer_name = self._background_ring_layer_name(chunk_index)
+            self._replace_shapes_layer(
+                layer_name,
+                rings,
+                ring_colors,
+                scale,
+                edge_width=0.16,
+                opacity=self.ellipsoid_opacity.value(),
             )
-        for index, cell in enumerate(self.cells, start=1):
-            cell_rings = make_cell_rings(
-                cell,
-                segments=BACKGROUND_RING_SEGMENTS,
-                rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
-                radius_scale=1.0,
-            )
-            rings.extend(cell_rings)
-            ring_colors.extend([self._rgba_for_cell(cell, alpha=1.0)] * len(cell_rings))
-            ring_owner_ids.extend([cell.name] * len(cell_rings))
-            if index % 80 == 0:
-                QtWidgets.QApplication.processEvents()
-        self._replace_shapes_layer(
-            "manual ellipsoid rings",
-            rings,
-            ring_colors,
-            scale,
-            edge_width=0.16,
-            opacity=self.ellipsoid_opacity.value(),
-        )
-        self._manual_ring_cell_ids = ring_owner_ids
+            next_layer_cells[layer_name] = ring_owner_ids
+
+        self._background_ring_layer_cells = next_layer_cells
+        self._manual_ring_cell_ids = [
+            owner
+            for layer_name in sorted(self._background_ring_layer_cells)
+            for owner in self._background_ring_layer_cells[layer_name]
+        ]
+        self._background_selected_cell_id = selected_cell_id
+        self._background_selected_cell_index = selected_cell_index
         self._background_rings_dirty = False
 
     def _sync_selected_ring_layer(
@@ -2385,6 +2548,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         *,
         segments: int = SELECTED_RING_SEGMENTS,
         rings_per_axis: int = SELECTED_RINGS_PER_AXIS,
+        update_style: bool = True,
     ) -> None:
         if self.napari_viewer is None:
             return
@@ -2403,13 +2567,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if layer_name in self.napari_viewer.layers:
             layer = self.napari_viewer.layers[layer_name]
             layer.data = paths
-            layer.scale = scale
-            layer.opacity = self.ellipsoid_opacity.value()
-            try:
-                layer.edge_color = self._napari_color_argument(colors)
-                layer.edge_width = 0.32
-            except Exception:
-                pass
+            if update_style:
+                self._set_layer_attr_if_changed(layer, "scale", scale)
+                self._set_layer_attr_if_changed(layer, "opacity", self.ellipsoid_opacity.value())
+                self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(colors))
+                self._set_layer_attr_if_changed(layer, "edge_width", 0.32)
             return
         self._replace_shapes_layer(
             layer_name,
@@ -2434,9 +2596,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if layer_name in self.napari_viewer.layers:
             layer = self.napari_viewer.layers[layer_name]
             layer.data = axis_paths
-            layer.scale = scale
-            layer.opacity = 1.0
-            layer.edge_color = self._napari_color_argument(axis_colors)
+            self._set_layer_attr_if_changed(layer, "scale", scale)
+            self._set_layer_attr_if_changed(layer, "opacity", 1.0)
+            self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(axis_colors))
             return
         self._replace_shapes_layer(
             layer_name,
@@ -2447,63 +2609,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             opacity=1.0,
         )
 
-    def _ring_paths_per_cell(self) -> int:
-        """
-        Return how many shape paths each cell contributes to the background ring
-        layer.
-        """
-        return max(1, BACKGROUND_RINGS_PER_AXIS * 3)
-
-    def _manual_ring_indices_for_cell(self, name: str) -> list[int]:
-        return [index for index, cell_name in enumerate(self._manual_ring_cell_ids) if cell_name == name]
-
-    def _sync_selected_cell_background_ring(self, scale: tuple[float, float, float]) -> bool:
-        """
-        Refresh only one selected-cell entry in the background ring layer.
-
-        The full background ring rebuild is expensive with many cells, so this
-        helper updates only the moved cell to keep drag interaction smooth.
-        """
-        if self.napari_viewer is None or self.selected_cell is None:
-            return False
-        if "manual ellipsoid rings" not in self.napari_viewer.layers:
-            return False
-        if not self._ellipsoid_shells_visible():
-            return False
-
-        ring_layer = self.napari_viewer.layers["manual ellipsoid rings"]
-        paths_per_cell = self._ring_paths_per_cell()
-        current_data = list(ring_layer.data)
-        if len(current_data) < paths_per_cell:
-            return False
-
-        indices = self._manual_ring_indices_for_cell(self.selected_cell.name)
-        if not indices:
-            return False
-        if len(indices) != paths_per_cell:
-            return False
-        if indices != list(range(min(indices), min(indices) + paths_per_cell)):
-            return False
-
-        updated = make_cell_rings(
-            self.selected_cell,
-            segments=BACKGROUND_RING_SEGMENTS,
-            rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
-            radius_scale=1.0,
-        )
-        if len(updated) != paths_per_cell or len(updated) != len(indices):
-            return False
-        updated_data = [np.asarray(path, dtype=float) for path in updated]
-        start = min(indices)
-        end = start + paths_per_cell
-        if len(current_data) < end:
-            return False
-        current_data[start:end] = updated_data
-        ring_layer.data = current_data
-        ring_layer.scale = scale
-        ring_layer.opacity = self.ellipsoid_opacity.value()
-        return True
-
     def _remove_manual_ring_entry(self, cell_name: str) -> None:
         """
         Remove the background ring paths for one deleted cell.
@@ -2511,34 +2616,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         This prevents a deleted cell from leaving stale ring geometry until the
         normal background synchronization cycle runs.
         """
-        if self.napari_viewer is None:
-            return
-        indices = self._manual_ring_indices_for_cell(cell_name)
-        if not indices:
-            return
-        if "manual ellipsoid rings" not in self.napari_viewer.layers:
-            self._manual_ring_cell_ids = [name for name in self._manual_ring_cell_ids if name != cell_name]
-            return
-        ring_layer = self.napari_viewer.layers["manual ellipsoid rings"]
-        indices = sorted(indices, reverse=True)
-        current_data = list(ring_layer.data)
-        colors = list(np.asarray(getattr(ring_layer, "edge_color", []), dtype=float))
-
-        if colors:
-            colors = list(np.asarray(colors, dtype=float))
-        for index in indices:
-            if 0 <= index < len(current_data):
-                del current_data[index]
-            if 0 <= index < len(colors):
-                del colors[index]
-
-        ring_layer.data = current_data
-        if colors:
-            try:
-                ring_layer.edge_color = np.asarray(colors, dtype=float)
-            except Exception:
-                pass
         self._manual_ring_cell_ids = [name for name in self._manual_ring_cell_ids if name != cell_name]
+        self._mark_background_rings_dirty()
 
     def _mark_background_rings_dirty(self, *, schedule: bool = False) -> None:
         self._background_rings_dirty = True
@@ -2547,6 +2626,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _refresh_background_ring_layer(self) -> None:
         if self._syncing_napari or self.napari_viewer is None or self.volume is None:
+            return
+        current_selected_id = self.selected_cell.name if self.selected_cell is not None else None
+        if not self._background_rings_dirty and current_selected_id == self._background_selected_cell_id:
+            return
+        if self._dragging_control_point is not None:
+            self._background_ring_refresh_timer.start(100)
             return
         self._syncing_napari = True
         try:
@@ -2564,6 +2649,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             scale = self._layer_scale()
             self._sync_center_point_layer(scale)
+            current_selected_id = self.selected_cell.name if self.selected_cell is not None else None
+            if current_selected_id != self._background_selected_cell_id:
+                self._sync_background_ring_layer(scale, force=True)
             control_points, control_colors, control_sizes = self._selected_control_points()
             if "selected 3D center and XYZ handles" in self.napari_viewer.layers and control_points:
                 control_layer = self.napari_viewer.layers["selected 3D center and XYZ handles"]
@@ -2571,24 +2659,29 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 # event. _syncing_napari stays true for the whole block so the
                 # data callback treats this as an internal redraw instead of
                 # another user drag, which prevents recursive refresh freezes.
-                control_layer.data = np.asarray(control_points, dtype=float)
-                control_layer.scale = scale
-                try:
-                    control_layer.face_color = self._napari_color_argument(control_colors)
-                    control_layer.size = np.asarray(control_sizes, dtype=float)
-                except Exception:
-                    pass
+                new_control_data = np.asarray(control_points, dtype=np.float32)
+                current_control_data = np.asarray(control_layer.data)
+                if current_control_data.shape != new_control_data.shape or not np.array_equal(
+                    current_control_data, new_control_data
+                ):
+                    control_layer.data = new_control_data
+                self._set_layer_attr_if_changed(control_layer, "scale", scale)
+                self._set_layer_attr_if_changed(
+                    control_layer, "face_color", self._napari_color_argument(control_colors)
+                )
+                self._set_layer_attr_if_changed(control_layer, "size", np.asarray(control_sizes, dtype=float))
                 self._style_high_priority_point_layer(control_layer)
+                self._attach_control_layer_drag_callback(control_layer)
                 self._last_control_data = np.asarray(control_layer.data, dtype=float).copy()
             elif "selected 3D center and XYZ handles" in self.napari_viewer.layers:
                 self._remove_napari_layer("selected 3D center and XYZ handles")
                 self._last_control_data = None
 
             self._sync_selected_ring_layer(scale)
-            if "manual ellipsoid rings" in self.napari_viewer.layers:
-                ring_layer = self.napari_viewer.layers["manual ellipsoid rings"]
-                ring_layer.scale = scale
-                ring_layer.opacity = self.ellipsoid_opacity.value()
+            for layer_name in self._background_ring_layer_names():
+                ring_layer = self.napari_viewer.layers[layer_name]
+                self._set_layer_attr_if_changed(ring_layer, "scale", scale)
+                self._set_layer_attr_if_changed(ring_layer, "opacity", self.ellipsoid_opacity.value())
             self._sync_selected_axis_layer(scale)
 
             self._apply_napari_interaction_mode()
@@ -2712,33 +2805,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if len(handle_points) >= 6:
                 clamped_data[1:7] = handle_points
         self._clamp_cell_to_volume(cell)
-        self._sync_selected_center_point_layer()
         return np.asarray(self._clamp_control_points([np.asarray(row) for row in clamped_data]), dtype=float)
-
-    def _sync_selected_center_point_layer(self) -> None:
-        if self.napari_viewer is None or self.selected_cell is None:
-            return
-        layer_name = MANUAL_CENTER_LAYER_NAME
-        if layer_name not in self.napari_viewer.layers:
-            self._sync_center_point_layer(self._layer_scale())
-            return
-        if self.selected_index < 0 or self.selected_index >= len(self.cells):
-            return
-        if self.selected_index not in self._center_layer_cell_indices:
-            return
-        try:
-            center_index = self._center_layer_cell_indices.index(self.selected_index)
-        except ValueError:
-            return
-        layer = self.napari_viewer.layers[layer_name]
-        data = np.asarray(layer.data, dtype=float)
-        if data.ndim != 2 or data.shape[1] != 3:
-            return
-        if center_index < 0 or center_index >= len(data):
-            return
-        data = data.copy()
-        data[center_index] = (self.selected_cell.z, self.selected_cell.y, self.selected_cell.x)
-        layer.data = data
 
     def _detect_moved_control_index(self, data: np.ndarray) -> int:
         if self._last_control_data is None or self._last_control_data.shape != data.shape:
@@ -2768,37 +2835,45 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     scale,
                     segments=ring_segments,
                     rings_per_axis=rings_per_axis,
+                    update_style=False,
                 )
-                self._sync_selected_axis_layer(scale)
-                self._background_rings_dirty = True
-                if "manual ellipsoid rings" in self.napari_viewer.layers:
-                    ring_layer = self.napari_viewer.layers["manual ellipsoid rings"]
-                    ring_layer.scale = scale
-                    ring_layer.opacity = self.ellipsoid_opacity.value()
-                    self._sync_selected_cell_background_ring(scale)
             except Exception as exc:
                 self._log_napari_error("_refresh_selected_ellipsoid_feedback", exc)
             return
 
-        self._updating_controls = True
         self._cell_to_controls()
-        self._updating_controls = False
         self._update_selected_list_item()
-        self._mark_background_rings_dirty(schedule=True)
-        self.update_napari_edit_layers()
+        scale = self._layer_scale()
+        self._sync_selected_ring_layer(scale)
+        self._sync_selected_axis_layer(scale)
+        self._raise_interaction_point_layers()
 
     def _attach_control_layer_drag_callback(self, layer) -> None:
-        if self._control_drag_callback_installed:
-            return
-        # Keep one drag path only: the viewer-level auto mouse gate.
-        # Point dragging works well enough from viewer events, and skipping
-        # per-layer drag callbacks avoids duplicate refresh calls.
-        self._control_drag_callback_installed = True
+        try:
+            # Append after Napari's native Points.select generator.  On every
+            # move the native callback updates layer.data first, then this
+            # callback consumes the newest coordinates without a one-frame lag.
+            callbacks = layer.mouse_drag_callbacks
+            for callback in list(callbacks):
+                if (
+                    getattr(callback, "__self__", None) is self
+                    and getattr(callback, "__func__", None) is InitialStateBuilder._on_control_layer_drag
+                ):
+                    callbacks.remove(callback)
+            callbacks.append(self._on_control_layer_drag)
+            self._control_drag_layer = layer
+            self._control_drag_callback_installed = True
+        except Exception as exc:
+            self._log_napari_error("_attach_control_layer_drag_callback", exc)
 
     def _start_control_drag(self, point_index: int) -> None:
         self._dragging_control_point = point_index
-        self._last_drag_tick = 0.0
         self._drag_update_enabled = True
+        self._pending_drag_moved_index = None
+        self._drag_feedback_timer.stop()
+        # Never allow a previously scheduled bulk background refresh to land
+        # in the middle of a drag.
+        self._background_ring_refresh_timer.stop()
         if self.napari_viewer is not None and "selected 3D center and XYZ handles" in self.napari_viewer.layers:
             try:
                 data = np.asarray(self.napari_viewer.layers["selected 3D center and XYZ handles"].data, dtype=float)
@@ -2807,59 +2882,50 @@ class InitialStateBuilder(QtWidgets.QWidget):
             except Exception:
                 self._last_control_data = None
 
-    def _on_control_layer_drag(self, layer, event) -> None:
+    def _on_control_layer_drag(self, layer, event):
+        """Napari drag generator that runs after the native Points mover."""
         if self.napari_viewer is None or self._syncing_napari:
-            return
-        if not self._drag_update_enabled:
             return
         try:
             control_layer = self.napari_viewer.layers["selected 3D center and XYZ handles"]
         except Exception:
             return
-        if layer is self.napari_viewer:
-            layer = control_layer
-        elif layer is not control_layer:
+        if layer is not control_layer:
             return
-        event_type = getattr(event, "type", None)
-        is_dragging = bool(getattr(event, "is_dragging", False))
-        if event_type not in {"mouse_drag", "mouse_move", "mouse_release"}:
-            return
-        if not (is_dragging or event_type == "mouse_release"):
-            return
-
-        moved_index: int | None = None
-        selected_data = getattr(layer, "selected_data", None)
-        if selected_data:
-            try:
-                moved_index = int(next(iter(selected_data)))
-            except Exception:
-                moved_index = None
-        if moved_index is None:
-            moved_index = self._dragging_control_point
-        if moved_index is None and event_type != "mouse_release":
-            hit_index = self._control_point_hit_index(event)
-            if hit_index is not None:
-                moved_index = hit_index
+        moved_index = self._control_point_hit_index(event)
         if moved_index is None:
             return
-
-        if self._dragging_control_point is None:
-            self._start_control_drag(moved_index)
-
-        if event_type == "mouse_release":
+        self._start_control_drag(moved_index)
+        yield
+        while getattr(event, "type", None) == "mouse_move":
+            self._queue_live_control_drag(moved_index)
+            yield
+        self._drag_feedback_timer.stop()
+        self._pending_drag_moved_index = None
+        if self._dragging_control_point is not None:
             self._sync_live_control_drag(moved_index, finalize=True)
-        else:
-            self._sync_live_control_drag(moved_index)
+
+    def _queue_live_control_drag(self, moved_index: int) -> None:
+        if not self._drag_update_enabled or self._dragging_control_point is None:
+            return
+        self._pending_drag_moved_index = moved_index
+        if not self._drag_feedback_timer.isActive():
+            self._drag_feedback_timer.start()
+
+    def _flush_pending_drag_feedback(self) -> None:
+        moved_index = self._pending_drag_moved_index
+        self._pending_drag_moved_index = None
+        if moved_index is None or self._dragging_control_point is None:
+            return
+        self._sync_live_control_drag(moved_index)
 
     def _stop_control_drag(self) -> None:
+        self._drag_feedback_timer.stop()
+        self._pending_drag_moved_index = None
         self._drag_update_enabled = False
         self._dragging_control_point = None
-        self._last_drag_tick = 0.0
         if self.napari_viewer is None:
             return
-        scale = self._layer_scale()
-        self._sync_background_ring_layer(scale, force=True)
-        self._sync_selected_ring_layer(self._layer_scale())
         self._raise_interaction_point_layers()
 
     def _remove_napari_layer(self, name: str) -> None:
@@ -2869,6 +2935,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.napari_viewer.layers.remove(layer)
             if name == "selected 3D center and XYZ handles":
                 self._control_drag_callback_installed = False
+                self._control_drag_layer = None
         except Exception:
             pass
 
@@ -2905,20 +2972,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _sync_live_control_drag(self, moved_index: int | None = None, *, finalize: bool = False) -> None:
         if self._syncing_napari or self.napari_viewer is None:
             return
-        interval = 1.0 / DRAG_REFRESH_FPS if DRAG_REFRESH_FPS > 0 else 0.0
-        if not finalize:
-            now = time.perf_counter()
-            if now - self._last_drag_tick < interval:
-                return
-            self._last_drag_tick = now
-        if self._syncing_napari or self.napari_viewer is None:
-            return
         layer_name = "selected 3D center and XYZ handles"
         if layer_name not in self.napari_viewer.layers:
-            if finalize and self._dragging_control_point is not None:
-                self._dragging_control_point = None
-                self._drag_update_enabled = False
-                self._last_drag_tick = 0.0
+            if finalize:
+                self._stop_control_drag()
             return
         data = np.asarray(self.napari_viewer.layers[layer_name].data, dtype=float)
         if data.ndim != 2 or data.shape[1] != 3:
@@ -2951,7 +3008,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         index = self._center_layer_cell_indices[point_index]
         if 0 <= index < len(self.cells) and index != self.selected_index:
-            self._reload_list(select=index, refresh=False)
+            self._select_existing_cell(index)
 
     def _update_selected_list_item(self) -> None:
         cell = self.selected_cell
@@ -2982,9 +3039,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is None or self._napari_auto_mouse_bound:
             return
         try:
+            # This viewer callback is intentionally press-only. Continuous
+            # drag/release handling belongs to the control Points layer's
+            # generator, where it runs after Napari has moved the point.
             self.napari_viewer.mouse_drag_callbacks.insert(0, self._napari_auto_mouse_gate)
-            if hasattr(self.napari_viewer, "mouse_move_callbacks"):
-                self.napari_viewer.mouse_move_callbacks.insert(0, self._napari_auto_mouse_gate)
             self._napari_auto_mouse_bound = True
         except Exception as exc:
             self._log_napari_error("_install_napari_auto_mouse_gate", exc)
@@ -2993,57 +3051,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is None:
             return
         event_type = getattr(event, "type", None)
-        if event_type not in {"mouse_press", "mouse_move", "mouse_drag", "mouse_release"}:
+        if event_type != "mouse_press":
             return
-        if event_type == "mouse_press":
-            self._record_last_world_click(event)
+        self._record_last_world_click(event)
         button = getattr(event, "button", None)
-        if event_type == "mouse_press" and not self._is_left_mouse_button(button):
+        if not self._is_left_mouse_button(button):
             return
-        if event_type == "mouse_drag" and not self._is_left_mouse_button(button):
+        hit_index = self._control_point_hit_index(event)
+        if hit_index is not None:
+            self.set_interaction_mode("edit")
+            self._select_control_point(hit_index)
             return
-        if event_type == "mouse_press":
-            hit_index = self._control_point_hit_index(event)
-            if hit_index is None:
-                control_layer = self.napari_viewer.layers["selected 3D center and XYZ handles"] if "selected 3D center and XYZ handles" in self.napari_viewer.layers else None
-                if control_layer is not None:
-                    selected_data = getattr(control_layer, "selected_data", None)
-                    if selected_data:
-                        try:
-                            hit_index = int(next(iter(selected_data)))
-                        except Exception:
-                            hit_index = None
-            if hit_index is not None:
-                self._start_control_drag(hit_index)
-                self.set_interaction_mode("edit")
-                self._select_control_point(hit_index)
-                self._last_control_data = np.asarray(
-                    self.napari_viewer.layers["selected 3D center and XYZ handles"].data, dtype=float
-                )
-                return
-            self._dragging_control_point = None
-            self._drag_update_enabled = False
-            self._last_drag_tick = 0.0
-            center_index = self._center_point_hit_index(event)
-            if center_index is not None:
-                self._select_cell_from_center_point(center_index)
-                return
-            # clicking empty space should always return to plain view mode so
-            # drag on blank area stays as camera control.
-            if self._interaction_mode != "view":
-                self.set_interaction_mode("view")
+        self._stop_control_drag()
+        center_index = self._center_point_hit_index(event)
+        if center_index is not None:
+            self._select_cell_from_center_point(center_index)
             return
-        if event_type in {"mouse_drag", "mouse_move"} and self._dragging_control_point is not None:
-            self._sync_live_control_drag(self._dragging_control_point)
-            return
-        if event_type == "mouse_release":
-            if self._dragging_control_point is not None:
-                self._sync_live_control_drag(self._dragging_control_point, finalize=True)
-                return
-            # no selected handle drag in progress, keep view mode and hand
-            # control back to napari's default camera transform handlers.
-            if self._interaction_mode != "view":
-                self.set_interaction_mode("view")
+        # Clicking empty space returns camera ownership to the volume layer.
+        if self._interaction_mode != "view":
+            self.set_interaction_mode("view")
 
     def _refresh_control_layer_data(self, points: np.ndarray) -> None:
         if self.napari_viewer is None:
@@ -3053,7 +3079,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         try:
             self._syncing_napari = True
-            self.napari_viewer.layers[layer_name].data = points
+            layer = self.napari_viewer.layers[layer_name]
+            current = np.asarray(layer.data)
+            updated = np.asarray(points, dtype=np.float32)
+            if current.shape != updated.shape or not np.array_equal(current, updated):
+                layer.data = updated
             self._syncing_napari = False
         except Exception:
             self._syncing_napari = False
@@ -3128,7 +3158,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell_index = self._center_layer_cell_indices[point_index]
         if not (0 <= cell_index < len(self.cells)):
             return
-        self._reload_list(select=cell_index, refresh=False)
+        self._select_existing_cell(cell_index)
         self.set_interaction_mode("edit")
         self._select_control_point(0)
 

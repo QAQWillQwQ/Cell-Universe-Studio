@@ -16,6 +16,7 @@ dependencies = [
   "imageio",
   "opencv-python",
   "PyQt5",
+  "PyQtWebEngine",
 ]
 
 [project.scripts]

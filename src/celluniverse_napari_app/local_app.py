@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -281,15 +282,23 @@ class HomePage(QtWidgets.QWidget):
         )
         card_grid.addWidget(
             self._card(
+                "WebGL Tracks",
+                "Embed the local inTRACKtive Three.js viewer for smooth GPU cell point cloud and lineage track review.",
+                "Open WebGL Tracks",
+                "webgl_tracks",
+            ),
+            1,
+            0,
+        )
+        card_grid.addWidget(
+            self._card(
                 "Showcase Video Export",
                 "Create MP4 review videos from existing TIFF stacks, lineage CSV files, and fixed ground truth data.",
                 "Open Video Export",
                 "video",
             ),
             1,
-            0,
             1,
-            2,
         )
         layout.addLayout(card_grid)
         layout.addStretch(1)
@@ -328,18 +337,32 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._build_appearance_bar()
         self.pages = QtWidgets.QStackedWidget()
         self.page_keys: dict[str, int] = {}
+        self.page_factories = {
+            "initializer": InitialStateBuilder,
+            "monitor": AlgorithmMonitor,
+            "webgl_tracks": self._build_webgl_tracks_panel,
+            "video": VideoExportPanel,
+        }
         self._add_page("home", HomePage(self.open_page))
-        self._add_page("initializer", InitialStateBuilder())
-        self._add_page("monitor", AlgorithmMonitor())
-        self._add_page("video", VideoExportPanel())
         self.setCentralWidget(self.pages)
         self.open_page("home")
 
     def _add_page(self, key: str, widget: QtWidgets.QWidget) -> None:
         self.page_keys[key] = self.pages.addWidget(widget)
 
+    def _build_webgl_tracks_panel(self) -> QtWidgets.QWidget:
+        # QtWebEngine uses Chromium and creates its own OpenGL resources.
+        # Importing it during normal app startup can interfere with napari and
+        # VisPy, so keep the import inside the WebGL page factory.
+        from .webgl_tracks import WebGLTracksPanel
+
+        return WebGLTracksPanel()
+
     def open_page(self, key: str) -> None:
         index = self.page_keys.get(key)
+        if index is None and key in self.page_factories:
+            self._add_page(key, self.page_factories[key]())
+            index = self.page_keys.get(key)
         if index is None:
             return
         self.pages.setCurrentIndex(index)
@@ -360,6 +383,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             ("home", "Home"),
             ("initializer", "Cell Initializer"),
             ("monitor", "Algorithm Monitor"),
+            ("webgl_tracks", "WebGL Tracks"),
             ("video", "Video Export"),
         ]
         for key, label in nav_specs:
@@ -397,7 +421,19 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         apply_theme(app, str(theme_name))
 
 
+def _configure_hardware_opengl() -> None:
+    """Request the native desktop OpenGL path before Qt creates any contexts."""
+    if QtWidgets.QApplication.instance() is not None:
+        return
+    os.environ.setdefault("QT_OPENGL", "desktop")
+    QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_UseDesktopOpenGL, True)
+    # Napari/VisPy and the optional QtWebEngine page both own GL contexts;
+    # request Qt's supported context-sharing path before either is created.
+    QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts, True)
+
+
 def run_app() -> int:
+    _configure_hardware_opengl()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     app.setApplicationName("Cell Genesis Studio")
     apply_theme(app, "dark")
