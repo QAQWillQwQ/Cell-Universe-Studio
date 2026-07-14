@@ -11,7 +11,10 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from celluniverse_napari_app.initial_state_tool import (
+    CollapsibleSection,
+    FullscreenToolButton,
     InitialStateBuilder,
+    ViewerHostFrame,
     WheelSafeDoubleSpinBox,
     WheelSafeSlider,
     WheelSafeSpinBox,
@@ -32,6 +35,16 @@ def wheel_event(delta: int = 120) -> QtGui.QWheelEvent:
 
 
 class InitializerLayoutControlTests(unittest.TestCase):
+    EXPECTED_SECTION_KEYS = (
+        "frame_input",
+        "voxel_display",
+        "auto_detection",
+        "manual_cell",
+        "selected_ellipsoid",
+        "cell_list",
+        "save",
+    )
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -86,33 +99,165 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(self.editor.center_point_size_slider.value(), slider_value)
         self.assertGreater(scroll_bar.value(), previous_scroll)
 
-    def test_control_panel_can_be_hidden_and_restored(self) -> None:
-        self.assertTrue(self.editor._control_panel_visible)
-        self.editor.toggle_control_panel()
-        self.assertFalse(self.editor._control_panel_visible)
-        self.assertTrue(self.editor.controls_scroll.isHidden())
-        self.assertEqual(self.editor.control_panel_toggle_button.text(), "▶")
+    def test_control_sections_have_the_expected_order(self) -> None:
+        self.assertEqual(tuple(self.editor.control_sections), self.EXPECTED_SECTION_KEYS)
+        for section in self.editor.control_sections.values():
+            self.assertIsInstance(section, CollapsibleSection)
+            self.assertTrue(section.is_expanded())
+            self.assertEqual(section.toggle_button.arrowType(), QtCore.Qt.DownArrow)
+
+    def test_one_section_can_collapse_without_changing_the_others(self) -> None:
+        target = self.editor.control_sections["frame_input"]
+        other_sections = [
+            section
+            for key, section in self.editor.control_sections.items()
+            if key != "frame_input"
+        ]
+
+        target.toggle_button.click()
+        self.assertFalse(target.is_expanded())
+        self.assertTrue(target.body.isHidden())
+        self.assertEqual(target.toggle_button.arrowType(), QtCore.Qt.RightArrow)
+        self.assertEqual(target.toggle_button.toolTip(), "Expand Frame input")
+        self.assertTrue(all(section.is_expanded() for section in other_sections))
+
+        target.toggle_button.click()
+        self.assertTrue(target.is_expanded())
+        self.assertFalse(target.body.isHidden())
+        self.assertEqual(target.toggle_button.arrowType(), QtCore.Qt.DownArrow)
+        self.assertEqual(target.toggle_button.toolTip(), "Collapse Frame input")
+
+    def test_collapsing_a_section_keeps_its_numeric_values(self) -> None:
+        section = self.editor.control_sections["voxel_display"]
+        self.editor.voxel_z.setValue(6.7)
+        self.editor.center_point_size.setValue(7)
+
+        section.set_expanded(False)
+        self.assertTrue(section.body.isHidden())
+        section.set_expanded(True)
+
+        self.assertAlmostEqual(self.editor.voxel_z.value(), 6.7)
+        self.assertEqual(self.editor.center_point_size.value(), 7)
+        self.assertFalse(section.body.isHidden())
+
+    def test_individual_section_collapse_reclaims_layout_height(self) -> None:
+        self.editor.resize(1200, 700)
+        self.editor.show()
+        self.app.processEvents()
+        section = self.editor.control_sections["cell_list"]
+        scroll_bar = self.editor.controls_scroll.verticalScrollBar()
+        expanded_height = section.height()
+        expanded_scroll_maximum = scroll_bar.maximum()
+
+        section.set_expanded(False)
+        self.app.processEvents()
+
+        self.assertLess(section.height(), expanded_height)
+        self.assertLessEqual(section.height(), section.header.sizeHint().height() + 4)
+        self.assertLess(scroll_bar.maximum(), expanded_scroll_maximum)
+
+    def test_all_sections_button_collapses_and_expands_every_section(self) -> None:
+        self.assertEqual(self.editor.sections_toggle_button.arrowType(), QtCore.Qt.UpArrow)
+        self.assertEqual(self.editor.sections_toggle_button.toolTip(), "Collapse all sections")
+
+        self.editor.sections_toggle_button.click()
+        self.assertTrue(all(not section.is_expanded() for section in self.editor.control_sections.values()))
+        self.assertTrue(all(section.body.isHidden() for section in self.editor.control_sections.values()))
+        self.assertEqual(self.editor.sections_toggle_button.arrowType(), QtCore.Qt.DownArrow)
+        self.assertEqual(self.editor.sections_toggle_button.toolTip(), "Expand all sections")
+
+        self.editor.sections_toggle_button.click()
+        self.assertTrue(all(section.is_expanded() for section in self.editor.control_sections.values()))
+        self.assertTrue(all(not section.body.isHidden() for section in self.editor.control_sections.values()))
+        self.assertEqual(self.editor.sections_toggle_button.arrowType(), QtCore.Qt.UpArrow)
+        self.assertEqual(self.editor.sections_toggle_button.toolTip(), "Collapse all sections")
+
+    def test_long_workflow_instructions_are_not_present(self) -> None:
+        label_texts = [label.text() for label in self.editor.findChildren(QtWidgets.QLabel)]
+        self.assertFalse(any("Workflow:" in text for text in label_texts))
+        self.assertFalse(any("3D controls:" in text for text in label_texts))
+
+    def test_control_panel_toggle_is_a_small_floating_button(self) -> None:
+        self.editor.resize(1200, 700)
+        self.editor.show()
+        self.app.processEvents()
+
+        button = self.editor.control_panel_toggle_button
+        self.assertIs(button.parentWidget(), self.editor)
+        self.assertEqual(button.size(), QtCore.QSize(28, 28))
+        self.assertEqual(button.sizePolicy().horizontalPolicy(), QtWidgets.QSizePolicy.Fixed)
+        self.assertEqual(button.sizePolicy().verticalPolicy(), QtWidgets.QSizePolicy.Fixed)
+        self.assertEqual(self.editor.layout().indexOf(button), -1)
+        self.assertEqual(button.arrowType(), QtCore.Qt.LeftArrow)
+        self.assertEqual(button.toolTip(), "Hide controls")
+        self.assertEqual(button.accessibleName(), "Hide controls")
+        self.assertGreaterEqual(button.x(), self.editor.control_panel.geometry().right() - button.width() - 8)
+        self.assertLessEqual(button.geometry().right(), self.editor.control_panel.geometry().right())
 
         self.editor.toggle_control_panel()
+        self.app.processEvents()
+        self.assertFalse(self.editor._control_panel_visible)
+        self.assertTrue(self.editor.control_panel.isHidden())
+        self.assertEqual(button.arrowType(), QtCore.Qt.RightArrow)
+        self.assertEqual(button.toolTip(), "Show controls")
+        self.assertEqual(button.accessibleName(), "Show controls")
+        self.assertEqual(button.x(), 6)
+
+        self.editor.toggle_control_panel()
+        self.app.processEvents()
         self.assertTrue(self.editor._control_panel_visible)
-        self.assertFalse(self.editor.controls_scroll.isHidden())
-        self.assertEqual(self.editor.control_panel_toggle_button.text(), "◀")
+        self.assertFalse(self.editor.control_panel.isHidden())
+        self.assertEqual(button.arrowType(), QtCore.Qt.LeftArrow)
+        self.assertEqual(button.toolTip(), "Hide controls")
+        self.assertEqual(button.accessibleName(), "Hide controls")
+
+    def test_fullscreen_button_is_embedded_in_the_viewer_corner(self) -> None:
+        self.editor.resize(1200, 700)
+        self.editor.show()
+        self.app.processEvents()
+
+        button = self.editor.workspace_fullscreen_button
+        host = self.editor.viewer_host
+        self.assertIsInstance(host, ViewerHostFrame)
+        self.assertIsInstance(button, FullscreenToolButton)
+        self.assertIs(button.parentWidget(), host)
+        self.assertEqual(button.size(), QtCore.QSize(30, 30))
+        self.assertEqual(self.editor.workspace_layout.indexOf(button), -1)
+        self.assertTrue(button.icon().isNull())
+        self.assertFalse(button.is_exit_mode())
+        self.assertEqual(button.toolTip(), "Full screen")
+        self.assertEqual(button.accessibleName(), "Full screen 3D view")
+        self.assertTrue(button.isVisible())
+        self.assertGreaterEqual(button.x(), 0)
+        self.assertGreaterEqual(button.y(), 0)
+        self.assertLessEqual(button.geometry().right(), host.width())
+        self.assertLessEqual(button.geometry().bottom(), host.height())
 
     def test_workspace_fullscreen_restores_previous_sidebar_state(self) -> None:
         self.editor.set_control_panel_visible(False)
         self.editor.set_workspace_fullscreen(True)
         self.assertTrue(self.editor._workspace_fullscreen)
-        self.assertTrue(self.editor.controls_scroll.isHidden())
+        self.assertTrue(self.editor.control_panel.isHidden())
         self.assertTrue(self.editor.control_panel_toggle_button.isHidden())
-        self.assertEqual(self.editor.workspace_fullscreen_button.text(), "Exit Full Screen")
+        self.assertTrue(self.editor.workspace_fullscreen_button.is_exit_mode())
+        self.assertEqual(self.editor.workspace_fullscreen_button.toolTip(), "Exit full screen")
+        self.assertEqual(
+            self.editor.workspace_fullscreen_button.accessibleName(),
+            "Exit full screen 3D view",
+        )
 
         escape = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Escape, QtCore.Qt.NoModifier)
         self.assertTrue(self.editor.eventFilter(self.editor, escape))
         self.assertFalse(self.editor._workspace_fullscreen)
         self.assertFalse(self.editor._control_panel_visible)
-        self.assertTrue(self.editor.controls_scroll.isHidden())
+        self.assertTrue(self.editor.control_panel.isHidden())
         self.assertFalse(self.editor.control_panel_toggle_button.isHidden())
-        self.assertEqual(self.editor.workspace_fullscreen_button.text(), "Full Screen 3D View")
+        self.assertFalse(self.editor.workspace_fullscreen_button.is_exit_mode())
+        self.assertEqual(self.editor.workspace_fullscreen_button.toolTip(), "Full screen")
+        self.assertEqual(
+            self.editor.workspace_fullscreen_button.accessibleName(),
+            "Full screen 3D view",
+        )
 
 
 if __name__ == "__main__":

@@ -115,24 +115,65 @@ def stylesheet(theme: Theme) -> str:
         background: {theme.window};
     }}
 
-    QWidget#ControlPanel {{
+    QFrame#ControlPanel, QWidget#ControlPanelContents {{
         background: {theme.window};
+    }}
+
+    QFrame#ControlsHeader {{
+        background: {theme.panel};
+        border: 0;
+        border-bottom: 1px solid {theme.border};
+    }}
+
+    QLabel#ControlsTitle {{
+        color: {theme.text};
+        font-size: 14px;
+        font-weight: 700;
     }}
 
     QToolButton#ControlPanelToggleButton {{
         background: {theme.panel};
         color: {theme.muted};
         border: 1px solid {theme.border};
-        border-radius: 8px;
+        border-radius: 7px;
         padding: 0;
-        font-size: 15px;
-        font-weight: 700;
     }}
 
     QToolButton#ControlPanelToggleButton:hover {{
         background: {theme.button_hover};
         color: {theme.text};
         border-color: {theme.accent};
+    }}
+
+    QFrame#CollapsibleSection {{
+        background: {theme.panel};
+        border: 1px solid {theme.border};
+        border-radius: 10px;
+    }}
+
+    QFrame#SectionHeader, QWidget#SectionBody {{
+        background: transparent;
+        border: 0;
+    }}
+
+    QLabel#SectionTitle {{
+        color: {theme.muted};
+        font-weight: 700;
+    }}
+
+    QToolButton#SectionToggleButton,
+    QToolButton#AllSectionsToggleButton {{
+        background: transparent;
+        color: {theme.muted};
+        border: 0;
+        border-radius: 6px;
+        padding: 0;
+    }}
+
+    QToolButton#SectionToggleButton:hover,
+    QToolButton#AllSectionsToggleButton:hover {{
+        background: {theme.button_hover};
+        color: {theme.text};
     }}
 
     QWidget#FullWidthControl {{
@@ -143,12 +184,17 @@ def stylesheet(theme: Theme) -> str:
         background: {theme.panel};
         border: 0;
         border-bottom: 1px solid {theme.border};
-        spacing: 10px;
-        padding: 8px 12px;
+        spacing: 0;
+        padding: 4px 8px;
     }}
 
     QToolBar#AppearanceBar QComboBox {{
-        min-width: 120px;
+        min-height: 18px;
+        padding: 4px 7px;
+    }}
+
+    QToolBar#AppearanceBar QComboBox::drop-down {{
+        width: 20px;
     }}
 
     QMenuBar {{
@@ -224,9 +270,10 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QPushButton#NavButton {{
-        min-height: 24px;
-        padding: 5px 10px;
-        border-radius: 7px;
+        min-height: 18px;
+        padding: 4px 9px;
+        border-radius: 6px;
+        font-size: 12px;
     }}
 
     QTabWidget::pane {{
@@ -504,8 +551,17 @@ def stylesheet(theme: Theme) -> str:
         padding: 0;
     }}
 
-    QPushButton#WorkspaceFullscreenButton {{
-        min-width: 150px;
+    QToolButton#WorkspaceFullscreenButton {{
+        background: {theme.panel};
+        color: {theme.text};
+        border: 1px solid {theme.border_strong};
+        border-radius: 7px;
+        padding: 0;
+    }}
+
+    QToolButton#WorkspaceFullscreenButton:hover {{
+        background: {theme.button_hover};
+        border-color: {theme.accent};
     }}
 
     QLabel#WorkspaceStatus {{
@@ -513,9 +569,9 @@ def stylesheet(theme: Theme) -> str:
         border: 1px solid {theme.border_strong};
         border-radius: 10px;
         color: {theme.muted};
-        font-size: 18px;
-        font-weight: 700;
-        padding: 36px;
+        font-size: 14px;
+        font-weight: 600;
+        padding: 18px;
     }}
 
     QMessageBox {{

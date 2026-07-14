@@ -157,6 +157,143 @@ class WheelSafeSlider(QtWidgets.QSlider):
         _forward_wheel_to_parent_scroll_area(self, event)
 
 
+class CollapsibleSection(QtWidgets.QFrame):
+    """A compact control section whose body can be hidden without rebuilding it."""
+
+    expandedChanged = QtCore.pyqtSignal(bool)
+
+    def __init__(self, title: str, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._expanded = True
+        self.setObjectName("CollapsibleSection")
+
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.header = QtWidgets.QFrame(self)
+        self.header.setObjectName("SectionHeader")
+        header_layout = QtWidgets.QHBoxLayout(self.header)
+        header_layout.setContentsMargins(12, 7, 7, 7)
+        header_layout.setSpacing(8)
+
+        self.title_label = QtWidgets.QLabel(title, self.header)
+        self.title_label.setObjectName("SectionTitle")
+        header_layout.addWidget(self.title_label, 1)
+
+        self.toggle_button = QtWidgets.QToolButton(self.header)
+        self.toggle_button.setObjectName("SectionToggleButton")
+        self.toggle_button.setFixedSize(24, 24)
+        self.toggle_button.setAutoRaise(True)
+        self.toggle_button.clicked.connect(self.toggle)
+        header_layout.addWidget(self.toggle_button)
+        outer.addWidget(self.header)
+
+        self.body = QtWidgets.QWidget(self)
+        self.body.setObjectName("SectionBody")
+        outer.addWidget(self.body)
+        self._refresh_toggle_button()
+
+    def is_expanded(self) -> bool:
+        return self._expanded
+
+    def set_expanded(self, expanded: bool) -> None:
+        expanded = bool(expanded)
+        if expanded == self._expanded:
+            return
+        self._expanded = expanded
+        self.body.setVisible(expanded)
+        self.updateGeometry()
+        self._refresh_toggle_button()
+        self.expandedChanged.emit(expanded)
+
+    def toggle(self) -> None:
+        self.set_expanded(not self._expanded)
+
+    def _refresh_toggle_button(self) -> None:
+        if self._expanded:
+            self.toggle_button.setArrowType(QtCore.Qt.DownArrow)
+            action = "Collapse"
+        else:
+            self.toggle_button.setArrowType(QtCore.Qt.RightArrow)
+            action = "Expand"
+        title = self.title_label.text()
+        self.toggle_button.setToolTip(f"{action} {title}")
+        self.toggle_button.setAccessibleName(f"{action} {title}")
+
+
+class ViewerHostFrame(QtWidgets.QFrame):
+    """Keep a small corner action above the embedded napari widget."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._corner_widget: QtWidgets.QWidget | None = None
+
+    def set_corner_widget(self, widget: QtWidgets.QWidget) -> None:
+        self._corner_widget = widget
+        widget.setParent(self)
+        self.position_corner_widget()
+
+    def position_corner_widget(self) -> None:
+        if self._corner_widget is None:
+            return
+        margin = 10
+        x = max(margin, self.width() - self._corner_widget.width() - margin)
+        self._corner_widget.move(x, margin)
+        self._corner_widget.raise_()
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.position_corner_widget()
+
+
+class FullscreenToolButton(QtWidgets.QToolButton):
+    """Draw a high contrast full screen icon that follows the active palette."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._exit_mode = False
+
+    def set_exit_mode(self, enabled: bool) -> None:
+        self._exit_mode = bool(enabled)
+        self.update()
+
+    def is_exit_mode(self) -> bool:
+        return self._exit_mode
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        color = self.palette().color(QtGui.QPalette.ButtonText)
+        if not self.isEnabled():
+            color.setAlpha(110)
+        pen = QtGui.QPen(color, 1.8, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
+        painter.setPen(pen)
+
+        cx = self.width() * 0.5
+        cy = self.height() * 0.5
+        if self._exit_mode:
+            corners = (
+                ((cx - 7, cy - 2), (cx - 2, cy - 2), (cx - 2, cy - 7)),
+                ((cx + 7, cy - 2), (cx + 2, cy - 2), (cx + 2, cy - 7)),
+                ((cx - 7, cy + 2), (cx - 2, cy + 2), (cx - 2, cy + 7)),
+                ((cx + 7, cy + 2), (cx + 2, cy + 2), (cx + 2, cy + 7)),
+            )
+        else:
+            corners = (
+                ((cx - 2, cy - 7), (cx - 7, cy - 7), (cx - 7, cy - 2)),
+                ((cx + 2, cy - 7), (cx + 7, cy - 7), (cx + 7, cy - 2)),
+                ((cx - 2, cy + 7), (cx - 7, cy + 7), (cx - 7, cy + 2)),
+                ((cx + 2, cy + 7), (cx + 7, cy + 7), (cx + 7, cy + 2)),
+            )
+        for start, corner, end in corners:
+            path = QtGui.QPainterPath(QtCore.QPointF(*start))
+            path.lineTo(QtCore.QPointF(*corner))
+            path.lineTo(QtCore.QPointF(*end))
+            painter.drawPath(path)
+
+
 def natural_tiff_sort_key(path: Path) -> tuple[tuple[tuple[int, object], ...], str, str]:
     """Return a stable key that orders TIFF names by their numeric parts."""
 
@@ -635,13 +772,38 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _build_ui(self) -> None:
         main = QtWidgets.QHBoxLayout(self)
         main.setContentsMargins(0, 0, 0, 0)
+        main.setSpacing(0)
+
+        self.control_panel = QtWidgets.QFrame(self)
+        self.control_panel.setObjectName("ControlPanel")
+        self.control_panel.setMinimumWidth(460)
+        self.control_panel.setMaximumWidth(540)
+        control_panel_layout = QtWidgets.QVBoxLayout(self.control_panel)
+        control_panel_layout.setContentsMargins(0, 0, 0, 0)
+        control_panel_layout.setSpacing(0)
+
+        controls_header = QtWidgets.QFrame(self.control_panel)
+        controls_header.setObjectName("ControlsHeader")
+        controls_header_layout = QtWidgets.QHBoxLayout(controls_header)
+        controls_header_layout.setContentsMargins(16, 7, 42, 7)
+        controls_header_layout.setSpacing(8)
+        controls_title = QtWidgets.QLabel("Controls", controls_header)
+        controls_title.setObjectName("ControlsTitle")
+        controls_header_layout.addWidget(controls_title, 1)
+        self.sections_toggle_button = QtWidgets.QToolButton(controls_header)
+        self.sections_toggle_button.setObjectName("AllSectionsToggleButton")
+        self.sections_toggle_button.setFixedSize(26, 26)
+        self.sections_toggle_button.setAutoRaise(True)
+        self.sections_toggle_button.clicked.connect(self.toggle_all_control_sections)
+        controls_header_layout.addWidget(self.sections_toggle_button)
+        control_panel_layout.addWidget(controls_header)
 
         controls_container = QtWidgets.QWidget()
-        controls_container.setObjectName("ControlPanel")
+        controls_container.setObjectName("ControlPanelContents")
         controls_container.setMinimumWidth(440)
         controls = QtWidgets.QVBoxLayout()
         controls_container.setLayout(controls)
-        controls.setContentsMargins(16, 14, 16, 14)
+        controls.setContentsMargins(12, 8, 12, 12)
         controls.setSpacing(8)
 
         self.controls_scroll = QtWidgets.QScrollArea()
@@ -650,34 +812,36 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.controls_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.controls_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         self.controls_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        self.controls_scroll.setMinimumWidth(460)
-        self.controls_scroll.setMaximumWidth(540)
         self.controls_scroll.setWidget(controls_container)
-        main.addWidget(self.controls_scroll, 0)
+        control_panel_layout.addWidget(self.controls_scroll, 1)
+        main.addWidget(self.control_panel, 0)
 
-        self.control_panel_toggle_button = QtWidgets.QToolButton()
+        self.control_panel_toggle_button = QtWidgets.QToolButton(self)
         self.control_panel_toggle_button.setObjectName("ControlPanelToggleButton")
-        self.control_panel_toggle_button.setText("◀")
-        self.control_panel_toggle_button.setToolTip("Hide controls (Ctrl+B)")
-        self.control_panel_toggle_button.setFixedWidth(30)
+        self.control_panel_toggle_button.setArrowType(QtCore.Qt.LeftArrow)
+        self.control_panel_toggle_button.setToolTip("Hide controls")
+        self.control_panel_toggle_button.setAccessibleName("Hide controls")
+        self.control_panel_toggle_button.setFixedSize(28, 28)
+        self.control_panel_toggle_button.setAutoRaise(True)
         self.control_panel_toggle_button.setSizePolicy(
             QtWidgets.QSizePolicy.Fixed,
-            QtWidgets.QSizePolicy.Expanding,
+            QtWidgets.QSizePolicy.Fixed,
         )
         self.control_panel_toggle_button.clicked.connect(self.toggle_control_panel)
-        main.addWidget(self.control_panel_toggle_button, 0)
+        self.control_panel_toggle_button.raise_()
 
-        workflow = QtWidgets.QLabel(
-            "Workflow: 1. Open one real TIFF stack or a folder of TIFF frames.  "
-            "2. Use the napari 3D editor to place and resize cells.  "
-            "3. Finish each cell.  4. Save Initial_frame.csv."
-        )
-        workflow.setWordWrap(True)
-        workflow.setObjectName("WorkflowLabel")
-        controls.addWidget(workflow)
+        self.control_sections: OrderedDict[str, CollapsibleSection] = OrderedDict()
 
-        load_group = QtWidgets.QGroupBox("Step 1: Frame input")
-        load_form = QtWidgets.QFormLayout(load_group)
+        def add_section(key: str, title: str) -> CollapsibleSection:
+            section = CollapsibleSection(title, controls_container)
+            section.setProperty("sectionKey", key)
+            section.expandedChanged.connect(self._sync_sections_toggle_button)
+            self.control_sections[key] = section
+            controls.addWidget(section)
+            return section
+
+        load_group = add_section("frame_input", "Frame input")
+        load_form = QtWidgets.QFormLayout(load_group.body)
         self.frame_spin = WheelSafeSpinBox()
         self.frame_spin.setRange(0, 9999)
         self.frame_spin.setValue(0)
@@ -702,10 +866,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         load_form.addRow(input_buttons)
         load_form.addRow(load_initial)
         load_form.addRow(open_napari)
-        controls.addWidget(load_group)
 
-        voxel_group = QtWidgets.QGroupBox("Step 2: Voxel size override")
-        voxel_form = QtWidgets.QFormLayout(voxel_group)
+        voxel_group = add_section("voxel_display", "Voxel and display")
+        voxel_form = QtWidgets.QFormLayout(voxel_group.body)
         voxel_form.setVerticalSpacing(10)
         voxel_form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
         self.voxel_x = self._double_spin(0.01, 100.0, 1.0, 0.1)
@@ -804,10 +967,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.addRow("center display", self.center_visibility_button)
         voxel_form.addRow(center_size_widget)
         voxel_form.addRow("metadata", self.voxel_status)
-        controls.addWidget(voxel_group)
 
-        auto_group = QtWidgets.QGroupBox("Auto detection")
-        auto_layout = QtWidgets.QVBoxLayout(auto_group)
+        auto_group = add_section("auto_detection", "Auto detection")
+        auto_layout = QtWidgets.QVBoxLayout(auto_group.body)
         auto_config_row = QtWidgets.QHBoxLayout()
         self.auto_config_path = QtWidgets.QLineEdit(str(self._cell_lumen_runtime.default_config))
         choose_auto_config = QtWidgets.QPushButton("Choose config")
@@ -839,10 +1001,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         auto_button_row.addWidget(self.clean_auto_button)
         auto_layout.addLayout(auto_config_row)
         auto_layout.addLayout(auto_button_row)
-        controls.addWidget(auto_group)
 
-        add_group = QtWidgets.QGroupBox("Step 3: Manual cell")
-        add_form = QtWidgets.QFormLayout(add_group)
+        add_group = add_section("manual_cell", "Manual cell")
+        add_form = QtWidgets.QFormLayout(add_group.body)
         self.category_combo = QtWidgets.QComboBox()
         for key in ("none", "mature", "split", "pre_split"):
             self.category_combo.addItem(CATEGORY_DISPLAY[key], key)
@@ -868,10 +1029,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         add_form.addRow("mouse mode", mode_widget)
         add_form.addRow(new_cell)
         add_form.addRow(finish)
-        controls.addWidget(add_group)
 
-        shape_group = QtWidgets.QGroupBox("Selected ellipsoid")
-        shape_form = QtWidgets.QFormLayout(shape_group)
+        shape_group = add_section("selected_ellipsoid", "Selected ellipsoid")
+        shape_form = QtWidgets.QFormLayout(shape_group.body)
         self.x_spin = self._double_spin(0, 10000, 100, 0.5)
         self.y_spin = self._double_spin(0, 10000, 100, 0.5)
         self.z_spin = self._double_spin(0, 10000, 10, 0.5)
@@ -906,8 +1066,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         shape_compact_layout.setColumnStretch(0, 1)
         shape_compact_layout.setColumnStretch(1, 1)
         shape_form.addRow(shape_compact_widget)
-        controls.addWidget(shape_group)
 
+        list_group = add_section("cell_list", "Cell list")
+        list_layout = QtWidgets.QVBoxLayout(list_group.body)
         actions = QtWidgets.QHBoxLayout()
         delete_btn = QtWidgets.QPushButton("Delete")
         delete_btn.clicked.connect(self.delete_selected)
@@ -918,14 +1079,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         actions.addWidget(prev_btn)
         actions.addWidget(next_btn)
         actions.addWidget(delete_btn)
-        controls.addLayout(actions)
+        list_layout.addLayout(actions)
 
         self.cell_list = QtWidgets.QListWidget()
+        self.cell_list.setMinimumHeight(112)
         self.cell_list.currentRowChanged.connect(self.select_cell)
-        controls.addWidget(self.cell_list, 1)
+        list_layout.addWidget(self.cell_list)
 
-        save_group = QtWidgets.QGroupBox("Step 4: Save")
-        save_form = QtWidgets.QFormLayout(save_group)
+        save_group = add_section("save", "Save")
+        save_layout = QtWidgets.QVBoxLayout(save_group.body)
         default_output_dir = Path(
             os.environ.get(
                 "CELL_GENESIS_OUTPUT_DIR",
@@ -934,45 +1096,44 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ).expanduser()
         self.output_dir = QtWidgets.QLineEdit(str(default_output_dir))
         choose_output = QtWidgets.QPushButton("Choose folder")
+        choose_output.setMaximumWidth(118)
         choose_output.clicked.connect(self.choose_output_dir)
         save_btn = QtWidgets.QPushButton("Save Initial_frame.csv")
+        save_btn.setMaximumWidth(210)
         save_btn.clicked.connect(self.save_csv)
-        save_form.addRow(self.output_dir, choose_output)
-        save_form.addRow(save_btn)
-        controls.addWidget(save_group)
-
-        hint = QtWidgets.QLabel("3D controls: use View / Rotate for the napari camera. Use Edit Ellipsoid to drag the red center, the blue X axis, green Y axis, and orange Z axis handles. Keyboard fine adjustment only works in Edit Ellipsoid mode.")
-        hint.setWordWrap(True)
-        hint.setObjectName("MutedLabel")
-        controls.addWidget(hint)
+        save_path_row = QtWidgets.QHBoxLayout()
+        save_path_row.addWidget(self.output_dir, 1)
+        save_path_row.addWidget(choose_output)
+        save_layout.addLayout(save_path_row)
+        save_button_row = QtWidgets.QHBoxLayout()
+        save_button_row.addStretch(1)
+        save_button_row.addWidget(save_btn)
+        save_layout.addLayout(save_button_row)
+        controls.addStretch(1)
+        self._sync_sections_toggle_button()
 
         self.workspace_panel = QtWidgets.QGroupBox("3D Manual Cell Workspace")
         self.workspace_panel.setObjectName("WorkspacePanel")
         self.workspace_layout = QtWidgets.QVBoxLayout(self.workspace_panel)
-        self.workspace_layout.setContentsMargins(22, 22, 22, 22)
-        workspace_tools = QtWidgets.QHBoxLayout()
-        workspace_tools.setContentsMargins(0, 0, 0, 0)
-        workspace_tools.addStretch(1)
-        self.workspace_fullscreen_button = QtWidgets.QPushButton("Full Screen 3D View")
-        self.workspace_fullscreen_button.setObjectName("WorkspaceFullscreenButton")
-        self.workspace_fullscreen_button.setToolTip("Show only the 3D workspace (F11)")
-        self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
-        workspace_tools.addWidget(self.workspace_fullscreen_button)
-        self.workspace_layout.addLayout(workspace_tools)
-        self.workspace_status = QtWidgets.QLabel(
-            "Open a frame TIFF stack to launch the napari 3D editor. "
-            "After the volume is loaded, choose a cell kind or press New cell / pair to create a draggable 3D ellipsoid."
-        )
+        self.workspace_layout.setContentsMargins(12, 12, 12, 12)
+        self.workspace_status = QtWidgets.QLabel("Open a TIFF stack to start the 3D editor.")
         self.workspace_status.setWordWrap(True)
         self.workspace_status.setAlignment(QtCore.Qt.AlignCenter)
         self.workspace_status.setObjectName("WorkspaceStatus")
-        self.viewer_host = QtWidgets.QFrame()
+        self.viewer_host = ViewerHostFrame()
         self.viewer_host.setObjectName("ViewerHost")
         self.viewer_host.setAcceptDrops(True)
         self.viewer_host.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.viewer_host_layout = QtWidgets.QVBoxLayout(self.viewer_host)
         self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
         self.viewer_host_layout.addWidget(self.workspace_status, 1)
+        self.workspace_fullscreen_button = FullscreenToolButton(self.viewer_host)
+        self.workspace_fullscreen_button.setObjectName("WorkspaceFullscreenButton")
+        self.workspace_fullscreen_button.setFixedSize(30, 30)
+        self.workspace_fullscreen_button.setToolTip("Full screen")
+        self.workspace_fullscreen_button.setAccessibleName("Full screen 3D view")
+        self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
+        self.viewer_host.set_corner_widget(self.workspace_fullscreen_button)
         self.sequence_controls = QtWidgets.QWidget()
         self.sequence_controls.setObjectName("SequenceControls")
         sequence_layout = QtWidgets.QHBoxLayout(self.sequence_controls)
@@ -1000,6 +1161,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self._install_shortcuts()
         self.set_interaction_mode("view")
+        QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
 
     def _view_box(self, title: str, canvas: ProjectionCanvas) -> QtWidgets.QWidget:
         box = QtWidgets.QWidget()
@@ -1018,14 +1180,61 @@ class InitialStateBuilder(QtWidgets.QWidget):
         spin.setValue(value)
         return spin
 
+    def _sync_sections_toggle_button(self, *_args) -> None:
+        any_expanded = any(section.is_expanded() for section in self.control_sections.values())
+        if any_expanded:
+            self.sections_toggle_button.setArrowType(QtCore.Qt.UpArrow)
+            action = "Collapse all sections"
+        else:
+            self.sections_toggle_button.setArrowType(QtCore.Qt.DownArrow)
+            action = "Expand all sections"
+        self.sections_toggle_button.setToolTip(action)
+        self.sections_toggle_button.setAccessibleName(action)
+
+    def toggle_all_control_sections(self) -> None:
+        expand = not any(section.is_expanded() for section in self.control_sections.values())
+        for section in self.control_sections.values():
+            section.set_expanded(expand)
+        self._sync_sections_toggle_button()
+
+    def _position_control_panel_toggle(self) -> None:
+        if not hasattr(self, "control_panel_toggle_button"):
+            return
+        button = self.control_panel_toggle_button
+        margin = 6
+        if self._control_panel_visible:
+            x = max(margin, self.control_panel.geometry().right() - button.width() - margin + 1)
+            y = margin
+        else:
+            x = margin
+            if hasattr(self, "viewer_host"):
+                viewer_top = self.viewer_host.mapTo(self, QtCore.QPoint(0, 0)).y()
+                y = max(margin, viewer_top + 10)
+            else:
+                y = margin
+        button.move(x, y)
+        button.raise_()
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._position_control_panel_toggle()
+
+    def showEvent(self, event: QtGui.QShowEvent) -> None:
+        super().showEvent(event)
+        QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
+
     def set_control_panel_visible(self, visible: bool) -> None:
         self._control_panel_visible = bool(visible)
-        self.controls_scroll.setVisible(self._control_panel_visible)
-        self.control_panel_toggle_button.setText("◀" if self._control_panel_visible else "▶")
+        self.control_panel.setVisible(self._control_panel_visible)
         if self._control_panel_visible:
-            self.control_panel_toggle_button.setToolTip("Hide controls (Ctrl+B)")
+            self.control_panel_toggle_button.setArrowType(QtCore.Qt.LeftArrow)
+            action = "Hide controls"
         else:
-            self.control_panel_toggle_button.setToolTip("Show controls (Ctrl+B)")
+            self.control_panel_toggle_button.setArrowType(QtCore.Qt.RightArrow)
+            action = "Show controls"
+        self.control_panel_toggle_button.setToolTip(action)
+        self.control_panel_toggle_button.setAccessibleName(action)
+        QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
 
     def toggle_control_panel(self) -> None:
         if self._workspace_fullscreen:
@@ -1058,9 +1267,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.workspace_panel.setTitle("")
             self.workspace_panel.setProperty("workspaceFullscreen", True)
             self.workspace_layout.setContentsMargins(4, 4, 4, 4)
-            self.workspace_fullscreen_button.setText("Exit Full Screen")
-            self.workspace_fullscreen_button.setToolTip("Restore the normal layout (Esc or F11)")
+            self.workspace_fullscreen_button.set_exit_mode(True)
+            self.workspace_fullscreen_button.setToolTip("Exit full screen")
+            self.workspace_fullscreen_button.setAccessibleName("Exit full screen 3D view")
             self._refresh_workspace_panel_style()
+            self.viewer_host.position_corner_widget()
             top_window.showFullScreen()
             return
 
@@ -1072,10 +1283,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._toolbar_visibility_before_fullscreen = []
         self.workspace_panel.setTitle("3D Manual Cell Workspace")
         self.workspace_panel.setProperty("workspaceFullscreen", False)
-        self.workspace_layout.setContentsMargins(22, 22, 22, 22)
-        self.workspace_fullscreen_button.setText("Full Screen 3D View")
-        self.workspace_fullscreen_button.setToolTip("Show only the 3D workspace (F11)")
+        self.workspace_layout.setContentsMargins(12, 12, 12, 12)
+        self.workspace_fullscreen_button.set_exit_mode(False)
+        self.workspace_fullscreen_button.setToolTip("Full screen")
+        self.workspace_fullscreen_button.setAccessibleName("Full screen 3D view")
         self._refresh_workspace_panel_style()
+        self.viewer_host.position_corner_widget()
         if self._window_was_fullscreen:
             top_window.showFullScreen()
         elif self._window_was_maximized:
@@ -2467,14 +2680,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def refresh_views(self) -> None:
         if hasattr(self, "workspace_status"):
             if self.volume is None:
-                self.workspace_status.setText("Open a frame TIFF stack to launch the napari 3D editor.")
+                self.workspace_status.setText("Open a TIFF stack to start the 3D editor.")
             else:
                 count = len(self.cells)
-                self.workspace_status.setText(
-                    f"Embedded napari 3D workspace is active.\n"
-                    f"Frame {self.frame_spin.value():03d} | manual cells {count}\n"
-                    f"Create a cell, then drag the red center and XYZ handles directly in 3D."
-                )
+                self.workspace_status.setText(f"Frame {self.frame_spin.value():03d} · {count} cells")
         if not hasattr(self, "xy_canvas"):
             self.sync_napari()
             return
@@ -2670,6 +2879,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._embedded_napari_widget = qt_window
         self._hide_napari_dimension_controls()
         qt_window.show()
+        self.viewer_host.position_corner_widget()
 
     def _napari_qt_viewer_widget(self):
         if self.napari_viewer is None:

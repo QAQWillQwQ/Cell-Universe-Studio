@@ -102,7 +102,8 @@ npm ci --cache /tmp/cell_genesis_npm_cache --logs-dir /tmp/cell_genesis_npm_logs
 Manual initial cell setup now uses an embedded 3D editing workflow:
 
 - The embedded napari 3D editor is the primary workspace. Opening a TIFF stack loads the volume into the 3D panel on the right with `viridis` as the default colormap.
-- The left control panel can be hidden and restored with the narrow arrow button or `Ctrl+B`. The `Full Screen 3D View` button gives the napari workspace the whole screen, and `Esc` or `F11` restores the normal layout.
+- The left control panel can be hidden and restored with the small floating arrow or `Ctrl+B`. Each control section has its own compact arrow, and the button beside the Controls title expands or collapses every section at once.
+- The small icon in the upper right corner of the 3D view gives the napari workspace the whole screen without taking space away from the canvas. `Esc` or `F11` restores the normal layout.
 - Mouse wheel and trackpad scrolling over a number field or left panel slider now scrolls the control panel without changing the value. Number values only change through typing, keyboard steps, direct slider dragging, or the connected 3D editing controls.
 - The app opens in a polished dark appearance by default. The top `Appearance` selector can switch the PyQt shell between dark and light mode without changing the loaded data.
 - A TIFF stack can be opened from the file picker or dragged directly onto the app window. A folder that contains several TIFF stacks can also be selected or dragged into the 3D viewer. The files are sorted by the numbers in their names, such as `t1.tif`, `t2.tif`, and `t10.tif`.

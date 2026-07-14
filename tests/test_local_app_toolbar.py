@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import os
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
+os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/cell_genesis_numba_test")
+os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
+
+from PyQt5 import QtGui, QtWidgets
+
+from celluniverse_napari_app.local_app import CellUniverseLocalApp
+from celluniverse_napari_app.theme import DARK_THEME, LIGHT_THEME, apply_theme
+
+
+class LocalAppToolbarTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        apply_theme(self.app, "dark")
+        self.window = CellUniverseLocalApp()
+        self.window.resize(1024, 720)
+        self.window.show()
+        self.app.processEvents()
+        self.toolbar = self.window.findChild(QtWidgets.QToolBar, "AppearanceBar")
+        self.navigation_area = self.toolbar.findChild(QtWidgets.QWidget, "NavigationArea")
+        self.navigation_buttons = self.toolbar.findChild(QtWidgets.QWidget, "NavigationButtons")
+        self.appearance_controls = self.toolbar.findChild(QtWidgets.QWidget, "AppearanceControls")
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+        self.app.processEvents()
+
+    def test_toolbar_groups_use_compact_explicit_spacing(self) -> None:
+        self.assertIsNotNone(self.toolbar)
+        self.assertEqual(self.navigation_area.layout().spacing(), 16)
+        self.assertEqual(self.navigation_buttons.layout().spacing(), 8)
+        self.assertEqual(self.appearance_controls.layout().spacing(), 6)
+
+        title = self.navigation_area.findChild(QtWidgets.QLabel, "AppTitle")
+        title_gap = self.navigation_buttons.x() - (title.x() + title.width())
+        appearance_label = self.appearance_controls.findChild(QtWidgets.QLabel, "MutedLabel")
+        appearance_gap = self.window.theme_combo.x() - (
+            appearance_label.x() + appearance_label.width()
+        )
+        self.assertEqual(title_gap, 16)
+        self.assertEqual(appearance_gap, 6)
+
+        buttons = list(self.window.nav_buttons.values())
+        for previous, following in zip(buttons, buttons[1:]):
+            gap = following.x() - (previous.x() + previous.width())
+            self.assertEqual(gap, 8)
+        self.assertTrue(all(button.height() <= 30 for button in buttons))
+        self.assertLessEqual(self.toolbar.height(), 38)
+
+    def test_theme_selector_is_compact(self) -> None:
+        combo = self.window.theme_combo
+        self.assertGreaterEqual(combo.width(), 76)
+        self.assertLessEqual(combo.width(), 90)
+        self.assertLessEqual(combo.height(), 30)
+        self.assertEqual(combo.sizePolicy().horizontalPolicy(), QtWidgets.QSizePolicy.Fixed)
+
+    def test_toolbar_groups_do_not_overlap_at_1024_pixels(self) -> None:
+        navigation_right = self.navigation_area.mapTo(
+            self.toolbar, self.navigation_area.rect().topRight()
+        ).x()
+        appearance_left = self.appearance_controls.mapTo(
+            self.toolbar, self.appearance_controls.rect().topLeft()
+        ).x()
+        appearance_right = self.appearance_controls.mapTo(
+            self.toolbar, self.appearance_controls.rect().topRight()
+        ).x()
+
+        self.assertLess(navigation_right, appearance_left)
+        self.assertLess(appearance_right, self.toolbar.width())
+        self.assertTrue(self.navigation_area.isVisible())
+        self.assertTrue(self.appearance_controls.isVisible())
+        self.assertTrue(all(button.isVisible() for button in self.window.nav_buttons.values()))
+
+    def test_navigation_selection_behavior_is_unchanged(self) -> None:
+        self.window._add_page("initializer", QtWidgets.QWidget())
+        self.window.open_page("initializer")
+        checked = [key for key, button in self.window.nav_buttons.items() if button.isChecked()]
+        self.assertEqual(checked, ["initializer"])
+
+    def test_navigation_button_signals_keep_their_page_keys(self) -> None:
+        opened_pages: list[str] = []
+        self.window.open_page = opened_pages.append
+
+        self.window.nav_buttons["video"].click()
+
+        self.assertEqual(opened_pages, ["video"])
+
+    def test_theme_selector_still_applies_both_themes(self) -> None:
+        self.assertEqual(
+            self.app.palette().color(QtGui.QPalette.Window).name(),
+            DARK_THEME.window,
+        )
+
+        light_index = self.window.theme_combo.findData("light")
+        self.window.theme_combo.setCurrentIndex(light_index)
+        self.app.processEvents()
+
+        self.assertEqual(self.window.theme_combo.currentData(), "light")
+        self.assertEqual(
+            self.app.palette().color(QtGui.QPalette.Window).name(),
+            LIGHT_THEME.window,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

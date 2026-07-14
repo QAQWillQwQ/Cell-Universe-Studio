@@ -393,6 +393,22 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             button.clicked.connect(lambda checked=False, page_key=key: self.open_page(page_key))
             self.nav_buttons[key] = button
 
+        nav_buttons = QtWidgets.QWidget()
+        nav_buttons.setObjectName("NavigationButtons")
+        nav_layout = QtWidgets.QHBoxLayout(nav_buttons)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(8)
+        for button in self.nav_buttons.values():
+            nav_layout.addWidget(button)
+
+        navigation_area = QtWidgets.QWidget()
+        navigation_area.setObjectName("NavigationArea")
+        navigation_layout = QtWidgets.QHBoxLayout(navigation_area)
+        navigation_layout.setContentsMargins(0, 0, 0, 0)
+        navigation_layout.setSpacing(16)
+        navigation_layout.addWidget(title)
+        navigation_layout.addWidget(nav_buttons)
+
         spacer = QtWidgets.QWidget()
         spacer.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
 
@@ -400,17 +416,25 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         appearance_label.setObjectName("MutedLabel")
 
         self.theme_combo = QtWidgets.QComboBox()
-        self.theme_combo.setMinimumWidth(120)
+        self.theme_combo.setMinimumWidth(76)
+        self.theme_combo.setMaximumWidth(90)
+        self.theme_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+        self.theme_combo.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.theme_combo.addItem("Dark", "dark")
         self.theme_combo.addItem("Light", "light")
         self.theme_combo.currentIndexChanged.connect(self._theme_changed)
 
-        toolbar.addWidget(title)
-        for button in self.nav_buttons.values():
-            toolbar.addWidget(button)
+        appearance_area = QtWidgets.QWidget()
+        appearance_area.setObjectName("AppearanceControls")
+        appearance_layout = QtWidgets.QHBoxLayout(appearance_area)
+        appearance_layout.setContentsMargins(0, 0, 0, 0)
+        appearance_layout.setSpacing(6)
+        appearance_layout.addWidget(appearance_label)
+        appearance_layout.addWidget(self.theme_combo)
+
+        toolbar.addWidget(navigation_area)
         toolbar.addWidget(spacer)
-        toolbar.addWidget(appearance_label)
-        toolbar.addWidget(self.theme_combo)
+        toolbar.addWidget(appearance_area)
         self.addToolBar(QtCore.Qt.TopToolBarArea, toolbar)
 
     def _theme_changed(self) -> None:
