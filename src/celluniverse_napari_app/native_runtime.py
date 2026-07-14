@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Mapping
+
+
+DEFAULT_CONFIG_NAME = "C_elegans_DensityAuto_Best.yaml"
+FALLBACK_CONFIG_NAME = "CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
+DEFAULT_INITIAL_PRIOR_NAME = "initial_embryo_0.csv"
+
+ENV_APP_CONTENTS = "CELL_GENESIS_APP_CONTENTS"
+ENV_BINARY = "CELL_GENESIS_CELL_LUMEN_BINARY"
+ENV_DEFAULT_CONFIG = "CELL_GENESIS_CELL_LUMEN_DEFAULT_CONFIG"
+ENV_FALLBACK_CONFIG = "CELL_GENESIS_CELL_LUMEN_FALLBACK_CONFIG"
+ENV_INITIAL_PRIOR = "CELL_GENESIS_CELL_LUMEN_INITIAL_PRIOR"
+
+
+@dataclass(frozen=True)
+class CellLumenRuntime:
+    binary: Path
+    default_config: Path
+    fallback_config: Path
+    initial_prior: Path | None
+    source: str
+
+    @property
+    def preset_configs(self) -> tuple[Path, ...]:
+        ordered = (self.default_config, self.fallback_config)
+        return tuple(path for index, path in enumerate(ordered) if path not in ordered[:index])
+
+    def initial_prior_for_config(self, config_path: Path) -> Path | None:
+        if self.initial_prior is None:
+            return None
+        if _normalized_path(config_path) != _normalized_path(self.default_config):
+            return None
+        return self.initial_prior
+
+    def process_arguments(
+        self,
+        input_tiff: Path,
+        output_dir: Path,
+        config_path: Path,
+        csv_output: Path,
+    ) -> list[str]:
+        arguments = [
+            "--cell-lumen",
+            str(input_tiff),
+            str(output_dir),
+            str(config_path),
+            str(csv_output),
+        ]
+        initial_prior = self.initial_prior_for_config(config_path)
+        if initial_prior is not None:
+            if not initial_prior.exists():
+                raise FileNotFoundError(
+                    f"The Cell Lumen initial prior for the default config is missing: {initial_prior}"
+                )
+            arguments.append(str(initial_prior))
+        return arguments
+
+
+def _normalized_path(path: Path) -> Path:
+    return path.expanduser().resolve(strict=False)
+
+
+def _runtime_from_app_contents(contents: Path) -> CellLumenRuntime:
+    contents = _normalized_path(contents)
+    config_dir = contents / "Resources" / "CellLumen" / "config"
+    return CellLumenRuntime(
+        binary=contents / "Helpers" / "celluniverse",
+        default_config=config_dir / DEFAULT_CONFIG_NAME,
+        fallback_config=config_dir / FALLBACK_CONFIG_NAME,
+        initial_prior=config_dir / DEFAULT_INITIAL_PRIOR_NAME,
+        source="app bundle",
+    )
+
+
+def _find_app_contents(*paths: Path) -> Path | None:
+    for path in paths:
+        resolved = _normalized_path(path)
+        for candidate in (resolved, *resolved.parents):
+            if candidate.name == "Contents" and candidate.parent.suffix == ".app":
+                return candidate
+    return None
+
+
+def _runtime_from_development_tree(module_path: Path) -> CellLumenRuntime:
+    studio_root = _normalized_path(module_path).parents[2]
+    cpp_root = studio_root.parent / "C++"
+    config_dir = cpp_root / "config" / "C.elegans developing embryo" / "Concentrated"
+    initial_dir = (
+        cpp_root
+        / "config"
+        / "C.elegans developing embryo"
+        / "C.elegans_initial"
+        / "initial_files"
+        / "00_core_start_points"
+    )
+    return CellLumenRuntime(
+        binary=cpp_root / "build" / "celluniverse",
+        default_config=config_dir / DEFAULT_CONFIG_NAME,
+        fallback_config=config_dir / FALLBACK_CONFIG_NAME,
+        initial_prior=initial_dir / DEFAULT_INITIAL_PRIOR_NAME,
+        source="development tree",
+    )
+
+
+def discover_cell_lumen_runtime(
+    environ: Mapping[str, str] | None = None,
+    *,
+    module_path: Path | None = None,
+    argv0: Path | None = None,
+) -> CellLumenRuntime:
+    """Locate the unchanged Cell Lumen backend in a bundle or development tree."""
+    env = os.environ if environ is None else environ
+    module_file = Path(__file__) if module_path is None else Path(module_path)
+    executable_path = Path(sys.argv[0]) if argv0 is None else Path(argv0)
+
+    contents_text = env.get(ENV_APP_CONTENTS, "").strip()
+    if contents_text:
+        runtime = _runtime_from_app_contents(Path(contents_text))
+    else:
+        contents = _find_app_contents(module_file, executable_path)
+        runtime = (
+            _runtime_from_app_contents(contents)
+            if contents is not None
+            else _runtime_from_development_tree(module_file)
+        )
+
+    replacements: dict[str, object] = {}
+    path_overrides = {
+        "binary": ENV_BINARY,
+        "default_config": ENV_DEFAULT_CONFIG,
+        "fallback_config": ENV_FALLBACK_CONFIG,
+        "initial_prior": ENV_INITIAL_PRIOR,
+    }
+    for field_name, variable_name in path_overrides.items():
+        value = env.get(variable_name, "").strip()
+        if value:
+            replacements[field_name] = _normalized_path(Path(value))
+    if replacements:
+        replacements["source"] = "environment override"
+        runtime = replace(runtime, **replacements)
+
+    return runtime

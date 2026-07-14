@@ -14,6 +14,7 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .geometry import make_cell_rings
+from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cache")
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/celluniverse_local_python_app_numba_cache")
@@ -88,19 +89,6 @@ CATEGORY_COLORS_BGR = {
 
 
 AUTO_DETECT_NOTE = "auto detected by Cell Lumen and PCA"
-CPP_CELLUNIVERSE_BINARY = Path("/Users/wangyiding/CellUniverse/C++/build/celluniverse")
-DEFAULT_CELL_LUMEN_CONFIG = Path(
-    "/Users/wangyiding/CellUniverse/C++/config/C.elegans developing embryo/Concentrated/"
-    "C_elegans_DensityAuto_Best.yaml"
-)
-AUTO_LUMEN_CONFIG_FALLBACK = Path(
-    "/Users/wangyiding/CellUniverse/C++/config/C.elegans developing embryo/Concentrated/"
-    "CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
-)
-AUTO_DETECT_CONFIG_PRESETS = [
-    DEFAULT_CELL_LUMEN_CONFIG,
-    AUTO_LUMEN_CONFIG_FALLBACK,
-]
 DEFAULT_ELLIPSOID_OPACITY = 1.0
 DEFAULT_CENTER_POINT_SIZE = 5
 BACKGROUND_RING_SEGMENTS = 24
@@ -561,7 +549,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_log_widget: QtWidgets.QPlainTextEdit | None = None
         self._busy_status_label: QtWidgets.QLabel | None = None
         self._auto_detect_log_lines: list[str] = []
-        self._auto_detect_preset_config: Path = DEFAULT_CELL_LUMEN_CONFIG
+        self._cell_lumen_runtime: CellLumenRuntime = discover_cell_lumen_runtime()
+        self._auto_detect_preset_config: Path = self._cell_lumen_runtime.default_config
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
         self._drag_update_enabled = False
@@ -756,7 +745,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         auto_group = QtWidgets.QGroupBox("Auto detection")
         auto_layout = QtWidgets.QVBoxLayout(auto_group)
         auto_config_row = QtWidgets.QHBoxLayout()
-        self.auto_config_path = QtWidgets.QLineEdit(str(DEFAULT_CELL_LUMEN_CONFIG))
+        self.auto_config_path = QtWidgets.QLineEdit(str(self._cell_lumen_runtime.default_config))
         choose_auto_config = QtWidgets.QPushButton("Choose config")
         choose_auto_config.clicked.connect(self.choose_auto_config)
         auto_config_row.addWidget(self.auto_config_path, 1)
@@ -873,9 +862,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         save_group = QtWidgets.QGroupBox("Step 4: Save")
         save_form = QtWidgets.QFormLayout(save_group)
-        self.output_dir = QtWidgets.QLineEdit(
-            "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/output/manual_initials"
-        )
+        default_output_dir = Path(
+            os.environ.get(
+                "CELL_GENESIS_OUTPUT_DIR",
+                str(Path.home() / "Cell Genesis Studio" / "output" / "manual_initials"),
+            )
+        ).expanduser()
+        self.output_dir = QtWidgets.QLineEdit(str(default_output_dir))
         choose_output = QtWidgets.QPushButton("Choose folder")
         choose_output.clicked.connect(self.choose_output_dir)
         save_btn = QtWidgets.QPushButton("Save Initial_frame.csv")
@@ -1504,7 +1497,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
             self,
             "Choose Cell Lumen config",
-            str(DEFAULT_CELL_LUMEN_CONFIG.parent),
+            str(self._cell_lumen_runtime.default_config.parent),
             "YAML files (*.yaml *.yml);;All files (*)",
         )
         if path:
@@ -1530,13 +1523,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _auto_detect_config_candidates(self) -> list[Path]:
         seen = set[str]()
         ordered: list[Path] = []
-        for config_path in AUTO_DETECT_CONFIG_PRESETS:
+        for config_path in self._cell_lumen_runtime.preset_configs:
             resolved = config_path.expanduser().resolve()
             if resolved.exists() and str(resolved) not in seen:
                 seen.add(str(resolved))
                 ordered.append(resolved)
         for fallback in sorted(
-            list(DEFAULT_CELL_LUMEN_CONFIG.parent.glob("*.yml")) + list(DEFAULT_CELL_LUMEN_CONFIG.parent.glob("*.yaml")),
+            list(self._cell_lumen_runtime.default_config.parent.glob("*.yml"))
+            + list(self._cell_lumen_runtime.default_config.parent.glob("*.yaml")),
             key=lambda p: p.name.lower(),
         ):
             resolved = fallback.resolve()
@@ -1563,12 +1557,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QMessageBox.information(self, "Auto detection running", "Cell Lumen is already running.")
             return
 
-        binary = CPP_CELLUNIVERSE_BINARY
+        runtime = self._cell_lumen_runtime
+        binary = runtime.binary
         if not binary.exists():
             QtWidgets.QMessageBox.critical(
                 self,
                 "Cell Lumen binary missing",
-                f"Cannot find the C++ CellUniverse binary:\n{binary}\n\nBuild the C++ project first.",
+                f"Cannot find the packaged Cell Lumen backend:\n{binary}\n\n"
+                "Rebuild Cell Genesis Studio with the native backend included.",
             )
             return
 
@@ -1582,6 +1578,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         frame = self.frame_spin.value()
         stem = re.sub(r"[^A-Za-z0-9_]+", "_", self.volume_path.stem).strip("_") or "frame"
         csv_output = output_dir / f"CellLumen_auto_detect_{stem}_{frame:03d}.csv"
+        try:
+            process_arguments = runtime.process_arguments(self.volume_path, output_dir, config_path, csv_output)
+        except FileNotFoundError as exc:
+            QtWidgets.QMessageBox.critical(self, "Cell Lumen resource missing", str(exc))
+            return
         self._auto_detect_csv = csv_output
 
         self._clear_auto_log()
@@ -1593,12 +1594,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._append_auto_log(f"Input TIFF: {self.volume_path}")
         self._append_auto_log(f"Config: {config_path}")
         self._append_auto_log(f"Output CSV: {csv_output}")
+        self._append_auto_log(f"Cell Lumen runtime: {runtime.source}")
         self._append_auto_log("TIFF preview writing is skipped for this App pass so the UI gets the CSV faster.")
 
         process = QtCore.QProcess(self)
         process.setProgram(str(binary))
-        process.setArguments(["--cell-lumen", str(self.volume_path), str(output_dir), str(config_path), str(csv_output)])
-        process.setWorkingDirectory(str(CPP_CELLUNIVERSE_BINARY.parent.parent))
+        process.setArguments(process_arguments)
+        process.setWorkingDirectory(str(output_dir))
         process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         env = QtCore.QProcessEnvironment.systemEnvironment()
         env.insert("CELLUNIVERSE_CELL_LUMEN_SKIP_TIFF", "1")

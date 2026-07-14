@@ -7,26 +7,204 @@ PROJECT_ROOT="$(cd "${APP_DIR}/.." && pwd)"
 BUNDLE_DIR="${APP_DIR}/Dist/${APP_NAME}.app"
 CONTENTS_DIR="${BUNDLE_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
+HELPERS_DIR="${CONTENTS_DIR}/Helpers"
+FRAMEWORKS_DIR="${CONTENTS_DIR}/Frameworks"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+APP_PAYLOAD_DIR="${RESOURCES_DIR}/app"
+CELL_LUMEN_RESOURCES_DIR="${RESOURCES_DIR}/CellLumen"
+CELL_LUMEN_CONFIG_DIR="${CELL_LUMEN_RESOURCES_DIR}/config"
 LAUNCHER="${MACOS_DIR}/CellGenesisStudio"
+CELL_LUMEN_BACKEND="${HELPERS_DIR}/celluniverse"
 PLIST="${CONTENTS_DIR}/Info.plist"
 LOG_FILE="/tmp/cell_genesis_studio.log"
+CPP_ROOT="${CELLUNIVERSE_CPP_ROOT:-${PROJECT_ROOT}/C++}"
+NATIVE_BUILD_DIR="${CELL_GENESIS_NATIVE_BUILD_DIR:-${APP_DIR}/.native-build-cell-lumen}"
+MACOS_DEPLOYMENT_TARGET="${CELL_GENESIS_MACOS_DEPLOYMENT_TARGET:-15.0}"
+
+DEFAULT_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/Concentrated/C_elegans_DensityAuto_Best.yaml"
+FALLBACK_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/Concentrated/CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
+INITIAL_PRIOR_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/C.elegans_initial/initial_files/00_core_start_points/initial_embryo_0.csv"
+REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
+EQUIVALENCE_TIFF="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-${CPP_ROOT}/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif}"
+EQUIVALENCE_SEED="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_SEED:-20260702}"
+
+EXPECTED_DEFAULT_CONFIG_SHA256="de0cd0f6f7260f1e79a555a295e38338c70be3b598cf7b63503e72d162df3947"
+EXPECTED_FALLBACK_CONFIG_SHA256="71f27190d2892076eb295ed4e24a472c4aead5aa2066157ff2268f0f716682ca"
+EXPECTED_INITIAL_PRIOR_SHA256="48f4b868f8a2ed48a84b7a0967f27f9a156f23c158a849726d46bbf282050783"
 
 rm -rf "${BUNDLE_DIR}"
-mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
+mkdir -p \
+  "${MACOS_DIR}" \
+  "${HELPERS_DIR}" \
+  "${FRAMEWORKS_DIR}" \
+  "${APP_PAYLOAD_DIR}" \
+  "${CELL_LUMEN_CONFIG_DIR}"
+
+for required_file in \
+  "${CPP_ROOT}/CMakeLists.txt" \
+  "${CPP_ROOT}/src/CellLumen.cpp" \
+  "${DEFAULT_CONFIG_SOURCE}" \
+  "${FALLBACK_CONFIG_SOURCE}" \
+  "${INITIAL_PRIOR_SOURCE}"
+do
+  if [ ! -f "${required_file}" ]; then
+    echo "Missing required Cell Lumen source or resource: ${required_file}" >&2
+    exit 1
+  fi
+done
+
+verify_file_sha256() {
+  local source_file="$1"
+  local expected_hash="$2"
+  local label="$3"
+  local actual_hash
+  actual_hash="$(shasum -a 256 "${source_file}" | awk '{print $1}')"
+  if [ "${actual_hash}" != "${expected_hash}" ]; then
+    echo "${label} has changed since the last verified Cell Lumen build." >&2
+    echo "Expected SHA256: ${expected_hash}" >&2
+    echo "Actual SHA256:   ${actual_hash}" >&2
+    echo "Run the backend equivalence checks before accepting a new resource version." >&2
+    exit 1
+  fi
+}
+
+verify_file_sha256 "${DEFAULT_CONFIG_SOURCE}" "${EXPECTED_DEFAULT_CONFIG_SHA256}" "Default Cell Lumen YAML"
+verify_file_sha256 "${FALLBACK_CONFIG_SOURCE}" "${EXPECTED_FALLBACK_CONFIG_SHA256}" "Fallback Cell Lumen YAML"
+verify_file_sha256 "${INITIAL_PRIOR_SOURCE}" "${EXPECTED_INITIAL_PRIOR_SHA256}" "Cell Lumen initial prior"
+
+if [ "${CELL_GENESIS_SKIP_CELL_LUMEN_EQUIVALENCE_CHECK:-0}" != "1" ]; then
+  if [ ! -x "${REFERENCE_BACKEND}" ]; then
+    echo "The reference Cell Lumen backend is missing or not executable: ${REFERENCE_BACKEND}" >&2
+    echo "Build the normal C++ executable or set CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY." >&2
+    exit 1
+  fi
+  if [ ! -f "${EQUIVALENCE_TIFF}" ]; then
+    echo "The Cell Lumen equivalence TIFF is missing: ${EQUIVALENCE_TIFF}" >&2
+    echo "Set CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF to a verified TIFF frame." >&2
+    exit 1
+  fi
+fi
+
+hash_cpp_sources() {
+  find "${CPP_ROOT}/src" "${CPP_ROOT}/includes" -type f -print0 \
+    | sort -z \
+    | xargs -0 shasum -a 256 \
+    | shasum -a 256 \
+    | awk '{print $1}'
+}
+
+CPP_SOURCE_HASH_BEFORE="$(hash_cpp_sources)"
+
+if [ -n "${CELL_GENESIS_CELL_LUMEN_BINARY:-}" ]; then
+  NATIVE_BINARY_SOURCE="${CELL_GENESIS_CELL_LUMEN_BINARY}"
+  if [ ! -x "${NATIVE_BINARY_SOURCE}" ]; then
+    echo "CELL_GENESIS_CELL_LUMEN_BINARY is not executable: ${NATIVE_BINARY_SOURCE}" >&2
+    exit 1
+  fi
+else
+  if ! command -v cmake >/dev/null 2>&1; then
+    echo "CMake is required to build the unchanged Cell Lumen C++ source." >&2
+    exit 1
+  fi
+  cmake \
+    -S "${APP_DIR}/native" \
+    -B "${NATIVE_BUILD_DIR}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOS_DEPLOYMENT_TARGET}" \
+    -DCELLUNIVERSE_CPP_ROOT="${CPP_ROOT}"
+  cmake --build "${NATIVE_BUILD_DIR}" --target celluniverse --parallel
+  NATIVE_BINARY_SOURCE="${NATIVE_BUILD_DIR}/celluniverse"
+fi
+
+CPP_SOURCE_HASH_AFTER="$(hash_cpp_sources)"
+if [ "${CPP_SOURCE_HASH_BEFORE}" != "${CPP_SOURCE_HASH_AFTER}" ]; then
+  echo "The C++ source tree changed while building. The app bundle was stopped." >&2
+  exit 1
+fi
+
+cp "${NATIVE_BINARY_SOURCE}" "${CELL_LUMEN_BACKEND}"
+chmod +x "${CELL_LUMEN_BACKEND}"
+cp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
+
+cmp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${DEFAULT_CONFIG_SOURCE}")"
+cmp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${FALLBACK_CONFIG_SOURCE}")"
+cmp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${INITIAL_PRIOR_SOURCE}")"
+
+python3 "${APP_DIR}/scripts/bundle_macos_native.py" bundle \
+  --executable "${CELL_LUMEN_BACKEND}" \
+  --frameworks-dir "${FRAMEWORKS_DIR}"
+
+if ! command -v codesign >/dev/null 2>&1; then
+  echo "codesign is required after changing native library paths." >&2
+  exit 1
+fi
+
+CODESIGN_IDENTITY="${CELL_GENESIS_CODESIGN_IDENTITY:--}"
+codesign_native() {
+  local target="$1"
+  if [ "${CODESIGN_IDENTITY}" = "-" ]; then
+    /usr/bin/codesign --force --sign - "${target}"
+  else
+    /usr/bin/codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${target}"
+  fi
+}
+
+while IFS= read -r -d '' native_library
+do
+  codesign_native "${native_library}"
+done < <(find "${FRAMEWORKS_DIR}" -type f -print0)
+codesign_native "${CELL_LUMEN_BACKEND}"
+
+/usr/bin/codesign --verify --strict --verbose=2 "${CELL_LUMEN_BACKEND}"
+while IFS= read -r -d '' native_library
+do
+  /usr/bin/codesign --verify --strict --verbose=2 "${native_library}"
+done < <(find "${FRAMEWORKS_DIR}" -type f -print0)
+
+if [ "${CELL_GENESIS_SKIP_CELL_LUMEN_EQUIVALENCE_CHECK:-0}" = "1" ]; then
+  echo "WARNING: Cell Lumen backend equivalence check was skipped by request." >&2
+else
+  PYTHONDONTWRITEBYTECODE=1 python3 "${APP_DIR}/scripts/verify_cell_lumen_backend.py" \
+    --reference "${REFERENCE_BACKEND}" \
+    --packaged "${CELL_LUMEN_BACKEND}" \
+    --tiff "${EQUIVALENCE_TIFF}" \
+    --config "${DEFAULT_CONFIG_SOURCE}" \
+    --initial-prior "${INITIAL_PRIOR_SOURCE}" \
+    --seed "${EQUIVALENCE_SEED}" \
+    --threads 1 \
+    --absolute-tolerance 0 \
+    --relative-tolerance 0 \
+    --reference-working-directory "${CPP_ROOT}" \
+    --packaged-working-directory "${CELL_LUMEN_RESOURCES_DIR}"
+fi
+
+(
+  cd "${CONTENTS_DIR}"
+  shasum -a 256 \
+    "Helpers/celluniverse" \
+    "Resources/CellLumen/config/$(basename "${DEFAULT_CONFIG_SOURCE}")" \
+    "Resources/CellLumen/config/$(basename "${FALLBACK_CONFIG_SOURCE}")" \
+    "Resources/CellLumen/config/$(basename "${INITIAL_PRIOR_SOURCE}")"
+) > "${CELL_LUMEN_RESOURCES_DIR}/SHA256SUMS"
 
 cat > "${LAUNCHER}" <<EOF
 #!/bin/zsh
 set -u
 
-APP_DIR="${APP_DIR}"
+SCRIPT_DIR="\$(cd "\$(dirname "\$0")" && pwd)"
+CONTENTS_DIR="\$(cd "\${SCRIPT_DIR}/.." && pwd)"
+APP_DIR="\${CONTENTS_DIR}/Resources/app"
 LOG_FILE="${LOG_FILE}"
 
-export PYTHONPATH="${APP_DIR}/src:\${PYTHONPATH:-}"
+export CELL_GENESIS_APP_CONTENTS="\${CONTENTS_DIR}"
+export PYTHONPATH="\${APP_DIR}/src:\${PYTHONPATH:-}"
 export XDG_CACHE_HOME="/tmp/cell_genesis_studio_cache"
 export NUMBA_CACHE_DIR="/tmp/cell_genesis_studio_numba_cache"
 mkdir -p "\${XDG_CACHE_HOME}" "\${NUMBA_CACHE_DIR}"
-cd "${APP_DIR}" || exit 1
+cd "\${APP_DIR}" || exit 1
 
 find_conda() {
   for candidate in \
@@ -62,7 +240,7 @@ find_conda() {
   LOGIN_CONDA="\$(/bin/zsh -lc 'command -v conda' 2>/dev/null || true)"
   if [ -n "\${LOGIN_CONDA}" ]; then
     echo "[launcher] using login shell conda=\${LOGIN_CONDA} env=napari"
-    exec /bin/zsh -lc "cd '${APP_DIR}' && export PYTHONPATH='${APP_DIR}/src:'\"\${PYTHONPATH:-}\" && export XDG_CACHE_HOME='/tmp/cell_genesis_studio_cache' && export NUMBA_CACHE_DIR='/tmp/cell_genesis_studio_numba_cache' && conda run -n napari env XDG_CACHE_HOME='/tmp/cell_genesis_studio_cache' NUMBA_CACHE_DIR='/tmp/cell_genesis_studio_numba_cache' python -m celluniverse_napari_app.local_app"
+    exec "\${LOGIN_CONDA}" run -n napari env XDG_CACHE_HOME="\${XDG_CACHE_HOME}" NUMBA_CACHE_DIR="\${NUMBA_CACHE_DIR}" python -m celluniverse_napari_app.local_app
   fi
 
   echo "[launcher] conda was not found; falling back to python3"
@@ -96,7 +274,7 @@ cat > "${PLIST}" <<EOF
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
-  <string>12.0</string>
+  <string>${MACOS_DEPLOYMENT_TARGET}</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>
@@ -207,5 +385,16 @@ do
   fi
 done
 
+CPP_SOURCE_HASH_FINAL="$(hash_cpp_sources)"
+if [ "${CPP_SOURCE_HASH_BEFORE}" != "${CPP_SOURCE_HASH_FINAL}" ]; then
+  echo "The C++ source tree changed while creating the app bundle. The app bundle was stopped." >&2
+  exit 1
+fi
+
+codesign_native "${BUNDLE_DIR}"
+/usr/bin/codesign --verify --deep --strict --verbose=2 "${BUNDLE_DIR}"
+
 echo "Created: ${BUNDLE_DIR}"
+echo "Bundled Cell Lumen backend: ${CELL_LUMEN_BACKEND}"
+echo "C++ source hash remained unchanged: ${CPP_SOURCE_HASH_FINAL}"
 echo "Runtime log: ${LOG_FILE}"

@@ -51,6 +51,31 @@ The Finder launched app writes its runtime log to:
 tail -f /tmp/cell_genesis_studio.log
 ```
 
+## Bundled Cell Lumen backend
+
+Cell Lumen stays in C++. It is not rewritten in Python. The Studio build reads the existing CellUniverse C++ sources, builds a small Cell Lumen executable outside the C++ project, and places that executable inside the app. The YAML files are also kept unchanged and are still read by `yaml-cpp` in the C++ backend.
+
+The build script checks the C++ source hash before and after the complete build. It stops if any source file changes. It checks the known SHA256 values for the default YAML, fallback YAML, and initial prior CSV, copies them byte for byte, collects the required native libraries, changes only the copied library paths, and signs the finished app. The original `C++` directory is never written by this process.
+
+Every normal app build also compares the original backend and bundled backend on a verified TIFF. The build uses the same YAML, initial prior, random seed, and one processing thread. The CSV comparison has zero numeric tolerance, so any changed value or row order stops the build. `CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY` and `CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF` can select other verified inputs. `CELL_GENESIS_SKIP_CELL_LUMEN_EQUIVALENCE_CHECK=1` is available only for a deliberate development build and prints a warning.
+
+The bundled backend can be checked against the normal C++ executable with the same TIFF, YAML, initial prior, random seed, and thread count:
+
+```bash
+python3 scripts/verify_cell_lumen_backend.py \
+  --reference ../C++/build/celluniverse \
+  --packaged "Dist/Cell Genesis Studio.app/Contents/Helpers/celluniverse" \
+  --tiff "../C++/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif" \
+  --config "../C++/config/C.elegans developing embryo/Concentrated/C_elegans_DensityAuto_Best.yaml" \
+  --initial-prior "../C++/config/C.elegans developing embryo/C.elegans_initial/initial_files/00_core_start_points/initial_embryo_0.csv" \
+  --seed 20260702 \
+  --threads 1 \
+  --absolute-tolerance 0 \
+  --relative-tolerance 0
+```
+
+This build embeds the Cell Lumen executable, its YAML resources, and its native libraries. The full Studio app still uses the local Python, Qt, and napari environment. A later Store release must also package that application runtime and use the required Apple or Microsoft signing setup.
+
 WebGL track viewer:
 
 - The `WebGL Tracks` page embeds the local `/Users/wangyiding/CellUniverse/inTRACKtive` frontend with `PyQtWebEngine`.
@@ -86,7 +111,7 @@ Manual initial cell setup now uses an embedded 3D editing workflow:
 - The `Open 3D Napari Adjuster` button opens the embedded 3D viewer and synchronizes the current manual cells, red center points, transparent ellipsoid rings, and draggable boundary handles. Clicking a red center point selects that cell; dragging the selected red center updates the cell center, and dragging the green X, cyan Y, or orange Z handles updates each radius.
 - `Auto Detect Cells (Cell Lumen & PCA)` runs the C++ `celluniverse --cell-lumen` entry point on the currently opened TIFF frame, streams progress into the app, imports detected centers and ellipsoid radii as editable cells, and skips preview TIFF writing so the first editable result appears faster.
 - `Clean Auto Detect` removes only the cells created by the auto detection pass, leaving manually created cells in place.
-- The bundled default config points to the concentrated single file density switch candidate YAML. It is useful for testing the integrated flow, but the YAML itself is marked as a candidate that still needs a fresh verification run before it should be treated as final.
+- The bundled default config is `C_elegans_DensityAuto_Best.yaml`. The concentrated single file density switch candidate YAML is also included as an optional fallback preset.
 - Current auto import uses the Cell Lumen center plus `majorRadius`, `bRadius`, and `minorRadius`. Full rotated PCA ellipsoid import still needs the algorithm side to output orientation angles, or the app needs a later rotation editor.
 - The ellipsoid rings default to full opacity and can be adjusted with a slider or hidden with one button. Dense auto detection frames use low detail cached background rings, while the selected cell keeps a separate editable ring and boundary handles so list selection and dragging do not redraw every detected cell.
 - `W/A/S/D` moves in XY, `Q/E` moves in Z, `Shift` makes the movement step larger, `+/-` changes the selected cell size, and `Enter` finishes the selected cell.
