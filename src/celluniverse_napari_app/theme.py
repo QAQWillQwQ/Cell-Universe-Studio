@@ -119,6 +119,22 @@ def stylesheet(theme: Theme) -> str:
         background: {theme.window};
     }}
 
+    QToolButton#ControlPanelToggleButton {{
+        background: {theme.panel};
+        color: {theme.muted};
+        border: 1px solid {theme.border};
+        border-radius: 8px;
+        padding: 0;
+        font-size: 15px;
+        font-weight: 700;
+    }}
+
+    QToolButton#ControlPanelToggleButton:hover {{
+        background: {theme.button_hover};
+        color: {theme.text};
+        border-color: {theme.accent};
+    }}
+
     QWidget#FullWidthControl {{
         background: transparent;
     }}
@@ -479,6 +495,17 @@ def stylesheet(theme: Theme) -> str:
         background: {theme.canvas_bg};
         border: 1px solid {theme.border_strong};
         border-radius: 10px;
+    }}
+
+    QGroupBox#WorkspacePanel[workspaceFullscreen="true"] {{
+        border: 0;
+        border-radius: 0;
+        margin-top: 0;
+        padding: 0;
+    }}
+
+    QPushButton#WorkspaceFullscreenButton {{
+        min-width: 150px;
     }}
 
     QLabel#WorkspaceStatus {{

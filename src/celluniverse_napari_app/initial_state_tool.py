@@ -111,6 +111,52 @@ SEQUENCE_PLAY_INTERVAL_MS = 200
 SEQUENCE_LOAD_DEBOUNCE_MS = 35
 
 
+def _forward_wheel_to_parent_scroll_area(widget: QtWidgets.QWidget, event: QtGui.QWheelEvent) -> None:
+    parent = widget.parentWidget()
+    while parent is not None and not isinstance(parent, QtWidgets.QAbstractScrollArea):
+        parent = parent.parentWidget()
+    if parent is None:
+        event.ignore()
+        return
+
+    viewport = parent.viewport()
+    local_position = viewport.mapFromGlobal(event.globalPos())
+    forwarded = QtGui.QWheelEvent(
+        QtCore.QPointF(local_position),
+        event.globalPosF(),
+        event.pixelDelta(),
+        event.angleDelta(),
+        event.buttons(),
+        event.modifiers(),
+        event.phase(),
+        event.inverted(),
+        event.source(),
+    )
+    QtWidgets.QApplication.sendEvent(viewport, forwarded)
+    event.setAccepted(forwarded.isAccepted())
+
+
+class WheelSafeSpinBox(QtWidgets.QSpinBox):
+    """Keep wheel gestures available for scrolling the surrounding panel."""
+
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        _forward_wheel_to_parent_scroll_area(self, event)
+
+
+class WheelSafeDoubleSpinBox(QtWidgets.QDoubleSpinBox):
+    """Prevent a trackpad scroll from changing a floating point value."""
+
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        _forward_wheel_to_parent_scroll_area(self, event)
+
+
+class WheelSafeSlider(QtWidgets.QSlider):
+    """Prevent wheel gestures from changing a value while the panel scrolls."""
+
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        _forward_wheel_to_parent_scroll_area(self, event)
+
+
 def natural_tiff_sort_key(path: Path) -> tuple[tuple[tuple[int, object], ...], str, str]:
     """Return a stable key that orders TIFF names by their numeric parts."""
 
@@ -553,6 +599,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_preset_config: Path = self._cell_lumen_runtime.default_config
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
+        self._control_panel_visible = True
+        self._workspace_fullscreen = False
+        self._control_panel_visible_before_fullscreen = True
+        self._window_was_fullscreen = False
+        self._window_was_maximized = False
+        self._toolbar_visibility_before_fullscreen: list[tuple[QtWidgets.QToolBar, bool]] = []
         self._drag_update_enabled = False
         self._pending_drag_moved_index: int | None = None
         self._last_world_click_position: tuple[float, float, float] | None = None
@@ -592,16 +644,28 @@ class InitialStateBuilder(QtWidgets.QWidget):
         controls.setContentsMargins(16, 14, 16, 14)
         controls.setSpacing(8)
 
-        controls_scroll = QtWidgets.QScrollArea()
-        controls_scroll.setObjectName("ControlsScroll")
-        controls_scroll.setWidgetResizable(True)
-        controls_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        controls_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
-        controls_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        controls_scroll.setMinimumWidth(460)
-        controls_scroll.setMaximumWidth(540)
-        controls_scroll.setWidget(controls_container)
-        main.addWidget(controls_scroll, 0)
+        self.controls_scroll = QtWidgets.QScrollArea()
+        self.controls_scroll.setObjectName("ControlsScroll")
+        self.controls_scroll.setWidgetResizable(True)
+        self.controls_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.controls_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.controls_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.controls_scroll.setMinimumWidth(460)
+        self.controls_scroll.setMaximumWidth(540)
+        self.controls_scroll.setWidget(controls_container)
+        main.addWidget(self.controls_scroll, 0)
+
+        self.control_panel_toggle_button = QtWidgets.QToolButton()
+        self.control_panel_toggle_button.setObjectName("ControlPanelToggleButton")
+        self.control_panel_toggle_button.setText("◀")
+        self.control_panel_toggle_button.setToolTip("Hide controls (Ctrl+B)")
+        self.control_panel_toggle_button.setFixedWidth(30)
+        self.control_panel_toggle_button.setSizePolicy(
+            QtWidgets.QSizePolicy.Fixed,
+            QtWidgets.QSizePolicy.Expanding,
+        )
+        self.control_panel_toggle_button.clicked.connect(self.toggle_control_panel)
+        main.addWidget(self.control_panel_toggle_button, 0)
 
         workflow = QtWidgets.QLabel(
             "Workflow: 1. Open one real TIFF stack or a folder of TIFF frames.  "
@@ -614,7 +678,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         load_group = QtWidgets.QGroupBox("Step 1: Frame input")
         load_form = QtWidgets.QFormLayout(load_group)
-        self.frame_spin = QtWidgets.QSpinBox()
+        self.frame_spin = WheelSafeSpinBox()
         self.frame_spin.setRange(0, 9999)
         self.frame_spin.setValue(0)
         self.tif_path = QtWidgets.QLineEdit()
@@ -653,7 +717,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.colormap_combo.currentTextChanged.connect(self.apply_colormap_to_volume)
         self.ellipsoid_opacity = self._double_spin(0.0, 1.0, DEFAULT_ELLIPSOID_OPACITY, 0.02)
         self.ellipsoid_opacity.valueChanged.connect(self.set_ellipsoid_opacity_from_spin)
-        self.ellipsoid_opacity_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.ellipsoid_opacity_slider = WheelSafeSlider(QtCore.Qt.Horizontal)
         self.ellipsoid_opacity_slider.setRange(0, 100)
         self.ellipsoid_opacity_slider.setValue(int(round(DEFAULT_ELLIPSOID_OPACITY * 100)))
         self.ellipsoid_opacity_slider.valueChanged.connect(self.set_ellipsoid_opacity_from_slider)
@@ -682,13 +746,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.center_visibility_button.setCheckable(True)
         self.center_visibility_button.setChecked(True)
         self.center_visibility_button.clicked.connect(self.toggle_cell_centers)
-        self.center_point_size = QtWidgets.QSpinBox()
+        self.center_point_size = WheelSafeSpinBox()
         self.center_point_size.setRange(1, 10)
         self.center_point_size.setValue(DEFAULT_CENTER_POINT_SIZE)
         self.center_point_size.setMinimumWidth(96)
         self.center_point_size.setMaximumWidth(120)
         self.center_point_size.valueChanged.connect(self.set_center_point_size_from_spin)
-        self.center_point_size_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.center_point_size_slider = WheelSafeSlider(QtCore.Qt.Horizontal)
         self.center_point_size_slider.setRange(1, 10)
         self.center_point_size_slider.setValue(DEFAULT_CENTER_POINT_SIZE)
         self.center_point_size_slider.valueChanged.connect(self.set_center_point_size_from_slider)
@@ -882,9 +946,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         hint.setObjectName("MutedLabel")
         controls.addWidget(hint)
 
-        workspace = QtWidgets.QGroupBox("3D Manual Cell Workspace")
-        workspace_layout = QtWidgets.QVBoxLayout(workspace)
-        workspace_layout.setContentsMargins(22, 22, 22, 22)
+        self.workspace_panel = QtWidgets.QGroupBox("3D Manual Cell Workspace")
+        self.workspace_panel.setObjectName("WorkspacePanel")
+        self.workspace_layout = QtWidgets.QVBoxLayout(self.workspace_panel)
+        self.workspace_layout.setContentsMargins(22, 22, 22, 22)
+        workspace_tools = QtWidgets.QHBoxLayout()
+        workspace_tools.setContentsMargins(0, 0, 0, 0)
+        workspace_tools.addStretch(1)
+        self.workspace_fullscreen_button = QtWidgets.QPushButton("Full Screen 3D View")
+        self.workspace_fullscreen_button.setObjectName("WorkspaceFullscreenButton")
+        self.workspace_fullscreen_button.setToolTip("Show only the 3D workspace (F11)")
+        self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
+        workspace_tools.addWidget(self.workspace_fullscreen_button)
+        self.workspace_layout.addLayout(workspace_tools)
         self.workspace_status = QtWidgets.QLabel(
             "Open a frame TIFF stack to launch the napari 3D editor. "
             "After the volume is loaded, choose a cell kind or press New cell / pair to create a draggable 3D ellipsoid."
@@ -920,9 +994,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         sequence_layout.addWidget(self.sequence_slider, 1)
         sequence_layout.addWidget(self.sequence_frame_label)
         self.sequence_controls.hide()
-        workspace_layout.addWidget(self.viewer_host, 1)
-        workspace_layout.addWidget(self.sequence_controls)
-        main.addWidget(workspace, 1)
+        self.workspace_layout.addWidget(self.viewer_host, 1)
+        self.workspace_layout.addWidget(self.sequence_controls)
+        main.addWidget(self.workspace_panel, 1)
 
         self._install_shortcuts()
         self.set_interaction_mode("view")
@@ -937,12 +1011,82 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return box
 
     def _double_spin(self, low: float, high: float, value: float, step: float) -> QtWidgets.QDoubleSpinBox:
-        spin = QtWidgets.QDoubleSpinBox()
+        spin = WheelSafeDoubleSpinBox()
         spin.setRange(low, high)
         spin.setDecimals(3)
         spin.setSingleStep(step)
         spin.setValue(value)
         return spin
+
+    def set_control_panel_visible(self, visible: bool) -> None:
+        self._control_panel_visible = bool(visible)
+        self.controls_scroll.setVisible(self._control_panel_visible)
+        self.control_panel_toggle_button.setText("◀" if self._control_panel_visible else "▶")
+        if self._control_panel_visible:
+            self.control_panel_toggle_button.setToolTip("Hide controls (Ctrl+B)")
+        else:
+            self.control_panel_toggle_button.setToolTip("Show controls (Ctrl+B)")
+
+    def toggle_control_panel(self) -> None:
+        if self._workspace_fullscreen:
+            return
+        self.set_control_panel_visible(not self._control_panel_visible)
+
+    def toggle_workspace_fullscreen(self) -> None:
+        self.set_workspace_fullscreen(not self._workspace_fullscreen)
+
+    def set_workspace_fullscreen(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == self._workspace_fullscreen:
+            return
+
+        top_window = self.window()
+        if enabled:
+            self._control_panel_visible_before_fullscreen = self._control_panel_visible
+            self._window_was_fullscreen = top_window.isFullScreen()
+            self._window_was_maximized = top_window.isMaximized()
+            self._toolbar_visibility_before_fullscreen = [
+                (toolbar, not toolbar.isHidden())
+                for toolbar in top_window.findChildren(QtWidgets.QToolBar)
+                if toolbar.objectName() == "AppearanceBar" or toolbar.parentWidget() is top_window
+            ]
+            self._workspace_fullscreen = True
+            self.set_control_panel_visible(False)
+            self.control_panel_toggle_button.hide()
+            for toolbar, _was_visible in self._toolbar_visibility_before_fullscreen:
+                toolbar.hide()
+            self.workspace_panel.setTitle("")
+            self.workspace_panel.setProperty("workspaceFullscreen", True)
+            self.workspace_layout.setContentsMargins(4, 4, 4, 4)
+            self.workspace_fullscreen_button.setText("Exit Full Screen")
+            self.workspace_fullscreen_button.setToolTip("Restore the normal layout (Esc or F11)")
+            self._refresh_workspace_panel_style()
+            top_window.showFullScreen()
+            return
+
+        self._workspace_fullscreen = False
+        self.set_control_panel_visible(self._control_panel_visible_before_fullscreen)
+        self.control_panel_toggle_button.show()
+        for toolbar, was_visible in self._toolbar_visibility_before_fullscreen:
+            toolbar.setVisible(was_visible)
+        self._toolbar_visibility_before_fullscreen = []
+        self.workspace_panel.setTitle("3D Manual Cell Workspace")
+        self.workspace_panel.setProperty("workspaceFullscreen", False)
+        self.workspace_layout.setContentsMargins(22, 22, 22, 22)
+        self.workspace_fullscreen_button.setText("Full Screen 3D View")
+        self.workspace_fullscreen_button.setToolTip("Show only the 3D workspace (F11)")
+        self._refresh_workspace_panel_style()
+        if self._window_was_fullscreen:
+            top_window.showFullScreen()
+        elif self._window_was_maximized:
+            top_window.showMaximized()
+        else:
+            top_window.showNormal()
+
+    def _refresh_workspace_panel_style(self) -> None:
+        self.workspace_panel.style().unpolish(self.workspace_panel)
+        self.workspace_panel.style().polish(self.workspace_panel)
+        self.workspace_panel.update()
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         self._sequence_load_generation += 1
@@ -1007,6 +1151,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._drop_event_filter_installed = True
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        if event.type() == QtCore.QEvent.KeyPress:
+            key = event.key()
+            ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
+            if key == QtCore.Qt.Key_Escape and self._workspace_fullscreen:
+                self.set_workspace_fullscreen(False)
+                return True
+            if key == QtCore.Qt.Key_F11:
+                self.toggle_workspace_fullscreen()
+                return True
+            if key == QtCore.Qt.Key_B and ctrl_like and not self._workspace_fullscreen:
+                self.toggle_control_panel()
+                return True
         if event.type() == QtCore.QEvent.KeyPress and self._handle_edit_key(event):
             return True
         if event.type() in (QtCore.QEvent.DragEnter, QtCore.QEvent.DragMove, QtCore.QEvent.Drop):
