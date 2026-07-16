@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cell-genesis-studio"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local 3D manual initial cell state editor and review tools for CellUniverse outputs."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,9 +21,9 @@ dependencies = [
 ]
 
 [project.scripts]
-cell-genesis-studio = "celluniverse_napari_app.local_app:main"
+cell-genesis-studio = "celluniverse_napari_app.bootstrap:main"
 celluniverse-review = "celluniverse_napari_app.cli:main"
-celluniverse-local-app = "celluniverse_napari_app.local_app:main"
+celluniverse-local-app = "celluniverse_napari_app.bootstrap:main"
 
 [project.entry-points."napari.manifest"]
 celluniverse-napari-app = "celluniverse_napari_app:napari.yaml"
@@ -32,4 +32,4 @@ celluniverse-napari-app = "celluniverse_napari_app:napari.yaml"
 where = ["src"]
 
 [tool.setuptools.package-data]
-celluniverse_napari_app = ["napari.yaml"]
+celluniverse_napari_app = ["napari.yaml", "resources/*.png"]

@@ -4,6 +4,8 @@ set -euo pipefail
 APP_NAME="Cell Genesis Studio"
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_ROOT="$(cd "${APP_DIR}/.." && pwd)"
+APP_VERSION="${CELL_GENESIS_APP_VERSION:-0.1.1}"
+APP_BUILD_VERSION="${CELL_GENESIS_APP_BUILD_VERSION:-2}"
 BUNDLE_DIR="${APP_DIR}/Dist/${APP_NAME}.app"
 CONTENTS_DIR="${BUNDLE_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
@@ -16,6 +18,7 @@ CELL_LUMEN_CONFIG_DIR="${CELL_LUMEN_RESOURCES_DIR}/config"
 LAUNCHER="${MACOS_DIR}/CellGenesisStudio"
 CELL_LUMEN_BACKEND="${HELPERS_DIR}/celluniverse"
 PLIST="${CONTENTS_DIR}/Info.plist"
+ICON_SOURCE="${APP_DIR}/src/celluniverse_napari_app/resources/CellGenesisStudio.png"
 LOG_FILE="/tmp/cell_genesis_studio.log"
 CPP_ROOT="${CELLUNIVERSE_CPP_ROOT:-${PROJECT_ROOT}/C++}"
 NATIVE_BUILD_DIR="${CELL_GENESIS_NATIVE_BUILD_DIR:-${APP_DIR}/.native-build-cell-lumen}"
@@ -41,6 +44,7 @@ mkdir -p \
   "${CELL_LUMEN_CONFIG_DIR}"
 
 for required_file in \
+  "${ICON_SOURCE}" \
   "${CPP_ROOT}/CMakeLists.txt" \
   "${CPP_ROOT}/src/CellLumen.cpp" \
   "${DEFAULT_CONFIG_SOURCE}" \
@@ -128,6 +132,9 @@ cp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
+cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
+find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
+find "${APP_PAYLOAD_DIR}" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 
 cmp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${DEFAULT_CONFIG_SOURCE}")"
 cmp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${FALLBACK_CONFIG_SOURCE}")"
@@ -201,10 +208,28 @@ LOG_FILE="${LOG_FILE}"
 
 export CELL_GENESIS_APP_CONTENTS="\${CONTENTS_DIR}"
 export PYTHONPATH="\${APP_DIR}/src:\${PYTHONPATH:-}"
+export PYTHONDONTWRITEBYTECODE=1
 export XDG_CACHE_HOME="/tmp/cell_genesis_studio_cache"
 export NUMBA_CACHE_DIR="/tmp/cell_genesis_studio_numba_cache"
 mkdir -p "\${XDG_CACHE_HOME}" "\${NUMBA_CACHE_DIR}"
 cd "\${APP_DIR}" || exit 1
+
+find_napari_python() {
+  for candidate in \
+    "\${CELLUNIVERSE_PYTHON:-}" \
+    "\${CONDA_PREFIX:-}/envs/napari/bin/python" \
+    "/opt/anaconda3/envs/napari/bin/python" \
+    "/opt/homebrew/Caskroom/miniconda/base/envs/napari/bin/python" \
+    "\${HOME}/miniconda3/envs/napari/bin/python" \
+    "\${HOME}/anaconda3/envs/napari/bin/python"
+  do
+    if [ -n "\${candidate}" ] && [ -x "\${candidate}" ]; then
+      echo "\${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
 
 find_conda() {
   for candidate in \
@@ -226,25 +251,26 @@ find_conda() {
 
 {
   echo "[\$(date '+%Y-%m-%d %H:%M:%S')] launching Cell Genesis Studio"
-  if [ -n "\${CELLUNIVERSE_PYTHON:-}" ] && [ -x "\${CELLUNIVERSE_PYTHON}" ]; then
-    echo "[launcher] using CELLUNIVERSE_PYTHON=\${CELLUNIVERSE_PYTHON}"
-    exec "\${CELLUNIVERSE_PYTHON}" -m celluniverse_napari_app.local_app
+  PYTHON_BIN="\$(find_napari_python || true)"
+  if [ -n "\${PYTHON_BIN}" ]; then
+    echo "[launcher] using python=\${PYTHON_BIN}"
+    exec "\${PYTHON_BIN}" -m celluniverse_napari_app.bootstrap
   fi
 
   CONDA_BIN="\$(find_conda || true)"
   if [ -n "\${CONDA_BIN}" ]; then
     echo "[launcher] using conda=\${CONDA_BIN} env=napari"
-    exec "\${CONDA_BIN}" run -n napari env XDG_CACHE_HOME="\${XDG_CACHE_HOME}" NUMBA_CACHE_DIR="\${NUMBA_CACHE_DIR}" python -m celluniverse_napari_app.local_app
+    exec "\${CONDA_BIN}" run -n napari env XDG_CACHE_HOME="\${XDG_CACHE_HOME}" NUMBA_CACHE_DIR="\${NUMBA_CACHE_DIR}" python -m celluniverse_napari_app.bootstrap
   fi
 
   LOGIN_CONDA="\$(/bin/zsh -lc 'command -v conda' 2>/dev/null || true)"
   if [ -n "\${LOGIN_CONDA}" ]; then
     echo "[launcher] using login shell conda=\${LOGIN_CONDA} env=napari"
-    exec "\${LOGIN_CONDA}" run -n napari env XDG_CACHE_HOME="\${XDG_CACHE_HOME}" NUMBA_CACHE_DIR="\${NUMBA_CACHE_DIR}" python -m celluniverse_napari_app.local_app
+    exec "\${LOGIN_CONDA}" run -n napari env XDG_CACHE_HOME="\${XDG_CACHE_HOME}" NUMBA_CACHE_DIR="\${NUMBA_CACHE_DIR}" python -m celluniverse_napari_app.bootstrap
   fi
 
   echo "[launcher] conda was not found; falling back to python3"
-  exec python3 -m celluniverse_napari_app.local_app
+  exec python3 -m celluniverse_napari_app.bootstrap
 } >> "${LOG_FILE}" 2>&1
 EOF
 chmod +x "${LAUNCHER}"
@@ -261,6 +287,8 @@ cat > "${PLIST}" <<EOF
   <string>${APP_NAME}</string>
   <key>CFBundleExecutable</key>
   <string>CellGenesisStudio</string>
+  <key>CFBundleIconFile</key>
+  <string>CellGenesisStudio.icns</string>
   <key>CFBundleIdentifier</key>
   <string>com.celluniverse.cellgenesisstudio</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -270,9 +298,9 @@ cat > "${PLIST}" <<EOF
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.1.0</string>
+  <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${APP_BUILD_VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>${MACOS_DEPLOYMENT_TARGET}</string>
   <key>NSHighResolutionCapable</key>
@@ -287,8 +315,6 @@ create_icns_from_png() {
 
   python3 - "${source_png}" "${output_icns}" <<'PY'
 from pathlib import Path
-import io
-import struct
 import sys
 
 from PIL import Image
@@ -301,89 +327,45 @@ side = max(image.size)
 canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
 canvas.paste(image, ((side - image.width) // 2, (side - image.height) // 2), image)
 
-sizes = [
-    ("icp4", 16),
-    ("icp5", 32),
-    ("icp6", 64),
-    ("ic07", 128),
-    ("ic08", 256),
-    ("ic09", 512),
-    ("ic10", 1024),
-]
-
 resampling = getattr(Image, "Resampling", Image).LANCZOS
-chunks = []
-for code, pixels in sizes:
-    buffer = io.BytesIO()
-    canvas.resize((pixels, pixels), resampling).save(buffer, format="PNG")
-    data = buffer.getvalue()
-    chunks.append(code.encode("ascii") + struct.pack(">I", len(data) + 8) + data)
-
-body = b"".join(chunks)
-output.write_bytes(b"icns" + struct.pack(">I", len(body) + 8) + body)
+sizes = [
+    (16, 16),
+    (32, 32),
+    (64, 64),
+    (128, 128),
+    (256, 256),
+    (512, 512),
+    (1024, 1024),
+]
+canvas.resize((1024, 1024), resampling).save(
+    output,
+    format="ICNS",
+    sizes=sizes,
+)
 PY
 }
 
-create_iconset_from_png() {
-  local source_png="$1"
-  local iconset_dir="$2"
-
-  python3 - "${source_png}" "${iconset_dir}" <<'PY'
-from pathlib import Path
-import sys
-
-from PIL import Image
-
-source = Path(sys.argv[1])
-iconset = Path(sys.argv[2])
-iconset.mkdir(parents=True, exist_ok=True)
-
-image = Image.open(source).convert("RGBA")
-side = max(image.size)
-canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-canvas.paste(image, ((side - image.width) // 2, (side - image.height) // 2), image)
-
-sizes = [
-    ("icon_16x16.png", 16),
-    ("icon_16x16@2x.png", 32),
-    ("icon_32x32.png", 32),
-    ("icon_32x32@2x.png", 64),
-    ("icon_128x128.png", 128),
-    ("icon_128x128@2x.png", 256),
-    ("icon_256x256.png", 256),
-    ("icon_256x256@2x.png", 512),
-    ("icon_512x512.png", 512),
-    ("icon_512x512@2x.png", 1024),
-]
-
-resampling = getattr(Image, "Resampling", Image).LANCZOS
-for filename, pixels in sizes:
-    canvas.resize((pixels, pixels), resampling).save(iconset / filename)
-PY
-}
-
-for icon in \
-  "${APP_DIR}/resources/CellGenesisStudio.png" \
-  "${PROJECT_ROOT}/CellUniverse_Electron/resources/cell_universe_icon.png" \
-  "${PROJECT_ROOT}/CellUniverse_MacLiquidGlass/Cell Universe.png"
-do
-  if [ -f "${icon}" ] && command -v python3 >/dev/null 2>&1; then
-    if create_icns_from_png "${icon}" "${RESOURCES_DIR}/CellGenesisStudio.icns" >/dev/null 2>&1; then
-      /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string CellGenesisStudio" "${PLIST}" >/dev/null
-      break
-    elif command -v iconutil >/dev/null 2>&1; then
-      ICONSET="${RESOURCES_DIR}/CellGenesisStudio.iconset"
-      mkdir -p "${ICONSET}"
-      if create_iconset_from_png "${icon}" "${ICONSET}" >/dev/null 2>&1 && \
-         iconutil -c icns "${ICONSET}" -o "${RESOURCES_DIR}/CellGenesisStudio.icns" >/dev/null 2>&1; then
-        /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string CellGenesisStudio" "${PLIST}" >/dev/null
-        rm -rf "${ICONSET}"
-        break
-      fi
-      rm -rf "${ICONSET}"
-    fi
+if ! create_icns_from_png "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.icns"; then
+  echo "Could not create CellGenesisStudio.icns from ${ICON_SOURCE}." >&2
+  exit 1
+fi
+if command -v iconutil >/dev/null 2>&1; then
+  ICON_VALIDATION_DIR="${RESOURCES_DIR}/CellGenesisStudioValidation.iconset"
+  rm -rf "${ICON_VALIDATION_DIR}"
+  if ! iconutil -c iconset "${RESOURCES_DIR}/CellGenesisStudio.icns" -o "${ICON_VALIDATION_DIR}"; then
+    echo "iconutil could not read the completed CellGenesisStudio.icns." >&2
+    exit 1
   fi
-done
+  if [ ! -s "${ICON_VALIDATION_DIR}/icon_512x512@2x.png" ]; then
+    echo "The completed application icon does not contain its 1024 pixel image." >&2
+    exit 1
+  fi
+  rm -rf "${ICON_VALIDATION_DIR}"
+fi
+if [ ! -s "${RESOURCES_DIR}/CellGenesisStudio.icns" ]; then
+  echo "The application icon is missing from the completed bundle." >&2
+  exit 1
+fi
 
 CPP_SOURCE_HASH_FINAL="$(hash_cpp_sources)"
 if [ "${CPP_SOURCE_HASH_BEFORE}" != "${CPP_SOURCE_HASH_FINAL}" ]; then

@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+import os
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt5 import QtCore, QtWidgets
+
+from celluniverse_napari_app.bootstrap import (
+    APP_NAME,
+    SPLASH_SIZE,
+    application_icon_path,
+    configure_application,
+    create_startup_splash,
+)
+
+
+class StartupBrandingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_packaged_icon_is_available_to_python(self) -> None:
+        icon_path = application_icon_path()
+        self.assertIsNotNone(icon_path)
+        self.assertEqual(icon_path.name, "CellGenesisStudio.png")
+        self.assertGreater(icon_path.stat().st_size, 100_000)
+
+    def test_application_and_splash_use_the_same_icon(self) -> None:
+        icon_path = application_icon_path()
+        configure_application(self.app, icon_path)
+        splash = create_startup_splash(icon_path)
+        try:
+            self.assertEqual(self.app.applicationName(), APP_NAME)
+            self.assertFalse(self.app.windowIcon().isNull())
+            self.assertIsNotNone(splash)
+            self.assertFalse(splash.pixmap().isNull())
+            self.assertEqual(splash.pixmap().size(), QtCore.QSize(SPLASH_SIZE, SPLASH_SIZE))
+        finally:
+            if splash is not None:
+                splash.close()
+
+    def test_build_script_requires_a_complete_mac_icon(self) -> None:
+        script = (
+            Path(__file__).resolve().parents[1] / "scripts" / "build_macos_app.sh"
+        ).read_text(encoding="utf-8")
+        self.assertIn("CFBundleIconFile", script)
+        self.assertIn("CellGenesisStudio.icns", script)
+        self.assertIn("iconutil -c iconset", script)
+        self.assertIn("icon_512x512@2x.png", script)
+        self.assertNotIn('"\\${CONDA_PREFIX:-}/bin/python"', script)
+        self.assertIn('if [ ! -s "${RESOURCES_DIR}/CellGenesisStudio.icns" ]', script)
+        self.assertLess(script.index("find_napari_python"), script.index("find_conda"))
+
+    def test_packaged_python_cannot_modify_signed_bytecode(self) -> None:
+        script = (
+            Path(__file__).resolve().parents[1] / "scripts" / "build_macos_app.sh"
+        ).read_text(encoding="utf-8")
+        self.assertIn("export PYTHONDONTWRITEBYTECODE=1", script)
+        self.assertIn("-name '__pycache__'", script)
+        self.assertIn("-name '*.pyc'", script)
+
+
+if __name__ == "__main__":
+    unittest.main()

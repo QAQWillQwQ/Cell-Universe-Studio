@@ -6,8 +6,6 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets
 
-from .algorithm_monitor import AlgorithmMonitor
-from .initial_state_tool import InitialStateBuilder
 from .theme import apply_theme
 
 
@@ -338,8 +336,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.pages = QtWidgets.QStackedWidget()
         self.page_keys: dict[str, int] = {}
         self.page_factories = {
-            "initializer": InitialStateBuilder,
-            "monitor": AlgorithmMonitor,
+            "initializer": self._build_initializer_panel,
+            "monitor": self._build_algorithm_monitor_panel,
             "webgl_tracks": self._build_webgl_tracks_panel,
             "video": VideoExportPanel,
         }
@@ -349,6 +347,16 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
     def _add_page(self, key: str, widget: QtWidgets.QWidget) -> None:
         self.page_keys[key] = self.pages.addWidget(widget)
+
+    def _build_initializer_panel(self) -> QtWidgets.QWidget:
+        from .initial_state_tool import InitialStateBuilder
+
+        return InitialStateBuilder()
+
+    def _build_algorithm_monitor_panel(self) -> QtWidgets.QWidget:
+        from .algorithm_monitor import AlgorithmMonitor
+
+        return AlgorithmMonitor()
 
     def _build_webgl_tracks_panel(self) -> QtWidgets.QWidget:
         # QtWebEngine uses Chromium and creates its own OpenGL resources.
@@ -445,25 +453,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         apply_theme(app, str(theme_name))
 
 
-def _configure_hardware_opengl() -> None:
-    """Request the native desktop OpenGL path before Qt creates any contexts."""
-    if QtWidgets.QApplication.instance() is not None:
-        return
-    os.environ.setdefault("QT_OPENGL", "desktop")
-    QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_UseDesktopOpenGL, True)
-    # Napari/VisPy and the optional QtWebEngine page both own GL contexts;
-    # request Qt's supported context-sharing path before either is created.
-    QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts, True)
-
-
 def run_app() -> int:
-    _configure_hardware_opengl()
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
-    app.setApplicationName("Cell Genesis Studio")
-    apply_theme(app, "dark")
-    window = CellUniverseLocalApp()
-    window.show()
-    return int(app.exec_())
+    from .bootstrap import run_app as run_branded_app
+
+    return run_branded_app()
 
 
 def main() -> int:

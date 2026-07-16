@@ -87,6 +87,12 @@ class LocalAppToolbarTests(unittest.TestCase):
         checked = [key for key, button in self.window.nav_buttons.items() if button.isChecked()]
         self.assertEqual(checked, ["initializer"])
 
+    def test_large_pages_are_not_created_during_home_startup(self) -> None:
+        self.assertEqual(set(self.window.page_keys), {"home"})
+        self.assertEqual(self.window.pages.count(), 1)
+        self.assertTrue(callable(self.window.page_factories["initializer"]))
+        self.assertTrue(callable(self.window.page_factories["monitor"]))
+
     def test_navigation_button_signals_keep_their_page_keys(self) -> None:
         opened_pages: list[str] = []
         self.window.open_page = opened_pages.append
