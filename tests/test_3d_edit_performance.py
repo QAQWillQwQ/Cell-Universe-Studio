@@ -29,6 +29,7 @@ except Exception:  # pragma: no cover - makes the suite report a clean skip outs
 class MouseEvent:
     type: str
     is_dragging: bool = False
+    button: int | None = 1
     modifiers: list[str] = field(default_factory=list)
     position: tuple[float, float, float] = (0.0, 0.0, 0.0)
     pos: np.ndarray = field(default_factory=lambda: np.zeros(2))
@@ -246,6 +247,161 @@ class EditLayerPerformanceTests(unittest.TestCase):
             self.assertIsNone(editor._dragging_control_point)
             self.assertFalse(editor._drag_feedback_timer.isActive())
             self.assertEqual(writes, {"background": 0, "centers": 0})
+        finally:
+            editor.close()
+
+    def test_empty_3d_drag_returns_to_volume_without_selection_box(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            viewer = editor.napari_viewer
+            editor._install_napari_auto_mouse_gate()
+            control = viewer.layers["selected 3D center and XYZ handles"]
+            control._is_selecting = True
+            control._drag_start = np.asarray([1.0, 1.0, 1.0])
+            control._drag_box = np.asarray([[1.0, 1.0], [2.0, 2.0]])
+            empty_position = (1000.0, 1000.0, 1000.0)
+            press = mouse_event(type="mouse_press", position=empty_position)
+
+            mouse_press_callbacks(viewer, press)
+
+            active = viewer.layers.selection.active
+            self.assertIs(active, editor._napari_volume_layer())
+            self.assertEqual(editor._interaction_mode, "view")
+            self.assertEqual(getattr(control.mode, "value", control.mode), "pan_zoom")
+            self.assertFalse(control._is_selecting)
+            self.assertIsNone(control._drag_start)
+            self.assertIsNone(control._drag_box)
+
+            mouse_press_callbacks(active, press)
+            mouse_move_callbacks(
+                active,
+                mouse_event(type="mouse_move", position=empty_position, is_dragging=True),
+            )
+            mouse_release_callbacks(active, mouse_event(type="mouse_release", position=empty_position))
+            self.assertFalse(control._is_selecting)
+            self.assertIsNone(control._drag_box)
+        finally:
+            editor.close()
+
+    def test_secondary_mouse_drag_also_returns_camera_ownership(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            viewer = editor.napari_viewer
+            editor._install_napari_auto_mouse_gate()
+            control = viewer.layers["selected 3D center and XYZ handles"]
+
+            mouse_press_callbacks(
+                viewer,
+                mouse_event(
+                    type="mouse_press",
+                    button=2,
+                    position=(1000.0, 1000.0, 1000.0),
+                ),
+            )
+
+            self.assertIs(viewer.layers.selection.active, editor._napari_volume_layer())
+            self.assertEqual(editor._interaction_mode, "view")
+            self.assertEqual(getattr(control.mode, "value", control.mode), "pan_zoom")
+        finally:
+            editor.close()
+
+    def test_empty_press_repairs_a_stale_active_points_layer(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            viewer = editor.napari_viewer
+            editor._install_napari_auto_mouse_gate()
+            control = viewer.layers["selected 3D center and XYZ handles"]
+            editor.set_interaction_mode("view")
+            control.mode = "select"
+            viewer.layers.selection.active = control
+            self.assertEqual(editor._interaction_mode, "view")
+
+            mouse_press_callbacks(
+                viewer,
+                mouse_event(
+                    type="mouse_press",
+                    position=(1000.0, 1000.0, 1000.0),
+                ),
+            )
+
+            self.assertIs(viewer.layers.selection.active, editor._napari_volume_layer())
+            self.assertEqual(getattr(control.mode, "value", control.mode), "pan_zoom")
+            self.assertFalse(control._is_selecting)
+            self.assertIsNone(control._drag_box)
+        finally:
+            editor.close()
+
+    def test_camera_button_forces_volume_rotation_and_clears_selection_box(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            viewer = editor.napari_viewer
+            control = viewer.layers["selected 3D center and XYZ handles"]
+            centers = viewer.layers["manual cell centers"]
+            control._is_selecting = True
+            control._drag_start = np.asarray([1.0, 1.0, 1.0])
+            control._drag_box = np.asarray([[1.0, 1.0], [2.0, 2.0]])
+
+            editor.workspace_camera_button.click()
+
+            self.assertEqual(editor._interaction_mode, "view")
+            self.assertTrue(editor._camera_rotation_forced)
+            self.assertTrue(editor.workspace_camera_button.isChecked())
+            self.assertIs(viewer.layers.selection.active, editor._napari_volume_layer())
+            self.assertEqual(getattr(control.mode, "value", control.mode), "pan_zoom")
+            self.assertEqual(getattr(centers.mode, "value", centers.mode), "pan_zoom")
+            self.assertFalse(control._is_selecting)
+            self.assertIsNone(control._drag_start)
+            self.assertIsNone(control._drag_box)
+        finally:
+            editor.close()
+
+    def test_forced_camera_mode_ignores_visible_edit_handles(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            viewer = editor.napari_viewer
+            editor._install_napari_auto_mouse_gate()
+            control = viewer.layers["selected 3D center and XYZ handles"]
+            world_position = tuple(
+                np.asarray(control.data[1], dtype=float) * np.asarray(control.scale, dtype=float)
+            )
+
+            editor.workspace_camera_button.click()
+            mouse_press_callbacks(
+                viewer,
+                mouse_event(type="mouse_press", position=world_position),
+            )
+
+            self.assertTrue(editor._camera_rotation_forced)
+            self.assertEqual(editor._interaction_mode, "view")
+            self.assertIs(viewer.layers.selection.active, editor._napari_volume_layer())
+            self.assertEqual(getattr(control.mode, "value", control.mode), "pan_zoom")
+            self.assertIsNone(editor._dragging_control_point)
+            self.assertFalse(control._is_selecting)
+            self.assertIsNone(control._drag_box)
+        finally:
+            editor.close()
+
+    def test_visible_handle_press_keeps_the_control_layer_for_dragging(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            viewer = editor.napari_viewer
+            editor._install_napari_auto_mouse_gate()
+            control = viewer.layers["selected 3D center and XYZ handles"]
+            world_position = tuple(
+                np.asarray(control.data[1], dtype=float) * np.asarray(control.scale, dtype=float)
+            )
+            press = mouse_event(type="mouse_press", position=world_position)
+
+            mouse_press_callbacks(viewer, press)
+
+            self.assertIs(viewer.layers.selection.active, control)
+            self.assertEqual(editor._interaction_mode, "edit")
+            self.assertEqual(getattr(control.mode, "value", control.mode), "select")
+            mouse_press_callbacks(control, press)
+            self.assertIsNotNone(editor._dragging_control_point)
+            self.assertFalse(control._is_selecting)
+            mouse_release_callbacks(control, mouse_event(type="mouse_release", position=world_position))
+            self.assertIsNone(editor._dragging_control_point)
         finally:
             editor.close()
 

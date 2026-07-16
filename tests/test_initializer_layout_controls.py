@@ -11,6 +11,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from celluniverse_napari_app.initial_state_tool import (
+    CameraViewToolButton,
     CollapsibleSection,
     FullscreenToolButton,
     InitialStateBuilder,
@@ -211,27 +212,52 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(button.toolTip(), "Hide controls")
         self.assertEqual(button.accessibleName(), "Hide controls")
 
-    def test_fullscreen_button_is_embedded_in_the_viewer_corner(self) -> None:
+    def test_camera_and_fullscreen_buttons_are_embedded_in_the_viewer_corner(self) -> None:
         self.editor.resize(1200, 700)
         self.editor.show()
         self.app.processEvents()
 
-        button = self.editor.workspace_fullscreen_button
+        camera_button = self.editor.workspace_camera_button
+        fullscreen_button = self.editor.workspace_fullscreen_button
         host = self.editor.viewer_host
         self.assertIsInstance(host, ViewerHostFrame)
-        self.assertIsInstance(button, FullscreenToolButton)
-        self.assertIs(button.parentWidget(), host)
-        self.assertEqual(button.size(), QtCore.QSize(30, 30))
-        self.assertEqual(self.editor.workspace_layout.indexOf(button), -1)
-        self.assertTrue(button.icon().isNull())
-        self.assertFalse(button.is_exit_mode())
-        self.assertEqual(button.toolTip(), "Full screen")
-        self.assertEqual(button.accessibleName(), "Full screen 3D view")
-        self.assertTrue(button.isVisible())
-        self.assertGreaterEqual(button.x(), 0)
-        self.assertGreaterEqual(button.y(), 0)
-        self.assertLessEqual(button.geometry().right(), host.width())
-        self.assertLessEqual(button.geometry().bottom(), host.height())
+        self.assertIsInstance(camera_button, CameraViewToolButton)
+        self.assertIsInstance(fullscreen_button, FullscreenToolButton)
+        for button in (camera_button, fullscreen_button):
+            self.assertIs(button.parentWidget(), host)
+            self.assertEqual(button.size(), QtCore.QSize(30, 30))
+            self.assertEqual(self.editor.workspace_layout.indexOf(button), -1)
+            self.assertTrue(button.icon().isNull())
+            self.assertTrue(button.isVisible())
+            self.assertGreaterEqual(button.x(), 0)
+            self.assertGreaterEqual(button.y(), 0)
+            self.assertLessEqual(button.geometry().right(), host.width())
+            self.assertLessEqual(button.geometry().bottom(), host.height())
+
+        self.assertFalse(camera_button.isChecked())
+        self.assertEqual(camera_button.toolTip(), "Force 3D rotate mode")
+        self.assertEqual(camera_button.accessibleName(), "Force 3D rotate mode")
+        self.assertFalse(fullscreen_button.is_exit_mode())
+        self.assertEqual(fullscreen_button.toolTip(), "Full screen")
+        self.assertEqual(fullscreen_button.accessibleName(), "Full screen 3D view")
+        self.assertEqual(fullscreen_button.x() - camera_button.geometry().right() - 1, 6)
+
+    def test_camera_button_always_restores_view_mode(self) -> None:
+        self.editor.set_interaction_mode("edit")
+        self.assertFalse(self.editor.workspace_camera_button.isChecked())
+
+        self.editor.workspace_camera_button.click()
+
+        self.assertEqual(self.editor._interaction_mode, "view")
+        self.assertTrue(self.editor._camera_rotation_forced)
+        self.assertTrue(self.editor.workspace_camera_button.isChecked())
+        self.assertTrue(self.editor.view_mode_button.isChecked())
+        self.assertFalse(self.editor.edit_mode_button.isChecked())
+
+        self.editor.edit_mode_button.click()
+        self.assertEqual(self.editor._interaction_mode, "edit")
+        self.assertFalse(self.editor._camera_rotation_forced)
+        self.assertFalse(self.editor.workspace_camera_button.isChecked())
 
     def test_workspace_fullscreen_restores_previous_sidebar_state(self) -> None:
         self.editor.set_control_panel_visible(False)

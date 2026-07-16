@@ -306,14 +306,31 @@ class TiffSequenceEditorTests(unittest.TestCase):
 
             layer = SimpleNamespace(
                 data=np.asarray([[2.0, 3.0, 4.0]], dtype=float),
-                _get_value_=Mock(return_value=None),
+                _get_value_=Mock(return_value=0),
             )
             event = SimpleNamespace(
                 position=(12.0, 2.0, 3.0, 4.0),
                 view_direction=(0.0, 0.0, 1.0),
                 dims_displayed=(1, 2, 3),
             )
-            self.assertEqual(editor._pick_layer_point_index(event, layer, radius=0.1), 0)
+            self.assertEqual(editor._pick_layer_point_index(event, layer), 0)
+        finally:
+            editor.close()
+
+    def test_napari_point_miss_does_not_use_world_distance_fallback(self) -> None:
+        editor = self.make_editor()
+        try:
+            layer = SimpleNamespace(
+                data=np.asarray([[2.0, 3.0, 4.0]], dtype=float),
+                _get_value_=Mock(return_value=None),
+            )
+            event = SimpleNamespace(
+                position=(2.0, 3.0, 4.0),
+                view_direction=(0.0, 0.0, 1.0),
+                dims_displayed=(0, 1, 2),
+            )
+
+            self.assertIsNone(editor._pick_layer_point_index(event, layer))
         finally:
             editor.close()
 

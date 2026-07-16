@@ -551,6 +551,7 @@ def stylesheet(theme: Theme) -> str:
         padding: 0;
     }}
 
+    QToolButton#WorkspaceCameraButton,
     QToolButton#WorkspaceFullscreenButton {{
         background: {theme.panel};
         color: {theme.text};
@@ -559,6 +560,12 @@ def stylesheet(theme: Theme) -> str:
         padding: 0;
     }}
 
+    QToolButton#WorkspaceCameraButton:checked {{
+        background: {theme.button_hover};
+        border-color: {theme.accent};
+    }}
+
+    QToolButton#WorkspaceCameraButton:hover,
     QToolButton#WorkspaceFullscreenButton:hover {{
         background: {theme.button_hover};
         border-color: {theme.accent};

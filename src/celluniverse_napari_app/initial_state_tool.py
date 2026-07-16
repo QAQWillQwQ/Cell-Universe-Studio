@@ -100,8 +100,6 @@ DRAG_RING_SEGMENTS = 16
 DRAG_RINGS_PER_AXIS = 1
 DRAG_REFRESH_FPS = 60.0
 SELECTED_AXIS_WIDTH = 0.16
-CONTROL_PICK_RADIUS = 16.0
-CENTER_PICK_RADIUS = 12.0
 MANUAL_CENTER_LAYER_NAME = "manual cell centers"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
@@ -223,24 +221,33 @@ class CollapsibleSection(QtWidgets.QFrame):
 
 
 class ViewerHostFrame(QtWidgets.QFrame):
-    """Keep a small corner action above the embedded napari widget."""
+    """Keep compact corner actions above the embedded napari widget."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
-        self._corner_widget: QtWidgets.QWidget | None = None
+        self._corner_widgets: list[QtWidgets.QWidget] = []
 
     def set_corner_widget(self, widget: QtWidgets.QWidget) -> None:
-        self._corner_widget = widget
-        widget.setParent(self)
+        self.set_corner_widgets(widget)
+
+    def set_corner_widgets(self, *widgets: QtWidgets.QWidget) -> None:
+        self._corner_widgets = list(widgets)
+        for widget in self._corner_widgets:
+            widget.setParent(self)
         self.position_corner_widget()
 
     def position_corner_widget(self) -> None:
-        if self._corner_widget is None:
+        if not self._corner_widgets:
             return
         margin = 10
-        x = max(margin, self.width() - self._corner_widget.width() - margin)
-        self._corner_widget.move(x, margin)
-        self._corner_widget.raise_()
+        spacing = 6
+        total_width = sum(widget.width() for widget in self._corner_widgets)
+        total_width += spacing * max(0, len(self._corner_widgets) - 1)
+        x = max(margin, self.width() - total_width - margin)
+        for widget in self._corner_widgets:
+            widget.move(x, margin)
+            widget.raise_()
+            x += widget.width() + spacing
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -292,6 +299,50 @@ class FullscreenToolButton(QtWidgets.QToolButton):
             path.lineTo(QtCore.QPointF(*corner))
             path.lineTo(QtCore.QPointF(*end))
             painter.drawPath(path)
+
+
+class CameraViewToolButton(QtWidgets.QToolButton):
+    """Draw a compact eye that shows the safe 3D camera mode."""
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+
+        outline = self.palette().color(QtGui.QPalette.ButtonText)
+        outline.setAlpha(210 if self.isChecked() else 155)
+        if not self.isEnabled():
+            outline.setAlpha(90)
+        painter.setPen(
+            QtGui.QPen(
+                outline,
+                1.7,
+                QtCore.Qt.SolidLine,
+                QtCore.Qt.RoundCap,
+                QtCore.Qt.RoundJoin,
+            )
+        )
+        painter.setBrush(QtCore.Qt.NoBrush)
+
+        cx = self.width() * 0.5
+        cy = self.height() * 0.5
+        eye = QtGui.QPainterPath(QtCore.QPointF(cx - 8.0, cy))
+        eye.cubicTo(cx - 4.8, cy - 5.0, cx + 4.8, cy - 5.0, cx + 8.0, cy)
+        eye.cubicTo(cx + 4.8, cy + 5.0, cx - 4.8, cy + 5.0, cx - 8.0, cy)
+        painter.drawPath(eye)
+
+        iris = self.palette().color(QtGui.QPalette.Highlight)
+        iris.setAlpha(220 if self.isChecked() else 145)
+        if not self.isEnabled():
+            iris.setAlpha(75)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(iris)
+        painter.drawEllipse(QtCore.QPointF(cx, cy), 3.0, 3.0)
+
+        pupil = self.palette().color(QtGui.QPalette.ButtonText)
+        pupil.setAlpha(225 if self.isEnabled() else 90)
+        painter.setBrush(pupil)
+        painter.drawEllipse(QtCore.QPointF(cx, cy), 1.25, 1.25)
 
 
 def natural_tiff_sort_key(path: Path) -> tuple[tuple[tuple[int, object], ...], str, str]:
@@ -721,6 +772,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._creating_candidate = False
         self._drop_event_filter_installed = False
         self._interaction_mode = "view"
+        self._camera_rotation_forced = False
         self._napari_auto_mouse_bound = False
         self._background_rings_dirty = True
         self._background_selected_cell_id: str | None = None
@@ -1021,7 +1073,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.edit_mode_button = QtWidgets.QPushButton("Edit Ellipsoid")
         self.view_mode_button.setCheckable(True)
         self.edit_mode_button.setCheckable(True)
-        self.view_mode_button.clicked.connect(lambda: self.set_interaction_mode("view"))
+        self.view_mode_button.clicked.connect(self.activate_camera_rotation_mode)
         self.edit_mode_button.clicked.connect(lambda: self.set_interaction_mode("edit"))
         mode_layout.addWidget(self.view_mode_button)
         mode_layout.addWidget(self.edit_mode_button)
@@ -1127,13 +1179,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host_layout = QtWidgets.QVBoxLayout(self.viewer_host)
         self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
         self.viewer_host_layout.addWidget(self.workspace_status, 1)
+        self.workspace_camera_button = CameraViewToolButton(self.viewer_host)
+        self.workspace_camera_button.setObjectName("WorkspaceCameraButton")
+        self.workspace_camera_button.setFixedSize(30, 30)
+        self.workspace_camera_button.setCheckable(True)
+        self.workspace_camera_button.setChecked(False)
+        self.workspace_camera_button.setToolTip("Force 3D rotate mode")
+        self.workspace_camera_button.setAccessibleName("Force 3D rotate mode")
+        self.workspace_camera_button.clicked.connect(self.activate_camera_rotation_mode)
         self.workspace_fullscreen_button = FullscreenToolButton(self.viewer_host)
         self.workspace_fullscreen_button.setObjectName("WorkspaceFullscreenButton")
         self.workspace_fullscreen_button.setFixedSize(30, 30)
         self.workspace_fullscreen_button.setToolTip("Full screen")
         self.workspace_fullscreen_button.setAccessibleName("Full screen 3D view")
         self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
-        self.viewer_host.set_corner_widget(self.workspace_fullscreen_button)
+        self.viewer_host.set_corner_widgets(
+            self.workspace_camera_button,
+            self.workspace_fullscreen_button,
+        )
         self.sequence_controls = QtWidgets.QWidget()
         self.sequence_controls.setObjectName("SequenceControls")
         sequence_layout = QtWidgets.QHBoxLayout(self.sequence_controls)
@@ -1240,6 +1303,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._workspace_fullscreen:
             return
         self.set_control_panel_visible(not self._control_panel_visible)
+
+    def activate_camera_rotation_mode(self) -> None:
+        self._camera_rotation_forced = True
+        self._give_camera_mouse_control()
 
     def toggle_workspace_fullscreen(self) -> None:
         self.set_workspace_fullscreen(not self._workspace_fullscreen)
@@ -3280,6 +3347,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def set_interaction_mode(self, mode: str) -> None:
         self._interaction_mode = "edit" if mode == "edit" else "view"
+        if self._interaction_mode == "edit":
+            self._camera_rotation_forced = False
         if hasattr(self, "view_mode_button") and hasattr(self, "edit_mode_button"):
             self.view_mode_button.blockSignals(True)
             self.edit_mode_button.blockSignals(True)
@@ -3287,6 +3356,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.edit_mode_button.setChecked(self._interaction_mode == "edit")
             self.view_mode_button.blockSignals(False)
             self.edit_mode_button.blockSignals(False)
+        if hasattr(self, "workspace_camera_button"):
+            self.workspace_camera_button.blockSignals(True)
+            self.workspace_camera_button.setChecked(self._camera_rotation_forced)
+            self.workspace_camera_button.blockSignals(False)
         self._apply_napari_interaction_mode()
         self._raise_interaction_point_layers()
 
@@ -3988,8 +4061,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if event_type != "mouse_press":
             return
         self._record_last_world_click(event)
+        if self._camera_rotation_forced:
+            self._give_camera_mouse_control()
+            return
         button = getattr(event, "button", None)
         if not self._is_left_mouse_button(button):
+            self._give_camera_mouse_control()
             return
         hit_index = self._control_point_hit_index(event)
         if hit_index is not None:
@@ -4002,8 +4079,40 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._select_cell_from_center_point(center_index)
             return
         # Clicking empty space returns camera ownership to the volume layer.
-        if self._interaction_mode != "view":
-            self.set_interaction_mode("view")
+        self._give_camera_mouse_control()
+
+    def _give_camera_mouse_control(self) -> None:
+        """Cancel point selection visuals and make the volume own the next drag."""
+        self._stop_control_drag()
+        self._clear_napari_point_selection_box()
+        # Reapply view mode even when the stored mode already says view.  A
+        # layer refresh can change the active layer independently, so checking
+        # only _interaction_mode can leave a Points layer active by mistake.
+        self.set_interaction_mode("view")
+
+    def _clear_napari_point_selection_box(self) -> None:
+        if self.napari_viewer is None:
+            return
+        for layer_name in (MANUAL_CENTER_LAYER_NAME, "selected 3D center and XYZ handles"):
+            if layer_name not in self.napari_viewer.layers:
+                continue
+            layer = self.napari_viewer.layers[layer_name]
+            changed = False
+            for attr, value in (
+                ("_is_selecting", False),
+                ("_drag_start", None),
+                ("_drag_box", None),
+                ("_drag_normal", None),
+                ("_drag_up", None),
+            ):
+                if hasattr(layer, attr) and getattr(layer, attr) is not value:
+                    setattr(layer, attr, value)
+                    changed = True
+            if changed:
+                try:
+                    layer._set_highlight(force=True)
+                except Exception:
+                    pass
 
     def _refresh_control_layer_data(self, points: np.ndarray) -> None:
         if self.napari_viewer is None:
@@ -4032,14 +4141,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return True
         return False
 
-    def _pick_layer_point_index(self, event, layer, *, radius: float) -> int | None:
+    def _pick_layer_point_index(self, event, layer) -> int | None:
         if layer is None or len(getattr(layer, "data", [])) == 0:
-            return None
-        try:
-            data = np.asarray(layer.data, dtype=float)
-        except Exception:
-            return None
-        if data.ndim != 2 or data.shape[1] != 3 or data.shape[0] == 0:
             return None
         try:
             value = layer._get_value_(
@@ -4050,29 +4153,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
         except Exception:
             value = None
-        if value is not None:
-            value = int(value)
-            if 0 <= value < len(data):
-                return value
-
-        click = np.asarray(event.position, dtype=float)
-        if click.ndim != 1 or click.size < 3:
+        if value is None:
             return None
-        scale = np.asarray(self._layer_scale(), dtype=float)
-        data_scaled = data * scale
-
-        spatial_click = np.asarray(click[-3:], dtype=float)
-        direct_click = spatial_click * scale
-        swapped_click = spatial_click[::-1] * scale
-        direct_dist = np.linalg.norm(data_scaled - direct_click[None, :], axis=1)
-        swapped_dist = np.linalg.norm(data_scaled - swapped_click[None, :], axis=1)
-        if direct_dist.min() <= swapped_dist.min():
-            best_index = int(np.argmin(direct_dist))
-            best_dist = float(direct_dist[best_index])
-        else:
-            best_index = int(np.argmin(swapped_dist))
-            best_dist = float(swapped_dist[best_index])
-        return best_index if best_dist <= radius else None
+        try:
+            point_index = int(value)
+        except (TypeError, ValueError):
+            return None
+        return point_index if 0 <= point_index < len(layer.data) else None
 
     def _center_point_hit_index(self, event) -> int | None:
         if self.napari_viewer is None:
@@ -4085,7 +4172,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer = self.napari_viewer.layers[layer_name]
         if len(getattr(layer, "data", [])) == 0:
             return None
-        return self._pick_layer_point_index(event, layer, radius=CENTER_PICK_RADIUS)
+        return self._pick_layer_point_index(event, layer)
 
     def _select_cell_from_center_point(self, point_index: int) -> None:
         if point_index >= len(self._center_layer_cell_indices):
@@ -4106,7 +4193,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer = self.napari_viewer.layers[layer_name]
         if len(getattr(layer, "data", [])) == 0:
             return None
-        hit_index = self._pick_layer_point_index(event, layer, radius=CONTROL_PICK_RADIUS)
+        hit_index = self._pick_layer_point_index(event, layer)
         if hit_index == 0 and not self._cell_centers_visible():
             return None
         return hit_index
