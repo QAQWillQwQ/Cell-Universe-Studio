@@ -4,15 +4,24 @@ import csv
 import math
 import os
 import re
+import shutil
 import threading
 import traceback
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from .biohub_best_runtime import (
+    BiohubBestError,
+    BiohubSampleMismatchError,
+    FrozenBestFrame,
+    inspect_auto_detection_config,
+    locate_frozen_best_frame,
+)
 from .geometry import make_cell_rings
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 
@@ -406,6 +415,19 @@ def discover_tiff_sequence(directory: Path) -> list[Path]:
 def _frame_number_from_path(path: Path, fallback: int = 0) -> int:
     frame = infer_tiff_frame_number(path)
     return frame if frame is not None else int(fallback)
+
+
+def dataset_voxel_size_fallback(
+    path: Path,
+) -> tuple[tuple[float, float, float], str] | None:
+    """Return a conservative fallback only for datasets we can identify safely."""
+
+    normalized = str(Path(path).expanduser()).casefold()
+    if "c.elegans" in normalized or "fluo-n3dh-ce" in normalized:
+        return (1.0, 1.0, 7.0), "C. elegans dataset fallback"
+    if "biohub - cell tracking during development" in normalized:
+        return (0.40625, 0.40625, 1.625), "Biohub dataset fallback"
+    return None
 
 
 @dataclass
@@ -835,6 +857,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_log_widget: QtWidgets.QPlainTextEdit | None = None
         self._busy_status_label: QtWidgets.QLabel | None = None
         self._auto_detect_log_lines: list[str] = []
+        self._auto_detect_log_path: Path | None = None
         self._cell_lumen_runtime: CellLumenRuntime = discover_cell_lumen_runtime()
         self._auto_detect_preset_config = self._saved_auto_detect_config_path()
         self.auto_process: QtCore.QProcess | None = None
@@ -1098,12 +1121,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_detect_config_button.setFixedWidth(32)
         self.auto_detect_config_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self._refresh_auto_detect_config_menu()
+        self.auto_config_status = QtWidgets.QLabel()
+        self.auto_config_status.setObjectName("MutedLabel")
+        self.auto_config_status.setWordWrap(True)
         auto_button_row = QtWidgets.QHBoxLayout()
         auto_button_row.addWidget(self.auto_detect_button, 1)
         auto_button_row.addWidget(self.auto_detect_config_button)
         auto_button_row.addWidget(self.clean_auto_button)
         auto_layout.addLayout(auto_config_row)
+        auto_layout.addWidget(self.auto_config_status)
         auto_layout.addLayout(auto_button_row)
+        self.auto_config_path.editingFinished.connect(self._update_auto_detect_config_status)
+        self._update_auto_detect_config_status()
 
         add_group = add_section("manual_cell", "Manual cell")
         add_form = QtWidgets.QFormLayout(add_group.body)
@@ -1941,24 +1970,41 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_play_button.setText("Play")
 
     def _apply_tif_voxel_size_if_available(self, path: Path) -> None:
-        found: list[str] = []
+        metadata_values: dict[str, tuple[float, str]] = {}
         try:
             import tifffile
 
             with tifffile.TiffFile(path) as tif:
                 imagej = tif.imagej_metadata or {}
                 if isinstance(imagej, dict) and imagej.get("spacing"):
-                    self.voxel_z.setValue(float(imagej["spacing"]))
-                    found.append(f"z={float(imagej['spacing']):.4g} from ImageJ spacing")
+                    value = float(imagej["spacing"])
+                    metadata_values["z"] = (value, f"z={value:.4g} from ImageJ spacing")
 
                 ome = tif.ome_metadata or ""
-                for axis, spin in (("X", self.voxel_x), ("Y", self.voxel_y), ("Z", self.voxel_z)):
+                for axis in ("X", "Y", "Z"):
                     match = re.search(rf'PhysicalSize{axis}="([^"]+)"', ome)
                     if match:
-                        spin.setValue(float(match.group(1)))
-                        found.append(f"{axis.lower()}={float(match.group(1)):.4g} from OME")
+                        value = float(match.group(1))
+                        metadata_values[axis.lower()] = (
+                            value,
+                            f"{axis.lower()}={value:.4g} from OME",
+                        )
         except Exception:
-            found = []
+            metadata_values = {}
+
+        spins = {"x": self.voxel_x, "y": self.voxel_y, "z": self.voxel_z}
+        fallback = dataset_voxel_size_fallback(path)
+        fallback_axes: list[str] = []
+        fallback_label = ""
+        if fallback is not None:
+            fallback_values, fallback_label = fallback
+            for axis, value in zip(("x", "y", "z"), fallback_values):
+                if axis not in metadata_values:
+                    spins[axis].setValue(value)
+                    fallback_axes.append(f"{axis}={value:.4g}")
+        for axis, (value, _note) in metadata_values.items():
+            spins[axis].setValue(value)
+
         if hasattr(self, "voxel_status"):
             data_note = ""
             if self.volume is not None:
@@ -1970,8 +2016,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"TIFF data: {dtype_text}, shape={tuple(self.volume.shape)}, "
                     f"range={low:.4g}-{high:.4g}. "
                 )
-            if found:
-                self.voxel_status.setText(data_note + "Auto detected: " + ", ".join(found))
+            metadata_notes = [metadata_values[axis][1] for axis in ("x", "y", "z") if axis in metadata_values]
+            source_notes: list[str] = []
+            if metadata_notes:
+                source_notes.append("metadata " + ", ".join(metadata_notes))
+            if fallback_axes:
+                source_notes.append(f"{fallback_label} " + ", ".join(fallback_axes))
+            if source_notes:
+                self.voxel_status.setText(data_note + "Auto selected: " + "; ".join(source_notes))
             else:
                 self.voxel_status.setText(
                     data_note + "No reliable TIFF voxel metadata found. Using manual override values."
@@ -2062,6 +2114,44 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.auto_config_path.setStyleSheet("")
         else:
             self.auto_config_path.setStyleSheet("border-color: #e56b6b;")
+        if hasattr(self, "auto_config_status"):
+            self._update_auto_detect_config_status()
+
+    def _update_auto_detect_config_status(self) -> None:
+        config_path = Path(self.auto_config_path.text()).expanduser()
+        try:
+            profile = inspect_auto_detection_config(config_path)
+        except Exception as exc:
+            self.auto_config_status.setText("Invalid or unavailable YAML")
+            self.auto_config_status.setToolTip(str(exc))
+            self.auto_config_path.setStyleSheet("border-color: #e56b6b;")
+            if self.auto_process is None or self.auto_process.state() == QtCore.QProcess.NotRunning:
+                self.auto_detect_button.setText("Auto Detect(Cell Lumen)")
+            return
+
+        self.auto_config_path.setStyleSheet("")
+        if profile.best_identity is not None:
+            identity = profile.best_identity
+            self.auto_config_status.setText(
+                f"Biohub Best {identity.experiment} · sample {identity.sample} · full temporal frame"
+            )
+            self.auto_config_status.setToolTip(
+                "Loads the matching frame from the verified frozen 0-99 Best candidate result. "
+                "The multi-frame Python stages are not misreported as a single-frame C++ run."
+            )
+            idle_text = "Load Best Pipeline Frame"
+        elif profile.has_cpp_runtime:
+            self.auto_config_status.setText("Cell Lumen C++ · current TIFF frame")
+            self.auto_config_status.setToolTip(str(profile.path))
+            idle_text = "Auto Detect(Cell Lumen)"
+        else:
+            self.auto_config_status.setText("Multi-frame pipeline YAML · no standalone C++ config")
+            self.auto_config_status.setToolTip(
+                "This YAML must be handled by its Python sequence pipeline, not --cell-lumen."
+            )
+            idle_text = "Run Pipeline Frame"
+        if self.auto_process is None or self.auto_process.state() == QtCore.QProcess.NotRunning:
+            self.auto_detect_button.setText(idle_text)
 
     def run_auto_detect_cells(self) -> None:
         if self.volume is None or self.volume_path is None:
@@ -2069,17 +2159,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         if self.auto_process is not None and self.auto_process.state() != QtCore.QProcess.NotRunning:
             QtWidgets.QMessageBox.information(self, "Auto detection running", "Cell Lumen is already running.")
-            return
-
-        runtime = self._cell_lumen_runtime
-        binary = runtime.binary
-        if not binary.exists():
-            QtWidgets.QMessageBox.critical(
-                self,
-                "Cell Lumen binary missing",
-                f"Cannot find the packaged Cell Lumen backend:\n{binary}\n\n"
-                "Rebuild Cell Genesis Studio with the native backend included.",
-            )
             return
 
         config_path = Path(self.auto_config_path.text()).expanduser()
@@ -2092,23 +2171,66 @@ class InitialStateBuilder(QtWidgets.QWidget):
         frame = self.frame_spin.value()
         stem = re.sub(r"[^A-Za-z0-9_]+", "_", self.volume_path.stem).strip("_") or "frame"
         csv_output = output_dir / f"CellLumen_auto_detect_{stem}_{frame:03d}.csv"
+        self._begin_auto_detection_log(output_dir, stem, frame)
+        self._append_auto_log("Starting Cell Genesis Studio auto detection dispatch.")
+        self._append_auto_log(f"Input TIFF: {self.volume_path}")
+        self._append_auto_log(f"Config: {config_path}")
+        self._append_auto_log(f"Output CSV: {csv_output}")
+
+        try:
+            profile = inspect_auto_detection_config(config_path)
+        except Exception as exc:
+            self._show_auto_detection_error("Invalid Cell Lumen config", str(exc))
+            return
+
+        # Biohub Best scores were produced by temporal Python stages around the
+        # C++ candidate generator. Import the verified matching frame instead of
+        # silently sending a pipeline-only YAML to the single-frame C++ parser.
+        if profile.best_identity is not None:
+            try:
+                frozen_frame = locate_frozen_best_frame(config_path, self.volume_path)
+            except BiohubSampleMismatchError as exc:
+                self._show_auto_detection_error("Biohub sample mismatch", str(exc))
+                return
+            except BiohubBestError as exc:
+                self._show_auto_detection_error("Biohub Best result unavailable", str(exc))
+                return
+            self._load_frozen_best_frame(frozen_frame, csv_output)
+            return
+
+        if not profile.has_cpp_runtime:
+            self._show_auto_detection_error(
+                "Multi-frame pipeline config",
+                "This YAML does not contain the Cell Lumen C++ runtime sections. "
+                "Select the matching named Best YAML so Studio can load its verified "
+                "full-pipeline frame, or select a standalone Cell Lumen YAML.",
+            )
+            return
+
+        runtime = self._cell_lumen_runtime
+        binary = runtime.binary
+        if not binary.exists():
+            self._show_auto_detection_error(
+                "Cell Lumen binary missing",
+                f"Cannot find the packaged Cell Lumen backend:\n{binary}\n\n"
+                "Rebuild Cell Genesis Studio with the native backend included.",
+            )
+            return
+
         try:
             process_arguments = runtime.process_arguments(self.volume_path, output_dir, config_path, csv_output)
         except FileNotFoundError as exc:
-            QtWidgets.QMessageBox.critical(self, "Cell Lumen resource missing", str(exc))
+            self._show_auto_detection_error("Cell Lumen resource missing", str(exc))
             return
         self._auto_detect_csv = csv_output
 
-        self._clear_auto_log()
         self._show_busy_dialog(
             "Cell Lumen Detecting",
             "Auto detection is running. Keep this app active and we will show live output here.",
         )
-        self._append_auto_log("Starting Cell Lumen auto detection.")
-        self._append_auto_log(f"Input TIFF: {self.volume_path}")
-        self._append_auto_log(f"Config: {config_path}")
-        self._append_auto_log(f"Output CSV: {csv_output}")
+        self._append_auto_log("Dispatch mode: standalone Cell Lumen C++ current-frame inference.")
         self._append_auto_log(f"Cell Lumen runtime: {runtime.source}")
+        self._append_auto_log(f"Cell Lumen binary: {binary}")
         self._append_auto_log("TIFF preview writing is skipped for this App pass so the UI gets the CSV faster.")
 
         process = QtCore.QProcess(self)
@@ -2128,10 +2250,72 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._hide_busy_dialog()
             self._set_auto_detect_running(False)
             self.auto_process = None
-            QtWidgets.QMessageBox.critical(self, "Auto detection failed", "Cell Lumen process could not start.")
+            self._show_auto_detection_error("Auto detection failed", "Cell Lumen process could not start.")
 
     def _auto_output_dir(self) -> Path:
         return Path(self.output_dir.text()).expanduser() / "auto_detect"
+
+    def _begin_auto_detection_log(self, output_dir: Path, stem: str, frame: int) -> None:
+        self._auto_detect_log_path = None
+        self._clear_auto_log()
+        log_dir = output_dir / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        self._auto_detect_log_path = (
+            log_dir / f"CellLumen_{stem}_{frame:03d}_{timestamp}.log"
+        )
+
+    def _show_auto_detection_error(self, title: str, message: str) -> None:
+        self._append_auto_log(f"ERROR: {message}")
+        tail = "\n".join(self._auto_detect_log_lines[-12:])
+        log_note = (
+            f"\n\nFull log:\n{self._auto_detect_log_path}"
+            if self._auto_detect_log_path is not None
+            else ""
+        )
+        QtWidgets.QMessageBox.critical(
+            self,
+            title,
+            f"{message}\n\nLast log lines:\n{tail}{log_note}",
+        )
+
+    def _load_frozen_best_frame(
+        self,
+        frozen_frame: FrozenBestFrame,
+        csv_output: Path,
+    ) -> None:
+        self._auto_detect_csv = csv_output
+        try:
+            if frozen_frame.csv_path.resolve() != csv_output.resolve():
+                shutil.copy2(frozen_frame.csv_path, csv_output)
+        except OSError as exc:
+            self._show_auto_detection_error(
+                "Cannot stage Biohub Best frame",
+                f"Could not copy {frozen_frame.csv_path} to {csv_output}: {exc}",
+            )
+            return
+
+        self._append_auto_log("Dispatch mode: verified frozen Biohub full temporal pipeline frame.")
+        self._append_auto_log(
+            f"Best identity: {frozen_frame.identity.sample} "
+            f"{frozen_frame.identity.experiment}"
+        )
+        self._append_auto_log(f"Best method: {frozen_frame.method}")
+        self._append_auto_log(f"Frozen candidate root: {frozen_frame.candidate_root}")
+        self._append_auto_log(f"Frozen source CSV: {frozen_frame.csv_path}")
+        self._append_auto_log(f"Best registry: {frozen_frame.registry_path}")
+        self._append_auto_log(
+            "Inference was not rerun: this visual review imports the already verified "
+            "0-99 multi-frame result for the matching TIFF frame."
+        )
+        self._complete_auto_detection_import(
+            csv_output,
+            completion_detail=(
+                f"Loaded the verified {frozen_frame.identity.sample} "
+                f"{frozen_frame.identity.experiment} full temporal-pipeline frame.\n"
+                "This is a frozen-result visual review; inference was not rerun."
+            ),
+        )
 
     def _append_auto_log(self, text: str) -> None:
         cleaned = text.rstrip()
@@ -2148,6 +2332,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._busy_log_widget.moveCursor(QtGui.QTextCursor.End)
             self._busy_log_widget.insertPlainText(cleaned + "\n")
             self._busy_log_widget.moveCursor(QtGui.QTextCursor.End)
+        if self._auto_detect_log_path is not None:
+            try:
+                with self._auto_detect_log_path.open("a", encoding="utf-8") as handle:
+                    handle.write(cleaned + "\n")
+            except OSError:
+                # Logging must never discard a successfully generated candidate CSV.
+                pass
 
     def _show_busy_dialog(self, title: str, message: str) -> None:
         self._hide_busy_dialog()
@@ -2201,11 +2392,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _set_auto_detect_running(self, running: bool) -> None:
         if hasattr(self, "auto_detect_button"):
             self.auto_detect_button.setEnabled(not running)
-            self.auto_detect_button.setText("Running..." if running else "Auto Detect(Cell Lumen)")
+            if running:
+                self.auto_detect_button.setText("Running...")
         if hasattr(self, "clean_auto_button"):
             self.clean_auto_button.setEnabled(not running)
         if hasattr(self, "auto_detect_config_button"):
             self.auto_detect_config_button.setEnabled(not running)
+        if not running and hasattr(self, "auto_config_status"):
+            self._update_auto_detect_config_status()
 
     def _read_auto_detect_output(self) -> None:
         if self.auto_process is None:
@@ -2225,17 +2419,32 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         csv_path = self._auto_detect_csv
         if status != QtCore.QProcess.NormalExit or exit_code != 0:
-            self._append_auto_log(f"Cell Lumen failed with exit code {exit_code}.")
-            QtWidgets.QMessageBox.critical(
-                self,
+            self._show_auto_detection_error(
                 "Auto detection failed",
-                "Cell Lumen did not finish successfully. Check the auto detection log for the exact C++ message.",
+                f"Cell Lumen C++ exited with code {exit_code}.",
             )
             return
         if csv_path is None or not csv_path.exists():
-            self._append_auto_log("Cell Lumen finished but did not create the expected CSV.")
-            QtWidgets.QMessageBox.critical(self, "Auto detection failed", "Cell Lumen finished but no output CSV was found.")
+            self._show_auto_detection_error(
+                "Auto detection failed",
+                "Cell Lumen finished but did not create the expected CSV.",
+            )
             return
+
+        self._complete_auto_detection_import(
+            csv_path,
+            completion_detail=(
+                "The result was generated now by the standalone Cell Lumen C++ "
+                "current-frame entry point."
+            ),
+        )
+
+    def _complete_auto_detection_import(
+        self,
+        csv_path: Path,
+        *,
+        completion_detail: str,
+    ) -> None:
 
         try:
             self._show_busy_dialog("Preparing Editable Cells", "Cell Lumen finished. Importing detected ellipsoids...")
@@ -2260,7 +2469,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtWidgets.QMessageBox.information(
             self,
             "Auto detection finished",
-            f"Imported {imported} Cell Lumen cells.\n\nThe result is an editable first pass. Please delete or adjust wrong cells before saving.",
+            f"Imported {imported} Cell Lumen cells.\n\n{completion_detail}\n\n"
+            "The result is editable. Please delete or adjust wrong cells before saving.",
         )
 
     def _import_auto_detect_csv(self, path: Path) -> int:
@@ -2699,6 +2909,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._napari_sync_timer.stop()
         self._stop_sequence_playback()
         self._background_rings_dirty = True
+        self._auto_detect_log_path = None
 
         self.tif_path.clear()
         self._configure_sequence_controls()

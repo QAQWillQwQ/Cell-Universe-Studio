@@ -84,6 +84,66 @@ class InitializerLayoutControlTests(unittest.TestCase):
         finally:
             restored.close()
 
+    def test_named_biohub_best_config_is_labeled_as_a_frozen_pipeline_frame(self) -> None:
+        config = Path(self.settings_dir.name) / (
+            "6bba_0c7fa718_Best_EXP036_Miss0_Extra44.82Pct_dropout.yaml"
+        )
+        config.write_text(
+            "biohub_candidate_pipeline:\n  enabled: true\n",
+            encoding="utf-8",
+        )
+
+        self.editor._set_auto_detect_config_path(config)
+
+        self.assertIn("Biohub Best EXP036", self.editor.auto_config_status.text())
+        self.assertIn("6bba_0c7fa718", self.editor.auto_config_status.text())
+        self.assertEqual(self.editor.auto_detect_button.text(), "Load Best Pipeline Frame")
+
+    def test_unified_density_profile_is_labeled_as_standalone_cell_lumen(self) -> None:
+        config = Path(self.settings_dir.name) / "C_elegans_DensityAuto_Best.yaml"
+        config.write_text(
+            "unified_density_profile_yaml:\n"
+            "  default_profile: concentrated\n"
+            "profiles:\n"
+            "  concentrated:\n"
+            "    expanded_config:\n"
+            "      cellType: ellipsoid\n"
+            "      cell: {}\n"
+            "      simulation: {}\n"
+            "      prob: {}\n",
+            encoding="utf-8",
+        )
+
+        self.editor._set_auto_detect_config_path(config)
+
+        self.assertEqual(
+            self.editor.auto_config_status.text(),
+            "Cell Lumen C++ · current TIFF frame",
+        )
+        self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect(Cell Lumen)")
+
+    def test_crossed_biohub_best_sample_is_blocked_before_import(self) -> None:
+        config = Path(self.settings_dir.name) / (
+            "6bba_0e7c0d07_Best_EXP063_Miss0_Extra158.00Pct_geometry.yaml"
+        )
+        config.write_text(
+            "biohub_candidate_pipeline:\n  enabled: true\n",
+            encoding="utf-8",
+        )
+        self.editor.volume = object()
+        self.editor.volume_path = Path(
+            self.settings_dir.name
+        ) / "6bba_0c7fa718_ZYX_uint16_lossless_deflate_t000.tif"
+        self.editor.output_dir.setText(str(Path(self.settings_dir.name) / "output"))
+        self.editor._set_auto_detect_config_path(config)
+
+        with patch.object(QtWidgets.QMessageBox, "critical") as critical:
+            self.editor.run_auto_detect_cells()
+
+        critical.assert_called_once()
+        self.assertEqual(critical.call_args.args[1], "Biohub sample mismatch")
+        self.assertEqual(self.editor.cells, [])
+
     def test_left_numeric_controls_use_wheel_safe_widgets(self) -> None:
         self.assertIsInstance(self.editor.frame_spin, WheelSafeSpinBox)
         self.assertIsInstance(self.editor.center_point_size, WheelSafeSpinBox)

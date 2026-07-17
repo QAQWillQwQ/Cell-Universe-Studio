@@ -76,6 +76,17 @@ python3 scripts/verify_cell_lumen_backend.py \
 
 This build embeds the Cell Lumen executable, its YAML resources, and its native libraries. The full Studio app still uses the local Python, Qt, and napari environment. A later Store release must also package that application runtime and use the required Apple or Microsoft signing setup.
 
+### Biohub Best configs
+
+The two sample-specific YAML files under `C++/config/biohub_kaggle/Best` describe results that include multi-frame Python rescue stages around Cell Lumen. Studio therefore treats them differently from a normal standalone Cell Lumen YAML:
+
+- A normal YAML reruns the bundled C++ `--cell-lumen` entry point on the current TIFF.
+- A named Biohub Best YAML loads the matching frame from the verified frozen `0-99` full-pipeline result registered in `BEST_RESULTS.csv`. Studio labels this as a frozen-result visual review and does not claim that the multi-frame inference was rerun.
+- The sample id in the TIFF filename and Best YAML must match. A crossed selection is rejected before any candidate is imported.
+- The external T9 Best-results directory must be mounted. `CELL_GENESIS_BIOHUB_BEST_RESULTS_DIR` can override its location.
+
+Every dispatch writes a persistent log under the selected output directory at `auto_detect/logs`. A future full pipeline runner can reuse the same config inspection and sample validation while executing all 100 frames rather than loading the frozen result.
+
 WebGL track viewer:
 
 - The `WebGL Tracks` page embeds the local `/Users/wangyiding/CellUniverse/inTRACKtive` frontend with `PyQtWebEngine`.
@@ -109,10 +120,10 @@ Manual initial cell setup now uses an embedded 3D editing workflow:
 - A TIFF stack can be opened from the file picker or dragged directly onto the app window. A folder that contains several TIFF stacks can also be selected or dragged into the 3D viewer. The files are sorted by the numbers in their names, such as `t1.tif`, `t2.tif`, and `t10.tif`.
 - A TIFF folder is shown as one lazy 4D napari image. Only the frames needed for display are read from disk. Napari and the editor share a limited frame cache, and frame reading runs outside the interface thread. The time scale stays at `1`, while the Z, Y, and X voxel values control the spatial scale. The workspace uses one frame slider with a file name label and play button. Napari's duplicate time slider is hidden.
 - The cell kind selector starts at `Non Selected`. Choosing a cell kind creates the current editable 3D ellipsoid candidate.
-- Voxel size is read from ImageJ or OME TIFF metadata when available. The voxel controls remain as an override for TIFF files that do not contain reliable physical size metadata.
+- Voxel size is read from ImageJ or OME TIFF metadata when available. Recognizable C. elegans and Biohub paths receive their dataset scale only when an axis is missing metadata; unknown TIFFs continue to preserve the user's manual override values.
 - The PyQt window only keeps the dataset, category, numeric fine tuning, and save controls. The older XY/XZ/YZ projection panes are intentionally not shown in the main workflow.
 - The `Open 3D Napari Adjuster` button opens the embedded 3D viewer and synchronizes the current manual cells, red center points, transparent ellipsoid rings, and draggable boundary handles. Clicking a red center point selects that cell; dragging the selected red center updates the cell center, and dragging the green X, cyan Y, or orange Z handles updates each radius.
-- `Auto Detect Cells (Cell Lumen & PCA)` runs the C++ `celluniverse --cell-lumen` entry point on the currently opened TIFF frame, streams progress into the app, imports detected centers and ellipsoid radii as editable cells, and skips preview TIFF writing so the first editable result appears faster.
+- `Auto Detect Cells (Cell Lumen & PCA)` runs standalone YAML files through the C++ `celluniverse --cell-lumen` entry point. Named Biohub Best YAML files instead load the matching frame from their verified frozen full temporal-pipeline result. Both paths import centers and ellipsoid radii as editable cells and write a persistent dispatch log.
 - `Clean Auto Detect` removes only the cells created by the auto detection pass, leaving manually created cells in place.
 - The bundled default config is `C_elegans_DensityAuto_Best.yaml`. The concentrated single file density switch candidate YAML is also included as an optional fallback preset.
 - Current auto import uses the Cell Lumen center plus `majorRadius`, `bRadius`, and `minorRadius`. Full rotated PCA ellipsoid import still needs the algorithm side to output orientation angles, or the app needs a later rotation editor.

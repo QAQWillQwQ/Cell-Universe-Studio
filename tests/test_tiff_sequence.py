@@ -554,6 +554,37 @@ class TiffSequenceEditorTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_c_elegans_tiff_restores_dataset_scale_after_biohub_values(self) -> None:
+        c_elegans_dir = (
+            self.root
+            / "C.elegans_developing embryo_Fluo-N3DH-CE_Training"
+            / "01"
+        )
+        c_elegans_dir.mkdir(parents=True)
+        path = c_elegans_dir / "t000.tif"
+        write_stack(path, 7)
+        editor = self.make_editor()
+        try:
+            # Simulate switching directly from a Biohub frame whose OME scale
+            # was 0.40625, 0.40625, 1.625 micrometres per voxel.
+            editor.voxel_x.setValue(0.40625)
+            editor.voxel_y.setValue(0.40625)
+            editor.voxel_z.setValue(1.625)
+
+            editor.load_tif(path)
+
+            self.assertAlmostEqual(editor.voxel_x.value(), 1.0)
+            self.assertAlmostEqual(editor.voxel_y.value(), 1.0)
+            self.assertAlmostEqual(editor.voxel_z.value(), 7.0)
+            self.assertIn("C. elegans dataset fallback", editor.voxel_status.text())
+
+            self.attach_viewer_and_sync_volume(editor)
+            layer = editor._napari_volume_layer()
+            np.testing.assert_allclose(layer.scale, (7.0, 1.0, 1.0))
+            self.assertEqual(str(layer.interpolation3d), "linear")
+        finally:
+            editor.close()
+
 
 if __name__ == "__main__":
     unittest.main()

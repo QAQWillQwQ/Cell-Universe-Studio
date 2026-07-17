@@ -16,6 +16,7 @@ dependencies = [
   "qtpy",
   "imageio",
   "opencv-python",
+  "PyYAML",
   "PyQt5",
   "PyQtWebEngine",
 ]
