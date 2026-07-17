@@ -847,6 +847,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._interaction_mode = "view"
         self._camera_rotation_forced = False
         self._napari_auto_mouse_bound = False
+        self._napari_centered_double_click_bound = False
         self._background_rings_dirty = True
         self._background_selected_cell_id: str | None = None
         self._background_selected_cell_index: int | None = None
@@ -3318,6 +3319,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._apply_volume_display_settings(volume_layer)
         self._connect_napari_time_axis()
         self._sync_napari_time_step(self.current_volume_index)
+        self._center_napari_camera_on_volume()
 
     def _napari_volume_layer(self):
         if self.napari_viewer is None or not self._napari_volume_layer_name:
@@ -3346,7 +3348,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_layer_attr_if_changed(layer, "colormap", self.colormap_combo.currentText())
 
     def _apply_volume_display_settings(self, layer) -> None:
-        self._set_layer_attr_if_changed(layer, "scale", self._volume_layer_scale())
+        target_scale = self._volume_layer_scale()
+        try:
+            scale_changed = not np.allclose(np.asarray(layer.scale), np.asarray(target_scale))
+        except Exception:
+            scale_changed = True
+        self._set_layer_attr_if_changed(layer, "scale", target_scale)
         if self._volume_contrast_limits is not None:
             self._set_layer_attr_if_changed(
                 layer,
@@ -3361,6 +3368,40 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_layer_attr_if_changed(layer, "rendering", "mip")
         for attr in ("interpolation3d", "interpolation2d"):
             self._set_layer_attr_if_changed(layer, attr, "linear")
+        if scale_changed:
+            self._center_napari_camera_on_volume(layer)
+
+    def _napari_volume_world_center(self, layer=None) -> tuple[float, float, float] | None:
+        """Return the current volume midpoint in Napari world coordinates."""
+        volume_layer = layer if layer is not None else self._napari_volume_layer()
+        if volume_layer is None:
+            return None
+        try:
+            extent = np.asarray(volume_layer.extent.world, dtype=float)
+        except Exception:
+            return None
+        if extent.ndim != 2 or extent.shape[0] != 2 or extent.shape[1] < 3:
+            return None
+        center = np.mean(extent[:, -3:], axis=0)
+        if not np.all(np.isfinite(center)):
+            return None
+        return tuple(float(value) for value in center)
+
+    def _center_napari_camera_on_volume(self, layer=None) -> bool:
+        """Keep 3D orbiting anchored to the displayed volume, not a click depth."""
+        if self.napari_viewer is None:
+            return False
+        center = self._napari_volume_world_center(layer)
+        if center is None:
+            return False
+        try:
+            current = np.asarray(self.napari_viewer.camera.center, dtype=float)
+            if current.shape == (3,) and np.allclose(current, center):
+                return True
+            self.napari_viewer.camera.center = center
+            return True
+        except Exception:
+            return False
 
     def set_ellipsoid_opacity_from_slider(self, value: int) -> None:
         if hasattr(self, "ellipsoid_opacity"):
@@ -4339,7 +4380,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._napari_keys_bound = True
 
     def _install_napari_auto_mouse_gate(self) -> None:
-        if self.napari_viewer is None or self._napari_auto_mouse_bound:
+        if self.napari_viewer is None:
+            return
+        self._install_napari_centered_double_click_zoom()
+        if self._napari_auto_mouse_bound:
             return
         try:
             # This viewer callback is intentionally press-only. Continuous
@@ -4349,6 +4393,37 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._napari_auto_mouse_bound = True
         except Exception as exc:
             self._log_napari_error("_install_napari_auto_mouse_gate", exc)
+
+    def _install_napari_centered_double_click_zoom(self) -> None:
+        if self.napari_viewer is None or self._napari_centered_double_click_bound:
+            return
+        try:
+            callbacks = self.napari_viewer.mouse_double_click_callbacks
+            for callback in list(callbacks):
+                if (
+                    getattr(callback, "__module__", "") == "napari.components._viewer_mouse_bindings"
+                    and getattr(callback, "__name__", "") == "double_click_to_zoom"
+                ):
+                    callbacks.remove(callback)
+            callbacks.insert(0, self._napari_centered_double_click_zoom)
+            self._napari_centered_double_click_bound = True
+        except Exception as exc:
+            self._log_napari_error("_install_napari_centered_double_click_zoom", exc)
+
+    def _napari_centered_double_click_zoom(self, viewer, event) -> None:
+        """Zoom without letting Napari's 4D fallback replace the 3D orbit center."""
+        active_layer = getattr(viewer.layers.selection, "active", None)
+        if active_layer is not None and getattr(active_layer, "mode", None) != "pan_zoom":
+            return
+        modifiers = getattr(event, "modifiers", ())
+        zoom_factor = 0.5 if "Alt" in modifiers else 2.0
+        self._center_napari_camera_on_volume()
+        viewer.camera.zoom *= zoom_factor
+        self._center_napari_camera_on_volume()
+        try:
+            event.handled = True
+        except Exception:
+            pass
 
     def _napari_auto_mouse_gate(self, viewer, event) -> None:
         if self.napari_viewer is None:
@@ -4381,6 +4456,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """Cancel point selection visuals and make the volume own the next drag."""
         self._stop_control_drag()
         self._clear_napari_point_selection_box()
+        # Napari 0.5 treats a 4D time series as 2D in its default double-click
+        # zoom callback and can replace the 3D center with a depth of zero.
+        # Re-anchor every camera drag so both 3D TIFFs and 4D TIFF folders orbit
+        # around the physical midpoint of their current volume.
+        self._center_napari_camera_on_volume()
         # Reapply view mode even when the stored mode already says view.  A
         # layer refresh can change the active layer independently, so checking
         # only _interaction_mode can leave a Points layer active by mistake.

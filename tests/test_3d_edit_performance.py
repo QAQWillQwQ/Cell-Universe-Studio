@@ -261,10 +261,16 @@ class EditLayerPerformanceTests(unittest.TestCase):
             control._drag_box = np.asarray([[1.0, 1.0], [2.0, 2.0]])
             empty_position = (1000.0, 1000.0, 1000.0)
             press = mouse_event(type="mouse_press", position=empty_position)
+            viewer.camera.center = (999.0, 999.0, 999.0)
+            expected_center = np.mean(
+                np.asarray(editor._napari_volume_layer().extent.world)[:, -3:],
+                axis=0,
+            )
 
             mouse_press_callbacks(viewer, press)
 
             active = viewer.layers.selection.active
+            np.testing.assert_allclose(viewer.camera.center, expected_center)
             self.assertIs(active, editor._napari_volume_layer())
             self.assertEqual(editor._interaction_mode, "view")
             self.assertEqual(getattr(control.mode, "value", control.mode), "pan_zoom")

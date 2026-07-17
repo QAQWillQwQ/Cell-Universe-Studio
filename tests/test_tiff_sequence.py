@@ -27,6 +27,7 @@ from celluniverse_napari_app.initial_state_tool import (
 
 try:
     from napari.components import ViewerModel
+    from napari.utils.interactions import mouse_double_click_callbacks
 except Exception:  # pragma: no cover - clean skip outside the app runtime
     ViewerModel = None
 
@@ -218,6 +219,41 @@ class TiffSequenceEditorTests(unittest.TestCase):
             np.testing.assert_allclose(layer.scale, (1.0, 2.5, 0.5, 0.4))
             np.testing.assert_allclose(layer.contrast_limits, native_contrast_limits(editor.volume))
             self.assertEqual(tuple(editor.volume.shape), (3, 5, 7))
+        finally:
+            editor.close()
+
+    def test_4d_double_click_zoom_keeps_the_3d_camera_at_the_volume_center(self) -> None:
+        self.make_sequence()
+        editor = self.make_editor()
+        try:
+            editor.load_tiff_folder(self.root)
+            self.attach_viewer_and_sync_volume(editor)
+            editor._install_napari_auto_mouse_gate()
+            layer = editor._napari_volume_layer()
+            editor.napari_viewer.layers.selection.active = layer
+            layer.mode = "pan_zoom"
+            expected_center = np.mean(np.asarray(layer.extent.world)[:, -3:], axis=0)
+            editor.napari_viewer.camera.center = (999.0, 999.0, 999.0)
+            initial_zoom = float(editor.napari_viewer.camera.zoom)
+
+            mouse_double_click_callbacks(
+                editor.napari_viewer,
+                SimpleNamespace(
+                    modifiers=[],
+                    position=(0.0, 1.0, 2.0, 3.0),
+                    handled=False,
+                ),
+            )
+
+            np.testing.assert_allclose(editor.napari_viewer.camera.center, expected_center)
+            self.assertAlmostEqual(editor.napari_viewer.camera.zoom, initial_zoom * 2.0)
+            self.assertFalse(
+                any(
+                    getattr(callback, "__module__", "") == "napari.components._viewer_mouse_bindings"
+                    and getattr(callback, "__name__", "") == "double_click_to_zoom"
+                    for callback in editor.napari_viewer.mouse_double_click_callbacks
+                )
+            )
         finally:
             editor.close()
 
