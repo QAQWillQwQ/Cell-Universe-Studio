@@ -346,12 +346,51 @@ class CameraViewToolButton(QtWidgets.QToolButton):
         painter.drawEllipse(QtCore.QPointF(cx, cy), 1.25, 1.25)
 
 
-def natural_tiff_sort_key(path: Path) -> tuple[tuple[tuple[int, object], ...], str, str]:
+TIFF_FRAME_PATTERNS = (
+    re.compile(r"(?:^|[^a-z0-9])(?:frame|timepoint|time|tp)[\s_.-]*(\d+)(?=$|[^0-9])", re.IGNORECASE),
+    re.compile(r"(?:^|[^a-z0-9])t[\s_.-]*(\d+)(?=$|[^0-9])", re.IGNORECASE),
+)
+
+
+def infer_tiff_frame_number(path: Path) -> int | None:
+    """Find the frame number without confusing later channel or Z numbers."""
+
+    stem = Path(path).stem
+    for pattern in TIFF_FRAME_PATTERNS:
+        match = pattern.search(stem)
+        if match is not None:
+            return int(match.group(1))
+    trailing = re.search(r"(\d+)$", stem)
+    if trailing is not None:
+        return int(trailing.group(1))
+    numbers = re.findall(r"\d+", stem)
+    return int(numbers[-1]) if numbers else None
+
+
+def natural_tiff_sort_key(path: Path) -> tuple[object, ...]:
     """Return a stable key that orders TIFF names by their numeric parts."""
 
     parts = re.split(r"(\d+)", path.name.casefold())
     tokens = tuple((1, int(part)) if part.isdigit() else (0, part) for part in parts if part)
-    return tokens, path.name.casefold(), path.name
+    frame = infer_tiff_frame_number(path)
+    return (0, frame, tokens, path.name.casefold(), path.name) if frame is not None else (
+        1,
+        0,
+        tokens,
+        path.name.casefold(),
+        path.name,
+    )
+
+
+def is_tiff_input_file(path: Path) -> bool:
+    """Return true only for real TIFF inputs, not hidden macOS sidecar files."""
+
+    candidate = Path(path)
+    return (
+        candidate.is_file()
+        and candidate.suffix.lower() in TIFF_EXTENSIONS
+        and not candidate.name.startswith(".")
+    )
 
 
 def discover_tiff_sequence(directory: Path) -> list[Path]:
@@ -360,13 +399,13 @@ def discover_tiff_sequence(directory: Path) -> list[Path]:
     root = Path(directory).expanduser()
     if not root.is_dir():
         return []
-    paths = [path for path in root.iterdir() if path.is_file() and path.suffix.lower() in TIFF_EXTENSIONS]
+    paths = [path for path in root.iterdir() if is_tiff_input_file(path)]
     return sorted(paths, key=natural_tiff_sort_key)
 
 
 def _frame_number_from_path(path: Path, fallback: int = 0) -> int:
-    matches = re.findall(r"\d+", path.stem)
-    return int(matches[-1]) if matches else int(fallback)
+    frame = infer_tiff_frame_number(path)
+    return frame if frame is not None else int(fallback)
 
 
 @dataclass
@@ -752,6 +791,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_store: TiffSequenceStore | None = None
         self._sequence_shape: tuple[int, int, int] | None = None
         self._sequence_dtype: np.dtype | None = None
+        self._volume_contrast_limits: tuple[float, float] | None = None
         self._loaded_volume_index = 0
         self._sequence_load_generation = 0
         self._requested_sequence_index: int | None = None
@@ -1583,7 +1623,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if discover_tiff_sequence(path):
                     inputs.append(path)
                     seen.add(path)
-            elif path.is_file() and path.suffix.lower() in TIFF_EXTENSIONS:
+            elif is_tiff_input_file(path):
                 inputs.append(path)
                 seen.add(path)
         return inputs
@@ -1615,7 +1655,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def load_tif(self, path: Path) -> None:
         path = Path(path).expanduser()
-        if not path.is_file() or path.suffix.lower() not in TIFF_EXTENSIONS:
+        if not is_tiff_input_file(path):
             raise ValueError(f"Not a readable TIFF file: {path}")
         self.load_tiff_paths([path], source_path=path)
 
@@ -1631,8 +1671,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             {
                 Path(path).expanduser()
                 for path in paths
-                if Path(path).expanduser().is_file()
-                and Path(path).expanduser().suffix.lower() in TIFF_EXTENSIONS
+                if is_tiff_input_file(Path(path).expanduser())
             },
             key=natural_tiff_sort_key,
         )
@@ -1658,6 +1697,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.volume_source_path = Path(source_path).expanduser() if source_path is not None else files[0]
         self.volume_path = files[0]
         self.volume = first_volume
+        self._volume_contrast_limits = native_contrast_limits(first_volume)
         self._sequence_store = sequence_store
         self._sequence_shape = sequence_store.shape
         self._sequence_dtype = sequence_store.dtype
@@ -1815,8 +1855,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if generation != self._sequence_load_generation or index != self.current_volume_index:
             return
         self.volume = volume
+        self._volume_contrast_limits = native_contrast_limits(volume)
         self._loaded_volume_index = index
         self._cached_base.clear()
+        volume_layer = self._napari_volume_layer()
+        if volume_layer is not None:
+            self._set_layer_attr_if_changed(
+                volume_layer,
+                "contrast_limits",
+                self._volume_contrast_limits,
+            )
         if hasattr(self, "xy_canvas"):
             self.xy_canvas.set_bgr(self._render_plane("xy"))
             self.xz_canvas.set_bgr(self._render_plane("xz"))
@@ -3042,6 +3090,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "name": "real frame volume",
             "scale": self._volume_layer_scale(),
             "colormap": self.colormap_combo.currentText() if hasattr(self, "colormap_combo") else "viridis",
+            "contrast_limits": self._volume_contrast_limits or native_contrast_limits(self.volume),
             "rendering": "mip",
             "interpolation3d": "linear",
         }
@@ -3087,6 +3136,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _apply_volume_display_settings(self, layer) -> None:
         self._set_layer_attr_if_changed(layer, "scale", self._volume_layer_scale())
+        if self._volume_contrast_limits is not None:
+            self._set_layer_attr_if_changed(
+                layer,
+                "contrast_limits",
+                self._volume_contrast_limits,
+            )
         self._set_layer_attr_if_changed(
             layer,
             "colormap",

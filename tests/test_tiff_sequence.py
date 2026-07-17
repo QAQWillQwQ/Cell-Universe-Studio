@@ -20,6 +20,8 @@ from qtpy import QtCore, QtWidgets
 from celluniverse_napari_app.initial_state_tool import (
     InitialStateBuilder,
     discover_tiff_sequence,
+    infer_tiff_frame_number,
+    native_contrast_limits,
     natural_tiff_sort_key,
 )
 
@@ -63,6 +65,31 @@ class TiffSequenceDiscoveryTests(unittest.TestCase):
             ["t1.tif", "t2.tif", "t10.tif"],
         )
 
+    def test_frame_markers_are_sorted_before_channel_or_z_numbers(self) -> None:
+        paths = [
+            Path("embryo_frame_12_ch1.tif"),
+            Path("embryo_frame_3_ch1.tif"),
+            Path("embryo_frame_2_ch9.tif"),
+        ]
+        self.assertEqual(
+            [path.name for path in sorted(paths, key=natural_tiff_sort_key)],
+            ["embryo_frame_2_ch9.tif", "embryo_frame_3_ch1.tif", "embryo_frame_12_ch1.tif"],
+        )
+
+    def test_common_frame_names_are_recognized(self) -> None:
+        expected = {
+            "t007.tif": 7,
+            "sample_t008_channel2.tif": 8,
+            "sample_frame_0009_ch3.tif": 9,
+            "sample_timepoint10_z4.tiff": 10,
+            "sample_tp_011.tif": 11,
+            "image0012.tif": 12,
+        }
+        self.assertEqual(
+            {name: infer_tiff_frame_number(Path(name)) for name in expected},
+            expected,
+        )
+
     def test_discovery_accepts_case_insensitive_extensions_and_ignores_mixed_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -70,6 +97,8 @@ class TiffSequenceDiscoveryTests(unittest.TestCase):
                 (root / name).touch()
             (root / "notes.txt").touch()
             (root / "preview.png").touch()
+            (root / "._t0.tif").write_bytes(b"AppleDouble metadata")
+            (root / ".hidden.tif").touch()
             nested = root / "nested"
             nested.mkdir()
             (nested / "t0.tif").touch()
@@ -114,6 +143,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
         paths = [self.root / "t10.tif", self.root / "t2.tif", self.root / "t1.tif"]
         for index, path in enumerate(paths):
             write_stack(path, index + 1)
+            (self.root / f"._{path.name}").write_bytes(b"AppleDouble metadata")
         return paths
 
     def attach_viewer_and_sync_volume(self, editor: InitialStateBuilder) -> None:
@@ -149,6 +179,25 @@ class TiffSequenceEditorTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_folder_loads_frame_names_with_later_channel_numbers(self) -> None:
+        names = (
+            "embryo_frame_12_ch1.tif",
+            "embryo_frame_3_ch1.tif",
+            "embryo_frame_2_ch9.tif",
+        )
+        for value, name in enumerate(names, start=1):
+            write_stack(self.root / name, value)
+        editor = self.make_editor()
+        try:
+            editor.load_tiff_folder(self.root)
+            self.assertEqual(
+                [path.name for path in editor.volume_paths],
+                ["embryo_frame_2_ch9.tif", "embryo_frame_3_ch1.tif", "embryo_frame_12_ch1.tif"],
+            )
+            self.assertEqual(editor.frame_spin.value(), 2)
+        finally:
+            editor.close()
+
     def test_folder_volume_is_one_4d_napari_layer_with_time_axis_and_z_scale(self) -> None:
         self.make_sequence()
         editor = self.make_editor()
@@ -167,6 +216,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
             self.assertEqual(editor.napari_viewer.dims.current_step[0], 0)
             self.assertNotIn(0, editor.napari_viewer.dims.displayed)
             np.testing.assert_allclose(layer.scale, (1.0, 2.5, 0.5, 0.4))
+            np.testing.assert_allclose(layer.contrast_limits, native_contrast_limits(editor.volume))
             self.assertEqual(tuple(editor.volume.shape), (3, 5, 7))
         finally:
             editor.close()
@@ -188,6 +238,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
             self.assertEqual(editor.sequence_slider.value(), 2)
             self.assertEqual(editor.napari_viewer.dims.current_step[0], 2)
             self.assertTrue(np.all(editor.volume == 1))
+            np.testing.assert_allclose(image_layer.contrast_limits, (1.0, 2.0))
             self.assertIs(editor._napari_volume_layer(), image_layer)
         finally:
             editor.close()
