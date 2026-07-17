@@ -107,6 +107,7 @@ SEQUENCE_CACHE_SIZE = 3
 SEQUENCE_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
 SEQUENCE_PLAY_INTERVAL_MS = 200
 SEQUENCE_LOAD_DEBOUNCE_MS = 35
+AUTO_CONFIG_SETTINGS_KEY = "initial_state/last_auto_config"
 
 
 def _forward_wheel_to_parent_scroll_area(widget: QtWidgets.QWidget, event: QtGui.QWheelEvent) -> None:
@@ -730,8 +731,18 @@ class ProjectionCanvas(QtWidgets.QLabel):
 
 
 class InitialStateBuilder(QtWidgets.QWidget):
-    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QtWidgets.QWidget | None = None,
+        *,
+        settings: QtCore.QSettings | None = None,
+    ) -> None:
         super().__init__(parent)
+        self.settings = (
+            settings
+            if settings is not None
+            else QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        )
         self.volume: np.ndarray | None = None
         self.volume_path: Path | None = None
         self.volume_source_path: Path | None = None
@@ -785,7 +796,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_status_label: QtWidgets.QLabel | None = None
         self._auto_detect_log_lines: list[str] = []
         self._cell_lumen_runtime: CellLumenRuntime = discover_cell_lumen_runtime()
-        self._auto_detect_preset_config: Path = self._cell_lumen_runtime.default_config
+        self._auto_detect_preset_config = self._saved_auto_detect_config_path()
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
         self._control_panel_visible = True
@@ -1023,7 +1034,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         auto_group = add_section("auto_detection", "Auto detection")
         auto_layout = QtWidgets.QVBoxLayout(auto_group.body)
         auto_config_row = QtWidgets.QHBoxLayout()
-        self.auto_config_path = QtWidgets.QLineEdit(str(self._cell_lumen_runtime.default_config))
+        self.auto_config_path = QtWidgets.QLineEdit(str(self._auto_detect_preset_config))
         choose_auto_config = QtWidgets.QPushButton("Choose config")
         choose_auto_config.clicked.connect(self.choose_auto_config)
         auto_config_row.addWidget(self.auto_config_path, 1)
@@ -1930,10 +1941,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.load_initial_csv(Path(path))
 
     def choose_auto_config(self) -> None:
+        current_path = Path(self.auto_config_path.text()).expanduser()
+        start_dir = current_path if current_path.is_dir() else current_path.parent
+        if not start_dir.is_dir():
+            start_dir = self._cell_lumen_runtime.default_config.parent
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
             self,
             "Choose Cell Lumen config",
-            str(self._cell_lumen_runtime.default_config.parent),
+            str(start_dir),
             "YAML files (*.yaml *.yml);;All files (*)",
         )
         if path:
@@ -1959,7 +1974,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _auto_detect_config_candidates(self) -> list[Path]:
         seen = set[str]()
         ordered: list[Path] = []
-        for config_path in self._cell_lumen_runtime.preset_configs:
+        for config_path in (
+            self._auto_detect_preset_config,
+            *self._cell_lumen_runtime.preset_configs,
+        ):
             resolved = config_path.expanduser().resolve()
             if resolved.exists() and str(resolved) not in seen:
                 seen.add(str(resolved))
@@ -1975,10 +1993,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 ordered.append(resolved)
         return ordered
 
+    def _saved_auto_detect_config_path(self) -> Path:
+        saved = str(self.settings.value(AUTO_CONFIG_SETTINGS_KEY, "")).strip()
+        if saved:
+            candidate = Path(saved).expanduser().resolve(strict=False)
+            if candidate.is_file() and candidate.suffix.lower() in {".yaml", ".yml"}:
+                return candidate
+        return self._cell_lumen_runtime.default_config
+
     def _set_auto_detect_config_path(self, path: Path) -> None:
+        path = path.expanduser().resolve(strict=False)
         self._auto_detect_preset_config = path
         self.auto_config_path.setText(str(path))
         self.auto_config_path.setToolTip(str(path))
+        if path.is_file() and path.suffix.lower() in {".yaml", ".yml"}:
+            self.settings.setValue(AUTO_CONFIG_SETTINGS_KEY, str(path))
+            self.settings.sync()
         self._refresh_auto_detect_config_menu()
         if path.exists():
             self.auto_config_path.setStyleSheet("")

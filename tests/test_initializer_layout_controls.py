@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
@@ -51,12 +54,35 @@ class InitializerLayoutControlTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self) -> None:
-        self.editor = InitialStateBuilder()
+        self.settings_dir = tempfile.TemporaryDirectory()
+        self.settings = QtCore.QSettings(
+            str(Path(self.settings_dir.name) / "settings.ini"),
+            QtCore.QSettings.IniFormat,
+        )
+        self.editor = InitialStateBuilder(settings=self.settings)
 
     def tearDown(self) -> None:
         if self.editor._workspace_fullscreen:
             self.editor.set_workspace_fullscreen(False)
         self.editor.close()
+        self.settings_dir.cleanup()
+
+    def test_last_auto_config_is_restored_and_used_as_dialog_folder(self) -> None:
+        config_dir = Path(self.settings_dir.name) / "configs"
+        config_dir.mkdir()
+        config_path = config_dir / "custom.yaml"
+        config_path.write_text("threshold: 1\n", encoding="utf-8")
+
+        self.editor._set_auto_detect_config_path(config_path)
+        with patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=("", "")) as dialog:
+            self.editor.choose_auto_config()
+        self.assertEqual(Path(dialog.call_args.args[2]).resolve(), config_dir.resolve())
+
+        restored = InitialStateBuilder(settings=self.settings)
+        try:
+            self.assertEqual(Path(restored.auto_config_path.text()), config_path.resolve())
+        finally:
+            restored.close()
 
     def test_left_numeric_controls_use_wheel_safe_widgets(self) -> None:
         self.assertIsInstance(self.editor.frame_spin, WheelSafeSpinBox)
