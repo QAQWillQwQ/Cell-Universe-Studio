@@ -117,10 +117,18 @@ MANUAL_CENTER_LAYER_NAME = "manual cell centers"
 ANNOTATION_CENTER_LAYER_NAME = "reference annotation centers"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
-SEQUENCE_CACHE_SIZE = 3
+SEQUENCE_CACHE_SIZE = 8
 SEQUENCE_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
 SEQUENCE_PLAY_INTERVAL_MS = 200
 SEQUENCE_LOAD_DEBOUNCE_MS = 35
+SEQUENCE_PREVIEW_MIN_FRAME_BYTES = 64 * 1024 * 1024
+SEQUENCE_PREVIEW_TARGET_DECODE_BYTES = 32 * 1024 * 1024
+SEQUENCE_PREVIEW_TARGET_FRAME_BYTES = 12 * 1024 * 1024
+SEQUENCE_PREVIEW_MAX_STEP = 8
+SEQUENCE_PREVIEW_CACHE_SIZE = 128
+SEQUENCE_PREVIEW_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
+SEQUENCE_PREVIEW_PREFETCH_COUNT = 10
+SEQUENCE_PREVIEW_LAYER_NAME = "sequence playback preview"
 AUTO_CONFIG_SETTINGS_KEY = "initial_state/last_auto_config"
 DROSOPHILA_ANNOTATION_SETTINGS_KEY = "initial_state/drosophila_annotation_source"
 DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = Path(
@@ -610,17 +618,131 @@ def _read_compatible_sequence_frame(path: Path, shape: tuple[int, int, int], dty
     return volume
 
 
+def sequence_preview_steps(
+    shape: tuple[int, int, int],
+    dtype: np.dtype,
+) -> tuple[int, int, int]:
+    """Choose ZYX preview steps for responsive playback with useful XY detail."""
+    frame_bytes = int(np.prod(shape, dtype=np.int64)) * int(np.dtype(dtype).itemsize)
+    if frame_bytes <= SEQUENCE_PREVIEW_MIN_FRAME_BYTES:
+        return (1, 1, 1)
+    z_step = int(
+        math.ceil(frame_bytes / float(SEQUENCE_PREVIEW_TARGET_DECODE_BYTES))
+    )
+    z_step = min(SEQUENCE_PREVIEW_MAX_STEP, max(2, z_step))
+    bytes_after_z = frame_bytes / float(z_step)
+    xy_step = int(
+        math.ceil(
+            math.sqrt(
+                max(1.0, bytes_after_z / float(SEQUENCE_PREVIEW_TARGET_FRAME_BYTES))
+            )
+        )
+    )
+    xy_step = min(SEQUENCE_PREVIEW_MAX_STEP, max(1, xy_step))
+    return (z_step, xy_step, xy_step)
+
+
+def sequence_preview_factor(shape: tuple[int, int, int], dtype: np.dtype) -> int:
+    """Return the largest adaptive playback preview step."""
+
+    return max(sequence_preview_steps(shape, dtype))
+
+
+def _normalize_preview_steps(factor: int | tuple[int, int, int]) -> tuple[int, int, int]:
+    if isinstance(factor, tuple):
+        if len(factor) != 3:
+            raise ValueError("A TIFF playback preview needs three ZYX steps.")
+        return tuple(max(1, int(value)) for value in factor)
+    step = max(1, int(factor))
+    return (step, step, step)
+
+
+def _preview_shape(
+    shape: tuple[int, int, int],
+    factor: int | tuple[int, int, int],
+) -> tuple[int, int, int]:
+    steps = _normalize_preview_steps(factor)
+    return tuple(
+        (int(size) + step - 1) // step
+        for size, step in zip(shape, steps)
+    )
+
+
+def _read_sequence_preview(
+    path: Path,
+    shape: tuple[int, int, int],
+    dtype_name: str,
+    factor: int | tuple[int, int, int],
+) -> np.ndarray:
+    """Read only the TIFF pages needed by the playback preview when possible."""
+
+    steps = _normalize_preview_steps(factor)
+    z_step, y_step, x_step = steps
+    if steps == (1, 1, 1):
+        return _read_compatible_sequence_frame(path, shape, dtype_name)
+
+    volume: np.ndarray | None = None
+    try:
+        import tifffile
+
+        with tifffile.TiffFile(path) as tif:
+            series = tif.series[0]
+            pages = series.pages
+            if tuple(int(value) for value in series.shape) == tuple(shape) and len(pages) == shape[0]:
+                selected_pages = list(range(0, shape[0], z_step))
+                volume = np.asarray(tif.asarray(key=selected_pages, series=0))
+                if volume.ndim == 2:
+                    volume = volume[None, :, :]
+                volume = volume[:, ::y_step, ::x_step]
+    except Exception:
+        volume = None
+
+    if volume is None:
+        full_volume = _read_compatible_sequence_frame(path, shape, dtype_name)
+        volume = full_volume[::z_step, ::y_step, ::x_step]
+
+    expected_dtype = np.dtype(dtype_name)
+    expected_shape = _preview_shape(shape, steps)
+    if tuple(volume.shape) != expected_shape or volume.dtype != expected_dtype:
+        raise ValueError(
+            f"Cannot build a playback preview for {path.name}. "
+            f"Expected {expected_shape} {expected_dtype}, got {tuple(volume.shape)} {volume.dtype}."
+        )
+    return np.ascontiguousarray(volume)
+
+
 class TiffSequenceStore:
     """Load TIFF frames once and share a bounded cache with napari and the editor."""
 
-    def __init__(self, paths: list[Path], first_volume: np.ndarray) -> None:
+    def __init__(
+        self,
+        paths: list[Path],
+        first_volume: np.ndarray,
+        *,
+        preview_factor: int | None = None,
+    ) -> None:
         self.paths = tuple(paths)
         self.shape = tuple(int(value) for value in first_volume.shape)
         self.dtype = first_volume.dtype
+        self.preview_steps = (
+            _normalize_preview_steps(preview_factor)
+            if preview_factor is not None
+            else sequence_preview_steps(self.shape, self.dtype)
+        )
+        self.preview_factor = max(self.preview_steps)
+        self.preview_shape = _preview_shape(self.shape, self.preview_steps)
         self._lock = threading.RLock()
         self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
         self._cache_bytes = 0
+        self._preview_lock = threading.RLock()
+        self._preview_cache: OrderedDict[int, np.ndarray] = OrderedDict()
+        self._preview_cache_bytes = 0
         self._put_locked(0, first_volume)
+        self.remember_preview(0, first_volume)
+
+    @property
+    def preview_enabled(self) -> bool:
+        return self.preview_steps != (1, 1, 1)
 
     def peek(self, index: int) -> np.ndarray | None:
         if not self._lock.acquire(blocking=False):
@@ -660,6 +782,68 @@ class TiffSequenceStore:
             _, removed = self._cache.popitem(last=False)
             self._cache_bytes -= int(removed.nbytes)
 
+    def peek_preview(self, index: int) -> np.ndarray | None:
+        if not self.preview_enabled:
+            return self.peek(index)
+        if not self._preview_lock.acquire(blocking=False):
+            return None
+        try:
+            volume = self._preview_cache.pop(index, None)
+            if volume is not None:
+                self._preview_cache[index] = volume
+            return volume
+        finally:
+            self._preview_lock.release()
+
+    def load_preview(self, index: int) -> np.ndarray:
+        if not self.preview_enabled:
+            return self.load(index)
+        with self._preview_lock:
+            cached = self._preview_cache.pop(index, None)
+            if cached is not None:
+                self._preview_cache[index] = cached
+                return cached
+        volume = _read_sequence_preview(
+            self.paths[index],
+            self.shape,
+            self.dtype.str,
+            self.preview_steps,
+        )
+        with self._preview_lock:
+            cached = self._preview_cache.pop(index, None)
+            if cached is not None:
+                self._preview_cache[index] = cached
+                return cached
+            self._put_preview_locked(index, volume)
+            return volume
+
+    def remember_preview(self, index: int, full_volume: np.ndarray) -> None:
+        if not self.preview_enabled:
+            return
+        z_step, y_step, x_step = self.preview_steps
+        preview = np.ascontiguousarray(
+            full_volume[
+                ::z_step,
+                ::y_step,
+                ::x_step,
+            ]
+        )
+        with self._preview_lock:
+            self._put_preview_locked(index, preview)
+
+    def _put_preview_locked(self, index: int, volume: np.ndarray) -> None:
+        previous = self._preview_cache.pop(index, None)
+        if previous is not None:
+            self._preview_cache_bytes -= int(previous.nbytes)
+        self._preview_cache[index] = volume
+        self._preview_cache_bytes += int(volume.nbytes)
+        while len(self._preview_cache) > 1 and (
+            len(self._preview_cache) > SEQUENCE_PREVIEW_CACHE_SIZE
+            or self._preview_cache_bytes > SEQUENCE_PREVIEW_CACHE_BUDGET_BYTES
+        ):
+            _, removed = self._preview_cache.popitem(last=False)
+            self._preview_cache_bytes -= int(removed.nbytes)
+
 
 class _SequenceFrameLoadSignals(QtCore.QObject):
     finished = QtCore.pyqtSignal(int, int, object, object)
@@ -684,9 +868,63 @@ class _SequenceFrameLoadTask(QtCore.QRunnable):
         try:
             volume = self.store.load(self.index)
         except Exception as exc:
-            self.signals.finished.emit(self.generation, self.index, None, exc)
+            try:
+                self.signals.finished.emit(self.generation, self.index, None, exc)
+            except RuntimeError:
+                pass
             return
-        self.signals.finished.emit(self.generation, self.index, volume, None)
+        try:
+            self.signals.finished.emit(self.generation, self.index, volume, None)
+        except RuntimeError:
+            pass
+
+
+class _SequencePreviewLoadSignals(QtCore.QObject):
+    finished = QtCore.pyqtSignal(int, int, int, object, object)
+
+
+class _SequencePreviewLoadTask(QtCore.QRunnable):
+    def __init__(
+        self,
+        store: TiffSequenceStore,
+        generation: int,
+        session: int,
+        index: int,
+        signals: _SequencePreviewLoadSignals,
+    ) -> None:
+        super().__init__()
+        self.store = store
+        self.generation = generation
+        self.session = session
+        self.index = index
+        self.signals = signals
+
+    @QtCore.pyqtSlot()
+    def run(self) -> None:
+        try:
+            volume = self.store.load_preview(self.index)
+        except Exception as exc:
+            try:
+                self.signals.finished.emit(
+                    self.generation,
+                    self.session,
+                    self.index,
+                    None,
+                    exc,
+                )
+            except RuntimeError:
+                pass
+            return
+        try:
+            self.signals.finished.emit(
+                self.generation,
+                self.session,
+                self.index,
+                volume,
+                None,
+            )
+        except RuntimeError:
+            pass
 
 
 def native_contrast_limits(volume: np.ndarray) -> tuple[float, float]:
@@ -915,6 +1153,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_load_signals.finished.connect(self._on_sequence_frame_loaded)
         self._sequence_thread_pool = QtCore.QThreadPool(self)
         self._sequence_thread_pool.setMaxThreadCount(2)
+        self._sequence_preview_session = 0
+        self._sequence_playback_active = False
+        self._sequence_preview_visible = False
+        self._sequence_preview_waiting_index: int | None = None
+        self._sequence_preview_frame_index: int | None = None
+        self._sequence_restore_request: tuple[int, int, int] | None = None
+        self._pending_sequence_preview_loads: set[tuple[int, int, int]] = set()
+        self._sequence_preview_load_signals = _SequencePreviewLoadSignals()
+        self._sequence_preview_load_signals.finished.connect(
+            self._on_sequence_preview_loaded
+        )
+        self._sequence_preview_thread_pool = QtCore.QThreadPool(self)
+        self._sequence_preview_thread_pool.setMaxThreadCount(2)
         self._syncing_sequence_step = False
         self._napari_dims_event_viewer = None
         self.cells: list[ManualCell] = []
@@ -959,6 +1210,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_status_label: QtWidgets.QLabel | None = None
         self._auto_detect_log_lines: list[str] = []
         self._auto_detect_log_path: Path | None = None
+        self._auto_detect_after_sequence_restore = False
         self._cell_lumen_runtime: CellLumenRuntime = discover_cell_lumen_runtime()
         self._auto_detect_preset_config = self._saved_auto_detect_config_path()
         self._annotation_source = self._saved_drosophila_annotation_source()
@@ -1417,6 +1669,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_slider.setRange(0, 0)
         self.sequence_slider.setTracking(True)
         self.sequence_slider.valueChanged.connect(self._on_sequence_slider_changed)
+        self.sequence_slider.sliderReleased.connect(self._on_sequence_slider_released)
         self.sequence_frame_label = QtWidgets.QLabel("Frame 1 of 1")
         self.sequence_frame_label.setObjectName("SequenceFrameLabel")
         self.sequence_frame_label.setMinimumWidth(190)
@@ -1575,12 +1828,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_panel.update()
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        self._auto_detect_after_sequence_restore = False
         self._sequence_load_generation += 1
+        self._sequence_preview_session += 1
         self._requested_sequence_index = None
         self._pending_sequence_loads.clear()
+        self._pending_sequence_preview_loads.clear()
         self._sequence_frame_request_timer.stop()
         self._sequence_thread_pool.clear()
-        self._stop_sequence_playback()
+        self._sequence_preview_thread_pool.clear()
+        self._stop_sequence_playback(restore_full=False)
         self._terminate_auto_detection()
         app = QtWidgets.QApplication.instance()
         if app is not None and self._drop_event_filter_installed:
@@ -1863,13 +2120,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         sequence_volume = self._build_sequence_volume(sequence_store, first_volume)
 
         self._stop_control_drag()
+        self._stop_sequence_playback(restore_full=False)
         self._sequence_load_generation += 1
+        self._sequence_preview_session += 1
         self._sequence_frame_request_timer.stop()
         self._sequence_thread_pool.clear()
+        self._sequence_preview_thread_pool.clear()
         self._pending_sequence_loads.clear()
+        self._pending_sequence_preview_loads.clear()
         self._requested_sequence_index = None
-        self.sequence_play_timer.stop()
-        self.sequence_play_button.setText("Play")
+        self._sequence_preview_waiting_index = None
+        self._sequence_preview_frame_index = None
+        self._sequence_restore_request = None
+        self._auto_detect_after_sequence_restore = False
         self.volume_paths = files
         self.current_volume_index = 0
         self.volume_source_path = Path(source_path).expanduser() if source_path is not None else files[0]
@@ -1915,8 +2178,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.y_spin.setValue(y / 2)
             self.z_spin.setValue(z / 2)
         self._configure_sequence_controls()
+        self._remove_napari_preview_layer()
         self._remove_napari_volume_layer()
         self.open_napari_adjuster()
+        self._prefetch_sequence_previews(self.current_volume_index)
 
     def _build_sequence_volume(self, store: TiffSequenceStore, first_volume: np.ndarray):
         if len(store.paths) == 1:
@@ -1954,9 +2219,28 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_frame_label.setText("No TIFF frames")
             return
         index = min(max(0, self.current_volume_index), count - 1)
-        self.sequence_frame_label.setText(f"{index + 1} of {count}   {self.volume_paths[index].name}")
+        status = ""
+        if self._sequence_restore_request is not None:
+            status = "   Loading full frame"
+        elif self._sequence_playback_active:
+            status = "   Smooth preview"
+        self.sequence_frame_label.setText(
+            f"{index + 1} of {count}   {self.volume_paths[index].name}{status}"
+        )
 
     def _on_sequence_slider_changed(self, index: int) -> None:
+        store = self._sequence_store
+        if (
+            self._sequence_playback_active
+            and self.sequence_slider.isSliderDown()
+            and store is not None
+            and store.preview_enabled
+        ):
+            self.sequence_play_timer.stop()
+            self._sequence_preview_session += 1
+            self._sequence_preview_thread_pool.clear()
+            self._pending_sequence_preview_loads.clear()
+            self._sequence_preview_waiting_index = None
         try:
             self.set_sequence_index(index)
         except Exception as exc:
@@ -1967,10 +2251,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._show_tiff_load_error(path, exc)
             self._stop_sequence_playback()
 
+    def _on_sequence_slider_released(self) -> None:
+        if (
+            self._sequence_playback_active
+            and self._sequence_preview_waiting_index is None
+            and not self.sequence_play_timer.isActive()
+        ):
+            self.sequence_play_timer.start()
+
     def set_sequence_index(self, index: int) -> None:
         if not self.volume_paths:
             return
         target = min(max(0, int(index)), len(self.volume_paths) - 1)
+        if self._sequence_preview_visible and not self._sequence_playback_active:
+            self._sequence_preview_session += 1
+            self._sequence_restore_request = None
+            self._set_sequence_preview_visible(False)
+            self.sequence_play_button.setText("Play")
         if target != self.current_volume_index:
             self._stop_control_drag()
             self.current_volume_index = target
@@ -1981,13 +2278,32 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for spin, maximum in ((self.x_spin, x - 1), (self.y_spin, y - 1), (self.z_spin, z - 1)):
                 spin.setMaximum(max(1, maximum))
 
-        self._request_sequence_frame(target)
+        store = self._sequence_store
+        if (
+            self._sequence_playback_active
+            and store is not None
+            and store.preview_enabled
+        ):
+            cached_preview = self._request_sequence_preview(target)
+            if cached_preview is not None:
+                self._show_sequence_preview_frame(target, cached_preview)
+                self._sequence_preview_waiting_index = None
+            else:
+                self._sequence_preview_waiting_index = target
+                self.sequence_play_timer.stop()
+            self._prefetch_sequence_previews(target)
+        else:
+            self._request_sequence_frame(target)
 
         self.sequence_slider.blockSignals(True)
         self.sequence_slider.setValue(target)
         self.sequence_slider.blockSignals(False)
         self._update_sequence_frame_label()
-        self._sync_napari_time_step(target)
+        if (
+            not self._sequence_preview_visible
+            and (store is None or not store.preview_enabled)
+        ):
+            self._sync_napari_time_step(target)
 
     def _request_sequence_frame(self, index: int) -> None:
         if self._sequence_store is None:
@@ -2028,8 +2344,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if error is not None:
             if index == self.current_volume_index:
                 failed_path = self.volume_paths[index]
+                self._auto_detect_after_sequence_restore = False
+                if hasattr(self, "auto_detect_button"):
+                    self.auto_detect_button.setEnabled(True)
+                self._sequence_restore_request = None
+                self._stop_sequence_playback(restore_full=False)
                 self._restore_loaded_sequence_index()
-                self._stop_sequence_playback()
                 self._show_tiff_load_error(failed_path, error if isinstance(error, Exception) else RuntimeError(str(error)))
             return
         if isinstance(volume, np.ndarray):
@@ -2038,12 +2358,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _accept_loaded_sequence_frame(self, generation: int, index: int, volume: np.ndarray) -> None:
         if generation != self._sequence_load_generation or index != self.current_volume_index:
             return
+        if self._sequence_store is not None:
+            self._sequence_store.remember_preview(index, volume)
         self.volume = volume
         self._volume_contrast_limits = native_contrast_limits(volume)
         self._loaded_volume_index = index
         self._cached_base.clear()
         volume_layer = self._napari_volume_layer()
-        if volume_layer is not None:
+        if volume_layer is not None and not self._sequence_preview_visible:
             self._set_layer_attr_if_changed(
                 volume_layer,
                 "contrast_limits",
@@ -2053,6 +2375,40 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.xy_canvas.set_bgr(self._render_plane("xy"))
             self.xz_canvas.set_bgr(self._render_plane("xz"))
             self.yz_canvas.set_bgr(self._render_plane("yz"))
+
+        restore_request = self._sequence_restore_request
+        if (
+            restore_request is not None
+            and restore_request
+            == (generation, self._sequence_preview_session, index)
+            and not self._sequence_playback_active
+        ):
+            self._sequence_restore_request = None
+            self._set_sequence_preview_visible(False)
+            if volume_layer is not None:
+                self._set_layer_attr_if_changed(
+                    volume_layer,
+                    "contrast_limits",
+                    self._volume_contrast_limits,
+                )
+            self._sync_napari_time_step(index)
+            self.sequence_play_button.setText("Play")
+            self._update_sequence_frame_label()
+            if self._auto_detect_after_sequence_restore:
+                self._auto_detect_after_sequence_restore = False
+                if hasattr(self, "auto_detect_button"):
+                    self.auto_detect_button.setEnabled(True)
+                QtCore.QTimer.singleShot(0, self.run_auto_detect_cells)
+        elif not self._sequence_preview_visible:
+            self._sync_napari_time_step(index)
+
+        if (
+            self._sequence_playback_active
+            and not self._sequence_preview_visible
+            and self._sequence_preview_waiting_index == index
+        ):
+            self._sequence_preview_waiting_index = None
+            self.sequence_play_timer.start()
 
     def _restore_loaded_sequence_index(self) -> None:
         if not self.volume_paths:
@@ -2068,7 +2424,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_napari_time_step(index)
 
     def _sync_napari_time_step(self, index: int) -> None:
-        if self.napari_viewer is None or self._syncing_sequence_step or len(self.volume_paths) <= 1:
+        if (
+            self.napari_viewer is None
+            or self._syncing_sequence_step
+            or self._sequence_preview_visible
+            or len(self.volume_paths) <= 1
+        ):
             return
         dims = getattr(self.napari_viewer, "dims", None)
         if dims is None or len(getattr(dims, "current_step", ())) < 4:
@@ -2088,7 +2449,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._napari_dims_event_viewer = self.napari_viewer
 
     def _on_napari_current_step_changed(self, event=None) -> None:
-        if self._syncing_sequence_step or self.napari_viewer is None or len(self.volume_paths) <= 1:
+        if (
+            self._syncing_sequence_step
+            or self._sequence_preview_visible
+            or self.napari_viewer is None
+            or len(self.volume_paths) <= 1
+        ):
             return
         current_step = tuple(getattr(self.napari_viewer.dims, "current_step", ()))
         if len(current_step) < 4:
@@ -2108,21 +2474,152 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if len(self.volume_paths) <= 1:
             self._stop_sequence_playback()
             return
-        if self.sequence_play_timer.isActive():
+        if self._sequence_playback_active:
             self._stop_sequence_playback()
             return
+
+        self._auto_detect_after_sequence_restore = False
+        if hasattr(self, "auto_detect_button"):
+            self.auto_detect_button.setEnabled(True)
+        self._sequence_preview_session += 1
+        self._sequence_restore_request = None
+        self._sequence_preview_waiting_index = None
+        self._sequence_frame_request_timer.stop()
+        self._requested_sequence_index = None
+        self._sequence_preview_thread_pool.clear()
+        self._pending_sequence_preview_loads.clear()
+        self._sequence_playback_active = True
         self.sequence_play_button.setText("Pause")
-        self.sequence_play_timer.start()
+        store = self._sequence_store
+        if store is not None and store.preview_enabled:
+            current_preview = self._request_sequence_preview(self.current_volume_index)
+            if current_preview is None:
+                self._sequence_preview_waiting_index = self.current_volume_index
+            else:
+                self._show_sequence_preview_frame(
+                    self.current_volume_index,
+                    current_preview,
+                )
+            self._prefetch_sequence_previews(self.current_volume_index)
+            if self._sequence_preview_waiting_index is None:
+                self.sequence_play_timer.start()
+        else:
+            self.sequence_play_timer.start()
+        self._update_sequence_frame_label()
 
     def _advance_sequence_playback(self) -> None:
         if len(self.volume_paths) <= 1:
             self._stop_sequence_playback()
             return
-        self._on_sequence_slider_changed((self.current_volume_index + 1) % len(self.volume_paths))
+        target = (self.current_volume_index + 1) % len(self.volume_paths)
+        store = self._sequence_store
+        if self._sequence_preview_visible and store is not None:
+            cached_preview = store.peek_preview(target)
+            if cached_preview is None:
+                self.sequence_play_timer.stop()
+                self._sequence_preview_waiting_index = target
+                self._request_sequence_preview(target)
+                return
+        elif store is not None and store.peek(target) is None:
+            self.sequence_play_timer.stop()
+            self._sequence_preview_waiting_index = target
+        self._on_sequence_slider_changed(target)
 
-    def _stop_sequence_playback(self) -> None:
+    def _stop_sequence_playback(self, *, restore_full: bool = True) -> None:
         self.sequence_play_timer.stop()
-        self.sequence_play_button.setText("Play")
+        self._sequence_playback_active = False
+        self._sequence_preview_session += 1
+        self._sequence_preview_waiting_index = None
+        self._sequence_preview_thread_pool.clear()
+        self._pending_sequence_preview_loads.clear()
+
+        if restore_full and self._sequence_preview_visible and self._sequence_store is not None:
+            request = (
+                self._sequence_load_generation,
+                self._sequence_preview_session,
+                self.current_volume_index,
+            )
+            self._sequence_restore_request = request
+            self.sequence_play_button.setText("Loading...")
+            self._request_sequence_frame(self.current_volume_index)
+        else:
+            self._sequence_restore_request = None
+            self._set_sequence_preview_visible(False)
+            self.sequence_play_button.setText("Play")
+        self._update_sequence_frame_label()
+
+    def _request_sequence_preview(self, index: int) -> np.ndarray | None:
+        store = self._sequence_store
+        if store is None or not store.preview_enabled:
+            return None
+        cached = store.peek_preview(index)
+        if cached is not None:
+            return cached
+        key = (
+            self._sequence_load_generation,
+            self._sequence_preview_session,
+            int(index),
+        )
+        if key not in self._pending_sequence_preview_loads:
+            self._pending_sequence_preview_loads.add(key)
+            task = _SequencePreviewLoadTask(
+                store,
+                key[0],
+                key[1],
+                key[2],
+                self._sequence_preview_load_signals,
+            )
+            self._sequence_preview_thread_pool.start(task)
+        return None
+
+    def _prefetch_sequence_previews(self, index: int) -> None:
+        store = self._sequence_store
+        count = len(self.volume_paths)
+        if (
+            store is None
+            or not store.preview_enabled
+            or count <= 1
+            or not self._sequence_playback_active
+        ):
+            return
+        limit = min(SEQUENCE_PREVIEW_PREFETCH_COUNT, count - 1)
+        for offset in range(1, limit + 1):
+            self._request_sequence_preview((int(index) + offset) % count)
+
+    @QtCore.pyqtSlot(int, int, int, object, object)
+    def _on_sequence_preview_loaded(
+        self,
+        generation: int,
+        session: int,
+        index: int,
+        volume: object,
+        error: object,
+    ) -> None:
+        self._pending_sequence_preview_loads.discard((generation, session, index))
+        if (
+            generation != self._sequence_load_generation
+            or session != self._sequence_preview_session
+        ):
+            return
+        if error is not None:
+            if self._sequence_playback_active and self._sequence_preview_waiting_index == index:
+                failed_path = self.volume_paths[index]
+                self._stop_sequence_playback()
+                self._show_tiff_load_error(
+                    failed_path,
+                    error if isinstance(error, Exception) else RuntimeError(str(error)),
+                )
+            return
+        if not isinstance(volume, np.ndarray) or not self._sequence_playback_active:
+            return
+        if self._sequence_preview_waiting_index == index:
+            if index != self.current_volume_index:
+                self.set_sequence_index(index)
+            else:
+                self._show_sequence_preview_frame(index, volume)
+            self._sequence_preview_waiting_index = None
+            self._prefetch_sequence_previews(index)
+            self.sequence_play_timer.start()
 
     def _apply_tif_voxel_size_if_available(self, path: Path) -> None:
         metadata_values: dict[str, tuple[float, str]] = {}
@@ -2394,6 +2891,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.auto_process is not None and self.auto_process.state() != QtCore.QProcess.NotRunning:
             QtWidgets.QMessageBox.information(self, "Auto detection running", "Cell Lumen is already running.")
             return
+        if self._sequence_playback_active or self._sequence_preview_visible:
+            self._stop_sequence_playback()
+            if self._sequence_restore_request is not None:
+                self._auto_detect_after_sequence_restore = True
+                self.auto_detect_button.setEnabled(False)
+                self.auto_detect_button.setText("Loading full frame...")
+                return
 
         config_path = Path(self.auto_config_path.text()).expanduser()
         if not config_path.exists():
@@ -2739,6 +3243,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtWidgets.QApplication.processEvents()
 
     def _set_auto_detect_running(self, running: bool) -> None:
+        if hasattr(self, "sequence_controls"):
+            self.sequence_controls.setEnabled(not running)
         if hasattr(self, "auto_detect_button"):
             self.auto_detect_button.setEnabled(not running)
             if running:
@@ -3354,6 +3860,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._updating_controls = False
 
     def _reset_workspace_after_successful_save(self) -> None:
+        self._stop_sequence_playback(restore_full=False)
         self.volume = None
         self.volume_path = None
         self.volume_source_path = None
@@ -3365,10 +3872,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_dtype = None
         self._loaded_volume_index = 0
         self._sequence_load_generation += 1
+        self._sequence_preview_session += 1
         self._requested_sequence_index = None
         self._pending_sequence_loads.clear()
+        self._pending_sequence_preview_loads.clear()
         self._sequence_frame_request_timer.stop()
         self._sequence_thread_pool.clear()
+        self._sequence_preview_thread_pool.clear()
+        self._sequence_preview_waiting_index = None
+        self._sequence_preview_frame_index = None
+        self._sequence_restore_request = None
+        self._auto_detect_after_sequence_restore = False
         self._napari_volume_path = None
         self._napari_volume_data_id = None
         self._cached_base.clear()
@@ -3391,7 +3905,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._background_ring_refresh_timer.stop()
         self._drag_feedback_timer.stop()
         self._napari_sync_timer.stop()
-        self._stop_sequence_playback()
+        self._stop_sequence_playback(restore_full=False)
         self._background_rings_dirty = True
         self._auto_detect_log_path = None
 
@@ -3776,6 +4290,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             and existing_layer is not None
         ):
             self._apply_volume_display_settings(existing_layer)
+            self._set_layer_attr_if_changed(
+                existing_layer,
+                "visible",
+                not self._sequence_preview_visible,
+            )
+            preview_layer = self._napari_preview_layer()
+            if preview_layer is not None:
+                self._apply_preview_display_settings(preview_layer)
+                self._set_layer_attr_if_changed(
+                    preview_layer,
+                    "visible",
+                    self._sequence_preview_visible,
+                )
             self._connect_napari_time_axis()
             self._sync_napari_time_step(self.current_volume_index)
             return
@@ -3789,6 +4316,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "rendering": "mip",
             "interpolation3d": "linear",
         }
+        if len(self.volume_paths) > 1:
+            # TiffSequenceStore already owns a bounded cache. Keeping napari's
+            # second Dask cache would duplicate hundreds of megabytes per frame.
+            volume_kwargs["cache"] = False
         try:
             # Reuse the array already loaded for editing and bounds checks.
             # viewer.open(path) loaded a second host copy of large TIFF stacks.
@@ -3800,6 +4331,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._napari_volume_path = volume_source
         self._napari_volume_data_id = id(volume_data)
         self._apply_volume_display_settings(volume_layer)
+        self._set_layer_attr_if_changed(
+            volume_layer,
+            "visible",
+            not self._sequence_preview_visible,
+        )
         self._connect_napari_time_axis()
         self._sync_napari_time_step(self.current_volume_index)
         self._center_napari_camera_on_volume()
@@ -3822,13 +4358,114 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._napari_volume_path = None
         self._napari_volume_data_id = None
 
+    def _napari_preview_layer(self):
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return None
+        if SEQUENCE_PREVIEW_LAYER_NAME not in layers:
+            return None
+        return layers[SEQUENCE_PREVIEW_LAYER_NAME]
+
+    def _preview_layer_scale(self) -> tuple[float, float, float]:
+        steps = (1, 1, 1)
+        if self._sequence_store is not None:
+            steps = self._sequence_store.preview_steps
+        return tuple(
+            float(value) * step
+            for value, step in zip(self._layer_scale(), steps)
+        )
+
+    def _apply_preview_display_settings(self, layer) -> None:
+        self._set_layer_attr_if_changed(layer, "scale", self._preview_layer_scale())
+        if self._volume_contrast_limits is not None:
+            self._set_layer_attr_if_changed(
+                layer,
+                "contrast_limits",
+                self._volume_contrast_limits,
+            )
+        self._set_layer_attr_if_changed(
+            layer,
+            "colormap",
+            self.colormap_combo.currentText() if hasattr(self, "colormap_combo") else "viridis",
+        )
+        self._set_layer_attr_if_changed(layer, "rendering", "mip")
+        for attr in ("interpolation3d", "interpolation2d"):
+            self._set_layer_attr_if_changed(layer, attr, "linear")
+
+    def _show_sequence_preview_frame(self, index: int, volume: np.ndarray) -> None:
+        if self.napari_viewer is None:
+            return
+        preview_layer = self._napari_preview_layer()
+        created = preview_layer is None
+        if preview_layer is None:
+            preview_kwargs = {
+                "name": SEQUENCE_PREVIEW_LAYER_NAME,
+                "scale": self._preview_layer_scale(),
+                "colormap": self.colormap_combo.currentText(),
+                "contrast_limits": self._volume_contrast_limits
+                or native_contrast_limits(volume),
+                "rendering": "mip",
+                "interpolation3d": "linear",
+            }
+            try:
+                preview_layer = self.napari_viewer.add_image(volume, **preview_kwargs)
+            except TypeError:
+                preview_kwargs.pop("interpolation3d", None)
+                preview_layer = self.napari_viewer.add_image(volume, **preview_kwargs)
+        else:
+            preview_layer.data = volume
+        self._sequence_preview_frame_index = int(index)
+        self._sequence_preview_visible = True
+        self._apply_preview_display_settings(preview_layer)
+        self._set_layer_attr_if_changed(preview_layer, "visible", True)
+        volume_layer = self._napari_volume_layer()
+        if volume_layer is not None:
+            self._set_layer_attr_if_changed(volume_layer, "visible", False)
+        if created:
+            try:
+                layers = self.napari_viewer.layers
+                preview_position = list(layers).index(preview_layer)
+                volume_position = (
+                    list(layers).index(volume_layer)
+                    if volume_layer is not None
+                    else 0
+                )
+                layers.move(preview_position, volume_position + 1)
+            except Exception as exc:
+                self._log_napari_error("position_sequence_preview_layer", exc)
+            self._raise_interaction_point_layers()
+        self._apply_napari_interaction_mode()
+
+    def _set_sequence_preview_visible(self, visible: bool) -> None:
+        self._sequence_preview_visible = bool(visible)
+        preview_layer = self._napari_preview_layer()
+        if preview_layer is not None:
+            self._set_layer_attr_if_changed(preview_layer, "visible", bool(visible))
+        volume_layer = self._napari_volume_layer()
+        if volume_layer is not None:
+            self._set_layer_attr_if_changed(volume_layer, "visible", not bool(visible))
+        self._apply_napari_interaction_mode()
+
+    def _remove_napari_preview_layer(self) -> None:
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is not None and SEQUENCE_PREVIEW_LAYER_NAME in layers:
+            self._remove_napari_layer(SEQUENCE_PREVIEW_LAYER_NAME)
+        self._sequence_preview_visible = False
+        self._sequence_preview_frame_index = None
+
     def apply_colormap_to_volume(self) -> None:
         if self.napari_viewer is None:
             return
         layer = self._napari_volume_layer()
-        if layer is None:
-            return
-        self._set_layer_attr_if_changed(layer, "colormap", self.colormap_combo.currentText())
+        if layer is not None:
+            self._set_layer_attr_if_changed(layer, "colormap", self.colormap_combo.currentText())
+        preview_layer = self._napari_preview_layer()
+        if preview_layer is not None:
+            self._set_layer_attr_if_changed(
+                preview_layer,
+                "colormap",
+                self.colormap_combo.currentText(),
+            )
 
     def _apply_volume_display_settings(self, layer) -> None:
         target_scale = self._volume_layer_scale()
@@ -4236,7 +4873,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._raise_interaction_point_layers()
 
     def _apply_napari_interaction_mode(self) -> None:
-        if self.napari_viewer is None:
+        if getattr(self.napari_viewer, "layers", None) is None:
             return
         if self._interaction_mode == "edit":
             self._activate_control_layer()
@@ -4269,7 +4906,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._set_layer_mode(self.napari_viewer.layers[layer_name], "pan_zoom")
                 if layer_name == "selected 3D center and XYZ handles":
                     self._attach_control_layer_drag_callback(self.napari_viewer.layers[layer_name])
-        volume_layer = self._napari_volume_layer()
+        volume_layer = (
+            self._napari_preview_layer()
+            if self._sequence_preview_visible
+            else self._napari_volume_layer()
+        )
         if volume_layer is not None:
             try:
                 self.napari_viewer.layers.selection.active = volume_layer

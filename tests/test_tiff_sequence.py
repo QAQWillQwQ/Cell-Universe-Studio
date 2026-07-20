@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -19,10 +20,16 @@ from qtpy import QtCore, QtWidgets
 
 from celluniverse_napari_app.initial_state_tool import (
     InitialStateBuilder,
+    SEQUENCE_PREVIEW_LAYER_NAME,
+    TiffSequenceStore,
+    _SequencePreviewLoadSignals,
+    _SequencePreviewLoadTask,
+    _read_sequence_preview,
     discover_tiff_sequence,
     infer_tiff_frame_number,
     native_contrast_limits,
     natural_tiff_sort_key,
+    sequence_preview_steps,
 )
 
 try:
@@ -114,6 +121,61 @@ class TiffSequenceDiscoveryTests(unittest.TestCase):
     def test_empty_directory_returns_empty_sequence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(discover_tiff_sequence(Path(directory)), [])
+
+    def test_large_volume_uses_fast_z_preview_and_keeps_more_xy_detail(self) -> None:
+        self.assertEqual(
+            sequence_preview_steps((125, 603, 1272), np.dtype(np.uint16)),
+            (6, 2, 2),
+        )
+
+    def test_selective_preview_matches_the_expected_zyx_slices(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "frame.tif"
+            volume = np.arange(7 * 9 * 11, dtype=np.uint16).reshape(7, 9, 11)
+            tifffile.imwrite(path, volume, photometric="minisblack")
+
+            preview = _read_sequence_preview(
+                path,
+                volume.shape,
+                volume.dtype.str,
+                (3, 2, 2),
+            )
+
+            np.testing.assert_array_equal(preview, volume[::3, ::2, ::2])
+
+    def test_preview_cache_stays_readable_while_another_frame_decodes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = [root / "t000.tif", root / "t001.tif"]
+            first = write_stack(paths[0], 1, shape=(5, 8, 10))
+            write_stack(paths[1], 2, shape=(5, 8, 10))
+            store = TiffSequenceStore(paths, first, preview_factor=2)
+            started = threading.Event()
+            release = threading.Event()
+
+            def slow_preview(*args, **kwargs):
+                started.set()
+                release.wait(timeout=2.0)
+                return np.full(store.preview_shape, 2, dtype=np.uint16)
+
+            from celluniverse_napari_app import initial_state_tool
+
+            with patch.object(
+                initial_state_tool,
+                "_read_sequence_preview",
+                side_effect=slow_preview,
+            ):
+                worker = threading.Thread(target=store.load_preview, args=(1,))
+                worker.start()
+                self.assertTrue(started.wait(timeout=1.0))
+                before = time.perf_counter()
+                cached = store.peek_preview(0)
+                elapsed = time.perf_counter() - before
+                release.set()
+                worker.join(timeout=2.0)
+
+            self.assertIsNotNone(cached)
+            self.assertLess(elapsed, 0.05)
 
 
 @unittest.skipIf(ViewerModel is None, "Napari runtime is not available")
@@ -445,6 +507,136 @@ class TiffSequenceEditorTests(unittest.TestCase):
             self.assertFalse(editor.sequence_play_timer.isActive())
         finally:
             editor.close()
+
+    def test_large_sequence_playback_uses_a_separate_preview_layer(self) -> None:
+        self.make_sequence()
+        editor = self.make_editor()
+        try:
+            from celluniverse_napari_app import initial_state_tool
+
+            with patch.object(
+                initial_state_tool,
+                "sequence_preview_steps",
+                return_value=(2, 2, 2),
+            ):
+                editor.load_tiff_folder(self.root)
+            self.attach_viewer_and_sync_volume(editor)
+            full_layer = editor._napari_volume_layer()
+            editor._sequence_store.load_preview(1)
+            editor.sequence_play_timer.setInterval(60_000)
+
+            with patch.object(editor, "_request_sequence_frame", wraps=editor._request_sequence_frame) as full_request:
+                editor.toggle_sequence_playback()
+                self.assertTrue(editor._sequence_playback_active)
+                self.assertTrue(editor._sequence_preview_visible)
+                self.assertFalse(full_layer.visible)
+                self.assertIn(SEQUENCE_PREVIEW_LAYER_NAME, editor.napari_viewer.layers)
+                preview_layer = editor.napari_viewer.layers[SEQUENCE_PREVIEW_LAYER_NAME]
+                self.assertIs(editor.napari_viewer.layers.selection.active, preview_layer)
+                self.assertEqual(preview_layer.data.shape, (2, 3, 4))
+                np.testing.assert_allclose(preview_layer.scale, (14.0, 2.0, 2.0))
+
+                editor.sequence_play_timer.timeout.emit()
+
+                self.assertEqual(editor.current_volume_index, 1)
+                self.assertTrue(np.all(preview_layer.data == 2))
+                self.assertEqual(editor._loaded_volume_index, 0)
+                self.assertEqual(full_request.call_count, 0)
+
+                editor.toggle_sequence_playback()
+                self.assertEqual(full_request.call_count, 1)
+
+            self.wait_for_loaded_frame(editor, 1, 2)
+            self.app.processEvents()
+            self.assertFalse(editor._sequence_preview_visible)
+            self.assertFalse(preview_layer.visible)
+            self.assertTrue(full_layer.visible)
+            self.assertIs(editor.napari_viewer.layers.selection.active, full_layer)
+            self.assertEqual(editor.napari_viewer.dims.current_step[0], 1)
+            self.assertEqual(editor.sequence_play_button.text(), "Play")
+        finally:
+            editor.close()
+
+    def test_preview_layer_does_not_steal_the_edit_control_layer(self) -> None:
+        self.make_sequence()
+        editor = self.make_editor()
+        try:
+            from celluniverse_napari_app import initial_state_tool
+
+            with patch.object(
+                initial_state_tool,
+                "sequence_preview_steps",
+                return_value=(2, 2, 2),
+            ):
+                editor.load_tiff_folder(self.root)
+            self.attach_viewer_and_sync_volume(editor)
+            control_layer = editor.napari_viewer.add_points(
+                np.asarray([[1.0, 2.0, 3.0]], dtype=float),
+                name="selected 3D center and XYZ handles",
+            )
+            editor._interaction_mode = "edit"
+            editor._apply_napari_interaction_mode()
+
+            editor.toggle_sequence_playback()
+            self.assertIs(editor.napari_viewer.layers.selection.active, control_layer)
+            editor.toggle_sequence_playback()
+            self.assertIs(editor.napari_viewer.layers.selection.active, control_layer)
+        finally:
+            editor.close()
+
+    def test_restarting_playback_ignores_an_old_full_frame_restore(self) -> None:
+        self.make_sequence()
+        editor = self.make_editor()
+        try:
+            from celluniverse_napari_app import initial_state_tool
+
+            with patch.object(
+                initial_state_tool,
+                "sequence_preview_steps",
+                return_value=(2, 2, 2),
+            ):
+                editor.load_tiff_folder(self.root)
+            self.attach_viewer_and_sync_volume(editor)
+            editor._sequence_store.load_preview(1)
+            editor.sequence_play_timer.setInterval(60_000)
+            editor.toggle_sequence_playback()
+            editor.sequence_play_timer.timeout.emit()
+            self.assertEqual(editor.current_volume_index, 1)
+
+            with patch.object(editor, "_request_sequence_frame") as restore_request:
+                editor.toggle_sequence_playback()
+            restore_request.assert_called_once_with(1)
+            self.assertIsNotNone(editor._sequence_restore_request)
+            editor.toggle_sequence_playback()
+            self.assertTrue(editor._sequence_playback_active)
+            self.assertIsNone(editor._sequence_restore_request)
+
+            editor._accept_loaded_sequence_frame(
+                editor._sequence_load_generation,
+                1,
+                np.full((3, 5, 7), 2, dtype=np.uint16),
+            )
+
+            self.assertTrue(editor._sequence_playback_active)
+            self.assertTrue(editor._sequence_preview_visible)
+            self.assertFalse(editor._napari_volume_layer().visible)
+        finally:
+            editor.close()
+
+    def test_preview_worker_can_finish_after_its_qt_receiver_is_deleted(self) -> None:
+        paths = [self.root / "t000.tif", self.root / "t001.tif"]
+        first = write_stack(paths[0], 1, shape=(5, 8, 10))
+        write_stack(paths[1], 2, shape=(5, 8, 10))
+        store = TiffSequenceStore(paths, first, preview_factor=2)
+        signals = _SequencePreviewLoadSignals()
+        task = _SequencePreviewLoadTask(store, 1, 1, 1, signals)
+        signals.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(
+            signals,
+            QtCore.QEvent.DeferredDelete,
+        )
+
+        task.run()
 
     def test_directory_drop_routes_to_folder_loader(self) -> None:
         self.make_sequence()
