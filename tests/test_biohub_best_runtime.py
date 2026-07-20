@@ -85,6 +85,22 @@ class BiohubBestRuntimeTests(unittest.TestCase):
             self.assertFalse(profile.has_temporal_pipeline)
             self.assertIsNone(profile.best_identity)
 
+    def test_inspection_recognizes_standalone_biophysics_constraints(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "C.elegans_BioPhysicsRule.yaml"
+            config.write_text(
+                "standalone_cell_lumen_biophysics:\n"
+                "  enabled: true\n"
+                "cellType: ellipsoid\ncell: {}\nsimulation: {}\nprob: {}\n",
+                encoding="utf-8",
+            )
+
+            profile = inspect_auto_detection_config(config)
+
+            self.assertTrue(profile.has_cpp_runtime)
+            self.assertTrue(profile.has_biophysics_constraints)
+            self.assertIsNone(profile.best_identity)
+
     def test_locates_matching_frozen_frame_from_registry(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

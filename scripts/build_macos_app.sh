@@ -15,6 +15,7 @@ RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 APP_PAYLOAD_DIR="${RESOURCES_DIR}/app"
 CELL_LUMEN_RESOURCES_DIR="${RESOURCES_DIR}/CellLumen"
 CELL_LUMEN_CONFIG_DIR="${CELL_LUMEN_RESOURCES_DIR}/config"
+CELL_LUMEN_SCRIPTS_DIR="${CELL_LUMEN_RESOURCES_DIR}/scripts"
 LAUNCHER="${MACOS_DIR}/CellGenesisStudio"
 CELL_LUMEN_BACKEND="${HELPERS_DIR}/celluniverse"
 PLIST="${CONTENTS_DIR}/Info.plist"
@@ -25,6 +26,7 @@ NATIVE_BUILD_DIR="${CELL_GENESIS_NATIVE_BUILD_DIR:-${APP_DIR}/.native-build-cell
 MACOS_DEPLOYMENT_TARGET="${CELL_GENESIS_MACOS_DEPLOYMENT_TARGET:-15.0}"
 
 DEFAULT_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/Concentrated/C_elegans_DensityAuto_Best.yaml"
+BIOPHYSICS_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/Concentrated/C.elegans_BioPhysicsRule.yaml"
 FALLBACK_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/Concentrated/CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
 INITIAL_PRIOR_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/C.elegans_initial/initial_files/00_core_start_points/initial_embryo_0.csv"
 REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
@@ -41,15 +43,20 @@ mkdir -p \
   "${HELPERS_DIR}" \
   "${FRAMEWORKS_DIR}" \
   "${APP_PAYLOAD_DIR}" \
-  "${CELL_LUMEN_CONFIG_DIR}"
+  "${CELL_LUMEN_CONFIG_DIR}" \
+  "${CELL_LUMEN_SCRIPTS_DIR}"
 
 for required_file in \
   "${ICON_SOURCE}" \
   "${CPP_ROOT}/CMakeLists.txt" \
   "${CPP_ROOT}/src/CellLumen.cpp" \
   "${DEFAULT_CONFIG_SOURCE}" \
+  "${BIOPHYSICS_CONFIG_SOURCE}" \
   "${FALLBACK_CONFIG_SOURCE}" \
-  "${INITIAL_PRIOR_SOURCE}"
+  "${INITIAL_PRIOR_SOURCE}" \
+  "${CPP_ROOT}/scripts/run_cell_lumen_true_rolling_audit.py" \
+  "${CPP_ROOT}/scripts/run_cell_lumen_pending_repair_audit.py" \
+  "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py"
 do
   if [ ! -f "${required_file}" ]; then
     echo "Missing required Cell Lumen source or resource: ${required_file}" >&2
@@ -129,14 +136,19 @@ fi
 cp "${NATIVE_BINARY_SOURCE}" "${CELL_LUMEN_BACKEND}"
 chmod +x "${CELL_LUMEN_BACKEND}"
 cp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp "${BIOPHYSICS_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp "${CPP_ROOT}/scripts/run_cell_lumen_true_rolling_audit.py" "${CELL_LUMEN_SCRIPTS_DIR}/"
+cp "${CPP_ROOT}/scripts/run_cell_lumen_pending_repair_audit.py" "${CELL_LUMEN_SCRIPTS_DIR}/"
+cp "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
 find "${APP_PAYLOAD_DIR}" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 
 cmp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${DEFAULT_CONFIG_SOURCE}")"
+cmp "${BIOPHYSICS_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${BIOPHYSICS_CONFIG_SOURCE}")"
 cmp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${FALLBACK_CONFIG_SOURCE}")"
 cmp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${INITIAL_PRIOR_SOURCE}")"
 
@@ -193,8 +205,12 @@ fi
   shasum -a 256 \
     "Helpers/celluniverse" \
     "Resources/CellLumen/config/$(basename "${DEFAULT_CONFIG_SOURCE}")" \
+    "Resources/CellLumen/config/$(basename "${BIOPHYSICS_CONFIG_SOURCE}")" \
     "Resources/CellLumen/config/$(basename "${FALLBACK_CONFIG_SOURCE}")" \
-    "Resources/CellLumen/config/$(basename "${INITIAL_PRIOR_SOURCE}")"
+    "Resources/CellLumen/config/$(basename "${INITIAL_PRIOR_SOURCE}")" \
+    "Resources/CellLumen/scripts/run_cell_lumen_true_rolling_audit.py" \
+    "Resources/CellLumen/scripts/run_cell_lumen_pending_repair_audit.py" \
+    "Resources/CellLumen/scripts/export_fine_shape_masks_from_cells.py"
 ) > "${CELL_LUMEN_RESOURCES_DIR}/SHA256SUMS"
 
 cat > "${LAUNCHER}" <<EOF

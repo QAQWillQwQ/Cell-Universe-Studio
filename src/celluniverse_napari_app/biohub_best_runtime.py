@@ -53,6 +53,7 @@ class AutoDetectionConfigProfile:
     best_identity: BiohubBestIdentity | None
     has_cpp_runtime: bool
     has_temporal_pipeline: bool
+    has_biophysics_constraints: bool
 
 
 @dataclass(frozen=True)
@@ -156,11 +157,17 @@ def inspect_auto_detection_config(path: Path) -> AutoDetectionConfigProfile:
         for document in (merged, cpp_runtime)
         for name in temporal_sections
     )
+    biophysics_section = merged.get("standalone_cell_lumen_biophysics")
+    has_biophysics_constraints = (
+        isinstance(biophysics_section, dict)
+        and biophysics_section.get("enabled", True)
+    )
     return AutoDetectionConfigProfile(
         path=resolved,
         best_identity=parse_best_config_identity(resolved),
         has_cpp_runtime=has_cpp_runtime,
         has_temporal_pipeline=has_temporal_pipeline,
+        has_biophysics_constraints=has_biophysics_constraints,
     )
 
 

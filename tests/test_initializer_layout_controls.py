@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -121,6 +122,56 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "Cell Lumen C++ · current TIFF frame",
         )
         self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect(Cell Lumen)")
+
+    def test_biophysics_profile_is_labeled_as_complete_constraints_pipeline(self) -> None:
+        config = Path(self.settings_dir.name) / "C.elegans_BioPhysicsRule.yaml"
+        config.write_text(
+            "standalone_cell_lumen_biophysics:\n"
+            "  enabled: true\n"
+            "cellType: ellipsoid\ncell: {}\nsimulation: {}\nprob: {}\n",
+            encoding="utf-8",
+        )
+
+        self.editor._set_auto_detect_config_path(config)
+
+        self.assertIn("Biological and Physical Constraints", self.editor.auto_config_status.text())
+        self.assertEqual(
+            self.editor.auto_detect_button.text(),
+            "Auto Detect + Biophysical Rules",
+        )
+
+    def test_biophysics_csv_is_imported_with_one_z_radius_conversion(self) -> None:
+        output = Path(self.settings_dir.name) / "biophysics_t001.csv"
+        output.write_text(
+            "file,name,x,y,z,majorRadius,bRadius,minorRadius\n"
+            "t001.tif,cell_a,188,250,16,13,13,56\n"
+            "t001.tif,cell_b,387,155,16,13,13,56\n"
+            "t001.tif,cell_c,562,268,16,13,13,56\n"
+            "t001.tif,cell_d,381,369,16,13,13,56\n",
+            encoding="utf-8",
+        )
+        self.editor.voxel_x.setValue(1.0)
+        self.editor.voxel_y.setValue(1.0)
+        self.editor.voxel_z.setValue(7.0)
+
+        imported = self.editor._import_auto_detect_csv(output)
+
+        self.assertEqual(imported, 4)
+        self.assertEqual(len(self.editor.cells), 4)
+        self.assertTrue(all(cell.c == 8.0 for cell in self.editor.cells))
+
+    def test_closing_stops_an_active_auto_detection_process(self) -> None:
+        process = QtCore.QProcess(self.editor)
+        process.setProgram(sys.executable)
+        process.setArguments(["-c", "import time; time.sleep(60)"])
+        process.start()
+        self.assertTrue(process.waitForStarted(3000))
+        self.editor.auto_process = process
+
+        self.editor._terminate_auto_detection()
+
+        self.assertIsNone(self.editor.auto_process)
+        self.assertEqual(process.state(), QtCore.QProcess.NotRunning)
 
     def test_crossed_biohub_best_sample_is_blocked_before_import(self) -> None:
         config = Path(self.settings_dir.name) / (

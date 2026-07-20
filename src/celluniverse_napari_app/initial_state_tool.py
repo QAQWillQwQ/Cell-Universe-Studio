@@ -5,6 +5,7 @@ import math
 import os
 import re
 import shutil
+import sys
 import threading
 import traceback
 from collections import OrderedDict
@@ -863,6 +864,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_preset_config = self._saved_auto_detect_config_path()
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
+        self._auto_completion_detail = ""
+        self._auto_process_description = "Cell Lumen"
         self._control_panel_visible = True
         self._workspace_fullscreen = False
         self._control_panel_visible_before_fullscreen = True
@@ -1456,11 +1459,34 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_frame_request_timer.stop()
         self._sequence_thread_pool.clear()
         self._stop_sequence_playback()
+        self._terminate_auto_detection()
         app = QtWidgets.QApplication.instance()
         if app is not None and self._drop_event_filter_installed:
             app.removeEventFilter(self)
             self._drop_event_filter_installed = False
         super().closeEvent(event)
+
+    def _terminate_auto_detection(self) -> None:
+        process = self.auto_process
+        if process is None:
+            return
+        self.auto_process = None
+        for signal_slot in (
+            (process.readyReadStandardOutput, self._read_auto_detect_output),
+            (process.finished, self._auto_process_finished),
+        ):
+            try:
+                signal_slot[0].disconnect(signal_slot[1])
+            except (RuntimeError, TypeError):
+                pass
+        if process.state() != QtCore.QProcess.NotRunning:
+            process.terminate()
+            if not process.waitForFinished(5000):
+                process.kill()
+                process.waitForFinished(2000)
+        process.deleteLater()
+        self._set_auto_detect_running(False)
+        self._hide_busy_dialog()
 
     @property
     def selected_cell(self) -> ManualCell | None:
@@ -2141,6 +2167,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "The multi-frame Python stages are not misreported as a single-frame C++ run."
             )
             idle_text = "Load Best Pipeline Frame"
+        elif profile.has_biophysics_constraints:
+            self.auto_config_status.setText(
+                "HighRecall Cell Lumen + Biological and Physical Constraints"
+            )
+            self.auto_config_status.setToolTip(
+                "Runs the C++ high recall candidate generator, then applies the "
+                "rolling biological and physical constraints. Ground truth is not read."
+            )
+            idle_text = "Auto Detect + Biophysical Rules"
         elif profile.has_cpp_runtime:
             self.auto_config_status.setText("Cell Lumen C++ · current TIFF frame")
             self.auto_config_status.setToolTip(str(profile.path))
@@ -2172,7 +2207,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         frame = self.frame_spin.value()
         stem = re.sub(r"[^A-Za-z0-9_]+", "_", self.volume_path.stem).strip("_") or "frame"
         csv_output = output_dir / f"CellLumen_auto_detect_{stem}_{frame:03d}.csv"
+        self._auto_detect_csv = None
         self._begin_auto_detection_log(output_dir, stem, frame)
+        try:
+            csv_output.unlink(missing_ok=True)
+        except OSError as exc:
+            self._show_auto_detection_error(
+                "Cannot prepare auto detection",
+                f"Cannot replace the previous result CSV:\n{csv_output}\n\n{exc}",
+            )
+            return
         self._append_auto_log("Starting Cell Genesis Studio auto detection dispatch.")
         self._append_auto_log(f"Input TIFF: {self.volume_path}")
         self._append_auto_log(f"Config: {config_path}")
@@ -2197,6 +2241,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._show_auto_detection_error("Biohub Best result unavailable", str(exc))
                 return
             self._load_frozen_best_frame(frozen_frame, csv_output)
+            return
+
+        if profile.has_biophysics_constraints:
+            self._run_biophysics_auto_detection(config_path, output_dir, csv_output)
             return
 
         if not profile.has_cpp_runtime:
@@ -2224,6 +2272,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._show_auto_detection_error("Cell Lumen resource missing", str(exc))
             return
         self._auto_detect_csv = csv_output
+        self._auto_process_description = "standalone Cell Lumen C++"
+        self._auto_completion_detail = (
+            "The result was generated now by the standalone Cell Lumen C++ "
+            "current-frame entry point."
+        )
 
         self._show_busy_dialog(
             "Cell Lumen Detecting",
@@ -2252,6 +2305,103 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_auto_detect_running(False)
             self.auto_process = None
             self._show_auto_detection_error("Auto detection failed", "Cell Lumen process could not start.")
+
+    def _run_biophysics_auto_detection(
+        self,
+        config_path: Path,
+        output_dir: Path,
+        csv_output: Path,
+    ) -> None:
+        runtime = self._cell_lumen_runtime
+        runner = Path(__file__).with_name("biophysics_runner.py")
+        initial_prior = runtime.initial_prior
+        scripts_dir = runtime.scripts_dir
+        required = (runner, runtime.binary, initial_prior, scripts_dir)
+        missing = [str(path) for path in required if path is None or not Path(path).exists()]
+        if missing:
+            self._show_auto_detection_error(
+                "Biophysical runtime missing",
+                "Cannot run the complete Cell Lumen biophysical pipeline:\n"
+                + "\n".join(missing),
+            )
+            return
+
+        frame = self.frame_spin.value()
+        self._auto_detect_csv = csv_output
+        self._auto_process_description = "Cell Lumen Biological and Physical Constraints"
+        if frame == 0:
+            self._auto_completion_detail = (
+                "Loaded the packaged four cell initialization prior for t000. "
+                "Ground truth was not accessed."
+            )
+            busy_message = "Preparing the four cell t000 initialization baseline."
+        else:
+            self._auto_completion_detail = (
+                "Generated now by the C++ HighRecall candidate stage followed by "
+                "Biological and Physical Constraints. Ground truth was not accessed."
+            )
+            busy_message = (
+                "Generating high recall candidates, then applying rolling biophysical constraints."
+            )
+        self._show_busy_dialog(
+            "Cell Lumen Biological and Physical Constraints",
+            busy_message,
+        )
+        if frame == 0:
+            self._append_auto_log("Dispatch mode: packaged four cell t000 initialization baseline.")
+        else:
+            self._append_auto_log(
+                "Dispatch mode: HighRecall Cell Lumen plus Biological and Physical Constraints."
+            )
+        self._append_auto_log("Ground truth access: disabled.")
+
+        arguments = [
+            str(runner),
+            "--input-tiff",
+            str(self.volume_path),
+            "--config",
+            str(config_path),
+            "--output-dir",
+            str(output_dir),
+            "--output-csv",
+            str(csv_output),
+            "--binary",
+            str(runtime.binary),
+            "--initial-prior",
+            str(initial_prior),
+            "--scripts-dir",
+            str(scripts_dir),
+            "--frame",
+            str(frame),
+            "--z-scale",
+            str(self.z_display_scale()),
+            "--threads",
+            "8",
+        ]
+        for sequence_path in self.volume_paths:
+            arguments.extend(("--sequence-tiff", str(sequence_path)))
+        process = QtCore.QProcess(self)
+        process.setProgram(sys.executable)
+        process.setArguments(arguments)
+        process.setWorkingDirectory(str(output_dir))
+        process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        env = QtCore.QProcessEnvironment.systemEnvironment()
+        env.insert("CELLUNIVERSE_CELL_LUMEN_SKIP_TIFF", "1")
+        env.insert("CELLUNIVERSE_THREADS", "8")
+        process.setProcessEnvironment(env)
+        process.readyReadStandardOutput.connect(self._read_auto_detect_output)
+        process.finished.connect(self._auto_process_finished)
+        self.auto_process = process
+        self._set_auto_detect_running(True)
+        process.start()
+        if not process.waitForStarted(3000):
+            self._hide_busy_dialog()
+            self._set_auto_detect_running(False)
+            self.auto_process = None
+            self._show_auto_detection_error(
+                "Auto detection failed",
+                "The Biological and Physical Constraints runner could not start.",
+            )
 
     def _auto_output_dir(self) -> Path:
         return Path(self.output_dir.text()).expanduser() / "auto_detect"
@@ -2422,7 +2572,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if status != QtCore.QProcess.NormalExit or exit_code != 0:
             self._show_auto_detection_error(
                 "Auto detection failed",
-                f"Cell Lumen C++ exited with code {exit_code}.",
+                f"{self._auto_process_description} exited with code {exit_code}.",
             )
             return
         if csv_path is None or not csv_path.exists():
@@ -2435,8 +2585,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._complete_auto_detection_import(
             csv_path,
             completion_detail=(
-                "The result was generated now by the standalone Cell Lumen C++ "
-                "current-frame entry point."
+                self._auto_completion_detail
+                or "The result was generated now by the standalone Cell Lumen C++ current-frame entry point."
             ),
         )
 

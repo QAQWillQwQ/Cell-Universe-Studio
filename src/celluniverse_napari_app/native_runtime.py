@@ -8,6 +8,7 @@ from typing import Mapping
 
 
 DEFAULT_CONFIG_NAME = "C_elegans_DensityAuto_Best.yaml"
+BIOPHYSICS_CONFIG_NAME = "C.elegans_BioPhysicsRule.yaml"
 FALLBACK_CONFIG_NAME = "CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
 DEFAULT_INITIAL_PRIOR_NAME = "initial_embryo_0.csv"
 
@@ -25,10 +26,13 @@ class CellLumenRuntime:
     fallback_config: Path
     initial_prior: Path | None
     source: str
+    biophysics_config: Path | None = None
+    scripts_dir: Path | None = None
 
     @property
     def preset_configs(self) -> tuple[Path, ...]:
-        ordered = (self.default_config, self.fallback_config)
+        ordered = (self.default_config, self.biophysics_config, self.fallback_config)
+        ordered = tuple(path for path in ordered if path is not None)
         return tuple(path for index, path in enumerate(ordered) if path not in ordered[:index])
 
     def initial_prior_for_config(self, config_path: Path) -> Path | None:
@@ -75,6 +79,8 @@ def _runtime_from_app_contents(contents: Path) -> CellLumenRuntime:
         fallback_config=config_dir / FALLBACK_CONFIG_NAME,
         initial_prior=config_dir / DEFAULT_INITIAL_PRIOR_NAME,
         source="app bundle",
+        biophysics_config=config_dir / BIOPHYSICS_CONFIG_NAME,
+        scripts_dir=contents / "Resources" / "CellLumen" / "scripts",
     )
 
 
@@ -105,6 +111,8 @@ def _runtime_from_development_tree(module_path: Path) -> CellLumenRuntime:
         fallback_config=config_dir / FALLBACK_CONFIG_NAME,
         initial_prior=initial_dir / DEFAULT_INITIAL_PRIOR_NAME,
         source="development tree",
+        biophysics_config=config_dir / BIOPHYSICS_CONFIG_NAME,
+        scripts_dir=cpp_root / "scripts",
     )
 
 
