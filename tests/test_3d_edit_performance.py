@@ -15,7 +15,11 @@ import numpy as np
 from qtpy import QtWidgets
 
 from celluniverse_napari_app.geometry import _ring_samples, make_cell_rings
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, ManualCell
+from celluniverse_napari_app.initial_state_tool import (
+    DENSE_SCENE_SHELL_BUDGET,
+    InitialStateBuilder,
+    ManualCell,
+)
 
 try:
     from napari.components import ViewerModel
@@ -143,10 +147,33 @@ class EditLayerPerformanceTests(unittest.TestCase):
 
             editor.ellipsoid_visibility_button.setChecked(False)
             editor.toggle_ellipsoid_shells()
-            self.assertEqual(editor._background_ring_layer_names(), [])
+            hidden_layer_names = editor._background_ring_layer_names()
+            self.assertEqual(len(hidden_layer_names), 5)
+            self.assertTrue(all(not editor.napari_viewer.layers[name].visible for name in hidden_layer_names))
             editor.ellipsoid_visibility_button.setChecked(True)
             editor.toggle_ellipsoid_shells()
             self.assertEqual(len(editor._background_ring_layer_names()), 5)
+            self.assertTrue(
+                all(editor.napari_viewer.layers[name].visible for name in editor._background_ring_layer_names())
+            )
+            self.assertEqual(writes["background"], 0)
+        finally:
+            editor.close()
+
+    def test_dense_scene_uses_local_shell_lod_but_keeps_all_centers(self) -> None:
+        editor = self.make_editor(2000)
+        try:
+            self.assertEqual(len(editor._background_ring_subset_indices), DENSE_SCENE_SHELL_BUDGET)
+            self.assertIn(editor.selected_index, editor._background_ring_subset_indices)
+            self.assertEqual(len(editor._manual_ring_cell_ids), (DENSE_SCENE_SHELL_BUDGET - 1) * 3)
+            self.assertEqual(len(editor._center_layer_cell_indices), 1999)
+            self.assertEqual(len(editor._background_ring_layer_names()), 4)
+
+            layer_names = tuple(editor._background_ring_layer_names())
+            editor.ellipsoid_visibility_button.setChecked(False)
+            editor.toggle_ellipsoid_shells()
+            self.assertEqual(tuple(editor._background_ring_layer_names()), layer_names)
+            self.assertTrue(all(not editor.napari_viewer.layers[name].visible for name in layer_names))
         finally:
             editor.close()
 

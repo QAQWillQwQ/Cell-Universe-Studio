@@ -13,8 +13,11 @@ os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/cell_genesis_numba_test")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtGui, QtWidgets
+import numpy as np
+import tifffile
 
 from celluniverse_napari_app.initial_state_tool import (
+    ANNOTATION_CENTER_LAYER_NAME,
     CameraViewToolButton,
     CollapsibleSection,
     FullscreenToolButton,
@@ -23,6 +26,9 @@ from celluniverse_napari_app.initial_state_tool import (
     WheelSafeDoubleSpinBox,
     WheelSafeSlider,
     WheelSafeSpinBox,
+    annotation_centroids_from_mask,
+    resolve_annotation_mask_path,
+    unique_nearest_detection_matches,
 )
 
 
@@ -159,6 +165,75 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(imported, 4)
         self.assertEqual(len(self.editor.cells), 4)
         self.assertTrue(all(cell.c == 8.0 for cell in self.editor.cells))
+
+    def test_annotation_centroids_and_unique_nearest_matches(self) -> None:
+        mask = np.zeros((4, 8, 10), dtype=np.uint16)
+        mask[1, 2, 3] = 11
+        mask[1, 2, 4] = 11
+        mask[2, 6, 8] = 22
+        labels, centers = annotation_centroids_from_mask(mask)
+
+        self.assertEqual(labels.tolist(), [11, 22])
+        np.testing.assert_allclose(centers, [[1.0, 2.0, 3.5], [2.0, 6.0, 8.0]])
+        detections = np.asarray(
+            [
+                [1.0, 2.0, 3.4],
+                [1.0, 2.0, 3.6],
+                [2.0, 6.0, 8.1],
+            ],
+            dtype=np.float32,
+        )
+        matches = unique_nearest_detection_matches(centers, detections, (7.0, 1.0, 1.0))
+        self.assertEqual([item[0] for item in matches], [0, 1])
+        self.assertEqual(len({item[1] for item in matches}), 2)
+
+    def test_drosophila_annotation_filter_imports_only_one_detection_per_label(self) -> None:
+        tra_dir = Path(self.settings_dir.name) / "TRA"
+        tra_dir.mkdir()
+        source = tra_dir / "man_track.txt"
+        source.write_text("1 0 0 0\n", encoding="utf-8")
+        mask = np.zeros((4, 8, 10), dtype=np.uint16)
+        mask[1, 2, 3] = 11
+        mask[2, 6, 8] = 22
+        tifffile.imwrite(tra_dir / "man_track000.tif", mask)
+        output = Path(self.settings_dir.name) / "detections.csv"
+        output.write_text(
+            "file,name,x,y,z,majorRadius,bRadius,minorRadius\n"
+            "t000.tif,near_11,3.1,2,1,4,3,2\n"
+            "t000.tif,duplicate_11,3.3,2,1,4,3,2\n"
+            "t000.tif,near_22,8.1,6,2,4,3,2\n"
+            "t000.tif,far_away,0,0,0,4,3,2\n",
+            encoding="utf-8",
+        )
+        self.editor._set_annotation_source_path(source)
+        self.editor.annotation_match_checkbox.setChecked(True)
+        self.editor.voxel_x.setValue(1.0)
+        self.editor.voxel_y.setValue(1.0)
+        self.editor.voxel_z.setValue(7.0)
+
+        imported = self.editor._import_auto_detect_csv(output)
+
+        self.assertEqual(imported, 2)
+        self.assertEqual(self.editor._last_auto_import_total_rows, 4)
+        self.assertEqual(self.editor._annotation_labels.tolist(), [11, 22])
+        self.assertEqual({cell.name for cell in self.editor.cells}, {"near_11", "near_22"})
+        self.assertTrue(all("nearest annotation label=" in cell.notes for cell in self.editor.cells))
+        self.assertEqual(
+            resolve_annotation_mask_path(source, 0),
+            tra_dir / "man_track000.tif",
+        )
+
+    def test_annotation_source_is_persisted_for_future_sessions(self) -> None:
+        source = Path(self.settings_dir.name) / "TRA" / "man_track.txt"
+        self.editor._set_annotation_source_path(source)
+
+        restored = InitialStateBuilder(settings=self.settings)
+        try:
+            self.assertEqual(Path(restored.annotation_source_path.text()), source.resolve())
+            self.assertFalse(restored.annotation_match_checkbox.isChecked())
+            self.assertNotEqual(ANNOTATION_CENTER_LAYER_NAME, "manual cell centers")
+        finally:
+            restored.close()
 
     def test_closing_stops_an_active_auto_detection_process(self) -> None:
         process = QtCore.QProcess(self.editor)

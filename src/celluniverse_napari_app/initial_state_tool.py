@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 import traceback
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -104,6 +105,8 @@ DEFAULT_CENTER_POINT_SIZE = 5
 BACKGROUND_RING_SEGMENTS = 24
 BACKGROUND_RINGS_PER_AXIS = 1
 BACKGROUND_CELLS_PER_LAYER = 64
+DENSE_SCENE_CELL_THRESHOLD = 1500
+DENSE_SCENE_SHELL_BUDGET = 256
 SELECTED_RING_SEGMENTS = 48
 SELECTED_RINGS_PER_AXIS = 3
 DRAG_RING_SEGMENTS = 16
@@ -111,6 +114,7 @@ DRAG_RINGS_PER_AXIS = 1
 DRAG_REFRESH_FPS = 60.0
 SELECTED_AXIS_WIDTH = 0.16
 MANUAL_CENTER_LAYER_NAME = "manual cell centers"
+ANNOTATION_CENTER_LAYER_NAME = "reference annotation centers"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 SEQUENCE_CACHE_SIZE = 3
@@ -118,6 +122,11 @@ SEQUENCE_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
 SEQUENCE_PLAY_INTERVAL_MS = 200
 SEQUENCE_LOAD_DEBOUNCE_MS = 35
 AUTO_CONFIG_SETTINGS_KEY = "initial_state/last_auto_config"
+DROSOPHILA_ANNOTATION_SETTINGS_KEY = "initial_state/drosophila_annotation_source"
+DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = Path(
+    "/Volumes/T9/🦠Cell Universe/💿Data/In_Use/"
+    "Developing Drosophila Melanogaster embryo 7.08G/01_GT/TRA/man_track.txt"
+)
 
 
 def _forward_wheel_to_parent_scroll_area(widget: QtWidgets.QWidget, event: QtGui.QWheelEvent) -> None:
@@ -500,6 +509,89 @@ def read_volume(path: Path) -> np.ndarray:
     raise ValueError(f"Cannot read TIFF stack: {path}")
 
 
+def is_drosophila_embryo_path(path: Path | str | None) -> bool:
+    if path is None:
+        return False
+    normalized = str(path).lower().replace("_", " ").replace("-", " ")
+    return "drosophila" in normalized and "embryo" in normalized
+
+
+def resolve_annotation_mask_path(source: Path | str, frame: int) -> Path:
+    """Resolve a TRA directory, man_track.txt, or mask TIFF to one frame mask."""
+    path = Path(source).expanduser()
+    if path.is_dir():
+        directory = path
+    elif path.suffix.lower() == ".txt":
+        directory = path.parent
+    elif path.suffix.lower() in TIFF_EXTENSIONS:
+        match = re.fullmatch(r"man_track(\d+)", path.stem, flags=re.IGNORECASE)
+        if match and int(match.group(1)) == int(frame):
+            return path
+        directory = path.parent
+    else:
+        directory = path.parent
+    return directory / f"man_track{int(frame):03d}.tif"
+
+
+def annotation_centroids_from_mask(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return nonzero label ids and their centroids in raw ZYX voxel coordinates."""
+    labels_volume = np.asarray(mask)
+    if labels_volume.ndim != 3:
+        raise ValueError(f"Annotation mask must be a 3D stack, got shape={labels_volume.shape}.")
+    positions = np.nonzero(labels_volume)
+    if len(positions[0]) == 0:
+        return np.empty((0,), dtype=np.int64), np.empty((0, 3), dtype=np.float32)
+    voxel_labels = labels_volume[positions].astype(np.int64, copy=False)
+    max_label = int(voxel_labels.max())
+    counts = np.bincount(voxel_labels, minlength=max_label + 1)
+    label_ids = np.flatnonzero(counts)
+    label_ids = label_ids[label_ids != 0]
+    if len(label_ids) == 0:
+        return np.empty((0,), dtype=np.int64), np.empty((0, 3), dtype=np.float32)
+    coordinate_sums = [
+        np.bincount(voxel_labels, weights=axis, minlength=max_label + 1)
+        for axis in positions
+    ]
+    centroids = np.column_stack(
+        [axis_sums[label_ids] / counts[label_ids] for axis_sums in coordinate_sums]
+    ).astype(np.float32)
+    return label_ids.astype(np.int64, copy=False), centroids
+
+
+def unique_nearest_detection_matches(
+    annotation_zyx: np.ndarray,
+    detection_zyx: np.ndarray,
+    scale_zyx: tuple[float, float, float] = (1.0, 1.0, 1.0),
+) -> list[tuple[int, int, float]]:
+    """Match every annotation to one unused detection, prioritizing clear close matches."""
+    annotations = np.asarray(annotation_zyx, dtype=np.float32)
+    detections = np.asarray(detection_zyx, dtype=np.float32)
+    if annotations.ndim != 2 or annotations.shape[1:] != (3,):
+        raise ValueError("Annotation centers must have shape (N, 3) in ZYX order.")
+    if detections.ndim != 2 or detections.shape[1:] != (3,):
+        raise ValueError("Detection centers must have shape (N, 3) in ZYX order.")
+    if len(annotations) == 0 or len(detections) == 0:
+        return []
+
+    scale = np.asarray(scale_zyx, dtype=np.float32)
+    delta = (annotations[:, None, :] - detections[None, :, :]) * scale[None, None, :]
+    squared_distances = np.einsum("ijk,ijk->ij", delta, delta, optimize=True)
+    annotation_priority = np.argsort(np.min(squared_distances, axis=1), kind="stable")
+    used_detections = np.zeros(len(detections), dtype=bool)
+    matches: list[tuple[int, int, float]] = []
+    for annotation_index in annotation_priority:
+        available_distances = squared_distances[annotation_index].copy()
+        available_distances[used_detections] = np.inf
+        detection_index = int(np.argmin(available_distances))
+        distance_squared = float(available_distances[detection_index])
+        if not math.isfinite(distance_squared):
+            continue
+        used_detections[detection_index] = True
+        matches.append((int(annotation_index), detection_index, math.sqrt(distance_squared)))
+    matches.sort(key=lambda item: item[0])
+    return matches
+
+
 def _read_compatible_sequence_frame(path: Path, shape: tuple[int, int, int], dtype_name: str) -> np.ndarray:
     volume = np.asarray(read_volume(path))
     if volume.ndim != 3:
@@ -853,8 +945,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._background_selected_cell_id: str | None = None
         self._background_selected_cell_index: int | None = None
         self._background_ring_layer_cells: dict[str, list[str]] = {}
+        self._background_ring_subset_indices: tuple[int, ...] = ()
         self._manual_ring_cell_ids: list[str] = []
         self._center_layer_cell_indices: list[int] = []
+        self._annotation_labels = np.empty((0,), dtype=np.int64)
+        self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
+        self._annotation_mask_path: Path | None = None
+        self._annotation_match_active = False
+        self._last_auto_import_total_rows = 0
+        self._last_auto_import_matched_rows = 0
         self._busy_dialog: QtWidgets.QDialog | None = None
         self._busy_log_widget: QtWidgets.QPlainTextEdit | None = None
         self._busy_status_label: QtWidgets.QLabel | None = None
@@ -862,6 +961,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_log_path: Path | None = None
         self._cell_lumen_runtime: CellLumenRuntime = discover_cell_lumen_runtime()
         self._auto_detect_preset_config = self._saved_auto_detect_config_path()
+        self._annotation_source = self._saved_drosophila_annotation_source()
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
         self._auto_completion_detail = ""
@@ -1128,15 +1228,37 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_config_status = QtWidgets.QLabel()
         self.auto_config_status.setObjectName("MutedLabel")
         self.auto_config_status.setWordWrap(True)
+        annotation_source_row = QtWidgets.QHBoxLayout()
+        self.annotation_source_path = QtWidgets.QLineEdit(str(self._annotation_source))
+        self.annotation_source_path.setPlaceholderText("TRA folder, man_track.txt, or man_trackNNN.tif")
+        choose_annotation_source = QtWidgets.QPushButton("Choose annotations")
+        choose_annotation_source.clicked.connect(self.choose_annotation_source)
+        annotation_source_row.addWidget(self.annotation_source_path, 1)
+        annotation_source_row.addWidget(choose_annotation_source)
+        self.annotation_match_checkbox = QtWidgets.QCheckBox(
+            "Import one nearest Cell Lumen detection per annotated cell"
+        )
+        self.annotation_match_checkbox.setToolTip(
+            "This filters only the editable review display. The complete Cell Lumen CSV is preserved."
+        )
+        self.annotation_source_status = QtWidgets.QLabel()
+        self.annotation_source_status.setObjectName("MutedLabel")
+        self.annotation_source_status.setWordWrap(True)
         auto_button_row = QtWidgets.QHBoxLayout()
         auto_button_row.addWidget(self.auto_detect_button, 1)
         auto_button_row.addWidget(self.auto_detect_config_button)
         auto_button_row.addWidget(self.clean_auto_button)
         auto_layout.addLayout(auto_config_row)
         auto_layout.addWidget(self.auto_config_status)
+        auto_layout.addWidget(self.annotation_match_checkbox)
+        auto_layout.addLayout(annotation_source_row)
+        auto_layout.addWidget(self.annotation_source_status)
         auto_layout.addLayout(auto_button_row)
         self.auto_config_path.editingFinished.connect(self._update_auto_detect_config_status)
+        self.annotation_source_path.editingFinished.connect(self._annotation_source_edited)
+        self.annotation_match_checkbox.toggled.connect(self._update_annotation_source_status)
         self._update_auto_detect_config_status()
+        self._update_annotation_source_status()
 
         add_group = add_section("manual_cell", "Manual cell")
         add_form = QtWidgets.QFormLayout(add_group.body)
@@ -1764,6 +1886,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._background_selected_cell_id = None
         self._background_selected_cell_index = None
         self._background_ring_layer_cells.clear()
+        self._background_ring_subset_indices = ()
+        self._annotation_labels = np.empty((0,), dtype=np.int64)
+        self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
+        self._annotation_mask_path = None
+        self._annotation_match_active = False
         voxel_spins = (self.voxel_x, self.voxel_y, self.voxel_z)
         for spin in voxel_spins:
             spin.blockSignals(True)
@@ -1773,6 +1900,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for spin in voxel_spins:
                 spin.blockSignals(False)
         self.frame_spin.setValue(_frame_number_from_path(files[0], 0))
+        self._configure_annotation_source_for_dataset(files[0])
         self._cached_base.clear()
         self.cells.clear()
         self.selected_index = -1
@@ -2080,6 +2208,76 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if path:
             self._set_auto_detect_config_path(Path(path))
+
+    def _saved_drosophila_annotation_source(self) -> Path:
+        saved = str(self.settings.value(DROSOPHILA_ANNOTATION_SETTINGS_KEY, "")).strip()
+        if saved:
+            return Path(saved).expanduser().resolve(strict=False)
+        return DROSOPHILA_DEFAULT_ANNOTATION_SOURCE
+
+    def _set_annotation_source_path(self, path: Path, *, persist: bool = True) -> None:
+        resolved = path.expanduser().resolve(strict=False)
+        self._annotation_source = resolved
+        if hasattr(self, "annotation_source_path"):
+            self.annotation_source_path.setText(str(resolved))
+            self.annotation_source_path.setToolTip(str(resolved))
+        if persist:
+            self.settings.setValue(DROSOPHILA_ANNOTATION_SETTINGS_KEY, str(resolved))
+            self.settings.sync()
+        self._update_annotation_source_status()
+
+    def choose_annotation_source(self) -> None:
+        current = Path(self.annotation_source_path.text()).expanduser()
+        start_dir = current if current.is_dir() else current.parent
+        if not start_dir.is_dir():
+            start_dir = DROSOPHILA_DEFAULT_ANNOTATION_SOURCE.parent
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self,
+            "Choose reference annotations",
+            str(start_dir),
+            "Track metadata or mask (*.txt *.tif *.tiff);;All files (*)",
+        )
+        if path:
+            self._set_annotation_source_path(Path(path), persist=True)
+
+    def _annotation_source_edited(self) -> None:
+        text = self.annotation_source_path.text().strip()
+        if text:
+            self._set_annotation_source_path(Path(text), persist=True)
+        else:
+            self._update_annotation_source_status()
+
+    def _configure_annotation_source_for_dataset(self, path: Path) -> None:
+        drosophila = is_drosophila_embryo_path(path)
+        self.annotation_match_checkbox.blockSignals(True)
+        self.annotation_match_checkbox.setChecked(drosophila)
+        self.annotation_match_checkbox.blockSignals(False)
+        self._update_annotation_source_status()
+
+    def _update_annotation_source_status(self) -> None:
+        if not hasattr(self, "annotation_source_status"):
+            return
+        source_text = self.annotation_source_path.text().strip() if hasattr(self, "annotation_source_path") else ""
+        if not source_text:
+            self.annotation_source_status.setText("No reference annotation source selected")
+            return
+        frame = self.frame_spin.value() if hasattr(self, "frame_spin") else 0
+        mask_path = resolve_annotation_mask_path(source_text, frame)
+        if not self.annotation_match_checkbox.isChecked():
+            self.annotation_source_status.setText("Annotation matching is off; all detections will remain available")
+        elif mask_path.is_file():
+            self.annotation_source_status.setText(
+                f"Review filter enabled · frame mask {mask_path.name} · raw detector CSV stays unchanged"
+            )
+        else:
+            self.annotation_source_status.setText(f"Frame annotation mask not found: {mask_path}")
+
+    def _annotation_matching_requested(self) -> bool:
+        return bool(
+            hasattr(self, "annotation_match_checkbox")
+            and self.annotation_match_checkbox.isChecked()
+            and self.annotation_source_path.text().strip()
+        )
 
     def _refresh_auto_detect_config_menu(self) -> None:
         candidates = self._auto_detect_config_candidates()
@@ -2600,15 +2798,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             self._show_busy_dialog("Preparing Editable Cells", "Cell Lumen finished. Importing detected ellipsoids...")
             imported = self._import_auto_detect_csv(csv_path)
-            self._update_busy_dialog(f"Imported {imported} detected cells. Preparing napari editable layers...")
+            self._update_busy_dialog(f"Prepared {imported} editable cells. Opening the 3D viewer...")
             if imported > 0:
+                render_started = time.perf_counter()
                 self.open_napari_adjuster()
-                self._update_busy_dialog("Drawing low opacity editable ellipsoid shells and selected cell handles...")
+                self._update_busy_dialog("Finalizing editable ellipsoid shells, centers, and reference squares...")
                 self._refresh_background_ring_layer()
                 self._sync_center_point_layer(self._layer_scale())
+                self._sync_annotation_center_layer(self._layer_scale())
                 self._raise_interaction_point_layers()
                 self.set_interaction_mode("edit")
-            self._append_auto_log(f"Imported {imported} auto detected cells into the manual editor.")
+                self._append_auto_log(
+                    f"Napari editable layers finished in {time.perf_counter() - render_started:.3f}s."
+                )
+            self._append_auto_log(
+                f"Imported {imported} editable cells from {self._last_auto_import_total_rows} raw detections."
+            )
         except Exception as exc:
             self._hide_busy_dialog()
             self._append_auto_log(f"Could not import auto detection CSV: {exc}")
@@ -2617,10 +2822,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         finally:
             self._hide_busy_dialog()
 
+        if self._annotation_match_active:
+            import_summary = (
+                f"Raw Cell Lumen detections: {self._last_auto_import_total_rows}\n"
+                f"Editable nearest matches: {imported}\n"
+                f"Reference centers displayed: {len(self._annotation_centers_zyx)}\n\n"
+                "The complete detector CSV was preserved unchanged."
+            )
+        else:
+            import_summary = f"Imported {imported} Cell Lumen cells."
         QtWidgets.QMessageBox.information(
             self,
             "Auto detection finished",
-            f"Imported {imported} Cell Lumen cells.\n\n{completion_detail}\n\n"
+            f"{import_summary}\n\n{completion_detail}\n\n"
             "The result is editable. Please delete or adjust wrong cells before saving.",
         )
 
@@ -2628,7 +2842,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         frame = self.frame_spin.value()
         imported: list[ManualCell] = []
         existing_names = {cell.name for cell in self.cells if not self._is_auto_detected_cell(cell)}
-        self._append_auto_log("Parsing Cell Lumen CSV and converting rows into editable ellipsoids.")
+        started = time.perf_counter()
+        self._update_busy_dialog("Parsing the complete Cell Lumen CSV...")
         with path.open("r", newline="", encoding="utf-8-sig") as handle:
             reader = csv.DictReader(handle)
             if not reader.fieldnames:
@@ -2636,35 +2851,142 @@ class InitialStateBuilder(QtWidgets.QWidget):
             required = {"x", "y", "z"}
             if not required.issubset(set(reader.fieldnames)):
                 raise ValueError("Cell Lumen CSV must contain x, y, and z columns.")
-            for row_index, row in enumerate(reader, start=1):
-                name = (row.get("name") or "").strip() or f"CL{row_index:03d}"
-                if name in existing_names:
-                    name = f"CL{row_index:03d}"
-                existing_names.add(name)
-                major = self._float_from_row(row, ("majorRadius", "aRadius", "radiusA", "radius"), 13.0)
-                middle = self._float_from_row(row, ("bRadius", "middleRadius", "radiusB"), major)
-                minor_from_cell_lumen = row.get("minorRadius") not in (None, "") and row.get("cRadius") in (None, "")
-                minor = self._float_from_row(row, ("minorRadius", "cRadius", "radiusC"), min(major, middle, 8.0))
-                if minor_from_cell_lumen:
-                    minor = minor / self.z_display_scale()
-                cell = ManualCell(
-                    name=name,
-                    frame=frame,
-                    category="mature",
-                    x=self._float_from_row(row, ("x",), 0.0),
-                    y=self._float_from_row(row, ("y",), 0.0),
-                    z=self._float_from_row(row, ("z",), 0.0),
-                    a=max(1.0, major),
-                    b=max(1.0, middle),
-                    c=max(1.0, minor),
-                    finalized=True,
-                    notes=f"{AUTO_DETECT_NOTE}; source={path.name}; z radius converted for napari display",
-                    order=len(imported) + 1,
+            indexed_rows = list(enumerate(reader, start=1))
+
+        expected_file = f"t{frame:03d}.tif"
+        frame_rows = [
+            item
+            for item in indexed_rows
+            if not (item[1].get("file") or "").strip()
+            or Path((item[1].get("file") or "").strip()).name == expected_file
+        ]
+        if frame_rows:
+            indexed_rows = frame_rows
+        self._last_auto_import_total_rows = len(indexed_rows)
+        self._last_auto_import_matched_rows = 0
+        self._annotation_labels = np.empty((0,), dtype=np.int64)
+        self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
+        self._annotation_mask_path = None
+        self._annotation_match_active = False
+        selected_rows: list[tuple[int, dict[str, str], int | None, float | None]] = [
+            (row_index, row, None, None) for row_index, row in indexed_rows
+        ]
+
+        if self._annotation_matching_requested():
+            annotation_source = Path(self.annotation_source_path.text()).expanduser()
+            mask_path = resolve_annotation_mask_path(annotation_source, frame)
+            if not mask_path.is_file():
+                raise ValueError(
+                    "Annotation matching is enabled, but the current frame mask does not exist:\n"
+                    f"{mask_path}"
                 )
-                self._clamp_cell_to_volume(cell)
-                imported.append(cell)
-                if row_index % 100 == 0:
-                    self._update_busy_dialog(f"Converted {row_index} detected cells into editable ellipsoids...")
+            self._update_busy_dialog(f"Reading reference mask {mask_path.name} and measuring label centroids...")
+            mask_started = time.perf_counter()
+            annotation_mask = read_volume(mask_path)
+            annotation_labels, annotation_centers = annotation_centroids_from_mask(annotation_mask)
+            del annotation_mask
+            if len(annotation_centers) == 0:
+                raise ValueError(f"The annotation mask contains no nonzero labels: {mask_path}")
+            detection_centers = np.asarray(
+                [
+                    [
+                        self._float_from_row(row, ("z",), 0.0),
+                        self._float_from_row(row, ("y",), 0.0),
+                        self._float_from_row(row, ("x",), 0.0),
+                    ]
+                    for _, row in indexed_rows
+                ],
+                dtype=np.float32,
+            )
+            self._update_busy_dialog(
+                f"Matching {len(annotation_centers)} annotations to {len(detection_centers)} detections one to one..."
+            )
+            matches = unique_nearest_detection_matches(
+                annotation_centers,
+                detection_centers,
+                (
+                    float(self.voxel_z.value()),
+                    float(self.voxel_y.value()),
+                    float(self.voxel_x.value()),
+                ),
+            )
+            selected_rows = [
+                (
+                    indexed_rows[detection_index][0],
+                    indexed_rows[detection_index][1],
+                    int(annotation_labels[annotation_index]),
+                    float(distance),
+                )
+                for annotation_index, detection_index, distance in matches
+            ]
+            self._annotation_labels = annotation_labels
+            self._annotation_centers_zyx = annotation_centers
+            self._annotation_mask_path = mask_path
+            self._annotation_match_active = True
+            self._last_auto_import_matched_rows = len(selected_rows)
+            distances = np.asarray([item[3] for item in selected_rows], dtype=float)
+            distance_summary = (
+                f"median={np.median(distances):.2f}, p95={np.percentile(distances, 95):.2f}, "
+                f"max={np.max(distances):.2f} physical units"
+                if len(distances)
+                else "no matches"
+            )
+            self._append_auto_log(
+                f"Reference review filter: labels={len(annotation_labels)}, raw_detections={len(indexed_rows)}, "
+                f"unique_matches={len(selected_rows)}, distance {distance_summary}."
+            )
+            self._append_auto_log(
+                f"Reference mask loaded in {time.perf_counter() - mask_started:.3f}s. "
+                "This filter changes only the editable display; the complete Cell Lumen CSV is unchanged."
+            )
+
+        self._update_busy_dialog(
+            f"Creating {len(selected_rows)} editable ellipsoids from {len(indexed_rows)} raw detections..."
+        )
+        progress_interval = max(1, len(selected_rows) // 10)
+        for selected_index, (row_index, row, annotation_label, annotation_distance) in enumerate(
+            selected_rows,
+            start=1,
+        ):
+            name = (row.get("name") or "").strip() or f"CL{row_index:03d}"
+            if name in existing_names:
+                name = f"CL{row_index:03d}"
+            existing_names.add(name)
+            major = self._float_from_row(row, ("majorRadius", "aRadius", "radiusA", "radius"), 13.0)
+            middle = self._float_from_row(row, ("bRadius", "middleRadius", "radiusB"), major)
+            minor_from_cell_lumen = row.get("minorRadius") not in (None, "") and row.get("cRadius") in (None, "")
+            minor = self._float_from_row(row, ("minorRadius", "cRadius", "radiusC"), min(major, middle, 8.0))
+            if minor_from_cell_lumen:
+                minor = minor / self.z_display_scale()
+            annotation_note = ""
+            if annotation_label is not None:
+                annotation_note = (
+                    f"; nearest annotation label={annotation_label}; "
+                    f"physical center distance={annotation_distance:.3f}"
+                )
+            cell = ManualCell(
+                name=name,
+                frame=frame,
+                category="mature",
+                x=self._float_from_row(row, ("x",), 0.0),
+                y=self._float_from_row(row, ("y",), 0.0),
+                z=self._float_from_row(row, ("z",), 0.0),
+                a=max(1.0, major),
+                b=max(1.0, middle),
+                c=max(1.0, minor),
+                finalized=True,
+                notes=(
+                    f"{AUTO_DETECT_NOTE}; source={path.name}; z radius converted for napari display"
+                    f"{annotation_note}"
+                ),
+                order=len(imported) + 1,
+            )
+            self._clamp_cell_to_volume(cell)
+            imported.append(cell)
+            if selected_index % progress_interval == 0 or selected_index == len(selected_rows):
+                self._update_busy_dialog(
+                    f"Created {selected_index}/{len(selected_rows)} editable ellipsoids..."
+                )
 
         self.cells = [cell for cell in self.cells if not self._is_auto_detected_cell(cell)]
         start_index = len(self.cells)
@@ -2673,7 +2995,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.cells.extend(imported)
         self._mark_background_rings_dirty()
         self._reload_list(select=start_index if imported else min(self.selected_index, len(self.cells) - 1), refresh=False)
-        self._append_auto_log(f"Converted {len(imported)} Cell Lumen rows into editable cells.")
+        self._append_auto_log(
+            f"Prepared {len(imported)} editable cells from {len(indexed_rows)} Cell Lumen rows "
+            f"in {time.perf_counter() - started:.3f}s."
+        )
         return len(imported)
 
     def _float_from_row(self, row: dict[str, str], keys: tuple[str, ...], default: float) -> float:
@@ -2697,6 +3022,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         before = len(self.cells)
         self.cells = [cell for cell in self.cells if not self._is_auto_detected_cell(cell)]
         removed = before - len(self.cells)
+        self._annotation_labels = np.empty((0,), dtype=np.int64)
+        self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
+        self._annotation_mask_path = None
+        self._annotation_match_active = False
         self._mark_background_rings_dirty()
         self._reload_list(select=min(self.selected_index, len(self.cells) - 1))
         self._append_auto_log(f"Cleaned {removed} auto detected cells.")
@@ -2973,16 +3302,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _reload_list(self, select: int = -1, *, refresh: bool = True) -> None:
         self.cell_list.blockSignals(True)
+        self.cell_list.setUpdatesEnabled(False)
         try:
             self.cell_list.clear()
+            items: list[str] = []
             for cell in self.cells:
                 done = "✓" if cell.finalized else "…"
                 pair = f" {cell.pair_role}" if cell.pair_role else ""
-                self.cell_list.addItem(
+                items.append(
                     f"{done} {cell.name}{pair}  {CATEGORY_DISPLAY[cell.category]}  "
                     f"x={cell.x:.1f} y={cell.y:.1f} z={cell.z:.1f}  "
                     f"a/b/c={cell.a:.1f}/{cell.b:.1f}/{cell.c:.1f}"
                 )
+            self.cell_list.addItems(items)
             if self.cells:
                 select = max(0, min(len(self.cells) - 1, select))
                 self.cell_list.setCurrentRow(select)
@@ -2991,6 +3323,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.selected_index = -1
         finally:
             self.cell_list.blockSignals(False)
+            self.cell_list.setUpdatesEnabled(True)
         self._cell_to_controls()
         if refresh:
             self.refresh_views()
@@ -3589,15 +3922,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def toggle_ellipsoid_shells(self) -> None:
         visible = self._ellipsoid_shells_visible()
         self.ellipsoid_visibility_button.setText("Hide Ellipsoid Shells" if visible else "Show Ellipsoid Shells")
-        self._background_rings_dirty = True
         if self.napari_viewer is not None:
             if visible:
+                for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
+                    if layer_name in self.napari_viewer.layers:
+                        self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", True)
                 self.update_napari_edit_layers()
-                self._refresh_background_ring_layer()
+                if self._background_rings_dirty or not self._background_ring_layer_names():
+                    self._refresh_background_ring_layer()
             else:
-                self._remove_background_ring_layers()
-                self._remove_napari_layer("selected ellipsoid rings")
-                self._remove_napari_layer("selected XYZ axes")
+                for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
+                    if layer_name in self.napari_viewer.layers:
+                        self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", False)
 
     def toggle_cell_centers(self) -> None:
         visible = self._cell_centers_visible()
@@ -3637,6 +3973,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         scale = self._layer_scale()
         try:
             self._sync_center_point_layer(scale)
+            self._sync_annotation_center_layer(scale)
 
             control_points, control_colors, control_sizes = self._selected_control_points()
             if control_points:
@@ -3707,6 +4044,53 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._style_high_priority_point_layer(centers_layer)
             self._set_layer_mode(centers_layer, "select")
             self._raise_interaction_point_layers()
+
+    def _sync_annotation_center_layer(self, scale: tuple[float, float, float]) -> None:
+        if self.napari_viewer is None:
+            return
+        if len(self._annotation_centers_zyx) == 0:
+            self._remove_napari_layer(ANNOTATION_CENTER_LAYER_NAME)
+            return
+        points = np.asarray(self._annotation_centers_zyx, dtype=np.float32)
+        face_color = np.asarray((1.0, 0.0, 0.82, 1.0), dtype=float)
+        border_color = np.asarray((1.0, 1.0, 1.0, 1.0), dtype=float)
+        if ANNOTATION_CENTER_LAYER_NAME in self.napari_viewer.layers:
+            layer = self.napari_viewer.layers[ANNOTATION_CENTER_LAYER_NAME]
+            current = np.asarray(layer.data)
+            if current.shape != points.shape or not np.array_equal(current, points):
+                layer.data = points
+            self._set_layer_attr_if_changed(layer, "scale", scale)
+            self._set_layer_attr_if_changed(layer, "size", 7.0)
+            self._set_layer_attr_if_changed(layer, "symbol", "square")
+            self._set_layer_attr_if_changed(layer, "face_color", face_color)
+            self._set_layer_attr_if_changed(layer, "border_color", border_color)
+        else:
+            kwargs = {
+                "name": ANNOTATION_CENTER_LAYER_NAME,
+                "size": 7.0,
+                "symbol": "square",
+                "face_color": face_color,
+                "border_color": border_color,
+                "border_width": 0.12,
+                "scale": scale,
+                "out_of_slice_display": True,
+            }
+            try:
+                layer = self.napari_viewer.add_points(points, **kwargs)
+            except TypeError:
+                kwargs.pop("border_color", None)
+                kwargs.pop("border_width", None)
+                kwargs["edge_color"] = border_color
+                try:
+                    layer = self.napari_viewer.add_points(points, **kwargs)
+                except TypeError:
+                    kwargs.pop("edge_color", None)
+                    kwargs.pop("out_of_slice_display", None)
+                    layer = self.napari_viewer.add_points(points, **kwargs)
+        self._set_layer_mode(layer, "pan_zoom")
+        self._set_layer_attr_if_changed(layer, "opacity", 1.0)
+        self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
+        self._raise_interaction_point_layers()
 
     def _replace_points_layer(
         self,
@@ -3812,6 +4196,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "selected ellipsoid rings",
                 "selected XYZ axes",
                 MANUAL_CENTER_LAYER_NAME,
+                ANNOTATION_CENTER_LAYER_NAME,
                 "selected 3D center and XYZ handles",
             )
             if layer_name in self.napari_viewer.layers
@@ -3915,6 +4300,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(colors))
             self._set_layer_attr_if_changed(layer, "edge_width", max(edge_width, 0.1))
             self._set_layer_attr_if_changed(layer, "opacity", opacity)
+            self._set_layer_attr_if_changed(layer, "visible", True)
             return
         try:
             self.napari_viewer.add_shapes(
@@ -3956,6 +4342,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for layer_name in self._background_ring_layer_names():
             self._remove_napari_layer(layer_name)
         self._background_ring_layer_cells.clear()
+        self._background_ring_subset_indices = ()
+
+    def _dense_background_ring_indices(self) -> tuple[int, ...]:
+        if len(self.cells) <= DENSE_SCENE_CELL_THRESHOLD:
+            return tuple(range(len(self.cells)))
+        budget = min(DENSE_SCENE_SHELL_BUDGET, len(self.cells))
+        if self.selected_cell is None:
+            return tuple(np.linspace(0, len(self.cells) - 1, budget, dtype=int).tolist())
+        centers = np.asarray([[cell.z, cell.y, cell.x] for cell in self.cells], dtype=np.float32)
+        selected = np.asarray(
+            [self.selected_cell.z, self.selected_cell.y, self.selected_cell.x],
+            dtype=np.float32,
+        )
+        scale = np.asarray(self._layer_scale(), dtype=np.float32)
+        squared_distance = np.sum(((centers - selected) * scale) ** 2, axis=1)
+        nearest = np.argpartition(squared_distance, budget - 1)[:budget]
+        nearest = nearest[np.argsort(squared_distance[nearest], kind="stable")]
+        return tuple(int(index) for index in nearest)
 
     def _sync_background_ring_layer(self, scale: tuple[float, float, float], *, force: bool) -> None:
         if self.napari_viewer is None:
@@ -3964,22 +4368,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
         selected_cell_index = self.selected_index if self.selected_cell is not None else None
         selection_changed = selected_cell_id != self._background_selected_cell_id
         if not self._ellipsoid_shells_visible():
-            self._remove_background_ring_layers()
-            self._manual_ring_cell_ids.clear()
+            for layer_name in self._background_ring_layer_names():
+                self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", False)
             self._background_selected_cell_id = selected_cell_id
             self._background_selected_cell_index = selected_cell_index
-            self._background_rings_dirty = True
             return
 
-        if not force and not self._background_rings_dirty and not selection_changed:
+        dense_scene = len(self.cells) > DENSE_SCENE_CELL_THRESHOLD
+        displayed_indices = self._dense_background_ring_indices()
+        dense_subset_changed = dense_scene and displayed_indices != self._background_ring_subset_indices
+
+        if not force and not self._background_rings_dirty and not selection_changed and not dense_subset_changed:
             for layer_name in self._background_ring_layer_names():
                 layer = self.napari_viewer.layers[layer_name]
                 self._set_layer_attr_if_changed(layer, "scale", scale)
                 self._set_layer_attr_if_changed(layer, "opacity", self.ellipsoid_opacity.value())
+                self._set_layer_attr_if_changed(layer, "visible", True)
             return
 
-        chunk_count = (len(self.cells) + BACKGROUND_CELLS_PER_LAYER - 1) // BACKGROUND_CELLS_PER_LAYER
-        full_rebuild = self._background_rings_dirty or (force and not selection_changed)
+        cell_count_for_layers = len(displayed_indices) if dense_scene else len(self.cells)
+        chunk_count = (cell_count_for_layers + BACKGROUND_CELLS_PER_LAYER - 1) // BACKGROUND_CELLS_PER_LAYER
+        full_rebuild = dense_scene or self._background_rings_dirty or (force and not selection_changed)
         if full_rebuild:
             chunk_indices = set(range(chunk_count))
             next_layer_cells: dict[str, list[str]] = {}
@@ -3998,11 +4407,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         for chunk_index in sorted(chunk_indices):
             start = chunk_index * BACKGROUND_CELLS_PER_LAYER
-            stop = min(len(self.cells), start + BACKGROUND_CELLS_PER_LAYER)
+            stop = min(cell_count_for_layers, start + BACKGROUND_CELLS_PER_LAYER)
             rings: list[np.ndarray] = []
             ring_colors: list[tuple[float, float, float, float]] = []
             ring_owner_ids: list[str] = []
-            for cell_index in range(start, stop):
+            cell_indices = displayed_indices[start:stop] if dense_scene else range(start, stop)
+            for cell_index in cell_indices:
                 if cell_index == selected_cell_index:
                     continue
                 cell = self.cells[cell_index]
@@ -4024,7 +4434,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 edge_width=0.16,
                 opacity=self.ellipsoid_opacity.value(),
             )
+            if layer_name in self.napari_viewer.layers:
+                self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", True)
             next_layer_cells[layer_name] = ring_owner_ids
+            if self._busy_dialog is not None:
+                mode = "adaptive local LOD" if dense_scene else "full detail"
+                self._update_busy_dialog(
+                    f"Drawing editable shells ({mode}) {chunk_index + 1}/{max(1, chunk_count)}..."
+                )
 
         self._background_ring_layer_cells = next_layer_cells
         self._manual_ring_cell_ids = [
@@ -4034,7 +4451,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ]
         self._background_selected_cell_id = selected_cell_id
         self._background_selected_cell_index = selected_cell_index
+        self._background_ring_subset_indices = displayed_indices if dense_scene else ()
         self._background_rings_dirty = False
+        if dense_scene and self._busy_dialog is not None:
+            self._append_auto_log(
+                f"Dense scene LOD: showing {len(displayed_indices)} nearby shells out of {len(self.cells)} cells; "
+                "all centers remain visible and the selected cell keeps full detail."
+            )
 
     def _sync_selected_ring_layer(
         self,
@@ -4048,8 +4471,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         layer_name = "selected ellipsoid rings"
         cell = self.selected_cell
-        if cell is None or not self._ellipsoid_shells_visible():
+        if cell is None:
             self._remove_napari_layer(layer_name)
+            return
+        if not self._ellipsoid_shells_visible():
+            if layer_name in self.napari_viewer.layers:
+                self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", False)
             return
         paths = make_cell_rings(
             cell,
@@ -4066,6 +4493,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._set_layer_attr_if_changed(layer, "opacity", self.ellipsoid_opacity.value())
                 self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(colors))
                 self._set_layer_attr_if_changed(layer, "edge_width", 0.32)
+            self._set_layer_attr_if_changed(layer, "visible", True)
             return
         self._replace_shapes_layer(
             layer_name,
@@ -4083,6 +4511,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.selected_cell is None:
             self._remove_napari_layer(layer_name)
             return
+        if not self._ellipsoid_shells_visible():
+            if layer_name in self.napari_viewer.layers:
+                self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", False)
+            return
         axis_paths, axis_colors = self._selected_axis_paths()
         if not axis_paths:
             self._remove_napari_layer(layer_name)
@@ -4093,6 +4525,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_layer_attr_if_changed(layer, "scale", scale)
             self._set_layer_attr_if_changed(layer, "opacity", 1.0)
             self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(axis_colors))
+            self._set_layer_attr_if_changed(layer, "visible", True)
             return
         self._replace_shapes_layer(
             layer_name,
@@ -4143,6 +4576,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             scale = self._layer_scale()
             self._sync_center_point_layer(scale)
+            self._sync_annotation_center_layer(scale)
             current_selected_id = self.selected_cell.name if self.selected_cell is not None else None
             if current_selected_id != self._background_selected_cell_id:
                 self._sync_background_ring_layer(scale, force=True)
