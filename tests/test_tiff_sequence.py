@@ -16,11 +16,12 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 import numpy as np
 import tifffile
-from qtpy import QtCore, QtWidgets
+from qtpy import QtCore, QtTest, QtWidgets
 
 from celluniverse_napari_app.initial_state_tool import (
     InitialStateBuilder,
     SEQUENCE_PREVIEW_LAYER_NAME,
+    SequenceTimelineSlider,
     TiffSequenceStore,
     _SequencePreviewLoadSignals,
     _SequencePreviewLoadTask,
@@ -241,6 +242,55 @@ class TiffSequenceEditorTests(unittest.TestCase):
             self.assertEqual(editor.sequence_slider.maximum(), 2)
         finally:
             editor.close()
+
+    def test_timeline_displays_real_frame_numbers_and_step_buttons(self) -> None:
+        self.make_sequence()
+        editor = self.make_editor()
+        try:
+            editor.load_tiff_folder(self.root)
+
+            self.assertEqual(editor.sequence_slider.displayed_frame_number(0), 1)
+            self.assertEqual(editor.sequence_slider.displayed_frame_number(1), 2)
+            self.assertEqual(editor.sequence_slider.displayed_frame_number(2), 10)
+            self.assertFalse(editor.sequence_previous_button.isEnabled())
+            self.assertTrue(editor.sequence_next_button.isEnabled())
+
+            editor.step_sequence_forward()
+            self.wait_for_loaded_frame(editor, 1, 2)
+            self.assertEqual(editor.current_volume_index, 1)
+            self.assertTrue(editor.sequence_previous_button.isEnabled())
+            self.assertTrue(editor.sequence_next_button.isEnabled())
+        finally:
+            editor.close()
+
+    def test_timeline_mouse_drag_updates_the_frame_and_releases_cleanly(self) -> None:
+        slider = SequenceTimelineSlider()
+        slider.setRange(0, 100)
+        slider.set_frame_numbers(list(range(101)))
+        slider.resize(700, 72)
+        slider.show()
+        self.app.processEvents()
+        released: list[bool] = []
+        slider.sliderReleased.connect(lambda: released.append(True))
+        try:
+            QtTest.QTest.mousePress(
+                slider,
+                QtCore.Qt.LeftButton,
+                pos=QtCore.QPoint(350, 34),
+            )
+            QtTest.QTest.mouseMove(slider, QtCore.QPoint(500, 34))
+            QtTest.QTest.mouseRelease(
+                slider,
+                QtCore.Qt.LeftButton,
+                pos=QtCore.QPoint(500, 34),
+            )
+            self.app.processEvents()
+
+            self.assertGreater(slider.value(), 50)
+            self.assertFalse(slider.isSliderDown())
+            self.assertEqual(released, [True])
+        finally:
+            slider.close()
 
     def test_folder_loads_frame_names_with_later_channel_numbers(self) -> None:
         names = (

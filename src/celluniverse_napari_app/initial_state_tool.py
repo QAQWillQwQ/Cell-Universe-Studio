@@ -183,6 +183,269 @@ class WheelSafeSlider(QtWidgets.QSlider):
         _forward_wheel_to_parent_scroll_area(self, event)
 
 
+class SequenceStepButton(QtWidgets.QPushButton):
+    """Compact previous or next frame button drawn as a clear triangle."""
+
+    def __init__(self, direction: int, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.direction = -1 if direction < 0 else 1
+        self.setFixedSize(34, 52)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        label = "Previous frame" if self.direction < 0 else "Next frame"
+        self.setToolTip(label)
+        self.setAccessibleName(label)
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        color = self.palette().color(QtGui.QPalette.ButtonText)
+        if not self.isEnabled():
+            color.setAlpha(90)
+        elif self.underMouse():
+            color = self.palette().color(QtGui.QPalette.Highlight)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(color)
+        center = QtCore.QPointF(self.width() / 2.0, self.height() / 2.0)
+        half_width = 9.0
+        half_height = 12.0
+        if self.direction < 0:
+            points = (
+                QtCore.QPointF(center.x() - half_width, center.y()),
+                QtCore.QPointF(center.x() + half_width, center.y() - half_height),
+                QtCore.QPointF(center.x() + half_width, center.y() + half_height),
+            )
+        else:
+            points = (
+                QtCore.QPointF(center.x() + half_width, center.y()),
+                QtCore.QPointF(center.x() - half_width, center.y() - half_height),
+                QtCore.QPointF(center.x() - half_width, center.y() + half_height),
+            )
+        painter.drawPolygon(QtGui.QPolygonF(points))
+
+
+class SequencePlayButton(QtWidgets.QPushButton):
+    """Circular playback button with play, pause, and loading glyphs."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__("Play", parent)
+        self.setFixedSize(58, 58)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self._sync_accessibility()
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._sync_accessibility()
+        self.update()
+
+    def _sync_accessibility(self) -> None:
+        if not hasattr(self, "setAccessibleName"):
+            return
+        state = self.text()
+        label = "Pause sequence" if state == "Pause" else "Play sequence"
+        if state.startswith("Loading"):
+            label = "Loading full resolution frame"
+        self.setToolTip(label)
+        self.setAccessibleName(label)
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        bounds = QtCore.QRectF(3.0, 3.0, self.width() - 6.0, self.height() - 6.0)
+        fill = self.palette().color(QtGui.QPalette.AlternateBase)
+        border = self.palette().color(QtGui.QPalette.Highlight)
+        border.setAlpha(150)
+        if self.underMouse() and self.isEnabled():
+            fill = self.palette().color(QtGui.QPalette.Highlight)
+            fill.setAlpha(55)
+            border = self.palette().color(QtGui.QPalette.Highlight)
+        if self.isDown():
+            fill = self.palette().color(QtGui.QPalette.Highlight)
+        if not self.isEnabled():
+            fill.setAlpha(110)
+            border.setAlpha(90)
+        painter.setPen(QtGui.QPen(border, 1.5))
+        painter.setBrush(fill)
+        painter.drawEllipse(bounds)
+
+        glyph = self.palette().color(QtGui.QPalette.ButtonText)
+        if self.isDown():
+            glyph = self.palette().color(QtGui.QPalette.HighlightedText)
+        if not self.isEnabled():
+            glyph.setAlpha(90)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(glyph)
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+        if self.text() == "Pause":
+            painter.drawRoundedRect(QtCore.QRectF(cx - 9.0, cy - 12.0, 6.0, 24.0), 2.0, 2.0)
+            painter.drawRoundedRect(QtCore.QRectF(cx + 3.0, cy - 12.0, 6.0, 24.0), 2.0, 2.0)
+        elif self.text().startswith("Loading"):
+            for offset in (-8.0, 0.0, 8.0):
+                painter.drawEllipse(QtCore.QPointF(cx + offset, cy), 2.6, 2.6)
+        else:
+            painter.drawPolygon(
+                QtGui.QPolygonF(
+                    (
+                        QtCore.QPointF(cx - 7.0, cy - 12.0),
+                        QtCore.QPointF(cx + 12.0, cy),
+                        QtCore.QPointF(cx - 7.0, cy + 12.0),
+                    )
+                )
+            )
+
+
+class SequenceTimelineSlider(WheelSafeSlider):
+    """Timeline slider with frame ticks and start, current, and end values."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(QtCore.Qt.Horizontal, parent)
+        self._frame_numbers: list[int] = []
+        self.setMinimumHeight(72)
+        self.setTracking(True)
+        self.setMouseTracking(True)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
+
+    def set_frame_numbers(self, numbers: list[int]) -> None:
+        self._frame_numbers = [int(number) for number in numbers]
+        self.update()
+
+    def displayed_frame_number(self, index: int | None = None) -> int:
+        value = self.value() if index is None else int(index)
+        if self._frame_numbers:
+            position = min(max(0, value), len(self._frame_numbers) - 1)
+            return self._frame_numbers[position]
+        return value
+
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(520, 72)
+
+    def _track_geometry(self) -> tuple[float, float, float]:
+        left = 34.0
+        right = max(left + 1.0, float(self.width()) - 34.0)
+        return left, right, 34.0
+
+    def _position_for_value(self, value: int) -> float:
+        left, right, _ = self._track_geometry()
+        span = max(1, self.maximum() - self.minimum())
+        ratio = (int(value) - self.minimum()) / float(span)
+        return left + np.clip(ratio, 0.0, 1.0) * (right - left)
+
+    def _value_for_position(self, x: float) -> int:
+        left, right, _ = self._track_geometry()
+        if right <= left:
+            return self.minimum()
+        ratio = np.clip((float(x) - left) / (right - left), 0.0, 1.0)
+        return int(round(self.minimum() + ratio * (self.maximum() - self.minimum())))
+
+    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() != QtCore.Qt.LeftButton:
+            super().mousePressEvent(event)
+            return
+        self.setSliderDown(True)
+        self.setSliderPosition(self._value_for_position(event.localPos().x()))
+        event.accept()
+
+    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
+        if not self.isSliderDown():
+            super().mouseMoveEvent(event)
+            return
+        self.setSliderPosition(self._value_for_position(event.localPos().x()))
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() != QtCore.Qt.LeftButton or not self.isSliderDown():
+            super().mouseReleaseEvent(event)
+            return
+        self.setSliderPosition(self._value_for_position(event.localPos().x()))
+        self.setSliderDown(False)
+        event.accept()
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        left, right, track_y = self._track_geometry()
+        active = self.palette().color(QtGui.QPalette.Highlight)
+        track = self.palette().color(QtGui.QPalette.Mid)
+        text = self.palette().color(QtGui.QPalette.WindowText)
+        muted = self.palette().color(QtGui.QPalette.Mid)
+        background = self.palette().color(QtGui.QPalette.Base)
+        current_x = self._position_for_value(self.value())
+
+        painter.setPen(QtGui.QPen(track, 2.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y))
+        painter.setPen(QtGui.QPen(active, 3.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(current_x, track_y))
+
+        range_size = max(0, self.maximum() - self.minimum())
+        tick_count = min(10, range_size)
+        if tick_count > 0:
+            label_every = 2 if (right - left) / tick_count >= 42.0 else 0
+            tick_font = QtGui.QFont(self.font())
+            tick_font.setPointSizeF(max(8.0, tick_font.pointSizeF() - 2.0))
+            painter.setFont(tick_font)
+            for tick in range(tick_count + 1):
+                index = int(round(self.minimum() + range_size * tick / tick_count))
+                x = self._position_for_value(index)
+                painter.setPen(QtGui.QPen(muted, 1.0))
+                painter.drawLine(QtCore.QPointF(x, track_y - 6.0), QtCore.QPointF(x, track_y + 6.0))
+                if tick in (0, tick_count) or not label_every or tick % label_every:
+                    continue
+                label = str(self.displayed_frame_number(index))
+                painter.setPen(muted)
+                painter.drawText(
+                    QtCore.QRectF(x - 24.0, track_y + 10.0, 48.0, 16.0),
+                    QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop,
+                    label,
+                )
+
+        handle_radius = 5.5 if not self.isSliderDown() else 7.0
+        painter.setPen(QtGui.QPen(background, 2.0))
+        painter.setBrush(active)
+        painter.drawEllipse(QtCore.QPointF(current_x, track_y), handle_radius, handle_radius)
+
+        current_text = str(self.displayed_frame_number())
+        bubble_width = max(34.0, painter.fontMetrics().horizontalAdvance(current_text) + 18.0)
+        bubble_x = min(max(2.0, current_x - bubble_width / 2.0), self.width() - bubble_width - 2.0)
+        bubble = QtCore.QRectF(bubble_x, 2.0, bubble_width, 24.0)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(active)
+        painter.drawRoundedRect(bubble, 8.0, 8.0)
+        pointer = QtGui.QPolygonF(
+            (
+                QtCore.QPointF(current_x - 4.0, bubble.bottom() - 1.0),
+                QtCore.QPointF(current_x + 4.0, bubble.bottom() - 1.0),
+                QtCore.QPointF(current_x, track_y - 6.0),
+            )
+        )
+        painter.drawPolygon(pointer)
+        painter.setPen(self.palette().color(QtGui.QPalette.HighlightedText))
+        bubble_font = QtGui.QFont(self.font())
+        bubble_font.setBold(True)
+        painter.setFont(bubble_font)
+        painter.drawText(bubble, QtCore.Qt.AlignCenter, current_text)
+
+        edge_font = QtGui.QFont(self.font())
+        edge_font.setBold(True)
+        painter.setFont(edge_font)
+        painter.setPen(text)
+        start_text = str(self.displayed_frame_number(self.minimum()))
+        end_text = f"{self.displayed_frame_number(self.maximum())}  END"
+        painter.drawText(
+            QtCore.QRectF(0.0, track_y + 10.0, 72.0, 20.0),
+            QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter,
+            start_text,
+        )
+        painter.drawText(
+            QtCore.QRectF(self.width() - 104.0, track_y + 10.0, 104.0, 20.0),
+            QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
+            end_text,
+        )
+
+
 class CollapsibleSection(QtWidgets.QFrame):
     """A compact control section whose body can be hidden without rebuilding it."""
 
@@ -1658,24 +1921,35 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_controls = QtWidgets.QWidget()
         self.sequence_controls.setObjectName("SequenceControls")
         sequence_layout = QtWidgets.QHBoxLayout(self.sequence_controls)
-        sequence_layout.setContentsMargins(0, 8, 0, 0)
-        sequence_layout.setSpacing(10)
-        self.sequence_play_button = QtWidgets.QPushButton("Play")
+        sequence_layout.setContentsMargins(4, 7, 4, 1)
+        sequence_layout.setSpacing(14)
+        navigation = QtWidgets.QWidget(self.sequence_controls)
+        navigation.setObjectName("SequenceNavigation")
+        navigation_layout = QtWidgets.QHBoxLayout(navigation)
+        navigation_layout.setContentsMargins(0, 0, 0, 0)
+        navigation_layout.setSpacing(1)
+        self.sequence_previous_button = SequenceStepButton(-1, navigation)
+        self.sequence_previous_button.setObjectName("SequencePreviousButton")
+        self.sequence_previous_button.clicked.connect(self.step_sequence_backward)
+        self.sequence_play_button = SequencePlayButton(navigation)
         self.sequence_play_button.setObjectName("SequencePlayButton")
-        self.sequence_play_button.setMinimumWidth(84)
         self.sequence_play_button.clicked.connect(self.toggle_sequence_playback)
-        self.sequence_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.sequence_next_button = SequenceStepButton(1, navigation)
+        self.sequence_next_button.setObjectName("SequenceNextButton")
+        self.sequence_next_button.clicked.connect(self.step_sequence_forward)
+        navigation_layout.addWidget(self.sequence_previous_button)
+        navigation_layout.addWidget(self.sequence_play_button)
+        navigation_layout.addWidget(self.sequence_next_button)
+        self.sequence_slider = SequenceTimelineSlider(self.sequence_controls)
         self.sequence_slider.setObjectName("SequenceSlider")
         self.sequence_slider.setRange(0, 0)
-        self.sequence_slider.setTracking(True)
         self.sequence_slider.valueChanged.connect(self._on_sequence_slider_changed)
         self.sequence_slider.sliderReleased.connect(self._on_sequence_slider_released)
         self.sequence_frame_label = QtWidgets.QLabel("Frame 1 of 1")
         self.sequence_frame_label.setObjectName("SequenceFrameLabel")
-        self.sequence_frame_label.setMinimumWidth(190)
-        sequence_layout.addWidget(self.sequence_play_button)
+        self.sequence_frame_label.hide()
+        sequence_layout.addWidget(navigation)
         sequence_layout.addWidget(self.sequence_slider, 1)
-        sequence_layout.addWidget(self.sequence_frame_label)
         self.sequence_controls.hide()
         self.workspace_layout.addWidget(self.viewer_host, 1)
         self.workspace_layout.addWidget(self.sequence_controls)
@@ -2207,10 +2481,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         count = len(self.volume_paths)
         self.sequence_slider.blockSignals(True)
         self.sequence_slider.setRange(0, max(0, count - 1))
+        self.sequence_slider.set_frame_numbers(
+            [
+                _frame_number_from_path(path, index)
+                for index, path in enumerate(self.volume_paths)
+            ]
+        )
         self.sequence_slider.setValue(min(self.current_volume_index, max(0, count - 1)))
         self.sequence_slider.blockSignals(False)
         self.sequence_controls.setVisible(count > 1)
         self.sequence_play_button.setEnabled(count > 1)
+        self.sequence_previous_button.setEnabled(count > 1)
+        self.sequence_next_button.setEnabled(count > 1)
         self._update_sequence_frame_label()
 
     def _update_sequence_frame_label(self) -> None:
@@ -2224,9 +2506,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
             status = "   Loading full frame"
         elif self._sequence_playback_active:
             status = "   Smooth preview"
-        self.sequence_frame_label.setText(
-            f"{index + 1} of {count}   {self.volume_paths[index].name}{status}"
-        )
+        frame_number = _frame_number_from_path(self.volume_paths[index], index)
+        label = f"Frame {frame_number}   {self.volume_paths[index].name}{status}"
+        self.sequence_frame_label.setText(label)
+        self.sequence_slider.setToolTip(label)
+        self.sequence_slider.setAccessibleName(label)
+        self.sequence_slider.update()
+        self.sequence_previous_button.setEnabled(index > 0)
+        self.sequence_next_button.setEnabled(index < count - 1)
+
+    def step_sequence_backward(self) -> None:
+        if self.current_volume_index <= 0:
+            return
+        self._on_sequence_slider_changed(self.current_volume_index - 1)
+
+    def step_sequence_forward(self) -> None:
+        if not self.volume_paths or self.current_volume_index >= len(self.volume_paths) - 1:
+            return
+        self._on_sequence_slider_changed(self.current_volume_index + 1)
 
     def _on_sequence_slider_changed(self, index: int) -> None:
         store = self._sequence_store
