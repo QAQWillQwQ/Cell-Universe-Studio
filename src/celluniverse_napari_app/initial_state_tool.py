@@ -636,6 +636,45 @@ class CameraViewToolButton(QtWidgets.QToolButton):
         painter.drawEllipse(QtCore.QPointF(cx, cy), 1.25, 1.25)
 
 
+class NapariToolsButton(QtWidgets.QToolButton):
+    """Draw a compact wrench for the optional native napari panels."""
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+
+        color = self.palette().color(QtGui.QPalette.ButtonText)
+        color.setAlpha(220 if self.isChecked() else 155)
+        if not self.isEnabled():
+            color.setAlpha(90)
+        painter.setPen(
+            QtGui.QPen(
+                color,
+                2.0,
+                QtCore.Qt.SolidLine,
+                QtCore.Qt.RoundCap,
+                QtCore.Qt.RoundJoin,
+            )
+        )
+        painter.setBrush(QtCore.Qt.NoBrush)
+
+        center = QtCore.QPointF(self.width() * 0.5, self.height() * 0.5)
+        painter.save()
+        painter.translate(center)
+        painter.rotate(-42.0)
+        painter.drawLine(QtCore.QPointF(0.0, -1.5), QtCore.QPointF(0.0, 8.0))
+        painter.drawEllipse(QtCore.QPointF(0.0, 10.0), 2.2, 2.2)
+        jaw = QtGui.QPainterPath(QtCore.QPointF(-4.5, -9.0))
+        jaw.cubicTo(-5.2, -4.0, -2.5, -1.0, 0.0, -1.0)
+        jaw.cubicTo(2.5, -1.0, 5.2, -4.0, 4.5, -9.0)
+        jaw.lineTo(QtCore.QPointF(1.7, -6.3))
+        jaw.lineTo(QtCore.QPointF(-1.7, -6.3))
+        jaw.closeSubpath()
+        painter.drawPath(jaw)
+        painter.restore()
+
+
 TIFF_FRAME_PATTERNS = (
     re.compile(r"(?:^|[^a-z0-9])(?:frame|timepoint|time|tp)[\s_.-]*(\d+)(?=$|[^0-9])", re.IGNORECASE),
     re.compile(r"(?:^|[^a-z0-9])t[\s_.-]*(\d+)(?=$|[^0-9])", re.IGNORECASE),
@@ -1449,6 +1488,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._napari_keys_bound = False
         self._last_control_data: np.ndarray | None = None
         self._embedded_napari_widget: QtWidgets.QWidget | None = None
+        self._napari_native_tools_visible = False
         self._creating_candidate = False
         self._drop_event_filter_installed = False
         self._interaction_mode = "view"
@@ -1908,6 +1948,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_camera_button.setToolTip("Force 3D rotate mode")
         self.workspace_camera_button.setAccessibleName("Force 3D rotate mode")
         self.workspace_camera_button.clicked.connect(self.activate_camera_rotation_mode)
+        self.workspace_napari_tools_button = NapariToolsButton(self.viewer_host)
+        self.workspace_napari_tools_button.setObjectName("WorkspaceNapariToolsButton")
+        self.workspace_napari_tools_button.setFixedSize(30, 30)
+        self.workspace_napari_tools_button.setCheckable(True)
+        self.workspace_napari_tools_button.setChecked(False)
+        self.workspace_napari_tools_button.setToolTip("Show napari tools")
+        self.workspace_napari_tools_button.setAccessibleName("Show napari tools")
+        self.workspace_napari_tools_button.clicked.connect(self.toggle_napari_native_tools)
         self.workspace_fullscreen_button = FullscreenToolButton(self.viewer_host)
         self.workspace_fullscreen_button.setObjectName("WorkspaceFullscreenButton")
         self.workspace_fullscreen_button.setFixedSize(30, 30)
@@ -1916,6 +1964,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
         self.viewer_host.set_corner_widgets(
             self.workspace_camera_button,
+            self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
         )
         self.sequence_controls = QtWidgets.QWidget()
@@ -4512,7 +4561,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _embed_napari_window(self) -> None:
         if self.napari_viewer is None:
             return
-        qt_window = self._napari_qt_viewer_widget()
+        qt_window = self._napari_qt_main_window_widget()
+        if qt_window is None:
+            qt_window = self._napari_qt_viewer_widget()
         if qt_window is None:
             return
         if self._embedded_napari_widget is not None and self._embedded_napari_widget is not qt_window:
@@ -4528,9 +4579,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 qt_window.menuBar().hide()
             self.viewer_host_layout.addWidget(qt_window, 1)
             self._embedded_napari_widget = qt_window
+        self._set_napari_native_tools_visible(self._napari_native_tools_visible)
         self._hide_napari_dimension_controls()
         qt_window.show()
         self.viewer_host.position_corner_widget()
+
+    def _napari_qt_main_window_widget(self):
+        if self.napari_viewer is None:
+            return None
+        window = getattr(self.napari_viewer, "window", None)
+        return getattr(window, "_qt_window", None)
 
     def _napari_qt_viewer_widget(self):
         if self.napari_viewer is None:
@@ -4543,6 +4601,42 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return qt_viewer
         qt_window = getattr(window, "_qt_window", None)
         return getattr(qt_window, "_qt_viewer", None)
+
+    def _napari_native_docks(self) -> list[QtWidgets.QWidget]:
+        qt_viewer = self._napari_qt_viewer_widget()
+        if qt_viewer is None:
+            return []
+        docks: list[QtWidgets.QWidget] = []
+        for name in ("dockLayerControls", "dockLayerList"):
+            try:
+                dock = getattr(qt_viewer, name, None)
+            except Exception:
+                self._log_napari_error(f"load_{name}", traceback.format_exc())
+                continue
+            if isinstance(dock, QtWidgets.QWidget):
+                docks.append(dock)
+        return docks
+
+    def toggle_napari_native_tools(self) -> None:
+        self._set_napari_native_tools_visible(not self._napari_native_tools_visible)
+
+    def _set_napari_native_tools_visible(self, visible: bool) -> None:
+        visible = bool(visible)
+        docks = self._napari_native_docks()
+        if visible and not docks:
+            visible = False
+        self._napari_native_tools_visible = visible
+        for dock in docks:
+            dock.setVisible(visible)
+            if visible:
+                dock.raise_()
+        if hasattr(self, "workspace_napari_tools_button"):
+            self.workspace_napari_tools_button.setChecked(visible)
+            action = "Hide napari tools" if visible else "Show napari tools"
+            self.workspace_napari_tools_button.setToolTip(action)
+            self.workspace_napari_tools_button.setAccessibleName(action)
+        if hasattr(self, "viewer_host"):
+            self.viewer_host.position_corner_widget()
 
     def _hide_napari_dimension_controls(self) -> bool:
         """Hide napari's duplicate time slider in the embedded workspace."""

@@ -292,6 +292,20 @@ class TiffSequenceEditorTests(unittest.TestCase):
         finally:
             slider.close()
 
+    def test_napari_tools_button_stays_closed_without_a_viewer(self) -> None:
+        editor = self.make_editor()
+        try:
+            self.assertFalse(editor.workspace_napari_tools_button.isChecked())
+            self.assertFalse(editor._napari_native_tools_visible)
+
+            editor.toggle_napari_native_tools()
+
+            self.assertFalse(editor.workspace_napari_tools_button.isChecked())
+            self.assertFalse(editor._napari_native_tools_visible)
+            self.assertEqual(editor.workspace_napari_tools_button.toolTip(), "Show napari tools")
+        finally:
+            editor.close()
+
     def test_folder_loads_frame_names_with_later_channel_numbers(self) -> None:
         names = (
             "embryo_frame_12_ch1.tif",

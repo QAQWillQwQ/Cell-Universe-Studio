@@ -22,6 +22,7 @@ from celluniverse_napari_app.initial_state_tool import (
     CollapsibleSection,
     FullscreenToolButton,
     InitialStateBuilder,
+    NapariToolsButton,
     ViewerHostFrame,
     WheelSafeDoubleSpinBox,
     WheelSafeSlider,
@@ -424,18 +425,20 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(button.toolTip(), "Hide controls")
         self.assertEqual(button.accessibleName(), "Hide controls")
 
-    def test_camera_and_fullscreen_buttons_are_embedded_in_the_viewer_corner(self) -> None:
+    def test_viewer_action_buttons_are_embedded_in_the_viewer_corner(self) -> None:
         self.editor.resize(1200, 700)
         self.editor.show()
         self.app.processEvents()
 
         camera_button = self.editor.workspace_camera_button
+        tools_button = self.editor.workspace_napari_tools_button
         fullscreen_button = self.editor.workspace_fullscreen_button
         host = self.editor.viewer_host
         self.assertIsInstance(host, ViewerHostFrame)
         self.assertIsInstance(camera_button, CameraViewToolButton)
+        self.assertIsInstance(tools_button, NapariToolsButton)
         self.assertIsInstance(fullscreen_button, FullscreenToolButton)
-        for button in (camera_button, fullscreen_button):
+        for button in (camera_button, tools_button, fullscreen_button):
             self.assertIs(button.parentWidget(), host)
             self.assertEqual(button.size(), QtCore.QSize(30, 30))
             self.assertEqual(self.editor.workspace_layout.indexOf(button), -1)
@@ -449,10 +452,14 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(camera_button.isChecked())
         self.assertEqual(camera_button.toolTip(), "Force 3D rotate mode")
         self.assertEqual(camera_button.accessibleName(), "Force 3D rotate mode")
+        self.assertFalse(tools_button.isChecked())
+        self.assertEqual(tools_button.toolTip(), "Show napari tools")
+        self.assertEqual(tools_button.accessibleName(), "Show napari tools")
         self.assertFalse(fullscreen_button.is_exit_mode())
         self.assertEqual(fullscreen_button.toolTip(), "Full screen")
         self.assertEqual(fullscreen_button.accessibleName(), "Full screen 3D view")
-        self.assertEqual(fullscreen_button.x() - camera_button.geometry().right() - 1, 6)
+        self.assertEqual(tools_button.x() - camera_button.geometry().right() - 1, 6)
+        self.assertEqual(fullscreen_button.x() - tools_button.geometry().right() - 1, 6)
 
     def test_camera_button_always_restores_view_mode(self) -> None:
         self.editor.set_interaction_mode("edit")
@@ -470,6 +477,30 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(self.editor._interaction_mode, "edit")
         self.assertFalse(self.editor._camera_rotation_forced)
         self.assertFalse(self.editor.workspace_camera_button.isChecked())
+
+    def test_napari_tools_button_toggles_the_native_docks(self) -> None:
+        controls_dock = QtWidgets.QDockWidget(self.editor)
+        layers_dock = QtWidgets.QDockWidget(self.editor)
+        controls_dock.hide()
+        layers_dock.hide()
+        with patch.object(
+            self.editor,
+            "_napari_native_docks",
+            return_value=[controls_dock, layers_dock],
+        ):
+            self.editor.workspace_napari_tools_button.click()
+            self.assertTrue(self.editor._napari_native_tools_visible)
+            self.assertFalse(controls_dock.isHidden())
+            self.assertFalse(layers_dock.isHidden())
+            self.assertEqual(
+                self.editor.workspace_napari_tools_button.toolTip(),
+                "Hide napari tools",
+            )
+
+            self.editor.workspace_napari_tools_button.click()
+            self.assertFalse(self.editor._napari_native_tools_visible)
+            self.assertTrue(controls_dock.isHidden())
+            self.assertTrue(layers_dock.isHidden())
 
     def test_workspace_fullscreen_restores_previous_sidebar_state(self) -> None:
         self.editor.set_control_panel_visible(False)
