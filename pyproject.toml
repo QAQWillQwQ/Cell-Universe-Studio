@@ -12,6 +12,8 @@ dependencies = [
   "numpy",
   "dask[array]",
   "tifffile",
+  "Pillow",
+  "numcodecs",
   "napari",
   "qtpy",
   "imageio",

@@ -21,6 +21,7 @@ from celluniverse_napari_app.initial_state_tool import (
     CameraViewToolButton,
     CollapsibleSection,
     FullscreenToolButton,
+    GALLERY_GT_LAYER_NAME,
     InitialStateBuilder,
     NapariToolsButton,
     ViewerHostFrame,
@@ -501,6 +502,85 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.assertFalse(self.editor._napari_native_tools_visible)
             self.assertTrue(controls_dock.isHidden())
             self.assertTrue(layers_dock.isHidden())
+
+    def test_gallery_ground_truth_uses_one_time_aware_points_layer(self) -> None:
+        class FakeLayer:
+            def __init__(self, data, **kwargs) -> None:
+                self.data = np.asarray(data)
+                for key, value in kwargs.items():
+                    setattr(self, key, value)
+                self.editable = True
+
+        class FakeViewer:
+            def __init__(self) -> None:
+                self.layers: dict[str, FakeLayer] = {}
+
+            def add_points(self, data, **kwargs):
+                layer = FakeLayer(data, **kwargs)
+                self.layers[kwargs["name"]] = layer
+                return layer
+
+        self.editor.voxel_x.setValue(0.4)
+        self.editor.voxel_y.setValue(0.5)
+        self.editor.voxel_z.setValue(1.6)
+        viewer = FakeViewer()
+        self.editor.napari_viewer = viewer
+        points = np.asarray([[0, 2, 3, 4], [99, 5, 6, 7]], dtype=np.float32)
+
+        self.editor._set_gallery_ground_truth(
+            points,
+            np.asarray([11, 12], dtype=np.uint64),
+            Path("sample.geff"),
+        )
+
+        layer = viewer.layers[GALLERY_GT_LAYER_NAME]
+        np.testing.assert_array_equal(layer.data, points)
+        self.assertEqual(layer.scale, (1.0, 1.6, 0.5, 0.4))
+        np.testing.assert_array_equal(layer.features["node_id"], [11, 12])
+        self.assertFalse(layer.editable)
+
+    def test_gallery_ground_truth_is_valid_in_real_napari_and_follows_preview(self) -> None:
+        from napari.components import ViewerModel
+
+        viewer = ViewerModel()
+        self.editor.napari_viewer = viewer
+        points = np.asarray([[0, 2, 3, 4], [1, 5, 6, 7]], dtype=np.float32)
+        self.editor._set_gallery_ground_truth(
+            points,
+            np.asarray([21, 22], dtype=np.uint64),
+            Path("sample.geff"),
+        )
+
+        layer = viewer.layers[GALLERY_GT_LAYER_NAME]
+        self.assertEqual(layer.ndim, 4)
+        self.assertEqual(layer.mode, "pan_zoom")
+        self.assertFalse(layer.editable)
+
+        self.editor._sequence_preview_visible = True
+        self.editor._sequence_preview_frame_index = 1
+        self.editor._sync_gallery_ground_truth_layer()
+        np.testing.assert_array_equal(
+            layer.data,
+            np.asarray([[0, 5, 6, 7]], dtype=np.float32),
+        )
+        np.testing.assert_array_equal(layer.features["node_id"], [22])
+
+        self.editor._sequence_preview_frame_index = 2
+        self.editor._sync_gallery_ground_truth_layer()
+        self.assertEqual(layer.data.shape, (0, 4))
+        self.assertEqual(len(layer.features), 0)
+
+        self.editor._sequence_preview_visible = False
+        self.editor._sequence_preview_frame_index = None
+        self.editor._sync_gallery_ground_truth_layer()
+        np.testing.assert_array_equal(layer.data, points)
+
+        self.editor._clear_gallery_ground_truth()
+        self.assertEqual(self.editor._gallery_gt_points_tzyx.shape, (0, 4))
+        self.assertIsNone(self.editor._gallery_gt_source)
+        self.assertNotIn(GALLERY_GT_LAYER_NAME, viewer.layers)
+        self.editor._sync_gallery_ground_truth_layer()
+        self.assertNotIn(GALLERY_GT_LAYER_NAME, viewer.layers)
 
     def test_workspace_fullscreen_restores_previous_sidebar_state(self) -> None:
         self.editor.set_control_panel_visible(False)

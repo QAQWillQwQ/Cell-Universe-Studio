@@ -264,6 +264,63 @@ def stylesheet(theme: Theme) -> str:
         line-height: 1.35em;
     }}
 
+    QScrollArea#DatasetGalleryPage,
+    QWidget#DatasetGalleryContents {{
+        background: {theme.window};
+        border: 0;
+    }}
+
+    QLabel#DatasetGalleryTitle {{
+        background: #fffda9;
+        color: #111111;
+        border-radius: 18px;
+        padding: 8px 18px;
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 34px;
+        font-weight: 700;
+    }}
+
+    QFrame#DatasetCard {{
+        background: {theme.panel};
+        border: 2px solid {theme.border_strong};
+        border-radius: 12px;
+    }}
+
+    QFrame#DatasetCard:hover {{
+        border-color: {theme.accent};
+        background: {theme.panel_alt};
+    }}
+
+    QFrame#DatasetPreviewHost,
+    QLabel#DatasetPreview {{
+        background: {theme.canvas_bg};
+        border: 0;
+        border-radius: 7px;
+        color: {theme.muted};
+        font-size: 14px;
+        font-weight: 600;
+    }}
+
+    QLabel#DatasetCardTitle {{
+        background: #fffda9;
+        color: #111111;
+        border-radius: 12px;
+        padding: 5px 10px;
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 19px;
+        font-weight: 600;
+    }}
+
+    QLabel#DatasetPathLost {{
+        color: {theme.danger};
+        font-size: 17px;
+        font-weight: 700;
+    }}
+
+    QPushButton#DatasetChoosePath {{
+        min-width: 150px;
+    }}
+
     QLabel#MutedLabel, QLabel#WorkflowLabel {{
         color: {theme.muted};
         font-weight: 600;
@@ -552,6 +609,7 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QToolButton#WorkspaceCameraButton,
+    QToolButton#WorkspaceNapariToolsButton,
     QToolButton#WorkspaceFullscreenButton {{
         background: {theme.panel};
         color: {theme.text};
@@ -565,7 +623,13 @@ def stylesheet(theme: Theme) -> str:
         border-color: {theme.accent};
     }}
 
+    QToolButton#WorkspaceNapariToolsButton:checked {{
+        background: {theme.button_hover};
+        border-color: {theme.accent};
+    }}
+
     QToolButton#WorkspaceCameraButton:hover,
+    QToolButton#WorkspaceNapariToolsButton:hover,
     QToolButton#WorkspaceFullscreenButton:hover {{
         background: {theme.button_hover};
         border-color: {theme.accent};

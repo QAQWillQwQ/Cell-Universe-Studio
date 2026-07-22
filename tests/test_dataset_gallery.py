@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
+
+import numpy as np
+import tifffile
+from numcodecs import Blosc, Zstd
+from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
+
+from celluniverse_napari_app.biohub_data import (
+    biohub_zarr_shape,
+    ensure_biohub_tiff_sequence,
+    read_biohub_zarr_frame,
+    read_geff_points,
+)
+from celluniverse_napari_app.dataset_gallery import (
+    DATASET_SETTINGS_KEY,
+    DatasetCard,
+    DatasetPreparationTask,
+    DatasetRecord,
+    DatasetRegistry,
+    PreviewGenerationTask,
+    existing_preview_path,
+    tiff_files,
+)
+
+
+def write_v3_array(
+    path: Path,
+    values: np.ndarray,
+    *,
+    codec: str = "zstd",
+) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    values = np.ascontiguousarray(values)
+    if codec == "zstd":
+        compressor = Zstd(level=1)
+        codec_metadata = {
+            "name": "zstd",
+            "configuration": {"level": 1, "checksum": False},
+        }
+    else:
+        compressor = Blosc(cname="zstd", clevel=1, shuffle=Blosc.BITSHUFFLE)
+        codec_metadata = {
+            "name": "blosc",
+            "configuration": {
+                "typesize": values.dtype.itemsize,
+                "cname": "zstd",
+                "clevel": 1,
+                "shuffle": "bitshuffle",
+                "blocksize": 0,
+            },
+        }
+    metadata = {
+        "shape": list(values.shape),
+        "data_type": values.dtype.name,
+        "chunk_grid": {
+            "name": "regular",
+            "configuration": {"chunk_shape": list(values.shape)},
+        },
+        "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+        "fill_value": 0,
+        "codecs": [
+            {"name": "bytes", "configuration": {"endian": "little"}},
+            codec_metadata,
+        ],
+        "attributes": {},
+        "zarr_format": 3,
+        "node_type": "array",
+        "storage_transformers": [],
+    }
+    (path / "zarr.json").write_text(json.dumps(metadata), encoding="utf-8")
+    chunk = path / "c" / Path(*(str(0) for _ in values.shape))
+    chunk.parent.mkdir(parents=True, exist_ok=True)
+    chunk.write_bytes(compressor.encode(values.tobytes()))
+
+
+class DatasetGalleryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.settings = QtCore.QSettings(
+            str(self.root / "settings.ini"),
+            QtCore.QSettings.IniFormat,
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_registry_keeps_a_missing_path_and_restores_a_new_path(self) -> None:
+        registry = DatasetRegistry(self.settings)
+        records = registry.records()
+        self.assertEqual(len(records), 4)
+        missing = records[0]
+
+        replacement = self.root / "replacement"
+        replacement.mkdir()
+        tifffile.imwrite(
+            replacement / "t000.tif",
+            np.zeros((3, 8, 9), dtype=np.uint16),
+            photometric="minisblack",
+        )
+        updated = registry.update_tiff_directory(missing.dataset_id, replacement)
+
+        self.assertEqual(updated.tiff_path, replacement)
+        restored = DatasetRegistry(self.settings).records()[0]
+        self.assertEqual(restored.tiff_path, replacement)
+        self.assertTrue(str(self.settings.value(DATASET_SETTINGS_KEY, "")))
+
+    def test_missing_dataset_card_shows_the_path_recovery_view(self) -> None:
+        record = DatasetRecord("missing", "Missing sample", str(self.root / "gone"))
+        card = DatasetCard(record)
+        try:
+            card.refresh_path_state()
+            self.assertIs(card.preview_stack.currentWidget(), card.lost_widget)
+            self.assertFalse(card.path_available)
+            self.assertEqual(card.choose_button.text(), "Choose Folder")
+        finally:
+            card.close()
+
+    def test_preview_task_creates_a_multiframe_gif(self) -> None:
+        source = self.root / "frames"
+        source.mkdir()
+        for frame in range(3):
+            volume = np.zeros((5, 28, 34), dtype=np.uint16)
+            volume[:, 5 + frame : 13 + frame, 8:18] = 100 + frame * 50
+            tifffile.imwrite(
+                source / f"t{frame:03d}.tif", volume, photometric="minisblack"
+            )
+        record = DatasetRecord("preview", "Preview", str(source))
+        completed: list[Path] = []
+        task = PreviewGenerationTask(record)
+        task.signals.finished.connect(
+            lambda _key, _request_id, path: completed.append(Path(path))
+        )
+
+        task.run()
+
+        self.assertEqual(len(completed), 1)
+        movie = QtGui.QMovie(str(completed[0]))
+        self.assertTrue(movie.isValid())
+        self.assertGreater(movie.frameCount(), 1)
+
+    def test_preview_cache_refreshes_after_frames_change_or_path_moves(self) -> None:
+        source = self.root / "frames"
+        source.mkdir()
+        for frame in range(2):
+            tifffile.imwrite(
+                source / f"t{frame:03d}.tif",
+                np.full((3, 16, 18), frame, dtype=np.uint16),
+                photometric="minisblack",
+            )
+        record = DatasetRecord("refresh", "Refresh", str(source))
+        completed: list[Path] = []
+        task = PreviewGenerationTask(record)
+        task.signals.finished.connect(
+            lambda _key, _request_id, path: completed.append(Path(path))
+        )
+        task.run()
+
+        self.assertEqual(existing_preview_path(record), completed[0])
+        tifffile.imwrite(
+            source / "t002.tif",
+            np.full((3, 16, 18), 2, dtype=np.uint16),
+            photometric="minisblack",
+        )
+        self.assertIsNone(existing_preview_path(record))
+
+        moved = self.root / "moved"
+        moved.mkdir()
+        for frame in range(2):
+            tifffile.imwrite(
+                moved / f"t{frame:03d}.tif",
+                np.full((3, 16, 18), frame, dtype=np.uint16),
+                photometric="minisblack",
+            )
+        moved_record = DatasetRecord("refresh", "Refresh", str(moved))
+        self.assertIsNone(existing_preview_path(moved_record))
+
+    def test_corrupt_preview_cache_is_rejected(self) -> None:
+        source = self.root / "frames"
+        source.mkdir()
+        tifffile.imwrite(
+            source / "t000.tif",
+            np.ones((3, 16, 18), dtype=np.uint16),
+            photometric="minisblack",
+        )
+        record = DatasetRecord("corrupt", "Corrupt", str(source))
+        completed: list[Path] = []
+        task = PreviewGenerationTask(record)
+        task.signals.finished.connect(
+            lambda _key, _request_id, path: completed.append(Path(path))
+        )
+        task.run()
+        completed[0].write_bytes(b"not a gif")
+
+        self.assertIsNone(existing_preview_path(record))
+
+    def test_available_dataset_card_is_clickable_across_the_preview(self) -> None:
+        source = self.root / "frames"
+        source.mkdir()
+        tifffile.imwrite(
+            source / "t000.tif",
+            np.ones((3, 16, 18), dtype=np.uint16),
+            photometric="minisblack",
+        )
+        record = DatasetRecord("click", "Clickable", str(source))
+        card = DatasetCard(record)
+        activated: list[DatasetRecord] = []
+        card.activated.connect(activated.append)
+        try:
+            card.resize(520, 320)
+            card.show()
+            card.set_path_available()
+            self.app.processEvents()
+            global_position = card.mapToGlobal(card.rect().center())
+            target = QtWidgets.QApplication.widgetAt(global_position)
+            self.assertIs(target, card)
+            QtTest.QTest.mouseClick(target, QtCore.Qt.LeftButton)
+            self.assertEqual(activated, [record])
+        finally:
+            card.close()
+
+    def test_cancelled_preview_task_does_not_write_or_emit(self) -> None:
+        source = self.root / "frames"
+        source.mkdir()
+        tifffile.imwrite(
+            source / "t000.tif",
+            np.ones((3, 16, 18), dtype=np.uint16),
+            photometric="minisblack",
+        )
+        record = DatasetRecord("cancelled", "Cancelled", str(source))
+        emitted: list[str] = []
+        task = PreviewGenerationTask(record)
+        task.signals.finished.connect(lambda *_args: emitted.append("finished"))
+        task.signals.failed.connect(lambda *_args: emitted.append("failed"))
+        task.cancel()
+
+        task.run()
+
+        self.assertEqual(emitted, [])
+        self.assertIsNone(existing_preview_path(record))
+
+    def test_preparation_rejects_an_incomplete_sequence_without_its_zarr(self) -> None:
+        source = self.root / "frames"
+        source.mkdir()
+        tifffile.imwrite(
+            source / "sample_t000.tif",
+            np.ones((3, 8, 9), dtype=np.uint16),
+            photometric="minisblack",
+        )
+        record = DatasetRecord(
+            "incomplete",
+            "Incomplete",
+            str(source),
+            source_zarr=str(self.root / "missing.zarr"),
+            expected_frames=2,
+        )
+        failures: list[str] = []
+        task = DatasetPreparationTask(record)
+        task.signals.failed.connect(lambda _record, details: failures.append(details))
+
+        task.run()
+
+        self.assertEqual(len(failures), 1)
+        self.assertIn("source Zarr path", failures[0])
+
+    def test_manual_geff_reader_returns_tzyx_points_and_scale(self) -> None:
+        geff = self.root / "sample.geff"
+        for relative in (
+            "nodes",
+            "nodes/props",
+            "nodes/props/t",
+            "nodes/props/z",
+            "nodes/props/y",
+            "nodes/props/x",
+        ):
+            group = geff / relative
+            group.mkdir(parents=True, exist_ok=True)
+            (group / "zarr.json").write_text(
+                json.dumps({"attributes": {}, "zarr_format": 3, "node_type": "group"}),
+                encoding="utf-8",
+            )
+        geff_metadata = {
+            "attributes": {
+                "geff": {
+                    "axes": [
+                        {"name": "t", "scale": 1.0},
+                        {"name": "z", "scale": 2.0},
+                        {"name": "y", "scale": 0.5},
+                        {"name": "x", "scale": 0.25},
+                    ]
+                }
+            },
+            "zarr_format": 3,
+            "node_type": "group",
+        }
+        (geff / "zarr.json").write_text(json.dumps(geff_metadata), encoding="utf-8")
+        write_v3_array(geff / "nodes/ids", np.asarray([7, 8], dtype=np.uint64))
+        values = {"t": [0, 1], "z": [3, 4], "y": [5, 6], "x": [7, 8]}
+        for name, data in values.items():
+            write_v3_array(
+                geff / "nodes/props" / name / "values",
+                np.asarray(data, dtype=np.int64),
+            )
+
+        result = read_geff_points(geff)
+
+        np.testing.assert_array_equal(
+            result.points_tzyx,
+            np.asarray([[0, 3, 5, 7], [1, 4, 6, 8]], dtype=np.float32),
+        )
+        self.assertEqual(result.scale_tzyx, (1.0, 2.0, 0.5, 0.25))
+
+    def test_zarr_frames_are_exported_as_a_complete_lossless_tiff_sequence(
+        self,
+    ) -> None:
+        source = self.root / "sample.zarr"
+        (source / "0").mkdir(parents=True)
+        values = np.arange(2 * 3 * 6 * 7, dtype=np.uint16).reshape(2, 3, 6, 7)
+        write_v3_array(source / "0", values, codec="blosc")
+        output = self.root / "tiff"
+
+        paths = ensure_biohub_tiff_sequence(source, output)
+
+        self.assertEqual(biohub_zarr_shape(source), values.shape)
+        self.assertEqual(len(paths), 2)
+        self.assertEqual(len(tiff_files(output)), 2)
+        np.testing.assert_array_equal(read_biohub_zarr_frame(source, 1), values[1])
+        np.testing.assert_array_equal(tifffile.imread(paths[1]), values[1])
+        manifest = json.loads((output / "TIFF_EXPORT_MANIFEST.json").read_text())
+        self.assertEqual(manifest["exported_frames"], 2)
+        self.assertEqual(manifest["exported_interval"], [0, 1])
+
+
+if __name__ == "__main__":
+    unittest.main()

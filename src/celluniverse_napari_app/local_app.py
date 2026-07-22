@@ -332,10 +332,14 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         super().__init__()
         self.setWindowTitle("Cell Genesis Studio")
         self.resize(1680, 1040)
+        self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        self._dataset_preparation_task = None
+        self._dataset_progress_dialog: QtWidgets.QProgressDialog | None = None
         self._build_appearance_bar()
         self.pages = QtWidgets.QStackedWidget()
         self.page_keys: dict[str, int] = {}
         self.page_factories = {
+            "gallery": self._build_dataset_gallery_panel,
             "initializer": self._build_initializer_panel,
             "monitor": self._build_algorithm_monitor_panel,
             "webgl_tracks": self._build_webgl_tracks_panel,
@@ -351,7 +355,14 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def _build_initializer_panel(self) -> QtWidgets.QWidget:
         from .initial_state_tool import InitialStateBuilder
 
-        return InitialStateBuilder()
+        return InitialStateBuilder(settings=self.settings)
+
+    def _build_dataset_gallery_panel(self) -> QtWidgets.QWidget:
+        from .dataset_gallery import DatasetGalleryPage
+
+        page = DatasetGalleryPage(settings=self.settings)
+        page.datasetRequested.connect(self._open_gallery_dataset)
+        return page
 
     def _build_algorithm_monitor_panel(self) -> QtWidgets.QWidget:
         from .algorithm_monitor import AlgorithmMonitor
@@ -366,7 +377,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
         return WebGLTracksPanel()
 
-    def open_page(self, key: str) -> None:
+    def open_page(self, key: str) -> QtWidgets.QWidget | None:
         index = self.page_keys.get(key)
         if index is None and key in self.page_factories:
             self._add_page(key, self.page_factories[key]())
@@ -376,6 +387,96 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.pages.setCurrentIndex(index)
         for button_key, button in getattr(self, "nav_buttons", {}).items():
             button.setChecked(button_key == key)
+        return self.pages.widget(index)
+
+    @QtCore.pyqtSlot(object)
+    def _open_gallery_dataset(self, record) -> None:
+        if self._dataset_preparation_task is not None:
+            return
+        initializer = self.open_page("initializer")
+        if initializer is None:
+            return
+        if record.zarr is None and record.geff is None:
+            QtCore.QTimer.singleShot(
+                0,
+                lambda: initializer.open_gallery_dataset(
+                    record.tiff_path,
+                    autoplay=True,
+                ),
+            )
+            return
+        if hasattr(initializer, "workspace_status"):
+            initializer.workspace_status.setText(
+                f"Preparing {record.title.replace(chr(10), ' ')}…"
+            )
+
+        from .dataset_gallery import DatasetPreparationTask
+
+        dialog = QtWidgets.QProgressDialog(
+            "Preparing the complete TIFF sequence…",
+            "",
+            0,
+            0,
+            self,
+        )
+        dialog.setObjectName("DatasetPreparationDialog")
+        dialog.setWindowTitle("Opening Dataset")
+        dialog.setCancelButton(None)
+        dialog.setWindowModality(QtCore.Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        self._dataset_progress_dialog = dialog
+
+        task = DatasetPreparationTask(record)
+        task.signals.progress.connect(self._dataset_preparation_progress)
+        task.signals.finished.connect(self._dataset_preparation_finished)
+        task.signals.failed.connect(self._dataset_preparation_failed)
+        self._dataset_preparation_task = task
+        dialog.show()
+        QtCore.QThreadPool.globalInstance().start(task)
+
+    @QtCore.pyqtSlot(int, int)
+    def _dataset_preparation_progress(self, current: int, total: int) -> None:
+        dialog = self._dataset_progress_dialog
+        if dialog is None:
+            return
+        if dialog.maximum() != total:
+            dialog.setRange(0, total)
+        dialog.setValue(current)
+        dialog.setLabelText(f"Preparing the complete TIFF sequence: {current} of {total}")
+
+    @QtCore.pyqtSlot(object)
+    def _dataset_preparation_finished(self, record) -> None:
+        self._close_dataset_progress_dialog()
+        self._dataset_preparation_task = None
+        initializer = self.open_page("initializer")
+        if initializer is None:
+            return
+        QtCore.QTimer.singleShot(
+            0,
+            lambda: initializer.open_gallery_dataset(
+                record.tiff_path,
+                geff_path=record.geff,
+                autoplay=True,
+            ),
+        )
+
+    @QtCore.pyqtSlot(object, str)
+    def _dataset_preparation_failed(self, record, details: str) -> None:
+        self._close_dataset_progress_dialog()
+        self._dataset_preparation_task = None
+        QtWidgets.QMessageBox.critical(
+            self,
+            "Cannot open dataset",
+            f"Cannot prepare {record.title.replace(chr(10), ' ')}.\n\n{details.splitlines()[-1]}",
+        )
+
+    def _close_dataset_progress_dialog(self) -> None:
+        if self._dataset_progress_dialog is not None:
+            self._dataset_progress_dialog.close()
+            self._dataset_progress_dialog.deleteLater()
+            self._dataset_progress_dialog = None
 
     def _build_appearance_bar(self) -> None:
         toolbar = QtWidgets.QToolBar("Appearance")
@@ -389,6 +490,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.nav_buttons: dict[str, QtWidgets.QPushButton] = {}
         nav_specs = [
             ("home", "Home"),
+            ("gallery", "Gallery"),
             ("initializer", "Cell Initializer"),
             ("monitor", "Algorithm Monitor"),
             ("webgl_tracks", "WebGL Tracks"),

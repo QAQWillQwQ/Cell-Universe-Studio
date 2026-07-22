@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
@@ -92,6 +93,17 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.assertEqual(self.window.pages.count(), 1)
         self.assertTrue(callable(self.window.page_factories["initializer"]))
         self.assertTrue(callable(self.window.page_factories["monitor"]))
+
+    def test_gallery_page_is_lazy_and_reused(self) -> None:
+        with patch(
+            "celluniverse_napari_app.dataset_gallery.DatasetGalleryPage.start_missing_previews"
+        ):
+            first = self.window.open_page("gallery")
+            second = self.window.open_page("gallery")
+
+        self.assertIs(first, second)
+        self.assertEqual(self.window.pages.count(), 2)
+        self.assertTrue(self.window.nav_buttons["gallery"].isChecked())
 
     def test_navigation_button_signals_keep_their_page_keys(self) -> None:
         opened_pages: list[str] = []

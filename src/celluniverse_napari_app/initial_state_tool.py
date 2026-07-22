@@ -115,6 +115,7 @@ DRAG_REFRESH_FPS = 60.0
 SELECTED_AXIS_WIDTH = 0.16
 MANUAL_CENTER_LAYER_NAME = "manual cell centers"
 ANNOTATION_CENTER_LAYER_NAME = "reference annotation centers"
+GALLERY_GT_LAYER_NAME = "ground truth cell centers"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 SEQUENCE_CACHE_SIZE = 8
@@ -1506,6 +1507,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
         self._annotation_mask_path: Path | None = None
         self._annotation_match_active = False
+        self._gallery_gt_points_tzyx = np.empty((0, 4), dtype=np.float32)
+        self._gallery_gt_node_ids = np.empty((0,), dtype=np.uint64)
+        self._gallery_gt_source: Path | None = None
         self._last_auto_import_total_rows = 0
         self._last_auto_import_matched_rows = 0
         self._busy_dialog: QtWidgets.QDialog | None = None
@@ -2424,6 +2428,54 @@ class InitialStateBuilder(QtWidgets.QWidget):
             raise ValueError("The selected folder does not contain any .tif or .tiff files.")
         self.load_tiff_paths(files, source_path=directory)
 
+    def open_gallery_dataset(
+        self,
+        tiff_directory: Path,
+        *,
+        geff_path: Path | None = None,
+        autoplay: bool = True,
+    ) -> bool:
+        directory = Path(tiff_directory).expanduser()
+        try:
+            self.load_tiff_folder(directory)
+        except Exception as exc:
+            self._show_tiff_load_error(directory, exc)
+            return False
+
+        if geff_path is not None:
+            geff = Path(geff_path).expanduser()
+            if not geff.is_dir():
+                QtWidgets.QMessageBox.warning(
+                    self,
+                    "Ground truth unavailable",
+                    f"The TIFF sequence opened, but its ground truth path is unavailable.\n\n{geff}",
+                )
+            else:
+                try:
+                    from .biohub_data import read_geff_points
+
+                    ground_truth = read_geff_points(geff)
+                    self._set_gallery_ground_truth(
+                        ground_truth.points_tzyx,
+                        ground_truth.node_ids,
+                        geff,
+                    )
+                except Exception as exc:
+                    self._log_napari_error("load_gallery_ground_truth", traceback.format_exc())
+                    QtWidgets.QMessageBox.warning(
+                        self,
+                        "Ground truth unavailable",
+                        f"The TIFF sequence opened, but its ground truth centers could not be read.\n\n{exc}",
+                    )
+
+        if autoplay and len(self.volume_paths) > 1:
+            QtCore.QTimer.singleShot(0, self._start_gallery_sequence_playback)
+        return True
+
+    def _start_gallery_sequence_playback(self) -> None:
+        if len(self.volume_paths) > 1 and not self._sequence_playback_active:
+            self.toggle_sequence_playback()
+
     def load_tiff_paths(self, paths: list[Path], *, source_path: Path | None = None) -> None:
         files = sorted(
             {
@@ -2477,6 +2529,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
         self._annotation_mask_path = None
         self._annotation_match_active = False
+        self._clear_gallery_ground_truth()
         voxel_spins = (self.voxel_x, self.voxel_y, self.voxel_z)
         for spin in voxel_spins:
             spin.blockSignals(True)
@@ -2505,6 +2558,85 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._remove_napari_volume_layer()
         self.open_napari_adjuster()
         self._prefetch_sequence_previews(self.current_volume_index)
+
+    def _clear_gallery_ground_truth(self) -> None:
+        self._gallery_gt_points_tzyx = np.empty((0, 4), dtype=np.float32)
+        self._gallery_gt_node_ids = np.empty((0,), dtype=np.uint64)
+        self._gallery_gt_source = None
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is not None and GALLERY_GT_LAYER_NAME in layers:
+            self._remove_napari_layer(GALLERY_GT_LAYER_NAME)
+
+    def _set_gallery_ground_truth(
+        self,
+        points_tzyx: np.ndarray,
+        node_ids: np.ndarray,
+        source: Path,
+    ) -> None:
+        points = np.asarray(points_tzyx, dtype=np.float32)
+        ids = np.asarray(node_ids, dtype=np.uint64)
+        if points.ndim != 2 or points.shape[1] != 4:
+            raise ValueError(f"Ground truth centers must have TZYX coordinates, found {points.shape}.")
+        if len(points) != len(ids):
+            raise ValueError("Ground truth centers and node ids have different lengths.")
+        self._gallery_gt_points_tzyx = points
+        self._gallery_gt_node_ids = ids
+        self._gallery_gt_source = Path(source)
+        self._sync_gallery_ground_truth_layer()
+
+    def _sync_gallery_ground_truth_layer(self) -> None:
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        if not len(self._gallery_gt_points_tzyx):
+            if GALLERY_GT_LAYER_NAME in layers:
+                self._remove_napari_layer(GALLERY_GT_LAYER_NAME)
+            return
+
+        points = self._gallery_gt_points_tzyx
+        node_ids = self._gallery_gt_node_ids
+        if self._sequence_preview_visible and self._sequence_preview_frame_index is not None:
+            frame = int(self._sequence_preview_frame_index)
+            mask = np.rint(points[:, 0]).astype(np.int64) == frame
+            points = points[mask].copy()
+            node_ids = node_ids[mask]
+            dims = getattr(self.napari_viewer, "dims", None)
+            current_step = tuple(getattr(dims, "current_step", ()))
+            if len(current_step) >= 4 and len(points):
+                points[:, 0] = float(current_step[0])
+
+        scale = (1.0, *self._layer_scale())
+        if GALLERY_GT_LAYER_NAME in layers:
+            layer = layers[GALLERY_GT_LAYER_NAME]
+            current = np.asarray(layer.data)
+            if current.shape != points.shape or not np.array_equal(current, points):
+                layer.data = points
+                layer.features = {"node_id": node_ids}
+            self._set_layer_attr_if_changed(layer, "scale", scale)
+            return
+
+        face_color = np.asarray((1.0, 0.05, 0.05, 0.95), dtype=float)
+        border_color = np.asarray((1.0, 1.0, 1.0, 0.9), dtype=float)
+        kwargs = {
+            "name": GALLERY_GT_LAYER_NAME,
+            "size": 6.0,
+            "face_color": face_color,
+            "border_color": border_color,
+            "border_width": 0.12,
+            "scale": scale,
+            "features": {"node_id": node_ids},
+        }
+        try:
+            layer = self.napari_viewer.add_points(points, **kwargs)
+        except TypeError:
+            kwargs.pop("border_color", None)
+            kwargs.pop("border_width", None)
+            kwargs["edge_color"] = border_color
+            kwargs["edge_width"] = 0.12
+            layer = self.napari_viewer.add_points(points, **kwargs)
+        layer.editable = False
+        self._set_layer_mode(layer, "pan_zoom")
+        self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
 
     def _build_sequence_volume(self, store: TiffSequenceStore, first_volume: np.ndarray):
         if len(store.paths) == 1:
@@ -4207,6 +4339,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _reset_workspace_after_successful_save(self) -> None:
         self._stop_sequence_playback(restore_full=False)
+        self._clear_gallery_ground_truth()
         self.volume = None
         self.volume_path = None
         self.volume_source_path = None
@@ -4825,6 +4958,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             except Exception as exc:
                 self._log_napari_error("position_sequence_preview_layer", exc)
             self._raise_interaction_point_layers()
+        self._sync_gallery_ground_truth_layer()
         self._apply_napari_interaction_mode()
 
     def _set_sequence_preview_visible(self, visible: bool) -> None:
@@ -4835,6 +4969,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         volume_layer = self._napari_volume_layer()
         if volume_layer is not None:
             self._set_layer_attr_if_changed(volume_layer, "visible", not bool(visible))
+        self._sync_gallery_ground_truth_layer()
         self._apply_napari_interaction_mode()
 
     def _remove_napari_preview_layer(self) -> None:
@@ -4987,6 +5122,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         scale = self._layer_scale()
         self._sync_center_point_layer(scale)
+        self._sync_gallery_ground_truth_layer()
         layer_name = "selected 3D center and XYZ handles"
         if layer_name in self.napari_viewer.layers:
             _, colors, sizes = self._selected_control_points()
@@ -5002,6 +5138,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
+            self._sync_gallery_ground_truth_layer()
 
             control_points, control_colors, control_sizes = self._selected_control_points()
             if control_points:
