@@ -271,18 +271,19 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QLabel#DatasetGalleryTitle {{
-        background: #fffda9;
-        color: #111111;
-        border-radius: 18px;
-        padding: 8px 18px;
-        font-family: Georgia, "Times New Roman", serif;
-        font-size: 34px;
+        background: transparent;
+        color: {theme.text};
+        border: 0;
+        padding: 2px 2px 6px 2px;
+        font-family: "Helvetica Neue", Arial, sans-serif;
+        font-size: 29px;
         font-weight: 700;
+        letter-spacing: 0.2px;
     }}
 
     QFrame#DatasetCard {{
         background: {theme.panel};
-        border: 2px solid {theme.border_strong};
+        border: 1px solid {theme.border_strong};
         border-radius: 12px;
     }}
 
@@ -302,13 +303,15 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QLabel#DatasetCardTitle {{
-        background: #fffda9;
-        color: #111111;
-        border-radius: 12px;
-        padding: 5px 10px;
-        font-family: Georgia, "Times New Roman", serif;
-        font-size: 19px;
+        background: rgba(15, 17, 21, 210);
+        color: #f7f8fa;
+        border: 1px solid rgba(255, 255, 255, 34);
+        border-radius: 8px;
+        padding: 6px 11px;
+        font-family: "Helvetica Neue", Arial, sans-serif;
+        font-size: 17px;
         font-weight: 600;
+        letter-spacing: 0.1px;
     }}
 
     QLabel#DatasetPathLost {{
