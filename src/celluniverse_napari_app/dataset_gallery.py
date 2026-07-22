@@ -54,7 +54,7 @@ def default_dataset_records() -> list[DatasetRecord]:
         ),
         DatasetRecord(
             "drosophila_embryo",
-            "Developing Drosophila\nMelanogaster embryo",
+            "Developing Drosophila Melanogaster embryo",
             str(
                 DATA_ROOT / "In_Use/Developing Drosophila Melanogaster embryo 7.08G/02"
             ),
@@ -75,7 +75,7 @@ def default_dataset_records() -> list[DatasetRecord]:
         ),
         DatasetRecord(
             "a549_matrigel",
-            "A549 Lung Cancer cells embedded\nin a Matrigel matrix",
+            "A549 Lung Cancer cells embedded in a Matrigel matrix",
             str(
                 DATA_ROOT
                 / "In_Use/A549 Lung Cancer cells embedded in a Matrigel matrix/01"
@@ -634,10 +634,16 @@ class DatasetCard(QtWidgets.QFrame):
         self.preview_stack.addWidget(self.lost_widget)
         layout.addWidget(self.preview_host, 1)
 
-        self.title_label = QtWidgets.QLabel(self.record.title, self.preview_host)
+        self.display_title = " ".join(self.record.title.split())
+        self.title_label = QtWidgets.QLabel(self.display_title, self.preview_host)
         self.title_label.setObjectName("DatasetCardTitle")
         self.title_label.setWordWrap(True)
         self.title_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        title_shadow = QtWidgets.QGraphicsDropShadowEffect(self.title_label)
+        title_shadow.setBlurRadius(16)
+        title_shadow.setOffset(0, 2)
+        title_shadow.setColor(QtGui.QColor(0, 0, 0, 135))
+        self.title_label.setGraphicsEffect(title_shadow)
         self.set_checking()
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
@@ -647,7 +653,7 @@ class DatasetCard(QtWidgets.QFrame):
             max(
                 (
                     metrics.horizontalAdvance(line)
-                    for line in self.record.title.splitlines()
+                    for line in self.display_title.splitlines()
                 ),
                 default=180,
             )

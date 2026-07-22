@@ -129,6 +129,21 @@ class DatasetGalleryTests(unittest.TestCase):
         finally:
             card.close()
 
+    def test_card_title_removes_early_manual_line_breaks(self) -> None:
+        record = DatasetRecord(
+            "long_title",
+            "Developing Drosophila\nMelanogaster embryo",
+            str(self.root),
+        )
+        card = DatasetCard(record)
+        try:
+            self.assertEqual(
+                card.title_label.text(),
+                "Developing Drosophila Melanogaster embryo",
+            )
+        finally:
+            card.close()
+
     def test_preview_task_creates_a_multiframe_gif(self) -> None:
         source = self.root / "frames"
         source.mkdir()

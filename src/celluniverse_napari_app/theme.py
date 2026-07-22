@@ -303,9 +303,9 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QLabel#DatasetCardTitle {{
-        background: rgba(15, 17, 21, 210);
-        color: #f7f8fa;
-        border: 1px solid rgba(255, 255, 255, 34);
+        background: rgba(15, 18, 23, 122);
+        color: #ffffff;
+        border: 1px solid rgba(255, 255, 255, 58);
         border-radius: 8px;
         padding: 6px 11px;
         font-family: "Helvetica Neue", Arial, sans-serif;
