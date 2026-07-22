@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import tempfile
 import traceback
@@ -8,10 +9,14 @@ import uuid
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
+
+from .dataset_ground_truth import discover_local_dataset, find_ground_truth_path
 
 
 DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
+LAST_LOCAL_DATASET_KEY = "dataset_gallery/last_local_dataset_directory"
 PREVIEW_CACHE_VERSION = 2
 
 DATA_ROOT = Path("/Volumes/T9/🦠Cell Universe/💿Data")
@@ -28,6 +33,7 @@ class DatasetRecord:
     geff_path: str = ""
     source_zarr: str = ""
     expected_frames: int = 0
+    ground_truth_path: str = ""
 
     @property
     def tiff_path(self) -> Path:
@@ -40,6 +46,22 @@ class DatasetRecord:
     @property
     def zarr(self) -> Path | None:
         return Path(self.source_zarr).expanduser() if self.source_zarr else None
+
+    @property
+    def ground_truth(self) -> Path | None:
+        return (
+            Path(self.ground_truth_path).expanduser()
+            if self.ground_truth_path
+            else None
+        )
+
+
+@dataclass(frozen=True)
+class PreparedDataset:
+    record: DatasetRecord
+    ground_truth_points_tzyx: np.ndarray | None = None
+    ground_truth_node_ids: np.ndarray | None = None
+    ground_truth_source: Path | None = None
 
 
 def default_dataset_records() -> list[DatasetRecord]:
@@ -151,6 +173,14 @@ class DatasetRegistry:
             except Exception:
                 saved = []
         records = saved + list(defaults.values())
+        enriched: list[DatasetRecord] = []
+        for record in records:
+            if record.geff is None and record.ground_truth is None:
+                detected_gt = find_ground_truth_path(record.tiff_path)
+                if detected_gt is not None:
+                    record = replace(record, ground_truth_path=str(detected_gt))
+            enriched.append(record)
+        records = enriched
         if not saved_text:
             self.save(records)
         return records
@@ -171,6 +201,7 @@ class DatasetRegistry:
             selected = Path(directory).expanduser()
             geff_path = record.geff_path
             source_zarr = record.source_zarr
+            ground_truth_path = record.ground_truth_path
             tif_root = next(
                 (
                     candidate
@@ -197,6 +228,11 @@ class DatasetRegistry:
                 tiff_directory=str(selected),
                 geff_path=geff_path,
                 source_zarr=source_zarr,
+                ground_truth_path=(
+                    str(find_ground_truth_path(selected) or "")
+                    if not geff_path
+                    else ground_truth_path
+                ),
             )
             records[index] = updated
             break
@@ -204,6 +240,31 @@ class DatasetRegistry:
             raise KeyError(dataset_id)
         self.save(records)
         return updated
+
+    def add_local_dataset(self, selected_root: Path) -> DatasetRecord:
+        discovery = discover_local_dataset(selected_root)
+        canonical = str(discovery.selected_root.resolve())
+        dataset_id = "local_" + hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:12]
+        records = self.records()
+        record = DatasetRecord(
+            dataset_id=dataset_id,
+            title=discovery.title,
+            tiff_directory=str(discovery.tiff_directory),
+            geff_path=(str(discovery.geff_path) if discovery.geff_path else ""),
+            ground_truth_path=(
+                str(discovery.ground_truth_path)
+                if discovery.ground_truth_path is not None
+                else ""
+            ),
+        )
+        for index, existing in enumerate(records):
+            if existing.dataset_id == dataset_id:
+                records[index] = record
+                break
+        else:
+            records.append(record)
+        self.save(records)
+        return record
 
 
 class _PreviewSignals(QtCore.QObject):
@@ -264,7 +325,42 @@ class DatasetPreparationTask(QtCore.QRunnable):
             geff = self.record.geff
             if geff is not None and not geff.is_dir():
                 raise FileNotFoundError(f"Ground truth path is unavailable: {geff}")
-            self.signals.finished.emit(self.record)
+            ground_truth_path = self.record.ground_truth
+            if ground_truth_path is not None and not ground_truth_path.is_dir():
+                raise FileNotFoundError(
+                    f"Ground truth path is unavailable: {ground_truth_path}"
+                )
+
+            points: np.ndarray | None = None
+            node_ids: np.ndarray | None = None
+            ground_truth_source: Path | None = None
+            if geff is not None:
+                from .biohub_data import read_geff_points
+
+                ground_truth = read_geff_points(geff)
+                points = ground_truth.points_tzyx
+                node_ids = ground_truth.node_ids
+                ground_truth_source = geff
+            elif ground_truth_path is not None:
+                from .dataset_ground_truth import read_label_ground_truth
+
+                ground_truth = read_label_ground_truth(
+                    ground_truth_path,
+                    progress=lambda current, total: self.signals.progress.emit(
+                        current, total
+                    ),
+                )
+                points = ground_truth.points_tzyx
+                node_ids = ground_truth.node_ids
+                ground_truth_source = ground_truth.source
+            self.signals.finished.emit(
+                PreparedDataset(
+                    self.record,
+                    points,
+                    node_ids,
+                    ground_truth_source,
+                )
+            )
         except Exception:
             self.signals.failed.emit(self.record, traceback.format_exc())
 
@@ -453,6 +549,14 @@ class PreviewGenerationTask(QtCore.QRunnable):
                     self.record.dataset_id,
                     self.request_id,
                     "Local Path Lost, Please Choose",
+                )
+                return
+            ground_truth = self.record.ground_truth
+            if ground_truth is not None and not ground_truth.is_dir():
+                self.signals.missing.emit(
+                    self.record.dataset_id,
+                    self.request_id,
+                    "Ground Truth Path Lost, Please Choose",
                 )
                 return
             geff = self.record.geff
@@ -721,7 +825,8 @@ class DatasetCard(QtWidgets.QFrame):
 
     def update_record(self, record: DatasetRecord) -> None:
         self.record = record
-        self.title_label.setText(record.title)
+        self.display_title = " ".join(record.title.split())
+        self.title_label.setText(self.display_title)
         self.clear_preview()
         self.set_checking()
 
@@ -754,6 +859,51 @@ class DatasetCard(QtWidgets.QFrame):
             self.movie.start()
         else:
             self.movie.stop()
+
+
+class CreateDatasetCard(QtWidgets.QFrame):
+    activated = QtCore.pyqtSignal()
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("CreateDatasetCard")
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setMinimumSize(420, 270)
+        self.setSizePolicy(
+            QtWidgets.QSizePolicy.Expanding,
+            QtWidgets.QSizePolicy.Expanding,
+        )
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(28, 28, 28, 28)
+        layout.addStretch(1)
+        plus = QtWidgets.QLabel("+")
+        plus.setObjectName("CreateDatasetPlus")
+        plus.setAlignment(QtCore.Qt.AlignCenter)
+        plus.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        label = QtWidgets.QLabel("Create New Local Dataset")
+        label.setObjectName("CreateDatasetTitle")
+        label.setAlignment(QtCore.Qt.AlignCenter)
+        label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        hint = QtWidgets.QLabel(
+            "Choose a folder containing TIFF frames. Ground truth data will be detected automatically."
+        )
+        hint.setObjectName("CreateDatasetHint")
+        hint.setAlignment(QtCore.Qt.AlignCenter)
+        hint.setWordWrap(True)
+        hint.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        layout.addWidget(plus, 0, QtCore.Qt.AlignHCenter)
+        layout.addSpacing(6)
+        layout.addWidget(label)
+        layout.addSpacing(7)
+        layout.addWidget(hint)
+        layout.addStretch(1)
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() == QtCore.Qt.LeftButton:
+            self.activated.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class DatasetGalleryPage(QtWidgets.QScrollArea):
@@ -793,14 +943,65 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self.grid.setVerticalSpacing(20)
         self.grid.setColumnStretch(0, 1)
         self.grid.setColumnStretch(1, 1)
-        for index, record in enumerate(self.registry.records()):
-            card = DatasetCard(record)
-            card.activated.connect(self._validate_and_request_dataset)
-            card.choosePathRequested.connect(self.choose_dataset_path)
-            self.cards[record.dataset_id] = card
-            self.grid.addWidget(card, index // 2, index % 2)
+        for record in self.registry.records():
+            self._add_dataset_card(record)
+        self.create_card = CreateDatasetCard()
+        self.create_card.activated.connect(self.create_local_dataset)
+        self._position_create_card()
         layout.addLayout(self.grid, 1)
         self.setWidget(content)
+
+    def _add_dataset_card(self, record: DatasetRecord) -> DatasetCard:
+        existing = self.cards.get(record.dataset_id)
+        if existing is not None:
+            existing.update_record(record)
+            return existing
+        card = DatasetCard(record)
+        card.activated.connect(self._validate_and_request_dataset)
+        card.choosePathRequested.connect(self.choose_dataset_path)
+        index = len(self.cards)
+        self.cards[record.dataset_id] = card
+        self.grid.addWidget(card, index // 2, index % 2)
+        return card
+
+    def _position_create_card(self) -> None:
+        index = len(self.cards)
+        self.grid.addWidget(self.create_card, index // 2, index % 2)
+
+    @QtCore.pyqtSlot()
+    def create_local_dataset(self) -> None:
+        saved = str(self.registry.settings.value(LAST_LOCAL_DATASET_KEY, "") or "")
+        start = Path(saved).expanduser() if saved else Path.home()
+        if not start.is_dir():
+            start = Path.home()
+        selected = QtWidgets.QFileDialog.getExistingDirectory(
+            self,
+            "Create New Local Dataset",
+            str(start),
+        )
+        if not selected:
+            return
+        self.registry.settings.setValue(LAST_LOCAL_DATASET_KEY, selected)
+        self.registry.settings.sync()
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            record = self.registry.add_local_dataset(Path(selected))
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Cannot create dataset",
+                str(exc),
+            )
+            return
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        previous_task = self._preview_jobs.pop(record.dataset_id, None)
+        if previous_task is not None:
+            previous_task.cancel()
+            self._preview_pool.tryTake(previous_task)
+        card = self._add_dataset_card(record)
+        self._position_create_card()
+        self._start_preview_job(card)
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
@@ -929,11 +1130,13 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         if not selected:
             return
         directory = Path(selected)
-        if not tiff_files(directory):
+        try:
+            discovery = discover_local_dataset(directory)
+        except Exception as exc:
             QtWidgets.QMessageBox.warning(
                 self,
                 "No TIFF frames",
-                "The selected folder does not contain TIFF frames.",
+                str(exc),
             )
             return
         previous_task = self._preview_jobs.pop(dataset_id, None)
@@ -941,6 +1144,9 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             previous_task.cancel()
             self._preview_pool.tryTake(previous_task)
         self._pending_dataset_requests.discard(dataset_id)
-        updated = self.registry.update_tiff_directory(dataset_id, directory)
+        updated = self.registry.update_tiff_directory(
+            dataset_id,
+            discovery.tiff_directory,
+        )
         card.update_record(updated)
         self.start_missing_previews()

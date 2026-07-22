@@ -320,6 +320,42 @@ def stylesheet(theme: Theme) -> str:
         font-weight: 700;
     }}
 
+    QFrame#CreateDatasetCard {{
+        background: {theme.panel};
+        border: 1px dashed {theme.border_strong};
+        border-radius: 12px;
+    }}
+
+    QFrame#CreateDatasetCard:hover {{
+        background: {theme.panel_alt};
+        border: 1px solid {theme.accent};
+    }}
+
+    QLabel#CreateDatasetPlus {{
+        background: {theme.accent_soft};
+        color: {theme.text};
+        border: 1px solid {theme.border_strong};
+        border-radius: 27px;
+        min-width: 54px;
+        max-width: 54px;
+        min-height: 54px;
+        max-height: 54px;
+        font-size: 34px;
+        font-weight: 300;
+    }}
+
+    QLabel#CreateDatasetTitle {{
+        color: {theme.text};
+        font-size: 19px;
+        font-weight: 700;
+    }}
+
+    QLabel#CreateDatasetHint {{
+        color: {theme.muted};
+        font-size: 13px;
+        font-weight: 500;
+    }}
+
     QPushButton#DatasetChoosePath {{
         min-width: 150px;
     }}

@@ -22,6 +22,7 @@ from celluniverse_napari_app.biohub_data import (
 )
 from celluniverse_napari_app.dataset_gallery import (
     DATASET_SETTINGS_KEY,
+    CreateDatasetCard,
     DatasetCard,
     DatasetPreparationTask,
     DatasetRecord,
@@ -29,6 +30,10 @@ from celluniverse_napari_app.dataset_gallery import (
     PreviewGenerationTask,
     existing_preview_path,
     tiff_files,
+)
+from celluniverse_napari_app.dataset_ground_truth import (
+    discover_local_dataset,
+    read_label_ground_truth,
 )
 
 
@@ -143,6 +148,79 @@ class DatasetGalleryTests(unittest.TestCase):
             )
         finally:
             card.close()
+
+    def test_create_dataset_card_emits_when_clicked(self) -> None:
+        card = CreateDatasetCard()
+        activated: list[bool] = []
+        card.activated.connect(lambda: activated.append(True))
+        try:
+            card.resize(500, 300)
+            card.show()
+            self.app.processEvents()
+            QtTest.QTest.mouseClick(card, QtCore.Qt.LeftButton)
+            self.assertEqual(activated, [True])
+        finally:
+            card.close()
+
+    def test_local_dataset_discovers_tiffs_and_ctc_ground_truth(self) -> None:
+        dataset = self.root / "Fluo-C3DL-MDA231_Training_DataSet"
+        frames = dataset / "01"
+        ground_truth = dataset / "01_GT" / "TRA"
+        frames.mkdir(parents=True)
+        ground_truth.mkdir(parents=True)
+        for frame in range(2):
+            tifffile.imwrite(
+                frames / f"t{frame:03d}.tif",
+                np.zeros((3, 8, 9), dtype=np.uint16),
+                photometric="minisblack",
+            )
+        labels0 = np.zeros((3, 8, 9), dtype=np.uint16)
+        labels0[1, 2, 3] = 7
+        labels0[1, 2, 4] = 7
+        labels1 = np.zeros_like(labels0)
+        labels1[2, 5, 6] = 9
+        tifffile.imwrite(
+            ground_truth / "man_track000.tif",
+            labels0,
+            photometric="minisblack",
+        )
+        tifffile.imwrite(
+            ground_truth / "man_track001.tif",
+            labels1,
+            photometric="minisblack",
+        )
+
+        discovery = discover_local_dataset(dataset)
+        result = read_label_ground_truth(discovery.ground_truth_path)
+
+        self.assertEqual(discovery.tiff_directory, frames)
+        self.assertEqual(discovery.ground_truth_path, dataset / "01_GT")
+        self.assertEqual(discovery.title, "Fluo C3DL MDA231")
+        np.testing.assert_allclose(
+            result.points_tzyx,
+            np.asarray([[0, 1, 2, 3.5], [1, 2, 5, 6]], dtype=np.float32),
+        )
+        np.testing.assert_array_equal(result.node_ids, [7, 9])
+
+    def test_registry_saves_a_discovered_local_dataset(self) -> None:
+        dataset = self.root / "My_Cell_Dataset"
+        frames = dataset / "01"
+        frames.mkdir(parents=True)
+        tifffile.imwrite(
+            frames / "t000.tif",
+            np.zeros((3, 8, 9), dtype=np.uint16),
+            photometric="minisblack",
+        )
+        registry = DatasetRegistry(self.settings)
+
+        created = registry.add_local_dataset(dataset)
+        restored = {
+            record.dataset_id: record for record in DatasetRegistry(self.settings).records()
+        }[created.dataset_id]
+
+        self.assertTrue(created.dataset_id.startswith("local_"))
+        self.assertEqual(created.title, "My Cell")
+        self.assertEqual(restored.tiff_path, frames)
 
     def test_preview_task_creates_a_multiframe_gif(self) -> None:
         source = self.root / "frames"
@@ -290,6 +368,43 @@ class DatasetGalleryTests(unittest.TestCase):
 
         self.assertEqual(len(failures), 1)
         self.assertIn("source Zarr path", failures[0])
+
+    def test_preparation_reads_ctc_ground_truth_centers(self) -> None:
+        frames = self.root / "01"
+        ground_truth = self.root / "01_GT" / "TRA"
+        frames.mkdir()
+        ground_truth.mkdir(parents=True)
+        tifffile.imwrite(
+            frames / "t000.tif",
+            np.zeros((3, 8, 9), dtype=np.uint16),
+            photometric="minisblack",
+        )
+        labels = np.zeros((3, 8, 9), dtype=np.uint16)
+        labels[1, 4, 6] = 12
+        tifffile.imwrite(
+            ground_truth / "man_track000.tif",
+            labels,
+            photometric="minisblack",
+        )
+        record = DatasetRecord(
+            "ctc",
+            "CTC",
+            str(frames),
+            ground_truth_path=str(self.root / "01_GT"),
+        )
+        finished: list[object] = []
+        task = DatasetPreparationTask(record)
+        task.signals.finished.connect(finished.append)
+
+        task.run()
+
+        self.assertEqual(len(finished), 1)
+        prepared = finished[0]
+        np.testing.assert_array_equal(
+            prepared.ground_truth_points_tzyx,
+            np.asarray([[0, 1, 4, 6]], dtype=np.float32),
+        )
+        np.testing.assert_array_equal(prepared.ground_truth_node_ids, [12])
 
     def test_manual_geff_reader_returns_tzyx_points_and_scale(self) -> None:
         geff = self.root / "sample.geff"

@@ -2433,6 +2433,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         tiff_directory: Path,
         *,
         geff_path: Path | None = None,
+        ground_truth_points_tzyx: np.ndarray | None = None,
+        ground_truth_node_ids: np.ndarray | None = None,
+        ground_truth_source: Path | None = None,
         autoplay: bool = True,
     ) -> bool:
         directory = Path(tiff_directory).expanduser()
@@ -2442,7 +2445,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._show_tiff_load_error(directory, exc)
             return False
 
-        if geff_path is not None:
+        if ground_truth_points_tzyx is not None:
+            if ground_truth_node_ids is None:
+                raise ValueError("Ground truth node ids are required with center points.")
+            self._set_gallery_ground_truth(
+                ground_truth_points_tzyx,
+                ground_truth_node_ids,
+                ground_truth_source or directory,
+            )
+        elif geff_path is not None:
             geff = Path(geff_path).expanduser()
             if not geff.is_dir():
                 QtWidgets.QMessageBox.warning(

@@ -396,7 +396,11 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         initializer = self.open_page("initializer")
         if initializer is None:
             return
-        if record.zarr is None and record.geff is None:
+        if (
+            record.zarr is None
+            and record.geff is None
+            and record.ground_truth is None
+        ):
             QtCore.QTimer.singleShot(
                 0,
                 lambda: initializer.open_gallery_dataset(
@@ -413,7 +417,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         from .dataset_gallery import DatasetPreparationTask
 
         dialog = QtWidgets.QProgressDialog(
-            "Preparing the complete TIFF sequence…",
+            "Preparing TIFF frames and ground truth data…",
             "",
             0,
             0,
@@ -444,12 +448,13 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if dialog.maximum() != total:
             dialog.setRange(0, total)
         dialog.setValue(current)
-        dialog.setLabelText(f"Preparing the complete TIFF sequence: {current} of {total}")
+        dialog.setLabelText(f"Preparing dataset data: {current} of {total}")
 
     @QtCore.pyqtSlot(object)
-    def _dataset_preparation_finished(self, record) -> None:
+    def _dataset_preparation_finished(self, prepared) -> None:
         self._close_dataset_progress_dialog()
         self._dataset_preparation_task = None
+        record = prepared.record
         initializer = self.open_page("initializer")
         if initializer is None:
             return
@@ -458,6 +463,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             lambda: initializer.open_gallery_dataset(
                 record.tiff_path,
                 geff_path=record.geff,
+                ground_truth_points_tzyx=prepared.ground_truth_points_tzyx,
+                ground_truth_node_ids=prepared.ground_truth_node_ids,
+                ground_truth_source=prepared.ground_truth_source,
                 autoplay=True,
             ),
         )
