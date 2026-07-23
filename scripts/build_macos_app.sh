@@ -29,6 +29,7 @@ DEFAULT_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/Concentrat
 BIOPHYSICS_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/Concentrated/C.elegans_BioPhysicsRule.yaml"
 FALLBACK_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/Concentrated/CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
 INITIAL_PRIOR_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/C.elegans_initial/initial_files/00_core_start_points/initial_embryo_0.csv"
+FINE_TOPOLOGY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape.py"
 REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
 EQUIVALENCE_TIFF="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-${CPP_ROOT}/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif}"
 EQUIVALENCE_SEED="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_SEED:-20260702}"
@@ -56,7 +57,8 @@ for required_file in \
   "${INITIAL_PRIOR_SOURCE}" \
   "${CPP_ROOT}/scripts/run_cell_lumen_true_rolling_audit.py" \
   "${CPP_ROOT}/scripts/run_cell_lumen_pending_repair_audit.py" \
-  "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py"
+  "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py" \
+  "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}"
 do
   if [ ! -f "${required_file}" ]; then
     echo "Missing required Cell Lumen source or resource: ${required_file}" >&2
@@ -142,6 +144,9 @@ cp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${CPP_ROOT}/scripts/run_cell_lumen_true_rolling_audit.py" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp "${CPP_ROOT}/scripts/run_cell_lumen_pending_repair_audit.py" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py" "${CELL_LUMEN_SCRIPTS_DIR}/"
+# FineTopology is an opt-in Studio review stage. Bundle the exact validated
+# prototype so the packaged desktop app does not depend on the source tree.
+cp "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
@@ -151,6 +156,7 @@ cmp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${DEFAULT_C
 cmp "${BIOPHYSICS_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${BIOPHYSICS_CONFIG_SOURCE}")"
 cmp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${FALLBACK_CONFIG_SOURCE}")"
 cmp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${INITIAL_PRIOR_SOURCE}")"
+cmp "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}")"
 
 python3 "${APP_DIR}/scripts/bundle_macos_native.py" bundle \
   --executable "${CELL_LUMEN_BACKEND}" \
@@ -210,7 +216,8 @@ fi
     "Resources/CellLumen/config/$(basename "${INITIAL_PRIOR_SOURCE}")" \
     "Resources/CellLumen/scripts/run_cell_lumen_true_rolling_audit.py" \
     "Resources/CellLumen/scripts/run_cell_lumen_pending_repair_audit.py" \
-    "Resources/CellLumen/scripts/export_fine_shape_masks_from_cells.py"
+    "Resources/CellLumen/scripts/export_fine_shape_masks_from_cells.py" \
+    "Resources/CellLumen/scripts/prototype_a549_fine_shape.py"
 ) > "${CELL_LUMEN_RESOURCES_DIR}/SHA256SUMS"
 
 cat > "${LAUNCHER}" <<EOF

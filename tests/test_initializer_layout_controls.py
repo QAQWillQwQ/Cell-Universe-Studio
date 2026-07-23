@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ from celluniverse_napari_app.initial_state_tool import (
     ANNOTATION_CENTER_LAYER_NAME,
     CameraViewToolButton,
     CollapsibleSection,
+    FINE_SHAPE_LAYER_NAME,
     FullscreenToolButton,
     GALLERY_GT_LAYER_NAME,
     InitialStateBuilder,
@@ -29,6 +31,9 @@ from celluniverse_napari_app.initial_state_tool import (
     WheelSafeSlider,
     WheelSafeSpinBox,
     annotation_centroids_from_mask,
+    discover_fine_topology_script,
+    discover_fine_topology_python,
+    fine_topology_prototype_spec,
     resolve_annotation_mask_path,
     unique_nearest_detection_matches,
 )
@@ -130,6 +135,140 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "Cell Lumen C++ · current TIFF frame",
         )
         self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect(Cell Lumen)")
+
+    def test_fine_topology_yaml_selects_the_opt_in_studio_mode(self) -> None:
+        config = Path(self.settings_dir.name) / "A549_FineShape.yaml"
+        config.write_text(
+            "cellType: ellipsoid\n"
+            "cell: {}\n"
+            "simulation: {}\n"
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyPrototypeName: visual_best_v1\n"
+            "  fineTopologySignalSigma: 1.0\n"
+            "  fineTopologyBackgroundSigma: 12.0\n"
+            "  fineTopologyHighPercentile: 97.0\n"
+            "  fineTopologyLowPercentile: 92.0\n"
+            "  fineTopologyMinFarLinearity: 1.4\n"
+            "  fineTopologyConnectivityMode: six3d\n",
+            encoding="utf-8",
+        )
+
+        self.editor._set_auto_detect_config_path(config)
+        spec = fine_topology_prototype_spec(config)
+
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec.name, "visual_best_v1")
+        self.assertEqual(spec.background_sigma, 12.0)
+        self.assertEqual(spec.min_far_linearity, 1.4)
+        self.assertIn("Cell Lumen FineShape 3D", self.editor.auto_config_status.text())
+        self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect FineShape 3D")
+        self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
+
+    def test_fine_topology_python_override_is_dependency_checked(self) -> None:
+        runtime = Path(self.settings_dir.name) / "fine-shape-python"
+        runtime.write_text("stub", encoding="utf-8")
+        runtime.chmod(0o755)
+        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with (
+            patch.dict(os.environ, {"CELL_GENESIS_FINE_TOPOLOGY_PYTHON": str(runtime)}),
+            patch(
+                "celluniverse_napari_app.initial_state_tool.subprocess.run",
+                return_value=completed,
+            ) as probe,
+        ):
+            selected = discover_fine_topology_python()
+
+        self.assertEqual(selected, runtime.resolve())
+        self.assertEqual(probe.call_args.args[0][0], str(runtime.resolve()))
+        self.assertIn("import cv2, numpy", probe.call_args.args[0])
+
+    def test_fine_topology_script_prefers_the_bundled_runtime_resource(self) -> None:
+        scripts_dir = Path(self.settings_dir.name) / "Contents/Resources/CellLumen/scripts"
+        scripts_dir.mkdir(parents=True)
+        prototype = scripts_dir / "prototype_a549_fine_shape.py"
+        prototype.write_text("# bundled prototype\n", encoding="utf-8")
+
+        with patch.dict(os.environ, {"CELL_GENESIS_FINE_TOPOLOGY_SCRIPT": ""}):
+            selected = discover_fine_topology_script(scripts_dir)
+
+        self.assertEqual(selected, prototype.resolve())
+
+    def test_fine_topology_script_override_precedes_the_bundled_resource(self) -> None:
+        scripts_dir = Path(self.settings_dir.name) / "Contents/Resources/CellLumen/scripts"
+        scripts_dir.mkdir(parents=True)
+        (scripts_dir / "prototype_a549_fine_shape.py").write_text("# bundled\n", encoding="utf-8")
+        override = Path(self.settings_dir.name) / "override_fine_shape.py"
+        override.write_text("# override\n", encoding="utf-8")
+
+        with patch.dict(os.environ, {"CELL_GENESIS_FINE_TOPOLOGY_SCRIPT": str(override)}):
+            selected = discover_fine_topology_script(scripts_dir)
+
+        self.assertEqual(selected, override.resolve())
+
+    def test_fine_topology_failure_preserves_the_valid_body_csv(self) -> None:
+        csv_path = Path(self.settings_dir.name) / "body.csv"
+        csv_path.write_text("x,y,z\n1,2,3\n", encoding="utf-8")
+        with patch.object(self.editor, "_complete_auto_detection_import") as complete:
+            self.editor._complete_body_after_fine_topology_failure(
+                csv_path,
+                "prototype dependency unavailable",
+            )
+
+        complete.assert_called_once()
+        self.assertEqual(complete.call_args.args[0], csv_path)
+        self.assertIn("body detection succeeded", complete.call_args.kwargs["completion_detail"])
+        self.assertIsNone(self.editor._fine_topology_mask_path)
+
+    def test_fine_topology_layer_is_independent_and_visibility_can_toggle(self) -> None:
+        class FakeLayer:
+            def __init__(self, data, name, **kwargs):
+                self.data = data
+                self.name = name
+                self.visible = True
+                self.mode = "pan_zoom"
+                self.editable = True
+                for key, value in kwargs.items():
+                    setattr(self, key, value)
+
+        class FakeLayers(dict):
+            def remove(self, layer):
+                self.pop(layer.name, None)
+
+        class FakeViewer:
+            def __init__(self):
+                self.layers = FakeLayers()
+
+            def add_labels(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+        shape = (3, 8, 10)
+        mask = np.zeros(shape, dtype=np.uint8)
+        mask[1, 2:6, 3:8] = 255
+        mask_path = Path(self.settings_dir.name) / "union_mask.tif"
+        tifffile.imwrite(mask_path, mask)
+        self.editor.volume = np.zeros(shape, dtype=np.uint16)
+        self.editor.napari_viewer = FakeViewer()
+        self.editor._raise_interaction_point_layers = lambda: None
+
+        self.editor._load_fine_topology_layer(mask_path)
+
+        self.assertIn(FINE_SHAPE_LAYER_NAME, self.editor.napari_viewer.layers)
+        layer = self.editor.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
+        self.assertEqual(set(np.unique(layer.data)), {0, 1})
+        self.assertFalse(layer.editable)
+        self.assertTrue(self.editor.fine_shape_visibility_button.isEnabled())
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Hide FineShape 3D")
+
+        self.editor.toggle_fine_shape_visibility()
+        self.assertFalse(layer.visible)
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
+        self.editor._clear_fine_topology_layer()
+        self.assertNotIn(FINE_SHAPE_LAYER_NAME, self.editor.napari_viewer.layers)
+        self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
 
     def test_biophysics_profile_is_labeled_as_complete_constraints_pipeline(self) -> None:
         config = Path(self.settings_dir.name) / "C.elegans_BioPhysicsRule.yaml"

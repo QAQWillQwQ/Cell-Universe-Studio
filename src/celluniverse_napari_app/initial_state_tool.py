@@ -5,6 +5,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -22,6 +23,7 @@ from .biohub_best_runtime import (
     BiohubSampleMismatchError,
     FrozenBestFrame,
     inspect_auto_detection_config,
+    load_merged_yaml,
     locate_frozen_best_frame,
 )
 from .geometry import make_cell_rings
@@ -118,6 +120,7 @@ MANUAL_CENTER_LAYER_NAME = "manual cell centers"
 ANNOTATION_CENTER_LAYER_NAME = "reference annotation centers"
 GALLERY_GT_LAYER_NAME = "ground truth cell centers"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
+FINE_SHAPE_LAYER_NAME = "FineShape 3D cell topology"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 SEQUENCE_CACHE_SIZE = 8
 SEQUENCE_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
@@ -137,6 +140,155 @@ DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = Path(
     "/Volumes/T9/🦠Cell Universe/💿Data/In_Use/"
     "Developing Drosophila Melanogaster embryo 7.08G/01_GT/TRA/man_track.txt"
 )
+
+
+@dataclass(frozen=True)
+class FineTopologyPrototypeSpec:
+    """Studio-only settings for the opt-in A549 topology review layer."""
+
+    name: str
+    signal_sigma: float
+    background_sigma: float
+    high_percentile: float
+    low_percentile: float
+    anchor_distance: float
+    boundary_detail_distance: float
+    min_high_voxels: int
+    min_far_voxels: int
+    min_far_linearity: float
+    connectivity_mode: str
+    axial_margin_voxels: float
+    z_scale: float
+
+
+def _mapping_containing_key(document: object, key: str) -> dict | None:
+    if not isinstance(document, dict):
+        return None
+    if key in document:
+        return document
+    for value in document.values():
+        nested = _mapping_containing_key(value, key)
+        if nested is not None:
+            return nested
+    return None
+
+
+def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec | None:
+    """Read the explicit default-off FineTopology switch from a merged YAML."""
+
+    document = load_merged_yaml(config_path)
+    section = _mapping_containing_key(document, "fineTopologyPrototypeEnabled")
+    if section is None or section.get("fineTopologyPrototypeEnabled") is not True:
+        return None
+
+    def number(name: str, default: float, cast=float):
+        try:
+            return cast(section.get(name, default))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid FineTopology value for {name}: {section.get(name)!r}") from exc
+
+    connectivity = str(section.get("fineTopologyConnectivityMode", "six3d"))
+    if connectivity not in {"six3d", "slice2d"}:
+        raise ValueError(
+            "fineTopologyConnectivityMode must be either 'six3d' or 'slice2d', "
+            f"found {connectivity!r}."
+        )
+    return FineTopologyPrototypeSpec(
+        name=str(section.get("fineTopologyPrototypeName", "body_anchored_local_contrast")),
+        signal_sigma=number("fineTopologySignalSigma", 4.0),
+        background_sigma=number("fineTopologyBackgroundSigma", 35.0),
+        high_percentile=number("fineTopologyHighPercentile", 94.0),
+        low_percentile=number("fineTopologyLowPercentile", 88.0),
+        anchor_distance=number("fineTopologyAnchorDistance", 2.5),
+        boundary_detail_distance=number("fineTopologyBoundaryDetailDistance", 6.0),
+        min_high_voxels=number("fineTopologyMinHighVoxels", 3, int),
+        min_far_voxels=number("fineTopologyMinFarVoxels", 5, int),
+        min_far_linearity=number("fineTopologyMinFarLinearity", 1.6),
+        connectivity_mode=connectivity,
+        axial_margin_voxels=number("fineTopologyAxialMarginVoxels", -1.0),
+        # Seven is the acquisition-space Z scale used to develop the visual
+        # prototype. Future datasets can override it explicitly in their YAML.
+        z_scale=number("fineTopologyZScale", 7.0),
+    )
+
+
+def discover_fine_topology_script(bundled_scripts_dir: Path | None = None) -> Path:
+    """Locate the review prototype without placing developer paths in the UI."""
+
+    candidates: list[Path] = []
+    override = os.environ.get("CELL_GENESIS_FINE_TOPOLOGY_SCRIPT", "").strip()
+    if override:
+        candidates.append(Path(override).expanduser())
+    if bundled_scripts_dir is not None:
+        candidates.append(
+            Path(bundled_scripts_dir).expanduser() / "prototype_a549_fine_shape.py"
+        )
+    candidates.append(
+        Path(__file__).resolve().parents[3]
+        / "C++/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape.py"
+    )
+    for candidate in candidates:
+        resolved = candidate.resolve(strict=False)
+        if resolved.is_file():
+            return resolved
+    searched = "\n".join(str(candidate) for candidate in candidates)
+    raise FileNotFoundError(f"Cannot find the FineTopology prototype script. Searched:\n{searched}")
+
+
+def discover_fine_topology_python() -> Path:
+    """Find a Python runtime with the OpenCV dependency used by the prototype."""
+
+    candidates: list[Path] = []
+    override = os.environ.get("CELL_GENESIS_FINE_TOPOLOGY_PYTHON", "").strip()
+    if override:
+        candidates.append(Path(override).expanduser())
+    candidates.append(Path(sys.executable))
+    conda_prefix = os.environ.get("CONDA_PREFIX", "").strip()
+    if conda_prefix:
+        prefix = Path(conda_prefix).expanduser()
+        candidates.extend(
+            (
+                prefix / "bin/python3",
+                prefix / "bin/python",
+                prefix.parent.parent / "bin/python3",
+                prefix.parent.parent / "bin/python",
+            )
+        )
+    candidates.extend((Path("/opt/anaconda3/bin/python3"), Path("/opt/anaconda3/bin/python")))
+    for executable_name in ("python3", "python"):
+        discovered = shutil.which(executable_name)
+        if discovered:
+            candidates.append(Path(discovered))
+
+    attempted: list[str] = []
+    seen: set[Path] = set()
+    for candidate in candidates:
+        resolved = candidate.resolve(strict=False)
+        if resolved in seen or not resolved.is_file():
+            continue
+        seen.add(resolved)
+        try:
+            check = subprocess.run(
+                [str(resolved), "-c", "import cv2, numpy"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=6,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            attempted.append(f"{resolved}: {exc}")
+            continue
+        if check.returncode == 0:
+            return resolved
+        error = (check.stderr or "dependency check failed").strip().splitlines()[-1]
+        attempted.append(f"{resolved}: {error}")
+    detail = "\n".join(attempted) if attempted else "No Python executable candidates exist."
+    raise RuntimeError(
+        "FineShape requires a Python runtime that can import cv2 and numpy. "
+        "Set CELL_GENESIS_FINE_TOPOLOGY_PYTHON to a compatible interpreter.\n"
+        f"Checks:\n{detail}"
+    )
 
 
 def _forward_wheel_to_parent_scroll_area(widget: QtWidgets.QWidget, event: QtGui.QWheelEvent) -> None:
@@ -1717,6 +1869,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._annotation_source = self._saved_drosophila_annotation_source()
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
+        self._auto_detect_input_path: Path | None = None
+        self._fine_topology_spec: FineTopologyPrototypeSpec | None = None
+        self._fine_topology_output_dir: Path | None = None
+        self._fine_topology_mask_path: Path | None = None
         self._auto_completion_detail = ""
         self._auto_process_description = "Cell Lumen"
         self._control_panel_visible = True
@@ -1955,6 +2111,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.addRow(opacity_widget)
         voxel_form.addRow("shell display", self.ellipsoid_visibility_button)
         voxel_form.addRow("center display", self.center_visibility_button)
+        self.fine_shape_visibility_button = QtWidgets.QPushButton("Show FineShape 3D")
+        self.fine_shape_visibility_button.setEnabled(False)
+        self.fine_shape_visibility_button.setToolTip(
+            "Run a YAML with fineTopologyPrototypeEnabled: true to create this independent 3D layer."
+        )
+        self.fine_shape_visibility_button.clicked.connect(self.toggle_fine_shape_visibility)
+        voxel_form.addRow("fine shape display", self.fine_shape_visibility_button)
         voxel_form.addRow(center_size_widget)
         voxel_form.addRow("metadata", self.voxel_status)
 
@@ -2381,6 +2544,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for signal_slot in (
             (process.readyReadStandardOutput, self._read_auto_detect_output),
             (process.finished, self._auto_process_finished),
+            (process.finished, self._fine_topology_process_finished),
         ):
             try:
                 signal_slot[0].disconnect(signal_slot[1])
@@ -2700,6 +2864,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not files:
             raise ValueError("No readable TIFF files were provided.")
 
+        self._clear_fine_topology_layer()
+        self._fine_topology_spec = None
+        self._fine_topology_output_dir = None
+        self._auto_detect_input_path = None
         first_volume = np.asarray(read_volume(files[0]))
         if first_volume.ndim != 3:
             raise ValueError(f"A frame must load as a 3D TIFF stack, but {files[0].name} has shape {first_volume.shape}.")
@@ -2960,6 +3128,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_play_button.setText("Play")
         if target != self.current_volume_index:
             self._stop_control_drag()
+            # A 3D prototype mask belongs to exactly one source TIFF. Keeping
+            # it visible after a sequence step would present stale topology as
+            # if it came from the new frame.
+            self._clear_fine_topology_layer()
             self.current_volume_index = target
             self.volume_path = self.volume_paths[target]
             self.frame_spin.setValue(_frame_number_from_path(self.volume_path, target))
@@ -3517,6 +3689,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         config_path = Path(self.auto_config_path.text()).expanduser()
         try:
             profile = inspect_auto_detection_config(config_path)
+            fine_spec = fine_topology_prototype_spec(config_path)
         except Exception as exc:
             self.auto_config_status.setText("Invalid or unavailable YAML")
             self.auto_config_status.setToolTip(str(exc))
@@ -3526,7 +3699,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
 
         self.auto_config_path.setStyleSheet("")
-        if profile.best_identity is not None:
+        if fine_spec is not None:
+            self.auto_config_status.setText(
+                f"Cell Lumen FineShape 3D · {fine_spec.name}"
+            )
+            self.auto_config_status.setToolTip(
+                "Runs the unchanged Cell Lumen body detector first, then creates a separate "
+                "body and protrusion mask for 3D visual review. The editable ellipsoid remains available."
+            )
+            idle_text = "Auto Detect FineShape 3D"
+        elif profile.best_identity is not None:
             identity = profile.best_identity
             self.auto_config_status.setText(
                 f"Biohub Best {identity.experiment} · sample {identity.sample} · full temporal frame"
@@ -3600,9 +3782,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         try:
             profile = inspect_auto_detection_config(config_path)
+            fine_spec = fine_topology_prototype_spec(config_path)
         except Exception as exc:
             self._show_auto_detection_error("Invalid Cell Lumen config", str(exc))
             return
+
+        # A new inference owns its topology review result. Remove only the old
+        # independent FineShape layer; editable cells and legacy ellipsoids are
+        # still replaced later by the existing CSV import path.
+        self._clear_fine_topology_layer()
+        self._fine_topology_spec = fine_spec
+        self._fine_topology_output_dir = None
+        self._auto_detect_input_path = self.volume_path
 
         # Biohub Best scores were produced by temporal Python stages around the
         # C++ candidate generator. Import the verified matching frame instead of
@@ -3940,32 +4131,220 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _auto_process_finished(self, exit_code: int, status: QtCore.QProcess.ExitStatus) -> None:
         process = self.auto_process
         self._read_auto_detect_output()
-        self._set_auto_detect_running(False)
         self.auto_process = None
-        self._hide_busy_dialog()
         if process is not None:
             process.deleteLater()
 
         csv_path = self._auto_detect_csv
         if status != QtCore.QProcess.NormalExit or exit_code != 0:
+            self._set_auto_detect_running(False)
+            self._hide_busy_dialog()
             self._show_auto_detection_error(
                 "Auto detection failed",
                 f"{self._auto_process_description} exited with code {exit_code}.",
             )
             return
         if csv_path is None or not csv_path.exists():
+            self._set_auto_detect_running(False)
+            self._hide_busy_dialog()
             self._show_auto_detection_error(
                 "Auto detection failed",
                 "Cell Lumen finished but did not create the expected CSV.",
             )
             return
 
+        # FineTopology is deliberately a second process. The validated C++
+        # detector still owns the center, count, and ellipsoid CSV; this stage
+        # can fail without mutating that result or any legacy YAML behavior.
+        if self._fine_topology_spec is not None:
+            self._start_fine_topology_process(csv_path)
+            return
+
+        self._set_auto_detect_running(False)
+        self._hide_busy_dialog()
         self._complete_auto_detection_import(
             csv_path,
             completion_detail=(
                 self._auto_completion_detail
                 or "The result was generated now by the standalone Cell Lumen C++ current-frame entry point."
             ),
+        )
+
+    def _fine_topology_process_arguments(
+        self,
+        script_path: Path,
+        csv_path: Path,
+        output_dir: Path,
+        spec: FineTopologyPrototypeSpec,
+    ) -> list[str]:
+        input_path = self._auto_detect_input_path
+        if input_path is None:
+            raise RuntimeError("The FineTopology stage has no captured input TIFF path.")
+        return [
+            str(script_path),
+            "--raw", str(input_path),
+            "--cell-csv", str(csv_path),
+            "--output-dir", str(output_dir),
+            "--z-scale", str(spec.z_scale),
+            "--signal-sigma", str(spec.signal_sigma),
+            "--background-sigma", str(spec.background_sigma),
+            "--high-percentile", str(spec.high_percentile),
+            "--low-percentile", str(spec.low_percentile),
+            "--anchor-distance", str(spec.anchor_distance),
+            "--boundary-detail-distance", str(spec.boundary_detail_distance),
+            "--min-high-voxels", str(spec.min_high_voxels),
+            "--min-far-voxels", str(spec.min_far_voxels),
+            "--min-far-linearity", str(spec.min_far_linearity),
+            "--connectivity-mode", spec.connectivity_mode,
+            "--axial-margin-voxels", str(spec.axial_margin_voxels),
+        ]
+
+    def _start_fine_topology_process(self, csv_path: Path) -> None:
+        spec = self._fine_topology_spec
+        if spec is None:
+            raise RuntimeError("FineTopology process requested without an enabled YAML specification.")
+        try:
+            script_path = discover_fine_topology_script(self._cell_lumen_runtime.scripts_dir)
+            python_path = discover_fine_topology_python()
+            output_dir = csv_path.parent / "fine_shape" / csv_path.stem
+            output_dir.mkdir(parents=True, exist_ok=True)
+            mask_path = output_dir / "union_mask.tif"
+            mask_path.unlink(missing_ok=True)
+            arguments = self._fine_topology_process_arguments(
+                script_path,
+                csv_path,
+                output_dir,
+                spec,
+            )
+        except Exception as exc:
+            self._complete_body_after_fine_topology_failure(
+                csv_path,
+                f"FineShape setup failed: {exc}",
+            )
+            return
+
+        self._fine_topology_output_dir = output_dir
+        self._fine_topology_mask_path = None
+        self._auto_process_description = "FineShape topology prototype"
+        self._auto_completion_detail = (
+            "Cell Lumen generated the automatic body without a manual size prior. "
+            "FineShape then added an independent body and protrusion mask for 3D visual review."
+        )
+        self._update_busy_dialog(
+            "Cell Lumen body detection finished. Extending the FineShape mask through attached local contrast..."
+        )
+        self._append_auto_log(f"FineShape prototype: {spec.name}")
+        self._append_auto_log(f"FineShape Python: {python_path}")
+        self._append_auto_log(f"FineShape script: {script_path}")
+        self._append_auto_log(f"FineShape output directory: {output_dir}")
+
+        process = QtCore.QProcess(self)
+        process.setProgram(str(python_path))
+        process.setArguments(arguments)
+        process.setWorkingDirectory(str(output_dir))
+        process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        process.readyReadStandardOutput.connect(self._read_auto_detect_output)
+        process.finished.connect(self._fine_topology_process_finished)
+        self.auto_process = process
+        self._set_auto_detect_running(True)
+        process.start()
+        if not process.waitForStarted(3000):
+            self.auto_process = None
+            process.deleteLater()
+            self._complete_body_after_fine_topology_failure(
+                csv_path,
+                "The FineShape topology process could not start.",
+            )
+
+    def _complete_body_after_fine_topology_failure(
+        self,
+        csv_path: Path,
+        message: str,
+    ) -> None:
+        """Keep the verified Cell Lumen body available when only topology fails."""
+
+        self._set_auto_detect_running(False)
+        self._fine_topology_mask_path = None
+        self._append_auto_log(f"WARNING: {message}")
+        if not csv_path.is_file():
+            self._hide_busy_dialog()
+            self._show_auto_detection_error(
+                "FineShape and body import failed",
+                f"{message}\nThe validated Cell Lumen CSV is also unavailable: {csv_path}",
+            )
+            return
+        self._complete_auto_detection_import(
+            csv_path,
+            completion_detail=(
+                "Cell Lumen body detection succeeded and its editable ellipsoid was preserved.\n"
+                f"FineShape 3D was not loaded: {message}"
+            ),
+        )
+
+    def _fine_topology_process_finished(
+        self,
+        exit_code: int,
+        status: QtCore.QProcess.ExitStatus,
+    ) -> None:
+        process = self.auto_process
+        self._read_auto_detect_output()
+        self.auto_process = None
+        if process is not None:
+            process.deleteLater()
+        self._set_auto_detect_running(False)
+
+        csv_path = self._auto_detect_csv
+        output_dir = self._fine_topology_output_dir
+        mask_path = output_dir / "union_mask.tif" if output_dir is not None else None
+        if status != QtCore.QProcess.NormalExit or exit_code != 0:
+            if csv_path is None:
+                self._hide_busy_dialog()
+                self._show_auto_detection_error(
+                    "FineShape failed",
+                    f"FineShape topology prototype exited with code {exit_code}, and no body CSV is available.",
+                )
+                return
+            self._complete_body_after_fine_topology_failure(
+                csv_path,
+                f"FineShape topology prototype exited with code {exit_code}.",
+            )
+            return
+        if csv_path is None or not csv_path.is_file():
+            self._hide_busy_dialog()
+            self._show_auto_detection_error(
+                "FineShape and body import failed",
+                "FineShape finished, but the validated Cell Lumen CSV is unavailable.",
+            )
+            return
+        if mask_path is None or not mask_path.is_file():
+            self._complete_body_after_fine_topology_failure(
+                csv_path,
+                "FineShape finished but did not create union_mask.tif.",
+            )
+            return
+
+        self._fine_topology_mask_path = mask_path
+        self._append_auto_log(f"FineShape union mask: {mask_path}")
+        summary_path = output_dir / "summary.csv"
+        if summary_path.is_file():
+            try:
+                with summary_path.open("r", newline="", encoding="utf-8-sig") as handle:
+                    summary = {
+                        row["key"]: row["value"]
+                        for row in csv.DictReader(handle)
+                        if row.get("key")
+                    }
+                self._append_auto_log(
+                    "FineShape mask voxels: "
+                    f"body={summary.get('body_voxels', '?')}, "
+                    f"protrusions={summary.get('protrusion_voxels', '?')}, "
+                    f"union={summary.get('union_voxels', '?')}."
+                )
+            except Exception as exc:
+                self._append_auto_log(f"FineShape summary could not be read: {exc}")
+        self._complete_auto_detection_import(
+            csv_path,
+            completion_detail=self._auto_completion_detail,
         )
 
     def _complete_auto_detection_import(
@@ -3991,6 +4370,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._append_auto_log(
                     f"Napari editable layers finished in {time.perf_counter() - render_started:.3f}s."
                 )
+            if self._fine_topology_mask_path is not None:
+                try:
+                    self._update_busy_dialog("Loading the independent FineShape 3D topology layer...")
+                    self._load_fine_topology_layer(self._fine_topology_mask_path)
+                    self._append_auto_log("FineShape 3D topology layer is visible in the embedded viewer.")
+                except Exception as exc:
+                    self._append_auto_log(f"FineShape 3D layer could not be loaded: {exc}")
+                    completion_detail += (
+                        "\n\nThe mask file was generated, but its independent 3D layer could not be loaded: "
+                        f"{exc}"
+                    )
             self._append_auto_log(
                 f"Imported {imported} editable cells from {self._last_auto_import_total_rows} raw detections."
             )
@@ -4195,6 +4585,79 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _is_auto_detected_cell(self, cell: ManualCell) -> bool:
         return cell.notes.startswith(AUTO_DETECT_NOTE)
 
+    def _load_fine_topology_layer(self, mask_path: Path) -> None:
+        mask = np.asarray(read_volume(mask_path))
+        if mask.ndim != 3:
+            raise ValueError(f"FineShape mask must be a 3D stack, found shape={mask.shape}.")
+        if self.volume is None or tuple(mask.shape) != tuple(self.volume.shape):
+            expected = None if self.volume is None else tuple(self.volume.shape)
+            raise ValueError(
+                f"FineShape mask shape {tuple(mask.shape)} does not match the current TIFF {expected}."
+            )
+        labels = (mask > 0).astype(np.uint8)
+        if not np.any(labels):
+            raise ValueError("FineShape union mask contains no foreground voxels.")
+        if self.napari_viewer is None:
+            self.open_napari_adjuster()
+        if self.napari_viewer is None:
+            raise RuntimeError("Napari viewer is unavailable for the FineShape layer.")
+
+        if FINE_SHAPE_LAYER_NAME in self.napari_viewer.layers:
+            self._remove_napari_layer(FINE_SHAPE_LAYER_NAME)
+        kwargs = {
+            "name": FINE_SHAPE_LAYER_NAME,
+            "scale": self._layer_scale(),
+            "opacity": 0.72,
+            "rendering": "iso_categorical",
+            "color": {1: (0.15, 1.0, 0.28, 1.0)},
+        }
+        try:
+            layer = self.napari_viewer.add_labels(labels, **kwargs)
+        except (TypeError, ValueError):
+            # Older Napari versions do not expose all 3D Labels keyword
+            # arguments. The data and physical scale remain identical.
+            kwargs.pop("rendering", None)
+            kwargs.pop("color", None)
+            layer = self.napari_viewer.add_labels(labels, **kwargs)
+            try:
+                layer.rendering = "iso_categorical"
+            except (AttributeError, TypeError, ValueError):
+                pass
+        layer.editable = False
+        self._set_layer_mode(layer, "pan_zoom")
+        self._set_layer_attr_if_changed(layer, "visible", True)
+        self._fine_topology_mask_path = mask_path.resolve(strict=False)
+        self.fine_shape_visibility_button.setEnabled(True)
+        self.fine_shape_visibility_button.setText("Hide FineShape 3D")
+        self.fine_shape_visibility_button.setToolTip(
+            f"Independent body and protrusion mask:\n{self._fine_topology_mask_path}"
+        )
+        self._raise_interaction_point_layers()
+
+    def _clear_fine_topology_layer(self) -> None:
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is not None and FINE_SHAPE_LAYER_NAME in layers:
+            self._remove_napari_layer(FINE_SHAPE_LAYER_NAME)
+        self._fine_topology_mask_path = None
+        if hasattr(self, "fine_shape_visibility_button"):
+            self.fine_shape_visibility_button.setEnabled(False)
+            self.fine_shape_visibility_button.setText("Show FineShape 3D")
+            self.fine_shape_visibility_button.setToolTip(
+                "Run a YAML with fineTopologyPrototypeEnabled: true to create this independent 3D layer."
+            )
+
+    def toggle_fine_shape_visibility(self) -> None:
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None or FINE_SHAPE_LAYER_NAME not in layers:
+            self._clear_fine_topology_layer()
+            return
+        layer = layers[FINE_SHAPE_LAYER_NAME]
+        visible = not bool(layer.visible)
+        self._set_layer_attr_if_changed(layer, "visible", visible)
+        self.fine_shape_visibility_button.setText(
+            "Hide FineShape 3D" if visible else "Show FineShape 3D"
+        )
+
     def clean_auto_detected_cells(self) -> None:
         if self.auto_process is not None and self.auto_process.state() != QtCore.QProcess.NotRunning:
             QtWidgets.QMessageBox.information(self, "Auto detection running", "Wait for Cell Lumen to finish before cleaning results.")
@@ -4206,6 +4669,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
         self._annotation_mask_path = None
         self._annotation_match_active = False
+        self._clear_fine_topology_layer()
+        self._fine_topology_spec = None
+        self._fine_topology_output_dir = None
+        self._auto_detect_input_path = None
         self._mark_background_rings_dirty()
         self._reload_list(select=min(self.selected_index, len(self.cells) - 1))
         self._append_auto_log(f"Cleaned {removed} auto detected cells.")
@@ -4536,6 +5003,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _reset_workspace_after_successful_save(self) -> None:
         self._stop_sequence_playback(restore_full=False)
         self._clear_gallery_ground_truth()
+        self._clear_fine_topology_layer()
         self.volume = None
         self.volume_path = None
         self.volume_source_path = None
@@ -4576,6 +5044,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._control_drag_callback_installed = False
         self._control_drag_layer = None
         self._auto_detect_csv = None
+        self._auto_detect_input_path = None
+        self._fine_topology_spec = None
+        self._fine_topology_output_dir = None
         self._napari_volume_layer_name = None
         self._background_ring_refresh_timer.stop()
         self._drag_feedback_timer.stop()
