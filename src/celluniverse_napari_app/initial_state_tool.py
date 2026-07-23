@@ -5101,13 +5101,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
                     if layer_name in self.napari_viewer.layers:
                         self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", True)
-                self.update_napari_edit_layers()
+                # Recreate the control layer only after the shell itself is
+                # visible again.  It was deliberately removed while hidden.
+                self._sync_napari_cells()
                 if self._background_rings_dirty or not self._background_ring_layer_names():
                     self._refresh_background_ring_layer()
             else:
+                # The control anchors belong to the selected ellipsoid.  Hiding
+                # only their pixels leaves a live Napari Points layer behind,
+                # so it can still capture clicks and drags.  Remove it instead.
+                self._stop_control_drag()
+                self._remove_napari_layer("selected 3D center and XYZ handles")
+                self._last_control_data = None
                 for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
                     if layer_name in self.napari_viewer.layers:
                         self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", False)
+                self._activate_view_layer()
 
     def toggle_cell_centers(self) -> None:
         visible = self._cell_centers_visible()
@@ -5136,11 +5145,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_gallery_ground_truth_layer()
         layer_name = "selected 3D center and XYZ handles"
         if layer_name in self.napari_viewer.layers:
-            _, colors, sizes = self._selected_control_points()
-            layer = self.napari_viewer.layers[layer_name]
-            self._set_layer_attr_if_changed(layer, "face_color", self._napari_color_argument(colors))
-            self._set_layer_attr_if_changed(layer, "size", np.asarray(sizes, dtype=float))
-            self._style_high_priority_point_layer(layer)
+            control_points, colors, sizes = self._selected_control_points()
+            if not control_points:
+                self._remove_napari_layer(layer_name)
+                self._last_control_data = None
+            else:
+                layer = self.napari_viewer.layers[layer_name]
+                self._set_layer_attr_if_changed(layer, "face_color", self._napari_color_argument(colors))
+                self._set_layer_attr_if_changed(layer, "size", np.asarray(sizes, dtype=float))
+                self._style_high_priority_point_layer(layer)
 
     def _sync_napari_cells(self) -> None:
         assert self.napari_viewer is not None
@@ -5355,7 +5368,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _style_high_priority_point_layer(self, layer) -> None:
         layer_name = getattr(layer, "name", "")
-        visible = self._cell_centers_visible() if layer_name == MANUAL_CENTER_LAYER_NAME else True
+        if layer_name == MANUAL_CENTER_LAYER_NAME:
+            visible = self._cell_centers_visible()
+        elif layer_name == "selected 3D center and XYZ handles":
+            visible = self._ellipsoid_shells_visible()
+        else:
+            visible = True
         for attr, value in (
             ("visible", visible),
             ("opacity", 1.0),
@@ -5421,6 +5439,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _activate_control_layer(self) -> None:
         if self.napari_viewer is None:
+            return
+        if not self._ellipsoid_shells_visible():
+            self._activate_view_layer()
             return
         layer_name = "selected 3D center and XYZ handles"
         if layer_name not in self.napari_viewer.layers:
@@ -5860,7 +5881,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self,
     ) -> tuple[list[np.ndarray], list[tuple[float, float, float, float]], list[float]]:
         cell = self.selected_cell
-        if cell is None:
+        if cell is None or not self._ellipsoid_shells_visible():
             return [], [], []
         handle_points, handle_colors = self._selected_handle_points()
         center = np.asarray([cell.z, cell.y, cell.x], dtype=float)
@@ -5992,7 +6013,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _on_control_layer_drag(self, layer, event):
         """Napari drag generator that runs after the native Points mover."""
-        if self.napari_viewer is None or self._syncing_napari:
+        if (
+            self.napari_viewer is None
+            or self._syncing_napari
+            or not self._ellipsoid_shells_visible()
+        ):
             return
         try:
             control_layer = self.napari_viewer.layers["selected 3D center and XYZ handles"]
@@ -6325,7 +6350,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._select_control_point(0)
 
     def _control_point_hit_index(self, event) -> int | None:
-        if self.napari_viewer is None:
+        if self.napari_viewer is None or not self._ellipsoid_shells_visible():
             return None
         layer_name = "selected 3D center and XYZ handles"
         if layer_name not in self.napari_viewer.layers:

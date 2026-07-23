@@ -160,6 +160,32 @@ class EditLayerPerformanceTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_hiding_shells_removes_editable_control_anchors(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            layer_name = "selected 3D center and XYZ handles"
+            self.assertIn(layer_name, editor.napari_viewer.layers)
+
+            editor.ellipsoid_visibility_button.setChecked(False)
+            editor.toggle_ellipsoid_shells()
+
+            self.assertNotIn(layer_name, editor.napari_viewer.layers)
+            self.assertEqual(editor._selected_control_points(), ([], [], []))
+            self.assertFalse(editor._drag_update_enabled)
+            self.assertIsNone(editor._dragging_control_point)
+
+            # Later UI refreshes and edit mode switches must not recreate a
+            # hidden shell's anchors or make them draggable again.
+            editor.update_napari_edit_layers()
+            editor.set_interaction_mode("edit")
+            self.assertNotIn(layer_name, editor.napari_viewer.layers)
+
+            editor.ellipsoid_visibility_button.setChecked(True)
+            editor.toggle_ellipsoid_shells()
+            self.assertIn(layer_name, editor.napari_viewer.layers)
+        finally:
+            editor.close()
+
     def test_dense_scene_uses_local_shell_lod_but_keeps_all_centers(self) -> None:
         editor = self.make_editor(2000)
         try:
