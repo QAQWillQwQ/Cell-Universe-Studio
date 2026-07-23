@@ -165,6 +165,8 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect FineShape 3D")
         self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
         self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
+        self.assertEqual(self.editor.fine_shape_opacity.value(), 0.5)
+        self.assertEqual(self.editor.fine_shape_opacity_slider.value(), 50)
 
     def test_fine_topology_python_override_is_dependency_checked(self) -> None:
         runtime = Path(self.settings_dir.name) / "fine-shape-python"
@@ -260,8 +262,16 @@ class InitializerLayoutControlTests(unittest.TestCase):
         layer = self.editor.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
         self.assertEqual(set(np.unique(layer.data)), {0, 1})
         self.assertFalse(layer.editable)
+        self.assertEqual(layer.opacity, 0.5)
         self.assertTrue(self.editor.fine_shape_visibility_button.isEnabled())
         self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Hide FineShape 3D")
+
+        self.editor.fine_shape_opacity_slider.setValue(34)
+        self.assertEqual(self.editor.fine_shape_opacity.value(), 0.34)
+        self.assertEqual(layer.opacity, 0.34)
+        self.editor.fine_shape_opacity.setValue(0.62)
+        self.assertEqual(self.editor.fine_shape_opacity_slider.value(), 62)
+        self.assertEqual(layer.opacity, 0.62)
 
         self.editor.toggle_fine_shape_visibility()
         self.assertFalse(layer.visible)
@@ -419,6 +429,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.editor.voxel_y,
             self.editor.voxel_z,
             self.editor.ellipsoid_opacity,
+            self.editor.fine_shape_opacity,
             self.editor.x_spin,
             self.editor.y_spin,
             self.editor.z_spin,
@@ -428,6 +439,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         ):
             self.assertIsInstance(spin, WheelSafeDoubleSpinBox)
         self.assertIsInstance(self.editor.ellipsoid_opacity_slider, WheelSafeSlider)
+        self.assertIsInstance(self.editor.fine_shape_opacity_slider, WheelSafeSlider)
         self.assertIsInstance(self.editor.center_point_size_slider, WheelSafeSlider)
 
     def test_wheel_events_do_not_change_numeric_values(self) -> None:

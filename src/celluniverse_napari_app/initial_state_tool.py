@@ -103,6 +103,7 @@ CATEGORY_COLORS_BGR = {
 
 AUTO_DETECT_NOTE = "auto detected by Cell Lumen and PCA"
 DEFAULT_ELLIPSOID_OPACITY = 1.0
+DEFAULT_FINE_SHAPE_OPACITY = 0.5
 DEFAULT_CENTER_POINT_SIZE = 5
 DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 1.0)
 BACKGROUND_RING_SEGMENTS = 24
@@ -2117,6 +2118,37 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Run a YAML with fineTopologyPrototypeEnabled: true to create this independent 3D layer."
         )
         self.fine_shape_visibility_button.clicked.connect(self.toggle_fine_shape_visibility)
+        self.fine_shape_opacity = self._double_spin(
+            0.0,
+            1.0,
+            DEFAULT_FINE_SHAPE_OPACITY,
+            0.02,
+        )
+        self.fine_shape_opacity.valueChanged.connect(self.set_fine_shape_opacity_from_spin)
+        self.fine_shape_opacity_slider = WheelSafeSlider(QtCore.Qt.Horizontal)
+        self.fine_shape_opacity_slider.setRange(0, 100)
+        self.fine_shape_opacity_slider.setValue(int(round(DEFAULT_FINE_SHAPE_OPACITY * 100)))
+        self.fine_shape_opacity_slider.valueChanged.connect(
+            self.set_fine_shape_opacity_from_slider
+        )
+        fine_shape_opacity_widget = QtWidgets.QWidget()
+        fine_shape_opacity_widget.setObjectName("FullWidthControl")
+        fine_shape_opacity_layout = QtWidgets.QVBoxLayout(fine_shape_opacity_widget)
+        fine_shape_opacity_layout.setContentsMargins(0, 0, 0, 0)
+        fine_shape_opacity_layout.setSpacing(8)
+        fine_shape_opacity_value_row = QtWidgets.QHBoxLayout()
+        fine_shape_opacity_value_row.setContentsMargins(0, 0, 0, 0)
+        fine_shape_opacity_value_row.setSpacing(10)
+        fine_shape_opacity_title = QtWidgets.QLabel("FineShape opacity")
+        fine_shape_opacity_title.setObjectName("MutedLabel")
+        self.fine_shape_opacity.setMinimumWidth(96)
+        self.fine_shape_opacity.setMaximumWidth(120)
+        fine_shape_opacity_value_row.addWidget(fine_shape_opacity_title)
+        fine_shape_opacity_value_row.addStretch(1)
+        fine_shape_opacity_value_row.addWidget(self.fine_shape_opacity)
+        fine_shape_opacity_layout.addLayout(fine_shape_opacity_value_row)
+        fine_shape_opacity_layout.addWidget(self.fine_shape_opacity_slider)
+        voxel_form.addRow(fine_shape_opacity_widget)
         voxel_form.addRow("fine shape display", self.fine_shape_visibility_button)
         voxel_form.addRow(center_size_widget)
         voxel_form.addRow("metadata", self.voxel_status)
@@ -4607,7 +4639,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         kwargs = {
             "name": FINE_SHAPE_LAYER_NAME,
             "scale": self._layer_scale(),
-            "opacity": 0.72,
+            # A half transparent surface keeps the raw fluorescence visible so
+            # users can compare the proposed boundary with the source volume.
+            "opacity": self.fine_shape_opacity.value(),
             "rendering": "iso_categorical",
             "color": {1: (0.15, 1.0, 0.28, 1.0)},
         }
@@ -4656,6 +4690,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_layer_attr_if_changed(layer, "visible", visible)
         self.fine_shape_visibility_button.setText(
             "Hide FineShape 3D" if visible else "Show FineShape 3D"
+        )
+
+    def set_fine_shape_opacity_from_slider(self, value: int) -> None:
+        if hasattr(self, "fine_shape_opacity"):
+            self.fine_shape_opacity.blockSignals(True)
+            self.fine_shape_opacity.setValue(float(value) / 100.0)
+            self.fine_shape_opacity.blockSignals(False)
+        self._apply_fine_shape_opacity_to_layer()
+
+    def set_fine_shape_opacity_from_spin(self, value: float) -> None:
+        if hasattr(self, "fine_shape_opacity_slider"):
+            self.fine_shape_opacity_slider.blockSignals(True)
+            self.fine_shape_opacity_slider.setValue(int(round(float(value) * 100)))
+            self.fine_shape_opacity_slider.blockSignals(False)
+        self._apply_fine_shape_opacity_to_layer()
+
+    def _apply_fine_shape_opacity_to_layer(self) -> None:
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None or FINE_SHAPE_LAYER_NAME not in layers:
+            return
+        self._set_layer_attr_if_changed(
+            layers[FINE_SHAPE_LAYER_NAME],
+            "opacity",
+            self.fine_shape_opacity.value(),
         )
 
     def clean_auto_detected_cells(self) -> None:
