@@ -744,11 +744,122 @@ def dataset_voxel_size_fallback(
     """Return a conservative fallback only for datasets we can identify safely."""
 
     normalized = str(Path(path).expanduser()).casefold()
+    # The Cell Tracking Challenge distributes this simulated HL-60 dataset as
+    # Fluo-N3DH-SIM+. Its TIFF frames do not contain the published calibration,
+    # so the otherwise safe manual fallback of z=7 would stretch this volume.
+    if "fluo-n3dh-sim+" in normalized or "hl60" in normalized or "hl-60" in normalized:
+        return (0.125, 0.125, 0.2), "HL-60 Fluo-N3DH-SIM+ dataset fallback"
     if "c.elegans" in normalized or "fluo-n3dh-ce" in normalized:
         return (1.0, 1.0, 7.0), "C. elegans dataset fallback"
     if "biohub - cell tracking during development" in normalized:
         return (0.40625, 0.40625, 1.625), "Biohub dataset fallback"
     return None
+
+
+def _positive_float(value: object) -> float | None:
+    """Return a positive TIFF metadata value, including rational tag values."""
+
+    try:
+        if isinstance(value, tuple) and len(value) == 2:
+            number = float(value[0]) / float(value[1])
+        else:
+            number = float(value)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def _micrometres_per_unit(unit: object | None) -> float | None:
+    """Convert common microscopy length units to micrometres."""
+
+    normalized = str(unit or "µm").strip().casefold().replace("μ", "µ")
+    factors = {
+        "µm": 1.0,
+        "um": 1.0,
+        "micrometer": 1.0,
+        "micrometre": 1.0,
+        "micron": 1.0,
+        "microns": 1.0,
+        "nm": 0.001,
+        "nanometer": 0.001,
+        "nanometre": 0.001,
+        "mm": 1000.0,
+        "millimeter": 1000.0,
+        "millimetre": 1000.0,
+        "m": 1_000_000.0,
+        "meter": 1_000_000.0,
+        "metre": 1_000_000.0,
+    }
+    return factors.get(normalized)
+
+
+def _value_in_micrometres(value: object, unit: object | None) -> float | None:
+    number = _positive_float(value)
+    factor = _micrometres_per_unit(unit)
+    return number * factor if number is not None and factor is not None else None
+
+
+def _tiff_resolution_micrometres(tif: object) -> dict[str, tuple[float, str]]:
+    """Read standard TIFF X and Y resolution tags when their unit is known."""
+
+    try:
+        page = tif.pages[0]
+        tags = page.tags
+        raw_unit = tags["ResolutionUnit"].value
+        try:
+            unit_code = int(raw_unit)
+        except (TypeError, ValueError):
+            unit_code = 0
+        unit_text = str(raw_unit).casefold()
+        if unit_code == 2 or "inch" in unit_text:
+            micrometres_per_resolution_unit = 25_400.0
+        elif unit_code == 3 or "centimeter" in unit_text or "centimetre" in unit_text:
+            micrometres_per_resolution_unit = 10_000.0
+        else:
+            return {}
+        values: dict[str, tuple[float, str]] = {}
+        for axis, tag_name in (("x", "XResolution"), ("y", "YResolution")):
+            pixels_per_unit = _positive_float(tags[tag_name].value)
+            if pixels_per_unit is not None:
+                value = micrometres_per_resolution_unit / pixels_per_unit
+                values[axis] = (value, f"{axis}={value:.4g} from TIFF resolution")
+        return values
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError, ZeroDivisionError):
+        return {}
+
+
+def read_tiff_voxel_size_metadata(path: Path) -> dict[str, tuple[float, str]]:
+    """Read calibrated TIFF voxel sizes in micrometres without guessing missing axes."""
+
+    metadata_values: dict[str, tuple[float, str]] = {}
+    try:
+        import tifffile
+
+        with tifffile.TiffFile(path) as tif:
+            imagej = tif.imagej_metadata or {}
+            if isinstance(imagej, dict) and imagej.get("spacing") is not None:
+                value = _value_in_micrometres(imagej["spacing"], imagej.get("unit"))
+                if value is not None:
+                    metadata_values["z"] = (value, f"z={value:.4g} from ImageJ spacing")
+
+            ome = tif.ome_metadata or ""
+            for axis in ("X", "Y", "Z"):
+                match = re.search(rf'PhysicalSize{axis}="([^"]+)"', ome)
+                if match is None:
+                    continue
+                unit_match = re.search(rf'PhysicalSize{axis}Unit="([^"]+)"', ome)
+                value = _value_in_micrometres(
+                    match.group(1),
+                    unit_match.group(1) if unit_match is not None else "µm",
+                )
+                if value is not None:
+                    metadata_values[axis.lower()] = (value, f"{axis.lower()}={value:.4g} from OME")
+
+            for axis, value in _tiff_resolution_micrometres(tif).items():
+                metadata_values.setdefault(axis, value)
+    except Exception:
+        return {}
+    return metadata_values
 
 
 @dataclass
@@ -3111,39 +3222,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_play_timer.start()
 
     def _apply_tif_voxel_size_if_available(self, path: Path) -> None:
-        metadata_values: dict[str, tuple[float, str]] = {}
-        try:
-            import tifffile
-
-            with tifffile.TiffFile(path) as tif:
-                imagej = tif.imagej_metadata or {}
-                if isinstance(imagej, dict) and imagej.get("spacing"):
-                    value = float(imagej["spacing"])
-                    metadata_values["z"] = (value, f"z={value:.4g} from ImageJ spacing")
-
-                ome = tif.ome_metadata or ""
-                for axis in ("X", "Y", "Z"):
-                    match = re.search(rf'PhysicalSize{axis}="([^"]+)"', ome)
-                    if match:
-                        value = float(match.group(1))
-                        metadata_values[axis.lower()] = (
-                            value,
-                            f"{axis.lower()}={value:.4g} from OME",
-                        )
-        except Exception:
-            metadata_values = {}
+        metadata_values = read_tiff_voxel_size_metadata(path)
 
         spins = {"x": self.voxel_x, "y": self.voxel_y, "z": self.voxel_z}
         fallback = dataset_voxel_size_fallback(path)
         fallback_axes: list[str] = []
+        overridden_axes: set[str] = set()
         fallback_label = ""
+        selected_values = dict(metadata_values)
         if fallback is not None:
             fallback_values, fallback_label = fallback
             for axis, value in zip(("x", "y", "z"), fallback_values):
-                if axis not in metadata_values:
-                    spins[axis].setValue(value)
+                metadata_note = metadata_values.get(axis, (0.0, ""))[1]
+                # Published profiles fill absent data and take precedence over
+                # TIFF's low precision XY resolution tags. OME and ImageJ
+                # physical-size fields remain the most authoritative source.
+                if axis not in metadata_values or "from TIFF resolution" in metadata_note:
+                    selected_values[axis] = (value, f"{axis}={value:.4g} from {fallback_label}")
                     fallback_axes.append(f"{axis}={value:.4g}")
-        for axis, (value, _note) in metadata_values.items():
+                    overridden_axes.add(axis)
+        for axis, (value, _note) in selected_values.items():
             spins[axis].setValue(value)
 
         if hasattr(self, "voxel_status"):
@@ -3157,7 +3255,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"TIFF data: {dtype_text}, shape={tuple(self.volume.shape)}, "
                     f"range={low:.4g}-{high:.4g}. "
                 )
-            metadata_notes = [metadata_values[axis][1] for axis in ("x", "y", "z") if axis in metadata_values]
+            metadata_notes = [
+                metadata_values[axis][1]
+                for axis in ("x", "y", "z")
+                if axis in metadata_values and axis not in overridden_axes
+            ]
             source_notes: list[str] = []
             if metadata_notes:
                 source_notes.append("metadata " + ", ".join(metadata_notes))

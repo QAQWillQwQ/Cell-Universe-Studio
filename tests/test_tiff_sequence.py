@@ -26,10 +26,12 @@ from celluniverse_napari_app.initial_state_tool import (
     _SequencePreviewLoadSignals,
     _SequencePreviewLoadTask,
     _read_sequence_preview,
+    dataset_voxel_size_fallback,
     discover_tiff_sequence,
     infer_tiff_frame_number,
     native_contrast_limits,
     natural_tiff_sort_key,
+    read_tiff_voxel_size_metadata,
     sequence_preview_steps,
 )
 
@@ -874,6 +876,44 @@ class TiffSequenceEditorTests(unittest.TestCase):
             layer = editor._napari_volume_layer()
             np.testing.assert_allclose(layer.scale, (7.0, 1.0, 1.0))
             self.assertEqual(str(layer.interpolation3d), "linear")
+        finally:
+            editor.close()
+
+    def test_hl60_dataset_uses_published_scale_when_tiff_has_no_z_calibration(self) -> None:
+        hl60_dir = (
+            self.root
+            / "Simulated_nuclei_HL60 cells_stained_with_Hoechst 3.19G"
+            / "02"
+        )
+        hl60_dir.mkdir(parents=True)
+        path = hl60_dir / "t000.tif"
+        # This mirrors the real HL-60 TIFFs: standard XY resolution is present,
+        # but no OME or ImageJ Z spacing is available.
+        tifffile.imwrite(
+            path,
+            np.full((3, 5, 7), 7, dtype=np.uint16),
+            photometric="minisblack",
+            resolution=(80_000, 80_000),
+            resolutionunit="CENTIMETER",
+        )
+        editor = self.make_editor()
+        try:
+            self.assertEqual(
+                dataset_voxel_size_fallback(path),
+                ((0.125, 0.125, 0.2), "HL-60 Fluo-N3DH-SIM+ dataset fallback"),
+            )
+            self.assertIn("x", read_tiff_voxel_size_metadata(path))
+
+            editor.load_tif(path)
+
+            self.assertAlmostEqual(editor.voxel_x.value(), 0.125)
+            self.assertAlmostEqual(editor.voxel_y.value(), 0.125)
+            self.assertAlmostEqual(editor.voxel_z.value(), 0.2)
+            self.assertIn("HL-60 Fluo-N3DH-SIM+ dataset fallback", editor.voxel_status.text())
+
+            self.attach_viewer_and_sync_volume(editor)
+            layer = editor._napari_volume_layer()
+            np.testing.assert_allclose(layer.scale, (0.2, 0.125, 0.125))
         finally:
             editor.close()
 
