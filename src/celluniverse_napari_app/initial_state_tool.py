@@ -102,6 +102,7 @@ CATEGORY_COLORS_BGR = {
 AUTO_DETECT_NOTE = "auto detected by Cell Lumen and PCA"
 DEFAULT_ELLIPSOID_OPACITY = 1.0
 DEFAULT_CENTER_POINT_SIZE = 5
+DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 1.0)
 BACKGROUND_RING_SEGMENTS = 24
 BACKGROUND_RINGS_PER_AXIS = 1
 BACKGROUND_CELLS_PER_LAYER = 64
@@ -749,6 +750,10 @@ def dataset_voxel_size_fallback(
     # so the otherwise safe manual fallback of z=7 would stretch this volume.
     if "fluo-n3dh-sim+" in normalized or "hl60" in normalized or "hl-60" in normalized:
         return (0.125, 0.125, 0.2), "HL-60 Fluo-N3DH-SIM+ dataset fallback"
+    if "fluo-c3dh-a549" in normalized or "a549 lung cancer" in normalized:
+        return (0.126, 0.126, 1.0), "A549 Fluo-C3DH-A549 dataset fallback"
+    if "fluo-n3dl-dro" in normalized or "drosophila melanogaster" in normalized:
+        return (0.406, 0.406, 2.03), "Drosophila Fluo-N3DL-DRO dataset fallback"
     if "c.elegans" in normalized or "fluo-n3dh-ce" in normalized:
         return (1.0, 1.0, 7.0), "C. elegans dataset fallback"
     if "biohub - cell tracking during development" in normalized:
@@ -800,7 +805,7 @@ def _value_in_micrometres(value: object, unit: object | None) -> float | None:
 
 
 def _tiff_resolution_micrometres(tif: object) -> dict[str, tuple[float, str]]:
-    """Read standard TIFF X and Y resolution tags when their unit is known."""
+    """Read standard TIFF XY and verified CTC Z resolution tags."""
 
     try:
         page = tif.pages[0]
@@ -823,6 +828,31 @@ def _tiff_resolution_micrometres(tif: object) -> dict[str, tuple[float, str]]:
             if pixels_per_unit is not None:
                 value = micrometres_per_resolution_unit / pixels_per_unit
                 values[axis] = (value, f"{axis}={value:.4g} from TIFF resolution")
+
+        # Cell Tracking Challenge TIFFs use the private rational tag 65001 for
+        # Z pixels per resolution unit.  Require the companion zero-valued tag
+        # 65000 before interpreting it so unrelated private TIFF tags are not
+        # mistaken for a voxel calibration.
+        ctc_marker = tags.get(65000)
+        ctc_z_resolution = tags.get(65001)
+        marker_value: float | None = None
+        if ctc_marker is not None:
+            raw_marker = ctc_marker.value
+            try:
+                if isinstance(raw_marker, tuple) and len(raw_marker) == 2:
+                    marker_value = float(raw_marker[0]) / float(raw_marker[1])
+                else:
+                    marker_value = float(raw_marker)
+            except (TypeError, ValueError, ZeroDivisionError):
+                marker_value = None
+        if marker_value == 0.0 and ctc_z_resolution is not None:
+            pixels_per_unit = _positive_float(ctc_z_resolution.value)
+            if pixels_per_unit is not None:
+                value = micrometres_per_resolution_unit / pixels_per_unit
+                values["z"] = (
+                    value,
+                    f"z={value:.4g} from CTC TIFF resolution tag",
+                )
         return values
     except (AttributeError, KeyError, IndexError, TypeError, ValueError, ZeroDivisionError):
         return {}
@@ -860,6 +890,59 @@ def read_tiff_voxel_size_metadata(path: Path) -> dict[str, tuple[float, str]]:
     except Exception:
         return {}
     return metadata_values
+
+
+def resolve_tiff_voxel_size(
+    path: Path,
+    *,
+    manual_override: tuple[float, float, float] | None = None,
+) -> tuple[dict[str, tuple[float, str]], str]:
+    """Resolve one complete XYZ voxel triplet without inheriting old auto values."""
+
+    metadata_values = read_tiff_voxel_size_metadata(path)
+    selected_values = dict(metadata_values)
+    fallback = dataset_voxel_size_fallback(path)
+    if fallback is not None:
+        fallback_values, fallback_label = fallback
+        for axis, value in zip(("x", "y", "z"), fallback_values):
+            metadata_note = metadata_values.get(axis, (0.0, ""))[1]
+            low_priority_tiff_value = (
+                "from TIFF resolution" in metadata_note
+                or "from CTC TIFF resolution tag" in metadata_note
+            )
+            # Published dataset profiles fill missing axes and replace the
+            # rounded resolution tags shipped by known CTC datasets. OME and
+            # ImageJ physical-size metadata remain authoritative.
+            if axis not in metadata_values or low_priority_tiff_value:
+                selected_values[axis] = (
+                    value,
+                    f"{axis}={value:.4g} from {fallback_label}",
+                )
+
+    missing_axes = [axis for axis in ("x", "y", "z") if axis not in selected_values]
+    if not missing_axes:
+        return selected_values, "automatic"
+
+    if manual_override is not None:
+        return {
+            axis: (value, f"{axis}={value:.4g} from manual override")
+            for axis, value in zip(("x", "y", "z"), manual_override)
+        }, "manual"
+
+    known_values = [selected_values[axis][0] for axis in ("x", "y", "z") if axis in selected_values]
+    if known_values:
+        inferred_value = float(sum(known_values) / len(known_values))
+        for axis in missing_axes:
+            selected_values[axis] = (
+                inferred_value,
+                f"{axis}={inferred_value:.4g} from isotropic missing-axis fallback",
+            )
+        return selected_values, "automatic inferred"
+
+    return {
+        axis: (value, f"{axis}={value:.4g} from uncalibrated isotropic default")
+        for axis, value in zip(("x", "y", "z"), DEFAULT_UNCALIBRATED_VOXEL_SIZE)
+    }, "automatic default"
 
 
 @dataclass
@@ -1645,6 +1728,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drag_update_enabled = False
         self._pending_drag_moved_index: int | None = None
         self._last_world_click_position: tuple[float, float, float] | None = None
+        self._voxel_scale_origin = "default"
+        self._manual_voxel_axes: set[str] = set()
         self._build_ui()
         self._napari_sync_timer = QtCore.QTimer(self)
         self._napari_sync_timer.setSingleShot(True)
@@ -1837,8 +1922,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_status = QtWidgets.QLabel("TIFF metadata not loaded yet.")
         self.voxel_status.setWordWrap(True)
         self.voxel_status.setObjectName("MutedLabel")
-        for spin in (self.voxel_x, self.voxel_y, self.voxel_z):
-            spin.valueChanged.connect(self.refresh_views)
+        for axis, spin in zip(("x", "y", "z"), (self.voxel_x, self.voxel_y, self.voxel_z)):
+            spin.valueChanged.connect(
+                lambda value, changed_axis=axis: self._on_voxel_value_changed(
+                    changed_axis,
+                    value,
+                )
+            )
         voxel_compact_widget = QtWidgets.QWidget()
         voxel_compact_widget.setObjectName("CompactRow")
         voxel_compact_layout = QtWidgets.QGridLayout(voxel_compact_widget)
@@ -3222,27 +3312,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_play_timer.start()
 
     def _apply_tif_voxel_size_if_available(self, path: Path) -> None:
-        metadata_values = read_tiff_voxel_size_metadata(path)
-
         spins = {"x": self.voxel_x, "y": self.voxel_y, "z": self.voxel_z}
-        fallback = dataset_voxel_size_fallback(path)
-        fallback_axes: list[str] = []
-        overridden_axes: set[str] = set()
-        fallback_label = ""
-        selected_values = dict(metadata_values)
-        if fallback is not None:
-            fallback_values, fallback_label = fallback
-            for axis, value in zip(("x", "y", "z"), fallback_values):
-                metadata_note = metadata_values.get(axis, (0.0, ""))[1]
-                # Published profiles fill absent data and take precedence over
-                # TIFF's low precision XY resolution tags. OME and ImageJ
-                # physical-size fields remain the most authoritative source.
-                if axis not in metadata_values or "from TIFF resolution" in metadata_note:
-                    selected_values[axis] = (value, f"{axis}={value:.4g} from {fallback_label}")
-                    fallback_axes.append(f"{axis}={value:.4g}")
-                    overridden_axes.add(axis)
-        for axis, (value, _note) in selected_values.items():
+        current_values = tuple(float(spins[axis].value()) for axis in ("x", "y", "z"))
+        complete_manual_override = self._manual_voxel_axes == {"x", "y", "z"}
+        manual_override = current_values if complete_manual_override else None
+        selected_values, resolution_mode = resolve_tiff_voxel_size(
+            path,
+            manual_override=manual_override,
+        )
+        for axis in ("x", "y", "z"):
+            value, _note = selected_values[axis]
             spins[axis].setValue(value)
+        if resolution_mode == "manual":
+            self._voxel_scale_origin = "manual"
+        else:
+            self._voxel_scale_origin = "automatic"
+            self._manual_voxel_axes.clear()
+        self._log_voxel_resolution(path, selected_values, resolution_mode)
 
         if hasattr(self, "voxel_status"):
             data_note = ""
@@ -3255,22 +3341,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"TIFF data: {dtype_text}, shape={tuple(self.volume.shape)}, "
                     f"range={low:.4g}-{high:.4g}. "
                 )
-            metadata_notes = [
-                metadata_values[axis][1]
-                for axis in ("x", "y", "z")
-                if axis in metadata_values and axis not in overridden_axes
-            ]
-            source_notes: list[str] = []
-            if metadata_notes:
-                source_notes.append("metadata " + ", ".join(metadata_notes))
-            if fallback_axes:
-                source_notes.append(f"{fallback_label} " + ", ".join(fallback_axes))
-            if source_notes:
-                self.voxel_status.setText(data_note + "Auto selected: " + "; ".join(source_notes))
+            source_notes = [selected_values[axis][1] for axis in ("x", "y", "z")]
+            if resolution_mode == "manual":
+                prefix = "Incomplete TIFF calibration. Using the complete manual override: "
             else:
-                self.voxel_status.setText(
-                    data_note + "No reliable TIFF voxel metadata found. Using manual override values."
-                )
+                prefix = "Auto selected complete XYZ calibration: "
+            self.voxel_status.setText(data_note + prefix + ", ".join(source_notes))
+
+    def _on_voxel_value_changed(self, axis: str, _value: float) -> None:
+        self._manual_voxel_axes.add(axis)
+        self._voxel_scale_origin = (
+            "manual" if self._manual_voxel_axes == {"x", "y", "z"} else "partial manual"
+        )
+        self.refresh_views()
 
     def choose_output_dir(self) -> None:
         path = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose output folder", self.output_dir.text())
@@ -6185,6 +6268,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             with Path("/tmp/celluniverse_local_python_app.log").open("a", encoding="utf-8") as handle:
                 handle.write(f"\n[NAPARI ERROR] {context}\n{message}\n")
+        except Exception:
+            pass
+
+    def _log_voxel_resolution(
+        self,
+        path: Path,
+        selected_values: dict[str, tuple[float, str]],
+        resolution_mode: str,
+    ) -> None:
+        values = ", ".join(
+            f"{axis}={selected_values[axis][0]:.6g}" for axis in ("x", "y", "z")
+        )
+        sources = "; ".join(selected_values[axis][1] for axis in ("x", "y", "z"))
+        try:
+            with Path("/tmp/celluniverse_local_python_app.log").open("a", encoding="utf-8") as handle:
+                handle.write(
+                    "\n[VOXEL SCALE] "
+                    f"generation={self._sequence_load_generation} mode={resolution_mode}\n"
+                    f"path={path}\nvalues={values}\nsources={sources}\n"
+                )
         except Exception:
             pass
 

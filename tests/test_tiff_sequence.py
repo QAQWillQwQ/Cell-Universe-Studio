@@ -32,6 +32,7 @@ from celluniverse_napari_app.initial_state_tool import (
     native_contrast_limits,
     natural_tiff_sort_key,
     read_tiff_voxel_size_metadata,
+    resolve_tiff_voxel_size,
     sequence_preview_steps,
 )
 
@@ -68,7 +69,61 @@ def write_stack(path: Path, value: int, *, shape: tuple[int, int, int] = (3, 5, 
     return volume
 
 
+def write_ctc_stack(
+    path: Path,
+    value: int,
+    *,
+    voxel_xyz: tuple[float, float, float],
+    shape: tuple[int, int, int] = (3, 5, 7),
+) -> np.ndarray:
+    x_um, y_um, z_um = voxel_xyz
+    volume = np.full(shape, value, dtype=np.uint16)
+    tifffile.imwrite(
+        path,
+        volume,
+        photometric="minisblack",
+        resolution=(10_000.0 / x_um, 10_000.0 / y_um),
+        resolutionunit="CENTIMETER",
+        extratags=[
+            (65000, "2I", 1, (0, 1), True),
+            (65001, "2I", 1, (int(round(10_000.0 / z_um)), 1), True),
+        ],
+    )
+    return volume
+
+
 class TiffSequenceDiscoveryTests(unittest.TestCase):
+    def test_ctc_private_z_resolution_is_read_with_verified_tag_pair(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "t000.tif"
+            write_ctc_stack(path, 1, voxel_xyz=(0.4, 0.5, 2.0))
+
+            metadata = read_tiff_voxel_size_metadata(path)
+
+            self.assertAlmostEqual(metadata["x"][0], 0.4, places=4)
+            self.assertAlmostEqual(metadata["y"][0], 0.5, places=4)
+            self.assertAlmostEqual(metadata["z"][0], 2.0, places=4)
+            self.assertIn("CTC TIFF resolution tag", metadata["z"][1])
+
+    def test_unverified_private_z_tag_is_not_treated_as_ctc_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "t000.tif"
+            volume = np.zeros((3, 5, 7), dtype=np.uint16)
+            tifffile.imwrite(
+                path,
+                volume,
+                photometric="minisblack",
+                resolution=(25_000, 25_000),
+                resolutionunit="CENTIMETER",
+                extratags=[(65001, "2I", 1, (5_000, 1), True)],
+            )
+
+            metadata = read_tiff_voxel_size_metadata(path)
+
+            self.assertIn("x", metadata)
+            self.assertIn("y", metadata)
+            self.assertNotIn("z", metadata)
+
     def test_natural_sort_orders_t1_t2_t10(self) -> None:
         paths = [Path("t10.tif"), Path("t2.tif"), Path("t1.tif")]
         self.assertEqual(
@@ -600,7 +655,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
                 preview_layer = editor.napari_viewer.layers[SEQUENCE_PREVIEW_LAYER_NAME]
                 self.assertIs(editor.napari_viewer.layers.selection.active, preview_layer)
                 self.assertEqual(preview_layer.data.shape, (2, 3, 4))
-                np.testing.assert_allclose(preview_layer.scale, (14.0, 2.0, 2.0))
+                np.testing.assert_allclose(preview_layer.scale, (2.0, 2.0, 2.0))
 
                 editor.sequence_play_timer.timeout.emit()
 
@@ -916,6 +971,110 @@ class TiffSequenceEditorTests(unittest.TestCase):
             np.testing.assert_allclose(layer.scale, (0.2, 0.125, 0.125))
         finally:
             editor.close()
+
+    def test_known_ctc_voxel_scale_is_independent_of_dataset_load_order(self) -> None:
+        a549_path = (
+            self.root
+            / "A549 Lung Cancer cells embedded in a Matrigel matrix"
+            / "01"
+            / "t000.tif"
+        )
+        drosophila_path = (
+            self.root
+            / "Developing Drosophila Melanogaster embryo 7.08G"
+            / "02"
+            / "t000.tif"
+        )
+        hl60_path = (
+            self.root
+            / "Simulated_nuclei_HL60 cells_stained_with_Hoechst 3.19G"
+            / "02"
+            / "t000.tif"
+        )
+        for path in (a549_path, drosophila_path, hl60_path):
+            path.parent.mkdir(parents=True)
+        write_ctc_stack(a549_path, 1, voxel_xyz=(0.1257, 0.1257, 1.0))
+        write_ctc_stack(drosophila_path, 2, voxel_xyz=(0.406, 0.406, 2.031))
+        write_ctc_stack(hl60_path, 3, voxel_xyz=(0.1238, 0.1238, 0.2014))
+
+        expected = {
+            a549_path: (0.126, 0.126, 1.0),
+            drosophila_path: (0.406, 0.406, 2.03),
+            hl60_path: (0.125, 0.125, 0.2),
+        }
+        editor = self.make_editor()
+        try:
+            order = (
+                a549_path,
+                hl60_path,
+                drosophila_path,
+                drosophila_path,
+                a549_path,
+                drosophila_path,
+            )
+            for path in order:
+                editor.load_tif(path)
+                actual = (
+                    editor.voxel_x.value(),
+                    editor.voxel_y.value(),
+                    editor.voxel_z.value(),
+                )
+                np.testing.assert_allclose(actual, expected[path], atol=1e-3)
+                self.assertIn("complete XYZ calibration", editor.voxel_status.text())
+
+            self.attach_viewer_and_sync_volume(editor)
+            layer = editor._napari_volume_layer()
+            np.testing.assert_allclose(layer.scale, (2.03, 0.406, 0.406), atol=1e-3)
+        finally:
+            editor.close()
+
+    def test_partial_unknown_metadata_never_inherits_previous_auto_z_scale(self) -> None:
+        hl60_dir = self.root / "Fluo-N3DH-SIM+" / "02"
+        hl60_dir.mkdir(parents=True)
+        hl60_path = hl60_dir / "t000.tif"
+        write_ctc_stack(hl60_path, 1, voxel_xyz=(0.125, 0.125, 0.2))
+
+        unknown_path = self.root / "unknown" / "t000.tif"
+        unknown_path.parent.mkdir()
+        tifffile.imwrite(
+            unknown_path,
+            np.ones((3, 5, 7), dtype=np.uint16),
+            photometric="minisblack",
+            resolution=(25_000, 25_000),
+            resolutionunit="CENTIMETER",
+        )
+
+        editor = self.make_editor()
+        try:
+            editor.load_tif(hl60_path)
+            self.assertAlmostEqual(editor.voxel_z.value(), 0.2)
+            editor.voxel_x.setValue(0.3)
+            self.assertEqual(editor._manual_voxel_axes, {"x"})
+
+            editor.load_tif(unknown_path)
+
+            self.assertAlmostEqual(editor.voxel_x.value(), 0.4)
+            self.assertAlmostEqual(editor.voxel_y.value(), 0.4)
+            self.assertAlmostEqual(editor.voxel_z.value(), 0.4)
+            self.assertIn("isotropic missing-axis fallback", editor.voxel_status.text())
+        finally:
+            editor.close()
+
+    def test_resolver_keeps_an_explicit_complete_manual_override(self) -> None:
+        path = self.root / "unknown" / "t000.tif"
+        path.parent.mkdir()
+        write_stack(path, 1)
+
+        resolved, mode = resolve_tiff_voxel_size(
+            path,
+            manual_override=(0.25, 0.5, 3.0),
+        )
+
+        self.assertEqual(mode, "manual")
+        self.assertEqual(
+            tuple(resolved[axis][0] for axis in ("x", "y", "z")),
+            (0.25, 0.5, 3.0),
+        )
 
 
 if __name__ == "__main__":
