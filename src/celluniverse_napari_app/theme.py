@@ -314,6 +314,27 @@ def stylesheet(theme: Theme) -> str:
         letter-spacing: 0.1px;
     }}
 
+    QLabel#DatasetSequenceBadge {{
+        background: rgba(15, 18, 23, 150);
+        color: #ffffff;
+        border: 0;
+        border-top: 1px solid rgba(255, 255, 255, 38);
+        padding: 5px;
+        font-size: 15px;
+        font-weight: 700;
+    }}
+
+    QPushButton#DatasetGalleryBackButton {{
+        min-height: 34px;
+        padding: 4px 13px;
+    }}
+
+    QLabel#DatasetSequenceHint {{
+        color: {theme.muted};
+        font-size: 15px;
+        font-weight: 600;
+    }}
+
     QLabel#DatasetPathLost {{
         color: {theme.danger};
         font-size: 17px;

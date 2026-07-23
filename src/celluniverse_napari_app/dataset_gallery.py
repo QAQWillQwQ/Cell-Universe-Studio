@@ -130,6 +130,47 @@ def tiff_files(directory: Path) -> list[Path]:
     )
 
 
+def dataset_sequence_records(record: DatasetRecord) -> list[DatasetRecord]:
+    """Return independent numeric TIFF sequences that belong to one dataset."""
+    current = record.tiff_path
+    root = current.parent if re.fullmatch(r"\d+", current.name) else current
+    if not root.is_dir():
+        return [record]
+    try:
+        children = sorted(
+            (
+                child
+                for child in root.iterdir()
+                if child.is_dir()
+                and re.fullmatch(r"\d+", child.name)
+                and tiff_files(child)
+            ),
+            key=_natural_key,
+        )
+    except OSError:
+        return [record]
+    if len(children) < 2:
+        return [record]
+
+    sequences: list[DatasetRecord] = []
+    for child in children:
+        ground_truth = find_ground_truth_path(child, selected_root=root)
+        suffix = re.sub(r"[^a-zA-Z0-9]+", "_", child.name).strip("_")
+        sequences.append(
+            replace(
+                record,
+                dataset_id=f"{record.dataset_id}__sequence_{suffix}",
+                title=child.name,
+                tiff_directory=str(child),
+                geff_path="",
+                source_zarr="",
+                expected_frames=0,
+                ground_truth_path=str(ground_truth or ""),
+            )
+        )
+    return sequences
+
+
 def _has_complete_expected_sequence(record: DatasetRecord, files: list[Path]) -> bool:
     if record.expected_frames <= 0:
         return bool(files)
@@ -861,6 +902,103 @@ class DatasetCard(QtWidgets.QFrame):
             self.movie.stop()
 
 
+class DatasetGroupCard(QtWidgets.QFrame):
+    """Gallery card that previews several independent sequences side by side."""
+
+    activated = QtCore.pyqtSignal(object)
+
+    def __init__(
+        self,
+        record: DatasetRecord,
+        sequences: list[DatasetRecord],
+        parent: QtWidgets.QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.record = record
+        self.sequences = sequences
+        self.movies: dict[str, QtGui.QMovie] = {}
+        self.preview_labels: dict[str, QtWidgets.QLabel] = {}
+        self.setObjectName("DatasetCard")
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setMinimumSize(420, 270)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        host = QtWidgets.QFrame()
+        host.setObjectName("DatasetPreviewHost")
+        preview_layout = QtWidgets.QHBoxLayout(host)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.setSpacing(6)
+        for sequence in sequences:
+            tile = QtWidgets.QFrame()
+            tile.setObjectName("DatasetSequencePreview")
+            tile_layout = QtWidgets.QVBoxLayout(tile)
+            tile_layout.setContentsMargins(0, 0, 0, 0)
+            tile_layout.setSpacing(0)
+            label = QtWidgets.QLabel("Checking local dataset…")
+            label.setObjectName("DatasetPreview")
+            label.setAlignment(QtCore.Qt.AlignCenter)
+            badge = QtWidgets.QLabel(sequence.title, tile)
+            badge.setObjectName("DatasetSequenceBadge")
+            badge.setAlignment(QtCore.Qt.AlignCenter)
+            tile_layout.addWidget(label, 1)
+            tile_layout.addWidget(badge, 0)
+            preview_layout.addWidget(tile, 1)
+            self.preview_labels[sequence.dataset_id] = label
+        layout.addWidget(host, 1)
+        self.title_label = QtWidgets.QLabel(" ".join(record.title.split()), host)
+        self.title_label.setObjectName("DatasetCardTitle")
+        self.title_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.title_label.adjustSize()
+        self.title_label.move(12, 12)
+        self.title_label.raise_()
+        host.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        width = min(self.title_label.sizeHint().width() + 24, max(180, self.width() - 40))
+        self.title_label.setFixedSize(width, max(38, self.title_label.sizeHint().height() + 12))
+        for dataset_id, movie in self.movies.items():
+            label = self.preview_labels[dataset_id]
+            size = QtCore.QSize(640, 360)
+            size.scale(label.size(), QtCore.Qt.KeepAspectRatio)
+            movie.setScaledSize(size)
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() == QtCore.Qt.LeftButton:
+            self.activated.emit(self.record)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def set_generating(self, sequence: DatasetRecord) -> None:
+        self.preview_labels[sequence.dataset_id].setText("Generating preview…")
+
+    def set_preview(self, sequence: DatasetRecord, path: Path, *, start: bool) -> None:
+        old = self.movies.pop(sequence.dataset_id, None)
+        if old is not None:
+            old.stop()
+            old.deleteLater()
+        label = self.preview_labels[sequence.dataset_id]
+        movie = QtGui.QMovie(str(path), b"gif", self)
+        movie.setCacheMode(QtGui.QMovie.CacheAll)
+        label.setMovie(movie)
+        self.movies[sequence.dataset_id] = movie
+        self.resizeEvent(QtGui.QResizeEvent(self.size(), self.size()))
+        if start:
+            movie.start()
+
+    def set_missing(self, sequence: DatasetRecord, reason: str) -> None:
+        self.preview_labels[sequence.dataset_id].setText(reason)
+
+    def set_error(self, sequence: DatasetRecord) -> None:
+        self.preview_labels[sequence.dataset_id].setText("Preview unavailable")
+
+    def set_animation_running(self, running: bool) -> None:
+        for movie in self.movies.values():
+            movie.start() if running else movie.stop()
+
+
 class CreateDatasetCard(QtWidgets.QFrame):
     activated = QtCore.pyqtSignal()
 
@@ -909,35 +1047,35 @@ class CreateDatasetCard(QtWidgets.QFrame):
 class DatasetGalleryPage(QtWidgets.QScrollArea):
     datasetRequested = QtCore.pyqtSignal(object)
 
-    def __init__(
-        self,
-        settings: QtCore.QSettings | None = None,
-        parent: QtWidgets.QWidget | None = None,
-    ) -> None:
+    def __init__(self, settings=None, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("DatasetGalleryPage")
         self.setWidgetResizable(True)
         self.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.registry = DatasetRegistry(settings)
-        self.cards: dict[str, DatasetCard] = {}
+        self.cards: dict[str, DatasetCard | DatasetGroupCard] = {}
+        self._preview_targets: dict[str, tuple[object, DatasetRecord]] = {}
         self._preview_jobs: dict[str, PreviewGenerationTask] = {}
         self._pending_dataset_requests: set[str] = set()
         self._preview_pool = QtCore.QThreadPool(self)
         self._preview_pool.setMaxThreadCount(1)
         self._animations_running = False
+        self._detail_content: QtWidgets.QWidget | None = None
         self._build_ui()
 
-    def _build_ui(self) -> None:
+    def _new_content(self, title_text: str) -> tuple[QtWidgets.QWidget, QtWidgets.QVBoxLayout]:
         content = QtWidgets.QWidget()
         content.setObjectName("DatasetGalleryContents")
         layout = QtWidgets.QVBoxLayout(content)
         layout.setContentsMargins(34, 26, 34, 34)
         layout.setSpacing(22)
-        title = QtWidgets.QLabel("Dataset Gallery")
+        title = QtWidgets.QLabel(title_text)
         title.setObjectName("DatasetGalleryTitle")
-        title.setSizePolicy(QtWidgets.QSizePolicy.Maximum, QtWidgets.QSizePolicy.Fixed)
         layout.addWidget(title)
+        return content, layout
 
+    def _build_ui(self) -> None:
+        self.gallery_content, layout = self._new_content("Dataset Gallery")
         self.grid = QtWidgets.QGridLayout()
         self.grid.setHorizontalSpacing(20)
         self.grid.setVerticalSpacing(20)
@@ -949,16 +1087,20 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self.create_card.activated.connect(self.create_local_dataset)
         self._position_create_card()
         layout.addLayout(self.grid, 1)
-        self.setWidget(content)
+        self.setWidget(self.gallery_content)
 
-    def _add_dataset_card(self, record: DatasetRecord) -> DatasetCard:
-        existing = self.cards.get(record.dataset_id)
-        if existing is not None:
-            existing.update_record(record)
-            return existing
-        card = DatasetCard(record)
-        card.activated.connect(self._validate_and_request_dataset)
-        card.choosePathRequested.connect(self.choose_dataset_path)
+    def _add_dataset_card(self, record: DatasetRecord):
+        sequences = dataset_sequence_records(record)
+        if len(sequences) > 1:
+            card = DatasetGroupCard(record, sequences)
+            card.activated.connect(lambda _record, r=record: self._show_sequence_choices(r))
+            for sequence in sequences:
+                self._preview_targets[sequence.dataset_id] = (card, sequence)
+        else:
+            card = DatasetCard(record)
+            card.activated.connect(self._validate_and_request_dataset)
+            card.choosePathRequested.connect(self.choose_dataset_path)
+            self._preview_targets[record.dataset_id] = (card, record)
         index = len(self.cards)
         self.cards[record.dataset_id] = card
         self.grid.addWidget(card, index // 2, index % 2)
@@ -968,17 +1110,65 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         index = len(self.cards)
         self.grid.addWidget(self.create_card, index // 2, index % 2)
 
+    def _show_sequence_choices(self, record: DatasetRecord) -> None:
+        self._cancel_preview_jobs()
+        sequences = dataset_sequence_records(record)
+        content, layout = self._new_content(record.title)
+        top = QtWidgets.QHBoxLayout()
+        back = QtWidgets.QPushButton("←  Back to Dataset Gallery")
+        back.setObjectName("DatasetGalleryBackButton")
+        back.clicked.connect(self._show_gallery_root)
+        hint = QtWidgets.QLabel("Choose a dataset sequence")
+        hint.setObjectName("DatasetSequenceHint")
+        top.addWidget(back, 0)
+        top.addStretch(1)
+        top.addWidget(hint, 0)
+        layout.insertLayout(0, top)
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(20)
+        for index, sequence in enumerate(sequences):
+            card = DatasetCard(sequence)
+            card.activated.connect(self._validate_and_request_dataset)
+            card.title_label.setText(f"Dataset {sequence.title}")
+            self._preview_targets[sequence.dataset_id] = (card, sequence)
+            grid.addWidget(card, index // 2, index % 2)
+            cached = existing_preview_path(sequence)
+            if cached is not None:
+                card.set_preview(cached, start=self._animations_running)
+            else:
+                self._start_preview(sequence, card)
+        layout.addLayout(grid, 1)
+        old = self.takeWidget()
+        if old is not self.gallery_content and old is not None:
+            old.deleteLater()
+        self._detail_content = content
+        self.setWidget(content)
+
+    def _show_gallery_root(self) -> None:
+        self._cancel_preview_jobs()
+        old = self.takeWidget()
+        if old is not None and old is not self.gallery_content:
+            old.deleteLater()
+        self._detail_content = None
+        self.setWidget(self.gallery_content)
+        self._restore_gallery_targets()
+        QtCore.QTimer.singleShot(0, self.start_missing_previews)
+
+    def _restore_gallery_targets(self) -> None:
+        for card in self.cards.values():
+            if isinstance(card, DatasetGroupCard):
+                for sequence in card.sequences:
+                    self._preview_targets[sequence.dataset_id] = (card, sequence)
+            else:
+                self._preview_targets[card.record.dataset_id] = (card, card.record)
+
     @QtCore.pyqtSlot()
     def create_local_dataset(self) -> None:
         saved = str(self.registry.settings.value(LAST_LOCAL_DATASET_KEY, "") or "")
         start = Path(saved).expanduser() if saved else Path.home()
         if not start.is_dir():
             start = Path.home()
-        selected = QtWidgets.QFileDialog.getExistingDirectory(
-            self,
-            "Create New Local Dataset",
-            str(start),
-        )
+        selected = QtWidgets.QFileDialog.getExistingDirectory(self, "Create New Local Dataset", str(start))
         if not selected:
             return
         self.registry.settings.setValue(LAST_LOCAL_DATASET_KEY, selected)
@@ -987,30 +1177,25 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         try:
             record = self.registry.add_local_dataset(Path(selected))
         except Exception as exc:
-            QtWidgets.QMessageBox.warning(
-                self,
-                "Cannot create dataset",
-                str(exc),
-            )
+            QtWidgets.QMessageBox.warning(self, "Cannot create dataset", str(exc))
             return
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        previous_task = self._preview_jobs.pop(record.dataset_id, None)
-        if previous_task is not None:
-            previous_task.cancel()
-            self._preview_pool.tryTake(previous_task)
-        card = self._add_dataset_card(record)
+        if record.dataset_id in self.cards:
+            QtWidgets.QMessageBox.information(self, "Dataset updated", "The local dataset path was updated.")
+            return
+        self._add_dataset_card(record)
         self._position_create_card()
-        self._start_preview_job(card)
+        self.start_missing_previews()
 
-    def showEvent(self, event: QtGui.QShowEvent) -> None:
+    def showEvent(self, event) -> None:
         super().showEvent(event)
         self._animations_running = True
         for card in self.cards.values():
             card.set_animation_running(True)
         QtCore.QTimer.singleShot(0, self.start_missing_previews)
 
-    def hideEvent(self, event: QtGui.QHideEvent) -> None:
+    def hideEvent(self, event) -> None:
         self._animations_running = False
         for card in self.cards.values():
             card.set_animation_running(False)
@@ -1027,126 +1212,107 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
 
     @QtCore.pyqtSlot()
     def start_missing_previews(self) -> None:
-        for dataset_id, card in self.cards.items():
+        if self.widget() is not self.gallery_content:
+            return
+        for dataset_id, (target, record) in list(self._preview_targets.items()):
             if dataset_id in self._preview_jobs:
                 continue
-            if card.movie is None:
-                card.set_checking()
-            self._start_preview_job(card)
+            if isinstance(target, DatasetCard) and target.movie is not None:
+                continue
+            if isinstance(target, DatasetGroupCard) and dataset_id in target.movies:
+                continue
+            self._start_preview(record, target)
 
-    def _start_preview_job(self, card: DatasetCard) -> None:
-        task = PreviewGenerationTask(card.record)
+    def _start_preview(self, record: DatasetRecord, target) -> None:
+        task = PreviewGenerationTask(record)
         task.signals.finished.connect(self._preview_finished)
         task.signals.missing.connect(self._preview_missing)
         task.signals.failed.connect(self._preview_failed)
-        self._preview_jobs[card.record.dataset_id] = task
+        self._preview_targets[record.dataset_id] = (target, record)
+        self._preview_jobs[record.dataset_id] = task
+        if isinstance(target, DatasetCard):
+            target.set_generating()
+        else:
+            target.set_generating(record)
         self._preview_pool.start(task)
 
     @QtCore.pyqtSlot(object)
     def _validate_and_request_dataset(self, record: DatasetRecord) -> None:
-        dataset_id = record.dataset_id
-        if dataset_id in self._pending_dataset_requests:
+        if record.dataset_id in self._pending_dataset_requests:
             return
-        jobs = list(self._preview_jobs.items())
-        self._preview_jobs.clear()
-        for _key, task in jobs:
-            task.cancel()
-            self._preview_pool.tryTake(task)
-        self._pending_dataset_requests.clear()
-        self._pending_dataset_requests.add(dataset_id)
-        card = self.cards.get(dataset_id)
-        if card is not None:
-            self._start_preview_job(card)
+        self._cancel_preview_jobs()
+        self._pending_dataset_requests.add(record.dataset_id)
+        target = self._preview_targets.get(record.dataset_id)
+        if target is None:
+            return
+        self._start_preview(record, target[0])
 
-    def _current_preview_job(
-        self,
-        dataset_id: str,
-        request_id: str,
-    ) -> tuple[PreviewGenerationTask, DatasetCard] | None:
+    def _current_preview_job(self, dataset_id: str, request_id: str):
         task = self._preview_jobs.get(dataset_id)
-        card = self.cards.get(dataset_id)
-        if (
-            task is None
-            or card is None
-            or task.request_id != request_id
-            or task.record != card.record
-        ):
+        target = self._preview_targets.get(dataset_id)
+        if task is None or target is None or task.request_id != request_id or task.record != target[1]:
             return None
-        return task, card
+        return task, target[0], target[1]
 
     @QtCore.pyqtSlot(str, str, str)
     def _preview_finished(self, dataset_id: str, request_id: str, path: str) -> None:
         current = self._current_preview_job(dataset_id, request_id)
         if current is None:
             return
-        _task, card = current
+        _task, target, record = current
         self._preview_jobs.pop(dataset_id, None)
-        card.set_preview(Path(path), start=self._animations_running)
+        if isinstance(target, DatasetCard):
+            target.set_preview(Path(path), start=self._animations_running)
+        else:
+            target.set_preview(record, Path(path), start=self._animations_running)
         if dataset_id in self._pending_dataset_requests:
             self._pending_dataset_requests.discard(dataset_id)
-            self.datasetRequested.emit(card.record)
+            self.datasetRequested.emit(record)
 
     @QtCore.pyqtSlot(str, str, str)
     def _preview_missing(self, dataset_id: str, request_id: str, reason: str) -> None:
         current = self._current_preview_job(dataset_id, request_id)
         if current is None:
             return
-        _task, card = current
+        _task, target, record = current
         self._preview_jobs.pop(dataset_id, None)
         self._pending_dataset_requests.discard(dataset_id)
-        card.set_path_missing(reason)
+        if isinstance(target, DatasetCard):
+            target.set_path_missing(reason)
+        else:
+            target.set_missing(record, reason)
 
     @QtCore.pyqtSlot(str, str, str)
     def _preview_failed(self, dataset_id: str, request_id: str, details: str) -> None:
         current = self._current_preview_job(dataset_id, request_id)
         if current is None:
             return
-        _task, card = current
+        _task, target, record = current
         self._preview_jobs.pop(dataset_id, None)
         self._pending_dataset_requests.discard(dataset_id)
-        card.set_path_available()
-        card.set_preview_error()
+        if isinstance(target, DatasetCard):
+            target.set_path_available()
+            target.set_preview_error()
+        else:
+            target.set_error(record)
         print(f"Dataset preview failed for {dataset_id}:\n{details}")
 
     @QtCore.pyqtSlot(str)
     def choose_dataset_path(self, dataset_id: str) -> None:
         card = self.cards.get(dataset_id)
-        if card is None:
+        if not isinstance(card, DatasetCard):
             return
         current = card.record.tiff_path
-        start = (
-            current
-            if current.is_dir()
-            else next(
-                (parent for parent in current.parents if parent.is_dir()),
-                Path.home(),
-            )
-        )
-        selected = QtWidgets.QFileDialog.getExistingDirectory(
-            self,
-            f"Choose TIFF folder for {card.record.title.replace(chr(10), ' ')}",
-            str(start),
-        )
+        start = current if current.is_dir() else next((p for p in current.parents if p.is_dir()), Path.home())
+        selected = QtWidgets.QFileDialog.getExistingDirectory(self, f"Choose TIFF folder for {card.record.title}", str(start))
         if not selected:
             return
-        directory = Path(selected)
         try:
-            discovery = discover_local_dataset(directory)
+            discovery = discover_local_dataset(Path(selected))
         except Exception as exc:
-            QtWidgets.QMessageBox.warning(
-                self,
-                "No TIFF frames",
-                str(exc),
-            )
+            QtWidgets.QMessageBox.warning(self, "No TIFF frames", str(exc))
             return
-        previous_task = self._preview_jobs.pop(dataset_id, None)
-        if previous_task is not None:
-            previous_task.cancel()
-            self._preview_pool.tryTake(previous_task)
-        self._pending_dataset_requests.discard(dataset_id)
-        updated = self.registry.update_tiff_directory(
-            dataset_id,
-            discovery.tiff_directory,
-        )
+        updated = self.registry.update_tiff_directory(dataset_id, discovery.tiff_directory)
         card.update_record(updated)
+        self._preview_targets[dataset_id] = (card, updated)
         self.start_missing_previews()

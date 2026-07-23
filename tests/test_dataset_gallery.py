@@ -24,11 +24,14 @@ from celluniverse_napari_app.dataset_gallery import (
     DATASET_SETTINGS_KEY,
     CreateDatasetCard,
     DatasetCard,
+    DatasetGalleryPage,
+    DatasetGroupCard,
     DatasetPreparationTask,
     DatasetRecord,
     DatasetRegistry,
     PreviewGenerationTask,
     existing_preview_path,
+    dataset_sequence_records,
     tiff_files,
 )
 from celluniverse_napari_app.dataset_ground_truth import (
@@ -221,6 +224,55 @@ class DatasetGalleryTests(unittest.TestCase):
         self.assertTrue(created.dataset_id.startswith("local_"))
         self.assertEqual(created.title, "My Cell")
         self.assertEqual(restored.tiff_path, frames)
+
+    def test_numeric_sibling_folders_are_independent_dataset_sequences(self) -> None:
+        parent = self.root / "A549"
+        for sequence in ("01", "02"):
+            folder = parent / sequence
+            folder.mkdir(parents=True)
+            tifffile.imwrite(
+                folder / "t000.tif",
+                np.ones((3, 8, 9), dtype=np.uint16),
+                photometric="minisblack",
+            )
+        (parent / "Fluo-C3DH-A549_Training_DataSet").mkdir()
+        record = DatasetRecord("a549", "A549", str(parent / "01"))
+
+        sequences = dataset_sequence_records(record)
+
+        self.assertEqual([item.title for item in sequences], ["01", "02"])
+        self.assertEqual([item.tiff_path for item in sequences], [parent / "01", parent / "02"])
+        self.assertEqual(len({item.dataset_id for item in sequences}), 2)
+
+    def test_each_numeric_sequence_uses_its_matching_ground_truth(self) -> None:
+        parent = self.root / "HL60"
+        for sequence in ("01", "02"):
+            frames = parent / sequence
+            ground_truth = parent / f"{sequence}_GT" / "TRA"
+            frames.mkdir(parents=True)
+            ground_truth.mkdir(parents=True)
+            tifffile.imwrite(frames / "t000.tif", np.ones((3, 8, 9), dtype=np.uint16))
+            tifffile.imwrite(ground_truth / "man_track000.tif", np.ones((3, 8, 9), dtype=np.uint16))
+        sequences = dataset_sequence_records(DatasetRecord("hl60", "HL60", str(parent / "01")))
+
+        self.assertEqual(sequences[0].ground_truth, parent / "01_GT")
+        self.assertEqual(sequences[1].ground_truth, parent / "02_GT")
+
+    def test_gallery_uses_one_group_card_for_two_sequences(self) -> None:
+        parent = self.root / "A549"
+        for sequence in ("01", "02"):
+            folder = parent / sequence
+            folder.mkdir(parents=True)
+            tifffile.imwrite(folder / "t000.tif", np.ones((3, 8, 9), dtype=np.uint16))
+        record = DatasetRecord("a549", "A549", str(parent / "01"))
+        self.settings.setValue(DATASET_SETTINGS_KEY, json.dumps([record.__dict__]))
+        page = DatasetGalleryPage(self.settings)
+        try:
+            card = page.cards["a549"]
+            self.assertIsInstance(card, DatasetGroupCard)
+            self.assertEqual(len(card.preview_labels), 2)
+        finally:
+            page.close()
 
     def test_preview_task_creates_a_multiframe_gif(self) -> None:
         source = self.root / "frames"
