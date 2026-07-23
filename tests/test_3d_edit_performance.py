@@ -173,6 +173,17 @@ class EditLayerPerformanceTests(unittest.TestCase):
             self.assertEqual(editor._selected_control_points(), ([], [], []))
             self.assertFalse(editor._drag_update_enabled)
             self.assertIsNone(editor._dragging_control_point)
+            centers = editor.napari_viewer.layers["manual cell centers"]
+            self.assertEqual(len(centers.data), len(editor.cells))
+            self.assertTrue(centers.visible)
+
+            editor.center_visibility_button.setChecked(False)
+            editor.toggle_cell_centers()
+            self.assertFalse(centers.visible)
+            editor.center_visibility_button.setChecked(True)
+            editor.toggle_cell_centers()
+            self.assertTrue(centers.visible)
+            self.assertEqual(len(centers.data), len(editor.cells))
 
             # Later UI refreshes and edit mode switches must not recreate a
             # hidden shell's anchors or make them draggable again.

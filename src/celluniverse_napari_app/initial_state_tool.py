@@ -5113,6 +5113,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._stop_control_drag()
                 self._remove_napari_layer("selected 3D center and XYZ handles")
                 self._last_control_data = None
+                # Normally the selected center is supplied by the control
+                # layer. Once that layer is removed, put it back into the
+                # regular center layer so shell display never controls whether
+                # a cell center is visible.
+                self._sync_center_point_layer(self._layer_scale())
                 for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
                     if layer_name in self.napari_viewer.layers:
                         self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", False)
@@ -5202,13 +5207,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         if LEGACY_FINALIZED_CENTER_LAYER_NAME in self.napari_viewer.layers:
             self._remove_napari_layer(LEGACY_FINALIZED_CENTER_LAYER_NAME)
-        # The selected center already lives in the tiny control layer.  Keeping
-        # it out of this static layer means a live drag never uploads all N
-        # centers just to move one point.
+        # During ellipsoid editing the selected center already lives in the
+        # tiny control layer. When shells are hidden that layer is removed, so
+        # include the selected center here and keep center display independent.
+        selected_center_uses_control_layer = self._ellipsoid_shells_visible()
         center_items = [
             (index, cell)
             for index, cell in enumerate(self.cells)
-            if index != self.selected_index
+            if not selected_center_uses_control_layer or index != self.selected_index
         ]
         center_cells = [cell for _, cell in center_items]
         self._center_layer_cell_indices = [index for index, _ in center_items]
