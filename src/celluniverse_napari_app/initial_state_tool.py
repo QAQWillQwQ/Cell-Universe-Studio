@@ -7034,11 +7034,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """Cancel point selection visuals and make the volume own the next drag."""
         self._stop_control_drag()
         self._clear_napari_point_selection_box()
-        # Napari 0.5 treats a 4D time series as 2D in its default double-click
-        # zoom callback and can replace the 3D center with a depth of zero.
-        # Re-anchor every camera drag so both 3D TIFFs and 4D TIFF folders orbit
-        # around the physical midpoint of their current volume.
-        self._center_napari_camera_on_volume()
+        # Keep the camera center exactly where the user left it.  In
+        # particular, Shift + drag changes this center to pan the 3D view; a
+        # later click must not re-anchor it to the volume midpoint.  The custom
+        # double-click zoom callback handles Napari's 4D center workaround at
+        # the point where that workaround is actually needed.
         # Reapply view mode even when the stored mode already says view.  A
         # layer refresh can change the active layer independently, so checking
         # only _interaction_mode can leave a Points layer active by mistake.
