@@ -129,8 +129,7 @@ Manual initial cell setup now uses an embedded 3D editing workflow:
 - Current auto import uses the Cell Lumen center plus `majorRadius`, `bRadius`, and `minorRadius`. Full rotated PCA ellipsoid import still needs the algorithm side to output orientation angles, or the app needs a later rotation editor.
 - The ellipsoid rings default to full opacity and can be adjusted with a slider or hidden with one button. Dense auto detection frames use low detail cached background rings, while the selected cell keeps a separate editable ring and boundary handles so list selection and dragging do not redraw every detected cell.
 - `W/A/S/D` moves in XY, `Q/E` moves in Z, `Shift` makes the movement step larger, `+/-` changes the selected cell size, and `Enter` finishes the selected cell.
-- `Initial_frame.csv` stores the center and three ellipsoid radii in the format expected by the C++ algorithm. The Z radius is saved in the scaled optimizer space. `Initial_frame_manual_shapes.csv` keeps the raw napari display radii plus extra editing metadata for review and reload.
-- A newly divided daughter pair is saved as two matched cells and also exports `Initial_frame_daughter_pairs.csv` with the pair id and center distance.
+- `Initial_frame.csv` is the single complete initial file. It contains C++ ready Z coordinates and radii, raw 3D review coordinates and radii, voxel calibration, rotations, pair information, completion state, and notes. It can be imported into Cell Initializer to redraw and correct the editable ellipsoids against the TIFF frame.
 
 ```bash
 celluniverse-review review --frame 168 --run "/Volumes/T9/🦠Cell Universe/🟣Output/✅C.elegans_developing embryo 11.76G/✅168_278cells_PASS278of278_PASS_pca_center_anchor_lock_03901_20260527" --cells "/Volumes/T9/🦠Cell Universe/🟣Output/✅C.elegans_developing embryo 11.76G/✅168_278cells_PASS278of278_PASS_pca_center_anchor_lock_03901_20260527/cells.csv"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import csv
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,7 @@ from celluniverse_napari_app.initial_state_tool import (
     FullscreenToolButton,
     GALLERY_GT_LAYER_NAME,
     InitialStateBuilder,
+    ManualCell,
     NapariToolsButton,
     ViewerHostFrame,
     WheelSafeDoubleSpinBox,
@@ -316,6 +318,71 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(imported, 4)
         self.assertEqual(len(self.editor.cells), 4)
         self.assertTrue(all(cell.c == 8.0 for cell in self.editor.cells))
+
+    def test_full_initial_csv_keeps_editable_3d_data_and_algorithm_values(self) -> None:
+        output = Path(self.settings_dir.name) / "initials"
+        self.editor.output_dir.setText(str(output))
+        self.editor.frame_spin.setValue(2)
+        self.editor.voxel_x.setValue(1.0)
+        self.editor.voxel_y.setValue(1.0)
+        self.editor.voxel_z.setValue(7.0)
+        self.editor.cells = [
+            ManualCell(
+                name="SPIMA_t002_cell_001",
+                frame=2,
+                category="mature",
+                z=29.915234,
+                y=107.302032,
+                x=235.762650,
+                a=18.855515,
+                b=18.027359,
+                c=4.658301,
+                theta_z=12.5,
+                finalized=True,
+                notes="reviewed",
+            )
+        ]
+        with (
+            patch.object(QtWidgets.QMessageBox, "information"),
+            patch.object(self.editor, "_reset_workspace_after_successful_save"),
+        ):
+            self.editor.save_csv()
+
+        csv_path = output / "Initial_002.csv"
+        with csv_path.open(newline="", encoding="utf-8") as handle:
+            row = next(csv.DictReader(handle))
+        self.assertEqual(set((output).glob("Initial_002*.csv")), {csv_path})
+        self.assertEqual(float(row["z"]), 209.406638)
+        self.assertEqual(float(row["cRadius"]), 32.608107)
+        self.assertEqual(float(row["displayZ"]), 29.915234)
+        self.assertEqual(float(row["displayCRadius"]), 4.658301)
+
+        self.editor.cells = []
+        self.editor.load_initial_csv(csv_path)
+        restored = self.editor.cells[0]
+        self.assertEqual(self.editor.frame_spin.value(), 2)
+        self.assertAlmostEqual(restored.z, 29.915234)
+        self.assertAlmostEqual(restored.c, 4.658301)
+        self.assertAlmostEqual(restored.theta_z, 12.5)
+        self.assertEqual(restored.notes, "reviewed")
+        self.assertTrue(restored.finalized)
+
+    def test_old_manual_shapes_csv_still_reopens_with_raw_z_radius(self) -> None:
+        csv_path = Path(self.settings_dir.name) / "Initial_002_manual_shapes.csv"
+        csv_path.write_text(
+            "cellType,z,y,x,name,file,manualCategory,aRadius,bRadius,cRadius,theta_x,theta_y,theta_z,voxel_size_x,voxel_size_y,voxel_size_z,finalized,notes\n"
+            "Cell type 1,29.5,107,235,cell_a,t002.tif,mature cell,18,17,4.5,0,0,9,1,1,7,1,old review\n",
+            encoding="utf-8",
+        )
+
+        self.editor.load_initial_csv(csv_path)
+
+        cell = self.editor.cells[0]
+        self.assertEqual(self.editor.frame_spin.value(), 2)
+        self.assertAlmostEqual(cell.z, 29.5)
+        self.assertAlmostEqual(cell.c, 4.5)
+        self.assertAlmostEqual(cell.theta_z, 9.0)
+        self.assertEqual(self.editor.voxel_z.value(), 7.0)
 
     def test_annotation_centroids_and_unique_nearest_matches(self) -> None:
         mask = np.zeros((4, 8, 10), dtype=np.uint16)

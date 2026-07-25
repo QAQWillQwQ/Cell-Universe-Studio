@@ -1999,7 +1999,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         input_buttons_layout.setSpacing(8)
         input_buttons_layout.addWidget(choose_tif)
         input_buttons_layout.addWidget(choose_tiff_folder)
-        load_initial = QtWidgets.QPushButton("Load initial CSV")
+        load_initial = QtWidgets.QPushButton("Import Initial CSV for 3D Review")
+        load_initial.setToolTip(
+            "Import a saved Initial CSV, redraw its editable 3D ellipsoids, and correct it against the loaded TIFF frame."
+        )
         load_initial.clicked.connect(self.choose_initial_csv)
         open_napari = QtWidgets.QPushButton("Open 3D Napari Adjuster")
         open_napari.clicked.connect(self.open_napari_adjuster)
@@ -2311,7 +2314,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         choose_output = QtWidgets.QPushButton("Choose folder")
         choose_output.setMaximumWidth(118)
         choose_output.clicked.connect(self.choose_output_dir)
-        save_btn = QtWidgets.QPushButton("Save Initial_frame.csv")
+        save_btn = QtWidgets.QPushButton("Save Full Initial CSV")
         save_btn.setMaximumWidth(210)
         save_btn.clicked.connect(self.save_csv)
         save_path_row = QtWidgets.QHBoxLayout()
@@ -3565,7 +3568,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.output_dir.setText(path)
 
     def choose_initial_csv(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load initial CSV", "", "CSV files (*.csv);;All files (*)")
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self,
+            "Import Initial CSV for 3D Review",
+            "",
+            "CSV files (*.csv);;All files (*)",
+        )
         if not path:
             return
         self.load_initial_csv(Path(path))
@@ -4738,10 +4746,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def load_initial_csv(self, path: Path) -> None:
         loaded: list[ManualCell] = []
         frame = self.frame_spin.value()
-        match = "".join(ch if ch.isdigit() else " " for ch in path.stem).split()
-        if match:
-            frame = int(match[-1])
-            self.frame_spin.setValue(frame)
         with path.open("r", newline="", encoding="utf-8-sig") as handle:
             reader = csv.DictReader(handle)
             required = {"cellType", "z", "y", "x"}
@@ -4752,36 +4756,81 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "Initial CSV must contain cellType,z,y,x columns.",
                 )
                 return
-            for row_index, row in enumerate(reader, start=1):
+            rows = list(reader)
+            fieldnames = set(reader.fieldnames)
+        if not rows:
+            QtWidgets.QMessageBox.warning(self, "Empty CSV", "The selected Initial CSV has no cell rows.")
+            return
+
+        def number(row: dict[str, str], *keys: str, default: float) -> float:
+            for key in keys:
+                value = (row.get(key) or "").strip()
+                if value:
+                    return float(value)
+            return default
+
+        first = rows[0]
+        try:
+            saved_voxels = tuple(number(first, f"voxel_size_{axis}", default=0.0) for axis in ("x", "y", "z"))
+            if all(value > 0.0 for value in saved_voxels):
+                for spin, value in zip((self.voxel_x, self.voxel_y, self.voxel_z), saved_voxels):
+                    spin.blockSignals(True)
+                    spin.setValue(value)
+                    spin.blockSignals(False)
+                self._manual_voxel_axes = {"x", "y", "z"}
+                self._voxel_scale_origin = "imported Initial CSV"
+
+            source_frame = (first.get("file") or first.get("filePath") or "").strip()
+            match = "".join(ch if ch.isdigit() else " " for ch in source_frame or path.stem).split()
+            if match:
+                frame = int(match[-1])
+                self.frame_spin.setValue(frame)
+
+            category_by_label = {value.casefold(): key for key, value in CATEGORY_LABELS.items()}
+            full_review_format = "displayCRadius" in fieldnames
+            old_review_format = "theta_x" in fieldnames and not full_review_format
+            z_scale = self.z_display_scale()
+            for row_index, row in enumerate(rows, start=1):
                 cell_type = (row.get("cellType") or "").strip()
-                lowered = cell_type.lower()
-                if "type 2" in lowered:
-                    category = "split"
-                    name = f"S{row_index:03d}"
-                elif "type 3" in lowered:
-                    category = "pre_split"
-                    name = f"P{row_index:03d}"
-                else:
-                    category = "mature"
-                    name = f"M{row_index:03d}"
+                category = category_by_label.get((row.get("manualCategory") or "").strip().casefold(), "")
+                if not category:
+                    lowered = cell_type.lower()
+                    category = "split" if "type 2" in lowered else "pre_split" if "type 3" in lowered else "mature"
+                prefix = {"mature": "M", "split": "S", "pre_split": "P"}[category]
+                default_name = f"{prefix}{row_index:03d}"
+                saved_c = number(row, "cRadius", "minorRadius", "radiusC", default=8.0)
+                display_c = number(row, "displayCRadius", default=saved_c)
+                if not full_review_format and not old_review_format:
+                    display_c /= z_scale
+                finalized_text = (row.get("finalized") or "").strip()
                 loaded.append(
                     ManualCell(
-                        name=(row.get("name") or row.get("cellName") or name).strip(),
+                        name=(row.get("name") or row.get("cellName") or default_name).strip(),
                         frame=frame,
                         category=category,
-                        z=float(row["z"]),
-                        y=float(row["y"]),
-                        x=float(row["x"]),
-                        a=float(row.get("aRadius") or row.get("majorRadius") or row.get("radiusA") or 13.0),
-                        b=float(row.get("bRadius") or row.get("radiusB") or row.get("middleRadius") or row.get("aRadius") or 13.0),
-                        c=float(row.get("cRadius") or row.get("minorRadius") or row.get("radiusC") or 8.0),
+                        z=number(row, "displayZ", "z", default=0.0),
+                        y=number(row, "y", default=0.0),
+                        x=number(row, "x", default=0.0),
+                        a=number(row, "aRadius", "majorRadius", "radiusA", default=13.0),
+                        b=number(row, "bRadius", "radiusB", "middleRadius", "aRadius", default=13.0),
+                        c=display_c,
+                        theta_x=number(row, "theta_x", default=0.0),
+                        theta_y=number(row, "theta_y", default=0.0),
+                        theta_z=number(row, "theta_z", default=0.0),
                         pair_id=(row.get("pairId") or "").strip(),
                         pair_role=(row.get("pairRole") or "").strip(),
                         order=row_index,
-                        finalized=True,
-                        notes=f"loaded from {path.name}",
+                        finalized=(
+                            finalized_text not in {"0", "false", "False"}
+                            if finalized_text
+                            else (row.get("isTrash") or "0").strip() in {"0", "false", "False"}
+                        ),
+                        notes=(row.get("notes") or f"loaded from {path.name}").strip(),
                     )
                 )
+        except (TypeError, ValueError) as exc:
+            QtWidgets.QMessageBox.warning(self, "Invalid CSV", f"Cannot read Initial CSV values:\n{exc}")
+            return
         self.cells = loaded
         self._cell_counter = len([cell for cell in loaded if cell.category != "split"]) + 1
         self._pair_counter = max(1, len([cell for cell in loaded if cell.category == "split"]) // 2 + 1)
@@ -7127,9 +7176,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         frame = self.frame_spin.value()
         z_scale = self.z_display_scale()
         initial_output = output_dir / f"Initial_{frame:03d}.csv"
-        shape_output = output_dir / f"Initial_{frame:03d}_manual_shapes.csv"
-        pair_output = output_dir / f"Initial_{frame:03d}_daughter_pairs.csv"
-        initial_fieldnames = [
+        fieldnames = [
             "file",
             "name",
             "cellType",
@@ -7139,82 +7186,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "aRadius",
             "bRadius",
             "cRadius",
+            "displayZ",
+            "displayCRadius",
             "pairId",
             "pairRole",
             "manualCategory",
             "isTrash",
-        ]
-        with initial_output.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=initial_fieldnames)
-            writer.writeheader()
-            for cell in self.cells:
-                writer.writerow(
-                    {
-                        "file": f"t{frame:03d}.tif",
-                        "name": cell.name,
-                        "cellType": cell.cell_type,
-                        "z": f"{cell.z:.6f}",
-                        "y": f"{cell.y:.6f}",
-                        "x": f"{cell.x:.6f}",
-                        "aRadius": f"{cell.a:.6f}",
-                        "bRadius": f"{cell.b:.6f}",
-                        "cRadius": f"{cell.c * z_scale:.6f}",
-                        "pairId": cell.pair_id,
-                        "pairRole": cell.pair_role,
-                        "manualCategory": CATEGORY_LABELS[cell.category],
-                        "isTrash": "0",
-                    }
-                )
-
-        pair_rows: list[dict[str, str]] = []
-        for pair_id in sorted({cell.pair_id for cell in self.cells if cell.pair_id}):
-            pair_cells = [cell for cell in self.cells if cell.pair_id == pair_id]
-            left = next((cell for cell in pair_cells if cell.pair_role == "left"), None)
-            right = next((cell for cell in pair_cells if cell.pair_role == "right"), None)
-            if left is None or right is None:
-                continue
-            distance = math.sqrt((left.x - right.x) ** 2 + (left.y - right.y) ** 2 + (left.z - right.z) ** 2)
-            pair_rows.append(
-                {
-                    "pairId": pair_id,
-                    "leftName": left.name,
-                    "rightName": right.name,
-                    "leftCellType": left.cell_type,
-                    "rightCellType": right.cell_type,
-                    "leftX": f"{left.x:.6f}",
-                    "leftY": f"{left.y:.6f}",
-                    "leftZ": f"{left.z:.6f}",
-                    "rightX": f"{right.x:.6f}",
-                    "rightY": f"{right.y:.6f}",
-                    "rightZ": f"{right.z:.6f}",
-                    "centerDistance": f"{distance:.6f}",
-                }
-            )
-        if pair_rows:
-            with pair_output.open("w", newline="", encoding="utf-8") as handle:
-                writer = csv.DictWriter(handle, fieldnames=list(pair_rows[0].keys()))
-                writer.writeheader()
-                writer.writerows(pair_rows)
-        else:
-            try:
-                if pair_output.exists():
-                    pair_output.unlink()
-            except Exception as exc:
-                self._log_napari_error("remove_stale_pair_csv", exc)
-
-        fieldnames = [
-            "cellType",
-            "z",
-            "y",
-            "x",
-            "name",
-            "file",
-            "manualCategory",
-            "pairId",
-            "pairRole",
-            "aRadius",
-            "bRadius",
-            "cRadius",
             "theta_x",
             "theta_y",
             "theta_z",
@@ -7224,24 +7201,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "finalized",
             "notes",
         ]
-        with shape_output.open("w", newline="", encoding="utf-8") as handle:
+        with initial_output.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=fieldnames)
             writer.writeheader()
             for cell in self.cells:
                 writer.writerow(
                     {
+                        "file": f"t{frame:03d}.tif",
+                        "name": cell.name,
                         "cellType": cell.cell_type,
-                        "z": f"{cell.z:.6f}",
+                        "z": f"{cell.z * z_scale:.6f}",
                         "y": f"{cell.y:.6f}",
                         "x": f"{cell.x:.6f}",
-                        "name": cell.name,
-                        "file": f"t{frame:03d}.tif",
-                        "manualCategory": CATEGORY_LABELS[cell.category],
-                        "pairId": cell.pair_id,
-                        "pairRole": cell.pair_role,
                         "aRadius": f"{cell.a:.6f}",
                         "bRadius": f"{cell.b:.6f}",
-                        "cRadius": f"{cell.c:.6f}",
+                        "cRadius": f"{cell.c * z_scale:.6f}",
+                        "displayZ": f"{cell.z:.6f}",
+                        "displayCRadius": f"{cell.c:.6f}",
+                        "pairId": cell.pair_id,
+                        "pairRole": cell.pair_role,
+                        "manualCategory": CATEGORY_LABELS[cell.category],
+                        "isTrash": "0",
                         "theta_x": f"{cell.theta_x:.6f}",
                         "theta_y": f"{cell.theta_y:.6f}",
                         "theta_z": f"{cell.theta_z:.6f}",
@@ -7253,12 +7233,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     }
                 )
         message = (
-            f"Saved CellUniverse initial CSV with center and C++ ready ellipsoid radii:\n{initial_output}\n\n"
-            f"Saved manual editing metadata with raw napari display radii for review and reload:\n{shape_output}"
+            f"Saved one complete Initial CSV:\n{initial_output}\n\n"
+            "It contains C++ ready Z values and radii together with the raw 3D display values, "
+            "voxel calibration, rotations, pair information, completion state, and notes.\n\n"
+            "The current 3D workspace will be cleared after you close this message."
         )
-        if pair_rows:
-            message += f"\n\nSaved daughter pair matching table:\n{pair_output}"
-        message += "\n\nThe current 3D workspace will be cleared after you close this message."
         QtWidgets.QMessageBox.information(self, "Saved", message)
         self._reset_workspace_after_successful_save()
 
