@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import traceback
+import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -1011,8 +1012,47 @@ def _tiff_resolution_micrometres(tif: object) -> dict[str, tuple[float, str]]:
         return {}
 
 
+def _nearby_xml_voxel_size(path: Path) -> dict[str, tuple[float, str]]:
+    """Read one unambiguous XYZ calibration from nearby dataset XML files."""
+
+    parent = Path(path).expanduser().parent
+    candidates = sorted(
+        {
+            *parent.glob("*.xml"),
+            *parent.glob("*/*.xml"),
+        }
+    )
+    calibrations: dict[tuple[float, float], list[Path]] = {}
+    for candidate in candidates:
+        try:
+            root = ET.parse(candidate).getroot()
+        except (ET.ParseError, OSError):
+            continue
+        for element in root.iter():
+            if element.tag.rsplit("}", 1)[-1].casefold() != "resolution":
+                continue
+            xy_value = _positive_float(element.attrib.get("xyRes"))
+            z_value = _positive_float(element.attrib.get("zRes"))
+            if xy_value is None or z_value is None:
+                continue
+            key = (round(xy_value, 12), round(z_value, 12))
+            calibrations.setdefault(key, []).append(candidate)
+
+    # Conflicting sidecars are not safe to guess between.  A repeated value in
+    # original and edited XML files is still one unambiguous calibration.
+    if len(calibrations) != 1:
+        return {}
+    (xy_value, z_value), sources = next(iter(calibrations.items()))
+    source_name = sorted(sources)[0].name
+    return {
+        "x": (xy_value, f"x={xy_value:.4g} from dataset XML {source_name}"),
+        "y": (xy_value, f"y={xy_value:.4g} from dataset XML {source_name}"),
+        "z": (z_value, f"z={z_value:.4g} from dataset XML {source_name}"),
+    }
+
+
 def read_tiff_voxel_size_metadata(path: Path) -> dict[str, tuple[float, str]]:
-    """Read calibrated TIFF voxel sizes in micrometres without guessing missing axes."""
+    """Read calibrated TIFF or nearby dataset voxel sizes without guessing."""
 
     metadata_values: dict[str, tuple[float, str]] = {}
     try:
@@ -1042,6 +1082,8 @@ def read_tiff_voxel_size_metadata(path: Path) -> dict[str, tuple[float, str]]:
                 metadata_values.setdefault(axis, value)
     except Exception:
         return {}
+    for axis, value in _nearby_xml_voxel_size(path).items():
+        metadata_values.setdefault(axis, value)
     return metadata_values
 
 

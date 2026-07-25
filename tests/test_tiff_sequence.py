@@ -124,6 +124,45 @@ class TiffSequenceDiscoveryTests(unittest.TestCase):
             self.assertIn("y", metadata)
             self.assertNotIn("z", metadata)
 
+    def test_single_spima_tiff_uses_nearby_dataset_xml_calibration(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dataset_dir = Path(directory) / "Pos1" / "SPIMA"
+            metadata_dir = dataset_dir / "SPIMA"
+            metadata_dir.mkdir(parents=True)
+            path = dataset_dir / "SPIMA_t002.tif"
+            write_stack(path, 1, shape=(50, 328, 1000))
+            (metadata_dir / "SPIMA_emb1.xml").write_text(
+                '<embryo><resolution xyRes="0.1625" zRes="0.65" planeEnd="296"/></embryo>',
+                encoding="utf-8",
+            )
+            (metadata_dir / "SPIMA_emb1_edited.xml").write_text(
+                '<embryo><resolution xyRes="0.1625" zRes="0.65" planeEnd="296"/></embryo>',
+                encoding="utf-8",
+            )
+
+            metadata = read_tiff_voxel_size_metadata(path)
+            self.assertEqual(tuple(metadata[axis][0] for axis in ("x", "y", "z")), (0.1625, 0.1625, 0.65))
+            self.assertIn("dataset XML", metadata["z"][1])
+
+    def test_conflicting_nearby_xml_calibrations_are_not_guessed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dataset_dir = Path(directory) / "SPIMA"
+            metadata_dir = dataset_dir / "metadata"
+            metadata_dir.mkdir(parents=True)
+            path = dataset_dir / "SPIMA_t002.tif"
+            write_stack(path, 1)
+            (metadata_dir / "first.xml").write_text(
+                '<embryo><resolution xyRes="0.1625" zRes="0.65"/></embryo>',
+                encoding="utf-8",
+            )
+            (metadata_dir / "second.xml").write_text(
+                '<embryo><resolution xyRes="0.2" zRes="1.0"/></embryo>',
+                encoding="utf-8",
+            )
+
+            metadata = read_tiff_voxel_size_metadata(path)
+            self.assertEqual(metadata, {})
+
     def test_natural_sort_orders_t1_t2_t10(self) -> None:
         paths = [Path("t10.tif"), Path("t2.tif"), Path("t1.tif")]
         self.assertEqual(
@@ -297,6 +336,28 @@ class TiffSequenceEditorTests(unittest.TestCase):
             self.assertEqual(editor.volume.shape, (3, 5, 7))
             self.assertEqual(editor.sequence_slider.minimum(), 0)
             self.assertEqual(editor.sequence_slider.maximum(), 2)
+        finally:
+            editor.close()
+
+    def test_single_spima_tiff_applies_nearby_dataset_xml_calibration(self) -> None:
+        dataset_dir = self.root / "Pos1" / "SPIMA"
+        metadata_dir = dataset_dir / "SPIMA"
+        metadata_dir.mkdir(parents=True)
+        path = dataset_dir / "SPIMA_t002.tif"
+        write_stack(path, 1, shape=(50, 328, 1000))
+        (metadata_dir / "SPIMA_emb1.xml").write_text(
+            '<embryo><resolution xyRes="0.1625" zRes="0.65" planeEnd="296"/></embryo>',
+            encoding="utf-8",
+        )
+
+        editor = self.make_editor()
+        try:
+            editor.load_tif(path)
+            # The compact UI displays voxel values to three decimal places.
+            self.assertAlmostEqual(editor.voxel_x.value(), 0.163)
+            self.assertAlmostEqual(editor.voxel_y.value(), 0.163)
+            self.assertAlmostEqual(editor.voxel_z.value(), 0.65)
+            self.assertIn("dataset XML", editor.voxel_status.text())
         finally:
             editor.close()
 
