@@ -516,6 +516,25 @@ class EditLayerPerformanceTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_rotation_mode_rejects_control_anchor_resize_or_center_move(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            cell = editor.selected_cell
+            original = (cell.x, cell.y, cell.z, cell.a, cell.b, cell.c)
+            control = editor.napari_viewer.layers["selected 3D center and XYZ handles"]
+            self.assertTrue(editor.toggle_cell_rotation_mode())
+
+            tampered = np.asarray(control.data, dtype=float).copy()
+            tampered[0] += np.asarray([4.0, 8.0, 12.0])
+            tampered[1] += np.asarray([0.0, 0.0, 20.0])
+            control.data = tampered
+
+            self.assertEqual((cell.x, cell.y, cell.z, cell.a, cell.b, cell.c), original)
+            expected_points, _colors, _sizes = editor._selected_control_points()
+            np.testing.assert_allclose(control.data, np.asarray(expected_points, dtype=np.float32))
+        finally:
+            editor.close()
+
     def test_rotated_handles_follow_local_axes_and_resize_local_radius(self) -> None:
         editor = self.make_editor(10)
         try:

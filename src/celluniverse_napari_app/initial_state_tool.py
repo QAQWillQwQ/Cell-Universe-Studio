@@ -1900,6 +1900,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._camera_rotation_forced = False
         self._cell_rotation_mode = False
         self._cell_rotation_drag_active = False
+        self._rotation_locked_cell_state: tuple[float, float, float, float, float, float] | None = None
         self._napari_auto_mouse_bound = False
         self._napari_centered_double_click_bound = False
         self._background_rings_dirty = True
@@ -2591,6 +2592,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._stop_control_drag()
         self._clear_napari_point_selection_box()
         if enabled:
+            cell = self.selected_cell
+            assert cell is not None
+            # Rotation is a rigid transform. Keep the selected center and all
+            # three radii fixed until the user explicitly leaves this mode.
+            self._rotation_locked_cell_state = (cell.x, cell.y, cell.z, cell.a, cell.b, cell.c)
             self._camera_rotation_forced = False
             if hasattr(self, "workspace_camera_button"):
                 self.workspace_camera_button.blockSignals(True)
@@ -2600,10 +2606,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if show_feedback:
                 self._show_rotation_mode_feedback("Rotation Mode", 1400)
         else:
+            self._rotation_locked_cell_state = None
             self._apply_napari_interaction_mode()
             if show_feedback:
                 self._show_rotation_mode_feedback("Rotation Mode Off", 950)
         return enabled
+
+    def _restore_rotation_locked_cell_state(self) -> None:
+        if not self._cell_rotation_mode or self.selected_cell is None:
+            return
+        state = self._rotation_locked_cell_state
+        if state is None:
+            return
+        cell = self.selected_cell
+        cell.x, cell.y, cell.z, cell.a, cell.b, cell.c = state
 
     def toggle_cell_rotation_mode(self) -> bool:
         return self._set_cell_rotation_mode(not self._cell_rotation_mode)
@@ -6807,6 +6823,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if data.shape[0] < 1:
             return data
 
+        if self._cell_rotation_mode:
+            # A rotation drag must never be interpreted as a handle drag.
+            # Restore the exact center and radii that were active on entry,
+            # then return the current rotated anchor coordinates to Napari.
+            self._restore_rotation_locked_cell_state()
+            control_points, _colors, _sizes = self._selected_control_points()
+            return np.asarray(control_points, dtype=float) if control_points else data
+
         clamped_data = np.asarray(data, dtype=float).copy()
         if self.volume is not None:
             z_max, y_max, x_max = self.volume.shape
@@ -6921,6 +6945,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if (
             self.napari_viewer is None
             or self._syncing_napari
+            or self._cell_rotation_mode
             or not self._ellipsoid_shells_visible()
         ):
             return
@@ -7010,6 +7035,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         layer_name = "selected 3D center and XYZ handles"
         if layer_name not in self.napari_viewer.layers:
+            return
+        if self._cell_rotation_mode:
+            self._restore_rotation_locked_cell_state()
+            control_points, _colors, _sizes = self._selected_control_points()
+            if control_points:
+                self._refresh_control_layer_data(np.asarray(control_points, dtype=np.float32))
             return
         if self._drag_update_enabled and self._dragging_control_point is not None:
             return
@@ -7254,6 +7285,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             horizontal = self._axis_angle_rotation(up_xyz, float(delta[0]) * 0.009)
             vertical = self._axis_angle_rotation(right_xyz, float(delta[1]) * 0.009)
             rotated = horizontal @ vertical @ start_rot
+            self._restore_rotation_locked_cell_state()
             cell.theta_x, cell.theta_y, cell.theta_z = self._rotation_matrix_to_euler(rotated)
             self._refresh_cell_rotation_drag(finalize=False)
             try:
