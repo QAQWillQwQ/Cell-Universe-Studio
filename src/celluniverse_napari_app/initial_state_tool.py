@@ -1901,6 +1901,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._cell_rotation_mode = False
         self._cell_rotation_drag_active = False
         self._rotation_locked_cell_state: tuple[float, float, float, float, float, float] | None = None
+        self._napari_rotation_canvas: QtCore.QObject | None = None
+        self._napari_rotation_canvas_bound = False
+        self._cell_rotation_drag_start_pos: np.ndarray | None = None
+        self._cell_rotation_drag_start_matrix: np.ndarray | None = None
+        self._cell_rotation_drag_right_xyz: np.ndarray | None = None
+        self._cell_rotation_drag_up_xyz: np.ndarray | None = None
         self._napari_auto_mouse_bound = False
         self._napari_centered_double_click_bound = False
         self._background_rings_dirty = True
@@ -2588,7 +2594,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if enabled == self._cell_rotation_mode:
             return enabled
         self._cell_rotation_mode = enabled
-        self._cell_rotation_drag_active = False
+        self._clear_cell_rotation_drag_state()
         self._stop_control_drag()
         self._clear_napari_point_selection_box()
         if enabled:
@@ -2696,6 +2702,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_preview_thread_pool.clear()
         self._stop_sequence_playback(restore_full=False)
         self._terminate_auto_detection()
+        if self._napari_rotation_canvas is not None:
+            try:
+                self._napari_rotation_canvas.removeEventFilter(self)
+            except (RuntimeError, TypeError):
+                pass
+            self._napari_rotation_canvas = None
+            self._napari_rotation_canvas_bound = False
         app = QtWidgets.QApplication.instance()
         if app is not None and self._drop_event_filter_installed:
             app.removeEventFilter(self)
@@ -2775,6 +2788,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._drop_event_filter_installed = True
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        if self._handle_rotation_canvas_event(watched, event):
+            return True
         if event.type() == QtCore.QEvent.KeyPress:
             key = event.key()
             ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
@@ -5597,6 +5612,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sync_napari_volume(force=False)
             self.sync_napari()
             self._embed_napari_window()
+            self._install_napari_rotation_canvas_filter()
             if self.napari_viewer is not None and getattr(self.napari_viewer, "dims", None) is not None:
                 self.napari_viewer.dims.ndisplay = 3
             if self.napari_viewer is not None:
@@ -7124,6 +7140,86 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # press, so we intentionally leave napari's own key map untouched.
         self._napari_keys_bound = True
 
+    def _install_napari_rotation_canvas_filter(self) -> None:
+        """Receive rotation drags from the embedded Vispy canvas itself.
+
+        Napari viewer callbacks are useful for model tests, but a visible layer
+        can own the real Qt drag before that callback gets to see it.  Rotation
+        mode must always receive the user's blank-canvas drag, so the canvas is
+        also registered with this widget's event filter.
+        """
+        if self.napari_viewer is None:
+            return
+        try:
+            qt_viewer = getattr(self.napari_viewer.window, "qt_viewer", None)
+            canvas = getattr(getattr(qt_viewer, "canvas", None), "native", None)
+            if canvas is None:
+                return
+            if self._napari_rotation_canvas is canvas:
+                return
+            if self._napari_rotation_canvas is not None:
+                try:
+                    self._napari_rotation_canvas.removeEventFilter(self)
+                except (RuntimeError, TypeError):
+                    pass
+            canvas.installEventFilter(self)
+            self._napari_rotation_canvas = canvas
+            self._napari_rotation_canvas_bound = True
+        except Exception as exc:
+            self._log_napari_error("_install_napari_rotation_canvas_filter", exc)
+
+    @staticmethod
+    def _qt_mouse_event_position(event: QtCore.QEvent) -> np.ndarray | None:
+        """Return a Qt mouse position in canvas pixels on Qt5 and Qt6."""
+        point = None
+        for attribute in ("position", "localPos", "pos"):
+            value = getattr(event, attribute, None)
+            if value is None:
+                continue
+            try:
+                point = value() if callable(value) else value
+            except TypeError:
+                continue
+            if point is not None:
+                break
+        if point is None:
+            return None
+        try:
+            return np.asarray((float(point.x()), float(point.y())), dtype=float)
+        except (AttributeError, TypeError, ValueError):
+            return None
+
+    def _handle_rotation_canvas_event(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        """Consume left drags for a selected ellipsoid while Rotation Mode is on."""
+        if watched is not self._napari_rotation_canvas or not self._cell_rotation_mode:
+            return False
+        event_type = event.type()
+        if event_type == QtCore.QEvent.MouseButtonPress:
+            button = getattr(event, "button", lambda: None)()
+            if button != QtCore.Qt.LeftButton:
+                return False
+            position = self._qt_mouse_event_position(event)
+            if position is None or not self._begin_selected_cell_rotation_drag(position):
+                return False
+            event.accept()
+            return True
+        if event_type == QtCore.QEvent.MouseMove:
+            if not self._cell_rotation_drag_active:
+                return False
+            position = self._qt_mouse_event_position(event)
+            if position is None:
+                return False
+            self._update_selected_cell_rotation_drag(position)
+            event.accept()
+            return True
+        if event_type == QtCore.QEvent.MouseButtonRelease:
+            if not self._cell_rotation_drag_active:
+                return False
+            self._finish_selected_cell_rotation_drag()
+            event.accept()
+            return True
+        return False
+
     def _install_napari_auto_mouse_gate(self) -> None:
         if self.napari_viewer is None:
             return
@@ -7241,38 +7337,122 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._update_selected_list_item()
         self._raise_interaction_point_layers()
 
-    def _on_selected_cell_rotation_drag(self, viewer, event):
-        if (
-            not self._cell_rotation_mode
-            or self.selected_cell is None
-            or getattr(event, "type", None) != "mouse_press"
-            or not self._is_left_mouse_button(getattr(event, "button", None))
-        ):
-            return
+    def _camera_rotation_axes(self) -> tuple[np.ndarray, np.ndarray] | None:
+        if self.napari_viewer is None:
+            return None
+        camera = getattr(self.napari_viewer, "camera", None)
+        if camera is None:
+            return None
+        view_zyx = np.asarray(getattr(camera, "view_direction", (1.0, 0.0, 0.0)), dtype=float)
+        up_zyx = np.asarray(getattr(camera, "up_direction", (0.0, -1.0, 0.0)), dtype=float)
+        return self._rotation_axes_from_view(view_zyx, up_zyx)
 
-        cell = self.selected_cell
-        start_pos = np.asarray(getattr(event, "pos", (0.0, 0.0)), dtype=float).reshape(-1)[:2]
-        start_rot = rotation_matrix(cell).copy()
-        view_zyx = np.asarray(getattr(event, "view_direction", (1.0, 0.0, 0.0)), dtype=float)
-        up_zyx = np.asarray(getattr(event, "up_direction", (0.0, -1.0, 0.0)), dtype=float)
-        view_xyz = view_zyx[::-1]
-        up_xyz = up_zyx[::-1]
+    @staticmethod
+    def _rotation_axes_from_view(
+        view_zyx: np.ndarray,
+        up_zyx: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        # A temporal sequence can prepend its time axis to these Napari
+        # vectors.  The final three values are always the displayed Z, Y, X
+        # directions needed for the selected cell's local 3D rotation.
+        view_values = np.asarray(view_zyx, dtype=float).reshape(-1)
+        up_values = np.asarray(up_zyx, dtype=float).reshape(-1)
+        if view_values.size < 3 or up_values.size < 3:
+            return None
+        view_xyz = view_values[-3:][::-1]
+        up_xyz = up_values[-3:][::-1]
         view_norm = float(np.linalg.norm(view_xyz))
         up_norm = float(np.linalg.norm(up_xyz))
         if view_norm <= 1e-10 or up_norm <= 1e-10:
-            return
+            return None
         view_xyz /= view_norm
         up_xyz /= up_norm
         right_xyz = np.cross(view_xyz, up_xyz)
         right_norm = float(np.linalg.norm(right_xyz))
         if right_norm <= 1e-10:
-            return
+            return None
         right_xyz /= right_norm
         up_xyz = np.cross(right_xyz, view_xyz)
-        up_xyz /= max(float(np.linalg.norm(up_xyz)), 1e-10)
+        up_norm = float(np.linalg.norm(up_xyz))
+        if up_norm <= 1e-10:
+            return None
+        return right_xyz, up_xyz / up_norm
 
+    def _clear_cell_rotation_drag_state(self) -> None:
+        self._cell_rotation_drag_active = False
+        self._cell_rotation_drag_start_pos = None
+        self._cell_rotation_drag_start_matrix = None
+        self._cell_rotation_drag_right_xyz = None
+        self._cell_rotation_drag_up_xyz = None
+
+    def _begin_selected_cell_rotation_drag(
+        self,
+        start_pos: np.ndarray,
+        *,
+        view_zyx: np.ndarray | None = None,
+        up_zyx: np.ndarray | None = None,
+    ) -> bool:
+        if not self._cell_rotation_mode or self.selected_cell is None:
+            return False
+        if view_zyx is None or up_zyx is None:
+            axes = self._camera_rotation_axes()
+        else:
+            axes = self._rotation_axes_from_view(view_zyx, up_zyx)
+        if axes is None:
+            return False
+        right_xyz, up_xyz = axes
+        self._cell_rotation_drag_start_pos = np.asarray(start_pos, dtype=float).reshape(-1)[:2].copy()
+        self._cell_rotation_drag_start_matrix = rotation_matrix(self.selected_cell).copy()
+        self._cell_rotation_drag_right_xyz = right_xyz
+        self._cell_rotation_drag_up_xyz = up_xyz
         self._cell_rotation_drag_active = True
         self._hide_rotation_mode_feedback()
+        return True
+
+    def _update_selected_cell_rotation_drag(self, current_pos: np.ndarray) -> bool:
+        if (
+            not self._cell_rotation_mode
+            or self.selected_cell is None
+            or not self._cell_rotation_drag_active
+            or self._cell_rotation_drag_start_pos is None
+            or self._cell_rotation_drag_start_matrix is None
+            or self._cell_rotation_drag_right_xyz is None
+            or self._cell_rotation_drag_up_xyz is None
+        ):
+            return False
+        delta = np.asarray(current_pos, dtype=float).reshape(-1)[:2] - self._cell_rotation_drag_start_pos
+        horizontal = self._axis_angle_rotation(self._cell_rotation_drag_up_xyz, float(delta[0]) * 0.009)
+        vertical = self._axis_angle_rotation(self._cell_rotation_drag_right_xyz, float(delta[1]) * 0.009)
+        rotated = horizontal @ vertical @ self._cell_rotation_drag_start_matrix
+        self._restore_rotation_locked_cell_state()
+        cell = self.selected_cell
+        cell.theta_x, cell.theta_y, cell.theta_z = self._rotation_matrix_to_euler(rotated)
+        self._refresh_cell_rotation_drag(finalize=False)
+        return True
+
+    def _finish_selected_cell_rotation_drag(self) -> None:
+        if self._cell_rotation_drag_active:
+            self._refresh_cell_rotation_drag(finalize=True)
+        self._clear_cell_rotation_drag_state()
+
+    def _on_selected_cell_rotation_drag(self, viewer, event):
+        # The live desktop workspace handles real Qt canvas drags directly.
+        # Keep this callback for ViewerModel tests and headless integrations.
+        if self._napari_rotation_canvas_bound:
+            return
+        if (
+            not self._cell_rotation_mode
+            or getattr(event, "type", None) != "mouse_press"
+            or not self._is_left_mouse_button(getattr(event, "button", None))
+        ):
+            return
+        start_pos = np.asarray(getattr(event, "pos", (0.0, 0.0)), dtype=float).reshape(-1)[:2]
+        if not self._begin_selected_cell_rotation_drag(
+            start_pos,
+            view_zyx=np.asarray(getattr(event, "view_direction", (1.0, 0.0, 0.0)), dtype=float),
+            up_zyx=np.asarray(getattr(event, "up_direction", (0.0, -1.0, 0.0)), dtype=float),
+        ):
+            return
         try:
             event.handled = True
         except Exception:
@@ -7281,21 +7461,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         while getattr(event, "type", None) == "mouse_move":
             current_pos = np.asarray(getattr(event, "pos", start_pos), dtype=float).reshape(-1)[:2]
-            delta = current_pos - start_pos
-            horizontal = self._axis_angle_rotation(up_xyz, float(delta[0]) * 0.009)
-            vertical = self._axis_angle_rotation(right_xyz, float(delta[1]) * 0.009)
-            rotated = horizontal @ vertical @ start_rot
-            self._restore_rotation_locked_cell_state()
-            cell.theta_x, cell.theta_y, cell.theta_z = self._rotation_matrix_to_euler(rotated)
-            self._refresh_cell_rotation_drag(finalize=False)
+            self._update_selected_cell_rotation_drag(current_pos)
             try:
                 event.handled = True
             except Exception:
                 pass
             yield
 
-        self._cell_rotation_drag_active = False
-        self._refresh_cell_rotation_drag(finalize=True)
+        self._finish_selected_cell_rotation_drag()
         try:
             event.handled = True
         except Exception:

@@ -493,6 +493,65 @@ class EditLayerPerformanceTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_rotation_mode_uses_the_embedded_canvas_drag_path(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            viewer = editor.napari_viewer
+            cell = editor.selected_cell
+            original_center = (cell.x, cell.y, cell.z)
+            original_radii = (cell.a, cell.b, cell.c)
+            original_camera_center = np.asarray(viewer.camera.center, dtype=float).copy()
+            canvas = QtWidgets.QWidget()
+            editor._napari_rotation_canvas = canvas
+            editor._napari_rotation_canvas_bound = True
+            self.assertTrue(editor.toggle_cell_rotation_mode())
+
+            press = QtGui.QMouseEvent(
+                QtCore.QEvent.MouseButtonPress,
+                QtCore.QPointF(20.0, 20.0),
+                QtCore.Qt.LeftButton,
+                QtCore.Qt.LeftButton,
+                QtCore.Qt.NoModifier,
+            )
+            move = QtGui.QMouseEvent(
+                QtCore.QEvent.MouseMove,
+                QtCore.QPointF(140.0, 75.0),
+                QtCore.Qt.NoButton,
+                QtCore.Qt.LeftButton,
+                QtCore.Qt.NoModifier,
+            )
+            release = QtGui.QMouseEvent(
+                QtCore.QEvent.MouseButtonRelease,
+                QtCore.QPointF(140.0, 75.0),
+                QtCore.Qt.LeftButton,
+                QtCore.Qt.NoButton,
+                QtCore.Qt.NoModifier,
+            )
+
+            self.assertTrue(editor.eventFilter(canvas, press))
+            self.assertTrue(editor.eventFilter(canvas, move))
+            self.assertTrue(editor.eventFilter(canvas, release))
+
+            self.assertTrue(any(abs(value) > 1e-4 for value in (cell.theta_x, cell.theta_y, cell.theta_z)))
+            self.assertEqual((cell.x, cell.y, cell.z), original_center)
+            self.assertEqual((cell.a, cell.b, cell.c), original_radii)
+            np.testing.assert_allclose(viewer.camera.center, original_camera_center)
+            self.assertFalse(editor._cell_rotation_drag_active)
+        finally:
+            editor.close()
+
+    def test_rotation_axes_ignore_a_prepended_time_dimension(self) -> None:
+        axes = InitialStateBuilder._rotation_axes_from_view(
+            np.asarray([0.0, 1.0, 0.0, 0.0]),
+            np.asarray([0.0, 0.0, 1.0, 0.0]),
+        )
+        self.assertIsNotNone(axes)
+        right_xyz, up_xyz = axes
+        self.assertEqual(right_xyz.shape, (3,))
+        self.assertEqual(up_xyz.shape, (3,))
+        self.assertAlmostEqual(float(np.linalg.norm(right_xyz)), 1.0, places=6)
+        self.assertAlmostEqual(float(np.linalg.norm(up_xyz)), 1.0, places=6)
+
     def test_r_key_toggles_rotation_mode_and_ignores_auto_repeat(self) -> None:
         editor = self.make_editor(10)
         try:
