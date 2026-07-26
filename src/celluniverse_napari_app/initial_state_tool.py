@@ -27,7 +27,7 @@ from .biohub_best_runtime import (
     load_merged_yaml,
     locate_frozen_best_frame,
 )
-from .geometry import make_cell_rings
+from .geometry import make_cell_rings, rotation_matrix
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cache")
@@ -673,6 +673,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self._corner_widgets: list[QtWidgets.QWidget] = []
+        self._center_overlay_widget: QtWidgets.QWidget | None = None
 
     def set_corner_widget(self, widget: QtWidgets.QWidget) -> None:
         self.set_corner_widgets(widget)
@@ -696,9 +697,23 @@ class ViewerHostFrame(QtWidgets.QFrame):
             widget.raise_()
             x += widget.width() + spacing
 
+    def set_center_overlay_widget(self, widget: QtWidgets.QWidget) -> None:
+        self._center_overlay_widget = widget
+        widget.setParent(self)
+        self.position_center_overlay_widget()
+
+    def position_center_overlay_widget(self) -> None:
+        widget = self._center_overlay_widget
+        if widget is None:
+            return
+        widget.adjustSize()
+        widget.move(max(10, (self.width() - widget.width()) // 2), 16)
+        widget.raise_()
+
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         self.position_corner_widget()
+        self.position_center_overlay_widget()
 
 
 class FullscreenToolButton(QtWidgets.QToolButton):
@@ -1883,6 +1898,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drop_event_filter_installed = False
         self._interaction_mode = "view"
         self._camera_rotation_forced = False
+        self._cell_rotation_mode = False
+        self._cell_rotation_drag_active = False
         self._napari_auto_mouse_bound = False
         self._napari_centered_double_click_bound = False
         self._background_rings_dirty = True
@@ -1941,6 +1958,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drag_feedback_timer.setInterval(max(1, int(round(1000.0 / DRAG_REFRESH_FPS))))
         self._drag_feedback_timer.setTimerType(QtCore.Qt.PreciseTimer)
         self._drag_feedback_timer.timeout.connect(self._flush_pending_drag_feedback)
+        self._rotation_feedback_timer = QtCore.QTimer(self)
+        self._rotation_feedback_timer.setSingleShot(True)
+        self._rotation_feedback_timer.timeout.connect(self.rotation_mode_feedback.hide)
         self.sequence_play_timer = QtCore.QTimer(self)
         self.sequence_play_timer.setInterval(SEQUENCE_PLAY_INTERVAL_MS)
         self.sequence_play_timer.setTimerType(QtCore.Qt.PreciseTimer)
@@ -2412,6 +2432,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
         )
+        self.rotation_mode_feedback = QtWidgets.QLabel(self.viewer_host)
+        self.rotation_mode_feedback.setObjectName("RotationModeFeedback")
+        self.rotation_mode_feedback.setAlignment(QtCore.Qt.AlignCenter)
+        self.rotation_mode_feedback.setStyleSheet(
+            "QLabel { background-color: rgba(12, 16, 24, 178); color: rgba(255, 255, 255, 242); "
+            "border: 1px solid rgba(255, 255, 255, 72); border-radius: 12px; "
+            "padding: 7px 17px; font-weight: 600; }"
+        )
+        self.rotation_mode_feedback.hide()
+        self.viewer_host.set_center_overlay_widget(self.rotation_mode_feedback)
         self.sequence_controls = QtWidgets.QWidget()
         self.sequence_controls.setObjectName("SequenceControls")
         sequence_layout = QtWidgets.QHBoxLayout(self.sequence_controls)
@@ -2532,8 +2562,51 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.set_control_panel_visible(not self._control_panel_visible)
 
     def activate_camera_rotation_mode(self) -> None:
+        self._set_cell_rotation_mode(False, show_feedback=False)
         self._camera_rotation_forced = True
         self._give_camera_mouse_control()
+
+    def _show_rotation_mode_feedback(self, text: str, duration_ms: int) -> None:
+        if not hasattr(self, "rotation_mode_feedback"):
+            return
+        self.rotation_mode_feedback.setText(text)
+        self.rotation_mode_feedback.adjustSize()
+        self.viewer_host.position_center_overlay_widget()
+        self.rotation_mode_feedback.show()
+        self.rotation_mode_feedback.raise_()
+        self._rotation_feedback_timer.start(duration_ms)
+
+    def _hide_rotation_mode_feedback(self) -> None:
+        if hasattr(self, "_rotation_feedback_timer"):
+            self._rotation_feedback_timer.stop()
+        if hasattr(self, "rotation_mode_feedback"):
+            self.rotation_mode_feedback.hide()
+
+    def _set_cell_rotation_mode(self, enabled: bool, *, show_feedback: bool = True) -> bool:
+        enabled = bool(enabled) and self.selected_cell is not None
+        if enabled == self._cell_rotation_mode:
+            return enabled
+        self._cell_rotation_mode = enabled
+        self._cell_rotation_drag_active = False
+        self._stop_control_drag()
+        self._clear_napari_point_selection_box()
+        if enabled:
+            self._camera_rotation_forced = False
+            if hasattr(self, "workspace_camera_button"):
+                self.workspace_camera_button.blockSignals(True)
+                self.workspace_camera_button.setChecked(False)
+                self.workspace_camera_button.blockSignals(False)
+            self._activate_view_layer()
+            if show_feedback:
+                self._show_rotation_mode_feedback("Rotation Mode", 1400)
+        else:
+            self._apply_napari_interaction_mode()
+            if show_feedback:
+                self._show_rotation_mode_feedback("Rotation Mode Off", 950)
+        return enabled
+
+    def toggle_cell_rotation_mode(self) -> bool:
+        return self._set_cell_rotation_mode(not self._cell_rotation_mode)
 
     def toggle_workspace_fullscreen(self) -> None:
         self.set_workspace_fullscreen(not self._workspace_fullscreen)
@@ -2744,6 +2817,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if isinstance(focus, editable_types):
             return False
+        if key == QtCore.Qt.Key_R:
+            if event.isAutoRepeat() or self.selected_cell is None:
+                return self.selected_cell is not None
+            self.toggle_cell_rotation_mode()
+            return True
         if self._interaction_mode != "edit" and key not in {
             QtCore.Qt.Key_Delete,
             QtCore.Qt.Key_Backspace,
@@ -5054,6 +5132,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell = self.selected_cell
         if cell is None:
             return
+        self._set_cell_rotation_mode(False, show_feedback=False)
         cell.finalized = True
         if cell.category == "split" and cell.pair_id:
             for index, other in enumerate(self.cells):
@@ -5065,6 +5144,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def delete_selected(self) -> None:
         if self.selected_cell is None:
             return
+        self._set_cell_rotation_mode(False, show_feedback=False)
         deleted_name = self.cells[self.selected_index].name
         del self.cells[self.selected_index]
         self._mark_background_rings_dirty()
@@ -5092,6 +5172,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.select_cell(index)
 
     def select_cell(self, index: int) -> None:
+        if index != self.selected_index:
+            self._set_cell_rotation_mode(False, show_feedback=False)
         self.selected_index = index
         self._cell_to_controls()
         self.update_napari_edit_layers()
@@ -6223,6 +6305,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._log_napari_error(f"raise_interaction_layer:{layer_name}", exc)
 
     def set_interaction_mode(self, mode: str) -> None:
+        if self._cell_rotation_mode:
+            self._set_cell_rotation_mode(False, show_feedback=False)
         self._interaction_mode = "edit" if mode == "edit" else "view"
         if self._interaction_mode == "edit":
             self._camera_rotation_forced = False
@@ -6635,12 +6719,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell = self.selected_cell
         if cell is None:
             return [], []
-        z, y, x = cell.z, cell.y, cell.x
-        paths = [
-            np.asarray([[z, y, x - cell.a], [z, y, x + cell.a]], dtype=float),
-            np.asarray([[z, y - cell.b, x], [z, y + cell.b, x]], dtype=float),
-            np.asarray([[z - cell.c, y, x], [z + cell.c, y, x]], dtype=float),
-        ]
+        center_xyz = np.asarray([cell.x, cell.y, cell.z], dtype=float)
+        local_paths = (
+            np.asarray([[-cell.a, 0.0, 0.0], [cell.a, 0.0, 0.0]]),
+            np.asarray([[0.0, -cell.b, 0.0], [0.0, cell.b, 0.0]]),
+            np.asarray([[0.0, 0.0, -cell.c], [0.0, 0.0, cell.c]]),
+        )
+        rot = rotation_matrix(cell)
+        paths = [(center_xyz + local @ rot.T)[:, [2, 1, 0]] for local in local_paths]
         colors = [
             (0.10, 0.55, 1.0, 1.0),
             (0.22, 1.0, 0.25, 1.0),
@@ -6652,15 +6738,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell = self.selected_cell
         if cell is None:
             return [], []
-        z, y, x = cell.z, cell.y, cell.x
-        points = [
-            np.asarray([z, y, x - cell.a], dtype=float),
-            np.asarray([z, y, x + cell.a], dtype=float),
-            np.asarray([z, y - cell.b, x], dtype=float),
-            np.asarray([z, y + cell.b, x], dtype=float),
-            np.asarray([z - cell.c, y, x], dtype=float),
-            np.asarray([z + cell.c, y, x], dtype=float),
-        ]
+        center_xyz = np.asarray([cell.x, cell.y, cell.z], dtype=float)
+        local_points = np.asarray(
+            [
+                [-cell.a, 0.0, 0.0], [cell.a, 0.0, 0.0],
+                [0.0, -cell.b, 0.0], [0.0, cell.b, 0.0],
+                [0.0, 0.0, -cell.c], [0.0, 0.0, cell.c],
+            ],
+            dtype=float,
+        )
+        world_xyz = center_xyz + local_points @ rotation_matrix(cell).T
+        points = [point.copy() for point in world_xyz[:, [2, 1, 0]]]
         points = self._clamp_control_points(points)
         colors = [
             (0.10, 0.55, 1.0, 0.55),
@@ -6728,14 +6816,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
         old_a, old_b, old_c = cell.a, cell.b, cell.c
         cell.z, cell.y, cell.x = float(clamped_data[0, 0]), float(clamped_data[0, 1]), float(clamped_data[0, 2])
 
-        if moved_index in (1, 2) and data.shape[0] > 2:
-            cell.a = max(1.0, abs(float(clamped_data[moved_index, 2]) - cell.x))
+        local_delta = None
+        if moved_index is not None and 0 < moved_index < clamped_data.shape[0]:
+            moved_xyz = clamped_data[moved_index, [2, 1, 0]]
+            center_xyz = np.asarray([cell.x, cell.y, cell.z], dtype=float)
+            local_delta = (moved_xyz - center_xyz) @ rotation_matrix(cell)
+
+        if moved_index in (1, 2) and local_delta is not None:
+            cell.a = max(1.0, abs(float(local_delta[0])))
             cell.b, cell.c = old_b, old_c
-        elif moved_index in (3, 4) and data.shape[0] > 4:
-            cell.b = max(1.0, abs(float(clamped_data[moved_index, 1]) - cell.y))
+        elif moved_index in (3, 4) and local_delta is not None:
+            cell.b = max(1.0, abs(float(local_delta[1])))
             cell.a, cell.c = old_a, old_c
-        elif moved_index in (5, 6) and data.shape[0] > 6:
-            cell.c = max(1.0, abs(float(clamped_data[moved_index, 0]) - cell.z))
+        elif moved_index in (5, 6) and local_delta is not None:
+            cell.c = max(1.0, abs(float(local_delta[2])))
             cell.a, cell.b = old_a, old_b
         else:
             cell.a, cell.b, cell.c = old_a, old_b, old_c
@@ -7010,6 +7104,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # drag/release handling belongs to the control Points layer's
             # generator, where it runs after Napari has moved the point.
             self.napari_viewer.mouse_drag_callbacks.insert(0, self._napari_auto_mouse_gate)
+            self.napari_viewer.mouse_drag_callbacks.insert(0, self._on_selected_cell_rotation_drag)
             self._napari_auto_mouse_bound = True
         except Exception as exc:
             self._log_napari_error("_install_napari_auto_mouse_gate", exc)
@@ -7048,6 +7143,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _napari_auto_mouse_gate(self, viewer, event) -> None:
         if self.napari_viewer is None:
             return
+        if self._cell_rotation_mode:
+            return
         event_type = getattr(event, "type", None)
         if event_type != "mouse_press":
             return
@@ -7071,6 +7168,106 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         # Clicking empty space returns camera ownership to the volume layer.
         self._give_camera_mouse_control()
+
+    @staticmethod
+    def _axis_angle_rotation(axis_xyz: np.ndarray, angle: float) -> np.ndarray:
+        axis = np.asarray(axis_xyz, dtype=float)
+        norm = float(np.linalg.norm(axis))
+        if norm <= 1e-10:
+            return np.eye(3, dtype=float)
+        x, y, z = axis / norm
+        cross = np.asarray([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]], dtype=float)
+        return np.eye(3, dtype=float) + math.sin(angle) * cross + (1.0 - math.cos(angle)) * (cross @ cross)
+
+    @staticmethod
+    def _rotation_matrix_to_euler(rot: np.ndarray) -> tuple[float, float, float]:
+        matrix = np.asarray(rot, dtype=float)
+        theta_y = math.asin(float(np.clip(-matrix[2, 0], -1.0, 1.0)))
+        if abs(math.cos(theta_y)) > 1e-7:
+            theta_x = math.atan2(float(matrix[2, 1]), float(matrix[2, 2]))
+            theta_z = math.atan2(float(matrix[1, 0]), float(matrix[0, 0]))
+        else:
+            theta_x = math.atan2(float(-matrix[1, 2]), float(matrix[1, 1]))
+            theta_z = 0.0
+        return theta_x, theta_y, theta_z
+
+    def _refresh_cell_rotation_drag(self, *, finalize: bool = False) -> None:
+        if self.napari_viewer is None or self.volume is None:
+            return
+        scale = self._layer_scale()
+        self._sync_selected_ring_layer(
+            scale,
+            segments=SELECTED_RING_SEGMENTS if finalize else DRAG_RING_SEGMENTS,
+            rings_per_axis=SELECTED_RINGS_PER_AXIS if finalize else DRAG_RINGS_PER_AXIS,
+            update_style=finalize,
+        )
+        self._sync_selected_axis_layer(scale)
+        points, _colors, _sizes = self._selected_control_points()
+        if points:
+            self._refresh_control_layer_data(np.asarray(points, dtype=np.float32))
+        if finalize:
+            self._cell_to_controls()
+            self._update_selected_list_item()
+        self._raise_interaction_point_layers()
+
+    def _on_selected_cell_rotation_drag(self, viewer, event):
+        if (
+            not self._cell_rotation_mode
+            or self.selected_cell is None
+            or getattr(event, "type", None) != "mouse_press"
+            or not self._is_left_mouse_button(getattr(event, "button", None))
+        ):
+            return
+
+        cell = self.selected_cell
+        start_pos = np.asarray(getattr(event, "pos", (0.0, 0.0)), dtype=float).reshape(-1)[:2]
+        start_rot = rotation_matrix(cell).copy()
+        view_zyx = np.asarray(getattr(event, "view_direction", (1.0, 0.0, 0.0)), dtype=float)
+        up_zyx = np.asarray(getattr(event, "up_direction", (0.0, -1.0, 0.0)), dtype=float)
+        view_xyz = view_zyx[::-1]
+        up_xyz = up_zyx[::-1]
+        view_norm = float(np.linalg.norm(view_xyz))
+        up_norm = float(np.linalg.norm(up_xyz))
+        if view_norm <= 1e-10 or up_norm <= 1e-10:
+            return
+        view_xyz /= view_norm
+        up_xyz /= up_norm
+        right_xyz = np.cross(view_xyz, up_xyz)
+        right_norm = float(np.linalg.norm(right_xyz))
+        if right_norm <= 1e-10:
+            return
+        right_xyz /= right_norm
+        up_xyz = np.cross(right_xyz, view_xyz)
+        up_xyz /= max(float(np.linalg.norm(up_xyz)), 1e-10)
+
+        self._cell_rotation_drag_active = True
+        self._hide_rotation_mode_feedback()
+        try:
+            event.handled = True
+        except Exception:
+            pass
+        yield
+
+        while getattr(event, "type", None) == "mouse_move":
+            current_pos = np.asarray(getattr(event, "pos", start_pos), dtype=float).reshape(-1)[:2]
+            delta = current_pos - start_pos
+            horizontal = self._axis_angle_rotation(up_xyz, float(delta[0]) * 0.009)
+            vertical = self._axis_angle_rotation(right_xyz, float(delta[1]) * 0.009)
+            rotated = horizontal @ vertical @ start_rot
+            cell.theta_x, cell.theta_y, cell.theta_z = self._rotation_matrix_to_euler(rotated)
+            self._refresh_cell_rotation_drag(finalize=False)
+            try:
+                event.handled = True
+            except Exception:
+                pass
+            yield
+
+        self._cell_rotation_drag_active = False
+        self._refresh_cell_rotation_drag(finalize=True)
+        try:
+            event.handled = True
+        except Exception:
+            pass
 
     def _give_camera_mouse_control(self) -> None:
         """Cancel point selection visuals and make the volume own the next drag."""
@@ -7290,6 +7487,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         step = 5.0 if event.modifiers() & QtCore.Qt.ShiftModifier else 1.0
         key = event.key()
+        if key == QtCore.Qt.Key_R:
+            if not event.isAutoRepeat():
+                self.toggle_cell_rotation_mode()
+            return
         if key == QtCore.Qt.Key_A:
             self.nudge_selected(dx=-step)
             return

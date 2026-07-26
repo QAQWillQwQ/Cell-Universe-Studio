@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import os
 import unittest
 from dataclasses import dataclass, field
@@ -12,7 +13,7 @@ os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/cell_genesis_numba_test")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 import numpy as np
-from qtpy import QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
 from celluniverse_napari_app.geometry import _ring_samples, make_cell_rings
 from celluniverse_napari_app.initial_state_tool import (
@@ -446,6 +447,92 @@ class EditLayerPerformanceTests(unittest.TestCase):
             self.assertIsNone(editor._dragging_control_point)
             self.assertFalse(control._is_selecting)
             self.assertIsNone(control._drag_box)
+        finally:
+            editor.close()
+
+    def test_rotation_mode_rotates_selected_cell_without_moving_camera(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            viewer = editor.napari_viewer
+            editor._install_napari_auto_mouse_gate()
+            cell = editor.selected_cell
+            original_center = (cell.x, cell.y, cell.z)
+            original_radii = (cell.a, cell.b, cell.c)
+            original_camera_center = np.asarray(viewer.camera.center, dtype=float).copy()
+            original_rings = [np.asarray(path).copy() for path in viewer.layers["selected ellipsoid rings"].data]
+
+            self.assertTrue(editor.toggle_cell_rotation_mode())
+            self.assertTrue(editor._cell_rotation_mode)
+            self.assertFalse(editor.rotation_mode_feedback.isHidden())
+
+            mouse_press_callbacks(
+                viewer,
+                mouse_event(type="mouse_press", pos=np.asarray([20.0, 20.0])),
+            )
+            self.assertTrue(editor.rotation_mode_feedback.isHidden())
+            mouse_move_callbacks(
+                viewer,
+                mouse_event(type="mouse_move", pos=np.asarray([120.0, 65.0]), is_dragging=True),
+            )
+            mouse_release_callbacks(
+                viewer,
+                mouse_event(type="mouse_release", pos=np.asarray([120.0, 65.0])),
+            )
+
+            self.assertTrue(any(abs(value) > 1e-4 for value in (cell.theta_x, cell.theta_y, cell.theta_z)))
+            self.assertEqual((cell.x, cell.y, cell.z), original_center)
+            self.assertEqual((cell.a, cell.b, cell.c), original_radii)
+            np.testing.assert_allclose(viewer.camera.center, original_camera_center)
+            changed_rings = viewer.layers["selected ellipsoid rings"].data
+            self.assertTrue(any(not np.allclose(before, after) for before, after in zip(original_rings, changed_rings)))
+            self.assertFalse(editor._cell_rotation_drag_active)
+
+            self.assertFalse(editor.toggle_cell_rotation_mode())
+            self.assertFalse(editor._cell_rotation_mode)
+            self.assertEqual(editor.rotation_mode_feedback.text(), "Rotation Mode Off")
+        finally:
+            editor.close()
+
+    def test_r_key_toggles_rotation_mode_and_ignores_auto_repeat(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            press = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_R, QtCore.Qt.NoModifier)
+            self.assertTrue(editor._handle_edit_key(press))
+            self.assertTrue(editor._cell_rotation_mode)
+
+            repeated = QtGui.QKeyEvent(
+                QtCore.QEvent.KeyPress,
+                QtCore.Qt.Key_R,
+                QtCore.Qt.NoModifier,
+                "r",
+                True,
+                2,
+            )
+            self.assertTrue(editor._handle_edit_key(repeated))
+            self.assertTrue(editor._cell_rotation_mode)
+
+            self.assertTrue(editor._handle_edit_key(press))
+            self.assertFalse(editor._cell_rotation_mode)
+        finally:
+            editor.close()
+
+    def test_rotated_handles_follow_local_axes_and_resize_local_radius(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            cell = editor.selected_cell
+            cell.theta_z = math.pi / 2.0
+            points, _colors = editor._selected_handle_points()
+            center_zyx = np.asarray([cell.z, cell.y, cell.x])
+            x_axis_delta = np.asarray(points[1]) - center_zyx
+            self.assertAlmostEqual(abs(float(x_axis_delta[1])), cell.a, places=5)
+            self.assertAlmostEqual(float(x_axis_delta[2]), 0.0, places=5)
+
+            control_data = np.asarray([center_zyx] + points)
+            control_data[2, 1] += 2.0
+            editor._sync_selected_cell_from_control_layer(control_data, 2)
+            self.assertAlmostEqual(cell.a, 6.0, places=5)
+            self.assertAlmostEqual(cell.b, 3.0, places=5)
+            self.assertAlmostEqual(cell.c, 2.0, places=5)
         finally:
             editor.close()
 
