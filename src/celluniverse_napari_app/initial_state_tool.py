@@ -5189,11 +5189,56 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return self._clamp_world_point(x_value, y_value, z_value)
 
     def _record_last_world_click(self, event) -> tuple[float, float, float] | None:
-        position = getattr(event, "position", None)
-        xyz = self._world_click_to_xyz(position)
+        xyz = self._world_click_ray_to_xyz(event)
+        if xyz is None:
+            xyz = self._world_click_to_xyz(getattr(event, "position", None))
         if xyz is not None:
             self._last_world_click_position = xyz
         return xyz
+
+    def _world_click_ray_to_xyz(self, event) -> tuple[float, float, float] | None:
+        """Resolve a 3D click onto the visible TIFF volume instead of a canvas corner."""
+        if self.volume is None:
+            return None
+        layer = self._napari_volume_layer()
+        if layer is None:
+            return None
+        try:
+            start, end = layer.get_ray_intersections(
+                position=event.position,
+                view_direction=event.view_direction,
+                dims_displayed=event.dims_displayed,
+                world=True,
+            )
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            return None
+        if start is None or end is None:
+            return None
+        start_zyx = np.asarray(start, dtype=float)[-3:]
+        end_zyx = np.asarray(end, dtype=float)[-3:]
+        if not (np.all(np.isfinite(start_zyx)) and np.all(np.isfinite(end_zyx))):
+            return None
+        distance = float(np.linalg.norm(end_zyx - start_zyx))
+        sample_count = int(np.clip(math.ceil(distance * 1.25), 24, 1024))
+        samples = np.linspace(start_zyx, end_zyx, sample_count)
+        shape = np.asarray(self.volume.shape, dtype=int)
+        indices = np.rint(samples).astype(int)
+        indices = np.clip(indices, 0, shape - 1)
+        try:
+            values = self.volume[indices[:, 0], indices[:, 1], indices[:, 2]]
+            best_zyx = samples[int(np.nanargmax(values))]
+        except (IndexError, TypeError, ValueError):
+            best_zyx = samples[len(samples) // 2]
+        return self._clamp_world_point(
+            float(best_zyx[2]),
+            float(best_zyx[1]),
+            float(best_zyx[0]),
+        )
+
+    def _record_selected_cell_world_click(self, cell_index: int) -> None:
+        if 0 <= cell_index < len(self.cells):
+            cell = self.cells[cell_index]
+            self._last_world_click_position = (cell.x, cell.y, cell.z)
 
     def prepare_candidate_for_selected_category(self) -> None:
         if self.volume is None:
@@ -6102,7 +6147,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def toggle_selected_shell_when_hidden(self) -> None:
         if self.napari_viewer is not None:
-            self._sync_selected_ring_layer(self._layer_scale())
+            self._sync_napari_cells()
 
     def _cell_centers_visible(self) -> bool:
         return not hasattr(self, "center_visibility_button") or self.center_visibility_button.isChecked()
@@ -6120,28 +6165,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
                     if layer_name in self.napari_viewer.layers:
                         self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", True)
-                # Recreate the control layer only after the shell itself is
-                # visible again.  It was deliberately removed while hidden.
+                # A hidden scene can have no background Shapes layers yet.
+                # Mark it dirty before synchronizing so Show always rebuilds
+                # every cell shell instead of only revealing the selected one.
+                self._mark_background_rings_dirty()
                 self._sync_napari_cells()
-                if self._background_rings_dirty or not self._background_ring_layer_names():
-                    self._refresh_background_ring_layer()
             else:
-                # The control anchors belong to the selected ellipsoid.  Hiding
-                # only their pixels leaves a live Napari Points layer behind,
-                # so it can still capture clicks and drags.  Remove it instead.
+                # Keep the selected cell's compact control layer only when the
+                # selected-shell option is enabled. This makes one cell fully
+                # editable without bringing back neighbouring shell clutter.
                 self._stop_control_drag()
-                self._remove_napari_layer("selected 3D center and XYZ handles")
-                self._last_control_data = None
-                # Normally the selected center is supplied by the control
-                # layer. Once that layer is removed, put it back into the
-                # regular center layer so shell display never controls whether
-                # a cell center is visible.
-                self._sync_center_point_layer(self._layer_scale())
                 for layer_name in [*self._background_ring_layer_names(), "selected XYZ axes"]:
                     if layer_name in self.napari_viewer.layers:
                         self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", False)
-                self._sync_selected_ring_layer(self._layer_scale())
-                self._activate_view_layer()
+                self._sync_napari_cells()
 
     def toggle_cell_centers(self) -> None:
         visible = self._cell_centers_visible()
@@ -6227,10 +6264,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         if LEGACY_FINALIZED_CENTER_LAYER_NAME in self.napari_viewer.layers:
             self._remove_napari_layer(LEGACY_FINALIZED_CENTER_LAYER_NAME)
-        # During ellipsoid editing the selected center already lives in the
-        # tiny control layer. When shells are hidden that layer is removed, so
-        # include the selected center here and keep center display independent.
-        selected_center_uses_control_layer = self._ellipsoid_shells_visible()
+        # The selected center is hosted by its compact control layer whenever
+        # the selected shell is visible, including the focused edit mode where
+        # every other shell is hidden.
+        selected_center_uses_control_layer = self._selected_shell_visible()
         center_items = [
             (index, cell)
             for index, cell in enumerate(self.cells)
@@ -6397,7 +6434,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if layer_name == MANUAL_CENTER_LAYER_NAME:
             visible = self._cell_centers_visible()
         elif layer_name == "selected 3D center and XYZ handles":
-            visible = self._ellipsoid_shells_visible()
+            visible = self._selected_shell_visible()
         else:
             visible = True
         for attr, value in (
@@ -6468,7 +6505,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _activate_control_layer(self) -> None:
         if self.napari_viewer is None:
             return
-        if not self._ellipsoid_shells_visible():
+        if not self._selected_shell_visible():
             self._activate_view_layer()
             return
         layer_name = "selected 3D center and XYZ handles"
@@ -6913,7 +6950,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self,
     ) -> tuple[list[np.ndarray], list[tuple[float, float, float, float]], list[float]]:
         cell = self.selected_cell
-        if cell is None or not self._ellipsoid_shells_visible():
+        if cell is None or not self._selected_shell_visible():
             return [], [], []
         handle_points, handle_colors = self._selected_handle_points()
         center = np.asarray([cell.z, cell.y, cell.x], dtype=float)
@@ -7063,7 +7100,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.napari_viewer is None
             or self._syncing_napari
             or self._cell_rotation_mode
-            or not self._ellipsoid_shells_visible()
+            or not self._selected_shell_visible()
         ):
             return
         try:
@@ -7746,12 +7783,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell_index = self._center_layer_cell_indices[point_index]
         if not (0 <= cell_index < len(self.cells)):
             return
+        self._record_selected_cell_world_click(cell_index)
         self._select_existing_cell(cell_index)
         self.set_interaction_mode("edit")
         self._select_control_point(0)
 
     def _control_point_hit_index(self, event) -> int | None:
-        if self.napari_viewer is None or not self._ellipsoid_shells_visible():
+        if self.napari_viewer is None or not self._selected_shell_visible():
             return None
         layer_name = "selected 3D center and XYZ handles"
         if layer_name not in self.napari_viewer.layers:
