@@ -20,6 +20,7 @@ from celluniverse_napari_app.initial_state_tool import (
     DENSE_SCENE_SHELL_BUDGET,
     InitialStateBuilder,
     ManualCell,
+    NAPARI_CLIPBOARD_IMAGE_ACTION_ID,
 )
 
 try:
@@ -572,6 +573,39 @@ class EditLayerPerformanceTests(unittest.TestCase):
 
             self.assertTrue(editor._handle_edit_key(press))
             self.assertFalse(editor._cell_rotation_mode)
+        finally:
+            editor.close()
+
+    def test_ctrl_n_disables_napari_clipboard_image_action(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            host = QtWidgets.QWidget()
+            clipboard_action = QtWidgets.QAction(host)
+            clipboard_action.setObjectName(NAPARI_CLIPBOARD_IMAGE_ACTION_ID)
+            clipboard_action.setShortcut(QtGui.QKeySequence("Ctrl+N"))
+            unrelated_action = QtWidgets.QAction(host)
+            unrelated_action.setShortcut(QtGui.QKeySequence("Ctrl+O"))
+            editor._napari_qt_main_window_widget = lambda: host
+            editor._napari_qt_viewer_widget = lambda: None
+            editor._embedded_napari_widget = None
+
+            editor._disable_napari_clipboard_image_shortcut()
+
+            self.assertTrue(clipboard_action.shortcut().isEmpty())
+            self.assertFalse(unrelated_action.shortcut().isEmpty())
+        finally:
+            editor.close()
+
+    def test_clipboard_cleanup_removes_only_new_image_layer(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            known_image_ids = editor._napari_image_layer_ids()
+            editor.napari_viewer.add_image(np.zeros((4, 4), dtype=np.uint8), name="Image")
+
+            editor._remove_new_clipboard_image_layers(known_image_ids)
+
+            self.assertNotIn("Image", editor.napari_viewer.layers)
+            self.assertIn(editor._napari_volume_layer_name, editor.napari_viewer.layers)
         finally:
             editor.close()
 

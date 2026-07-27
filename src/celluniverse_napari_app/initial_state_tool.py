@@ -124,6 +124,7 @@ GALLERY_GT_LAYER_NAME = "ground truth cell centers"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 FINE_SHAPE_LAYER_NAME = "FineShape 3D cell topology"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
+NAPARI_CLIPBOARD_IMAGE_ACTION_ID = "napari.window.file._image_from_clipboard"
 SEQUENCE_CACHE_SIZE = 8
 SEQUENCE_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
 SEQUENCE_PLAY_INTERVAL_MS = 200
@@ -1951,6 +1952,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drag_update_enabled = False
         self._pending_drag_moved_index: int | None = None
         self._last_world_click_position: tuple[float, float, float] | None = None
+        self._copied_cell: ManualCell | None = None
         self._voxel_scale_origin = "default"
         self._manual_voxel_axes: set[str] = set()
         self._build_ui()
@@ -2119,6 +2121,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.ellipsoid_visibility_button.setCheckable(True)
         self.ellipsoid_visibility_button.setChecked(True)
         self.ellipsoid_visibility_button.clicked.connect(self.toggle_ellipsoid_shells)
+        self.selected_shell_when_hidden_button = QtWidgets.QCheckBox(
+            "Show selected shell when hidden"
+        )
+        self.selected_shell_when_hidden_button.setChecked(True)
+        self.selected_shell_when_hidden_button.setToolTip(
+            "Keep only the selected cell outline visible while other ellipsoid shells are hidden."
+        )
+        self.selected_shell_when_hidden_button.toggled.connect(
+            self.toggle_selected_shell_when_hidden
+        )
         self.center_visibility_button = QtWidgets.QPushButton("Hide Cell Centers")
         self.center_visibility_button.setCheckable(True)
         self.center_visibility_button.setChecked(True)
@@ -2183,6 +2195,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.addRow(voxel_compact_widget)
         voxel_form.addRow(opacity_widget)
         voxel_form.addRow("shell display", self.ellipsoid_visibility_button)
+        voxel_form.addRow("selected shell", self.selected_shell_when_hidden_button)
         voxel_form.addRow("center display", self.center_visibility_button)
         self.fine_shape_visibility_button = QtWidgets.QPushButton("Show FineShape 3D")
         self.fine_shape_visibility_button.setEnabled(False)
@@ -2829,12 +2842,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return False
 
     def _handle_edit_key(self, event: QtGui.QKeyEvent) -> bool:
-        # Allow a quick global workflow key before mode checks.
         key = event.key()
         ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
         if key == QtCore.Qt.Key_N and ctrl_like:
+            image_layer_ids = self._napari_image_layer_ids()
             center = self._candidate_center(self._last_world_click_position)
             self._add_cell_or_pair_impl("mature", center=center)
+            self._schedule_clipboard_image_cleanup(image_layer_ids)
             return True
 
         focus = QtWidgets.QApplication.focusWidget()
@@ -2848,6 +2862,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if isinstance(focus, editable_types):
             return False
+        if key == QtCore.Qt.Key_C and ctrl_like:
+            self.copy_selected_cell()
+            return True
+        if key == QtCore.Qt.Key_V and ctrl_like:
+            if not event.isAutoRepeat():
+                self.paste_copied_cell_at_last_click()
+            return True
         if key == QtCore.Qt.Key_R:
             if event.isAutoRepeat() or self.selected_cell is None:
                 return self.selected_cell is not None
@@ -5065,6 +5086,68 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._reload_list(select=len(self.cells) - 1)
         self.set_interaction_mode("edit")
 
+    def copy_selected_cell(self) -> bool:
+        """Keep an editable cell template for keyboard paste without shared pair state."""
+        cell = self.selected_cell
+        if cell is None:
+            self._show_rotation_mode_feedback("Select a cell to copy", 1100)
+            return False
+        self._copied_cell = ManualCell(
+            name=cell.name,
+            frame=cell.frame,
+            category=cell.category,
+            x=cell.x,
+            y=cell.y,
+            z=cell.z,
+            a=cell.a,
+            b=cell.b,
+            c=cell.c,
+            theta_x=cell.theta_x,
+            theta_y=cell.theta_y,
+            theta_z=cell.theta_z,
+            notes=cell.notes,
+        )
+        self._show_rotation_mode_feedback("Cell copied", 850)
+        return True
+
+    def paste_copied_cell_at_last_click(self) -> bool:
+        """Paste a copied editable cell at the most recent 3D world click."""
+        source = self._copied_cell
+        if source is None:
+            self._show_rotation_mode_feedback("Copy a cell first", 1100)
+            return False
+        if self.volume is None:
+            self._show_rotation_mode_feedback("Open a TIFF frame first", 1100)
+            return False
+        if self._last_world_click_position is None:
+            self._show_rotation_mode_feedback("Click a 3D position before pasting", 1300)
+            return False
+        x, y, z = self._candidate_center(self._last_world_click_position)
+        prefix = "M" if source.category == "mature" else "P" if source.category == "pre_split" else "C"
+        pasted = ManualCell(
+            name=f"{prefix}{self._cell_counter:03d}",
+            frame=self.frame_spin.value(),
+            category=source.category,
+            x=x,
+            y=y,
+            z=z,
+            a=source.a,
+            b=source.b,
+            c=source.c,
+            theta_x=source.theta_x,
+            theta_y=source.theta_y,
+            theta_z=source.theta_z,
+            notes=source.notes,
+            order=len(self.cells) + 1,
+        )
+        self._cell_counter += 1
+        self.cells.append(pasted)
+        self._mark_background_rings_dirty()
+        self._reload_list(select=len(self.cells) - 1)
+        self.set_interaction_mode("edit")
+        self._show_rotation_mode_feedback("Cell pasted", 850)
+        return True
+
     def _set_candidate_spin_values(self, x: float, y: float, z: float, a: float, b: float, c: float) -> None:
         if self._updating_controls:
             return
@@ -5624,6 +5707,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _embed_napari_window(self) -> None:
         if self.napari_viewer is None:
             return
+        # Napari's native Ctrl/Command+N action inserts the current clipboard
+        # image as a new Image layer. Studio reserves this shortcut for a new
+        # mature cell, so disable only the conflicting native shortcut before
+        # the embedded canvas can receive user input.
+        self._disable_napari_clipboard_image_shortcut()
         qt_window = self._napari_qt_main_window_widget()
         if qt_window is None:
             qt_window = self._napari_qt_viewer_widget()
@@ -6004,6 +6092,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _ellipsoid_shells_visible(self) -> bool:
         return not hasattr(self, "ellipsoid_visibility_button") or self.ellipsoid_visibility_button.isChecked()
 
+    def _selected_shell_visible(self) -> bool:
+        if self.selected_cell is None:
+            return False
+        return self._ellipsoid_shells_visible() or (
+            hasattr(self, "selected_shell_when_hidden_button")
+            and self.selected_shell_when_hidden_button.isChecked()
+        )
+
+    def toggle_selected_shell_when_hidden(self) -> None:
+        if self.napari_viewer is not None:
+            self._sync_selected_ring_layer(self._layer_scale())
+
     def _cell_centers_visible(self) -> bool:
         return not hasattr(self, "center_visibility_button") or self.center_visibility_button.isChecked()
 
@@ -6037,9 +6137,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 # regular center layer so shell display never controls whether
                 # a cell center is visible.
                 self._sync_center_point_layer(self._layer_scale())
-                for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
+                for layer_name in [*self._background_ring_layer_names(), "selected XYZ axes"]:
                     if layer_name in self.napari_viewer.layers:
                         self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", False)
+                self._sync_selected_ring_layer(self._layer_scale())
                 self._activate_view_layer()
 
     def toggle_cell_centers(self) -> None:
@@ -6403,7 +6504,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.napari_viewer.layers.selection.active = volume_layer
             except Exception:
                 pass
-        if self.selected_cell is not None and self._ellipsoid_shells_visible():
+        if self._selected_shell_visible():
             self._sync_selected_ring_layer(self._layer_scale())
 
     def _replace_shapes_layer(
@@ -6602,7 +6703,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if cell is None:
             self._remove_napari_layer(layer_name)
             return
-        if not self._ellipsoid_shells_visible():
+        if not self._selected_shell_visible():
             if layer_name in self.napari_viewer.layers:
                 self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", False)
             return
@@ -7018,6 +7119,53 @@ class InitialStateBuilder(QtWidgets.QWidget):
         except Exception:
             pass
 
+    def _napari_image_layer_ids(self) -> set[int]:
+        """Return the image layers that existed before a Studio shortcut runs."""
+        if self.napari_viewer is None:
+            return set()
+        try:
+            return {
+                id(layer)
+                for layer in self.napari_viewer.layers
+                if getattr(layer, "_type_string", "") == "image"
+            }
+        except RuntimeError:
+            return set()
+
+    def _schedule_clipboard_image_cleanup(self, image_layer_ids: set[int]) -> None:
+        """Remove a late clipboard image if an old Napari action still fires."""
+        if self.napari_viewer is None:
+            return
+        for delay_ms in (0, 100):
+            QtCore.QTimer.singleShot(
+                delay_ms,
+                lambda known_ids=set(image_layer_ids): self._remove_new_clipboard_image_layers(known_ids),
+            )
+
+    def _remove_new_clipboard_image_layers(self, image_layer_ids: set[int]) -> None:
+        if self.napari_viewer is None:
+            return
+        protected_names = {
+            self._napari_volume_layer_name,
+            "real frame volume",
+            SEQUENCE_PREVIEW_LAYER_NAME,
+        }
+        try:
+            layers = list(self.napari_viewer.layers)
+        except RuntimeError:
+            return
+        for layer in layers:
+            if id(layer) in image_layer_ids:
+                continue
+            if getattr(layer, "_type_string", "") != "image":
+                continue
+            if getattr(layer, "name", "") in protected_names:
+                continue
+            try:
+                self.napari_viewer.layers.remove(layer)
+            except (RuntimeError, ValueError):
+                continue
+
     def _log_napari_error(self, context: str, error: object) -> None:
         message = str(error)
         try:
@@ -7139,6 +7287,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # the same keys inside napari gives two independent paths for one key
         # press, so we intentionally leave napari's own key map untouched.
         self._napari_keys_bound = True
+
+    def _disable_napari_clipboard_image_shortcut(self) -> None:
+        """Keep Ctrl/Command+N reserved for Studio's new-cell command."""
+        for widget in (
+            self._napari_qt_main_window_widget(),
+            self._napari_qt_viewer_widget(),
+            self._embedded_napari_widget,
+        ):
+            if widget is None:
+                continue
+            try:
+                actions = widget.findChildren(QtWidgets.QAction)
+            except (AttributeError, RuntimeError):
+                continue
+            for action in actions:
+                try:
+                    if action.objectName() == NAPARI_CLIPBOARD_IMAGE_ACTION_ID:
+                        action.setShortcut(QtGui.QKeySequence())
+                except RuntimeError:
+                    continue
 
     def _install_napari_rotation_canvas_filter(self) -> None:
         """Receive rotation drags from the embedded Vispy canvas itself.
