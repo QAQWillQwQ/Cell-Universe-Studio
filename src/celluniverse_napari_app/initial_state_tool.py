@@ -882,6 +882,25 @@ class OverlayVisibilityButton(QtWidgets.QToolButton):
                          QtCore.QPointF(center.x() + 8.5, center.y() - 8.0))
 
 
+class NewViewerToolButton(QtWidgets.QToolButton):
+    """Compact corner button for opening another independent 3D workspace."""
+
+    doubleClicked = QtCore.pyqtSignal()
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setText("+")
+        self.setToolTip("Double click to open a new 3D window")
+        self.setAccessibleName("Open a new 3D visualization window")
+
+    def mouseDoubleClickEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() == QtCore.Qt.LeftButton:
+            self.doubleClicked.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 TIFF_FRAME_PATTERNS = (
     re.compile(r"(?:^|[^a-z0-9])(?:frame|timepoint|time|tp)[\s_.-]*(\d+)(?=$|[^0-9])", re.IGNORECASE),
     re.compile(r"(?:^|[^a-z0-9])t[\s_.-]*(\d+)(?=$|[^0-9])", re.IGNORECASE),
@@ -1866,13 +1885,17 @@ class ProjectionCanvas(QtWidgets.QLabel):
 
 
 class InitialStateBuilder(QtWidgets.QWidget):
+    newViewerRequested = QtCore.pyqtSignal()
+
     def __init__(
         self,
         parent: QtWidgets.QWidget | None = None,
         *,
         settings: QtCore.QSettings | None = None,
+        workspace_id: str = "main",
     ) -> None:
         super().__init__(parent)
+        self._workspace_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", workspace_id) or "main"
         self.settings = (
             settings
             if settings is not None
@@ -2137,12 +2160,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Import a saved Initial CSV, redraw its editable 3D ellipsoids, and correct it against the loaded TIFF frame."
         )
         load_initial.clicked.connect(self.choose_initial_csv)
+        recovery_list = QtWidgets.QPushButton("Manage recovery drafts")
+        recovery_list.setToolTip("Review, load, or discard saved Initializer recovery copies")
+        recovery_list.clicked.connect(self.show_recovery_drafts)
         open_napari = QtWidgets.QPushButton("Open 3D Napari Adjuster")
         open_napari.clicked.connect(self.open_napari_adjuster)
         load_form.addRow("frame", self.frame_spin)
         load_form.addRow(self.tif_path)
         load_form.addRow(input_buttons)
         load_form.addRow(load_initial)
+        load_form.addRow(recovery_list)
         load_form.addRow(open_napari)
 
         voxel_group = add_section("voxel_display", "Voxel and display")
@@ -2518,11 +2545,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_fullscreen_button.setToolTip("Full screen")
         self.workspace_fullscreen_button.setAccessibleName("Full screen 3D view")
         self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
+        self.workspace_new_viewer_button = NewViewerToolButton(self.viewer_host)
+        self.workspace_new_viewer_button.setObjectName("WorkspaceNewViewerButton")
+        self.workspace_new_viewer_button.setFixedSize(30, 30)
+        self.workspace_new_viewer_button.doubleClicked.connect(self.newViewerRequested.emit)
         self.viewer_host.set_corner_widgets(
             self.workspace_camera_button,
             self.workspace_overlay_button,
             self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
+            self.workspace_new_viewer_button,
         )
         self.rotation_mode_feedback = QtWidgets.QLabel(self.viewer_host)
         self.rotation_mode_feedback.setObjectName("RotationModeFeedback")
@@ -2787,7 +2819,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             base = Path(app_data)
         else:
             base = Path.home() / "Library" / "Application Support" / "Cell Genesis Studio"
-        return base / "recovery" / "initializer_unsaved.json"
+        return base / "recovery" / f"initializer_unsaved_{self._workspace_id}.json"
 
     def _initializer_recovery_payload(self) -> dict[str, object] | None:
         """Create a compact snapshot without ever copying TIFF voxel data."""
@@ -3012,6 +3044,58 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._remove_initializer_recovery_draft()
         finally:
             self._recovery_prompt_visible = False
+
+    def show_recovery_drafts(self) -> None:
+        folder = self._initializer_recovery_path().parent
+        files = sorted(folder.glob("initializer_unsaved_*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
+        if not files:
+            QtWidgets.QMessageBox.information(self, "Recovery drafts", "No recovery drafts are available.")
+            return
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Recovery drafts")
+        dialog.resize(620, 360)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        listing = QtWidgets.QListWidget(dialog)
+        for path in files:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                source = Path(str(payload.get("source_path", ""))).stem or "Untitled dataset"
+                frame = payload.get("frame_index", payload.get("frame", "?"))
+                saved = str(payload.get("saved_at", ""))[:19].replace("T", " ")
+                item = QtWidgets.QListWidgetItem(f"{source}  |  frame {frame}  |  {saved}")
+                item.setData(QtCore.Qt.UserRole, str(path))
+                listing.addItem(item)
+            except Exception:
+                continue
+        layout.addWidget(listing, 1)
+        buttons = QtWidgets.QDialogButtonBox()
+        load = buttons.addButton("Load selected", QtWidgets.QDialogButtonBox.AcceptRole)
+        discard = buttons.addButton("Discard selected", QtWidgets.QDialogButtonBox.DestructiveRole)
+        buttons.addButton(QtWidgets.QDialogButtonBox.Close)
+        layout.addWidget(buttons)
+        def selected_path() -> Path | None:
+            item = listing.currentItem()
+            return Path(item.data(QtCore.Qt.UserRole)) if item is not None else None
+        def load_selected() -> None:
+            path = selected_path()
+            if path is None:
+                return
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                self._restore_initializer_recovery(payload)
+                dialog.accept()
+            except Exception as exc:
+                QtWidgets.QMessageBox.warning(dialog, "Recovery failed", str(exc))
+        def discard_selected() -> None:
+            path = selected_path()
+            if path is None:
+                return
+            path.unlink(missing_ok=True)
+            listing.takeItem(listing.currentRow())
+        load.clicked.connect(load_selected)
+        discard.clicked.connect(discard_selected)
+        buttons.rejected.connect(dialog.reject)
+        dialog.exec_()
 
     def _restore_initializer_recovery(self, payload: dict[str, object]) -> None:
         """Restore geometry first, and reload the former TIFF sequence when available."""

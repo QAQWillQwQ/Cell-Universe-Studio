@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import uuid
 from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets
@@ -327,12 +328,39 @@ class HomePage(QtWidgets.QWidget):
         return card
 
 
+class InitializerWindow(QtWidgets.QMainWindow):
+    """A separate top level window with its own complete Initializer state."""
+
+    def __init__(self, owner: "CellUniverseLocalApp", workspace_id: str) -> None:
+        super().__init__(owner)
+        self.owner = owner
+        from .initial_state_tool import InitialStateBuilder
+
+        self.builder = InitialStateBuilder(
+            settings=owner.settings,
+            workspace_id=workspace_id,
+        )
+        self.builder.newViewerRequested.connect(owner._open_new_initializer_window)
+        self.setCentralWidget(self.builder)
+        self.setWindowTitle("Cell Genesis Studio 3D Workspace")
+        self.resize(1680, 1040)
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
+
+    def closeEvent(self, event) -> None:
+        if not self.builder.prepare_for_application_close():
+            event.ignore()
+            return
+        self.owner._initializer_windows.discard(self)
+        super().closeEvent(event)
+
+
 class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Cell Genesis Studio")
         self.resize(1680, 1040)
         self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        self._initializer_windows: set[InitializerWindow] = set()
         self._dataset_preparation_task = None
         self._dataset_progress_dialog: QtWidgets.QProgressDialog | None = None
         self._build_appearance_bar()
@@ -355,7 +383,17 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def _build_initializer_panel(self) -> QtWidgets.QWidget:
         from .initial_state_tool import InitialStateBuilder
 
-        return InitialStateBuilder(settings=self.settings)
+        builder = InitialStateBuilder(settings=self.settings, workspace_id="main")
+        builder.newViewerRequested.connect(self._open_new_initializer_window)
+        return builder
+
+    @QtCore.pyqtSlot()
+    def _open_new_initializer_window(self) -> None:
+        window = InitializerWindow(self, f"window_{uuid.uuid4().hex[:10]}")
+        self._initializer_windows.add(window)
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     def _build_dataset_gallery_panel(self) -> QtWidgets.QWidget:
         from .dataset_gallery import DatasetGalleryPage
@@ -402,6 +440,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if initializer is not None and not initializer.prepare_for_application_close():
             event.ignore()
             return
+        for window in list(self._initializer_windows):
+            if not window.builder.prepare_for_application_close():
+                event.ignore()
+                return
         super().closeEvent(event)
 
     @QtCore.pyqtSlot(object)
