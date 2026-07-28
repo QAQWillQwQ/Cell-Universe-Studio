@@ -862,6 +862,26 @@ class NapariToolsButton(QtWidgets.QToolButton):
         painter.restore()
 
 
+class OverlayVisibilityButton(QtWidgets.QToolButton):
+    """Draw a compact icon for comparing the image with its cell overlays."""
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        color = self.palette().color(QtGui.QPalette.ButtonText)
+        color.setAlpha(225 if self.isChecked() else 165)
+        if not self.isEnabled():
+            color.setAlpha(90)
+        painter.setPen(QtGui.QPen(color, 1.8, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.setBrush(QtCore.Qt.NoBrush)
+        center = QtCore.QPointF(self.width() * 0.5, self.height() * 0.5)
+        painter.drawEllipse(center, 7.5, 5.0)
+        painter.drawEllipse(center, 3.0, 2.2)
+        painter.drawLine(QtCore.QPointF(center.x() - 8.5, center.y() + 8.0),
+                         QtCore.QPointF(center.x() + 8.5, center.y() - 8.0))
+
+
 TIFF_FRAME_PATTERNS = (
     re.compile(r"(?:^|[^a-z0-9])(?:frame|timepoint|time|tp)[\s_.-]*(\d+)(?=$|[^0-9])", re.IGNORECASE),
     re.compile(r"(?:^|[^a-z0-9])t[\s_.-]*(\d+)(?=$|[^0-9])", re.IGNORECASE),
@@ -1914,6 +1934,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drop_event_filter_installed = False
         self._interaction_mode = "view"
         self._camera_rotation_forced = False
+        self._overlay_compare_hidden = False
+        self._overlay_compare_saved_state: tuple[bool, bool, bool, bool] | None = None
         self._cell_rotation_mode = False
         self._cell_rotation_drag_active = False
         self._rotation_locked_cell_state: tuple[float, float, float, float, float, float] | None = None
@@ -2475,6 +2497,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_camera_button.setToolTip("Force 3D rotate mode")
         self.workspace_camera_button.setAccessibleName("Force 3D rotate mode")
         self.workspace_camera_button.clicked.connect(self.activate_camera_rotation_mode)
+        self.workspace_overlay_button = OverlayVisibilityButton(self.viewer_host)
+        self.workspace_overlay_button.setObjectName("WorkspaceOverlayButton")
+        self.workspace_overlay_button.setFixedSize(30, 30)
+        self.workspace_overlay_button.setCheckable(True)
+        self.workspace_overlay_button.setToolTip("Hide cell overlays")
+        self.workspace_overlay_button.setAccessibleName("Hide cell overlays")
+        self.workspace_overlay_button.clicked.connect(self.toggle_overlay_comparison)
         self.workspace_napari_tools_button = NapariToolsButton(self.viewer_host)
         self.workspace_napari_tools_button.setObjectName("WorkspaceNapariToolsButton")
         self.workspace_napari_tools_button.setFixedSize(30, 30)
@@ -2491,6 +2520,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
         self.viewer_host.set_corner_widgets(
             self.workspace_camera_button,
+            self.workspace_overlay_button,
             self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
         )
@@ -6649,6 +6679,94 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def toggle_selected_shell_when_hidden(self) -> None:
         if self.napari_viewer is not None:
             self._sync_napari_cells()
+
+    def _set_overlay_compare_button_state(self, hidden: bool) -> None:
+        self._overlay_compare_hidden = bool(hidden)
+        button = getattr(self, "workspace_overlay_button", None)
+        if button is not None:
+            button.blockSignals(True)
+            button.setChecked(self._overlay_compare_hidden)
+            button.blockSignals(False)
+            label = "Show cell overlays" if self._overlay_compare_hidden else "Hide cell overlays"
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+
+    def _set_overlay_compare_controls_enabled(self, enabled: bool) -> None:
+        for control_name in (
+            "ellipsoid_visibility_button",
+            "selected_shell_when_hidden_button",
+            "center_visibility_button",
+        ):
+            control = getattr(self, control_name, None)
+            if control is not None:
+                control.setEnabled(enabled)
+
+    def toggle_overlay_comparison(self) -> None:
+        """Toggle every editable cell overlay while preserving its prior state."""
+        if self._overlay_compare_hidden:
+            saved = self._overlay_compare_saved_state or (True, True, True, False)
+            shells_visible, centers_visible, selected_shell_enabled, fine_shape_visible = saved
+            self.ellipsoid_visibility_button.setChecked(shells_visible)
+            self.ellipsoid_visibility_button.setText(
+                "Hide Ellipsoid Shells" if shells_visible else "Show Ellipsoid Shells"
+            )
+            self.center_visibility_button.setChecked(centers_visible)
+            self.center_visibility_button.setText(
+                "Hide Cell Centers" if centers_visible else "Show Cell Centers"
+            )
+            self.selected_shell_when_hidden_button.setChecked(selected_shell_enabled)
+            self._set_overlay_compare_controls_enabled(True)
+            self._set_overlay_compare_button_state(False)
+            if self.napari_viewer is not None:
+                self._sync_napari_cells()
+                fine_layer = (
+                    self.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
+                    if FINE_SHAPE_LAYER_NAME in self.napari_viewer.layers
+                    else None
+                )
+                if fine_layer is not None:
+                    self._set_layer_attr_if_changed(fine_layer, "visible", fine_shape_visible)
+            return
+
+        fine_shape_visible = False
+        if self.napari_viewer is not None:
+            fine_layer = (
+                self.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
+                if FINE_SHAPE_LAYER_NAME in self.napari_viewer.layers
+                else None
+            )
+            fine_shape_visible = bool(fine_layer is not None and fine_layer.visible)
+        self._overlay_compare_saved_state = (
+            bool(self.ellipsoid_visibility_button.isChecked()),
+            bool(self.center_visibility_button.isChecked()),
+            bool(self.selected_shell_when_hidden_button.isChecked()),
+            fine_shape_visible,
+        )
+        self.ellipsoid_visibility_button.setChecked(False)
+        self.ellipsoid_visibility_button.setText("Show Ellipsoid Shells")
+        self.center_visibility_button.setChecked(False)
+        self.center_visibility_button.setText("Show Cell Centers")
+        self.selected_shell_when_hidden_button.setChecked(False)
+        self._set_overlay_compare_controls_enabled(False)
+        self._set_overlay_compare_button_state(True)
+        if self.napari_viewer is None:
+            return
+        self._sync_napari_cells()
+        hidden_names = {
+            MANUAL_CENTER_LAYER_NAME,
+            ANNOTATION_CENTER_LAYER_NAME,
+            GALLERY_GT_LAYER_NAME,
+            LEGACY_FINALIZED_CENTER_LAYER_NAME,
+            "selected 3D center and XYZ handles",
+            "selected ellipsoid rings",
+            "selected XYZ axes",
+            FINE_SHAPE_LAYER_NAME,
+        }
+        hidden_names.update(self._background_ring_layer_names())
+        for layer_name in hidden_names:
+            if layer_name in self.napari_viewer.layers:
+                layer = self.napari_viewer.layers[layer_name]
+                self._set_layer_attr_if_changed(layer, "visible", False)
 
     def _cell_centers_visible(self) -> bool:
         return not hasattr(self, "center_visibility_button") or self.center_visibility_button.isChecked()
