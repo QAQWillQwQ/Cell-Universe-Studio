@@ -389,6 +389,21 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             button.setChecked(button_key == key)
         return self.pages.widget(index)
 
+    def _existing_initializer(self):
+        """Return the already-open Initializer without creating a new page."""
+        index = self.page_keys.get("initializer")
+        if index is None:
+            return None
+        widget = self.pages.widget(index)
+        return widget if hasattr(widget, "prepare_for_application_close") else None
+
+    def closeEvent(self, event) -> None:
+        initializer = self._existing_initializer()
+        if initializer is not None and not initializer.prepare_for_application_close():
+            event.ignore()
+            return
+        super().closeEvent(event)
+
     @QtCore.pyqtSlot(object)
     def _open_gallery_dataset(self, record) -> None:
         if self._dataset_preparation_task is not None:

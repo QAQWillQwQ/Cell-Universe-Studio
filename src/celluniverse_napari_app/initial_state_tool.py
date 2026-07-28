@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import csv
+import io
+import json
 import math
 import os
 import re
@@ -12,7 +14,7 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -137,6 +139,12 @@ SEQUENCE_PREVIEW_CACHE_SIZE = 128
 SEQUENCE_PREVIEW_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
 SEQUENCE_PREVIEW_PREFETCH_COUNT = 10
 SEQUENCE_PREVIEW_LAYER_NAME = "sequence playback preview"
+INITIALIZER_RECOVERY_VERSION = 1
+# Keep drag and rotation drawing on the fast path.  Edits become dirty right
+# away, then the small recovery JSON is written once interaction has been idle
+# briefly instead of being written for every mouse-move event.
+INITIALIZER_RECOVERY_DEBOUNCE_MS = 450
+INITIALIZER_RECOVERY_HEARTBEAT_MS = 2000
 AUTO_CONFIG_SETTINGS_KEY = "initial_state/last_auto_config"
 DROSOPHILA_ANNOTATION_SETTINGS_KEY = "initial_state/drosophila_annotation_source"
 DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = Path(
@@ -1955,6 +1963,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._copied_cell: ManualCell | None = None
         self._voxel_scale_origin = "default"
         self._manual_voxel_axes: set[str] = set()
+        self._initializer_saved_fingerprint = ""
+        self._last_recovery_draft_fingerprint = ""
+        self._initializer_dirty_pending = False
+        self._recovery_restore_in_progress = False
+        self._close_approved = False
+        self._recovery_prompt_visible = False
+        self._recovery_prompt_handled = False
+        self._recovery_application: QtWidgets.QApplication | None = None
         self._build_ui()
         self._napari_sync_timer = QtCore.QTimer(self)
         self._napari_sync_timer.setSingleShot(True)
@@ -1978,9 +1994,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_frame_request_timer.setSingleShot(True)
         self._sequence_frame_request_timer.setInterval(SEQUENCE_LOAD_DEBOUNCE_MS)
         self._sequence_frame_request_timer.timeout.connect(self._start_requested_sequence_frame_load)
+        self._recovery_autosave_timer = QtCore.QTimer(self)
+        self._recovery_autosave_timer.setSingleShot(True)
+        self._recovery_autosave_timer.setInterval(INITIALIZER_RECOVERY_DEBOUNCE_MS)
+        self._recovery_autosave_timer.timeout.connect(self._flush_initializer_recovery_draft)
+        self._recovery_heartbeat_timer = QtCore.QTimer(self)
+        self._recovery_heartbeat_timer.setInterval(INITIALIZER_RECOVERY_HEARTBEAT_MS)
+        self._recovery_heartbeat_timer.timeout.connect(self._heartbeat_initializer_recovery)
+        self._recovery_heartbeat_timer.start()
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            self._recovery_application = app
+            app.aboutToQuit.connect(self._flush_initializer_recovery_draft)
+            state_signal = getattr(app, "applicationStateChanged", None)
+            if state_signal is not None:
+                state_signal.connect(self._flush_initializer_recovery_when_inactive)
+        self._mark_initializer_saved()
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.setAcceptDrops(True)
         self._install_drop_event_filter()
+        QtCore.QTimer.singleShot(0, self._offer_initializer_recovery)
 
     def _build_ui(self) -> None:
         main = QtWidgets.QHBoxLayout(self)
@@ -2562,6 +2595,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
+        # The Initializer is created lazily inside a stacked page. Offer the
+        # recovery copy once it is actually visible rather than while hidden.
+        QtCore.QTimer.singleShot(0, self._offer_initializer_recovery)
 
     def set_control_panel_visible(self, visible: bool) -> None:
         self._control_panel_visible = bool(visible)
@@ -2703,7 +2739,436 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_panel.style().polish(self.workspace_panel)
         self.workspace_panel.update()
 
+    def _initializer_recovery_path(self) -> Path:
+        """Return the small, durable recovery file used for unsaved edits."""
+        app_data = QtCore.QStandardPaths.writableLocation(
+            QtCore.QStandardPaths.AppDataLocation
+        )
+        if app_data:
+            base = Path(app_data)
+        else:
+            base = Path.home() / "Library" / "Application Support" / "Cell Genesis Studio"
+        return base / "recovery" / "initializer_unsaved.json"
+
+    def _initializer_recovery_payload(self) -> dict[str, object] | None:
+        """Create a compact snapshot without ever copying TIFF voxel data."""
+        if not self.cells and self.volume is None:
+            return None
+        display = {
+            "colormap": self.colormap_combo.currentText(),
+            "shell_opacity": float(self.ellipsoid_opacity.value()),
+            "shells_visible": bool(self._ellipsoid_shells_visible()),
+            "selected_shell_when_hidden": bool(
+                self.selected_shell_when_hidden_button.isChecked()
+            ),
+            "centers_visible": bool(self._cell_centers_visible()),
+            "center_size": int(self._center_point_size_value()),
+        }
+        return {
+            "version": INITIALIZER_RECOVERY_VERSION,
+            "source_path": (
+                str(self.volume_source_path) if self.volume_source_path is not None else ""
+            ),
+            "volume_paths": [str(path) for path in self.volume_paths],
+            "current_volume_index": int(self.current_volume_index),
+            "frame": int(self.frame_spin.value()),
+            "selected_index": int(self.selected_index),
+            "voxels": [
+                float(self.voxel_x.value()),
+                float(self.voxel_y.value()),
+                float(self.voxel_z.value()),
+            ],
+            "manual_voxel_axes": sorted(self._manual_voxel_axes),
+            "voxel_scale_origin": str(self._voxel_scale_origin),
+            "display": display,
+            "last_world_click_position": (
+                list(self._last_world_click_position)
+                if self._last_world_click_position is not None
+                else None
+            ),
+            "cells": [asdict(cell) for cell in self.cells],
+        }
+
+    def _initializer_recovery_fingerprint(self) -> str:
+        payload = self._initializer_recovery_payload()
+        if payload is None:
+            return ""
+        return json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    def _has_unsaved_initializer_changes(self) -> bool:
+        fingerprint = self._initializer_recovery_fingerprint()
+        return bool(fingerprint and fingerprint != self._initializer_saved_fingerprint)
+
+    def _mark_initializer_dirty(self, *, immediate: bool = False) -> None:
+        """Record an edit without putting file I/O on the drag rendering path."""
+        if self._recovery_restore_in_progress:
+            return
+        self._initializer_dirty_pending = True
+        if immediate:
+            self._recovery_autosave_timer.stop()
+            self._flush_initializer_recovery_draft(force=True)
+            return
+        self._recovery_autosave_timer.start(INITIALIZER_RECOVERY_DEBOUNCE_MS)
+
+    def _mark_initializer_saved(self, *, clear_recovery_draft: bool = False) -> None:
+        self._recovery_autosave_timer.stop()
+        self._initializer_dirty_pending = False
+        self._initializer_saved_fingerprint = self._initializer_recovery_fingerprint()
+        if clear_recovery_draft and not self._recovery_restore_in_progress:
+            self._remove_initializer_recovery_draft()
+
+    def _remove_initializer_recovery_draft(self) -> None:
+        path = self._initializer_recovery_path()
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            self._log_napari_error("remove_initializer_recovery_draft", exc)
+        self._last_recovery_draft_fingerprint = ""
+
+    def _flush_initializer_recovery_draft(self, *, force: bool = False) -> bool:
+        """Atomically replace the draft only after a meaningful unsaved edit."""
+        if self._recovery_restore_in_progress:
+            return False
+        if not force and not self._initializer_dirty_pending:
+            return False
+        if not self._has_unsaved_initializer_changes():
+            self._initializer_dirty_pending = False
+            return False
+        payload = self._initializer_recovery_payload()
+        if payload is None:
+            return False
+        fingerprint = json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        if not force and fingerprint == self._last_recovery_draft_fingerprint:
+            return True
+        payload["saved_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        encoded = json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        path = self._initializer_recovery_path()
+        save_file = QtCore.QSaveFile(str(path))
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not save_file.open(QtCore.QIODevice.WriteOnly):
+                raise OSError(save_file.errorString())
+            if save_file.write(encoded) != len(encoded):
+                raise OSError(save_file.errorString())
+            if not save_file.commit():
+                raise OSError(save_file.errorString())
+        except (OSError, RuntimeError) as exc:
+            try:
+                save_file.cancelWriting()
+            except (AttributeError, RuntimeError):
+                pass
+            self._log_napari_error("write_initializer_recovery_draft", exc)
+            return False
+        self._last_recovery_draft_fingerprint = fingerprint
+        self._initializer_dirty_pending = False
+        return True
+
+    def _heartbeat_initializer_recovery(self) -> None:
+        self._flush_initializer_recovery_draft()
+
+    def _flush_initializer_recovery_when_inactive(self, state) -> None:
+        inactive_states = {QtCore.Qt.ApplicationInactive}
+        suspended = getattr(QtCore.Qt, "ApplicationSuspended", None)
+        if suspended is not None:
+            inactive_states.add(suspended)
+        if state in inactive_states:
+            self._flush_initializer_recovery_draft(force=True)
+
+    @staticmethod
+    def _manual_cell_from_recovery_row(row: object) -> ManualCell:
+        if not isinstance(row, dict):
+            raise ValueError("A saved cell record is invalid.")
+
+        def number(key: str, default: float) -> float:
+            try:
+                return float(row.get(key, default))
+            except (TypeError, ValueError):
+                return float(default)
+
+        def integer(key: str, default: int) -> int:
+            try:
+                return int(row.get(key, default))
+            except (TypeError, ValueError):
+                return int(default)
+
+        category = str(row.get("category", "mature"))
+        if category not in CATEGORY_LABELS:
+            category = "mature"
+        return ManualCell(
+            name=str(row.get("name", "Recovered cell")),
+            frame=integer("frame", 0),
+            category=category,
+            x=number("x", 0.0),
+            y=number("y", 0.0),
+            z=number("z", 0.0),
+            a=max(1.0, number("a", 13.0)),
+            b=max(1.0, number("b", 13.0)),
+            c=max(1.0, number("c", 8.0)),
+            theta_x=number("theta_x", 0.0),
+            theta_y=number("theta_y", 0.0),
+            theta_z=number("theta_z", 0.0),
+            pair_id=str(row.get("pair_id", "")),
+            pair_role=str(row.get("pair_role", "")),
+            finalized=bool(row.get("finalized", False)),
+            notes=str(row.get("notes", "")),
+            order=integer("order", 0),
+        )
+
+    def _offer_initializer_recovery(self) -> None:
+        if (
+            self._recovery_prompt_visible
+            or self._recovery_prompt_handled
+            or not self.isVisible()
+        ):
+            return
+        path = self._initializer_recovery_path()
+        if not path.is_file():
+            return
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if (
+                not isinstance(payload, dict)
+                or int(payload.get("version", -1)) != INITIALIZER_RECOVERY_VERSION
+                or not isinstance(payload.get("cells"), list)
+            ):
+                raise ValueError("The recovery file has no readable cell data.")
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._log_napari_error("read_initializer_recovery_draft", exc)
+            return
+
+        self._recovery_prompt_visible = True
+        self._recovery_prompt_handled = True
+        try:
+            saved_at = str(payload.get("saved_at", "an earlier editing session"))
+            dialog = QtWidgets.QMessageBox(self)
+            dialog.setIcon(QtWidgets.QMessageBox.Question)
+            dialog.setWindowTitle("Recover unsaved Initializer work")
+            dialog.setText("An unsaved Initializer recovery copy was found.")
+            dialog.setInformativeText(
+                f"Saved {saved_at}. It contains {len(payload['cells'])} editable cell(s), "
+                "their 3D geometry, calibration, and TIFF location."
+            )
+            restore_button = dialog.addButton("Restore work", QtWidgets.QMessageBox.AcceptRole)
+            discard_button = dialog.addButton("Discard recovery copy", QtWidgets.QMessageBox.DestructiveRole)
+            dialog.addButton("Not now", QtWidgets.QMessageBox.RejectRole)
+            dialog.exec_()
+            if dialog.clickedButton() is restore_button:
+                self._restore_initializer_recovery(payload)
+            elif dialog.clickedButton() is discard_button:
+                self._remove_initializer_recovery_draft()
+        finally:
+            self._recovery_prompt_visible = False
+
+    def _restore_initializer_recovery(self, payload: dict[str, object]) -> None:
+        """Restore geometry first, and reload the former TIFF sequence when available."""
+        self._recovery_restore_in_progress = True
+        unavailable_source = False
+        try:
+            rows = payload.get("cells")
+            if not isinstance(rows, list):
+                raise ValueError("The recovery copy does not contain cells.")
+            restored_cells = [self._manual_cell_from_recovery_row(row) for row in rows]
+            saved_paths = payload.get("volume_paths", [])
+            paths = (
+                [Path(str(value)).expanduser() for value in saved_paths]
+                if isinstance(saved_paths, list)
+                else []
+            )
+            available_paths = [path for path in paths if is_tiff_input_file(path)]
+            source_text = str(payload.get("source_path", "")).strip()
+            source_path = Path(source_text).expanduser() if source_text else None
+            if paths and len(available_paths) == len(paths):
+                self.load_tiff_paths(available_paths, source_path=source_path)
+                current_index = int(payload.get("current_volume_index", 0))
+                if len(available_paths) > 1:
+                    self.set_sequence_index(
+                        max(0, min(len(available_paths) - 1, current_index))
+                    )
+            else:
+                unavailable_source = True
+
+            voxels = payload.get("voxels", [])
+            if isinstance(voxels, list) and len(voxels) == 3:
+                for spin, value in zip(
+                    (self.voxel_x, self.voxel_y, self.voxel_z), voxels
+                ):
+                    spin.blockSignals(True)
+                    try:
+                        spin.setValue(float(value))
+                    finally:
+                        spin.blockSignals(False)
+            axes = payload.get("manual_voxel_axes", [])
+            self._manual_voxel_axes = {
+                str(axis) for axis in axes if str(axis) in {"x", "y", "z"}
+            }
+            self._voxel_scale_origin = str(
+                payload.get("voxel_scale_origin", "recovered")
+            )
+
+            display = payload.get("display", {})
+            if isinstance(display, dict):
+                colormap = str(display.get("colormap", self.colormap_combo.currentText()))
+                if colormap in COLORMAP_OPTIONS:
+                    self.colormap_combo.setCurrentText(colormap)
+                self.ellipsoid_opacity.setValue(
+                    float(display.get("shell_opacity", self.ellipsoid_opacity.value()))
+                )
+                self.ellipsoid_visibility_button.setChecked(
+                    bool(display.get("shells_visible", True))
+                )
+                self.selected_shell_when_hidden_button.setChecked(
+                    bool(display.get("selected_shell_when_hidden", True))
+                )
+                self.center_visibility_button.setChecked(
+                    bool(display.get("centers_visible", True))
+                )
+                self.center_point_size.setValue(
+                    int(display.get("center_size", self._center_point_size_value()))
+                )
+
+            self.cells = restored_cells
+            self._cell_counter = (
+                len([cell for cell in restored_cells if cell.category != "split"]) + 1
+            )
+            self._pair_counter = max(
+                1,
+                len([cell for cell in restored_cells if cell.category == "split"]) // 2 + 1,
+            )
+            self.frame_spin.setValue(int(payload.get("frame", self.frame_spin.value())))
+            last_click = payload.get("last_world_click_position")
+            if isinstance(last_click, list) and len(last_click) == 3:
+                self._last_world_click_position = tuple(float(value) for value in last_click)
+            self._mark_background_rings_dirty()
+            selected_index = int(payload.get("selected_index", 0))
+            restore_selection = (
+                max(0, min(len(self.cells) - 1, selected_index))
+                if self.cells
+                else -1
+            )
+            self._reload_list(select=restore_selection)
+            self.toggle_ellipsoid_shells()
+            self.toggle_cell_centers()
+        finally:
+            self._recovery_restore_in_progress = False
+
+        self._mark_initializer_dirty(immediate=True)
+        if unavailable_source:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "TIFF source unavailable",
+                "The editable cells were recovered, but their former TIFF files are currently unavailable. "
+                "Reconnect the data location, then open the TIFF sequence before continuing review.",
+            )
+
+    def prepare_for_application_close(self) -> bool:
+        """Give normal close paths a save choice while preserving a crash draft."""
+        if self._close_approved:
+            return True
+        self._flush_initializer_recovery_draft(force=True)
+        if not self._has_unsaved_initializer_changes():
+            self._close_approved = True
+            return True
+
+        dialog = QtWidgets.QMessageBox(self)
+        dialog.setIcon(QtWidgets.QMessageBox.Warning)
+        dialog.setWindowTitle("Unsaved Initializer edits")
+        dialog.setText("This Initializer frame has unsaved 3D cell edits.")
+        dialog.setInformativeText(
+            "Save the complete Initial CSV before closing, or keep the automatic recovery copy for the next launch."
+        )
+        save_button = dialog.addButton("Save Initial CSV and Quit", QtWidgets.QMessageBox.AcceptRole)
+        keep_button = dialog.addButton("Quit and Keep Recovery Copy", QtWidgets.QMessageBox.DestructiveRole)
+        dialog.addButton("Keep Editing", QtWidgets.QMessageBox.RejectRole)
+        dialog.exec_()
+        clicked = dialog.clickedButton()
+        if clicked is save_button:
+            try:
+                self.save_csv()
+            except OSError as exc:
+                QtWidgets.QMessageBox.warning(
+                    self,
+                    "Initial CSV was not saved",
+                    f"The application will stay open so your recovery copy remains safe.\n\n{exc}",
+                )
+                return False
+            if self._has_unsaved_initializer_changes():
+                return False
+            self._close_approved = True
+            return True
+        if clicked is keep_button:
+            self._flush_initializer_recovery_draft(force=True)
+            self._close_approved = True
+            return True
+        return False
+
+    def _confirm_workspace_replacement(
+        self, *, replacement_name: str = "Opening another TIFF"
+    ) -> bool:
+        """Do not silently erase editable cells when a different TIFF is opened."""
+        if self._recovery_restore_in_progress or not self._has_unsaved_initializer_changes():
+            return True
+        self._flush_initializer_recovery_draft(force=True)
+        dialog = QtWidgets.QMessageBox(self)
+        dialog.setIcon(QtWidgets.QMessageBox.Warning)
+        dialog.setWindowTitle("Unsaved Initializer edits")
+        dialog.setText(f"{replacement_name} will replace the current editable cells.")
+        dialog.setInformativeText(
+            "Save the complete Initial CSV first, or keep the automatic recovery copy before opening the new data."
+        )
+        save_button = dialog.addButton("Save Initial CSV and Open", QtWidgets.QMessageBox.AcceptRole)
+        keep_button = dialog.addButton("Open and Keep Recovery Copy", QtWidgets.QMessageBox.DestructiveRole)
+        dialog.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+        dialog.exec_()
+        clicked = dialog.clickedButton()
+        if clicked is save_button:
+            try:
+                self.save_csv()
+            except OSError as exc:
+                QtWidgets.QMessageBox.warning(
+                    self,
+                    "Initial CSV was not saved",
+                    f"The current workspace remains open.\n\n{exc}",
+                )
+                return False
+            return not self._has_unsaved_initializer_changes()
+        return clicked is keep_button
+
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        if not self._close_approved and not self.prepare_for_application_close():
+            event.ignore()
+            return
+        self._flush_initializer_recovery_draft(force=True)
+        self._recovery_autosave_timer.stop()
+        self._recovery_heartbeat_timer.stop()
+        if self._recovery_application is not None:
+            try:
+                self._recovery_application.aboutToQuit.disconnect(
+                    self._flush_initializer_recovery_draft
+                )
+            except (RuntimeError, TypeError):
+                pass
+            state_signal = getattr(self._recovery_application, "applicationStateChanged", None)
+            if state_signal is not None:
+                try:
+                    state_signal.disconnect(self._flush_initializer_recovery_when_inactive)
+                except (RuntimeError, TypeError):
+                    pass
+            self._recovery_application = None
         self._auto_detect_after_sequence_restore = False
         self._sequence_load_generation += 1
         self._sequence_preview_session += 1
@@ -2975,30 +3440,29 @@ class InitialStateBuilder(QtWidgets.QWidget):
         first = inputs[0]
         try:
             if first.is_dir():
-                self.load_tiff_folder(first)
+                return self.load_tiff_folder(first)
             else:
                 files = [path for path in inputs if path.is_file()]
                 if len(files) > 1:
-                    self.load_tiff_paths(files, source_path=files[0].parent)
+                    return self.load_tiff_paths(files, source_path=files[0].parent)
                 else:
-                    self.load_tif(first)
-            return True
+                    return self.load_tif(first)
         except Exception as exc:
             self._show_tiff_load_error(first, exc)
             return False
 
-    def load_tif(self, path: Path) -> None:
+    def load_tif(self, path: Path) -> bool:
         path = Path(path).expanduser()
         if not is_tiff_input_file(path):
             raise ValueError(f"Not a readable TIFF file: {path}")
-        self.load_tiff_paths([path], source_path=path)
+        return self.load_tiff_paths([path], source_path=path)
 
-    def load_tiff_folder(self, path: Path) -> None:
+    def load_tiff_folder(self, path: Path) -> bool:
         directory = Path(path).expanduser()
         files = discover_tiff_sequence(directory)
         if not files:
             raise ValueError("The selected folder does not contain any .tif or .tiff files.")
-        self.load_tiff_paths(files, source_path=directory)
+        return self.load_tiff_paths(files, source_path=directory)
 
     def open_gallery_dataset(
         self,
@@ -3012,7 +3476,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     ) -> bool:
         directory = Path(tiff_directory).expanduser()
         try:
-            self.load_tiff_folder(directory)
+            if not self.load_tiff_folder(directory):
+                return False
         except Exception as exc:
             self._show_tiff_load_error(directory, exc)
             return False
@@ -3059,7 +3524,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if len(self.volume_paths) > 1 and not self._sequence_playback_active:
             self.toggle_sequence_playback()
 
-    def load_tiff_paths(self, paths: list[Path], *, source_path: Path | None = None) -> None:
+    def load_tiff_paths(self, paths: list[Path], *, source_path: Path | None = None) -> bool:
         files = sorted(
             {
                 Path(path).expanduser()
@@ -3070,6 +3535,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if not files:
             raise ValueError("No readable TIFF files were provided.")
+        if not self._confirm_workspace_replacement():
+            return False
 
         self._clear_fine_topology_layer()
         self._fine_topology_spec = None
@@ -3145,6 +3612,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._remove_napari_volume_layer()
         self.open_napari_adjuster()
         self._prefetch_sequence_previews(self.current_volume_index)
+        # A recovery copy may belong to the workspace just replaced.  Never
+        # delete it merely because the user opened another TIFF sequence.
+        self._mark_initializer_saved(clear_recovery_draft=False)
+        return True
 
     def _clear_gallery_ground_truth(self) -> None:
         self._gallery_gt_points_tzyx = np.empty((0, 4), dtype=np.float32)
@@ -3733,6 +4204,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "manual" if self._manual_voxel_axes == {"x", "y", "z"} else "partial manual"
         )
         self.refresh_views()
+        self._mark_initializer_dirty()
 
     def choose_output_dir(self) -> None:
         path = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose output folder", self.output_dir.text())
@@ -4777,6 +5249,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.cells.extend(imported)
         self._mark_background_rings_dirty()
         self._reload_list(select=start_index if imported else min(self.selected_index, len(self.cells) - 1), refresh=False)
+        self._mark_initializer_dirty()
         self._append_auto_log(
             f"Prepared {len(imported)} editable cells from {len(indexed_rows)} Cell Lumen rows "
             f"in {time.perf_counter() - started:.3f}s."
@@ -4913,6 +5386,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_input_path = None
         self._mark_background_rings_dirty()
         self._reload_list(select=min(self.selected_index, len(self.cells) - 1))
+        self._mark_initializer_dirty(immediate=True)
         self._append_auto_log(f"Cleaned {removed} auto detected cells.")
 
     def load_initial_csv(self, path: Path) -> None:
@@ -5003,11 +5477,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         except (TypeError, ValueError) as exc:
             QtWidgets.QMessageBox.warning(self, "Invalid CSV", f"Cannot read Initial CSV values:\n{exc}")
             return
+        if not self._confirm_workspace_replacement(
+            replacement_name="Importing an Initial CSV"
+        ):
+            return
         self.cells = loaded
         self._cell_counter = len([cell for cell in loaded if cell.category != "split"]) + 1
         self._pair_counter = max(1, len([cell for cell in loaded if cell.category == "split"]) // 2 + 1)
         self._mark_background_rings_dirty()
         self._reload_list(select=0 if self.cells else -1)
+        # An imported CSV becomes the new clean editing baseline, while any
+        # separately preserved crash recovery copy remains available.
+        self._mark_initializer_saved(clear_recovery_draft=False)
 
     def add_cell_or_pair(self) -> None:
         if self.volume is None:
@@ -5085,6 +5566,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._mark_background_rings_dirty()
             self._reload_list(select=len(self.cells) - 1)
         self.set_interaction_mode("edit")
+        self._mark_initializer_dirty(immediate=True)
 
     def copy_selected_cell(self) -> bool:
         """Keep an editable cell template for keyboard paste without shared pair state."""
@@ -5145,6 +5627,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_background_rings_dirty()
         self._reload_list(select=len(self.cells) - 1)
         self.set_interaction_mode("edit")
+        self._mark_initializer_dirty(immediate=True)
         self._show_rotation_mode_feedback("Cell pasted", 850)
         return True
 
@@ -5276,6 +5759,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._remove_napari_layer("selected XYZ axes")
             self._remove_napari_layer("selected ellipsoid rings")
         self._mark_background_rings_dirty()
+        self._mark_initializer_dirty(immediate=True)
 
     def _candidate_center(self, fallback: tuple[float, float, float] | None = None) -> tuple[float, float, float]:
         if self.volume is None:
@@ -5293,6 +5777,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._set_cell_rotation_mode(False, show_feedback=False)
         cell.finalized = True
+        self._mark_initializer_dirty(immediate=True)
         if cell.category == "split" and cell.pair_id:
             for index, other in enumerate(self.cells):
                 if other.pair_id == cell.pair_id and other.name != cell.name and not other.finalized:
@@ -5306,6 +5791,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_cell_rotation_mode(False, show_feedback=False)
         deleted_name = self.cells[self.selected_index].name
         del self.cells[self.selected_index]
+        self._mark_initializer_dirty(immediate=True)
         self._mark_background_rings_dirty()
         self._stop_control_drag()
         if self.napari_viewer is not None:
@@ -5494,6 +5980,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._clamp_cell_to_volume(cell)
         self._update_selected_list_item()
         self.update_napari_edit_layers()
+        self._mark_initializer_dirty()
 
     def pick_coordinate(self, plane: str, u: float, v: float, phase: str) -> None:
         cell = self.selected_cell
@@ -5537,6 +6024,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.update_napari_edit_layers()
         if phase == "release":
             self._drag_mode = None
+            self._mark_initializer_dirty(immediate=True)
+        else:
+            self._mark_initializer_dirty()
 
     def _pick_drag_mode(self, cell: ManualCell, plane: str, u: float, v: float, z_scale: float) -> str:
         threshold = 14.0
@@ -5673,6 +6163,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._cell_to_controls()
         self._update_selected_list_item()
         self.update_napari_edit_layers()
+        self._mark_initializer_dirty(immediate=True)
 
     def scale_selected(self, delta: float) -> None:
         cell = self.selected_cell
@@ -5684,6 +6175,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._cell_to_controls()
         self._update_selected_list_item()
         self.update_napari_edit_layers()
+        self._mark_initializer_dirty(immediate=True)
 
     def _clamp_cell_to_volume(self, cell: ManualCell) -> None:
         if self.volume is None:
@@ -7282,7 +7774,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             rings_per_axis=DRAG_RINGS_PER_AXIS if not finalize else SELECTED_RINGS_PER_AXIS,
         )
         if finalize:
+            self._mark_initializer_dirty(immediate=True)
             self._stop_control_drag()
+        else:
+            self._mark_initializer_dirty()
 
     def _napari_cell_selection_changed(self, event=None) -> None:
         if self._syncing_napari or self.napari_viewer is None:
@@ -7633,11 +8128,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell = self.selected_cell
         cell.theta_x, cell.theta_y, cell.theta_z = self._rotation_matrix_to_euler(rotated)
         self._refresh_cell_rotation_drag(finalize=False)
+        self._mark_initializer_dirty()
         return True
 
     def _finish_selected_cell_rotation_drag(self) -> None:
         if self._cell_rotation_drag_active:
             self._refresh_cell_rotation_drag(finalize=True)
+            self._mark_initializer_dirty(immediate=True)
         self._clear_cell_rotation_drag_state()
 
     def _on_selected_cell_rotation_drag(self, viewer, event):
@@ -7851,37 +8348,53 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "finalized",
             "notes",
         ]
-        with initial_output.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames)
-            writer.writeheader()
-            for cell in self.cells:
-                writer.writerow(
-                    {
-                        "file": f"t{frame:03d}.tif",
-                        "name": cell.name,
-                        "cellType": cell.cell_type,
-                        "z": f"{cell.z * z_scale:.6f}",
-                        "y": f"{cell.y:.6f}",
-                        "x": f"{cell.x:.6f}",
-                        "aRadius": f"{cell.a:.6f}",
-                        "bRadius": f"{cell.b:.6f}",
-                        "cRadius": f"{cell.c * z_scale:.6f}",
-                        "displayZ": f"{cell.z:.6f}",
-                        "displayCRadius": f"{cell.c:.6f}",
-                        "pairId": cell.pair_id,
-                        "pairRole": cell.pair_role,
-                        "manualCategory": CATEGORY_LABELS[cell.category],
-                        "isTrash": "0",
-                        "theta_x": f"{cell.theta_x:.6f}",
-                        "theta_y": f"{cell.theta_y:.6f}",
-                        "theta_z": f"{cell.theta_z:.6f}",
-                        "voxel_size_x": f"{self.voxel_x.value():.6f}",
-                        "voxel_size_y": f"{self.voxel_y.value():.6f}",
-                        "voxel_size_z": f"{self.voxel_z.value():.6f}",
-                        "finalized": "1" if cell.finalized else "0",
-                        "notes": cell.notes,
-                    }
-                )
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+        writer.writeheader()
+        for cell in self.cells:
+            writer.writerow(
+                {
+                    "file": f"t{frame:03d}.tif",
+                    "name": cell.name,
+                    "cellType": cell.cell_type,
+                    "z": f"{cell.z * z_scale:.6f}",
+                    "y": f"{cell.y:.6f}",
+                    "x": f"{cell.x:.6f}",
+                    "aRadius": f"{cell.a:.6f}",
+                    "bRadius": f"{cell.b:.6f}",
+                    "cRadius": f"{cell.c * z_scale:.6f}",
+                    "displayZ": f"{cell.z:.6f}",
+                    "displayCRadius": f"{cell.c:.6f}",
+                    "pairId": cell.pair_id,
+                    "pairRole": cell.pair_role,
+                    "manualCategory": CATEGORY_LABELS[cell.category],
+                    "isTrash": "0",
+                    "theta_x": f"{cell.theta_x:.6f}",
+                    "theta_y": f"{cell.theta_y:.6f}",
+                    "theta_z": f"{cell.theta_z:.6f}",
+                    "voxel_size_x": f"{self.voxel_x.value():.6f}",
+                    "voxel_size_y": f"{self.voxel_y.value():.6f}",
+                    "voxel_size_z": f"{self.voxel_z.value():.6f}",
+                    "finalized": "1" if cell.finalized else "0",
+                    "notes": cell.notes,
+                }
+            )
+        encoded = buffer.getvalue().encode("utf-8")
+        save_file = QtCore.QSaveFile(str(initial_output))
+        try:
+            if not save_file.open(QtCore.QIODevice.WriteOnly):
+                raise OSError(save_file.errorString())
+            if save_file.write(encoded) != len(encoded):
+                raise OSError(save_file.errorString())
+            if not save_file.commit():
+                raise OSError(save_file.errorString())
+        except (OSError, RuntimeError):
+            try:
+                save_file.cancelWriting()
+            except (AttributeError, RuntimeError):
+                pass
+            raise
+        self._mark_initializer_saved(clear_recovery_draft=True)
         message = (
             f"Saved one complete Initial CSV:\n{initial_output}\n\n"
             "It contains C++ ready Z values and radii together with the raw 3D display values, "
