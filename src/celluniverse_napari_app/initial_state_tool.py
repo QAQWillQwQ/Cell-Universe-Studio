@@ -348,6 +348,13 @@ class WheelSafeSlider(QtWidgets.QSlider):
         _forward_wheel_to_parent_scroll_area(self, event)
 
 
+class WheelSafeComboBox(QtWidgets.QComboBox):
+    """Keep accidental panel scrolling from selecting a different option."""
+
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        _forward_wheel_to_parent_scroll_area(self, event)
+
+
 class SequenceStepButton(QtWidgets.QPushButton):
     """Compact previous or next frame button drawn as a clear triangle."""
 
@@ -2123,7 +2130,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_x = self._double_spin(0.01, 100.0, 1.0, 0.1)
         self.voxel_y = self._double_spin(0.01, 100.0, 1.0, 0.1)
         self.voxel_z = self._double_spin(0.01, 100.0, 7.0, 0.1)
-        self.colormap_combo = QtWidgets.QComboBox()
+        self.colormap_combo = WheelSafeComboBox()
         self.colormap_combo.addItems(COLORMAP_OPTIONS)
         self.colormap_combo.setCurrentText("viridis")
         self.colormap_combo.currentTextChanged.connect(self.apply_colormap_to_volume)
@@ -2335,7 +2342,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         add_group = add_section("manual_cell", "Manual cell")
         add_form = QtWidgets.QFormLayout(add_group.body)
-        self.category_combo = QtWidgets.QComboBox()
+        self.category_combo = WheelSafeComboBox()
         for key in ("none", "mature", "split", "pre_split"):
             self.category_combo.addItem(CATEGORY_DISPLAY[key], key)
         self.category_combo.setCurrentIndex(0)
@@ -2441,6 +2448,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         save_button_row.addWidget(save_btn)
         save_layout.addLayout(save_button_row)
         controls.addStretch(1)
+        for section_key in ("manual_cell", "selected_ellipsoid", "cell_list"):
+            self.control_sections[section_key].set_expanded(False)
         self._sync_sections_toggle_button()
 
         self.workspace_panel = QtWidgets.QGroupBox("3D Manual Cell Workspace")
