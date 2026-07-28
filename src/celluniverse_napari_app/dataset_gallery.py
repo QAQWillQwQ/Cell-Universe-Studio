@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .dataset_ground_truth import discover_local_dataset, find_ground_truth_path
+from .dataset_ground_truth import discover_local_dataset, discover_local_datasets, find_ground_truth_path
 
 
 DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
@@ -283,7 +283,8 @@ class DatasetRegistry:
         return updated
 
     def add_local_dataset(self, selected_root: Path) -> DatasetRecord:
-        discovery = discover_local_dataset(selected_root)
+        discoveries = discover_local_datasets(selected_root)
+        discovery = discoveries[0]
         canonical = str(discovery.selected_root.resolve())
         dataset_id = "local_" + hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:12]
         records = self.records()
@@ -306,6 +307,41 @@ class DatasetRegistry:
             records.append(record)
         self.save(records)
         return record
+
+    def add_local_datasets(self, selected_root: Path) -> list[DatasetRecord]:
+        discoveries = discover_local_datasets(selected_root)
+        records = self.records()
+        result: list[DatasetRecord] = []
+        for discovery in discoveries:
+            canonical = str(discovery.tiff_directory.resolve())
+            dataset_id = "local_" + hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:12]
+            record = DatasetRecord(
+                dataset_id=dataset_id,
+                title=discovery.title,
+                tiff_directory=str(discovery.tiff_directory),
+                geff_path=str(discovery.geff_path) if discovery.geff_path else "",
+                ground_truth_path=str(discovery.ground_truth_path) if discovery.ground_truth_path else "",
+            )
+            found = next((index for index, item in enumerate(records) if item.dataset_id == dataset_id), None)
+            if found is None:
+                records.append(record)
+            else:
+                records[found] = record
+            result.append(record)
+        self.save(records)
+        return result
+
+    def remove_dataset(self, dataset_id: str) -> None:
+        if not dataset_id.startswith("local_"):
+            raise ValueError("Built in datasets cannot be removed.")
+        self.save([record for record in self.records() if record.dataset_id != dataset_id])
+
+    def move_to_top(self, dataset_id: str) -> None:
+        records = self.records()
+        selected = next((item for item in records if item.dataset_id == dataset_id), None)
+        if selected is None:
+            return
+        self.save([selected] + [item for item in records if item.dataset_id != dataset_id])
 
 
 class _PreviewSignals(QtCore.QObject):
@@ -828,6 +864,21 @@ class DatasetCard(QtWidgets.QFrame):
             return
         super().mouseReleaseEvent(event)
 
+    def contextMenuEvent(self, event: QtGui.QContextMenuEvent) -> None:
+        menu = QtWidgets.QMenu(self)
+        pin = menu.addAction("Place at top")
+        remove = menu.addAction("Delete local dataset card")
+        remove.setEnabled(self.record.dataset_id.startswith("local_"))
+        action = menu.exec_(event.globalPos())
+        if action is pin:
+            page = self.window().findChild(DatasetGalleryPage)
+            if page is not None:
+                page.pin_dataset(self.record.dataset_id)
+        elif action is remove:
+            page = self.window().findChild(DatasetGalleryPage)
+            if page is not None:
+                page.remove_dataset(self.record.dataset_id)
+
     def refresh_path_state(self) -> None:
         if tiff_files(self.record.tiff_path):
             self.set_path_available()
@@ -970,6 +1021,18 @@ class DatasetGroupCard(QtWidgets.QFrame):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event: QtGui.QContextMenuEvent) -> None:
+        menu = QtWidgets.QMenu(self)
+        pin = menu.addAction("Place at top")
+        remove = menu.addAction("Delete local dataset card")
+        remove.setEnabled(self.record.dataset_id.startswith("local_"))
+        action = menu.exec_(event.globalPos())
+        page = self.window().findChild(DatasetGalleryPage)
+        if page is not None and action is pin:
+            page.pin_dataset(self.record.dataset_id)
+        elif page is not None and action is remove:
+            page.remove_dataset(self.record.dataset_id)
 
     def set_generating(self, sequence: DatasetRecord) -> None:
         self.preview_labels[sequence.dataset_id].setText("Generating preview…")
@@ -1175,16 +1238,50 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self.registry.settings.sync()
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            record = self.registry.add_local_dataset(Path(selected))
+            records = self.registry.add_local_datasets(Path(selected))
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "Cannot create dataset", str(exc))
             return
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        if record.dataset_id in self.cards:
-            QtWidgets.QMessageBox.information(self, "Dataset updated", "The local dataset path was updated.")
+        added = 0
+        for record in records:
+            if record.dataset_id in self.cards:
+                self.cards[record.dataset_id].update_record(record)
+                continue
+            self._add_dataset_card(record)
+            added += 1
+        self._position_create_card()
+        self.start_missing_previews()
+
+    def pin_dataset(self, dataset_id: str) -> None:
+        self.registry.move_to_top(dataset_id)
+        self._rebuild_gallery_cards()
+
+    def remove_dataset(self, dataset_id: str) -> None:
+        if not dataset_id.startswith("local_"):
             return
-        self._add_dataset_card(record)
+        answer = QtWidgets.QMessageBox.question(
+            self, "Delete dataset card", "Remove this local dataset card? The files will not be deleted."
+        )
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        self.registry.remove_dataset(dataset_id)
+        self._rebuild_gallery_cards()
+
+    def _rebuild_gallery_cards(self) -> None:
+        self._cancel_preview_jobs()
+        for card in list(self.cards.values()):
+            card.deleteLater()
+        self.cards.clear()
+        self._preview_targets.clear()
+        while self.grid.count():
+            item = self.grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None and widget is not self.create_card:
+                widget.deleteLater()
+        for record in self.registry.records():
+            self._add_dataset_card(record)
         self._position_create_card()
         self.start_missing_previews()
 

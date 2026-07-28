@@ -33,6 +33,53 @@ class LocalDatasetDiscovery:
     title: str
 
 
+def discover_local_datasets(root: Path, *, max_depth: int = 8) -> list[LocalDatasetDiscovery]:
+    """Find every usable TIFF sequence below a user selected folder.
+
+    TIFF files are grouped by their real containing directory.  Parent folders
+    that only contain nested sequences are not treated as image data, which
+    keeps PAVAK style Pos1 and Pos2 folders independent.
+    """
+    selected = Path(root).expanduser()
+    if not selected.is_dir():
+        raise FileNotFoundError(f"Dataset folder is unavailable: {selected}")
+    root_depth = len(selected.parts)
+    groups: list[tuple[Path, list[Path]]] = []
+    visited = 0
+    for current, directories, _files in os.walk(selected):
+        path = Path(current)
+        depth = len(path.parts) - root_depth
+        if depth > max_depth or visited >= 2000:
+            directories[:] = []
+            continue
+        visited += 1
+        directories[:] = [name for name in directories if not name.startswith(".")]
+        files = direct_tiff_files(path)
+        if files and not _is_ground_truth_directory(path):
+            groups.append((path, files))
+    if not groups:
+        raise FileNotFoundError("No usable TIFF sequence was found in the selected dataset folder.")
+    group_dirs = {path for path, _files in groups}
+    leaf_groups = [
+        (path, files)
+        for path, files in groups
+        if not any(other != path and path in other.parents for other in group_dirs)
+    ]
+    discoveries: list[LocalDatasetDiscovery] = []
+    for image_dir, _files in sorted(leaf_groups or groups, key=lambda item: _natural_parts(str(item[0]))):
+        ground_truth = find_ground_truth_path(image_dir, selected_root=selected)
+        geff = find_geff_path(selected, tiff_directory=image_dir)
+        base_title = title_from_dataset_path(selected, image_dir)
+        relative = image_dir.relative_to(selected)
+        meaningful = next(
+            (part for part in relative.parts if re.match(r"^(?:pos|position)\s*\d+$", part, re.I)),
+            None,
+        )
+        title = f"{base_title} · {meaningful}" if meaningful and meaningful.casefold() not in base_title.casefold() else base_title
+        discoveries.append(LocalDatasetDiscovery(selected, image_dir, ground_truth, geff, title))
+    return discoveries
+
+
 def _natural_parts(value: str) -> tuple[tuple[int, object], ...]:
     return tuple(
         (0, int(token)) if token.isdigit() else (1, token.casefold())
