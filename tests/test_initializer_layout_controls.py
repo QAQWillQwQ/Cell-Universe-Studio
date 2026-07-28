@@ -342,10 +342,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
                 notes="reviewed",
             )
         ]
-        with (
-            patch.object(QtWidgets.QMessageBox, "information"),
-            patch.object(self.editor, "_reset_workspace_after_successful_save"),
-        ):
+        with patch.object(QtWidgets.QMessageBox, "information"):
             self.editor.save_csv()
 
         csv_path = output / "Initial_002.csv"

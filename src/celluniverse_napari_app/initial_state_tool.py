@@ -7886,10 +7886,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             f"Saved one complete Initial CSV:\n{initial_output}\n\n"
             "It contains C++ ready Z values and radii together with the raw 3D display values, "
             "voxel calibration, rotations, pair information, completion state, and notes.\n\n"
-            "The current 3D workspace will be cleared after you close this message."
+            "The current 3D workspace remains open so you can continue reviewing or save another frame."
         )
         QtWidgets.QMessageBox.information(self, "Saved", message)
-        self._reset_workspace_after_successful_save()
+        self._append_auto_log(f"Saved Initial CSV without clearing the current 3D workspace: {initial_output}")
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
         cell = self.selected_cell
