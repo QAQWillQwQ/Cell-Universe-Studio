@@ -174,6 +174,7 @@ def run_app() -> int:
     # Keep the large Napari application imports after the splash is visible.
     from .local_app import CellUniverseLocalApp, StandaloneInitializerWindow
     from .theme import apply_theme
+    from .workspace_process import register_workspace_process, release_workspace_process
 
     apply_theme(app, "dark")
     window = (
@@ -181,11 +182,17 @@ def run_app() -> int:
         if workspace_number is not None
         else CellUniverseLocalApp()
     )
+    if workspace_number is not None:
+        register_workspace_process(workspace_number)
     window.show()
     if splash is not None:
         splash.finish(window)
         splash.deleteLater()
-    return int(app.exec_())
+    exit_code = int(app.exec_())
+    if workspace_number is not None:
+        release_workspace_process(workspace_number)
+        os._exit(exit_code)
+    return exit_code
 
 
 def main() -> int:

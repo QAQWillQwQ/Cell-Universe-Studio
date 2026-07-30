@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import os
 import sys
-import uuid
 from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets
 
 from .theme import apply_theme
+from .workspace_process import (
+    cancel_workspace_reservation,
+    following_workspace_number,
+    reserve_workspace,
+)
 
 
 PROJECT_ROOT = Path("/Users/wangyiding/CellUniverse")
@@ -357,24 +361,31 @@ class InitializerWindow(QtWidgets.QMainWindow):
 
 def launch_initializer_process(settings: QtCore.QSettings) -> bool:
     try:
-        number = max(2, int(settings.value(NEXT_WORKSPACE_NUMBER_KEY, 2) or 2))
+        preferred_number = int(settings.value(NEXT_WORKSPACE_NUMBER_KEY, 2) or 2)
     except (TypeError, ValueError):
-        number = 2
-    settings.setValue(NEXT_WORKSPACE_NUMBER_KEY, number + 1)
+        preferred_number = 2
+    number = reserve_workspace(preferred_number)
+    if number is None:
+        return False
+    settings.setValue(NEXT_WORKSPACE_NUMBER_KEY, following_workspace_number(number))
     settings.sync()
     arguments = ["--workspace-only", "--workspace-number", str(number)]
     contents = os.environ.get("CELL_GENESIS_APP_CONTENTS")
     if contents:
-        # Launch through macOS Launch Services so every independent workspace
-        # keeps the Studio bundle identity instead of becoming a Python Dock item.
-        bundle = Path(contents).parent
+        bundle = Path(contents) / "Helpers" / f"Cell Genesis Studio {number}.app"
+        if not bundle.is_dir():
+            cancel_workspace_reservation(number)
+            return False
         program = "/usr/bin/open"
-        arguments = ["-n", "-a", str(bundle), "--args", *arguments]
+        arguments = [str(bundle)]
     else:
         program = sys.executable
         arguments = ["-m", "celluniverse_napari_app.bootstrap", *arguments]
     launched = QtCore.QProcess.startDetached(program, arguments)
-    return bool(launched[0] if isinstance(launched, tuple) else launched)
+    success = bool(launched[0] if isinstance(launched, tuple) else launched)
+    if not success:
+        cancel_workspace_reservation(number)
+    return success
 
 
 class StandaloneInitializerWindow(QtWidgets.QMainWindow):
@@ -412,7 +423,7 @@ class StandaloneInitializerWindow(QtWidgets.QMainWindow):
         super().closeEvent(event)
         app = QtWidgets.QApplication.instance()
         if app is not None:
-            QtCore.QTimer.singleShot(0, app.quit)
+            QtCore.QTimer.singleShot(0, lambda: app.exit(0))
 
 
 class CellUniverseLocalApp(QtWidgets.QMainWindow):

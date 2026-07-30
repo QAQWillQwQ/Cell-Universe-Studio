@@ -20,6 +20,8 @@ LAUNCHER="${MACOS_DIR}/CellGenesisStudio"
 CELL_LUMEN_BACKEND="${HELPERS_DIR}/celluniverse"
 PLIST="${CONTENTS_DIR}/Info.plist"
 ICON_SOURCE="${APP_DIR}/src/celluniverse_napari_app/resources/CellGenesisStudio.png"
+WORKSPACE_ENERGY_ICON_SOURCE="${APP_DIR}/src/celluniverse_napari_app/resources/WorkspaceEnergyPod.png"
+WORKSPACE_RING_ICON_SOURCE="${APP_DIR}/src/celluniverse_napari_app/resources/WorkspaceOrganicRing.png"
 LOG_FILE="/tmp/cell_genesis_studio.log"
 CPP_ROOT="${CELLUNIVERSE_CPP_ROOT:-${PROJECT_ROOT}/C++}"
 NATIVE_BUILD_DIR="${CELL_GENESIS_NATIVE_BUILD_DIR:-${APP_DIR}/.native-build-cell-lumen}"
@@ -49,6 +51,8 @@ mkdir -p \
 
 for required_file in \
   "${ICON_SOURCE}" \
+  "${WORKSPACE_ENERGY_ICON_SOURCE}" \
+  "${WORKSPACE_RING_ICON_SOURCE}" \
   "${CPP_ROOT}/CMakeLists.txt" \
   "${CPP_ROOT}/src/CellLumen.cpp" \
   "${DEFAULT_CONFIG_SOURCE}" \
@@ -389,6 +393,83 @@ if [ ! -s "${RESOURCES_DIR}/CellGenesisStudio.icns" ]; then
   echo "The application icon is missing from the completed bundle." >&2
   exit 1
 fi
+
+for workspace_number in {2..9}
+do
+  helper_bundle="${HELPERS_DIR}/Cell Genesis Studio ${workspace_number}.app"
+  helper_contents="${helper_bundle}/Contents"
+  helper_macos="${helper_contents}/MacOS"
+  helper_resources="${helper_contents}/Resources"
+  helper_launcher="${helper_macos}/CellGenesisStudioWorkspace"
+  helper_plist="${helper_contents}/Info.plist"
+  helper_icon="${helper_resources}/Workspace.icns"
+
+  mkdir -p "${helper_macos}" "${helper_resources}"
+
+  if (( workspace_number % 2 == 0 )); then
+    helper_icon_source="${WORKSPACE_ENERGY_ICON_SOURCE}"
+  else
+    helper_icon_source="${WORKSPACE_RING_ICON_SOURCE}"
+  fi
+  if ! create_icns_from_png "${helper_icon_source}" "${helper_icon}"; then
+    echo "Could not create the icon for workspace ${workspace_number}." >&2
+    exit 1
+  fi
+
+  cat > "${helper_launcher}" <<EOF
+#!/bin/zsh
+set -u
+
+SCRIPT_DIR="\$(cd "\$(dirname "\$0")" && pwd)"
+HELPER_CONTENTS="\$(cd "\${SCRIPT_DIR}/.." && pwd)"
+MAIN_CONTENTS="\$(cd "\${HELPER_CONTENTS}/../../.." && pwd)"
+
+exec "\${MAIN_CONTENTS}/MacOS/CellGenesisStudio" \
+  --workspace-only \
+  --workspace-number "${workspace_number}" \
+  "\$@"
+EOF
+  chmod +x "${helper_launcher}"
+
+  cat > "${helper_plist}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Cell Genesis Studio ${workspace_number}</string>
+  <key>CFBundleExecutable</key>
+  <string>CellGenesisStudioWorkspace</string>
+  <key>CFBundleIconFile</key>
+  <string>Workspace.icns</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.celluniverse.cellgenesisstudio.workspace${workspace_number}</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Cell Genesis Studio ${workspace_number}</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${APP_VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>${APP_BUILD_VERSION}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>${MACOS_DEPLOYMENT_TARGET}</string>
+  <key>LSMultipleInstancesProhibited</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+EOF
+
+  codesign_native "${helper_bundle}"
+  /usr/bin/codesign --verify --strict --verbose=2 "${helper_bundle}"
+done
 
 CPP_SOURCE_HASH_FINAL="$(hash_cpp_sources)"
 if [ "${CPP_SOURCE_HASH_BEFORE}" != "${CPP_SOURCE_HASH_FINAL}" ]; then
