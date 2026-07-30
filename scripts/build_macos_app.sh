@@ -277,23 +277,23 @@ find_conda() {
   PYTHON_BIN="\$(find_napari_python || true)"
   if [ -n "\${PYTHON_BIN}" ]; then
     echo "[launcher] using python=\${PYTHON_BIN}"
-    exec "\${PYTHON_BIN}" -m celluniverse_napari_app.bootstrap
+    exec "\${PYTHON_BIN}" -m celluniverse_napari_app.bootstrap "\$@"
   fi
 
   CONDA_BIN="\$(find_conda || true)"
   if [ -n "\${CONDA_BIN}" ]; then
     echo "[launcher] using conda=\${CONDA_BIN} env=napari"
-    exec "\${CONDA_BIN}" run -n napari env XDG_CACHE_HOME="\${XDG_CACHE_HOME}" NUMBA_CACHE_DIR="\${NUMBA_CACHE_DIR}" python -m celluniverse_napari_app.bootstrap
+    exec "\${CONDA_BIN}" run -n napari env XDG_CACHE_HOME="\${XDG_CACHE_HOME}" NUMBA_CACHE_DIR="\${NUMBA_CACHE_DIR}" python -m celluniverse_napari_app.bootstrap "\$@"
   fi
 
   LOGIN_CONDA="\$(/bin/zsh -lc 'command -v conda' 2>/dev/null || true)"
   if [ -n "\${LOGIN_CONDA}" ]; then
     echo "[launcher] using login shell conda=\${LOGIN_CONDA} env=napari"
-    exec "\${LOGIN_CONDA}" run -n napari env XDG_CACHE_HOME="\${XDG_CACHE_HOME}" NUMBA_CACHE_DIR="\${NUMBA_CACHE_DIR}" python -m celluniverse_napari_app.bootstrap
+    exec "\${LOGIN_CONDA}" run -n napari env XDG_CACHE_HOME="\${XDG_CACHE_HOME}" NUMBA_CACHE_DIR="\${NUMBA_CACHE_DIR}" python -m celluniverse_napari_app.bootstrap "\$@"
   fi
 
   echo "[launcher] conda was not found; falling back to python3"
-  exec python3 -m celluniverse_napari_app.bootstrap
+  exec python3 -m celluniverse_napari_app.bootstrap "\$@"
 } >> "${LOG_FILE}" 2>&1
 EOF
 chmod +x "${LAUNCHER}"

@@ -11,6 +11,7 @@ from .theme import apply_theme
 
 
 PROJECT_ROOT = Path("/Users/wangyiding/CellUniverse")
+NEXT_WORKSPACE_NUMBER_KEY = "multi_window/next_workspace_number"
 SHOWCASE_SCRIPT = PROJECT_ROOT / "C++/scripts/build_embryo_showcase_mp4.py"
 DEFAULT_TIF_DIR = Path("/Volumes/T9/🦠Cell Universe/🟣Output/Visualization/ALL_1~171_VISUAL_TIF")
 DEFAULT_LINEAGE_CSV = Path(
@@ -354,12 +355,63 @@ class InitializerWindow(QtWidgets.QMainWindow):
         super().closeEvent(event)
 
 
+def launch_initializer_process(settings: QtCore.QSettings) -> bool:
+    try:
+        number = max(2, int(settings.value(NEXT_WORKSPACE_NUMBER_KEY, 2) or 2))
+    except (TypeError, ValueError):
+        number = 2
+    settings.setValue(NEXT_WORKSPACE_NUMBER_KEY, number + 1)
+    settings.sync()
+    arguments = ["--workspace-only", "--workspace-number", str(number)]
+    contents = os.environ.get("CELL_GENESIS_APP_CONTENTS")
+    if contents:
+        program = str(Path(contents) / "MacOS" / "CellGenesisStudio")
+    else:
+        program = sys.executable
+        arguments = ["-m", "celluniverse_napari_app.bootstrap", *arguments]
+    launched = QtCore.QProcess.startDetached(program, arguments)
+    return bool(launched[0] if isinstance(launched, tuple) else launched)
+
+
+class StandaloneInitializerWindow(QtWidgets.QMainWindow):
+    """Independent Initializer process with its own Dock identity and draft state."""
+
+    def __init__(self, workspace_number: int) -> None:
+        super().__init__()
+        from .initial_state_tool import InitialStateBuilder
+
+        self.workspace_number = int(workspace_number)
+        self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        self.builder = InitialStateBuilder(
+            settings=self.settings,
+            workspace_id=f"window_{self.workspace_number}",
+        )
+        self.builder.newViewerRequested.connect(self._open_another_workspace)
+        self.setCentralWidget(self.builder)
+        self.setWindowTitle(f"Cell Genesis Studio · Window {self.workspace_number}")
+        self.setWindowIcon(QtWidgets.QApplication.instance().windowIcon())
+        self.resize(1680, 1040)
+
+    @QtCore.pyqtSlot()
+    def _open_another_workspace(self) -> None:
+        if not launch_initializer_process(self.settings):
+            QtWidgets.QMessageBox.warning(self, "Cannot open window", "The new 3D workspace could not be started.")
+
+    def closeEvent(self, event) -> None:
+        if not self.builder.prepare_for_application_close():
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+
 class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Cell Genesis Studio")
         self.resize(1680, 1040)
         self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        self.settings.setValue(NEXT_WORKSPACE_NUMBER_KEY, 2)
+        self.settings.sync()
         self._initializer_windows: set[InitializerWindow] = set()
         self._dataset_preparation_task = None
         self._dataset_progress_dialog: QtWidgets.QProgressDialog | None = None
@@ -389,11 +441,12 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot()
     def _open_new_initializer_window(self) -> None:
-        window = InitializerWindow(self, f"window_{uuid.uuid4().hex[:10]}")
-        self._initializer_windows.add(window)
-        window.show()
-        window.raise_()
-        window.activateWindow()
+        if not launch_initializer_process(self.settings):
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Cannot open window",
+                "The new 3D workspace could not be started.",
+            )
 
     def _build_dataset_gallery_panel(self) -> QtWidgets.QWidget:
         from .dataset_gallery import DatasetGalleryPage

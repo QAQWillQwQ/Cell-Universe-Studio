@@ -9,6 +9,10 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 APP_NAME = "Cell Genesis Studio"
 ICON_FILENAME = "CellGenesisStudio.png"
+WORKSPACE_ICON_FILENAMES = (
+    "WorkspaceEnergyPod.png",
+    "WorkspaceOrganicRing.png",
+)
 SPLASH_SIZE = 240
 
 
@@ -22,6 +26,44 @@ def application_icon_path() -> Path | None:
     return next((path for path in candidates if path.is_file()), None)
 
 
+def workspace_icon_path(workspace_number: int) -> Path | None:
+    filename = WORKSPACE_ICON_FILENAMES[(max(2, workspace_number) - 2) % len(WORKSPACE_ICON_FILENAMES)]
+    candidates: list[Path] = []
+    contents = os.environ.get("CELL_GENESIS_APP_CONTENTS")
+    if contents:
+        candidates.append(Path(contents) / "Resources" / filename)
+    candidates.append(Path(__file__).resolve().parent / "resources" / filename)
+    return next((path for path in candidates if path.is_file()), None)
+
+
+def numbered_workspace_icon(workspace_number: int) -> QtGui.QIcon:
+    path = workspace_icon_path(workspace_number)
+    pixmap = QtGui.QPixmap(str(path)) if path is not None else QtGui.QPixmap()
+    if pixmap.isNull():
+        fallback = application_icon_path()
+        pixmap = QtGui.QPixmap(str(fallback)) if fallback is not None else QtGui.QPixmap(512, 512)
+    pixmap = pixmap.scaled(512, 512, QtCore.Qt.KeepAspectRatioByExpanding, QtCore.Qt.SmoothTransformation)
+    canvas = QtGui.QPixmap(512, 512)
+    canvas.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(canvas)
+    painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+    painter.drawPixmap(0, 0, pixmap)
+    diameter = 112
+    margin = 25
+    badge = QtCore.QRectF(512 - diameter - margin, 512 - diameter - margin, diameter, diameter)
+    painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 225), 5))
+    painter.setBrush(QtGui.QColor(25, 25, 31, 235))
+    painter.drawEllipse(badge)
+    font = QtGui.QFont()
+    font.setBold(True)
+    font.setPixelSize(58 if workspace_number < 10 else 44)
+    painter.setFont(font)
+    painter.setPen(QtGui.QColor(255, 255, 255))
+    painter.drawText(badge, QtCore.Qt.AlignCenter, str(workspace_number))
+    painter.end()
+    return QtGui.QIcon(canvas)
+
+
 def _configure_hardware_opengl() -> None:
     """Request native OpenGL before Qt creates the application object."""
     if QtWidgets.QApplication.instance() is not None:
@@ -31,12 +73,20 @@ def _configure_hardware_opengl() -> None:
     QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts, True)
 
 
-def configure_application(app: QtWidgets.QApplication, icon_path: Path | None) -> None:
+def configure_application(
+    app: QtWidgets.QApplication,
+    icon_path: Path | None,
+    *,
+    workspace_number: int | None = None,
+) -> None:
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName("CellUniverse")
     app.setOrganizationDomain("celluniverse.org")
-    if icon_path is not None:
+    if workspace_number is not None:
+        app.setApplicationDisplayName(f"Cell Genesis Studio Window {workspace_number}")
+        app.setWindowIcon(numbered_workspace_icon(workspace_number))
+    elif icon_path is not None:
         app.setWindowIcon(QtGui.QIcon(str(icon_path)))
 
 
@@ -61,22 +111,39 @@ def create_startup_splash(icon_path: Path | None) -> QtWidgets.QSplashScreen | N
 
 
 def run_app() -> int:
+    workspace_number: int | None = None
+    if "--workspace-only" in sys.argv:
+        index = sys.argv.index("--workspace-only")
+        del sys.argv[index]
+        if "--workspace-number" in sys.argv:
+            number_index = sys.argv.index("--workspace-number")
+            try:
+                workspace_number = max(2, int(sys.argv[number_index + 1]))
+            except (ValueError, IndexError):
+                workspace_number = 2
+            del sys.argv[number_index : number_index + 2]
+        else:
+            workspace_number = 2
     _configure_hardware_opengl()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     icon_path = application_icon_path()
-    configure_application(app, icon_path)
+    configure_application(app, icon_path, workspace_number=workspace_number)
 
-    splash = create_startup_splash(icon_path)
+    splash = None if workspace_number is not None else create_startup_splash(icon_path)
     if splash is not None:
         splash.show()
         app.processEvents()
 
     # Keep the large Napari application imports after the splash is visible.
-    from .local_app import CellUniverseLocalApp
+    from .local_app import CellUniverseLocalApp, StandaloneInitializerWindow
     from .theme import apply_theme
 
     apply_theme(app, "dark")
-    window = CellUniverseLocalApp()
+    window = (
+        StandaloneInitializerWindow(workspace_number)
+        if workspace_number is not None
+        else CellUniverseLocalApp()
+    )
     window.show()
     if splash is not None:
         splash.finish(window)
