@@ -8525,6 +8525,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         b, g, r = CATEGORY_COLORS_BGR[cell.category]
         return (r / 255.0, g / 255.0, b / 255.0, alpha)
 
+    def _output_dataset_short_name(self) -> str:
+        """Return the compact dataset name used in saved cell state files."""
+        source = self.volume_source_path or self.volume_path
+        parts = source.parts if source is not None else ()
+        for part in reversed(parts):
+            match = re.fullmatch(r"pos[ _-]?(\d+)", part, re.IGNORECASE)
+            if match:
+                return f"pos{int(match.group(1))}"
+        if source is not None:
+            parent = source.parent.name
+            cleaned = re.sub(r"[^A-Za-z0-9]+", "_", parent).strip("_").lower()
+            if cleaned:
+                return cleaned[:48]
+        return "dataset"
+
     def save_csv(self) -> None:
         if not self.cells:
             QtWidgets.QMessageBox.information(self, "No cells", "No manual cells to save.")
@@ -8533,7 +8548,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         output_dir.mkdir(parents=True, exist_ok=True)
         frame = self.frame_spin.value()
         z_scale = self.z_display_scale()
-        initial_output = output_dir / f"Initial_{frame:03d}.csv"
+        dataset_name = self._output_dataset_short_name()
+        initial_output = output_dir / f"{frame}_{len(self.cells)}cells_{dataset_name}.csv"
         fieldnames = [
             "file",
             "name",
