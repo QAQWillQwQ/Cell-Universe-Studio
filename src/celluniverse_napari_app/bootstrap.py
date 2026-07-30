@@ -84,7 +84,8 @@ def configure_application(
     app.setOrganizationName("CellUniverse")
     app.setOrganizationDomain("celluniverse.org")
     if workspace_number is not None:
-        app.setApplicationDisplayName(f"Cell Genesis Studio Window {workspace_number}")
+        app.setApplicationName(f"Cell Genesis Studio {workspace_number}")
+        app.setApplicationDisplayName(f"Cell Genesis Studio {workspace_number}")
         app.setWindowIcon(numbered_workspace_icon(workspace_number))
     elif icon_path is not None:
         app.setWindowIcon(QtGui.QIcon(str(icon_path)))
@@ -126,6 +127,8 @@ def run_app() -> int:
             workspace_number = 2
     _configure_hardware_opengl()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+    if workspace_number is not None:
+        app.setQuitOnLastWindowClosed(True)
     icon_path = application_icon_path()
     configure_application(app, icon_path, workspace_number=workspace_number)
 

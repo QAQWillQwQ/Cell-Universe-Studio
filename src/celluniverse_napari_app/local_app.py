@@ -365,7 +365,11 @@ def launch_initializer_process(settings: QtCore.QSettings) -> bool:
     arguments = ["--workspace-only", "--workspace-number", str(number)]
     contents = os.environ.get("CELL_GENESIS_APP_CONTENTS")
     if contents:
-        program = str(Path(contents) / "MacOS" / "CellGenesisStudio")
+        # Launch through macOS Launch Services so every independent workspace
+        # keeps the Studio bundle identity instead of becoming a Python Dock item.
+        bundle = Path(contents).parent
+        program = "/usr/bin/open"
+        arguments = ["-n", "-a", str(bundle), "--args", *arguments]
     else:
         program = sys.executable
         arguments = ["-m", "celluniverse_napari_app.bootstrap", *arguments]
@@ -391,6 +395,7 @@ class StandaloneInitializerWindow(QtWidgets.QMainWindow):
         self.setWindowTitle(f"Cell Genesis Studio · Window {self.workspace_number}")
         self.setWindowIcon(QtWidgets.QApplication.instance().windowIcon())
         self.resize(1680, 1040)
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
 
     @QtCore.pyqtSlot()
     def _open_another_workspace(self) -> None:
@@ -401,7 +406,13 @@ class StandaloneInitializerWindow(QtWidgets.QMainWindow):
         if not self.builder.prepare_for_application_close():
             event.ignore()
             return
+        # Closing the embedded builder releases Napari canvases, timers and
+        # background work while preserving its normal recovery draft handling.
+        self.builder.close()
         super().closeEvent(event)
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            QtCore.QTimer.singleShot(0, app.quit)
 
 
 class CellUniverseLocalApp(QtWidgets.QMainWindow):
