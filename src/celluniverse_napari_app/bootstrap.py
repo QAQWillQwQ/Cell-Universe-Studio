@@ -14,6 +14,9 @@ WORKSPACE_ICON_FILENAMES = (
     "WorkspaceOrganicRing.png",
 )
 SPLASH_SIZE = 240
+DOCK_ICON_SIZE = 512
+DOCK_ICON_INSET = 18
+DOCK_ICON_CORNER_RADIUS = 96
 
 
 def application_icon_path() -> Path | None:
@@ -36,21 +39,48 @@ def workspace_icon_path(workspace_number: int) -> Path | None:
     return next((path for path in candidates if path.is_file()), None)
 
 
-def numbered_workspace_icon(workspace_number: int) -> QtGui.QIcon:
-    path = workspace_icon_path(workspace_number)
+def rounded_dock_icon(path: Path | None, workspace_number: int | None = None) -> QtGui.QIcon:
+    """Build the runtime Dock icon with transparent macOS style corners."""
     pixmap = QtGui.QPixmap(str(path)) if path is not None else QtGui.QPixmap()
     if pixmap.isNull():
         fallback = application_icon_path()
-        pixmap = QtGui.QPixmap(str(fallback)) if fallback is not None else QtGui.QPixmap(512, 512)
-    pixmap = pixmap.scaled(512, 512, QtCore.Qt.KeepAspectRatioByExpanding, QtCore.Qt.SmoothTransformation)
-    canvas = QtGui.QPixmap(512, 512)
+        pixmap = (
+            QtGui.QPixmap(str(fallback))
+            if fallback is not None
+            else QtGui.QPixmap(DOCK_ICON_SIZE, DOCK_ICON_SIZE)
+        )
+    pixmap = pixmap.scaled(
+        DOCK_ICON_SIZE - (DOCK_ICON_INSET * 2),
+        DOCK_ICON_SIZE - (DOCK_ICON_INSET * 2),
+        QtCore.Qt.KeepAspectRatioByExpanding,
+        QtCore.Qt.SmoothTransformation,
+    )
+    canvas = QtGui.QPixmap(DOCK_ICON_SIZE, DOCK_ICON_SIZE)
     canvas.fill(QtCore.Qt.transparent)
     painter = QtGui.QPainter(canvas)
     painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-    painter.drawPixmap(0, 0, pixmap)
+    icon_rect = QtCore.QRectF(
+        DOCK_ICON_INSET,
+        DOCK_ICON_INSET,
+        DOCK_ICON_SIZE - (DOCK_ICON_INSET * 2),
+        DOCK_ICON_SIZE - (DOCK_ICON_INSET * 2),
+    )
+    mask = QtGui.QPainterPath()
+    mask.addRoundedRect(icon_rect, DOCK_ICON_CORNER_RADIUS, DOCK_ICON_CORNER_RADIUS)
+    painter.setClipPath(mask)
+    painter.drawPixmap(icon_rect.toRect(), pixmap)
+    painter.setClipping(False)
+    if workspace_number is None:
+        painter.end()
+        return QtGui.QIcon(canvas)
     diameter = 112
-    margin = 25
-    badge = QtCore.QRectF(512 - diameter - margin, 512 - diameter - margin, diameter, diameter)
+    margin = 28
+    badge = QtCore.QRectF(
+        DOCK_ICON_SIZE - diameter - margin,
+        DOCK_ICON_SIZE - diameter - margin,
+        diameter,
+        diameter,
+    )
     painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 225), 5))
     painter.setBrush(QtGui.QColor(25, 25, 31, 235))
     painter.drawEllipse(badge)
@@ -62,6 +92,10 @@ def numbered_workspace_icon(workspace_number: int) -> QtGui.QIcon:
     painter.drawText(badge, QtCore.Qt.AlignCenter, str(workspace_number))
     painter.end()
     return QtGui.QIcon(canvas)
+
+
+def numbered_workspace_icon(workspace_number: int) -> QtGui.QIcon:
+    return rounded_dock_icon(workspace_icon_path(workspace_number), workspace_number)
 
 
 def _configure_hardware_opengl() -> None:
@@ -88,7 +122,7 @@ def configure_application(
         app.setApplicationDisplayName(f"Cell Genesis Studio {workspace_number}")
         app.setWindowIcon(numbered_workspace_icon(workspace_number))
     elif icon_path is not None:
-        app.setWindowIcon(QtGui.QIcon(str(icon_path)))
+        app.setWindowIcon(rounded_dock_icon(icon_path))
 
 
 def create_startup_splash(icon_path: Path | None) -> QtWidgets.QSplashScreen | None:
