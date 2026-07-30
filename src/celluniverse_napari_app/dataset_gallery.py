@@ -34,6 +34,7 @@ class DatasetRecord:
     source_zarr: str = ""
     expected_frames: int = 0
     ground_truth_path: str = ""
+    source_root: str = ""
 
     @property
     def tiff_path(self) -> Path:
@@ -132,6 +133,45 @@ def tiff_files(directory: Path) -> list[Path]:
 
 def dataset_sequence_records(record: DatasetRecord) -> list[DatasetRecord]:
     """Return independent numeric TIFF sequences that belong to one dataset."""
+    if record.source_root:
+        root = Path(record.source_root).expanduser()
+        try:
+            discoveries = discover_local_datasets(root)
+        except (FileNotFoundError, OSError):
+            discoveries = []
+        if len(discoveries) > 1:
+            sequences: list[DatasetRecord] = []
+            for discovery in discoveries:
+                relative = discovery.tiff_directory.relative_to(root)
+                position = next(
+                    (
+                        part
+                        for part in relative.parts
+                        if re.fullmatch(r"(?:pos|position)\s*\d+", part, re.I)
+                    ),
+                    None,
+                )
+                if position is not None:
+                    title = position
+                else:
+                    title = relative.parts[0] if relative.parts else discovery.tiff_directory.name
+                    title = re.sub(r"[_-]+", " ", title).strip()
+                canonical = str(discovery.tiff_directory.resolve())
+                suffix = hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:10]
+                sequences.append(
+                    replace(
+                        record,
+                        dataset_id=f"{record.dataset_id}__sequence_{suffix}",
+                        title=title or "Dataset",
+                        tiff_directory=str(discovery.tiff_directory),
+                        geff_path=str(discovery.geff_path or ""),
+                        source_zarr="",
+                        expected_frames=0,
+                        ground_truth_path=str(discovery.ground_truth_path or ""),
+                        source_root="",
+                    )
+                )
+            return sequences
     current = record.tiff_path
     root = current.parent if re.fullmatch(r"\d+", current.name) else current
     if not root.is_dir():
@@ -309,8 +349,37 @@ class DatasetRegistry:
         return record
 
     def add_local_datasets(self, selected_root: Path) -> list[DatasetRecord]:
-        discoveries = discover_local_datasets(selected_root)
+        selected = Path(selected_root).expanduser().resolve()
+        discoveries = discover_local_datasets(selected)
         records = self.records()
+        if len(discoveries) > 1:
+            canonical = str(selected)
+            dataset_id = "local_" + hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:12]
+            record = DatasetRecord(
+                dataset_id=dataset_id,
+                title=re.sub(r"[_-]+", " ", selected.name).strip() or "Local Dataset",
+                tiff_directory=str(selected),
+                source_root=str(selected),
+            )
+
+            def belongs_to_selected_root(item: DatasetRecord) -> bool:
+                if not item.dataset_id.startswith("local_"):
+                    return False
+                try:
+                    path = item.tiff_path.resolve()
+                except OSError:
+                    return False
+                return path == selected or selected in path.parents
+
+            records = [
+                item
+                for item in records
+                if item.dataset_id != dataset_id and not belongs_to_selected_root(item)
+            ]
+            records.append(record)
+            self.save(records)
+            return [record]
+
         result: list[DatasetRecord] = []
         for discovery in discoveries:
             canonical = str(discovery.tiff_directory.resolve())
@@ -967,6 +1036,7 @@ class DatasetGroupCard(QtWidgets.QFrame):
         super().__init__(parent)
         self.record = record
         self.sequences = sequences
+        self.preview_sequences = sequences[:1] if record.source_root else sequences
         self.movies: dict[str, QtGui.QMovie] = {}
         self.preview_labels: dict[str, QtWidgets.QLabel] = {}
         self.setObjectName("DatasetCard")
@@ -980,7 +1050,7 @@ class DatasetGroupCard(QtWidgets.QFrame):
         preview_layout = QtWidgets.QHBoxLayout(host)
         preview_layout.setContentsMargins(0, 0, 0, 0)
         preview_layout.setSpacing(6)
-        for sequence in sequences:
+        for sequence in self.preview_sequences:
             tile = QtWidgets.QFrame()
             tile.setObjectName("DatasetSequencePreview")
             tile_layout = QtWidgets.QVBoxLayout(tile)
@@ -1157,7 +1227,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         if len(sequences) > 1:
             card = DatasetGroupCard(record, sequences)
             card.activated.connect(lambda _record, r=record: self._show_sequence_choices(r))
-            for sequence in sequences:
+            for sequence in card.preview_sequences:
                 self._preview_targets[sequence.dataset_id] = (card, sequence)
         else:
             card = DatasetCard(record)
@@ -1220,7 +1290,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
     def _restore_gallery_targets(self) -> None:
         for card in self.cards.values():
             if isinstance(card, DatasetGroupCard):
-                for sequence in card.sequences:
+                for sequence in card.preview_sequences:
                     self._preview_targets[sequence.dataset_id] = (card, sequence)
             else:
                 self._preview_targets[card.record.dataset_id] = (card, card.record)
@@ -1244,15 +1314,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             return
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        added = 0
-        for record in records:
-            if record.dataset_id in self.cards:
-                self.cards[record.dataset_id].update_record(record)
-                continue
-            self._add_dataset_card(record)
-            added += 1
-        self._position_create_card()
-        self.start_missing_previews()
+        self._rebuild_gallery_cards()
 
     def pin_dataset(self, dataset_id: str) -> None:
         self.registry.move_to_top(dataset_id)
