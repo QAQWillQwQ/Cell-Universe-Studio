@@ -657,8 +657,16 @@ def stylesheet(theme: Theme) -> str:
 
     QFrame#ViewerHost {{
         background: {theme.canvas_bg};
-        border: 1px solid {theme.border_strong};
-        border-radius: 10px;
+        border: 0;
+        border-radius: 0;
+    }}
+
+    QGroupBox#WorkspacePanel {{
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        margin-top: 0;
+        padding: 0;
     }}
 
     QGroupBox#WorkspacePanel[workspaceFullscreen="true"] {{

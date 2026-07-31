@@ -401,7 +401,7 @@ class SequencePlayButton(QtWidgets.QPushButton):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__("Play", parent)
-        self.setFixedSize(58, 58)
+        self.setFixedSize(54, 54)
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self._sync_accessibility()
 
@@ -474,7 +474,8 @@ class SequenceTimelineSlider(WheelSafeSlider):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(QtCore.Qt.Horizontal, parent)
         self._frame_numbers: list[int] = []
-        self.setMinimumHeight(72)
+        # Keep the timeline easy to use while giving more vertical room to the viewer.
+        self.setMinimumHeight(56)
         self.setTracking(True)
         self.setMouseTracking(True)
         self.setCursor(QtCore.Qt.PointingHandCursor)
@@ -492,12 +493,12 @@ class SequenceTimelineSlider(WheelSafeSlider):
         return value
 
     def sizeHint(self) -> QtCore.QSize:
-        return QtCore.QSize(520, 72)
+        return QtCore.QSize(520, 56)
 
     def _track_geometry(self) -> tuple[float, float, float]:
         left = 34.0
         right = max(left + 1.0, float(self.width()) - 34.0)
-        return left, right, 34.0
+        return left, right, 26.0
 
     def _position_for_value(self, value: int) -> float:
         left, right, _ = self._track_geometry()
@@ -2501,10 +2502,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.control_sections[section_key].set_expanded(False)
         self._sync_sections_toggle_button()
 
-        self.workspace_panel = QtWidgets.QGroupBox("3D Manual Cell Workspace")
+        # The canvas is self explanatory, so do not spend a row on a duplicate title.
+        self.workspace_panel = QtWidgets.QGroupBox("")
         self.workspace_panel.setObjectName("WorkspacePanel")
         self.workspace_layout = QtWidgets.QVBoxLayout(self.workspace_panel)
-        self.workspace_layout.setContentsMargins(12, 12, 12, 12)
+        self.workspace_layout.setContentsMargins(2, 2, 2, 2)
         self.workspace_status = QtWidgets.QLabel("Open a TIFF stack to start the 3D editor.")
         self.workspace_status.setWordWrap(True)
         self.workspace_status.setAlignment(QtCore.Qt.AlignCenter)
@@ -2569,8 +2571,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_controls = QtWidgets.QWidget()
         self.sequence_controls.setObjectName("SequenceControls")
         sequence_layout = QtWidgets.QHBoxLayout(self.sequence_controls)
-        sequence_layout.setContentsMargins(4, 7, 4, 1)
-        sequence_layout.setSpacing(14)
+        sequence_layout.setContentsMargins(2, 2, 2, 0)
+        sequence_layout.setSpacing(10)
         navigation = QtWidgets.QWidget(self.sequence_controls)
         navigation.setObjectName("SequenceNavigation")
         navigation_layout = QtWidgets.QHBoxLayout(navigation)
@@ -2790,9 +2792,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for toolbar, was_visible in self._toolbar_visibility_before_fullscreen:
             toolbar.setVisible(was_visible)
         self._toolbar_visibility_before_fullscreen = []
-        self.workspace_panel.setTitle("3D Manual Cell Workspace")
+        self.workspace_panel.setTitle("")
         self.workspace_panel.setProperty("workspaceFullscreen", False)
-        self.workspace_layout.setContentsMargins(12, 12, 12, 12)
+        self.workspace_layout.setContentsMargins(2, 2, 2, 2)
         self.workspace_fullscreen_button.set_exit_mode(False)
         self.workspace_fullscreen_button.setToolTip("Full screen")
         self.workspace_fullscreen_button.setAccessibleName("Full screen 3D view")
