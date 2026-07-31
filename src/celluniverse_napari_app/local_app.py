@@ -454,7 +454,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.settings.sync()
         self._initializer_windows: set[InitializerWindow] = set()
         self._dataset_preparation_task = None
+        self._dataset_preparation_request_serial = 0
         self._dataset_progress_dialog: QtWidgets.QProgressDialog | None = None
+        self._gallery_request_serial = 0
+        self._pending_gallery_record = None
         self._build_appearance_bar()
         self.pages = QtWidgets.QStackedWidget()
         self.page_keys: dict[str, int] = {}
@@ -541,7 +544,19 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(object)
     def _open_gallery_dataset(self, record) -> None:
+        # A card click owns one complete, immutable open request.  In
+        # particular, never let a delayed callback from the previously opened
+        # card reuse its TIFF path or calibration after the user clicks a new
+        # card.
+        self._gallery_request_serial += 1
+        request_serial = self._gallery_request_serial
+        self._pending_gallery_record = record
         if self._dataset_preparation_task is not None:
+            return
+        self._start_gallery_dataset_request(record, request_serial)
+
+    def _start_gallery_dataset_request(self, record, request_serial: int) -> None:
+        if request_serial != self._gallery_request_serial:
             return
         initializer = self.open_page("initializer")
         if initializer is None:
@@ -551,12 +566,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             and record.geff is None
             and record.ground_truth is None
         ):
-            QtCore.QTimer.singleShot(
-                0,
-                lambda: initializer.open_gallery_dataset(
-                    record.tiff_path,
-                    autoplay=True,
-                ),
+            initializer.open_gallery_dataset(
+                Path(record.tiff_path),
+                autoplay=True,
             )
             return
         if hasattr(initializer, "workspace_status"):
@@ -587,6 +599,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         task.signals.finished.connect(self._dataset_preparation_finished)
         task.signals.failed.connect(self._dataset_preparation_failed)
         self._dataset_preparation_task = task
+        self._dataset_preparation_request_serial = request_serial
         dialog.show()
         QtCore.QThreadPool.globalInstance().start(task)
 
@@ -603,27 +616,42 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     @QtCore.pyqtSlot(object)
     def _dataset_preparation_finished(self, prepared) -> None:
         self._close_dataset_progress_dialog()
+        completed_serial = self._dataset_preparation_request_serial
         self._dataset_preparation_task = None
+        if completed_serial != self._gallery_request_serial:
+            pending = self._pending_gallery_record
+            if pending is not None:
+                self._start_gallery_dataset_request(
+                    pending,
+                    self._gallery_request_serial,
+                )
+            return
         record = prepared.record
         initializer = self.open_page("initializer")
         if initializer is None:
             return
-        QtCore.QTimer.singleShot(
-            0,
-            lambda: initializer.open_gallery_dataset(
-                record.tiff_path,
-                geff_path=record.geff,
-                ground_truth_points_tzyx=prepared.ground_truth_points_tzyx,
-                ground_truth_node_ids=prepared.ground_truth_node_ids,
-                ground_truth_source=prepared.ground_truth_source,
-                autoplay=True,
-            ),
+        initializer.open_gallery_dataset(
+            Path(record.tiff_path),
+            geff_path=record.geff,
+            ground_truth_points_tzyx=prepared.ground_truth_points_tzyx,
+            ground_truth_node_ids=prepared.ground_truth_node_ids,
+            ground_truth_source=prepared.ground_truth_source,
+            autoplay=True,
         )
 
     @QtCore.pyqtSlot(object, str)
     def _dataset_preparation_failed(self, record, details: str) -> None:
         self._close_dataset_progress_dialog()
+        completed_serial = self._dataset_preparation_request_serial
         self._dataset_preparation_task = None
+        if completed_serial != self._gallery_request_serial:
+            pending = self._pending_gallery_record
+            if pending is not None:
+                self._start_gallery_dataset_request(
+                    pending,
+                    self._gallery_request_serial,
+                )
+            return
         QtWidgets.QMessageBox.critical(
             self,
             "Cannot open dataset",

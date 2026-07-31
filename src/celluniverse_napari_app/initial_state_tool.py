@@ -3604,12 +3604,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             raise ValueError(f"Not a readable TIFF file: {path}")
         return self.load_tiff_paths([path], source_path=path)
 
-    def load_tiff_folder(self, path: Path) -> bool:
+    def load_tiff_folder(
+        self,
+        path: Path,
+        *,
+        reset_voxel_calibration: bool = False,
+    ) -> bool:
         directory = Path(path).expanduser()
         files = discover_tiff_sequence(directory)
         if not files:
             raise ValueError("The selected folder does not contain any .tif or .tiff files.")
-        return self.load_tiff_paths(files, source_path=directory)
+        return self.load_tiff_paths(
+            files,
+            source_path=directory,
+            reset_voxel_calibration=reset_voxel_calibration,
+        )
 
     def open_gallery_dataset(
         self,
@@ -3623,7 +3632,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
     ) -> bool:
         directory = Path(tiff_directory).expanduser()
         try:
-            if not self.load_tiff_folder(directory):
+            if not self.load_tiff_folder(
+                directory,
+                reset_voxel_calibration=True,
+            ):
                 return False
         except Exception as exc:
             self._show_tiff_load_error(directory, exc)
@@ -3671,7 +3683,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if len(self.volume_paths) > 1 and not self._sequence_playback_active:
             self.toggle_sequence_playback()
 
-    def load_tiff_paths(self, paths: list[Path], *, source_path: Path | None = None) -> bool:
+    def load_tiff_paths(
+        self,
+        paths: list[Path],
+        *,
+        source_path: Path | None = None,
+        reset_voxel_calibration: bool = False,
+    ) -> bool:
         files = sorted(
             {
                 Path(path).expanduser()
@@ -3738,6 +3756,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for spin in voxel_spins:
             spin.blockSignals(True)
         try:
+            if reset_voxel_calibration:
+                # Gallery cards represent independent datasets.  A complete
+                # manual override from the previously viewed card must never
+                # leak into the next card's metadata or default calibration.
+                self._manual_voxel_axes.clear()
+                self._voxel_scale_origin = "automatic"
             self._apply_tif_voxel_size_if_available(files[0])
         finally:
             for spin in voxel_spins:
