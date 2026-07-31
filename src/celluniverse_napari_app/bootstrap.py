@@ -190,6 +190,10 @@ def run_app() -> int:
         splash.deleteLater()
     exit_code = int(app.exec_())
     if workspace_number is not None:
+        print(
+            f"[workspace {workspace_number}] Qt event loop ended with code {exit_code}",
+            flush=True,
+        )
         release_workspace_process(workspace_number)
         os._exit(exit_code)
     return exit_code

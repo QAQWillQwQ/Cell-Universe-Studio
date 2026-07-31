@@ -59,14 +59,8 @@ def discover_local_datasets(root: Path, *, max_depth: int = 8) -> list[LocalData
             groups.append((path, files))
     if not groups:
         raise FileNotFoundError("No usable TIFF sequence was found in the selected dataset folder.")
-    group_dirs = {path for path, _files in groups}
-    leaf_groups = [
-        (path, files)
-        for path, files in groups
-        if not any(other != path and path in other.parents for other in group_dirs)
-    ]
     discoveries: list[LocalDatasetDiscovery] = []
-    for image_dir, _files in sorted(leaf_groups or groups, key=lambda item: _natural_parts(str(item[0]))):
+    for image_dir, _files in sorted(groups, key=lambda item: _natural_parts(str(item[0]))):
         ground_truth = find_ground_truth_path(image_dir, selected_root=selected)
         geff = find_geff_path(selected, tiff_directory=image_dir)
         base_title = title_from_dataset_path(selected, image_dir)

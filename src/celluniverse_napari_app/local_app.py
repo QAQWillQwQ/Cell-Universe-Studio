@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets
@@ -407,6 +408,7 @@ class StandaloneInitializerWindow(QtWidgets.QMainWindow):
         self.setWindowIcon(QtWidgets.QApplication.instance().windowIcon())
         self.resize(1680, 1040)
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
+        self._process_exit_started = False
 
     @QtCore.pyqtSlot()
     def _open_another_workspace(self) -> None:
@@ -417,13 +419,29 @@ class StandaloneInitializerWindow(QtWidgets.QMainWindow):
         if not self.builder.prepare_for_application_close():
             event.ignore()
             return
-        # Closing the embedded builder releases Napari canvases, timers and
-        # background work while preserving its normal recovery draft handling.
+        if self._process_exit_started:
+            event.accept()
+            return
+        self._process_exit_started = True
+        print(
+            f"[workspace {self.workspace_number}] close approved; stopping the 3D workspace",
+            flush=True,
+        )
+        # The recovery copy has already been flushed by the confirmation above.
+        # Close the editor once so its Napari timers and workers are asked to stop.
         self.builder.close()
         super().closeEvent(event)
+        event.accept()
         app = QtWidgets.QApplication.instance()
         if app is not None:
             QtCore.QTimer.singleShot(0, lambda: app.exit(0))
+        # TIFF loading can leave native Napari or VisPy workers alive after the
+        # last Qt window closes.  They must not keep an already closed helper
+        # application in the Dock.  Give normal cleanup a short opportunity,
+        # then end only this numbered workspace process if it is still alive.
+        fallback = threading.Timer(1.0, os._exit, args=(0,))
+        fallback.daemon = True
+        fallback.start()
 
 
 class CellUniverseLocalApp(QtWidgets.QMainWindow):

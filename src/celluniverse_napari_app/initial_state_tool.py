@@ -108,7 +108,7 @@ AUTO_DETECT_NOTE = "auto detected by Cell Lumen and PCA"
 DEFAULT_ELLIPSOID_OPACITY = 1.0
 DEFAULT_FINE_SHAPE_OPACITY = 0.5
 DEFAULT_CENTER_POINT_SIZE = 5
-DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 1.0)
+DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 7.0)
 BACKGROUND_RING_SEGMENTS = 24
 BACKGROUND_RINGS_PER_AXIS = 1
 BACKGROUND_CELLS_PER_LAYER = 64
@@ -1379,6 +1379,28 @@ def _read_compatible_sequence_frame(path: Path, shape: tuple[int, int, int], dty
             f"Expected {expected_dtype}, but {path.name} uses {volume.dtype}."
         )
     return volume
+
+
+def _compatible_tiff_sequence_paths(
+    paths: list[Path], shape: tuple[int, int, int], dtype: np.dtype
+) -> list[Path]:
+    """Ignore incomplete TIFF frames without preventing the usable sequence from opening."""
+    import tifffile
+
+    compatible: list[Path] = []
+    for path in paths:
+        try:
+            with tifffile.TiffFile(path) as tif:
+                series = tif.series[0]
+                candidate_shape = tuple(int(value) for value in series.shape)
+                if len(candidate_shape) == 2:
+                    candidate_shape = (1, *candidate_shape)
+                candidate_dtype = np.dtype(series.dtype)
+            if candidate_shape == tuple(shape) and candidate_dtype == np.dtype(dtype):
+                compatible.append(path)
+        except Exception:
+            continue
+    return compatible
 
 
 def sequence_preview_steps(
@@ -3670,6 +3692,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         first_volume = np.asarray(read_volume(files[0]))
         if first_volume.ndim != 3:
             raise ValueError(f"A frame must load as a 3D TIFF stack, but {files[0].name} has shape {first_volume.shape}.")
+        files = _compatible_tiff_sequence_paths(files, tuple(first_volume.shape), first_volume.dtype)
+        if not files:
+            raise ValueError("No compatible TIFF frames were found in this dataset.")
         sequence_store = TiffSequenceStore(files, first_volume)
         sequence_volume = self._build_sequence_volume(sequence_store, first_volume)
 

@@ -141,21 +141,17 @@ def dataset_sequence_records(record: DatasetRecord) -> list[DatasetRecord]:
             discoveries = []
         if len(discoveries) > 1:
             sequences: list[DatasetRecord] = []
+            name_counts: dict[str, int] = {}
+            for discovery in discoveries:
+                key = discovery.tiff_directory.name.casefold()
+                name_counts[key] = name_counts.get(key, 0) + 1
             for discovery in discoveries:
                 relative = discovery.tiff_directory.relative_to(root)
-                position = next(
-                    (
-                        part
-                        for part in relative.parts
-                        if re.fullmatch(r"(?:pos|position)\s*\d+", part, re.I)
-                    ),
-                    None,
-                )
-                if position is not None:
-                    title = position
+                title = discovery.tiff_directory.name
+                if name_counts.get(title.casefold(), 0) > 1 and len(relative.parts) > 1:
+                    title = " / ".join(relative.parts[-2:])
                 else:
-                    title = relative.parts[0] if relative.parts else discovery.tiff_directory.name
-                    title = re.sub(r"[_-]+", " ", title).strip()
+                    title = title.strip()
                 canonical = str(discovery.tiff_directory.resolve())
                 suffix = hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:10]
                 sequences.append(
@@ -637,6 +633,8 @@ def _tiff_projection(path: Path):
     with tifffile.TiffFile(path) as tif:
         series = tif.series[0]
         shape = tuple(int(value) for value in series.shape)
+        if len(shape) == 2:
+            return np.asarray(series.asarray())
         if len(shape) != 3:
             raise ValueError(f"Expected a 3D TIFF frame, found {shape} in {path.name}.")
         z_size, y_size, x_size = shape
@@ -749,7 +747,14 @@ class PreviewGenerationTask(QtCore.QRunnable):
             for path in selected:
                 if self.cancelled:
                     return
-                projections.append(np.asarray(_tiff_projection(path), dtype=np.float32))
+                try:
+                    projection = np.asarray(_tiff_projection(path), dtype=np.float32)
+                except Exception:
+                    continue
+                if projection.ndim == 2 and projection.size:
+                    projections.append(projection)
+            if not projections:
+                raise ValueError("No readable TIFF frame is available for this preview.")
             finite_parts = [
                 projection[np.isfinite(projection)] for projection in projections
             ]
@@ -1262,7 +1267,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         for index, sequence in enumerate(sequences):
             card = DatasetCard(sequence)
             card.activated.connect(self._validate_and_request_dataset)
-            card.title_label.setText(f"Dataset {sequence.title}")
+            card.title_label.setText(sequence.title)
             self._preview_targets[sequence.dataset_id] = (card, sequence)
             grid.addWidget(card, index // 2, index % 2)
             cached = existing_preview_path(sequence)
@@ -1397,14 +1402,15 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
 
     @QtCore.pyqtSlot(object)
     def _validate_and_request_dataset(self, record: DatasetRecord) -> None:
-        if record.dataset_id in self._pending_dataset_requests:
+        if not tiff_files(record.tiff_path):
+            target = self._preview_targets.get(record.dataset_id)
+            if target is not None:
+                if isinstance(target[0], DatasetCard):
+                    target[0].set_path_missing("Local Path Lost, Please Choose")
+                else:
+                    target[0].set_missing(record, "Local Path Lost, Please Choose")
             return
-        self._cancel_preview_jobs()
-        self._pending_dataset_requests.add(record.dataset_id)
-        target = self._preview_targets.get(record.dataset_id)
-        if target is None:
-            return
-        self._start_preview(record, target[0])
+        self.datasetRequested.emit(record)
 
     def _current_preview_job(self, dataset_id: str, request_id: str):
         task = self._preview_jobs.get(dataset_id)
