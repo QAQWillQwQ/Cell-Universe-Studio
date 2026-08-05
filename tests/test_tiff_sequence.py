@@ -219,10 +219,10 @@ class TiffSequenceDiscoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(discover_tiff_sequence(Path(directory)), [])
 
-    def test_large_volume_uses_fast_z_preview_and_keeps_more_xy_detail(self) -> None:
+    def test_sequence_preview_keeps_full_raw_tiff_resolution(self) -> None:
         self.assertEqual(
             sequence_preview_steps((125, 603, 1272), np.dtype(np.uint16)),
-            (6, 2, 2),
+            (1, 1, 1),
         )
 
     def test_selective_preview_matches_the_expected_zyx_slices(self) -> None:

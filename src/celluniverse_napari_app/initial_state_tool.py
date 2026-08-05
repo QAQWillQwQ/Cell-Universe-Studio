@@ -140,10 +140,6 @@ SEQUENCE_CACHE_SIZE = 8
 SEQUENCE_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
 SEQUENCE_PLAY_INTERVAL_MS = 200
 SEQUENCE_LOAD_DEBOUNCE_MS = 35
-SEQUENCE_PREVIEW_MIN_FRAME_BYTES = 64 * 1024 * 1024
-SEQUENCE_PREVIEW_TARGET_DECODE_BYTES = 32 * 1024 * 1024
-SEQUENCE_PREVIEW_TARGET_FRAME_BYTES = 12 * 1024 * 1024
-SEQUENCE_PREVIEW_MAX_STEP = 8
 SEQUENCE_PREVIEW_CACHE_SIZE = 128
 SEQUENCE_PREVIEW_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
 SEQUENCE_PREVIEW_PREFETCH_COUNT = 10
@@ -1540,24 +1536,9 @@ def sequence_preview_steps(
     shape: tuple[int, int, int],
     dtype: np.dtype,
 ) -> tuple[int, int, int]:
-    """Choose ZYX preview steps for responsive playback with useful XY detail."""
-    frame_bytes = int(np.prod(shape, dtype=np.int64)) * int(np.dtype(dtype).itemsize)
-    if frame_bytes <= SEQUENCE_PREVIEW_MIN_FRAME_BYTES:
-        return (1, 1, 1)
-    z_step = int(
-        math.ceil(frame_bytes / float(SEQUENCE_PREVIEW_TARGET_DECODE_BYTES))
-    )
-    z_step = min(SEQUENCE_PREVIEW_MAX_STEP, max(2, z_step))
-    bytes_after_z = frame_bytes / float(z_step)
-    xy_step = int(
-        math.ceil(
-            math.sqrt(
-                max(1.0, bytes_after_z / float(SEQUENCE_PREVIEW_TARGET_FRAME_BYTES))
-            )
-        )
-    )
-    xy_step = min(SEQUENCE_PREVIEW_MAX_STEP, max(1, xy_step))
-    return (z_step, xy_step, xy_step)
+    """Keep every source voxel when a TIFF sequence is shown in Napari."""
+    del shape, dtype
+    return (1, 1, 1)
 
 
 def sequence_preview_factor(shape: tuple[int, int, int], dtype: np.dtype) -> int:
@@ -1854,20 +1835,6 @@ def native_contrast_limits(volume: np.ndarray) -> tuple[float, float]:
     high = float(np.max(finite))
     if not math.isfinite(low) or not math.isfinite(high) or high <= low:
         return low, low + 1.0
-    return low, high
-
-
-def suggested_contrast_limits(volume: np.ndarray) -> tuple[float, float]:
-    """Choose stable dataset display limits without following every TIFF frame."""
-    data = np.asarray(volume)
-    finite = data[np.isfinite(data)] if np.issubdtype(data.dtype, np.floating) else data.reshape(-1)
-    if finite.size == 0:
-        return 0.0, 1.0
-    low, high = np.percentile(finite, (1.0, 99.7))
-    low = float(low)
-    high = float(high)
-    if not math.isfinite(low) or not math.isfinite(high) or high <= low:
-        return native_contrast_limits(data)
     return low, high
 
 
@@ -2785,15 +2752,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.dataset_gamma.setSingleStep(0.05)
         self.dataset_gamma.setValue(1.0)
         self.dataset_gamma.editingFinished.connect(self.apply_dataset_display_controls)
-        self.dataset_auto_display_button = QtWidgets.QPushButton("Auto best")
-        self.dataset_auto_display_button.clicked.connect(self.auto_fit_dataset_display)
         self.dataset_save_display_button = QtWidgets.QPushButton("Remember")
         self.dataset_save_display_button.clicked.connect(self.remember_dataset_display)
         display_layout.addWidget(QtWidgets.QLabel("Gamma"), 2, 0)
         display_layout.addWidget(self.dataset_gamma, 2, 1)
-        display_layout.addWidget(self.dataset_auto_display_button, 2, 2)
-        display_layout.addWidget(self.dataset_save_display_button, 2, 3)
-        self.dataset_display_status = QtWidgets.QLabel("Values stay fixed for every frame")
+        display_layout.addWidget(self.dataset_save_display_button, 2, 2, 1, 2)
+        self.dataset_display_status = QtWidgets.QLabel("Raw TIFF range, Gamma 1.0")
         self.dataset_display_status.setObjectName("MutedLabel")
         display_layout.addWidget(self.dataset_display_status, 3, 0, 1, 4)
         self.dataset_display_panel.setVisible(display_panel_open)
@@ -6981,9 +6945,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _load_dataset_display_profile(self, volume: np.ndarray) -> None:
         key = self._dataset_display_settings_key()
-        suggested_low, suggested_high = suggested_contrast_limits(volume)
-        low, high = suggested_low, suggested_high
-        gamma = 0.4
+        native_low, native_high = native_contrast_limits(volume)
+        low, high = native_low, native_high
+        gamma = 1.0
         colormap = "viridis"
         saved = False
         if key:
@@ -6991,6 +6955,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if raw:
                 try:
                     profile = json.loads(raw)
+                    if int(profile.get("raw_display_version", 0)) != 2:
+                        raise ValueError("Old automatic display profile")
                     low = float(profile["contrast_low"])
                     high = float(profile["contrast_high"])
                     gamma = float(profile.get("gamma", gamma))
@@ -6999,7 +6965,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 except (KeyError, TypeError, ValueError, json.JSONDecodeError):
                     saved = False
         if not saved:
-            low, high = suggested_low, suggested_high
+            low, high = native_low, native_high
         self._volume_contrast_limits = (low, high)
         self._volume_gamma = min(5.0, max(0.05, gamma))
         if colormap in COLORMAP_OPTIONS:
@@ -7011,7 +6977,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.dataset_display_name.setText(dataset_name)
         self.dataset_display_name.setToolTip(str(self.volume_source_path or self.volume_path or ""))
         self.dataset_display_status.setText(
-            "Saved values restored for all frames" if saved else "Auto fitted once and locked for all frames"
+            "Saved manual values restored for all frames"
+            if saved
+            else "Raw TIFF range and Gamma 1.0 for all frames"
         )
 
     def _update_dataset_display_controls(self) -> None:
@@ -7044,22 +7012,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._apply_dataset_display_to_layers()
         self.remember_dataset_display(quiet=True)
 
-    def auto_fit_dataset_display(self) -> None:
-        if self.volume is None:
-            return
-        self._volume_contrast_limits = suggested_contrast_limits(self.volume)
-        self._volume_gamma = 0.4
-        self._update_dataset_display_controls()
-        self._apply_dataset_display_to_layers()
-        self.remember_dataset_display(quiet=True)
-        self.dataset_display_status.setText("Auto best saved and locked for all frames")
-
     def remember_dataset_display(self, _checked: bool = False, *, quiet: bool = False) -> None:
         key = self._dataset_display_settings_key()
         if not key or self._volume_contrast_limits is None:
             return
         low, high = self._volume_contrast_limits
         profile = {
+            "raw_display_version": 2,
             "contrast_low": float(low),
             "contrast_high": float(high),
             "gamma": float(self._volume_gamma),
