@@ -8,19 +8,81 @@ import numpy as np
 from .models import CellRecord
 
 
-def rotation_matrix(cell: CellRecord) -> np.ndarray:
-    tx, ty, tz = cell.theta_x, cell.theta_y, cell.theta_z
-    cx, sx = math.cos(tx), math.sin(tx)
-    cy, sy = math.cos(ty), math.sin(ty)
-    cz, sz = math.cos(tz), math.sin(tz)
+def rotation_matrix_from_euler(theta_x: float, theta_y: float, theta_z: float) -> np.ndarray:
+    """Return the world-from-local Rz * Ry * Rx rotation in float64."""
+    cx, sx = math.cos(theta_x), math.sin(theta_x)
+    cy, sy = math.cos(theta_y), math.sin(theta_y)
+    cz, sz = math.cos(theta_z), math.sin(theta_z)
     return np.asarray(
         [
             [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
             [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
             [-sy, cy * sx, cy * cx],
         ],
-        dtype=np.float32,
+        dtype=np.float64,
     )
+
+
+def rotation_matrix_to_euler(rotation: np.ndarray) -> tuple[float, float, float]:
+    """Convert a world-from-local matrix to Rz * Ry * Rx Euler angles."""
+    matrix = np.asarray(rotation, dtype=np.float64)
+    theta_y = math.asin(float(np.clip(-matrix[2, 0], -1.0, 1.0)))
+    if abs(math.cos(theta_y)) > 1.0e-7:
+        theta_x = math.atan2(float(matrix[2, 1]), float(matrix[2, 2]))
+        theta_z = math.atan2(float(matrix[1, 0]), float(matrix[0, 0]))
+    else:
+        theta_x = math.atan2(float(-matrix[1, 2]), float(matrix[1, 1]))
+        theta_z = 0.0
+    return theta_x, theta_y, theta_z
+
+
+def physical_ellipsoid_to_raw_coordinates(
+    radius_a: float,
+    radius_b: float,
+    radius_c: float,
+    theta_x: float,
+    theta_y: float,
+    theta_z: float,
+    z_display_scale: float,
+) -> tuple[float, float, float, float, float, float]:
+    """Convert a physical-space Cell Lumen ellipsoid to Studio raw XYZ.
+
+    Cell Lumen's PCA operates after Z has been scaled into XY pixel units,
+    while Studio stores raw TIFF coordinates and lets napari apply its layer
+    scale. Studio rotates ellipsoids in physical space, so the local radii only
+    need the inverse local-axis scale and the physical rotation is retained.
+    This prevents a rigid rotation from being stretched by napari's anisotropic
+    Z scale.
+    """
+    values = np.asarray(
+        [radius_a, radius_b, radius_c, theta_x, theta_y, theta_z, z_display_scale],
+        dtype=np.float64,
+    )
+    if not np.all(np.isfinite(values)) or np.any(values[:3] <= 0.0) or z_display_scale <= 0.0:
+        # Malformed experimental fields must not inject NaNs into the renderer.
+        # The importer applies its established lower-radius clamp afterward.
+        safe_a = radius_a if math.isfinite(radius_a) and radius_a > 0.0 else 1.0
+        safe_b = radius_b if math.isfinite(radius_b) and radius_b > 0.0 else 1.0
+        safe_c = radius_c if math.isfinite(radius_c) and radius_c > 0.0 else 1.0
+        safe_scale = z_display_scale if math.isfinite(z_display_scale) and z_display_scale > 0.0 else 1.0
+        return safe_a, safe_b, safe_c / safe_scale, 0.0, 0.0, 0.0
+
+    return (
+        float(radius_a),
+        float(radius_b),
+        float(radius_c / z_display_scale),
+        float(theta_x),
+        float(theta_y),
+        float(theta_z),
+    )
+
+
+def rotation_matrix(cell: CellRecord) -> np.ndarray:
+    return rotation_matrix_from_euler(
+        cell.theta_x,
+        cell.theta_y,
+        cell.theta_z,
+    ).astype(np.float32)
 
 
 def xyz_to_zyx(points_xyz: np.ndarray) -> np.ndarray:
@@ -29,6 +91,41 @@ def xyz_to_zyx(points_xyz: np.ndarray) -> np.ndarray:
 
 def cell_center_zyx(cell: CellRecord) -> np.ndarray:
     return np.asarray([cell.z, cell.y, cell.x], dtype=np.float32)
+
+
+def rotate_local_raw_vectors_in_physical_space(
+    cell: CellRecord,
+    vectors_xyz: np.ndarray,
+    layer_scale_zyx: tuple[float, float, float] = (1.0, 1.0, 1.0),
+) -> np.ndarray:
+    """Rigidly rotate raw-coordinate vectors without anisotropic distortion.
+
+    Napari applies ``layer_scale_zyx`` after receiving layer data. Rotating the
+    raw vectors first makes the later Z scale stretch or squash the cell as its
+    orientation changes. Converting to physical XYZ before rotation and back
+    afterward makes rotation a true rigid transform on screen.
+    """
+    vectors = np.asarray(vectors_xyz, dtype=np.float64)
+    scale_xyz = np.asarray(layer_scale_zyx, dtype=np.float64).reshape(-1)[-3:][::-1]
+    if not np.all(np.isfinite(scale_xyz)) or np.any(scale_xyz <= 0.0):
+        scale_xyz = np.ones(3, dtype=np.float64)
+    physical_vectors = vectors * scale_xyz
+    rotated_physical = physical_vectors @ rotation_matrix(cell).astype(np.float64).T
+    return rotated_physical / scale_xyz
+
+
+def raw_world_vector_to_local_raw(
+    cell: CellRecord,
+    vector_xyz: np.ndarray,
+    layer_scale_zyx: tuple[float, float, float] = (1.0, 1.0, 1.0),
+) -> np.ndarray:
+    """Invert the physical-space rotation used by editable axis handles."""
+    vector = np.asarray(vector_xyz, dtype=np.float64)
+    scale_xyz = np.asarray(layer_scale_zyx, dtype=np.float64).reshape(-1)[-3:][::-1]
+    if not np.all(np.isfinite(scale_xyz)) or np.any(scale_xyz <= 0.0):
+        scale_xyz = np.ones(3, dtype=np.float64)
+    local_physical = (vector * scale_xyz) @ rotation_matrix(cell).astype(np.float64)
+    return local_physical / scale_xyz
 
 
 @lru_cache(maxsize=16)
@@ -52,6 +149,7 @@ def make_cell_rings(
     segments: int = 96,
     rings_per_axis: int = 2,
     radius_scale: float = 1.0,
+    layer_scale_zyx: tuple[float, float, float] = (1.0, 1.0, 1.0),
 ) -> list[np.ndarray]:
     cos_angles, sin_angles, offsets = _ring_samples(segments, rings_per_axis)
 
@@ -59,7 +157,6 @@ def make_cell_rings(
     rx = max(1.0, cell.a * radius_scale)
     ry = max(1.0, cell.b * radius_scale)
     rz = max(1.0, cell.c * radius_scale)
-    rot = rotation_matrix(cell)
     rings: list[np.ndarray] = []
 
     for offset in offsets:
@@ -70,9 +167,13 @@ def make_cell_rings(
         local_xy = np.column_stack([rx * scale * cos_angles, ry * scale * sin_angles, offset_z])
         local_xz = np.column_stack([rx * scale * cos_angles, offset_y, rz * scale * sin_angles])
         local_yz = np.column_stack([offset_x, ry * scale * cos_angles, rz * scale * sin_angles])
-        rings.append(xyz_to_zyx(center_xyz + local_xy @ rot.T).astype(np.float32, copy=False))
-        rings.append(xyz_to_zyx(center_xyz + local_xz @ rot.T).astype(np.float32, copy=False))
-        rings.append(xyz_to_zyx(center_xyz + local_yz @ rot.T).astype(np.float32, copy=False))
+        for local_ring in (local_xy, local_xz, local_yz):
+            rotated_raw = rotate_local_raw_vectors_in_physical_space(
+                cell,
+                local_ring,
+                layer_scale_zyx,
+            )
+            rings.append(xyz_to_zyx(center_xyz + rotated_raw).astype(np.float32, copy=False))
     return rings
 
 
@@ -81,11 +182,18 @@ def make_all_rings(
     segments: int = 96,
     rings_per_axis: int = 2,
     radius_scale: float = 1.0,
+    layer_scale_zyx: tuple[float, float, float] = (1.0, 1.0, 1.0),
 ) -> tuple[list[np.ndarray], list[str]]:
     rings: list[np.ndarray] = []
     owners: list[str] = []
     for cell in cells:
-        for ring in make_cell_rings(cell, segments, rings_per_axis, radius_scale):
+        for ring in make_cell_rings(
+            cell,
+            segments,
+            rings_per_axis,
+            radius_scale,
+            layer_scale_zyx,
+        ):
             rings.append(ring)
             owners.append(cell.name)
     return rings, owners

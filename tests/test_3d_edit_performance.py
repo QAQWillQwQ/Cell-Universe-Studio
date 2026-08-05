@@ -72,6 +72,40 @@ class GeometryPerformanceTests(unittest.TestCase):
         self.assertEqual(len(rings), 3)
         self.assertTrue(all(ring.dtype == np.float32 for ring in rings))
 
+    def test_anisotropic_display_rotation_preserves_the_complete_physical_outline(self) -> None:
+        cell = make_cell(0)
+        scale_zyx = np.asarray([7.0, 1.0, 1.0])
+        center_zyx = np.asarray([cell.z, cell.y, cell.x])
+        before = make_cell_rings(
+            cell,
+            segments=24,
+            rings_per_axis=2,
+            layer_scale_zyx=tuple(scale_zyx),
+        )
+
+        cell.theta_x = 0.63
+        cell.theta_y = -0.91
+        cell.theta_z = 0.37
+        after = make_cell_rings(
+            cell,
+            segments=24,
+            rings_per_axis=2,
+            layer_scale_zyx=tuple(scale_zyx),
+        )
+
+        for outline_before, outline_after in zip(before, after):
+            physical_before = (np.asarray(outline_before) - center_zyx) * scale_zyx
+            physical_after = (np.asarray(outline_after) - center_zyx) * scale_zyx
+            distances_before = np.linalg.norm(
+                physical_before[:, None, :] - physical_before[None, :, :],
+                axis=2,
+            )
+            distances_after = np.linalg.norm(
+                physical_after[:, None, :] - physical_after[None, :, :],
+                axis=2,
+            )
+            np.testing.assert_allclose(distances_after, distances_before, rtol=2e-5, atol=2e-5)
+
 
 @unittest.skipIf(ViewerModel is None, "Napari runtime is not available")
 class EditLayerPerformanceTests(unittest.TestCase):
@@ -460,7 +494,9 @@ class EditLayerPerformanceTests(unittest.TestCase):
             original_center = (cell.x, cell.y, cell.z)
             original_radii = (cell.a, cell.b, cell.c)
             original_camera_center = np.asarray(viewer.camera.center, dtype=float).copy()
-            original_rings = [np.asarray(path).copy() for path in viewer.layers["selected ellipsoid rings"].data]
+            ring_layer = viewer.layers["selected ellipsoid rings"]
+            ring_scale = np.asarray(ring_layer.scale, dtype=float)
+            original_rings = [np.asarray(path).copy() for path in ring_layer.data]
 
             self.assertTrue(editor.toggle_cell_rotation_mode())
             self.assertTrue(editor._cell_rotation_mode)
@@ -486,6 +522,23 @@ class EditLayerPerformanceTests(unittest.TestCase):
             np.testing.assert_allclose(viewer.camera.center, original_camera_center)
             changed_rings = viewer.layers["selected ellipsoid rings"].data
             self.assertTrue(any(not np.allclose(before, after) for before, after in zip(original_rings, changed_rings)))
+            for before, after in zip(original_rings, changed_rings):
+                physical_before = np.asarray(before) * ring_scale
+                physical_after = np.asarray(after) * ring_scale
+                distances_before = np.linalg.norm(
+                    physical_before[:, None, :] - physical_before[None, :, :],
+                    axis=2,
+                )
+                distances_after = np.linalg.norm(
+                    physical_after[:, None, :] - physical_after[None, :, :],
+                    axis=2,
+                )
+                np.testing.assert_allclose(
+                    distances_after,
+                    distances_before,
+                    rtol=2e-5,
+                    atol=2e-5,
+                )
             self.assertFalse(editor._cell_rotation_drag_active)
 
             self.assertFalse(editor.toggle_cell_rotation_mode())
@@ -616,6 +669,19 @@ class EditLayerPerformanceTests(unittest.TestCase):
             original = (cell.x, cell.y, cell.z, cell.a, cell.b, cell.c)
             control = editor.napari_viewer.layers["selected 3D center and XYZ handles"]
             self.assertTrue(editor.toggle_cell_rotation_mode())
+            self.assertTrue(
+                all(
+                    not spin.isEnabled()
+                    for spin in (
+                        editor.x_spin,
+                        editor.y_spin,
+                        editor.z_spin,
+                        editor.a_spin,
+                        editor.b_spin,
+                        editor.c_spin,
+                    )
+                )
+            )
 
             tampered = np.asarray(control.data, dtype=float).copy()
             tampered[0] += np.asarray([4.0, 8.0, 12.0])
@@ -625,6 +691,34 @@ class EditLayerPerformanceTests(unittest.TestCase):
             self.assertEqual((cell.x, cell.y, cell.z, cell.a, cell.b, cell.c), original)
             expected_points, _colors, _sizes = editor._selected_control_points()
             np.testing.assert_allclose(control.data, np.asarray(expected_points, dtype=np.float32))
+
+            editor.a_spin.setValue(cell.a + 30.0)
+            editor.nudge_selected(dx=10.0, dy=10.0, dz=5.0)
+            editor.scale_selected(25.0)
+            editor.pick_coordinate("xy", cell.x + 50.0, cell.y + 50.0, "press")
+            plus = QtGui.QKeyEvent(
+                QtCore.QEvent.KeyPress,
+                QtCore.Qt.Key_Plus,
+                QtCore.Qt.NoModifier,
+                "+",
+            )
+            self.assertTrue(editor._handle_edit_key(plus))
+            self.assertEqual((cell.x, cell.y, cell.z, cell.a, cell.b, cell.c), original)
+
+            self.assertFalse(editor.toggle_cell_rotation_mode())
+            self.assertTrue(
+                all(
+                    spin.isEnabled()
+                    for spin in (
+                        editor.x_spin,
+                        editor.y_spin,
+                        editor.z_spin,
+                        editor.a_spin,
+                        editor.b_spin,
+                        editor.c_spin,
+                    )
+                )
+            )
         finally:
             editor.close()
 
@@ -643,6 +737,31 @@ class EditLayerPerformanceTests(unittest.TestCase):
             control_data[2, 1] += 2.0
             editor._sync_selected_cell_from_control_layer(control_data, 2)
             self.assertAlmostEqual(cell.a, 6.0, places=5)
+            self.assertAlmostEqual(cell.b, 3.0, places=5)
+            self.assertAlmostEqual(cell.c, 2.0, places=5)
+        finally:
+            editor.close()
+
+    def test_anisotropic_rotated_handle_keeps_length_and_resizes_only_its_local_axis(self) -> None:
+        editor = self.make_editor(10)
+        try:
+            editor.voxel_x.setValue(1.0)
+            editor.voxel_y.setValue(1.0)
+            editor.voxel_z.setValue(7.0)
+            cell = editor.selected_cell
+            cell.theta_y = math.pi / 2.0
+            points, _colors = editor._selected_handle_points()
+            center_zyx = np.asarray([cell.z, cell.y, cell.x])
+            scale_zyx = np.asarray(editor._layer_scale())
+
+            positive_x_handle = np.asarray(points[1])
+            physical_delta = (positive_x_handle - center_zyx) * scale_zyx
+            self.assertAlmostEqual(float(np.linalg.norm(physical_delta)), cell.a, places=5)
+
+            control_data = np.asarray([center_zyx] + points)
+            control_data[2, 0] -= 1.0 / scale_zyx[0]
+            editor._sync_selected_cell_from_control_layer(control_data, 2)
+            self.assertAlmostEqual(cell.a, 5.0, places=5)
             self.assertAlmostEqual(cell.b, 3.0, places=5)
             self.assertAlmostEqual(cell.c, 2.0, places=5)
         finally:

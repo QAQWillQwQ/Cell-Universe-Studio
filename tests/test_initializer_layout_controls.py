@@ -39,6 +39,11 @@ from celluniverse_napari_app.initial_state_tool import (
     resolve_annotation_mask_path,
     unique_nearest_detection_matches,
 )
+from celluniverse_napari_app.geometry import (
+    physical_ellipsoid_to_raw_coordinates,
+    rotation_matrix,
+    rotation_matrix_from_euler,
+)
 
 
 def wheel_event(delta: int = 120) -> QtGui.QWheelEvent:
@@ -318,6 +323,145 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(imported, 4)
         self.assertEqual(len(self.editor.cells), 4)
         self.assertTrue(all(cell.c == 8.0 for cell in self.editor.cells))
+
+    @staticmethod
+    def _physical_covariance_from_imported_cell(cell: ManualCell, z_scale: float) -> np.ndarray:
+        physical_rotation = rotation_matrix(cell).astype(np.float64)
+        physical_radii = np.asarray([cell.a, cell.b, cell.c * z_scale])
+        return (
+            physical_rotation
+            @ np.diag(np.square(physical_radii))
+            @ physical_rotation.T
+        )
+
+    def test_cell_lumen_general_xyz_pca_shape_survives_auto_import(self) -> None:
+        output = Path(self.settings_dir.name) / "pca_detection.csv"
+        physical_radii = np.asarray([20.0, 5.0, 12.0])
+        physical_angles = (0.125, -0.25, np.pi / 4.0)
+        output.write_text(
+            "file,name,x,y,z,majorRadius,bRadius,minorRadius,theta_x,theta_y,theta_z\n"
+            f"t000.tif,tilted,20,30,4,20,5,12,{physical_angles[0]},"
+            f"{physical_angles[1]},{physical_angles[2]}\n",
+            encoding="utf-8",
+        )
+        self.editor.voxel_x.setValue(0.1625)
+        self.editor.voxel_y.setValue(0.1625)
+        self.editor.voxel_z.setValue(0.65)
+        self.assertEqual(self.editor.z_display_scale(), 4.0)
+
+        imported = self.editor._import_auto_detect_csv(output)
+        self.editor._close_approved = True
+
+        self.assertEqual(imported, 1)
+        cell = self.editor.cells[0]
+        physical_rotation = rotation_matrix_from_euler(*physical_angles)
+        expected_covariance = (
+            physical_rotation
+            @ np.diag(np.square(physical_radii))
+            @ physical_rotation.T
+        )
+        reconstructed = self._physical_covariance_from_imported_cell(cell, 4.0)
+        np.testing.assert_allclose(reconstructed, expected_covariance, rtol=2e-6, atol=2e-5)
+        recovered_radii = np.sqrt(np.linalg.eigvalsh(reconstructed)[::-1])
+        np.testing.assert_allclose(recovered_radii, np.sort(physical_radii)[::-1], rtol=2e-6)
+
+    def test_cell_lumen_xz_45_degree_long_axis_survives_auto_import(self) -> None:
+        output = Path(self.settings_dir.name) / "xz_pca_detection.csv"
+        output.write_text(
+            "file,name,x,y,z,majorRadius,bRadius,minorRadius,theta_x,theta_y,theta_z\n"
+            f"t000.tif,xz_tilted,20,30,4,20,5,5,0,{np.pi / 4.0},0\n",
+            encoding="utf-8",
+        )
+        self.editor.voxel_x.setValue(1.0)
+        self.editor.voxel_y.setValue(1.0)
+        self.editor.voxel_z.setValue(4.0)
+
+        imported = self.editor._import_auto_detect_csv(output)
+        self.editor._close_approved = True
+
+        self.assertEqual(imported, 1)
+        cell = self.editor.cells[0]
+        reconstructed = self._physical_covariance_from_imported_cell(cell, 4.0)
+        expected_rotation = rotation_matrix_from_euler(0.0, np.pi / 4.0, 0.0)
+        expected_covariance = expected_rotation @ np.diag([400.0, 25.0, 25.0]) @ expected_rotation.T
+        np.testing.assert_allclose(reconstructed, expected_covariance, rtol=2e-6, atol=2e-5)
+        eigenvalues, eigenvectors = np.linalg.eigh(reconstructed)
+        principal_axis = eigenvectors[:, int(np.argmax(eigenvalues))]
+        self.assertGreater(abs(float(principal_axis @ expected_rotation[:, 0])), 0.999999)
+        np.testing.assert_allclose(np.sqrt(np.sort(eigenvalues)[::-1]), [20.0, 5.0, 5.0], rtol=2e-6)
+        self.assertGreater(float(np.linalg.det(rotation_matrix(cell))), 0.999999)
+
+    def test_legacy_cell_lumen_csv_keeps_zero_rotation(self) -> None:
+        output = Path(self.settings_dir.name) / "legacy_detection.csv"
+        output.write_text(
+            "file,name,x,y,z,majorRadius,bRadius,minorRadius\n"
+            "t000.tif,axis_aligned,20,30,4,20,5,12\n",
+            encoding="utf-8",
+        )
+        self.editor.voxel_x.setValue(1.0)
+        self.editor.voxel_y.setValue(1.0)
+        self.editor.voxel_z.setValue(4.0)
+
+        imported = self.editor._import_auto_detect_csv(output)
+        self.editor._close_approved = True
+
+        self.assertEqual(imported, 1)
+        cell = self.editor.cells[0]
+        self.assertEqual((cell.a, cell.b, cell.c), (20.0, 5.0, 3.0))
+        self.assertEqual((cell.theta_x, cell.theta_y, cell.theta_z), (0.0, 0.0, 0.0))
+
+    def test_pca_coordinate_conversion_handles_degenerate_and_nan_inputs(self) -> None:
+        converted = physical_ellipsoid_to_raw_coordinates(
+            10.0, 10.0, 10.0, 0.4, -0.2, 0.9, 4.0
+        )
+        cell = ManualCell(
+            name="sphere",
+            frame=0,
+            category="mature",
+            x=0.0,
+            y=0.0,
+            z=0.0,
+            a=converted[0],
+            b=converted[1],
+            c=converted[2],
+            theta_x=converted[3],
+            theta_y=converted[4],
+            theta_z=converted[5],
+        )
+        reconstructed = self._physical_covariance_from_imported_cell(cell, 4.0)
+        np.testing.assert_allclose(reconstructed, np.eye(3) * 100.0, rtol=2e-6, atol=2e-5)
+
+        fallback = physical_ellipsoid_to_raw_coordinates(
+            10.0, 6.0, 8.0, float("nan"), 0.2, 0.3, 4.0
+        )
+        self.assertTrue(all(np.isfinite(fallback)))
+        self.assertEqual(fallback, (10.0, 6.0, 2.0, 0.0, 0.0, 0.0))
+
+    def test_rotated_long_ellipsoid_has_local_axis_direction_radius(self) -> None:
+        cell = ManualCell(
+            name="synthetic_45deg",
+            frame=0,
+            category="mature",
+            x=0.0,
+            y=0.0,
+            z=0.0,
+            a=20.0,
+            b=5.0,
+            c=5.0,
+            theta_z=np.pi / 4.0,
+        )
+        world_right = np.asarray([1.0, 0.0, 0.0])
+        local_direction = rotation_matrix(cell).T @ world_right
+        directional_radius = 1.0 / np.sqrt(
+            (local_direction[0] / cell.a) ** 2
+            + (local_direction[1] / cell.b) ** 2
+            + (local_direction[2] / cell.c) ** 2
+        )
+
+        # A world-X neighbor sees both the 20-pixel long axis and the 5-pixel
+        # short axis after a 45-degree turn; treating A as world X would return
+        # 20, while the rotation-aware physical radius is about 6.86.
+        self.assertAlmostEqual(directional_radius, 6.859943, places=5)
 
     def test_full_initial_csv_keeps_editable_3d_data_and_algorithm_values(self) -> None:
         output = Path(self.settings_dir.name) / "initials"

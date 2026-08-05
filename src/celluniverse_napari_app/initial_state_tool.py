@@ -29,7 +29,13 @@ from .biohub_best_runtime import (
     load_merged_yaml,
     locate_frozen_best_frame,
 )
-from .geometry import make_cell_rings, rotation_matrix
+from .geometry import (
+    make_cell_rings,
+    physical_ellipsoid_to_raw_coordinates,
+    raw_world_vector_to_local_raw,
+    rotate_local_raw_vectors_in_physical_space,
+    rotation_matrix,
+)
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cache")
@@ -2202,6 +2208,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_x = self._double_spin(0.01, 100.0, 1.0, 0.1)
         self.voxel_y = self._double_spin(0.01, 100.0, 1.0, 0.1)
         self.voxel_z = self._double_spin(0.01, 100.0, 7.0, 0.1)
+        # Dataset XML commonly stores sub-micron calibration such as 0.1625.
+        # Three UI decimals changed its Z/XY ratio before a rotated physical
+        # ellipsoid was converted to raw TIFF coordinates, so retain enough
+        # precision for the covariance transform and napari layer scale.
+        for voxel_spin in (self.voxel_x, self.voxel_y, self.voxel_z):
+            voxel_spin.setDecimals(6)
         self.colormap_combo = WheelSafeComboBox()
         self.colormap_combo.addItems(COLORMAP_OPTIONS)
         self.colormap_combo.setCurrentText("viridis")
@@ -2753,10 +2765,28 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.workspace_camera_button.setChecked(False)
                 self.workspace_camera_button.blockSignals(False)
             self._activate_view_layer()
+            for control in (
+                self.x_spin,
+                self.y_spin,
+                self.z_spin,
+                self.a_spin,
+                self.b_spin,
+                self.c_spin,
+            ):
+                control.setEnabled(False)
             if show_feedback:
                 self._show_rotation_mode_feedback("Rotation Mode", 1400)
         else:
             self._rotation_locked_cell_state = None
+            for control in (
+                self.x_spin,
+                self.y_spin,
+                self.z_spin,
+                self.a_spin,
+                self.b_spin,
+                self.c_spin,
+            ):
+                control.setEnabled(self.selected_cell is not None)
             self._apply_napari_interaction_mode()
             if show_feedback:
                 self._show_rotation_mode_feedback("Rotation Mode Off", 950)
@@ -3456,6 +3486,31 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _handle_edit_key(self, event: QtGui.QKeyEvent) -> bool:
         key = event.key()
         ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
+        if self._cell_rotation_mode:
+            # Rotation Mode is a hard rigid-body lock. Consume every keyboard
+            # path that could create, paste, move, resize, finish, or delete the
+            # selected cell until R explicitly leaves the mode.
+            if key in {
+                QtCore.Qt.Key_N,
+                QtCore.Qt.Key_V,
+                QtCore.Qt.Key_W,
+                QtCore.Qt.Key_A,
+                QtCore.Qt.Key_S,
+                QtCore.Qt.Key_D,
+                QtCore.Qt.Key_Q,
+                QtCore.Qt.Key_E,
+                QtCore.Qt.Key_Plus,
+                QtCore.Qt.Key_Equal,
+                QtCore.Qt.Key_Minus,
+                QtCore.Qt.Key_Underscore,
+                QtCore.Qt.Key_Return,
+                QtCore.Qt.Key_Enter,
+                QtCore.Qt.Key_Delete,
+                QtCore.Qt.Key_Backspace,
+            }:
+                self._restore_rotation_locked_cell_state()
+                self._cell_to_controls()
+                return True
         if key == QtCore.Qt.Key_N and ctrl_like:
             image_layer_ids = self._napari_image_layer_ids()
             center = self._candidate_center(self._last_world_click_position)
@@ -3474,17 +3529,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if isinstance(focus, editable_types):
             return False
+        if key == QtCore.Qt.Key_R:
+            if event.isAutoRepeat() or self.selected_cell is None:
+                return self.selected_cell is not None
+            self.toggle_cell_rotation_mode()
+            return True
         if key == QtCore.Qt.Key_C and ctrl_like:
             self.copy_selected_cell()
             return True
         if key == QtCore.Qt.Key_V and ctrl_like:
             if not event.isAutoRepeat():
                 self.paste_copied_cell_at_last_click()
-            return True
-        if key == QtCore.Qt.Key_R:
-            if event.isAutoRepeat() or self.selected_cell is None:
-                return self.selected_cell is not None
-            self.toggle_cell_rotation_mode()
             return True
         if self._interaction_mode != "edit" and key not in {
             QtCore.Qt.Key_Delete,
@@ -5384,8 +5439,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             middle = self._float_from_row(row, ("bRadius", "middleRadius", "radiusB"), major)
             minor_from_cell_lumen = row.get("minorRadius") not in (None, "") and row.get("cRadius") in (None, "")
             minor = self._float_from_row(row, ("minorRadius", "cRadius", "radiusC"), min(major, middle, 8.0))
+            theta_x = self._float_from_row(row, ("theta_x", "thetaX"), 0.0)
+            theta_y = self._float_from_row(row, ("theta_y", "thetaY"), 0.0)
+            theta_z = self._float_from_row(row, ("theta_z", "thetaZ"), 0.0)
             if minor_from_cell_lumen:
-                minor = minor / self.z_display_scale()
+                major, middle, minor, theta_x, theta_y, theta_z = (
+                    physical_ellipsoid_to_raw_coordinates(
+                        major,
+                        middle,
+                        minor,
+                        theta_x,
+                        theta_y,
+                        theta_z,
+                        self.z_display_scale(),
+                    )
+                )
             annotation_note = ""
             if annotation_label is not None:
                 annotation_note = (
@@ -5402,6 +5470,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 a=max(1.0, major),
                 b=max(1.0, middle),
                 c=max(1.0, minor),
+                # Older Cell Lumen CSVs have no rotation columns and retain
+                # the exact zero-angle behavior. Experimental PCA ellipsoids
+                # are converted from Cell Lumen's physical XYZ into raw TIFF
+                # coordinates before entering the rotation-aware renderer.
+                theta_x=theta_x,
+                theta_y=theta_y,
+                theta_z=theta_z,
                 finalized=True,
                 notes=(
                     f"{AUTO_DETECT_NOTE}; source={path.name}; z radius converted for napari display"
@@ -6145,6 +6220,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell = self.selected_cell
         if cell is None:
             return
+        if self._cell_rotation_mode:
+            self._restore_rotation_locked_cell_state()
+            self._cell_to_controls()
+            return
         cell.x = self.x_spin.value()
         cell.y = self.y_spin.value()
         cell.z = self.z_spin.value()
@@ -6159,6 +6238,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def pick_coordinate(self, plane: str, u: float, v: float, phase: str) -> None:
         cell = self.selected_cell
         if cell is None:
+            return
+        if self._cell_rotation_mode:
+            self._restore_rotation_locked_cell_state()
+            self._cell_to_controls()
             return
         z_scale = self.z_display_scale()
         if phase == "press" or self._drag_mode is None or self._drag_mode[0] != plane:
@@ -6330,6 +6413,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell = self.selected_cell
         if cell is None:
             return
+        if self._cell_rotation_mode:
+            self._restore_rotation_locked_cell_state()
+            self._cell_to_controls()
+            return
         cell.x += dx
         cell.y += dy
         cell.z += dz
@@ -6342,6 +6429,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def scale_selected(self, delta: float) -> None:
         cell = self.selected_cell
         if cell is None:
+            return
+        if self._cell_rotation_mode:
+            self._restore_rotation_locked_cell_state()
+            self._cell_to_controls()
             return
         cell.a = max(1.0, cell.a + delta)
         cell.b = max(1.0, cell.b + delta)
@@ -7441,6 +7532,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     segments=BACKGROUND_RING_SEGMENTS,
                     rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
                     radius_scale=1.0,
+                    layer_scale_zyx=scale,
                 )
                 rings.extend(cell_rings)
                 ring_colors.extend([self._rgba_for_cell(cell, alpha=1.0)] * len(cell_rings))
@@ -7503,6 +7595,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             segments=segments,
             rings_per_axis=rings_per_axis,
             radius_scale=1.0,
+            layer_scale_zyx=scale,
         )
         colors = [self._rgba_for_cell(cell, alpha=1.0)] * len(paths)
         if layer_name in self.napari_viewer.layers:
@@ -7649,8 +7742,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             np.asarray([[0.0, -cell.b, 0.0], [0.0, cell.b, 0.0]]),
             np.asarray([[0.0, 0.0, -cell.c], [0.0, 0.0, cell.c]]),
         )
-        rot = rotation_matrix(cell)
-        paths = [(center_xyz + local @ rot.T)[:, [2, 1, 0]] for local in local_paths]
+        paths = [
+            (
+                center_xyz
+                + rotate_local_raw_vectors_in_physical_space(
+                    cell,
+                    local,
+                    self._layer_scale(),
+                )
+            )[:, [2, 1, 0]]
+            for local in local_paths
+        ]
         colors = [
             (0.10, 0.55, 1.0, 1.0),
             (0.22, 1.0, 0.25, 1.0),
@@ -7671,7 +7773,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             ],
             dtype=float,
         )
-        world_xyz = center_xyz + local_points @ rotation_matrix(cell).T
+        world_xyz = center_xyz + rotate_local_raw_vectors_in_physical_space(
+            cell,
+            local_points,
+            self._layer_scale(),
+        )
         points = [point.copy() for point in world_xyz[:, [2, 1, 0]]]
         points = self._clamp_control_points(points)
         colors = [
@@ -7752,7 +7858,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if moved_index is not None and 0 < moved_index < clamped_data.shape[0]:
             moved_xyz = clamped_data[moved_index, [2, 1, 0]]
             center_xyz = np.asarray([cell.x, cell.y, cell.z], dtype=float)
-            local_delta = (moved_xyz - center_xyz) @ rotation_matrix(cell)
+            local_delta = raw_world_vector_to_local_raw(
+                cell,
+                moved_xyz - center_xyz,
+                self._layer_scale(),
+            )
 
         if moved_index in (1, 2) and local_delta is not None:
             cell.a = max(1.0, abs(float(local_delta[0])))
@@ -8153,7 +8263,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _handle_rotation_canvas_event(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         """Consume left drags for a selected ellipsoid while Rotation Mode is on."""
-        if watched is not self._napari_rotation_canvas or not self._cell_rotation_mode:
+        rotation_canvas = getattr(self, "_napari_rotation_canvas", None)
+        if watched is not rotation_canvas or not getattr(self, "_cell_rotation_mode", False):
             return False
         event_type = event.type()
         if event_type == QtCore.QEvent.MouseButtonPress:
@@ -8692,6 +8803,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if key == QtCore.Qt.Key_R:
             if not event.isAutoRepeat():
                 self.toggle_cell_rotation_mode()
+            return
+        if self._cell_rotation_mode:
+            self._restore_rotation_locked_cell_state()
+            self._cell_to_controls()
             return
         if key == QtCore.Qt.Key_A:
             self.nudge_selected(dx=-step)
