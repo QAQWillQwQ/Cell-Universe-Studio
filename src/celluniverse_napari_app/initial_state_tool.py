@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -699,6 +700,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         super().__init__(parent)
         self._corner_widgets: list[QtWidgets.QWidget] = []
         self._center_overlay_widget: QtWidgets.QWidget | None = None
+        self._top_right_panel_widget: QtWidgets.QWidget | None = None
 
     def set_corner_widget(self, widget: QtWidgets.QWidget) -> None:
         self.set_corner_widgets(widget)
@@ -735,10 +737,25 @@ class ViewerHostFrame(QtWidgets.QFrame):
         widget.move(max(10, (self.width() - widget.width()) // 2), 16)
         widget.raise_()
 
+    def set_top_right_panel_widget(self, widget: QtWidgets.QWidget) -> None:
+        self._top_right_panel_widget = widget
+        widget.setParent(self)
+        self.position_top_right_panel_widget()
+
+    def position_top_right_panel_widget(self) -> None:
+        widget = self._top_right_panel_widget
+        if widget is None:
+            return
+        widget.adjustSize()
+        margin = 10
+        widget.move(max(margin, self.width() - widget.width() - margin), 50)
+        widget.raise_()
+
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         self.position_corner_widget()
         self.position_center_overlay_widget()
+        self.position_top_right_panel_widget()
 
 
 class FullscreenToolButton(QtWidgets.QToolButton):
@@ -1436,7 +1453,7 @@ def result_cells_from_csv_for_sequence(
                         theta_y=theta_y,
                         theta_z=theta_z,
                         finalized=True,
-                        notes=f"read-only review from {path.name}",
+                        notes=f"editable cells.csv import from {path.name}",
                     ),
                 )
             )
@@ -1840,6 +1857,20 @@ def native_contrast_limits(volume: np.ndarray) -> tuple[float, float]:
     return low, high
 
 
+def suggested_contrast_limits(volume: np.ndarray) -> tuple[float, float]:
+    """Choose stable dataset display limits without following every TIFF frame."""
+    data = np.asarray(volume)
+    finite = data[np.isfinite(data)] if np.issubdtype(data.dtype, np.floating) else data.reshape(-1)
+    if finite.size == 0:
+        return 0.0, 1.0
+    low, high = np.percentile(finite, (1.0, 99.7))
+    low = float(low)
+    high = float(high)
+    if not math.isfinite(low) or not math.isfinite(high) or high <= low:
+        return native_contrast_limits(data)
+    return low, high
+
+
 def normalize_u8(image: np.ndarray) -> np.ndarray:
     data = np.asarray(image, dtype=np.float32)
     low, high = np.percentile(data, [1.0, 99.7])
@@ -2050,6 +2081,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_shape: tuple[int, int, int] | None = None
         self._sequence_dtype: np.dtype | None = None
         self._volume_contrast_limits: tuple[float, float] | None = None
+        self._volume_gamma = 1.0
+        self._applying_dataset_display = False
+        self._napari_display_event_layer_ids: set[int] = set()
         self._loaded_volume_index = 0
         self._sequence_load_generation = 0
         self._requested_sequence_index: int | None = None
@@ -2126,11 +2160,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_cells: list[tuple[int, ManualCell]] = []
         self._gallery_result_source: Path | None = None
         self._gallery_result_frame_indices: tuple[int, ...] = ()
-        self._gallery_result_centers_tzyx = np.empty((0, 4), dtype=np.float32)
-        self._gallery_result_names = np.empty((0,), dtype=object)
-        self._gallery_result_ring_paths_tzyx: list[np.ndarray] = []
-        self._gallery_result_ring_frames = np.empty((0,), dtype=np.int64)
-        self._gallery_result_geometry_scale: tuple[float, float, float] | None = None
+        self._sequence_editable_cells_by_index: dict[int, list[ManualCell]] = {}
+        self._sequence_selected_cell_by_index: dict[int, int] = {}
         self._last_auto_import_total_rows = 0
         self._last_auto_import_matched_rows = 0
         self._busy_dialog: QtWidgets.QDialog | None = None
@@ -2705,13 +2736,77 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_new_viewer_button.setObjectName("WorkspaceNewViewerButton")
         self.workspace_new_viewer_button.setFixedSize(30, 30)
         self.workspace_new_viewer_button.doubleClicked.connect(self.newViewerRequested.emit)
+        self.dataset_display_toggle_button = QtWidgets.QToolButton(self.viewer_host)
+        self.dataset_display_toggle_button.setObjectName("DatasetDisplayToggleButton")
+        self.dataset_display_toggle_button.setFixedSize(30, 30)
+        self.dataset_display_toggle_button.setCheckable(True)
+        display_panel_open = str(
+            self.settings.value("initializer/dataset_display_panel_open", "true")
+        ).lower() not in {"0", "false", "no"}
+        self.dataset_display_toggle_button.setChecked(display_panel_open)
+        self.dataset_display_toggle_button.clicked.connect(self.toggle_dataset_display_panel)
+
+        self.dataset_display_panel = QtWidgets.QFrame(self.viewer_host)
+        self.dataset_display_panel.setObjectName("DatasetDisplayPanel")
+        self.dataset_display_panel.setStyleSheet(
+            "QFrame#DatasetDisplayPanel { background-color: rgba(18, 21, 27, 232); "
+            "border: 1px solid rgba(255, 255, 255, 52); border-radius: 8px; } "
+            "QLabel { color: rgba(255, 255, 255, 225); }"
+        )
+        display_layout = QtWidgets.QGridLayout(self.dataset_display_panel)
+        display_layout.setContentsMargins(10, 8, 10, 9)
+        display_layout.setHorizontalSpacing(7)
+        display_layout.setVerticalSpacing(5)
+        display_title = QtWidgets.QLabel("Dataset display")
+        display_title.setStyleSheet("font-weight: 650;")
+        self.dataset_display_name = QtWidgets.QLabel("No dataset")
+        self.dataset_display_name.setObjectName("MutedLabel")
+        self.dataset_display_name.setMaximumWidth(205)
+        self.dataset_display_name.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        display_layout.addWidget(display_title, 0, 0)
+        display_layout.addWidget(self.dataset_display_name, 0, 1, 1, 3)
+
+        self.dataset_contrast_low = WheelSafeDoubleSpinBox()
+        self.dataset_contrast_high = WheelSafeDoubleSpinBox()
+        for spin in (self.dataset_contrast_low, self.dataset_contrast_high):
+            spin.setRange(-1.0e12, 1.0e12)
+            spin.setDecimals(3)
+            spin.setSingleStep(1.0)
+            spin.setMinimumWidth(86)
+            spin.editingFinished.connect(self.apply_dataset_display_controls)
+        display_layout.addWidget(QtWidgets.QLabel("Contrast"), 1, 0)
+        display_layout.addWidget(self.dataset_contrast_low, 1, 1)
+        display_layout.addWidget(QtWidgets.QLabel("to"), 1, 2)
+        display_layout.addWidget(self.dataset_contrast_high, 1, 3)
+
+        self.dataset_gamma = WheelSafeDoubleSpinBox()
+        self.dataset_gamma.setRange(0.05, 5.0)
+        self.dataset_gamma.setDecimals(3)
+        self.dataset_gamma.setSingleStep(0.05)
+        self.dataset_gamma.setValue(1.0)
+        self.dataset_gamma.editingFinished.connect(self.apply_dataset_display_controls)
+        self.dataset_auto_display_button = QtWidgets.QPushButton("Auto best")
+        self.dataset_auto_display_button.clicked.connect(self.auto_fit_dataset_display)
+        self.dataset_save_display_button = QtWidgets.QPushButton("Remember")
+        self.dataset_save_display_button.clicked.connect(self.remember_dataset_display)
+        display_layout.addWidget(QtWidgets.QLabel("Gamma"), 2, 0)
+        display_layout.addWidget(self.dataset_gamma, 2, 1)
+        display_layout.addWidget(self.dataset_auto_display_button, 2, 2)
+        display_layout.addWidget(self.dataset_save_display_button, 2, 3)
+        self.dataset_display_status = QtWidgets.QLabel("Values stay fixed for every frame")
+        self.dataset_display_status.setObjectName("MutedLabel")
+        display_layout.addWidget(self.dataset_display_status, 3, 0, 1, 4)
+        self.dataset_display_panel.setVisible(display_panel_open)
         self.viewer_host.set_corner_widgets(
             self.workspace_camera_button,
             self.workspace_overlay_button,
             self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
             self.workspace_new_viewer_button,
+            self.dataset_display_toggle_button,
         )
+        self.viewer_host.set_top_right_panel_widget(self.dataset_display_panel)
+        self._refresh_dataset_display_toggle()
         self.rotation_mode_feedback = QtWidgets.QLabel(self.viewer_host)
         self.rotation_mode_feedback.setObjectName("RotationModeFeedback")
         self.rotation_mode_feedback.setAlignment(QtCore.Qt.AlignCenter)
@@ -3910,7 +4005,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.volume_source_path = Path(source_path).expanduser() if source_path is not None else files[0]
         self.volume_path = files[0]
         self.volume = first_volume
-        self._volume_contrast_limits = native_contrast_limits(first_volume)
+        self._load_dataset_display_profile(first_volume)
         self._sequence_store = sequence_store
         self._sequence_shape = sequence_store.shape
         self._sequence_dtype = sequence_store.dtype
@@ -3942,7 +4037,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for spin in voxel_spins:
                 spin.blockSignals(False)
         self.frame_spin.setValue(_frame_number_from_path(files[0], 0))
-        self._configure_annotation_source_for_dataset(files[0])
         self._cached_base.clear()
         self.cells.clear()
         self.selected_index = -1
@@ -3960,6 +4054,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._remove_napari_preview_layer()
         self._remove_napari_volume_layer()
         self.open_napari_adjuster()
+        self._configure_annotation_source_for_dataset(files[0])
         self._prefetch_sequence_previews(self.current_volume_index)
         # A recovery copy may belong to the workspace just replaced.  Never
         # delete it merely because the user opened another TIFF sequence.
@@ -3979,11 +4074,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_cells = []
         self._gallery_result_source = None
         self._gallery_result_frame_indices = ()
-        self._gallery_result_centers_tzyx = np.empty((0, 4), dtype=np.float32)
-        self._gallery_result_names = np.empty((0,), dtype=object)
-        self._gallery_result_ring_paths_tzyx = []
-        self._gallery_result_ring_frames = np.empty((0,), dtype=np.int64)
-        self._gallery_result_geometry_scale = None
+        self._sequence_editable_cells_by_index = {}
+        self._sequence_selected_cell_by_index = {}
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is None:
             return
@@ -4002,124 +4094,39 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_cells = cells
         self._gallery_result_source = path
         self._gallery_result_frame_indices = tuple(sorted({index for index, _cell in cells}))
-        self._rebuild_gallery_result_geometry()
-        self._sync_gallery_result_layers()
+        grouped: dict[int, list[ManualCell]] = {}
+        for time_index, cell in cells:
+            frame_cells = grouped.setdefault(time_index, [])
+            cell.order = len(frame_cells) + 1
+            frame_cells.append(cell)
+        self._sequence_editable_cells_by_index = grouped
+        self._sequence_selected_cell_by_index = {
+            time_index: 0 for time_index, frame_cells in grouped.items() if frame_cells
+        }
+        self._load_sequence_editable_cells(self.current_volume_index)
+        self._mark_initializer_dirty()
         self.annotation_match_checkbox.blockSignals(True)
         self.annotation_match_checkbox.setChecked(False)
         self.annotation_match_checkbox.blockSignals(False)
         self._update_annotation_source_status()
         return len(cells)
 
-    def _rebuild_gallery_result_geometry(self) -> None:
-        scale = self._layer_scale()
-        centers: list[list[float]] = []
-        names: list[str] = []
-        ring_paths: list[np.ndarray] = []
-        ring_frames: list[int] = []
-        for time_index, cell in self._gallery_result_cells:
-            centers.append([float(time_index), cell.z, cell.y, cell.x])
-            names.append(cell.name)
-            for ring in make_cell_rings(
-                cell,
-                segments=BACKGROUND_RING_SEGMENTS,
-                rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
-                layer_scale_zyx=scale,
-            ):
-                time_column = np.full((len(ring), 1), float(time_index), dtype=np.float32)
-                ring_paths.append(np.concatenate((time_column, np.asarray(ring, dtype=np.float32)), axis=1))
-                ring_frames.append(int(time_index))
-        self._gallery_result_centers_tzyx = np.asarray(centers, dtype=np.float32).reshape((-1, 4))
-        self._gallery_result_names = np.asarray(names, dtype=object)
-        self._gallery_result_ring_paths_tzyx = ring_paths
-        self._gallery_result_ring_frames = np.asarray(ring_frames, dtype=np.int64)
-        self._gallery_result_geometry_scale = scale
-
-    def _sync_gallery_result_layers(self) -> None:
-        layers = getattr(self.napari_viewer, "layers", None)
-        if layers is None:
+    def _store_sequence_editable_cells(self) -> None:
+        if self._gallery_result_source is None:
             return
-        if not self._gallery_result_cells:
-            for layer_name in (GALLERY_CELLS_CENTER_LAYER_NAME, GALLERY_CELLS_RING_LAYER_NAME):
-                if layer_name in layers:
-                    self._remove_napari_layer(layer_name)
+        self._sequence_editable_cells_by_index[self.current_volume_index] = self.cells
+        self._sequence_selected_cell_by_index[self.current_volume_index] = self.selected_index
+
+    def _load_sequence_editable_cells(self, index: int) -> None:
+        if self._gallery_result_source is None:
             return
-        scale_zyx = self._layer_scale()
-        if self._gallery_result_geometry_scale != scale_zyx:
-            self._rebuild_gallery_result_geometry()
-
-        centers = self._gallery_result_centers_tzyx
-        names = self._gallery_result_names
-        ring_paths = self._gallery_result_ring_paths_tzyx
-        ring_frames = self._gallery_result_ring_frames
-        if self._sequence_preview_visible and self._sequence_preview_frame_index is not None:
-            frame = int(self._sequence_preview_frame_index)
-            point_mask = np.rint(centers[:, 0]).astype(np.int64) == frame
-            centers = centers[point_mask].copy()
-            names = names[point_mask]
-            ring_mask = ring_frames == frame
-            ring_paths = [path.copy() for path, keep in zip(ring_paths, ring_mask) if keep]
-            dims = getattr(self.napari_viewer, "dims", None)
-            current_step = tuple(getattr(dims, "current_step", ()))
-            if len(current_step) >= 4:
-                shown_time = float(current_step[0])
-                if len(centers):
-                    centers[:, 0] = shown_time
-                for path in ring_paths:
-                    path[:, 0] = shown_time
-
-        layer_scale = (1.0, *scale_zyx)
-        review_visible = not self._overlay_compare_hidden
-        if len(centers):
-            face_color = np.asarray((1.0, 0.72, 0.02, 1.0), dtype=float)
-            border_color = np.asarray((0.04, 0.04, 0.04, 1.0), dtype=float)
-            kwargs = {
-                "name": GALLERY_CELLS_CENTER_LAYER_NAME,
-                "size": 6.0,
-                "face_color": face_color,
-                "border_color": border_color,
-                "border_width": 0.16,
-                "scale": layer_scale,
-                "features": {"cell_name": names},
-            }
-            if GALLERY_CELLS_CENTER_LAYER_NAME in layers:
-                layer = layers[GALLERY_CELLS_CENTER_LAYER_NAME]
-                layer.data = centers
-                layer.features = {"cell_name": names}
-                self._set_layer_attr_if_changed(layer, "scale", layer_scale)
-            else:
-                try:
-                    layer = self.napari_viewer.add_points(centers, **kwargs)
-                except TypeError:
-                    kwargs.pop("border_color", None)
-                    kwargs.pop("border_width", None)
-                    kwargs["edge_color"] = border_color
-                    kwargs["edge_width"] = 0.16
-                    layer = self.napari_viewer.add_points(centers, **kwargs)
-            layer.editable = False
-            self._set_layer_mode(layer, "pan_zoom")
-            self._set_layer_attr_if_changed(layer, "visible", review_visible)
-            self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
-        elif GALLERY_CELLS_CENTER_LAYER_NAME in layers:
-            self._remove_napari_layer(GALLERY_CELLS_CENTER_LAYER_NAME)
-
-        ring_color = (0.15, 1.0, 0.32, 0.95)
-        self._replace_shapes_layer(
-            GALLERY_CELLS_RING_LAYER_NAME,
-            ring_paths,
-            [ring_color] * len(ring_paths),
-            layer_scale,
-            edge_width=0.22,
-            opacity=1.0,
-        )
-        if GALLERY_CELLS_RING_LAYER_NAME in layers:
-            ring_layer = layers[GALLERY_CELLS_RING_LAYER_NAME]
-            try:
-                ring_layer.editable = False
-            except (AttributeError, RuntimeError):
-                pass
-            self._set_layer_mode(ring_layer, "pan_zoom")
-            self._set_layer_attr_if_changed(ring_layer, "visible", review_visible)
-            self._set_layer_attr_if_changed(ring_layer, "blending", "translucent_no_depth")
+        self._stop_control_drag()
+        self._set_cell_rotation_mode(False, show_feedback=False)
+        self.cells = self._sequence_editable_cells_by_index.setdefault(int(index), [])
+        selected = self._sequence_selected_cell_by_index.get(int(index), 0 if self.cells else -1)
+        self._remove_background_ring_layers()
+        self._mark_background_rings_dirty()
+        self._reload_list(select=selected, refresh=False)
 
     def _set_gallery_ground_truth(
         self,
@@ -4302,6 +4309,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_play_button.setText("Play")
         if target != self.current_volume_index:
             self._stop_control_drag()
+            self._store_sequence_editable_cells()
             # A 3D prototype mask belongs to exactly one source TIFF. Keeping
             # it visible after a sequence step would present stale topology as
             # if it came from the new frame.
@@ -4313,6 +4321,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             z, y, x = self._sequence_shape or self.volume.shape
             for spin, maximum in ((self.x_spin, x - 1), (self.y_spin, y - 1), (self.z_spin, z - 1)):
                 spin.setMaximum(max(1, maximum))
+            self._load_sequence_editable_cells(target)
+        elif (
+            self._gallery_result_source is not None
+            and self.cells is not self._sequence_editable_cells_by_index.get(target)
+        ):
+            self._load_sequence_editable_cells(target)
 
         store = self._sequence_store
         if (
@@ -4397,7 +4411,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._sequence_store is not None:
             self._sequence_store.remember_preview(index, volume)
         self.volume = volume
-        self._volume_contrast_limits = native_contrast_limits(volume)
         self._loaded_volume_index = index
         self._cached_base.clear()
         volume_layer = self._napari_volume_layer()
@@ -4474,6 +4487,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._syncing_sequence_step = True
         try:
+            volume_layer = self._napari_volume_layer()
+            if volume_layer is not None:
+                self._lock_napari_auto_contrast(volume_layer)
             dims.set_current_step(0, int(index))
         finally:
             self._syncing_sequence_step = False
@@ -4793,7 +4809,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         self,
                         "cells.csv loaded",
                         f"Loaded {count} cells across {frames} matched TIFF frames.\n\n"
-                        "The yellow centers and green 3D ellipsoid outlines follow the sequence playback bar.",
+                        "These cells now use the same editable centers, ellipsoid shells and controls "
+                        "as Cell Initializer cells.",
                     )
                 except Exception as exc:
                     self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
@@ -4841,8 +4858,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if source_path.suffix.lower() == ".csv":
             if self._gallery_result_source == source_path.resolve(strict=False) and self._gallery_result_cells:
                 self.annotation_source_status.setText(
-                    f"cells.csv review loaded · {len(self._gallery_result_cells)} cells · "
-                    f"{len(self._gallery_result_frame_indices)} TIFF frames · centers and 3D outlines"
+                    f"cells.csv editable import · {len(self._gallery_result_cells)} cells · "
+                    f"{len(self._gallery_result_frame_indices)} TIFF frames · Cell Initializer controls"
                 )
             elif not self.volume_paths:
                 self.annotation_source_status.setText("cells.csv selected; open a TIFF sequence to draw it")
@@ -6871,6 +6888,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._hide_napari_dimension_controls()
         qt_window.show()
         self.viewer_host.position_corner_widget()
+        self.viewer_host.position_top_right_panel_widget()
 
     def _napari_qt_main_window_widget(self):
         if self.napari_viewer is None:
@@ -6925,6 +6943,186 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.workspace_napari_tools_button.setAccessibleName(action)
         if hasattr(self, "viewer_host"):
             self.viewer_host.position_corner_widget()
+
+    def toggle_dataset_display_panel(self, visible: bool | None = None) -> None:
+        if visible is None:
+            visible = self.dataset_display_panel.isHidden()
+        visible = bool(visible)
+        self.dataset_display_panel.setVisible(visible)
+        self.dataset_display_toggle_button.setChecked(visible)
+        self.settings.setValue("initializer/dataset_display_panel_open", visible)
+        self.settings.sync()
+        self._refresh_dataset_display_toggle()
+        self.viewer_host.position_top_right_panel_widget()
+
+    def _refresh_dataset_display_toggle(self) -> None:
+        visible = not self.dataset_display_panel.isHidden()
+        self.dataset_display_toggle_button.setArrowType(
+            QtCore.Qt.DownArrow if visible else QtCore.Qt.LeftArrow
+        )
+        action = "Hide dataset display controls" if visible else "Show dataset display controls"
+        self.dataset_display_toggle_button.setToolTip(action)
+        self.dataset_display_toggle_button.setAccessibleName(action)
+
+    def _dataset_display_identity(self) -> tuple[str, str]:
+        source = self.volume_source_path or self.volume_path
+        if source is None:
+            return "", "No dataset"
+        path = Path(source).expanduser().resolve(strict=False)
+        if path.suffix.lower() in TIFF_EXTENSIONS:
+            path = path.parent
+        identity = str(path)
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+        return digest, path.name or identity
+
+    def _dataset_display_settings_key(self) -> str:
+        digest, _name = self._dataset_display_identity()
+        return f"dataset_display/{digest}" if digest else ""
+
+    def _load_dataset_display_profile(self, volume: np.ndarray) -> None:
+        key = self._dataset_display_settings_key()
+        suggested_low, suggested_high = suggested_contrast_limits(volume)
+        low, high = suggested_low, suggested_high
+        gamma = 0.4
+        colormap = "viridis"
+        saved = False
+        if key:
+            raw = str(self.settings.value(key, "")).strip()
+            if raw:
+                try:
+                    profile = json.loads(raw)
+                    low = float(profile["contrast_low"])
+                    high = float(profile["contrast_high"])
+                    gamma = float(profile.get("gamma", gamma))
+                    colormap = str(profile.get("colormap", colormap))
+                    saved = math.isfinite(low) and math.isfinite(high) and high > low
+                except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                    saved = False
+        if not saved:
+            low, high = suggested_low, suggested_high
+        self._volume_contrast_limits = (low, high)
+        self._volume_gamma = min(5.0, max(0.05, gamma))
+        if colormap in COLORMAP_OPTIONS:
+            self.colormap_combo.blockSignals(True)
+            self.colormap_combo.setCurrentText(colormap)
+            self.colormap_combo.blockSignals(False)
+        self._update_dataset_display_controls()
+        _digest, dataset_name = self._dataset_display_identity()
+        self.dataset_display_name.setText(dataset_name)
+        self.dataset_display_name.setToolTip(str(self.volume_source_path or self.volume_path or ""))
+        self.dataset_display_status.setText(
+            "Saved values restored for all frames" if saved else "Auto fitted once and locked for all frames"
+        )
+
+    def _update_dataset_display_controls(self) -> None:
+        if not hasattr(self, "dataset_contrast_low") or self._volume_contrast_limits is None:
+            return
+        self._applying_dataset_display = True
+        try:
+            low, high = self._volume_contrast_limits
+            for spin, value in (
+                (self.dataset_contrast_low, low),
+                (self.dataset_contrast_high, high),
+                (self.dataset_gamma, self._volume_gamma),
+            ):
+                spin.blockSignals(True)
+                spin.setValue(float(value))
+                spin.blockSignals(False)
+        finally:
+            self._applying_dataset_display = False
+
+    def apply_dataset_display_controls(self) -> None:
+        if self._applying_dataset_display:
+            return
+        low = float(self.dataset_contrast_low.value())
+        high = float(self.dataset_contrast_high.value())
+        if high <= low:
+            self.dataset_display_status.setText("Contrast maximum must be larger than minimum")
+            return
+        self._volume_contrast_limits = (low, high)
+        self._volume_gamma = float(self.dataset_gamma.value())
+        self._apply_dataset_display_to_layers()
+        self.remember_dataset_display(quiet=True)
+
+    def auto_fit_dataset_display(self) -> None:
+        if self.volume is None:
+            return
+        self._volume_contrast_limits = suggested_contrast_limits(self.volume)
+        self._volume_gamma = 0.4
+        self._update_dataset_display_controls()
+        self._apply_dataset_display_to_layers()
+        self.remember_dataset_display(quiet=True)
+        self.dataset_display_status.setText("Auto best saved and locked for all frames")
+
+    def remember_dataset_display(self, _checked: bool = False, *, quiet: bool = False) -> None:
+        key = self._dataset_display_settings_key()
+        if not key or self._volume_contrast_limits is None:
+            return
+        low, high = self._volume_contrast_limits
+        profile = {
+            "contrast_low": float(low),
+            "contrast_high": float(high),
+            "gamma": float(self._volume_gamma),
+            "colormap": self.colormap_combo.currentText(),
+            "source": str(self.volume_source_path or self.volume_path or ""),
+        }
+        self.settings.setValue(key, json.dumps(profile, ensure_ascii=False))
+        self.settings.sync()
+        if not quiet:
+            self.dataset_display_status.setText("Saved for this dataset and every frame")
+
+    def _lock_napari_auto_contrast(self, layer) -> None:
+        try:
+            layer._keep_auto_contrast = False
+        except Exception:
+            pass
+
+    def _apply_dataset_display_to_layers(self) -> None:
+        if self._volume_contrast_limits is None:
+            return
+        self._applying_dataset_display = True
+        try:
+            for layer in (self._napari_volume_layer(), self._napari_preview_layer()):
+                if layer is None:
+                    continue
+                self._lock_napari_auto_contrast(layer)
+                self._set_layer_attr_if_changed(layer, "contrast_limits", self._volume_contrast_limits)
+                self._set_layer_attr_if_changed(layer, "gamma", self._volume_gamma)
+        finally:
+            self._applying_dataset_display = False
+
+    def _connect_napari_display_events(self, layer) -> None:
+        layer_id = id(layer)
+        if layer_id in self._napari_display_event_layer_ids:
+            return
+        self._napari_display_event_layer_ids.add(layer_id)
+        try:
+            layer.events.contrast_limits.connect(
+                lambda event, watched=layer: self._capture_napari_display_values(watched)
+            )
+            layer.events.gamma.connect(
+                lambda event, watched=layer: self._capture_napari_display_values(watched)
+            )
+        except Exception:
+            pass
+
+    def _capture_napari_display_values(self, layer) -> None:
+        if self._applying_dataset_display:
+            return
+        try:
+            low, high = (float(value) for value in layer.contrast_limits)
+            gamma = float(layer.gamma)
+        except Exception:
+            return
+        if not (math.isfinite(low) and math.isfinite(high) and high > low):
+            return
+        self._volume_contrast_limits = (low, high)
+        self._volume_gamma = min(5.0, max(0.05, gamma))
+        self._lock_napari_auto_contrast(layer)
+        self._update_dataset_display_controls()
+        self._apply_dataset_display_to_layers()
+        self.remember_dataset_display(quiet=True)
+        self.dataset_display_status.setText("Napari values saved for this dataset")
 
     def _hide_napari_dimension_controls(self) -> bool:
         """Hide napari's duplicate time slider in the embedded workspace."""
@@ -6992,6 +7190,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "scale": self._volume_layer_scale(),
             "colormap": self.colormap_combo.currentText() if hasattr(self, "colormap_combo") else "viridis",
             "contrast_limits": self._volume_contrast_limits or native_contrast_limits(self.volume),
+            "gamma": self._volume_gamma,
             "rendering": "mip",
             "interpolation3d": "linear",
         }
@@ -7055,6 +7254,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
 
     def _apply_preview_display_settings(self, layer) -> None:
+        self._lock_napari_auto_contrast(layer)
         self._set_layer_attr_if_changed(layer, "scale", self._preview_layer_scale())
         if self._volume_contrast_limits is not None:
             self._set_layer_attr_if_changed(
@@ -7062,6 +7262,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "contrast_limits",
                 self._volume_contrast_limits,
             )
+        self._set_layer_attr_if_changed(layer, "gamma", self._volume_gamma)
         self._set_layer_attr_if_changed(
             layer,
             "colormap",
@@ -7070,6 +7271,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_layer_attr_if_changed(layer, "rendering", "mip")
         for attr in ("interpolation3d", "interpolation2d"):
             self._set_layer_attr_if_changed(layer, attr, "linear")
+        self._connect_napari_display_events(layer)
 
     def _show_sequence_preview_frame(self, index: int, volume: np.ndarray) -> None:
         if self.napari_viewer is None:
@@ -7083,6 +7285,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "colormap": self.colormap_combo.currentText(),
                 "contrast_limits": self._volume_contrast_limits
                 or native_contrast_limits(volume),
+                "gamma": self._volume_gamma,
                 "rendering": "mip",
                 "interpolation3d": "linear",
             }
@@ -7092,7 +7295,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 preview_kwargs.pop("interpolation3d", None)
                 preview_layer = self.napari_viewer.add_image(volume, **preview_kwargs)
         else:
+            self._lock_napari_auto_contrast(preview_layer)
             preview_layer.data = volume
+        if (
+            int(index) == self.current_volume_index
+            and self._gallery_result_source is not None
+            and self.cells is not self._sequence_editable_cells_by_index.get(int(index))
+        ):
+            self._load_sequence_editable_cells(int(index))
         self._sequence_preview_frame_index = int(index)
         self._sequence_preview_visible = True
         self._apply_preview_display_settings(preview_layer)
@@ -7114,7 +7324,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._log_napari_error("position_sequence_preview_layer", exc)
             self._raise_interaction_point_layers()
         self._sync_gallery_ground_truth_layer()
-        self._sync_gallery_result_layers()
         self._apply_napari_interaction_mode()
 
     def _set_sequence_preview_visible(self, visible: bool) -> None:
@@ -7126,7 +7335,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if volume_layer is not None:
             self._set_layer_attr_if_changed(volume_layer, "visible", not bool(visible))
         self._sync_gallery_ground_truth_layer()
-        self._sync_gallery_result_layers()
         self._apply_napari_interaction_mode()
 
     def _remove_napari_preview_layer(self) -> None:
@@ -7149,8 +7357,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "colormap",
                 self.colormap_combo.currentText(),
             )
+        self.remember_dataset_display(quiet=True)
 
     def _apply_volume_display_settings(self, layer) -> None:
+        self._lock_napari_auto_contrast(layer)
         target_scale = self._volume_layer_scale()
         try:
             scale_changed = not np.allclose(np.asarray(layer.scale), np.asarray(target_scale))
@@ -7163,6 +7373,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "contrast_limits",
                 self._volume_contrast_limits,
             )
+        self._set_layer_attr_if_changed(layer, "gamma", self._volume_gamma)
         self._set_layer_attr_if_changed(
             layer,
             "colormap",
@@ -7171,6 +7382,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_layer_attr_if_changed(layer, "rendering", "mip")
         for attr in ("interpolation3d", "interpolation2d"):
             self._set_layer_attr_if_changed(layer, attr, "linear")
+        self._connect_napari_display_events(layer)
         if scale_changed:
             self._center_napari_camera_on_volume(layer)
 
@@ -7319,8 +7531,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             MANUAL_CENTER_LAYER_NAME,
             ANNOTATION_CENTER_LAYER_NAME,
             GALLERY_GT_LAYER_NAME,
-            GALLERY_CELLS_CENTER_LAYER_NAME,
-            GALLERY_CELLS_RING_LAYER_NAME,
             LEGACY_FINALIZED_CENTER_LAYER_NAME,
             "selected 3D center and XYZ handles",
             "selected ellipsoid rings",
@@ -7389,7 +7599,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         scale = self._layer_scale()
         self._sync_center_point_layer(scale)
         self._sync_gallery_ground_truth_layer()
-        self._sync_gallery_result_layers()
         layer_name = "selected 3D center and XYZ handles"
         if layer_name in self.napari_viewer.layers:
             control_points, colors, sizes = self._selected_control_points()
@@ -7410,7 +7619,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
             self._sync_gallery_ground_truth_layer()
-            self._sync_gallery_result_layers()
 
             control_points, control_colors, control_sizes = self._selected_control_points()
             if control_points:
@@ -7636,8 +7844,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ordered_names = [
             layer_name
             for layer_name in (
-                GALLERY_CELLS_RING_LAYER_NAME,
-                GALLERY_CELLS_CENTER_LAYER_NAME,
                 "selected ellipsoid rings",
                 "selected XYZ axes",
                 MANUAL_CENTER_LAYER_NAME,
@@ -8034,7 +8240,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
             current_selected_id = self.selected_cell.name if self.selected_cell is not None else None
-            if current_selected_id != self._background_selected_cell_id:
+            if self._background_rings_dirty or current_selected_id != self._background_selected_cell_id:
                 self._sync_background_ring_layer(scale, force=True)
             control_points, control_colors, control_sizes = self._selected_control_points()
             if "selected 3D center and XYZ handles" in self.napari_viewer.layers and control_points:

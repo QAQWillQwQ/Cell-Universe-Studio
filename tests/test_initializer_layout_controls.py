@@ -24,8 +24,6 @@ from celluniverse_napari_app.initial_state_tool import (
     CollapsibleSection,
     FINE_SHAPE_LAYER_NAME,
     FullscreenToolButton,
-    GALLERY_CELLS_CENTER_LAYER_NAME,
-    GALLERY_CELLS_RING_LAYER_NAME,
     GALLERY_GT_LAYER_NAME,
     InitialStateBuilder,
     ManualCell,
@@ -967,35 +965,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertAlmostEqual(cell.b, 8.0)
         self.assertAlmostEqual(cell.c, 3.0)
 
-    def test_cells_csv_creates_time_aware_centers_and_ellipsoid_outlines(self) -> None:
-        class FakeLayer:
-            def __init__(self, data, name, **kwargs) -> None:
-                self.data = data
-                self.name = name
-                self.mode = "pan_zoom"
-                self.editable = True
-                self.visible = True
-                for key, value in kwargs.items():
-                    setattr(self, key, value)
-
-        class FakeLayers(dict):
-            def remove(self, layer) -> None:
-                self.pop(layer.name, None)
-
-        class FakeViewer:
-            def __init__(self) -> None:
-                self.layers = FakeLayers()
-
-            def add_points(self, data, **kwargs):
-                layer = FakeLayer(np.asarray(data), kwargs.pop("name"), **kwargs)
-                self.layers[layer.name] = layer
-                return layer
-
-            def add_shapes(self, data, **kwargs):
-                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
-                self.layers[layer.name] = layer
-                return layer
-
+    def test_cells_csv_uses_the_same_editable_cells_as_cell_initializer(self) -> None:
         csv_path = Path(self.settings_dir.name) / "cells.csv"
         csv_path.write_text(
             "file,name,x,y,z,majorRadius,bRadius,minorRadius,theta_x,theta_y,theta_z\n"
@@ -1007,29 +977,26 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.voxel_x.setValue(1.0)
         self.editor.voxel_y.setValue(1.0)
         self.editor.voxel_z.setValue(7.0)
-        self.editor.napari_viewer = FakeViewer()
+        self.editor.volume = np.zeros((33, 80, 90), dtype=np.uint16)
+        self.editor._sequence_shape = self.editor.volume.shape
 
-        count = self.editor.load_gallery_result_cells_csv(csv_path)
+        with patch.object(self.editor, "_mark_initializer_dirty"):
+            count = self.editor.load_gallery_result_cells_csv(csv_path)
 
-        self.assertEqual(count, 2)
-        self.assertEqual(self.editor._gallery_result_frame_indices, (0, 1))
-        center_layer = self.editor.napari_viewer.layers[GALLERY_CELLS_CENTER_LAYER_NAME]
-        ring_layer = self.editor.napari_viewer.layers[GALLERY_CELLS_RING_LAYER_NAME]
-        self.assertEqual(np.asarray(center_layer.data).shape, (2, 4))
-        self.assertEqual(center_layer.scale, (1.0, 7.0, 1.0, 1.0))
-        self.assertFalse(center_layer.editable)
-        self.assertEqual(len(ring_layer.data), 6)
-        self.assertTrue(all(np.asarray(path).shape[1] == 4 for path in ring_layer.data))
-        self.assertFalse(ring_layer.editable)
+            self.assertEqual(count, 2)
+            self.assertEqual(self.editor._gallery_result_frame_indices, (0, 1))
+            self.assertEqual([cell.name for cell in self.editor.cells], ["one"])
+            self.assertEqual(self.editor.cell_list.count(), 1)
 
-        self.editor._sequence_preview_visible = True
-        self.editor._sequence_preview_frame_index = 1
-        self.editor._sync_gallery_result_layers()
-        center_layer = self.editor.napari_viewer.layers[GALLERY_CELLS_CENTER_LAYER_NAME]
-        ring_layer = self.editor.napari_viewer.layers[GALLERY_CELLS_RING_LAYER_NAME]
-        self.assertEqual(np.asarray(center_layer.data).shape, (1, 4))
-        self.assertEqual(center_layer.features["cell_name"].tolist(), ["two"])
-        self.assertEqual(len(ring_layer.data), 3)
+            self.editor.x_spin.setValue(18.0)
+            self.assertAlmostEqual(self.editor.cells[0].x, 18.0)
+            self.editor.set_sequence_index(1)
+            self.assertEqual([cell.name for cell in self.editor.cells], ["two"])
+            self.editor.x_spin.setValue(28.0)
+            self.editor.set_sequence_index(0)
+            self.assertEqual([cell.name for cell in self.editor.cells], ["one"])
+            self.assertAlmostEqual(self.editor.cells[0].x, 18.0)
+        self.editor._mark_initializer_saved(clear_recovery_draft=False)
 
     def test_cells_csv_review_playback_only_visits_matched_frames(self) -> None:
         self.editor.volume_paths = [Path(f"frame{index:03d}.tif") for index in range(1, 9)]
@@ -1038,45 +1005,6 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(self.editor._next_sequence_playback_index(0), 2)
         self.assertEqual(self.editor._next_sequence_playback_index(3), 5)
         self.assertEqual(self.editor._next_sequence_playback_index(5), 0)
-
-    def test_cells_csv_layers_are_valid_in_real_napari(self) -> None:
-        from napari.components import ViewerModel
-
-        csv_path = Path(self.settings_dir.name) / "cells.csv"
-        csv_path.write_text(
-            "file,name,x,y,z,majorRadius,bRadius,minorRadius,theta_x,theta_y,theta_z\n"
-            "frame001.tif,one,12,14,21,9,6,14,0,0,0\n"
-            "frame002.tif,two,22,24,28,10,7,14,0.1,0.2,0.3\n",
-            encoding="utf-8",
-        )
-        self.editor.volume_paths = [Path("frame001.tif"), Path("frame002.tif")]
-        self.editor.voxel_x.setValue(1.0)
-        self.editor.voxel_y.setValue(1.0)
-        self.editor.voxel_z.setValue(7.0)
-        self.editor.napari_viewer = ViewerModel()
-
-        self.editor.load_gallery_result_cells_csv(csv_path)
-
-        center_layer = self.editor.napari_viewer.layers[GALLERY_CELLS_CENTER_LAYER_NAME]
-        ring_layer = self.editor.napari_viewer.layers[GALLERY_CELLS_RING_LAYER_NAME]
-        self.assertEqual(center_layer.ndim, 4)
-        self.assertEqual(ring_layer.ndim, 4)
-        self.assertEqual(center_layer.mode, "pan_zoom")
-        self.assertEqual(ring_layer.mode, "pan_zoom")
-        self.assertFalse(center_layer.editable)
-        self.assertFalse(ring_layer.editable)
-
-        self.editor._sequence_preview_visible = True
-        self.editor._sequence_preview_frame_index = 1
-        self.editor._sync_gallery_result_layers()
-        np.testing.assert_allclose(
-            self.editor.napari_viewer.layers[GALLERY_CELLS_CENTER_LAYER_NAME].data,
-            np.asarray([[0, 4, 24, 22]], dtype=np.float32),
-        )
-        self.assertEqual(
-            len(self.editor.napari_viewer.layers[GALLERY_CELLS_RING_LAYER_NAME].data),
-            3,
-        )
 
     def test_gallery_ground_truth_is_valid_in_real_napari_and_follows_preview(self) -> None:
         from napari.components import ViewerModel
