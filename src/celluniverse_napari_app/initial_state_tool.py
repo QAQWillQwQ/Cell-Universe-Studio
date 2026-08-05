@@ -3593,6 +3593,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """Create a compact snapshot without ever copying TIFF voxel data."""
         if not self.cells and self.volume is None:
             return None
+        if self._gallery_result_source is not None:
+            self._sequence_editable_cells_by_index[self.current_volume_index] = self.cells
+            self._sequence_selected_cell_by_index[self.current_volume_index] = self.selected_index
         display = {
             "colormap": self.colormap_combo.currentText(),
             "shell_opacity": float(self.ellipsoid_opacity.value()),
@@ -3626,6 +3629,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 else None
             ),
             "cells": [asdict(cell) for cell in self.cells],
+            "gallery_result_source": (
+                str(self._gallery_result_source)
+                if self._gallery_result_source is not None
+                else ""
+            ),
+            "sequence_cells_by_index": {
+                str(index): [asdict(cell) for cell in frame_cells]
+                for index, frame_cells in self._sequence_editable_cells_by_index.items()
+            },
+            "sequence_selected_by_index": {
+                str(index): int(selected)
+                for index, selected in self._sequence_selected_cell_by_index.items()
+            },
         }
 
     def _initializer_recovery_fingerprint(self) -> str:
@@ -3907,6 +3923,39 @@ class InitialStateBuilder(QtWidgets.QWidget):
             else:
                 unavailable_source = True
 
+            gallery_source_text = str(payload.get("gallery_result_source", "")).strip()
+            gallery_source = (
+                Path(gallery_source_text).expanduser().resolve(strict=False)
+                if gallery_source_text
+                else None
+            )
+            recovered_sequence = payload.get("sequence_cells_by_index", {})
+            recovered_selection = payload.get("sequence_selected_by_index", {})
+            if (
+                gallery_source is not None
+                and gallery_source.is_file()
+                and self.volume_paths
+            ):
+                self.load_gallery_result_cells_csv(gallery_source)
+                if isinstance(recovered_sequence, dict):
+                    for raw_index, frame_rows in recovered_sequence.items():
+                        if not isinstance(frame_rows, list):
+                            continue
+                        try:
+                            frame_index = int(raw_index)
+                        except (TypeError, ValueError):
+                            continue
+                        self._sequence_editable_cells_by_index[frame_index] = [
+                            self._manual_cell_from_recovery_row(row) for row in frame_rows
+                        ]
+                if isinstance(recovered_selection, dict):
+                    self._sequence_selected_cell_by_index = {
+                        int(raw_index): int(selected)
+                        for raw_index, selected in recovered_selection.items()
+                        if str(raw_index).lstrip("-").isdigit()
+                    }
+                self._load_sequence_editable_cells(self.current_volume_index)
+
             voxels = payload.get("voxels", [])
             if isinstance(voxels, list) and len(voxels) == 3:
                 for spin, value in zip(
@@ -3946,13 +3995,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     int(display.get("center_size", self._center_point_size_value()))
                 )
 
-            self.cells = restored_cells
+            if self._gallery_result_source is None:
+                self.cells = restored_cells
             self._cell_counter = (
-                len([cell for cell in restored_cells if cell.category != "split"]) + 1
+                len([cell for cell in self.cells if cell.category != "split"]) + 1
             )
             self._pair_counter = max(
                 1,
-                len([cell for cell in restored_cells if cell.category == "split"]) // 2 + 1,
+                len([cell for cell in self.cells if cell.category == "split"]) // 2 + 1,
             )
             self.frame_spin.setValue(int(payload.get("frame", self.frame_spin.value())))
             last_click = payload.get("last_world_click_position")
@@ -4859,6 +4909,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if target != self.current_volume_index:
             self._stop_control_drag()
             self._store_sequence_editable_cells()
+            self._flush_initializer_recovery_draft(force=True)
             # A 3D prototype mask belongs to exactly one source TIFF. Keeping
             # it visible after a sequence step would present stale topology as
             # if it came from the new frame.
@@ -9866,18 +9917,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         mode = str(self.multi_frame_save_mode_combo.currentData() or "single")
         descriptions = {
             "overwrite": (
-                "Update edited cell geometry inside source CSV. All lineage columns and other frames stay unchanged."
+                "Update every edited frame inside source CSV and keep a timestamped full copy beside it."
             ),
             "single": (
-                "Write only current frame into a new CSV. File name includes cell count and division count."
+                "Write one separate CSV for every edited frame. Names include cells, divisions, and save time."
             ),
             "both": (
-                "Update source CSV and also write current frame as a separate review result."
+                "Update all edited source rows, keep a timestamped full copy, and export every edited frame."
             ),
         }
         button_text = {
             "overwrite": "Overwrite source",
-            "single": "Save current frame",
+            "single": "Save edited frames",
             "both": "Save both",
         }
         self.multi_frame_save_description.setText(descriptions[mode])
@@ -9901,9 +9952,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
 
     def _modified_gallery_cells(self) -> list[ManualCell]:
+        return [
+            cell
+            for frame_cells in self._modified_gallery_cells_by_index().values()
+            for cell in frame_cells
+        ]
+
+    def _modified_gallery_cells_by_index(self) -> dict[int, list[ManualCell]]:
         self._store_sequence_editable_cells()
-        modified: list[ManualCell] = []
-        for frame_cells in self._sequence_editable_cells_by_index.values():
+        modified: dict[int, list[ManualCell]] = {}
+        for frame_index, frame_cells in self._sequence_editable_cells_by_index.items():
             for cell in frame_cells:
                 if cell.source_csv_row < 0:
                     continue
@@ -9914,8 +9972,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     rtol=0.0,
                     atol=5.0e-7,
                 ):
-                    modified.append(cell)
+                    modified.setdefault(frame_index, []).append(cell)
         return modified
+
+    @staticmethod
+    def _multi_frame_save_timestamp() -> str:
+        return datetime.now().astimezone().strftime("%m%d%Y.%H%M%S")
 
     @staticmethod
     def _format_gallery_csv_number(value: float) -> str:
@@ -10029,12 +10091,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         set_value(("theta_z", "thetaZ"), cell.theta_z)
         return updated
 
-    def _overwrite_multi_frame_source(self, modified: list[ManualCell]) -> int:
+    def _overwrite_multi_frame_source(
+        self,
+        modified: list[ManualCell],
+        timestamp: str,
+    ) -> tuple[int, Path | None]:
         source = self._gallery_result_source
         if source is None:
             raise ValueError("No multi frame CSV is loaded.")
         if not modified:
-            return 0
+            return 0, None
         fieldnames, rows = self._read_current_gallery_source()
         updated_indices: dict[int, ManualCell] = {}
         for cell in modified:
@@ -10043,26 +10109,32 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 raise ValueError(f"More than one editable cell points to CSV row {row_index + 2}.")
             rows[row_index] = self._updated_gallery_source_row(cell, rows[row_index], fieldnames)
             updated_indices[row_index] = cell
+        timestamped_copy = source.with_name(
+            f"{source.stem}_{timestamp}{source.suffix or '.csv'}"
+        )
+        self._atomic_write_csv_rows(timestamped_copy, fieldnames, rows)
         self._atomic_write_csv_rows(source, fieldnames, rows)
         self._gallery_result_csv_fieldnames = fieldnames
         for row_index, cell in updated_indices.items():
             if 0 <= cell.source_csv_row < len(self._gallery_result_csv_rows):
                 self._gallery_result_csv_rows[cell.source_csv_row] = dict(rows[row_index])
             self._gallery_result_original_geometry[cell.source_csv_row] = self._gallery_cell_geometry(cell)
-        return len(updated_indices)
+        return len(updated_indices), timestamped_copy
 
     def _single_frame_gallery_rows(
         self,
+        frame_index: int,
+        frame_cells: list[ManualCell],
         fieldnames: list[str],
         source_rows: list[dict[str, str]],
     ) -> list[dict[str, str]]:
         rows: list[dict[str, str]] = []
         current_file = (
-            self.volume_paths[self.current_volume_index].name
-            if 0 <= self.current_volume_index < len(self.volume_paths)
-            else f"t{self.frame_spin.value():03d}.tif"
+            self.volume_paths[frame_index].name
+            if 0 <= frame_index < len(self.volume_paths)
+            else f"t{frame_index:03d}.tif"
         )
-        for cell in self.cells:
+        for cell in frame_cells:
             if cell.source_csv_row >= 0:
                 row_index = self._resolve_gallery_source_row_index(cell, source_rows)
                 base = source_rows[row_index]
@@ -10075,23 +10147,41 @@ class InitialStateBuilder(QtWidgets.QWidget):
             rows.append(self._updated_gallery_source_row(cell, base, fieldnames))
         return rows
 
-    def _save_current_gallery_frame(self) -> Path:
+    def _save_gallery_frames(
+        self,
+        frame_indices: list[int],
+        timestamp: str,
+    ) -> list[Path]:
         fieldnames, source_rows = self._read_current_gallery_source()
-        rows = self._single_frame_gallery_rows(fieldnames, source_rows)
         output_dir = Path(self.output_dir.text()).expanduser()
         output_dir.mkdir(parents=True, exist_ok=True)
-        frame = self.frame_spin.value()
-        divisions = self._gallery_result_divisions_by_index.get(self.current_volume_index, 0)
         source_name = re.sub(
             r"[^A-Za-z0-9]+",
             "_",
             self._gallery_result_source.stem if self._gallery_result_source is not None else "cells",
         ).strip("_") or "cells"
-        output = output_dir / (
-            f"frame_{frame:03d}_{len(rows)}cells_{divisions}divisions_{source_name}.csv"
-        )
-        self._atomic_write_csv_rows(output, fieldnames, rows)
-        return output
+        outputs: list[Path] = []
+        for frame_index in sorted(set(frame_indices)):
+            frame_cells = self._sequence_editable_cells_by_index.get(frame_index, [])
+            rows = self._single_frame_gallery_rows(
+                frame_index,
+                frame_cells,
+                fieldnames,
+                source_rows,
+            )
+            frame = (
+                _frame_number_from_path(self.volume_paths[frame_index], frame_index)
+                if 0 <= frame_index < len(self.volume_paths)
+                else frame_index
+            )
+            divisions = self._gallery_result_divisions_by_index.get(frame_index, 0)
+            output = output_dir / (
+                f"frame_{frame:03d}_{len(rows)}cells_{divisions}divisions_"
+                f"{source_name}_{timestamp}.csv"
+            )
+            self._atomic_write_csv_rows(output, fieldnames, rows)
+            outputs.append(output)
+        return outputs
 
     def save_multi_frame_gt(self) -> None:
         if self._gallery_result_source is None:
@@ -10099,15 +10189,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._store_sequence_editable_cells()
         mode = str(self.multi_frame_save_mode_combo.currentData() or "single")
-        modified = self._modified_gallery_cells()
+        modified_by_index = self._modified_gallery_cells_by_index()
+        modified = [cell for cells in modified_by_index.values() for cell in cells]
+        timestamp = self._multi_frame_save_timestamp()
         if mode in {"overwrite", "both"} and modified:
             answer = QtWidgets.QMessageBox.warning(
                 self,
                 "Overwrite multi frame CSV",
                 (
-                    f"This will update {len(modified)} edited cell row(s) inside:\n"
+                    f"This will update {len(modified)} edited cell row(s) across "
+                    f"{len(modified_by_index)} frame(s) inside:\n"
                     f"{self._gallery_result_source}\n\n"
-                    "Lineage columns and untouched rows will remain unchanged. Continue?"
+                    "A full timestamped copy will be saved beside source first. "
+                    "Lineage columns and untouched rows remain unchanged. Continue?"
                 ),
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
                 QtWidgets.QMessageBox.Cancel,
@@ -10115,8 +10209,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if answer != QtWidgets.QMessageBox.Yes:
                 return
         try:
-            overwritten = self._overwrite_multi_frame_source(modified) if mode in {"overwrite", "both"} else 0
-            single_output = self._save_current_gallery_frame() if mode in {"single", "both"} else None
+            if mode in {"overwrite", "both"}:
+                overwritten, full_copy = self._overwrite_multi_frame_source(modified, timestamp)
+            else:
+                overwritten, full_copy = 0, None
+            export_indices = sorted(modified_by_index)
+            if not export_indices:
+                export_indices = [self.current_volume_index]
+            frame_outputs = (
+                self._save_gallery_frames(export_indices, timestamp)
+                if mode in {"single", "both"}
+                else []
+            )
         except (OSError, RuntimeError, ValueError) as exc:
             self._log_napari_error("save_multi_frame_gt", traceback.format_exc())
             QtWidgets.QMessageBox.critical(self, "Multi frame save failed", str(exc))
@@ -10130,10 +10234,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if overwritten
                 else "Source CSV already matched the editable cells, no geometry row needed updating."
             )
-        if single_output is not None:
-            divisions = self._gallery_result_divisions_by_index.get(self.current_volume_index, 0)
+            if full_copy is not None:
+                result_lines.append(f"Timestamped full copy:\n{full_copy}")
+        if frame_outputs:
             result_lines.append(
-                f"Saved current frame with {len(self.cells)} cells and {divisions} division event(s):\n{single_output}"
+                f"Saved {len(frame_outputs)} edited frame CSV file(s):\n"
+                + "\n".join(str(path) for path in frame_outputs)
             )
         QtWidgets.QMessageBox.information(self, "Multi frame GT saved", "\n\n".join(result_lines))
         self._append_auto_log("Multi frame GT save completed. " + " ".join(result_lines))
