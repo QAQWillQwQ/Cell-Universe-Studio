@@ -129,6 +129,8 @@ SELECTED_AXIS_WIDTH = 0.16
 MANUAL_CENTER_LAYER_NAME = "manual cell centers"
 ANNOTATION_CENTER_LAYER_NAME = "reference annotation centers"
 GALLERY_GT_LAYER_NAME = "ground truth cell centers"
+GALLERY_CELLS_CENTER_LAYER_NAME = "cells.csv result centers"
+GALLERY_CELLS_RING_LAYER_NAME = "cells.csv 3D ellipsoid outlines"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 FINE_SHAPE_LAYER_NAME = "FineShape 3D cell topology"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
@@ -1335,6 +1337,114 @@ def annotation_centroids_from_mask(mask: np.ndarray) -> tuple[np.ndarray, np.nda
     return label_ids.astype(np.int64, copy=False), centroids
 
 
+def result_cells_from_csv_for_sequence(
+    source: Path | str,
+    volume_paths: list[Path],
+    z_display_scale: float,
+) -> list[tuple[int, ManualCell]]:
+    """Read a CellUniverse cells.csv and map every row to one TIFF time index."""
+    path = Path(source).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"The cells.csv file does not exist: {path}")
+    if not volume_paths:
+        raise ValueError("Open a TIFF sequence before importing cells.csv.")
+
+    name_to_index = {item.name.casefold(): index for index, item in enumerate(volume_paths)}
+    frame_to_indices: dict[int, list[int]] = {}
+    for index, item in enumerate(volume_paths):
+        frame_number = infer_tiff_frame_number(item)
+        if frame_number is not None:
+            frame_to_indices.setdefault(int(frame_number), []).append(index)
+
+    scale = max(1.0e-6, float(z_display_scale))
+    results: list[tuple[int, ManualCell]] = []
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        fields = set(reader.fieldnames or ())
+        if not {"file", "x", "y", "z"}.issubset(fields):
+            raise ValueError("cells.csv must contain file, x, y, and z columns.")
+        if not ({"majorRadius", "bRadius", "minorRadius"}.issubset(fields) or {"aRadius", "bRadius", "cRadius"}.issubset(fields)):
+            raise ValueError(
+                "cells.csv must contain majorRadius/bRadius/minorRadius or aRadius/bRadius/cRadius."
+            )
+
+        for row_number, row in enumerate(reader, start=2):
+            file_value = str(row.get("file", "")).strip()
+            time_index = name_to_index.get(Path(file_value).name.casefold())
+            if time_index is None:
+                frame_number = infer_tiff_frame_number(Path(file_value))
+                candidates = frame_to_indices.get(int(frame_number), []) if frame_number is not None else []
+                if len(candidates) == 1:
+                    time_index = candidates[0]
+            if time_index is None:
+                continue
+
+            def number(*keys: str, default: float = 0.0) -> float:
+                for key in keys:
+                    value = row.get(key)
+                    if value not in (None, ""):
+                        try:
+                            result = float(value)
+                        except (TypeError, ValueError):
+                            break
+                        if math.isfinite(result):
+                            return result
+                        break
+                return float(default)
+
+            x = number("x")
+            y = number("y")
+            physical_output = row.get("minorRadius") not in (None, "")
+            if row.get("displayZ") not in (None, ""):
+                z = number("displayZ")
+            else:
+                z = number("z") / scale if physical_output else number("z")
+            theta_x = number("theta_x", "thetaX")
+            theta_y = number("theta_y", "thetaY")
+            theta_z = number("theta_z", "thetaZ")
+            a = number("majorRadius", "aRadius", default=1.0)
+            b = number("bRadius", "middleRadius", default=a)
+            c = number("minorRadius", "cRadius", default=1.0)
+            if row.get("displayCRadius") not in (None, ""):
+                c = number("displayCRadius", default=c)
+            elif physical_output:
+                a, b, c, theta_x, theta_y, theta_z = physical_ellipsoid_to_raw_coordinates(
+                    a,
+                    b,
+                    c,
+                    theta_x,
+                    theta_y,
+                    theta_z,
+                    scale,
+                )
+            if min(a, b, c) <= 0.0:
+                raise ValueError(f"Invalid ellipsoid radius on cells.csv row {row_number}.")
+            results.append(
+                (
+                    int(time_index),
+                    ManualCell(
+                        name=str(row.get("name", "")).strip() or f"row_{row_number}",
+                        frame=_frame_number_from_path(volume_paths[time_index], time_index),
+                        category="mature",
+                        x=x,
+                        y=y,
+                        z=z,
+                        a=a,
+                        b=b,
+                        c=c,
+                        theta_x=theta_x,
+                        theta_y=theta_y,
+                        theta_z=theta_z,
+                        finalized=True,
+                        notes=f"read-only review from {path.name}",
+                    ),
+                )
+            )
+    if not results:
+        raise ValueError("No cells.csv rows matched the currently opened TIFF sequence.")
+    return results
+
+
 def unique_nearest_detection_matches(
     annotation_zyx: np.ndarray,
     detection_zyx: np.ndarray,
@@ -2013,6 +2123,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_gt_points_tzyx = np.empty((0, 4), dtype=np.float32)
         self._gallery_gt_node_ids = np.empty((0,), dtype=np.uint64)
         self._gallery_gt_source: Path | None = None
+        self._gallery_result_cells: list[tuple[int, ManualCell]] = []
+        self._gallery_result_source: Path | None = None
+        self._gallery_result_frame_indices: tuple[int, ...] = ()
+        self._gallery_result_centers_tzyx = np.empty((0, 4), dtype=np.float32)
+        self._gallery_result_names = np.empty((0,), dtype=object)
+        self._gallery_result_ring_paths_tzyx: list[np.ndarray] = []
+        self._gallery_result_ring_frames = np.empty((0,), dtype=np.int64)
+        self._gallery_result_geometry_scale: tuple[float, float, float] | None = None
         self._last_auto_import_total_rows = 0
         self._last_auto_import_matched_rows = 0
         self._busy_dialog: QtWidgets.QDialog | None = None
@@ -2394,7 +2512,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_config_status.setWordWrap(True)
         annotation_source_row = QtWidgets.QHBoxLayout()
         self.annotation_source_path = QtWidgets.QLineEdit(str(self._annotation_source))
-        self.annotation_source_path.setPlaceholderText("TRA folder, man_track.txt, or man_trackNNN.tif")
+        self.annotation_source_path.setPlaceholderText(
+            "cells.csv, TRA folder, man_track.txt, or man_trackNNN.tif"
+        )
         choose_annotation_source = QtWidgets.QPushButton("Choose annotations")
         choose_annotation_source.clicked.connect(self.choose_annotation_source)
         annotation_source_row.addWidget(self.annotation_source_path, 1)
@@ -3853,6 +3973,153 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is not None and GALLERY_GT_LAYER_NAME in layers:
             self._remove_napari_layer(GALLERY_GT_LAYER_NAME)
+        self._clear_gallery_result_cells()
+
+    def _clear_gallery_result_cells(self) -> None:
+        self._gallery_result_cells = []
+        self._gallery_result_source = None
+        self._gallery_result_frame_indices = ()
+        self._gallery_result_centers_tzyx = np.empty((0, 4), dtype=np.float32)
+        self._gallery_result_names = np.empty((0,), dtype=object)
+        self._gallery_result_ring_paths_tzyx = []
+        self._gallery_result_ring_frames = np.empty((0,), dtype=np.int64)
+        self._gallery_result_geometry_scale = None
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        for layer_name in (GALLERY_CELLS_CENTER_LAYER_NAME, GALLERY_CELLS_RING_LAYER_NAME):
+            if layer_name in layers:
+                self._remove_napari_layer(layer_name)
+
+    def load_gallery_result_cells_csv(self, source: Path | str) -> int:
+        path = Path(source).expanduser().resolve(strict=False)
+        cells = result_cells_from_csv_for_sequence(
+            path,
+            self.volume_paths,
+            self.z_display_scale(),
+        )
+        self._clear_gallery_result_cells()
+        self._gallery_result_cells = cells
+        self._gallery_result_source = path
+        self._gallery_result_frame_indices = tuple(sorted({index for index, _cell in cells}))
+        self._rebuild_gallery_result_geometry()
+        self._sync_gallery_result_layers()
+        self.annotation_match_checkbox.blockSignals(True)
+        self.annotation_match_checkbox.setChecked(False)
+        self.annotation_match_checkbox.blockSignals(False)
+        self._update_annotation_source_status()
+        return len(cells)
+
+    def _rebuild_gallery_result_geometry(self) -> None:
+        scale = self._layer_scale()
+        centers: list[list[float]] = []
+        names: list[str] = []
+        ring_paths: list[np.ndarray] = []
+        ring_frames: list[int] = []
+        for time_index, cell in self._gallery_result_cells:
+            centers.append([float(time_index), cell.z, cell.y, cell.x])
+            names.append(cell.name)
+            for ring in make_cell_rings(
+                cell,
+                segments=BACKGROUND_RING_SEGMENTS,
+                rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
+                layer_scale_zyx=scale,
+            ):
+                time_column = np.full((len(ring), 1), float(time_index), dtype=np.float32)
+                ring_paths.append(np.concatenate((time_column, np.asarray(ring, dtype=np.float32)), axis=1))
+                ring_frames.append(int(time_index))
+        self._gallery_result_centers_tzyx = np.asarray(centers, dtype=np.float32).reshape((-1, 4))
+        self._gallery_result_names = np.asarray(names, dtype=object)
+        self._gallery_result_ring_paths_tzyx = ring_paths
+        self._gallery_result_ring_frames = np.asarray(ring_frames, dtype=np.int64)
+        self._gallery_result_geometry_scale = scale
+
+    def _sync_gallery_result_layers(self) -> None:
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        if not self._gallery_result_cells:
+            for layer_name in (GALLERY_CELLS_CENTER_LAYER_NAME, GALLERY_CELLS_RING_LAYER_NAME):
+                if layer_name in layers:
+                    self._remove_napari_layer(layer_name)
+            return
+        scale_zyx = self._layer_scale()
+        if self._gallery_result_geometry_scale != scale_zyx:
+            self._rebuild_gallery_result_geometry()
+
+        centers = self._gallery_result_centers_tzyx
+        names = self._gallery_result_names
+        ring_paths = self._gallery_result_ring_paths_tzyx
+        ring_frames = self._gallery_result_ring_frames
+        if self._sequence_preview_visible and self._sequence_preview_frame_index is not None:
+            frame = int(self._sequence_preview_frame_index)
+            point_mask = np.rint(centers[:, 0]).astype(np.int64) == frame
+            centers = centers[point_mask].copy()
+            names = names[point_mask]
+            ring_mask = ring_frames == frame
+            ring_paths = [path.copy() for path, keep in zip(ring_paths, ring_mask) if keep]
+            dims = getattr(self.napari_viewer, "dims", None)
+            current_step = tuple(getattr(dims, "current_step", ()))
+            if len(current_step) >= 4:
+                shown_time = float(current_step[0])
+                if len(centers):
+                    centers[:, 0] = shown_time
+                for path in ring_paths:
+                    path[:, 0] = shown_time
+
+        layer_scale = (1.0, *scale_zyx)
+        review_visible = not self._overlay_compare_hidden
+        if len(centers):
+            face_color = np.asarray((1.0, 0.72, 0.02, 1.0), dtype=float)
+            border_color = np.asarray((0.04, 0.04, 0.04, 1.0), dtype=float)
+            kwargs = {
+                "name": GALLERY_CELLS_CENTER_LAYER_NAME,
+                "size": 6.0,
+                "face_color": face_color,
+                "border_color": border_color,
+                "border_width": 0.16,
+                "scale": layer_scale,
+                "features": {"cell_name": names},
+            }
+            if GALLERY_CELLS_CENTER_LAYER_NAME in layers:
+                layer = layers[GALLERY_CELLS_CENTER_LAYER_NAME]
+                layer.data = centers
+                layer.features = {"cell_name": names}
+                self._set_layer_attr_if_changed(layer, "scale", layer_scale)
+            else:
+                try:
+                    layer = self.napari_viewer.add_points(centers, **kwargs)
+                except TypeError:
+                    kwargs.pop("border_color", None)
+                    kwargs.pop("border_width", None)
+                    kwargs["edge_color"] = border_color
+                    kwargs["edge_width"] = 0.16
+                    layer = self.napari_viewer.add_points(centers, **kwargs)
+            layer.editable = False
+            self._set_layer_mode(layer, "pan_zoom")
+            self._set_layer_attr_if_changed(layer, "visible", review_visible)
+            self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
+        elif GALLERY_CELLS_CENTER_LAYER_NAME in layers:
+            self._remove_napari_layer(GALLERY_CELLS_CENTER_LAYER_NAME)
+
+        ring_color = (0.15, 1.0, 0.32, 0.95)
+        self._replace_shapes_layer(
+            GALLERY_CELLS_RING_LAYER_NAME,
+            ring_paths,
+            [ring_color] * len(ring_paths),
+            layer_scale,
+            edge_width=0.22,
+            opacity=1.0,
+        )
+        if GALLERY_CELLS_RING_LAYER_NAME in layers:
+            ring_layer = layers[GALLERY_CELLS_RING_LAYER_NAME]
+            try:
+                ring_layer.editable = False
+            except (AttributeError, RuntimeError):
+                pass
+            self._set_layer_mode(ring_layer, "pan_zoom")
+            self._set_layer_attr_if_changed(ring_layer, "visible", review_visible)
+            self._set_layer_attr_if_changed(ring_layer, "blending", "translucent_no_depth")
 
     def _set_gallery_ground_truth(
         self,
@@ -4280,7 +4547,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if len(self.volume_paths) <= 1:
             self._stop_sequence_playback()
             return
-        target = (self.current_volume_index + 1) % len(self.volume_paths)
+        target = self._next_sequence_playback_index(self.current_volume_index)
         store = self._sequence_store
         if self._sequence_preview_visible and store is not None:
             cached_preview = store.peek_preview(target)
@@ -4293,6 +4560,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_play_timer.stop()
             self._sequence_preview_waiting_index = target
         self._on_sequence_slider_changed(target)
+
+    def _next_sequence_playback_index(self, index: int) -> int:
+        review_frames = self._gallery_result_frame_indices
+        if review_frames:
+            for candidate in review_frames:
+                if candidate > int(index):
+                    return candidate
+            return review_frames[0]
+        return (int(index) + 1) % len(self.volume_paths)
 
     def _stop_sequence_playback(self, *, restore_full: bool = True) -> None:
         self.sequence_play_timer.stop()
@@ -4351,9 +4627,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
             or not self._sequence_playback_active
         ):
             return
-        limit = min(SEQUENCE_PREVIEW_PREFETCH_COUNT, count - 1)
-        for offset in range(1, limit + 1):
-            self._request_sequence_preview((int(index) + offset) % count)
+        if self._gallery_result_frame_indices:
+            review_frames = self._gallery_result_frame_indices
+            start = self._next_sequence_playback_index(index)
+            start_position = review_frames.index(start)
+            candidates = [
+                review_frames[(start_position + offset) % len(review_frames)]
+                for offset in range(min(SEQUENCE_PREVIEW_PREFETCH_COUNT, len(review_frames)))
+            ]
+        else:
+            limit = min(SEQUENCE_PREVIEW_PREFETCH_COUNT, count - 1)
+            candidates = [
+                (int(index) + offset) % count
+                for offset in range(1, limit + 1)
+            ]
+        for candidate in candidates:
+            if candidate != int(index):
+                self._request_sequence_preview(candidate)
 
     @QtCore.pyqtSlot(int, int, int, object, object)
     def _on_sequence_preview_loaded(
@@ -4491,19 +4781,49 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self,
             "Choose reference annotations",
             str(start_dir),
-            "Track metadata or mask (*.txt *.tif *.tiff);;All files (*)",
+            "Cell results or annotations (*.csv *.txt *.tif *.tiff);;All files (*)",
         )
         if path:
             self._set_annotation_source_path(Path(path), persist=True)
+            if Path(path).suffix.lower() == ".csv":
+                try:
+                    count = self.load_gallery_result_cells_csv(Path(path))
+                    frames = len(self._gallery_result_frame_indices)
+                    QtWidgets.QMessageBox.information(
+                        self,
+                        "cells.csv loaded",
+                        f"Loaded {count} cells across {frames} matched TIFF frames.\n\n"
+                        "The yellow centers and green 3D ellipsoid outlines follow the sequence playback bar.",
+                    )
+                except Exception as exc:
+                    self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
+                    QtWidgets.QMessageBox.warning(self, "Cannot load cells.csv", str(exc))
 
     def _annotation_source_edited(self) -> None:
         text = self.annotation_source_path.text().strip()
         if text:
             self._set_annotation_source_path(Path(text), persist=True)
+            if Path(text).suffix.lower() == ".csv" and self.volume_paths:
+                try:
+                    self.load_gallery_result_cells_csv(Path(text))
+                except Exception as exc:
+                    self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
+                    QtWidgets.QMessageBox.warning(self, "Cannot load cells.csv", str(exc))
         else:
             self._update_annotation_source_status()
 
     def _configure_annotation_source_for_dataset(self, path: Path) -> None:
+        source_text = self.annotation_source_path.text().strip()
+        if source_text and Path(source_text).suffix.lower() == ".csv":
+            self.annotation_match_checkbox.blockSignals(True)
+            self.annotation_match_checkbox.setChecked(False)
+            self.annotation_match_checkbox.blockSignals(False)
+            try:
+                self.load_gallery_result_cells_csv(Path(source_text))
+            except Exception as exc:
+                self._log_napari_error("restore_gallery_result_cells_csv", traceback.format_exc())
+                self.annotation_source_status.setText(f"cells.csv could not be loaded: {exc}")
+            return
         drosophila = is_drosophila_embryo_path(path)
         self.annotation_match_checkbox.blockSignals(True)
         self.annotation_match_checkbox.setChecked(drosophila)
@@ -4516,6 +4836,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
         source_text = self.annotation_source_path.text().strip() if hasattr(self, "annotation_source_path") else ""
         if not source_text:
             self.annotation_source_status.setText("No reference annotation source selected")
+            return
+        source_path = Path(source_text).expanduser()
+        if source_path.suffix.lower() == ".csv":
+            if self._gallery_result_source == source_path.resolve(strict=False) and self._gallery_result_cells:
+                self.annotation_source_status.setText(
+                    f"cells.csv review loaded · {len(self._gallery_result_cells)} cells · "
+                    f"{len(self._gallery_result_frame_indices)} TIFF frames · centers and 3D outlines"
+                )
+            elif not self.volume_paths:
+                self.annotation_source_status.setText("cells.csv selected; open a TIFF sequence to draw it")
+            elif not source_path.is_file():
+                self.annotation_source_status.setText(f"cells.csv not found: {source_path}")
+            else:
+                self.annotation_source_status.setText("cells.csv selected; waiting to load the review layers")
             return
         frame = self.frame_spin.value() if hasattr(self, "frame_spin") else 0
         mask_path = resolve_annotation_mask_path(source_text, frame)
@@ -4533,6 +4867,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             hasattr(self, "annotation_match_checkbox")
             and self.annotation_match_checkbox.isChecked()
             and self.annotation_source_path.text().strip()
+            and Path(self.annotation_source_path.text().strip()).suffix.lower() != ".csv"
         )
 
     def _refresh_auto_detect_config_menu(self) -> None:
@@ -6779,6 +7114,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._log_napari_error("position_sequence_preview_layer", exc)
             self._raise_interaction_point_layers()
         self._sync_gallery_ground_truth_layer()
+        self._sync_gallery_result_layers()
         self._apply_napari_interaction_mode()
 
     def _set_sequence_preview_visible(self, visible: bool) -> None:
@@ -6790,6 +7126,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if volume_layer is not None:
             self._set_layer_attr_if_changed(volume_layer, "visible", not bool(visible))
         self._sync_gallery_ground_truth_layer()
+        self._sync_gallery_result_layers()
         self._apply_napari_interaction_mode()
 
     def _remove_napari_preview_layer(self) -> None:
@@ -6982,6 +7319,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             MANUAL_CENTER_LAYER_NAME,
             ANNOTATION_CENTER_LAYER_NAME,
             GALLERY_GT_LAYER_NAME,
+            GALLERY_CELLS_CENTER_LAYER_NAME,
+            GALLERY_CELLS_RING_LAYER_NAME,
             LEGACY_FINALIZED_CENTER_LAYER_NAME,
             "selected 3D center and XYZ handles",
             "selected ellipsoid rings",
@@ -7050,6 +7389,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         scale = self._layer_scale()
         self._sync_center_point_layer(scale)
         self._sync_gallery_ground_truth_layer()
+        self._sync_gallery_result_layers()
         layer_name = "selected 3D center and XYZ handles"
         if layer_name in self.napari_viewer.layers:
             control_points, colors, sizes = self._selected_control_points()
@@ -7070,6 +7410,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
             self._sync_gallery_ground_truth_layer()
+            self._sync_gallery_result_layers()
 
             control_points, control_colors, control_sizes = self._selected_control_points()
             if control_points:
@@ -7295,6 +7636,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ordered_names = [
             layer_name
             for layer_name in (
+                GALLERY_CELLS_RING_LAYER_NAME,
+                GALLERY_CELLS_CENTER_LAYER_NAME,
                 "selected ellipsoid rings",
                 "selected XYZ axes",
                 MANUAL_CENTER_LAYER_NAME,
