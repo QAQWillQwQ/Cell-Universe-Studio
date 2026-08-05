@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import colorsys
 import hashlib
 import io
 import json
@@ -37,6 +38,7 @@ from .geometry import (
     rotate_local_raw_vectors_in_physical_space,
     rotation_matrix,
 )
+from .lineage import lineage_parent, lineage_root
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cache")
@@ -351,6 +353,318 @@ class WheelSafeSlider(QtWidgets.QSlider):
 
     def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
         _forward_wheel_to_parent_scroll_area(self, event)
+
+
+def _compact_float_text(value: float) -> str:
+    """Format a live display value without wasting slider label space."""
+
+    absolute = abs(float(value))
+    if absolute >= 10000.0:
+        return f"{value:.0f}"
+    if absolute >= 1000.0:
+        return f"{value:.1f}"
+    return f"{value:.3f}"
+
+
+class DatasetContrastRangeSlider(QtWidgets.QWidget):
+    """Small two handle float slider with live values below both handles."""
+
+    valuesChanged = QtCore.pyqtSignal(float, float)
+    interactionFinished = QtCore.pyqtSignal()
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._minimum = 0.0
+        self._maximum = 1.0
+        self._low = 0.0
+        self._high = 1.0
+        self._active_handle: str | None = None
+        self.setMinimumSize(238, 43)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setAccessibleName("Contrast limits")
+
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(268, 43)
+
+    def setRange(self, minimum: float, maximum: float) -> None:
+        minimum = float(minimum)
+        maximum = float(maximum)
+        if not math.isfinite(minimum) or not math.isfinite(maximum) or maximum <= minimum:
+            minimum, maximum = 0.0, 1.0
+        self._minimum = minimum
+        self._maximum = maximum
+        self.setValues(self._low, self._high, emit=False)
+
+    def setValues(self, low: float, high: float, *, emit: bool = False) -> None:
+        low = float(np.clip(float(low), self._minimum, self._maximum))
+        high = float(np.clip(float(high), self._minimum, self._maximum))
+        gap = self._minimum_gap()
+        if high <= low:
+            if low + gap <= self._maximum:
+                high = low + gap
+            else:
+                low = max(self._minimum, high - gap)
+        changed = not math.isclose(low, self._low) or not math.isclose(high, self._high)
+        self._low, self._high = low, high
+        self.update()
+        if emit and changed:
+            self.valuesChanged.emit(low, high)
+
+    def lowValue(self) -> float:
+        return self._low
+
+    def highValue(self) -> float:
+        return self._high
+
+    def _minimum_gap(self) -> float:
+        return max((self._maximum - self._minimum) * 1.0e-9, 1.0e-12)
+
+    def _track_geometry(self) -> tuple[float, float, float]:
+        return 37.0, max(38.0, float(self.width()) - 37.0), 12.0
+
+    def _position_for_value(self, value: float) -> float:
+        left, right, _track_y = self._track_geometry()
+        ratio = (float(value) - self._minimum) / (self._maximum - self._minimum)
+        return left + float(np.clip(ratio, 0.0, 1.0)) * (right - left)
+
+    def _value_for_position(self, x: float) -> float:
+        left, right, _track_y = self._track_geometry()
+        ratio = float(np.clip((float(x) - left) / max(1.0, right - left), 0.0, 1.0))
+        return self._minimum + ratio * (self._maximum - self._minimum)
+
+    def _set_active_position(self, x: float) -> None:
+        value = self._value_for_position(x)
+        gap = self._minimum_gap()
+        if self._active_handle == "low":
+            self.setValues(min(value, self._high - gap), self._high, emit=True)
+        else:
+            self.setValues(self._low, max(value, self._low + gap), emit=True)
+
+    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() != QtCore.Qt.LeftButton:
+            super().mousePressEvent(event)
+            return
+        x = float(event.localPos().x())
+        low_distance = abs(x - self._position_for_value(self._low))
+        high_distance = abs(x - self._position_for_value(self._high))
+        if math.isclose(low_distance, high_distance, abs_tol=1.0):
+            midpoint = (self._position_for_value(self._low) + self._position_for_value(self._high)) * 0.5
+            self._active_handle = "low" if x <= midpoint else "high"
+        else:
+            self._active_handle = "low" if low_distance < high_distance else "high"
+        self.setFocus(QtCore.Qt.MouseFocusReason)
+        self._set_active_position(x)
+        event.accept()
+
+    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
+        if self._active_handle is None or not (event.buttons() & QtCore.Qt.LeftButton):
+            super().mouseMoveEvent(event)
+            return
+        self._set_active_position(float(event.localPos().x()))
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() != QtCore.Qt.LeftButton or self._active_handle is None:
+            super().mouseReleaseEvent(event)
+            return
+        self._set_active_position(float(event.localPos().x()))
+        self._active_handle = None
+        self.update()
+        self.interactionFinished.emit()
+        event.accept()
+
+    def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
+        if event.key() not in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right):
+            super().keyPressEvent(event)
+            return
+        if self._active_handle is None:
+            self._active_handle = "low"
+        step = (self._maximum - self._minimum) / 1000.0
+        if event.modifiers() & QtCore.Qt.ShiftModifier:
+            step *= 10.0
+        direction = -1.0 if event.key() == QtCore.Qt.Key_Left else 1.0
+        current = self._low if self._active_handle == "low" else self._high
+        self._set_active_position(self._position_for_value(current + direction * step))
+        self.interactionFinished.emit()
+        event.accept()
+
+    def _value_label_rects(
+        self,
+        painter: QtGui.QPainter,
+        low_x: float,
+        high_x: float,
+        low_text: str,
+        high_text: str,
+    ) -> tuple[QtCore.QRectF, QtCore.QRectF]:
+        metrics = painter.fontMetrics()
+        low_width = max(48.0, float(metrics.horizontalAdvance(low_text)) + 10.0)
+        high_width = max(48.0, float(metrics.horizontalAdvance(high_text)) + 10.0)
+        low_left = float(np.clip(low_x - low_width / 2.0, 0.0, self.width() - low_width))
+        high_left = float(np.clip(high_x - high_width / 2.0, 0.0, self.width() - high_width))
+        if low_left + low_width + 4.0 > high_left:
+            midpoint = (low_x + high_x) * 0.5
+            low_left = max(0.0, midpoint - 3.0 - low_width)
+            high_left = min(self.width() - high_width, midpoint + 3.0)
+        return (
+            QtCore.QRectF(low_left, 25.0, low_width, 16.0),
+            QtCore.QRectF(high_left, 25.0, high_width, 16.0),
+        )
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        left, right, track_y = self._track_geometry()
+        low_x = self._position_for_value(self._low)
+        high_x = self._position_for_value(self._high)
+        track = QtGui.QColor(151, 163, 180, 95)
+        active = self.palette().color(QtGui.QPalette.Highlight)
+        handle = QtGui.QColor(224, 231, 239, 245)
+        outline = QtGui.QColor(7, 12, 20, 190)
+
+        painter.setPen(QtGui.QPen(track, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y))
+        painter.setPen(QtGui.QPen(active, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(QtCore.QPointF(low_x, track_y), QtCore.QPointF(high_x, track_y))
+        for name, x in (("low", low_x), ("high", high_x)):
+            radius = 7.5 if self._active_handle == name else 6.5
+            painter.setPen(QtGui.QPen(outline, 1.4))
+            painter.setBrush(handle if self._active_handle != name else active)
+            painter.drawEllipse(QtCore.QPointF(x, track_y), radius, radius)
+
+        label_font = QtGui.QFont(self.font())
+        label_font.setPointSizeF(max(8.0, label_font.pointSizeF() - 1.0))
+        label_font.setBold(True)
+        painter.setFont(label_font)
+        low_text = _compact_float_text(self._low)
+        high_text = _compact_float_text(self._high)
+        low_rect, high_rect = self._value_label_rects(
+            painter, low_x, high_x, low_text, high_text
+        )
+        for rect, text in ((low_rect, low_text), (high_rect, high_text)):
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(7, 11, 18, 150))
+            painter.drawRoundedRect(rect, 5.0, 5.0)
+            painter.setPen(QtGui.QColor(240, 244, 249, 240))
+            painter.drawText(rect, QtCore.Qt.AlignCenter, text)
+
+
+class DatasetGammaSlider(QtWidgets.QWidget):
+    """Compact gamma slider that keeps its current numeric value visible."""
+
+    valueChanged = QtCore.pyqtSignal(float)
+    interactionFinished = QtCore.pyqtSignal()
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._minimum = 0.05
+        self._maximum = 5.0
+        self._value = 1.0
+        self._dragging = False
+        self.setMinimumSize(150, 43)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setAccessibleName("Gamma")
+
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(178, 43)
+
+    def setValue(self, value: float, *, emit: bool = False) -> None:
+        value = float(np.clip(float(value), self._minimum, self._maximum))
+        changed = not math.isclose(value, self._value)
+        self._value = value
+        self.update()
+        if emit and changed:
+            self.valueChanged.emit(value)
+
+    def value(self) -> float:
+        return self._value
+
+    def _track_geometry(self) -> tuple[float, float, float]:
+        return 32.0, max(33.0, float(self.width()) - 32.0), 12.0
+
+    def _position_for_value(self, value: float) -> float:
+        left, right, _track_y = self._track_geometry()
+        ratio = (float(value) - self._minimum) / (self._maximum - self._minimum)
+        return left + float(np.clip(ratio, 0.0, 1.0)) * (right - left)
+
+    def _set_position(self, x: float) -> None:
+        left, right, _track_y = self._track_geometry()
+        ratio = float(np.clip((float(x) - left) / max(1.0, right - left), 0.0, 1.0))
+        self.setValue(self._minimum + ratio * (self._maximum - self._minimum), emit=True)
+
+    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() != QtCore.Qt.LeftButton:
+            super().mousePressEvent(event)
+            return
+        self._dragging = True
+        self.setFocus(QtCore.Qt.MouseFocusReason)
+        self._set_position(float(event.localPos().x()))
+        event.accept()
+
+    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
+        if not self._dragging or not (event.buttons() & QtCore.Qt.LeftButton):
+            super().mouseMoveEvent(event)
+            return
+        self._set_position(float(event.localPos().x()))
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() != QtCore.Qt.LeftButton or not self._dragging:
+            super().mouseReleaseEvent(event)
+            return
+        self._set_position(float(event.localPos().x()))
+        self._dragging = False
+        self.update()
+        self.interactionFinished.emit()
+        event.accept()
+
+    def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
+        if event.key() not in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right):
+            super().keyPressEvent(event)
+            return
+        step = 0.01 if not (event.modifiers() & QtCore.Qt.ShiftModifier) else 0.1
+        direction = -1.0 if event.key() == QtCore.Qt.Key_Left else 1.0
+        self.setValue(self._value + direction * step, emit=True)
+        self.interactionFinished.emit()
+        event.accept()
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        left, right, track_y = self._track_geometry()
+        value_x = self._position_for_value(self._value)
+        track = QtGui.QColor(151, 163, 180, 95)
+        active = self.palette().color(QtGui.QPalette.Highlight)
+        handle = active if self._dragging else QtGui.QColor(224, 231, 239, 245)
+
+        painter.setPen(QtGui.QPen(track, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y))
+        painter.setPen(QtGui.QPen(active, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(value_x, track_y))
+        painter.setPen(QtGui.QPen(QtGui.QColor(7, 12, 20, 190), 1.4))
+        painter.setBrush(handle)
+        radius = 7.5 if self._dragging else 6.5
+        painter.drawEllipse(QtCore.QPointF(value_x, track_y), radius, radius)
+
+        label_font = QtGui.QFont(self.font())
+        label_font.setPointSizeF(max(8.0, label_font.pointSizeF() - 1.0))
+        label_font.setBold(True)
+        painter.setFont(label_font)
+        value_text = f"{self._value:.3f}"
+        width = max(50.0, float(painter.fontMetrics().horizontalAdvance(value_text)) + 10.0)
+        left_edge = float(np.clip(value_x - width / 2.0, 0.0, self.width() - width))
+        rect = QtCore.QRectF(left_edge, 25.0, width, 16.0)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor(7, 11, 18, 150))
+        painter.drawRoundedRect(rect, 5.0, 5.0)
+        painter.setPen(QtGui.QColor(240, 244, 249, 240))
+        painter.drawText(rect, QtCore.Qt.AlignCenter, value_text)
 
 
 class WheelSafeComboBox(QtWidgets.QComboBox):
@@ -1251,6 +1565,11 @@ class ManualCell:
     finalized: bool = False
     notes: str = ""
     order: int = 0
+    source_csv_row: int = -1
+    source_node_id: str = ""
+    source_parent_id: str = ""
+    lineage_root_id: str = ""
+    lineage_color_rgb: tuple[float, float, float] | None = None
 
     @property
     def cell_type(self) -> str:
@@ -1350,6 +1669,131 @@ def annotation_centroids_from_mask(mask: np.ndarray) -> tuple[np.ndarray, np.nda
     return label_ids.astype(np.int64, copy=False), centroids
 
 
+def _normalized_csv_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value).casefold())
+
+
+def _csv_alias_value(row: dict[str, str], aliases: tuple[str, ...]) -> str:
+    wanted = {_normalized_csv_key(alias) for alias in aliases}
+    for key, value in row.items():
+        if _normalized_csv_key(key) not in wanted:
+            continue
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def _valid_lineage_reference(value: str) -> bool:
+    return str(value).strip().casefold() not in {
+        "",
+        "-1",
+        "none",
+        "null",
+        "nan",
+        "no_parent",
+        "noparent",
+    }
+
+
+def lineage_metadata_for_csv_rows(
+    rows: list[dict[str, str]],
+) -> list[tuple[str, str, str, tuple[float, float, float]]]:
+    """Resolve node, parent, founder, and stable RGB color for every CSV row."""
+
+    node_aliases = (
+        "node_id",
+        "nodeId",
+        "cell_id",
+        "cellId",
+        "track_id",
+        "trackId",
+        "id",
+    )
+    parent_aliases = (
+        "parent_id",
+        "parentId",
+        "parent_track_id",
+        "parentTrackId",
+        "track_parent_id",
+        "trackParentId",
+        "mother_id",
+        "motherId",
+        "parent_name",
+        "parentName",
+        "predecessor",
+        "parent",
+    )
+    root_aliases = (
+        "lineage_root",
+        "lineageRoot",
+        "lineage_id",
+        "lineageId",
+        "lineage",
+        "root_id",
+        "rootId",
+        "root_track_id",
+        "rootTrackId",
+        "founder_id",
+        "founderId",
+        "founder",
+        "family_id",
+        "familyId",
+        "family",
+    )
+
+    node_ids: list[str] = []
+    parent_ids: list[str] = []
+    explicit_roots: list[str] = []
+    names: list[str] = []
+    parent_by_node: dict[str, str] = {}
+    for row_index, row in enumerate(rows):
+        name = str(row.get("name", "")).strip()
+        node_id = _csv_alias_value(row, node_aliases) or name or f"row_{row_index + 2}"
+        parent_id = _csv_alias_value(row, parent_aliases)
+        if not _valid_lineage_reference(parent_id) or parent_id == node_id:
+            parent_id = ""
+        if not parent_id and name:
+            parent_id = lineage_parent(name) or ""
+        explicit_root = _csv_alias_value(row, root_aliases)
+        node_ids.append(node_id)
+        parent_ids.append(parent_id)
+        explicit_roots.append(explicit_root)
+        names.append(name)
+        if parent_id:
+            parent_by_node.setdefault(node_id, parent_id)
+
+    roots: list[str] = []
+    for node_id, parent_id, explicit_root, name in zip(
+        node_ids,
+        parent_ids,
+        explicit_roots,
+        names,
+    ):
+        if _valid_lineage_reference(explicit_root):
+            root_id = explicit_root
+        elif parent_id:
+            current = node_id
+            visited: set[str] = set()
+            while current in parent_by_node and current not in visited:
+                visited.add(current)
+                current = parent_by_node[current]
+            root_id = current
+        else:
+            root_id = lineage_root(name) if name else node_id
+        roots.append(root_id)
+
+    root_order = list(dict.fromkeys(roots))
+    root_colors = {
+        root_id: colorsys.hsv_to_rgb((0.08 + index * 0.61803398875) % 1.0, 0.72, 1.0)
+        for index, root_id in enumerate(root_order)
+    }
+    metadata: list[tuple[str, str, str, tuple[float, float, float]]] = []
+    for node_id, parent_id, root_id in zip(node_ids, parent_ids, roots):
+        metadata.append((node_id, parent_id, root_id, root_colors[root_id]))
+    return metadata
+
+
 def result_cells_from_csv_for_sequence(
     source: Path | str,
     volume_paths: list[Path],
@@ -1376,12 +1820,18 @@ def result_cells_from_csv_for_sequence(
         fields = set(reader.fieldnames or ())
         if not {"file", "x", "y", "z"}.issubset(fields):
             raise ValueError("cells.csv must contain file, x, y, and z columns.")
-        if not ({"majorRadius", "bRadius", "minorRadius"}.issubset(fields) or {"aRadius", "bRadius", "cRadius"}.issubset(fields)):
+        if not (
+            {"majorRadius", "minorRadius"}.issubset(fields)
+            or {"aRadius", "bRadius", "cRadius"}.issubset(fields)
+        ):
             raise ValueError(
-                "cells.csv must contain majorRadius/bRadius/minorRadius or aRadius/bRadius/cRadius."
+                "cells.csv must contain majorRadius/minorRadius or aRadius/bRadius/cRadius."
             )
 
-        for row_number, row in enumerate(reader, start=2):
+        rows = list(reader)
+        lineage_metadata = lineage_metadata_for_csv_rows(rows)
+        for source_row, (row, lineage_data) in enumerate(zip(rows, lineage_metadata)):
+            row_number = source_row + 2
             file_value = str(row.get("file", "")).strip()
             time_index = name_to_index.get(Path(file_value).name.casefold())
             if time_index is None:
@@ -1450,6 +1900,11 @@ def result_cells_from_csv_for_sequence(
                         theta_z=theta_z,
                         finalized=True,
                         notes=f"editable cells.csv import from {path.name}",
+                        source_csv_row=source_row,
+                        source_node_id=lineage_data[0],
+                        source_parent_id=lineage_data[1],
+                        lineage_root_id=lineage_data[2],
+                        lineage_color_rgb=lineage_data[3],
                     ),
                 )
             )
@@ -2048,6 +2503,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_shape: tuple[int, int, int] | None = None
         self._sequence_dtype: np.dtype | None = None
         self._volume_contrast_limits: tuple[float, float] | None = None
+        self._dataset_display_native_range = (0.0, 1.0)
         self._volume_gamma = 1.0
         self._applying_dataset_display = False
         self._napari_display_event_layer_ids: set[int] = set()
@@ -2127,6 +2583,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_cells: list[tuple[int, ManualCell]] = []
         self._gallery_result_source: Path | None = None
         self._gallery_result_frame_indices: tuple[int, ...] = ()
+        self._gallery_result_csv_fieldnames: list[str] = []
+        self._gallery_result_csv_rows: list[dict[str, str]] = []
+        self._gallery_result_original_geometry: dict[int, tuple[float, ...]] = {}
+        self._gallery_result_divisions_by_index: dict[int, int] = {}
         self._sequence_editable_cells_by_index: dict[int, list[ManualCell]] = {}
         self._sequence_selected_cell_by_index: dict[int, int] = {}
         self._last_auto_import_total_rows = 0
@@ -2635,20 +3095,61 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
         ).expanduser()
         self.output_dir = QtWidgets.QLineEdit(str(default_output_dir))
-        choose_output = QtWidgets.QPushButton("Choose folder")
-        choose_output.setMaximumWidth(118)
-        choose_output.clicked.connect(self.choose_output_dir)
-        save_btn = QtWidgets.QPushButton("Save Full Initial CSV")
-        save_btn.setMaximumWidth(210)
-        save_btn.clicked.connect(self.save_csv)
+        self.choose_output_button = QtWidgets.QPushButton("Choose folder")
+        self.choose_output_button.setMaximumWidth(118)
+        self.choose_output_button.clicked.connect(self.choose_output_dir)
+        self.normal_save_button = QtWidgets.QPushButton("Save Full Initial CSV")
+        self.normal_save_button.setMaximumWidth(210)
+        self.normal_save_button.clicked.connect(self.save_csv)
         save_path_row = QtWidgets.QHBoxLayout()
         save_path_row.addWidget(self.output_dir, 1)
-        save_path_row.addWidget(choose_output)
+        save_path_row.addWidget(self.choose_output_button)
         save_layout.addLayout(save_path_row)
-        save_button_row = QtWidgets.QHBoxLayout()
-        save_button_row.addStretch(1)
-        save_button_row.addWidget(save_btn)
-        save_layout.addLayout(save_button_row)
+        self.normal_save_button_row = QtWidgets.QWidget()
+        normal_save_layout = QtWidgets.QHBoxLayout(self.normal_save_button_row)
+        normal_save_layout.setContentsMargins(0, 0, 0, 0)
+        normal_save_layout.addStretch(1)
+        normal_save_layout.addWidget(self.normal_save_button)
+        save_layout.addWidget(self.normal_save_button_row)
+
+        self.multi_frame_save_widget = QtWidgets.QFrame()
+        self.multi_frame_save_widget.setObjectName("MultiFrameSaveWidget")
+        self.multi_frame_save_widget.setStyleSheet(
+            "QFrame#MultiFrameSaveWidget { background-color: rgba(72, 92, 122, 34); "
+            "border: 1px solid rgba(120, 154, 205, 72); border-radius: 7px; }"
+        )
+        multi_save_layout = QtWidgets.QVBoxLayout(self.multi_frame_save_widget)
+        multi_save_layout.setContentsMargins(8, 7, 8, 7)
+        multi_save_layout.setSpacing(6)
+        multi_title = QtWidgets.QLabel("Multi frame GT save")
+        multi_title.setStyleSheet("font-weight: 650;")
+        self.multi_frame_save_source_label = QtWidgets.QLabel("")
+        self.multi_frame_save_source_label.setObjectName("MutedLabel")
+        self.multi_frame_save_source_label.setWordWrap(True)
+        self.multi_frame_save_mode_combo = WheelSafeComboBox()
+        self.multi_frame_save_mode_combo.addItem("Overwrite source CSV", "overwrite")
+        self.multi_frame_save_mode_combo.addItem("Save current frame", "single")
+        self.multi_frame_save_mode_combo.addItem("Save both", "both")
+        self.multi_frame_save_mode_combo.setCurrentIndex(1)
+        self.multi_frame_save_mode_combo.currentIndexChanged.connect(
+            self._refresh_multi_frame_save_mode_ui
+        )
+        self.multi_frame_save_description = QtWidgets.QLabel("")
+        self.multi_frame_save_description.setObjectName("MutedLabel")
+        self.multi_frame_save_description.setWordWrap(True)
+        self.multi_frame_save_button = QtWidgets.QPushButton("Save current frame")
+        self.multi_frame_save_button.clicked.connect(self.save_multi_frame_gt)
+        multi_action_row = QtWidgets.QHBoxLayout()
+        multi_action_row.setContentsMargins(0, 0, 0, 0)
+        multi_action_row.addWidget(self.multi_frame_save_mode_combo, 1)
+        multi_action_row.addWidget(self.multi_frame_save_button)
+        multi_save_layout.addWidget(multi_title)
+        multi_save_layout.addWidget(self.multi_frame_save_source_label)
+        multi_save_layout.addLayout(multi_action_row)
+        multi_save_layout.addWidget(self.multi_frame_save_description)
+        self.multi_frame_save_widget.hide()
+        save_layout.addWidget(self.multi_frame_save_widget)
+        self._refresh_multi_frame_save_mode_ui()
         controls.addStretch(1)
         for section_key in ("manual_cell", "selected_ellipsoid", "cell_list"):
             self.control_sections[section_key].set_expanded(False)
@@ -2715,51 +3216,85 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self.dataset_display_panel = QtWidgets.QFrame(self.viewer_host)
         self.dataset_display_panel.setObjectName("DatasetDisplayPanel")
+        self.dataset_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        self.dataset_display_panel.setFixedWidth(390)
         self.dataset_display_panel.setStyleSheet(
-            "QFrame#DatasetDisplayPanel { background-color: rgba(18, 21, 27, 232); "
-            "border: 1px solid rgba(255, 255, 255, 52); border-radius: 8px; } "
-            "QLabel { color: rgba(255, 255, 255, 225); }"
+            "QFrame#DatasetDisplayPanel { "
+            "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(35, 43, 56, 192), stop:0.52 rgba(17, 23, 33, 172), "
+            "stop:1 rgba(29, 35, 48, 184)); "
+            "border: 1px solid rgba(232, 239, 248, 76); border-radius: 11px; } "
+            "QLabel { color: rgba(247, 249, 252, 235); background: transparent; } "
+            "QPushButton { color: rgba(247, 249, 252, 238); "
+            "background-color: rgba(76, 86, 103, 115); "
+            "border: 1px solid rgba(235, 241, 249, 58); border-radius: 6px; "
+            "padding: 3px 9px; font-weight: 600; } "
+            "QPushButton:hover { background-color: rgba(93, 112, 140, 155); } "
+            "QPushButton:pressed { background-color: rgba(54, 68, 91, 180); }"
         )
+        panel_shadow = QtWidgets.QGraphicsDropShadowEffect(self.dataset_display_panel)
+        panel_shadow.setBlurRadius(22.0)
+        panel_shadow.setOffset(0.0, 5.0)
+        panel_shadow.setColor(QtGui.QColor(0, 0, 0, 135))
+        self.dataset_display_panel.setGraphicsEffect(panel_shadow)
         display_layout = QtWidgets.QGridLayout(self.dataset_display_panel)
-        display_layout.setContentsMargins(10, 8, 10, 9)
-        display_layout.setHorizontalSpacing(7)
-        display_layout.setVerticalSpacing(5)
+        display_layout.setContentsMargins(10, 7, 10, 7)
+        display_layout.setHorizontalSpacing(6)
+        display_layout.setVerticalSpacing(2)
+        display_layout.setColumnMinimumWidth(0, 53)
+        display_layout.setColumnStretch(1, 1)
         display_title = QtWidgets.QLabel("Dataset display")
         display_title.setStyleSheet("font-weight: 650;")
         self.dataset_display_name = QtWidgets.QLabel("No dataset")
         self.dataset_display_name.setObjectName("MutedLabel")
-        self.dataset_display_name.setMaximumWidth(205)
+        self.dataset_display_name.setMinimumWidth(0)
+        self.dataset_display_name.setSizePolicy(
+            QtWidgets.QSizePolicy.Ignored,
+            QtWidgets.QSizePolicy.Preferred,
+        )
         self.dataset_display_name.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         display_layout.addWidget(display_title, 0, 0)
-        display_layout.addWidget(self.dataset_display_name, 0, 1, 1, 3)
+        display_layout.addWidget(self.dataset_display_name, 0, 1, 1, 2)
 
-        self.dataset_contrast_low = WheelSafeDoubleSpinBox()
-        self.dataset_contrast_high = WheelSafeDoubleSpinBox()
-        for spin in (self.dataset_contrast_low, self.dataset_contrast_high):
-            spin.setRange(-1.0e12, 1.0e12)
-            spin.setDecimals(3)
-            spin.setSingleStep(1.0)
-            spin.setMinimumWidth(86)
-            spin.editingFinished.connect(self.apply_dataset_display_controls)
+        self.dataset_contrast_slider = DatasetContrastRangeSlider(
+            self.dataset_display_panel
+        )
+        self.dataset_contrast_slider.valuesChanged.connect(
+            self._on_dataset_contrast_slider_changed
+        )
+        self.dataset_contrast_slider.interactionFinished.connect(
+            self._finish_dataset_display_slider_change
+        )
         display_layout.addWidget(QtWidgets.QLabel("Contrast"), 1, 0)
-        display_layout.addWidget(self.dataset_contrast_low, 1, 1)
-        display_layout.addWidget(QtWidgets.QLabel("to"), 1, 2)
-        display_layout.addWidget(self.dataset_contrast_high, 1, 3)
+        display_layout.addWidget(self.dataset_contrast_slider, 1, 1, 1, 2)
 
-        self.dataset_gamma = WheelSafeDoubleSpinBox()
-        self.dataset_gamma.setRange(0.05, 5.0)
-        self.dataset_gamma.setDecimals(3)
-        self.dataset_gamma.setSingleStep(0.05)
-        self.dataset_gamma.setValue(1.0)
-        self.dataset_gamma.editingFinished.connect(self.apply_dataset_display_controls)
+        self.dataset_gamma_slider = DatasetGammaSlider(self.dataset_display_panel)
+        self.dataset_gamma_slider.valueChanged.connect(
+            self._on_dataset_gamma_slider_changed
+        )
+        self.dataset_gamma_slider.interactionFinished.connect(
+            self._finish_dataset_display_slider_change
+        )
         self.dataset_save_display_button = QtWidgets.QPushButton("Remember")
+        self.dataset_save_display_button.setFixedWidth(78)
+        self.dataset_save_display_button.setFixedHeight(27)
         self.dataset_save_display_button.clicked.connect(self.remember_dataset_display)
         display_layout.addWidget(QtWidgets.QLabel("Gamma"), 2, 0)
-        display_layout.addWidget(self.dataset_gamma, 2, 1)
-        display_layout.addWidget(self.dataset_save_display_button, 2, 2, 1, 2)
+        display_layout.addWidget(self.dataset_gamma_slider, 2, 1)
+        display_layout.addWidget(
+            self.dataset_save_display_button,
+            2,
+            2,
+            1,
+            1,
+            QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
+        )
         self.dataset_display_status = QtWidgets.QLabel("Raw TIFF range, Gamma 1.0")
         self.dataset_display_status.setObjectName("MutedLabel")
-        display_layout.addWidget(self.dataset_display_status, 3, 0, 1, 4)
+        status_font = QtGui.QFont(self.dataset_display_status.font())
+        status_font.setPointSizeF(max(8.0, status_font.pointSizeF() - 1.0))
+        self.dataset_display_status.setFont(status_font)
+        display_layout.addWidget(self.dataset_display_status, 3, 0, 1, 3)
         self.dataset_display_panel.setVisible(display_panel_open)
         self.viewer_host.set_corner_widgets(
             self.workspace_camera_button,
@@ -3213,6 +3748,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         category = str(row.get("category", "mature"))
         if category not in CATEGORY_LABELS:
             category = "mature"
+        lineage_color_value = row.get("lineage_color_rgb")
+        lineage_color: tuple[float, float, float] | None = None
+        if isinstance(lineage_color_value, (list, tuple)) and len(lineage_color_value) == 3:
+            try:
+                candidate = tuple(float(value) for value in lineage_color_value)
+                if all(math.isfinite(value) for value in candidate):
+                    lineage_color = candidate
+            except (TypeError, ValueError):
+                lineage_color = None
         return ManualCell(
             name=str(row.get("name", "Recovered cell")),
             frame=integer("frame", 0),
@@ -3231,6 +3775,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             finalized=bool(row.get("finalized", False)),
             notes=str(row.get("notes", "")),
             order=integer("order", 0),
+            source_csv_row=integer("source_csv_row", -1),
+            source_node_id=str(row.get("source_node_id", "")),
+            source_parent_id=str(row.get("source_parent_id", "")),
+            lineage_root_id=str(row.get("lineage_root_id", "")),
+            lineage_color_rgb=lineage_color,
         )
 
     def _offer_initializer_recovery(self) -> None:
@@ -4038,8 +4587,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_cells = []
         self._gallery_result_source = None
         self._gallery_result_frame_indices = ()
+        self._gallery_result_csv_fieldnames = []
+        self._gallery_result_csv_rows = []
+        self._gallery_result_original_geometry = {}
+        self._gallery_result_divisions_by_index = {}
         self._sequence_editable_cells_by_index = {}
         self._sequence_selected_cell_by_index = {}
+        self._refresh_multi_frame_save_visibility()
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is None:
             return
@@ -4058,12 +4612,42 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_cells = cells
         self._gallery_result_source = path
         self._gallery_result_frame_indices = tuple(sorted({index for index, _cell in cells}))
+        with path.open(newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle)
+            self._gallery_result_csv_fieldnames = list(reader.fieldnames or ())
+            self._gallery_result_csv_rows = [dict(row) for row in reader]
         grouped: dict[int, list[ManualCell]] = {}
         for time_index, cell in cells:
             frame_cells = grouped.setdefault(time_index, [])
             cell.order = len(frame_cells) + 1
             frame_cells.append(cell)
+            if cell.source_csv_row >= 0:
+                self._gallery_result_original_geometry[cell.source_csv_row] = (
+                    cell.x,
+                    cell.y,
+                    cell.z,
+                    cell.a,
+                    cell.b,
+                    cell.c,
+                    cell.theta_x,
+                    cell.theta_y,
+                    cell.theta_z,
+                )
         self._sequence_editable_cells_by_index = grouped
+        child_births: dict[tuple[str, str], int] = {}
+        for time_index, cell in cells:
+            if not cell.source_parent_id or not cell.source_node_id:
+                continue
+            key = (cell.source_parent_id, cell.source_node_id)
+            child_births[key] = min(time_index, child_births.get(key, time_index))
+        division_children: dict[tuple[int, str], set[str]] = {}
+        for (parent_id, child_id), birth_index in child_births.items():
+            division_children.setdefault((birth_index, parent_id), set()).add(child_id)
+        divisions: dict[int, int] = {}
+        for (time_index, _parent_id), child_ids in division_children.items():
+            if len(child_ids) >= 2:
+                divisions[time_index] = divisions.get(time_index, 0) + 1
+        self._gallery_result_divisions_by_index = divisions
         self._sequence_selected_cell_by_index = {
             time_index: 0 for time_index, frame_cells in grouped.items() if frame_cells
         }
@@ -4072,6 +4656,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.annotation_match_checkbox.blockSignals(True)
         self.annotation_match_checkbox.setChecked(False)
         self.annotation_match_checkbox.blockSignals(False)
+        self._refresh_multi_frame_save_visibility()
         self._update_annotation_source_status()
         return len(cells)
 
@@ -4821,9 +5406,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         source_path = Path(source_text).expanduser()
         if source_path.suffix.lower() == ".csv":
             if self._gallery_result_source == source_path.resolve(strict=False) and self._gallery_result_cells:
+                family_count = len(
+                    {
+                        cell.lineage_root_id
+                        for _time_index, cell in self._gallery_result_cells
+                        if cell.lineage_root_id
+                    }
+                )
                 self.annotation_source_status.setText(
                     f"cells.csv editable import · {len(self._gallery_result_cells)} cells · "
-                    f"{len(self._gallery_result_frame_indices)} TIFF frames · Cell Initializer controls"
+                    f"{len(self._gallery_result_frame_indices)} TIFF frames · "
+                    f"{family_count} lineage families · Cell Initializer controls"
                 )
             elif not self.volume_paths:
                 self.annotation_source_status.setText("cells.csv selected; open a TIFF sequence to draw it")
@@ -6403,6 +6996,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"a/b/c={cell.a:.1f}/{cell.b:.1f}/{cell.c:.1f}"
                 )
             self.cell_list.addItems(items)
+            for index, cell in enumerate(self.cells):
+                self._style_cell_list_item(index, cell)
             if self.cells:
                 select = max(0, min(len(self.cells) - 1, select))
                 self.cell_list.setCurrentRow(select)
@@ -6687,7 +7282,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         overlay = image.copy()
         z_scale = self.z_display_scale()
         for index, cell in enumerate(self.cells):
-            color = CATEGORY_COLORS_BGR[cell.category]
+            color = self._bgr_for_cell(cell)
             selected = index == self.selected_index
             thickness = 2 if selected else 1
             alpha = 0.35 if selected else 0.22
@@ -6946,6 +7541,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _load_dataset_display_profile(self, volume: np.ndarray) -> None:
         key = self._dataset_display_settings_key()
         native_low, native_high = native_contrast_limits(volume)
+        self._dataset_display_native_range = (native_low, native_high)
         low, high = native_low, native_high
         gamma = 1.0
         colormap = "viridis"
@@ -6983,34 +7579,43 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
 
     def _update_dataset_display_controls(self) -> None:
-        if not hasattr(self, "dataset_contrast_low") or self._volume_contrast_limits is None:
+        if (
+            not hasattr(self, "dataset_contrast_slider")
+            or self._volume_contrast_limits is None
+        ):
             return
         self._applying_dataset_display = True
         try:
             low, high = self._volume_contrast_limits
-            for spin, value in (
-                (self.dataset_contrast_low, low),
-                (self.dataset_contrast_high, high),
-                (self.dataset_gamma, self._volume_gamma),
-            ):
-                spin.blockSignals(True)
-                spin.setValue(float(value))
-                spin.blockSignals(False)
+            native_low, native_high = self._dataset_display_native_range
+            slider_low = min(native_low, low)
+            slider_high = max(native_high, high)
+            self.dataset_contrast_slider.setRange(slider_low, slider_high)
+            self.dataset_contrast_slider.setValues(low, high, emit=False)
+            self.dataset_gamma_slider.setValue(self._volume_gamma, emit=False)
         finally:
             self._applying_dataset_display = False
 
-    def apply_dataset_display_controls(self) -> None:
+    def _on_dataset_contrast_slider_changed(self, low: float, high: float) -> None:
         if self._applying_dataset_display:
             return
-        low = float(self.dataset_contrast_low.value())
-        high = float(self.dataset_contrast_high.value())
         if high <= low:
             self.dataset_display_status.setText("Contrast maximum must be larger than minimum")
             return
-        self._volume_contrast_limits = (low, high)
-        self._volume_gamma = float(self.dataset_gamma.value())
+        self._volume_contrast_limits = (float(low), float(high))
         self._apply_dataset_display_to_layers()
+        self.dataset_display_status.setText("Contrast updating for every frame")
+
+    def _on_dataset_gamma_slider_changed(self, gamma: float) -> None:
+        if self._applying_dataset_display:
+            return
+        self._volume_gamma = float(gamma)
+        self._apply_dataset_display_to_layers()
+        self.dataset_display_status.setText("Gamma updating for every frame")
+
+    def _finish_dataset_display_slider_change(self) -> None:
         self.remember_dataset_display(quiet=True)
+        self.dataset_display_status.setText("Manual values saved for this dataset")
 
     def remember_dataset_display(self, _checked: bool = False, *, quiet: bool = False) -> None:
         key = self._dataset_display_settings_key()
@@ -7629,7 +8234,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         center_cells = [cell for _, cell in center_items]
         self._center_layer_cell_indices = [index for index, _ in center_items]
         centers = np.asarray([[cell.z, cell.y, cell.x] for cell in center_cells], dtype=np.float32)
-        colors = [(1.0, 0.04, 0.02, 0.94) for _ in center_cells]
+        colors = [self._rgba_for_cell(cell, alpha=0.94) for cell in center_cells]
         sizes = [float(self._center_point_size_value()) for _ in center_cells]
         if not center_cells:
             self._remove_napari_layer(MANUAL_CENTER_LAYER_NAME)
@@ -7641,6 +8246,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 centers_layer.data = centers
             self._set_layer_attr_if_changed(centers_layer, "scale", scale)
             self._set_layer_attr_if_changed(centers_layer, "size", np.asarray(sizes, dtype=float))
+            self._set_layer_attr_if_changed(
+                centers_layer,
+                "face_color",
+                self._napari_color_argument(colors),
+            )
         else:
             centers_layer = self._replace_points_layer(MANUAL_CENTER_LAYER_NAME, centers, colors, sizes, scale)
             if centers_layer is not None:
@@ -8324,7 +8934,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         center = np.asarray([cell.z, cell.y, cell.x], dtype=float)
         center_visible = self._cell_centers_visible()
         center_size = float(self._center_point_size_value()) if center_visible else 0.01
-        center_color = (1.0, 0.02, 0.02, 0.85) if center_visible else (1.0, 0.02, 0.02, 0.0)
+        center_color = (
+            self._rgba_for_cell(cell, alpha=0.9)
+            if center_visible
+            else self._rgba_for_cell(cell, alpha=0.0)
+        )
         handle_size = 4.8
         return (
             [center] + handle_points,
@@ -8686,6 +9300,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             f"x={cell.x:.1f} y={cell.y:.1f} z={cell.z:.1f}  "
             f"a/b/c={cell.a:.1f}/{cell.b:.1f}/{cell.c:.1f}"
         )
+        self._style_cell_list_item(self.selected_index, cell)
+
+    def _style_cell_list_item(self, index: int, cell: ManualCell) -> None:
+        if not (0 <= index < self.cell_list.count()) or cell.lineage_color_rgb is None:
+            return
+        red, green, blue = cell.lineage_color_rgb
+        color = QtGui.QColor.fromRgbF(float(red), float(green), float(blue), 1.0)
+        item = self.cell_list.item(index)
+        item.setForeground(QtGui.QBrush(color))
+        item.setToolTip(f"Lineage family: {cell.lineage_root_id or cell.name}")
 
     def _schedule_napari_sync(self) -> None:
         if self.napari_viewer is not None:
@@ -9192,8 +9816,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._log_napari_error("_select_control_point", exc)
 
     def _rgba_for_cell(self, cell: ManualCell, *, alpha: float) -> tuple[float, float, float, float]:
+        if cell.lineage_color_rgb is not None:
+            red, green, blue = cell.lineage_color_rgb
+            return (float(red), float(green), float(blue), alpha)
         b, g, r = CATEGORY_COLORS_BGR[cell.category]
         return (r / 255.0, g / 255.0, b / 255.0, alpha)
+
+    def _bgr_for_cell(self, cell: ManualCell) -> tuple[int, int, int]:
+        if cell.lineage_color_rgb is not None:
+            red, green, blue = cell.lineage_color_rgb
+            return (
+                int(round(float(blue) * 255.0)),
+                int(round(float(green) * 255.0)),
+                int(round(float(red) * 255.0)),
+            )
+        return CATEGORY_COLORS_BGR[cell.category]
 
     def _output_dataset_short_name(self) -> str:
         """Return the compact dataset name used in saved cell state files."""
@@ -9209,6 +9846,297 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if cleaned:
                 return cleaned[:48]
         return "dataset"
+
+    def _refresh_multi_frame_save_visibility(self) -> None:
+        if not hasattr(self, "multi_frame_save_widget"):
+            return
+        active = self._gallery_result_source is not None
+        self.multi_frame_save_widget.setVisible(active)
+        self.normal_save_button_row.setVisible(not active)
+        if active:
+            source = self._gallery_result_source
+            assert source is not None
+            self.multi_frame_save_source_label.setText(f"Source: {source.name}")
+            self.multi_frame_save_source_label.setToolTip(str(source))
+        self._refresh_multi_frame_save_mode_ui()
+
+    def _refresh_multi_frame_save_mode_ui(self, _index: int = -1) -> None:
+        if not hasattr(self, "multi_frame_save_mode_combo"):
+            return
+        mode = str(self.multi_frame_save_mode_combo.currentData() or "single")
+        descriptions = {
+            "overwrite": (
+                "Update edited cell geometry inside source CSV. All lineage columns and other frames stay unchanged."
+            ),
+            "single": (
+                "Write only current frame into a new CSV. File name includes cell count and division count."
+            ),
+            "both": (
+                "Update source CSV and also write current frame as a separate review result."
+            ),
+        }
+        button_text = {
+            "overwrite": "Overwrite source",
+            "single": "Save current frame",
+            "both": "Save both",
+        }
+        self.multi_frame_save_description.setText(descriptions[mode])
+        self.multi_frame_save_button.setText(button_text[mode])
+        needs_output_folder = mode in {"single", "both"} or self._gallery_result_source is None
+        self.output_dir.setEnabled(needs_output_folder)
+        self.choose_output_button.setEnabled(needs_output_folder)
+
+    @staticmethod
+    def _gallery_cell_geometry(cell: ManualCell) -> tuple[float, ...]:
+        return (
+            cell.x,
+            cell.y,
+            cell.z,
+            cell.a,
+            cell.b,
+            cell.c,
+            cell.theta_x,
+            cell.theta_y,
+            cell.theta_z,
+        )
+
+    def _modified_gallery_cells(self) -> list[ManualCell]:
+        self._store_sequence_editable_cells()
+        modified: list[ManualCell] = []
+        for frame_cells in self._sequence_editable_cells_by_index.values():
+            for cell in frame_cells:
+                if cell.source_csv_row < 0:
+                    continue
+                original = self._gallery_result_original_geometry.get(cell.source_csv_row)
+                if original is None or not np.allclose(
+                    np.asarray(self._gallery_cell_geometry(cell), dtype=float),
+                    np.asarray(original, dtype=float),
+                    rtol=0.0,
+                    atol=5.0e-7,
+                ):
+                    modified.append(cell)
+        return modified
+
+    @staticmethod
+    def _format_gallery_csv_number(value: float) -> str:
+        return f"{float(value):.9g}"
+
+    @staticmethod
+    def _atomic_write_csv_rows(
+        path: Path,
+        fieldnames: list[str],
+        rows: list[dict[str, str]],
+    ) -> None:
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(
+            buffer,
+            fieldnames=fieldnames,
+            extrasaction="ignore",
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+        encoded = buffer.getvalue().encode("utf-8")
+        save_file = QtCore.QSaveFile(str(path))
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not save_file.open(QtCore.QIODevice.WriteOnly):
+                raise OSError(save_file.errorString())
+            if save_file.write(encoded) != len(encoded):
+                raise OSError(save_file.errorString())
+            if not save_file.commit():
+                raise OSError(save_file.errorString())
+        except (OSError, RuntimeError):
+            try:
+                save_file.cancelWriting()
+            except (AttributeError, RuntimeError):
+                pass
+            raise
+
+    def _read_current_gallery_source(self) -> tuple[list[str], list[dict[str, str]]]:
+        source = self._gallery_result_source
+        if source is None or not source.is_file():
+            raise FileNotFoundError("The imported multi frame CSV is no longer available.")
+        with source.open(newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle)
+            fieldnames = list(reader.fieldnames or ())
+            rows = [dict(row) for row in reader]
+        if not fieldnames:
+            raise ValueError("The imported multi frame CSV has no header row.")
+        return fieldnames, rows
+
+    def _resolve_gallery_source_row_index(
+        self,
+        cell: ManualCell,
+        rows: list[dict[str, str]],
+    ) -> int:
+        source_row = int(cell.source_csv_row)
+        if not (0 <= source_row < len(self._gallery_result_csv_rows)):
+            raise ValueError(f"Cell {cell.name} has no source CSV row reference.")
+        original = self._gallery_result_csv_rows[source_row]
+
+        def identity(row: dict[str, str]) -> tuple[str, str, str]:
+            node_id = _csv_alias_value(
+                row,
+                ("node_id", "nodeId", "cell_id", "cellId", "track_id", "trackId", "id"),
+            )
+            return (
+                str(row.get("file", "")).strip(),
+                str(row.get("name", "")).strip(),
+                node_id,
+            )
+
+        expected = identity(original)
+        if source_row < len(rows) and identity(rows[source_row]) == expected:
+            return source_row
+        candidates = [index for index, row in enumerate(rows) if identity(row) == expected]
+        if len(candidates) != 1:
+            raise ValueError(
+                f"Cannot safely find source row for {cell.name}. Source CSV order or identity changed."
+            )
+        return candidates[0]
+
+    def _updated_gallery_source_row(
+        self,
+        cell: ManualCell,
+        row: dict[str, str],
+        fieldnames: list[str],
+    ) -> dict[str, str]:
+        updated = dict(row)
+        field_by_key = {_normalized_csv_key(field): field for field in fieldnames}
+
+        def set_value(aliases: tuple[str, ...], value: float | str) -> None:
+            text = self._format_gallery_csv_number(value) if isinstance(value, (int, float)) else str(value)
+            for alias in aliases:
+                field = field_by_key.get(_normalized_csv_key(alias))
+                if field is not None:
+                    updated[field] = text
+
+        z_scale = self.z_display_scale()
+        physical_output = _normalized_csv_key("minorRadius") in field_by_key
+        set_value(("x",), cell.x)
+        set_value(("y",), cell.y)
+        set_value(("z",), cell.z * z_scale if physical_output else cell.z)
+        set_value(("displayZ",), cell.z)
+        set_value(("majorRadius",), cell.a)
+        set_value(("minorRadius",), cell.c * z_scale)
+        set_value(("aRadius",), cell.a)
+        set_value(("bRadius", "middleRadius"), cell.b)
+        set_value(("cRadius",), cell.c)
+        set_value(("displayCRadius",), cell.c)
+        set_value(("theta_x", "thetaX"), cell.theta_x)
+        set_value(("theta_y", "thetaY"), cell.theta_y)
+        set_value(("theta_z", "thetaZ"), cell.theta_z)
+        return updated
+
+    def _overwrite_multi_frame_source(self, modified: list[ManualCell]) -> int:
+        source = self._gallery_result_source
+        if source is None:
+            raise ValueError("No multi frame CSV is loaded.")
+        if not modified:
+            return 0
+        fieldnames, rows = self._read_current_gallery_source()
+        updated_indices: dict[int, ManualCell] = {}
+        for cell in modified:
+            row_index = self._resolve_gallery_source_row_index(cell, rows)
+            if row_index in updated_indices:
+                raise ValueError(f"More than one editable cell points to CSV row {row_index + 2}.")
+            rows[row_index] = self._updated_gallery_source_row(cell, rows[row_index], fieldnames)
+            updated_indices[row_index] = cell
+        self._atomic_write_csv_rows(source, fieldnames, rows)
+        self._gallery_result_csv_fieldnames = fieldnames
+        for row_index, cell in updated_indices.items():
+            if 0 <= cell.source_csv_row < len(self._gallery_result_csv_rows):
+                self._gallery_result_csv_rows[cell.source_csv_row] = dict(rows[row_index])
+            self._gallery_result_original_geometry[cell.source_csv_row] = self._gallery_cell_geometry(cell)
+        return len(updated_indices)
+
+    def _single_frame_gallery_rows(
+        self,
+        fieldnames: list[str],
+        source_rows: list[dict[str, str]],
+    ) -> list[dict[str, str]]:
+        rows: list[dict[str, str]] = []
+        current_file = (
+            self.volume_paths[self.current_volume_index].name
+            if 0 <= self.current_volume_index < len(self.volume_paths)
+            else f"t{self.frame_spin.value():03d}.tif"
+        )
+        for cell in self.cells:
+            if cell.source_csv_row >= 0:
+                row_index = self._resolve_gallery_source_row_index(cell, source_rows)
+                base = source_rows[row_index]
+            else:
+                base = {field: "" for field in fieldnames}
+                base["file"] = current_file
+                base["name"] = cell.name
+                if "isTrash" in base:
+                    base["isTrash"] = "0"
+            rows.append(self._updated_gallery_source_row(cell, base, fieldnames))
+        return rows
+
+    def _save_current_gallery_frame(self) -> Path:
+        fieldnames, source_rows = self._read_current_gallery_source()
+        rows = self._single_frame_gallery_rows(fieldnames, source_rows)
+        output_dir = Path(self.output_dir.text()).expanduser()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        frame = self.frame_spin.value()
+        divisions = self._gallery_result_divisions_by_index.get(self.current_volume_index, 0)
+        source_name = re.sub(
+            r"[^A-Za-z0-9]+",
+            "_",
+            self._gallery_result_source.stem if self._gallery_result_source is not None else "cells",
+        ).strip("_") or "cells"
+        output = output_dir / (
+            f"frame_{frame:03d}_{len(rows)}cells_{divisions}divisions_{source_name}.csv"
+        )
+        self._atomic_write_csv_rows(output, fieldnames, rows)
+        return output
+
+    def save_multi_frame_gt(self) -> None:
+        if self._gallery_result_source is None:
+            QtWidgets.QMessageBox.information(self, "No multi frame CSV", "Import cells.csv first.")
+            return
+        self._store_sequence_editable_cells()
+        mode = str(self.multi_frame_save_mode_combo.currentData() or "single")
+        modified = self._modified_gallery_cells()
+        if mode in {"overwrite", "both"} and modified:
+            answer = QtWidgets.QMessageBox.warning(
+                self,
+                "Overwrite multi frame CSV",
+                (
+                    f"This will update {len(modified)} edited cell row(s) inside:\n"
+                    f"{self._gallery_result_source}\n\n"
+                    "Lineage columns and untouched rows will remain unchanged. Continue?"
+                ),
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
+                QtWidgets.QMessageBox.Cancel,
+            )
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
+        try:
+            overwritten = self._overwrite_multi_frame_source(modified) if mode in {"overwrite", "both"} else 0
+            single_output = self._save_current_gallery_frame() if mode in {"single", "both"} else None
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._log_napari_error("save_multi_frame_gt", traceback.format_exc())
+            QtWidgets.QMessageBox.critical(self, "Multi frame save failed", str(exc))
+            return
+
+        self._mark_initializer_saved(clear_recovery_draft=True)
+        result_lines: list[str] = []
+        if mode in {"overwrite", "both"}:
+            result_lines.append(
+                f"Updated {overwritten} edited cell row(s) in source CSV."
+                if overwritten
+                else "Source CSV already matched the editable cells, no geometry row needed updating."
+            )
+        if single_output is not None:
+            divisions = self._gallery_result_divisions_by_index.get(self.current_volume_index, 0)
+            result_lines.append(
+                f"Saved current frame with {len(self.cells)} cells and {divisions} division event(s):\n{single_output}"
+            )
+        QtWidgets.QMessageBox.information(self, "Multi frame GT saved", "\n\n".join(result_lines))
+        self._append_auto_log("Multi frame GT save completed. " + " ".join(result_lines))
 
     def save_csv(self) -> None:
         if not self.cells:
