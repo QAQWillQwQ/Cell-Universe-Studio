@@ -8863,8 +8863,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if self._background_rings_dirty or current_selected_id != self._background_selected_cell_id:
                 self._sync_background_ring_layer(scale, force=True)
             control_points, control_colors, control_sizes = self._selected_control_points()
-            if "selected 3D center and XYZ handles" in self.napari_viewer.layers and control_points:
-                control_layer = self.napari_viewer.layers["selected 3D center and XYZ handles"]
+            control_layer_name = "selected 3D center and XYZ handles"
+            if control_points:
+                control_layer_existed = control_layer_name in self.napari_viewer.layers
+                control_layer = self._replace_points_layer(
+                    control_layer_name,
+                    np.asarray(control_points, dtype=np.float32),
+                    control_colors,
+                    control_sizes,
+                    scale,
+                )
+                if control_layer is None:
+                    raise RuntimeError("Could not create selected cell control points.")
                 # Programmatic layer.data changes fire napari's layer data
                 # event. _syncing_napari stays true for the whole block so the
                 # data callback treats this as an internal redraw instead of
@@ -8881,10 +8891,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
                 self._set_layer_attr_if_changed(control_layer, "size", np.asarray(control_sizes, dtype=float))
                 self._style_high_priority_point_layer(control_layer)
+                self._set_layer_mode(control_layer, "select")
+                if not control_layer_existed:
+                    self._connect_napari_event(
+                        control_layer,
+                        "data",
+                        self._napari_controls_changed,
+                    )
                 self._attach_control_layer_drag_callback(control_layer)
                 self._last_control_data = np.asarray(control_layer.data, dtype=float).copy()
-            elif "selected 3D center and XYZ handles" in self.napari_viewer.layers:
-                self._remove_napari_layer("selected 3D center and XYZ handles")
+            elif control_layer_name in self.napari_viewer.layers:
+                self._remove_napari_layer(control_layer_name)
                 self._last_control_data = None
 
             self._sync_selected_ring_layer(scale)
