@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import colorsys
+import copy
 import hashlib
 import io
 import json
@@ -1594,10 +1595,13 @@ class ManualCell:
     notes: str = ""
     order: int = 0
     source_csv_row: int = -1
+    source_template_csv_row: int = -1
     source_node_id: str = ""
     source_parent_id: str = ""
     lineage_root_id: str = ""
     lineage_color_rgb: tuple[float, float, float] | None = None
+    lineage_age: int = 0
+    lineage_cell_type: str = ""
 
     @property
     def cell_type(self) -> str:
@@ -2688,7 +2692,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_csv_fieldnames: list[str] = []
         self._gallery_result_csv_rows: list[dict[str, str]] = []
         self._gallery_result_original_geometry: dict[int, tuple[float, ...]] = {}
+        self._gallery_result_original_identity: dict[int, tuple[str, str, str]] = {}
+        self._gallery_source_row_frame_index: dict[int, int] = {}
         self._gallery_result_divisions_by_index: dict[int, int] = {}
+        self._gallery_deleted_source_rows: set[int] = set()
+        self._lineage_repair_undo_stack: list[dict[str, object]] = []
+        self._lineage_repair_messages: list[str] = []
+        self._gallery_lineage_editable = False
+        self._gallery_lineage_reason = "No multi frame lineage CSV loaded"
+        self._lineage_columns_need_save = False
         self._sequence_editable_cells_by_index: dict[int, list[ManualCell]] = {}
         self._sequence_selected_cell_by_index: dict[int, int] = {}
         self._gallery_ring_cache_by_index: dict[
@@ -3246,12 +3258,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.multi_frame_save_description.setWordWrap(True)
         self.multi_frame_save_button = QtWidgets.QPushButton("Save current frame")
         self.multi_frame_save_button.clicked.connect(self.save_multi_frame_gt)
+        lineage_row = QtWidgets.QHBoxLayout()
+        lineage_row.setContentsMargins(0, 0, 0, 0)
+        self.lineage_repair_status = QtWidgets.QLabel("Lineage repair unavailable")
+        self.lineage_repair_status.setObjectName("MutedLabel")
+        self.lineage_repair_status.setWordWrap(True)
+        self.lineage_repair_undo_button = QtWidgets.QPushButton("Undo lineage repair")
+        self.lineage_repair_undo_button.setMaximumWidth(156)
+        self.lineage_repair_undo_button.setEnabled(False)
+        self.lineage_repair_undo_button.clicked.connect(self.undo_last_lineage_repair)
+        lineage_row.addWidget(self.lineage_repair_status, 1)
+        lineage_row.addWidget(self.lineage_repair_undo_button)
         multi_action_row = QtWidgets.QHBoxLayout()
         multi_action_row.setContentsMargins(0, 0, 0, 0)
         multi_action_row.addWidget(self.multi_frame_save_mode_combo, 1)
         multi_action_row.addWidget(self.multi_frame_save_button)
         multi_save_layout.addWidget(multi_title)
         multi_save_layout.addWidget(self.multi_frame_save_source_label)
+        multi_save_layout.addLayout(lineage_row)
         multi_save_layout.addLayout(multi_action_row)
         multi_save_layout.addWidget(self.multi_frame_save_description)
         self.multi_frame_save_widget.hide()
@@ -3758,6 +3782,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 str(index): int(selected)
                 for index, selected in self._sequence_selected_cell_by_index.items()
             },
+            "gallery_deleted_source_rows": sorted(self._gallery_deleted_source_rows),
+            "lineage_repair_messages": list(self._lineage_repair_messages),
         }
 
     def _initializer_recovery_fingerprint(self) -> str:
@@ -3910,10 +3936,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             notes=str(row.get("notes", "")),
             order=integer("order", 0),
             source_csv_row=integer("source_csv_row", -1),
+            source_template_csv_row=integer("source_template_csv_row", -1),
             source_node_id=str(row.get("source_node_id", "")),
             source_parent_id=str(row.get("source_parent_id", "")),
             lineage_root_id=str(row.get("lineage_root_id", "")),
             lineage_color_rgb=lineage_color,
+            lineage_age=integer("lineage_age", 0),
+            lineage_cell_type=str(row.get("lineage_cell_type", "")),
         )
 
     def _offer_initializer_recovery(self) -> None:
@@ -4072,7 +4101,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         for raw_index, selected in recovered_selection.items()
                         if str(raw_index).lstrip("-").isdigit()
                     }
+                recovered_deleted = payload.get("gallery_deleted_source_rows", [])
+                if isinstance(recovered_deleted, list):
+                    self._gallery_deleted_source_rows = {
+                        int(value)
+                        for value in recovered_deleted
+                        if str(value).lstrip("-").isdigit()
+                    }
+                recovered_messages = payload.get("lineage_repair_messages", [])
+                if isinstance(recovered_messages, list):
+                    self._lineage_repair_messages = [str(value) for value in recovered_messages]
+                self._recalculate_gallery_divisions()
+                self._assign_gallery_lineage_ages()
+                self._gallery_ring_cache_by_index.clear()
                 self._load_sequence_editable_cells(self.current_volume_index)
+                self._refresh_lineage_repair_ui()
 
             voxels = payload.get("voxels", [])
             if isinstance(voxels, list) and len(voxels) == 3:
@@ -4787,7 +4830,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_csv_fieldnames = []
         self._gallery_result_csv_rows = []
         self._gallery_result_original_geometry = {}
+        self._gallery_result_original_identity = {}
+        self._gallery_source_row_frame_index = {}
         self._gallery_result_divisions_by_index = {}
+        self._gallery_deleted_source_rows = set()
+        self._lineage_repair_undo_stack = []
+        self._lineage_repair_messages = []
+        self._gallery_lineage_editable = False
+        self._gallery_lineage_reason = "No multi frame lineage CSV loaded"
+        self._lineage_columns_need_save = False
         self._sequence_editable_cells_by_index = {}
         self._sequence_selected_cell_by_index = {}
         self._gallery_ring_cache_by_index = {}
@@ -4831,7 +4882,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     cell.theta_y,
                     cell.theta_z,
                 )
+                self._gallery_result_original_identity[cell.source_csv_row] = (
+                    cell.name,
+                    cell.source_node_id,
+                    cell.source_parent_id,
+                )
+                self._gallery_source_row_frame_index[cell.source_csv_row] = time_index
         self._sequence_editable_cells_by_index = grouped
+        self._gallery_lineage_editable, self._gallery_lineage_reason = (
+            self._detect_gallery_lineage_capability()
+        )
+        normalized_fields = {
+            _normalized_csv_key(field) for field in self._gallery_result_csv_fieldnames
+        }
+        self._lineage_columns_need_save = self._gallery_lineage_editable and not {
+            "celltype",
+            "cellage",
+        }.issubset(normalized_fields)
+        self._assign_gallery_lineage_ages()
         self._prepare_gallery_ring_cache()
         child_births: dict[tuple[str, str], int] = {}
         for time_index, cell in cells:
@@ -4859,6 +4927,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.annotation_match_checkbox.setChecked(False)
         self.annotation_match_checkbox.blockSignals(False)
         self._refresh_multi_frame_save_visibility()
+        self._refresh_lineage_repair_ui()
         self._update_annotation_source_status()
         return len(cells)
 
@@ -7193,8 +7262,260 @@ class InitialStateBuilder(QtWidgets.QWidget):
             theta_y=cell.theta_y,
             theta_z=cell.theta_z,
             notes=cell.notes,
+            source_csv_row=cell.source_csv_row,
+            source_template_csv_row=cell.source_template_csv_row,
+            source_node_id=cell.source_node_id,
+            source_parent_id=cell.source_parent_id,
+            lineage_root_id=cell.lineage_root_id,
+            lineage_color_rgb=cell.lineage_color_rgb,
         )
         self._show_rotation_mode_feedback("Cell copied", 850)
+        return True
+
+    @staticmethod
+    def _lineage_descendant_suffix(node_id: str, ancestor_id: str) -> str | None:
+        node = str(node_id)
+        ancestor = str(ancestor_id)
+        if node == ancestor:
+            return ""
+        if node.startswith(ancestor):
+            suffix = node[len(ancestor):]
+            if suffix and all(value in "01" for value in suffix):
+                return suffix
+        return None
+
+    def _push_lineage_repair_undo(self) -> None:
+        self._store_sequence_editable_cells()
+        self._lineage_repair_undo_stack.append(
+            {
+                "cells": copy.deepcopy(self._sequence_editable_cells_by_index),
+                "selected": dict(self._sequence_selected_cell_by_index),
+                "deleted": set(self._gallery_deleted_source_rows),
+                "messages": list(self._lineage_repair_messages),
+                "divisions": dict(self._gallery_result_divisions_by_index),
+            }
+        )
+        if len(self._lineage_repair_undo_stack) > 12:
+            del self._lineage_repair_undo_stack[0]
+
+    def undo_last_lineage_repair(self) -> None:
+        if not self._lineage_repair_undo_stack:
+            return
+        snapshot = self._lineage_repair_undo_stack.pop()
+        self._sequence_editable_cells_by_index = copy.deepcopy(snapshot["cells"])
+        self._sequence_selected_cell_by_index = dict(snapshot["selected"])
+        self._gallery_deleted_source_rows = set(snapshot["deleted"])
+        self._lineage_repair_messages = list(snapshot["messages"])
+        self._gallery_result_divisions_by_index = dict(snapshot["divisions"])
+        self._assign_gallery_lineage_ages()
+        self._gallery_ring_cache_by_index.clear()
+        self._load_sequence_editable_cells(self.current_volume_index)
+        self._mark_initializer_dirty()
+        self._refresh_lineage_repair_ui()
+        self._show_rotation_mode_feedback("Last lineage repair undone", 1200)
+
+    def _recalculate_gallery_divisions(self) -> None:
+        child_births: dict[tuple[str, str], int] = {}
+        for frame_index, frame_cells in self._sequence_editable_cells_by_index.items():
+            for cell in frame_cells:
+                if not cell.source_parent_id or not cell.source_node_id:
+                    continue
+                key = (cell.source_parent_id, cell.source_node_id)
+                child_births[key] = min(frame_index, child_births.get(key, frame_index))
+        children_by_birth: dict[tuple[int, str], set[str]] = {}
+        for (parent_id, child_id), birth_index in child_births.items():
+            children_by_birth.setdefault((birth_index, parent_id), set()).add(child_id)
+        divisions: dict[int, int] = {}
+        for (frame_index, _parent_id), child_ids in children_by_birth.items():
+            if len(child_ids) >= 2:
+                divisions[frame_index] = divisions.get(frame_index, 0) + 1
+        self._gallery_result_divisions_by_index = divisions
+
+    def _assign_gallery_lineage_ages(self) -> None:
+        if not self._gallery_lineage_editable:
+            return
+        birth_by_node: dict[str, int] = {}
+        for frame_index, frame_cells in self._sequence_editable_cells_by_index.items():
+            for cell in frame_cells:
+                node_id = cell.source_node_id or cell.name
+                if node_id:
+                    birth_by_node[node_id] = min(
+                        int(frame_index),
+                        birth_by_node.get(node_id, int(frame_index)),
+                    )
+        for frame_index, frame_cells in self._sequence_editable_cells_by_index.items():
+            for cell in frame_cells:
+                node_id = cell.source_node_id or cell.name
+                birth_index = birth_by_node.get(node_id, int(frame_index))
+                cell.lineage_age = max(1, int(frame_index) - int(birth_index) + 1)
+                cell.lineage_cell_type = (
+                    "Daughter cell" if cell.lineage_age == 1 else "Mature cell"
+                )
+                cell.category = "split" if cell.lineage_age == 1 else "mature"
+
+    def _repair_missing_division_from_copy(
+        self,
+        copied: ManualCell,
+        pasted_position: tuple[float, float, float],
+    ) -> bool:
+        if not self._gallery_lineage_editable:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Lineage repair unavailable",
+                self._gallery_lineage_reason
+                + ". This CSV can still be edited as geometry, but it has no reliable tree to propagate.",
+            )
+            return False
+        parent = next(
+            (
+                cell
+                for cell in self.cells
+                if cell.source_csv_row == copied.source_csv_row
+                and (cell.source_node_id or cell.name) == (copied.source_node_id or copied.name)
+            ),
+            None,
+        )
+        if parent is None or copied.frame != self.frame_spin.value():
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Copy current cell first",
+                "For a missing division repair, copy the mother cell in this same frame before pasting.",
+            )
+            return False
+        parent_id = parent.source_node_id or parent.name
+        existing_id = f"{parent_id}0"
+        new_id = f"{parent_id}1"
+        existing_name = f"{parent.name}0"
+        new_name = f"{parent.name}1"
+        current_xyz = np.asarray([parent.x, parent.y, parent.z], dtype=float)
+        pasted_xyz = np.asarray(pasted_position, dtype=float)
+        last_index = max(
+            len(self.volume_paths) - 1,
+            max(self._sequence_editable_cells_by_index, default=self.current_volume_index),
+        )
+        affected_indices = list(range(self.current_volume_index, last_index + 1))
+        answer = QtWidgets.QMessageBox.question(
+            self,
+            "Repair missing division",
+            (
+                f"Create two daughter tracks from frame {self.frame_spin.value()} and update "
+                f"{len(affected_indices)} frame(s)?\n\n"
+                "The original mother track and every recorded descendant will move under the first "
+                "daughter. The pasted second daughter will continue as an editable track through all "
+                "later frames, so its later divisions can be repaired without breaking existing tree.\n\n"
+                "Every generated cell remains editable. The whole operation can be undone before save."
+            ),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
+            QtWidgets.QMessageBox.Yes,
+        )
+        if answer != QtWidgets.QMessageBox.Yes:
+            return False
+        self._push_lineage_repair_undo()
+        initial_offset = pasted_xyz - current_xyz
+        parent_by_node = self._gallery_parent_by_node()
+        created_current: ManualCell | None = None
+        previous_anchor = parent
+        for frame_index in affected_indices:
+            frame_cells = self._sequence_editable_cells_by_index.setdefault(frame_index, [])
+            original_subtree = [
+                cell
+                for cell in frame_cells
+                if self._gallery_node_is_descendant(
+                    cell.source_node_id or cell.name,
+                    parent_id,
+                    parent_by_node,
+                )
+            ]
+            exact_parent = next(
+                (
+                    cell
+                    for cell in original_subtree
+                    if (cell.source_node_id or cell.name) == parent_id
+                ),
+                None,
+            )
+            if exact_parent is not None:
+                anchor = exact_parent
+            elif original_subtree:
+                previous_xyz = np.asarray(
+                    [previous_anchor.x, previous_anchor.y, previous_anchor.z],
+                    dtype=float,
+                )
+                anchor = min(
+                    original_subtree,
+                    key=lambda cell: float(
+                        np.linalg.norm(
+                            np.asarray([cell.x, cell.y, cell.z], dtype=float) - previous_xyz
+                        )
+                    ),
+                )
+            else:
+                anchor = previous_anchor
+
+            for existing in original_subtree:
+                node_id = existing.source_node_id or existing.name
+                suffix = self._lineage_descendant_suffix(node_id, parent_id)
+                if suffix is not None:
+                    rebased_id = existing_id + suffix
+                    if existing.name == node_id:
+                        existing.name = existing_name + suffix
+                    elif existing.name.startswith(parent.name):
+                        existing.name = existing_name + existing.name[len(parent.name):]
+                    existing.source_node_id = rebased_id
+                    existing.source_parent_id = (
+                        parent_id if not suffix else lineage_parent(rebased_id) or existing_id
+                    )
+                elif node_id == parent_id:
+                    existing.name = existing_name if existing.name == parent.name else existing.name
+                    existing.source_node_id = existing_id
+                    existing.source_parent_id = parent_id
+                elif existing.source_parent_id == parent_id:
+                    existing.source_parent_id = existing_id
+                existing.lineage_root_id = parent.lineage_root_id
+                existing.lineage_color_rgb = parent.lineage_color_rgb
+
+            previous_anchor = anchor
+            created = copy.deepcopy(anchor)
+            created.name = new_name
+            created.frame = _frame_number_from_path(self.volume_paths[frame_index], frame_index)
+            created.x = float(anchor.x + initial_offset[0])
+            created.y = float(anchor.y + initial_offset[1])
+            created.z = float(anchor.z + initial_offset[2])
+            created.source_template_csv_row = (
+                anchor.source_csv_row
+                if anchor.source_csv_row >= 0
+                else anchor.source_template_csv_row
+            )
+            created.source_csv_row = -1
+            created.source_node_id = new_id
+            created.source_parent_id = parent_id
+            created.lineage_root_id = parent.lineage_root_id
+            created.lineage_color_rgb = parent.lineage_color_rgb
+            created.order = len(frame_cells) + 1
+            created.notes = (created.notes + " | lineage repair missing daughter").strip(" |")
+            self._clamp_cell_to_volume(created)
+            frame_cells.append(created)
+            if frame_index == self.current_volume_index:
+                created_current = created
+        self._recalculate_gallery_divisions()
+        self._assign_gallery_lineage_ages()
+        self._gallery_ring_cache_by_index.clear()
+        message = (
+            f"Missing division repaired for {parent_id}. "
+            f"Rebased existing descendants and generated second daughter across "
+            f"{len(affected_indices)} frame(s)."
+        )
+        self._lineage_repair_messages.append(message)
+        self._load_sequence_editable_cells(self.current_volume_index)
+        if created_current is not None:
+            try:
+                created_index = self.cells.index(created_current)
+            except ValueError:
+                created_index = len(self.cells) - 1
+            self._select_existing_cell(created_index)
+        self._mark_initializer_dirty()
+        self._refresh_lineage_repair_ui()
+        self._show_rotation_mode_feedback("Missing daughter branch created", 1400)
         return True
 
     def paste_copied_cell_at_last_click(self) -> bool:
@@ -7210,6 +7531,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._show_rotation_mode_feedback("Click a 3D position before pasting", 1300)
             return False
         x, y, z = self._candidate_center(self._last_world_click_position)
+        if self._gallery_result_source is not None:
+            return self._repair_missing_division_from_copy(source, (x, y, z))
         prefix = "M" if source.category == "mature" else "P" if source.category == "pre_split" else "C"
         pasted = ManualCell(
             name=f"{prefix}{self._cell_counter:03d}",
@@ -7390,12 +7713,221 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     return
         self._reload_list(select=self.selected_index)
 
+    def _gallery_parent_by_node(self) -> dict[str, str]:
+        parents: dict[str, str] = {}
+        for frame_cells in self._sequence_editable_cells_by_index.values():
+            for cell in frame_cells:
+                node_id = cell.source_node_id or cell.name
+                if node_id and cell.source_parent_id and node_id != cell.source_parent_id:
+                    parents.setdefault(node_id, cell.source_parent_id)
+        return parents
+
+    def _gallery_node_is_descendant(
+        self,
+        node_id: str,
+        ancestor_id: str,
+        parent_by_node: dict[str, str],
+    ) -> bool:
+        if self._lineage_descendant_suffix(node_id, ancestor_id) is not None:
+            return True
+        current = node_id
+        visited: set[str] = set()
+        while current in parent_by_node and current not in visited:
+            visited.add(current)
+            current = parent_by_node[current]
+            if current == ancestor_id:
+                return True
+        return False
+
+    def _merge_over_split_lineage(self, removed: ManualCell, kept: ManualCell) -> None:
+        removed_id = removed.source_node_id or removed.name
+        kept_id = kept.source_node_id or kept.name
+        parent_id = removed.source_parent_id
+        if not parent_id:
+            raise ValueError("The selected cell has no parent node to merge into.")
+        parent_by_node = self._gallery_parent_by_node()
+        parent_parent_id = ""
+        for frame_index in sorted(self._sequence_editable_cells_by_index, reverse=True):
+            if frame_index >= self.current_volume_index:
+                continue
+            previous = next(
+                (
+                    cell
+                    for cell in self._sequence_editable_cells_by_index[frame_index]
+                    if (cell.source_node_id or cell.name) == parent_id
+                ),
+                None,
+            )
+            if previous is not None:
+                parent_parent_id = previous.source_parent_id
+                break
+        self._push_lineage_repair_undo()
+        deleted_count = 0
+        renamed_count = 0
+        for frame_index in sorted(self._sequence_editable_cells_by_index):
+            if frame_index < self.current_volume_index:
+                continue
+            next_cells: list[ManualCell] = []
+            for cell in self._sequence_editable_cells_by_index[frame_index]:
+                node_id = cell.source_node_id or cell.name
+                if self._gallery_node_is_descendant(node_id, removed_id, parent_by_node):
+                    if cell.source_csv_row >= 0:
+                        self._gallery_deleted_source_rows.add(cell.source_csv_row)
+                    deleted_count += 1
+                    continue
+                if self._gallery_node_is_descendant(node_id, kept_id, parent_by_node):
+                    suffix = self._lineage_descendant_suffix(node_id, kept_id)
+                    if suffix is not None:
+                        new_node_id = parent_id + suffix
+                        if cell.name == node_id:
+                            cell.name = new_node_id
+                        elif cell.name.startswith(kept.name):
+                            cell.name = parent_id + cell.name[len(kept.name):]
+                        cell.source_node_id = new_node_id
+                        cell.source_parent_id = (
+                            parent_parent_id if not suffix else lineage_parent(new_node_id) or parent_id
+                        )
+                    elif node_id == kept_id:
+                        cell.source_node_id = parent_id
+                        cell.source_parent_id = parent_parent_id
+                    elif cell.source_parent_id == kept_id:
+                        cell.source_parent_id = parent_id
+                    renamed_count += 1
+                next_cells.append(cell)
+            for order, cell in enumerate(next_cells, start=1):
+                cell.order = order
+            self._sequence_editable_cells_by_index[frame_index] = next_cells
+        self._recalculate_gallery_divisions()
+        self._assign_gallery_lineage_ages()
+        self._gallery_ring_cache_by_index.clear()
+        message = (
+            f"Merged wrong split back to {parent_id}. Removed {deleted_count} branch cells and "
+            f"reconnected {renamed_count} cells."
+        )
+        self._lineage_repair_messages.append(message)
+        self._load_sequence_editable_cells(self.current_volume_index)
+        self._mark_initializer_dirty()
+        self._refresh_lineage_repair_ui()
+        self._show_rotation_mode_feedback("Wrong split branch merged", 1400)
+
+    def _delete_gallery_branch_from_current_frame(self, removed: ManualCell) -> None:
+        removed_id = removed.source_node_id or removed.name
+        parent_by_node = self._gallery_parent_by_node()
+        self._push_lineage_repair_undo()
+        deleted_count = 0
+        for frame_index in sorted(self._sequence_editable_cells_by_index):
+            if frame_index < self.current_volume_index:
+                continue
+            kept_cells: list[ManualCell] = []
+            for cell in self._sequence_editable_cells_by_index[frame_index]:
+                node_id = cell.source_node_id or cell.name
+                if self._gallery_node_is_descendant(node_id, removed_id, parent_by_node):
+                    if cell.source_csv_row >= 0:
+                        self._gallery_deleted_source_rows.add(cell.source_csv_row)
+                    deleted_count += 1
+                else:
+                    kept_cells.append(cell)
+            for order, cell in enumerate(kept_cells, start=1):
+                cell.order = order
+            self._sequence_editable_cells_by_index[frame_index] = kept_cells
+        self._recalculate_gallery_divisions()
+        self._assign_gallery_lineage_ages()
+        self._gallery_ring_cache_by_index.clear()
+        self._lineage_repair_messages.append(
+            f"Deleted false branch {removed_id} from this frame onward, {deleted_count} cell rows affected."
+        )
+        self._load_sequence_editable_cells(self.current_volume_index)
+        self._mark_initializer_dirty()
+        self._refresh_lineage_repair_ui()
+        self._show_rotation_mode_feedback("False lineage branch deleted", 1400)
+
+    def _offer_gallery_delete_mode(self, cell: ManualCell) -> bool | None:
+        if not self._gallery_lineage_editable:
+            return False
+        siblings = [
+            other
+            for other in self.cells
+            if other is not cell
+            and bool(cell.source_parent_id)
+            and other.source_parent_id == cell.source_parent_id
+            and (other.source_node_id or other.name) != (cell.source_node_id or cell.name)
+        ]
+        if not siblings:
+            node_id = cell.source_node_id or cell.name
+            parent_by_node = self._gallery_parent_by_node()
+            future_count = sum(
+                1
+                for frame_index, frame_cells in self._sequence_editable_cells_by_index.items()
+                if frame_index >= self.current_volume_index
+                for other in frame_cells
+                if self._gallery_node_is_descendant(
+                    other.source_node_id or other.name,
+                    node_id,
+                    parent_by_node,
+                )
+            )
+            if future_count <= 1:
+                return False
+            dialog = QtWidgets.QMessageBox(self)
+            dialog.setIcon(QtWidgets.QMessageBox.Warning)
+            dialog.setWindowTitle("Delete tracked cell")
+            dialog.setText(f"This cell continues into {future_count} current or future row(s).")
+            dialog.setInformativeText(
+                "Delete branch removes this cell and its later descendants. Delete this frame only "
+                "keeps its later track unchanged."
+            )
+            branch_button = dialog.addButton("Delete branch", QtWidgets.QMessageBox.AcceptRole)
+            frame_button = dialog.addButton("Delete this frame only", QtWidgets.QMessageBox.DestructiveRole)
+            dialog.addButton(QtWidgets.QMessageBox.Cancel)
+            dialog.exec_()
+            clicked = dialog.clickedButton()
+            if clicked is branch_button:
+                self._delete_gallery_branch_from_current_frame(cell)
+                return True
+            if clicked is frame_button:
+                return False
+            return None
+        sibling = min(
+            siblings,
+            key=lambda other: (other.x - cell.x) ** 2 + (other.y - cell.y) ** 2 + (other.z - cell.z) ** 2,
+        )
+        dialog = QtWidgets.QMessageBox(self)
+        dialog.setIcon(QtWidgets.QMessageBox.Warning)
+        dialog.setWindowTitle("Delete cell from lineage")
+        dialog.setText("This cell has a sister node in the same frame.")
+        dialog.setInformativeText(
+            "Merge lineage removes this wrong branch from this frame onward and reconnects the "
+            "remaining branch to their mother. Delete this frame only leaves later lineage unchanged."
+        )
+        merge_button = dialog.addButton("Merge wrong split", QtWidgets.QMessageBox.AcceptRole)
+        frame_button = dialog.addButton("Delete this frame only", QtWidgets.QMessageBox.DestructiveRole)
+        dialog.addButton(QtWidgets.QMessageBox.Cancel)
+        dialog.exec_()
+        clicked = dialog.clickedButton()
+        if clicked is merge_button:
+            self._merge_over_split_lineage(cell, sibling)
+            return True
+        if clicked is frame_button:
+            return False
+        return None
+
     def delete_selected(self) -> None:
         if self.selected_cell is None:
             return
         self._set_cell_rotation_mode(False, show_feedback=False)
-        deleted_name = self.cells[self.selected_index].name
+        deleted_cell = self.cells[self.selected_index]
+        if self._gallery_result_source is not None:
+            repair_result = self._offer_gallery_delete_mode(deleted_cell)
+            if repair_result is None or repair_result is True:
+                return
+        deleted_name = deleted_cell.name
+        if self._gallery_result_source is not None and deleted_cell.source_csv_row >= 0:
+            self._gallery_deleted_source_rows.add(deleted_cell.source_csv_row)
         del self.cells[self.selected_index]
+        if self._gallery_result_source is not None:
+            self._store_sequence_editable_cells()
+            self._recalculate_gallery_divisions()
+            self._assign_gallery_lineage_ages()
         self._mark_initializer_dirty()
         self._mark_background_rings_dirty()
         self._stop_control_drag()
@@ -7437,8 +7969,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for cell in self.cells:
                 done = "✓" if cell.finalized else "…"
                 pair = f" {cell.pair_role}" if cell.pair_role else ""
+                lineage_state = (
+                    f"{cell.lineage_cell_type} age={cell.lineage_age}"
+                    if cell.lineage_age > 0 and cell.lineage_cell_type
+                    else CATEGORY_DISPLAY[cell.category]
+                )
                 items.append(
-                    f"{done} {cell.name}{pair}  {CATEGORY_DISPLAY[cell.category]}  "
+                    f"{done} {cell.name}{pair}  {lineage_state}  "
                     f"x={cell.x:.1f} y={cell.y:.1f} z={cell.z:.1f}  "
                     f"a/b/c={cell.a:.1f}/{cell.b:.1f}/{cell.c:.1f}"
                 )
@@ -9770,8 +10307,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         done = "✓" if cell.finalized else "…"
         pair = f" {cell.pair_role}" if cell.pair_role else ""
+        lineage_state = (
+            f"{cell.lineage_cell_type} age={cell.lineage_age}"
+            if cell.lineage_age > 0 and cell.lineage_cell_type
+            else CATEGORY_DISPLAY[cell.category]
+        )
         self.cell_list.item(self.selected_index).setText(
-            f"{done} {cell.name}{pair}  {CATEGORY_DISPLAY[cell.category]}  "
+            f"{done} {cell.name}{pair}  {lineage_state}  "
             f"x={cell.x:.1f} y={cell.y:.1f} z={cell.z:.1f}  "
             f"a/b/c={cell.a:.1f}/{cell.b:.1f}/{cell.c:.1f}"
         )
@@ -9784,7 +10326,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         color = QtGui.QColor.fromRgbF(float(red), float(green), float(blue), 1.0)
         item = self.cell_list.item(index)
         item.setForeground(QtGui.QBrush(color))
-        item.setToolTip(f"Lineage family: {cell.lineage_root_id or cell.name}")
+        lineage_detail = (
+            f"\nType: {cell.lineage_cell_type}\nCell age: {cell.lineage_age} frame(s)"
+            if cell.lineage_age > 0 and cell.lineage_cell_type
+            else ""
+        )
+        item.setToolTip(
+            f"Lineage family: {cell.lineage_root_id or cell.name}{lineage_detail}"
+        )
 
     def _schedule_napari_sync(self) -> None:
         if self.napari_viewer is not None:
@@ -10334,7 +10883,64 @@ class InitialStateBuilder(QtWidgets.QWidget):
             assert source is not None
             self.multi_frame_save_source_label.setText(f"Source: {source.name}")
             self.multi_frame_save_source_label.setToolTip(str(source))
+        self._refresh_lineage_repair_ui()
         self._refresh_multi_frame_save_mode_ui()
+
+    def _detect_gallery_lineage_capability(self) -> tuple[bool, str]:
+        if not self._gallery_result_cells:
+            return False, "No cells are available for lineage repair"
+        normalized_fields = {
+            _normalized_csv_key(field) for field in self._gallery_result_csv_fieldnames
+        }
+        explicit_parent_fields = {
+            "parentid",
+            "parenttrackid",
+            "trackparentid",
+            "motherid",
+            "parentname",
+            "predecessor",
+            "parent",
+        }
+        node_frames: dict[str, set[int]] = {}
+        children_by_parent: dict[str, set[str]] = {}
+        parent_frames: dict[str, set[int]] = {}
+        for frame_index, cell in self._gallery_result_cells:
+            node_id = cell.source_node_id or cell.name
+            if not node_id:
+                continue
+            node_frames.setdefault(node_id, set()).add(int(frame_index))
+            parent_id = cell.source_parent_id
+            if parent_id and parent_id != node_id:
+                children_by_parent.setdefault(parent_id, set()).add(node_id)
+                parent_frames.setdefault(parent_id, set()).add(int(frame_index))
+        repeated_tracks = sum(1 for frames in node_frames.values() if len(frames) >= 2)
+        recorded_divisions = sum(
+            1 for children in children_by_parent.values() if len(children) >= 2
+        )
+        explicit_parent_data = bool(normalized_fields & explicit_parent_fields) and bool(
+            children_by_parent
+        )
+        if explicit_parent_data and repeated_tracks:
+            return True, "Explicit parent fields found, multi frame lineage repair enabled"
+        if repeated_tracks and recorded_divisions:
+            return True, "Repeated tracks and encoded division branches found"
+        if not repeated_tracks:
+            return False, "Every frame appears independent, no repeated cell tracks were found"
+        return False, "Repeated cells exist but no parent and daughter division structure was found"
+
+    def _refresh_lineage_repair_ui(self) -> None:
+        if not hasattr(self, "lineage_repair_status"):
+            return
+        if self._gallery_lineage_editable:
+            if self._lineage_repair_messages:
+                text = self._lineage_repair_messages[-1]
+            else:
+                text = "Lineage ready. Copy cell, click missing daughter position, then paste."
+        else:
+            text = f"Lineage repair disabled. {self._gallery_lineage_reason}."
+        self.lineage_repair_status.setText(text)
+        self.lineage_repair_status.setToolTip(self._gallery_lineage_reason)
+        self.lineage_repair_undo_button.setEnabled(bool(self._lineage_repair_undo_stack))
 
     def _refresh_multi_frame_save_mode_ui(self, _index: int = -1) -> None:
         if not hasattr(self, "multi_frame_save_mode_combo"):
@@ -10376,6 +10982,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             cell.theta_z,
         )
 
+    @staticmethod
+    def _gallery_cell_identity(cell: ManualCell) -> tuple[str, str, str]:
+        return (
+            cell.name,
+            cell.source_node_id,
+            cell.source_parent_id,
+        )
+
     def _modified_gallery_cells(self) -> list[ManualCell]:
         return [
             cell
@@ -10389,15 +11003,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for frame_index, frame_cells in self._sequence_editable_cells_by_index.items():
             for cell in frame_cells:
                 if cell.source_csv_row < 0:
+                    modified.setdefault(frame_index, []).append(cell)
                     continue
                 original = self._gallery_result_original_geometry.get(cell.source_csv_row)
-                if original is None or not np.allclose(
+                original_identity = self._gallery_result_original_identity.get(cell.source_csv_row)
+                if (
+                    original is None
+                    or original_identity != self._gallery_cell_identity(cell)
+                    or not np.allclose(
                     np.asarray(self._gallery_cell_geometry(cell), dtype=float),
                     np.asarray(original, dtype=float),
                     rtol=0.0,
                     atol=5.0e-7,
+                    )
                 ):
                     modified.setdefault(frame_index, []).append(cell)
+        for source_row in self._gallery_deleted_source_rows:
+            frame_index = self._gallery_source_row_frame_index.get(source_row)
+            if frame_index is not None:
+                modified.setdefault(frame_index, [])
         return modified
 
     @staticmethod
@@ -10501,6 +11125,54 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         z_scale = self.z_display_scale()
         physical_output = _normalized_csv_key("minorRadius") in field_by_key
+        frame_file = next(
+            (
+                path.name
+                for index, path in enumerate(self.volume_paths)
+                if _frame_number_from_path(path, index) == int(cell.frame)
+            ),
+            "",
+        )
+        if frame_file:
+            set_value(("file", "filename", "image", "frame_file"), frame_file)
+        set_value(("name",), cell.name)
+        set_value(
+            ("node_id", "nodeId", "cell_id", "cellId", "track_id", "trackId", "id"),
+            cell.source_node_id or cell.name,
+        )
+        set_value(
+            (
+                "parent_id",
+                "parentId",
+                "parent_track_id",
+                "parentTrackId",
+                "track_parent_id",
+                "trackParentId",
+                "mother_id",
+                "motherId",
+                "parent_name",
+                "parentName",
+                "predecessor",
+                "parent",
+            ),
+            cell.source_parent_id,
+        )
+        set_value(
+            (
+                "lineage_root",
+                "lineageRoot",
+                "lineage_id",
+                "lineageId",
+                "lineage",
+                "root_id",
+                "rootId",
+                "founder_id",
+                "founderId",
+                "family_id",
+                "familyId",
+            ),
+            cell.lineage_root_id,
+        )
         set_value(("x",), cell.x)
         set_value(("y",), cell.y)
         set_value(("z",), cell.z * z_scale if physical_output else cell.z)
@@ -10514,37 +11186,147 @@ class InitialStateBuilder(QtWidgets.QWidget):
         set_value(("theta_x", "thetaX"), cell.theta_x)
         set_value(("theta_y", "thetaY"), cell.theta_y)
         set_value(("theta_z", "thetaZ"), cell.theta_z)
+        return self._updated_gallery_lineage_fields(cell, updated, fieldnames)
+
+    def _updated_gallery_lineage_fields(
+        self,
+        cell: ManualCell,
+        row: dict[str, str],
+        fieldnames: list[str],
+    ) -> dict[str, str]:
+        updated = dict(row)
+        field_by_key = {_normalized_csv_key(field): field for field in fieldnames}
+        cell_type_field = field_by_key.get("celltype")
+        cell_age_field = field_by_key.get("cellage")
+        if cell_type_field is not None:
+            updated[cell_type_field] = cell.lineage_cell_type
+        if cell_age_field is not None:
+            updated[cell_age_field] = str(max(1, int(cell.lineage_age)))
         return updated
+
+    @staticmethod
+    def _ensure_gallery_lineage_fieldnames(fieldnames: list[str]) -> list[str]:
+        result = list(fieldnames)
+        normalized = {_normalized_csv_key(field) for field in result}
+        if "celltype" not in normalized:
+            result.append("cellType")
+        if "cellage" not in normalized:
+            result.append("cellAge")
+        return result
 
     def _overwrite_multi_frame_source(
         self,
         modified: list[ManualCell],
         timestamp: str,
-    ) -> tuple[int, Path | None]:
+    ) -> tuple[int, int, int, Path | None]:
         source = self._gallery_result_source
         if source is None:
             raise ValueError("No multi frame CSV is loaded.")
-        if not modified:
-            return 0, None
+        deleted_rows = set(self._gallery_deleted_source_rows)
+        if not modified and not deleted_rows and not self._lineage_columns_need_save:
+            return 0, 0, 0, None
         fieldnames, rows = self._read_current_gallery_source()
+        if self._gallery_lineage_editable:
+            fieldnames = self._ensure_gallery_lineage_fieldnames(fieldnames)
+            self._assign_gallery_lineage_ages()
         updated_indices: dict[int, ManualCell] = {}
+        cells_by_source_index: dict[int, ManualCell] = {}
+        new_after_template: dict[int, list[ManualCell]] = {}
+        new_without_template: list[ManualCell] = []
+        for frame_cells in self._sequence_editable_cells_by_index.values():
+            for cell in frame_cells:
+                if cell.source_csv_row >= 0:
+                    cells_by_source_index[int(cell.source_csv_row)] = cell
         for cell in modified:
+            if cell.source_csv_row < 0:
+                template_row = int(cell.source_template_csv_row)
+                if 0 <= template_row < len(rows):
+                    new_after_template.setdefault(template_row, []).append(cell)
+                else:
+                    new_without_template.append(cell)
+                continue
             row_index = self._resolve_gallery_source_row_index(cell, rows)
             if row_index in updated_indices:
                 raise ValueError(f"More than one editable cell points to CSV row {row_index + 2}.")
-            rows[row_index] = self._updated_gallery_source_row(cell, rows[row_index], fieldnames)
             updated_indices[row_index] = cell
+        output_rows: list[dict[str, str]] = []
+        for source_index, source_row in enumerate(rows):
+            if source_index not in deleted_rows:
+                cell = updated_indices.get(source_index)
+                output_row = (
+                    self._updated_gallery_source_row(cell, source_row, fieldnames)
+                    if cell is not None
+                    else dict(source_row)
+                )
+                if self._gallery_lineage_editable:
+                    lineage_cell = cell or cells_by_source_index.get(source_index)
+                    if lineage_cell is not None:
+                        output_row = self._updated_gallery_lineage_fields(
+                            lineage_cell,
+                            output_row,
+                            fieldnames,
+                        )
+                output_rows.append(output_row)
+            for new_cell in new_after_template.get(source_index, []):
+                base = dict(source_row)
+                if "isTrash" in base:
+                    base["isTrash"] = "0"
+                output_rows.append(self._updated_gallery_source_row(new_cell, base, fieldnames))
+        for new_cell in new_without_template:
+            base = {field: "" for field in fieldnames}
+            if "isTrash" in base:
+                base["isTrash"] = "0"
+            output_rows.append(self._updated_gallery_source_row(new_cell, base, fieldnames))
         timestamped_copy = source.with_name(
             f"{source.stem}_{timestamp}{source.suffix or '.csv'}"
         )
-        self._atomic_write_csv_rows(timestamped_copy, fieldnames, rows)
-        self._atomic_write_csv_rows(source, fieldnames, rows)
+        self._atomic_write_csv_rows(timestamped_copy, fieldnames, output_rows)
+        self._atomic_write_csv_rows(source, fieldnames, output_rows)
         self._gallery_result_csv_fieldnames = fieldnames
-        for row_index, cell in updated_indices.items():
-            if 0 <= cell.source_csv_row < len(self._gallery_result_csv_rows):
-                self._gallery_result_csv_rows[cell.source_csv_row] = dict(rows[row_index])
-            self._gallery_result_original_geometry[cell.source_csv_row] = self._gallery_cell_geometry(cell)
-        return len(updated_indices), timestamped_copy
+        self._gallery_result_csv_rows = [dict(row) for row in output_rows]
+
+        def row_identity(row: dict[str, str]) -> tuple[str, str, str]:
+            return (
+                str(row.get("file", "")).strip(),
+                str(row.get("name", "")).strip(),
+                _csv_alias_value(
+                    row,
+                    ("node_id", "nodeId", "cell_id", "cellId", "track_id", "trackId", "id"),
+                ),
+            )
+
+        available_rows: dict[tuple[str, str, str], list[int]] = {}
+        for row_index, row in enumerate(output_rows):
+            available_rows.setdefault(row_identity(row), []).append(row_index)
+        self._gallery_result_original_geometry = {}
+        self._gallery_result_original_identity = {}
+        self._gallery_source_row_frame_index = {}
+        rebuilt_flat: list[tuple[int, ManualCell]] = []
+        for frame_index, frame_cells in self._sequence_editable_cells_by_index.items():
+            frame_file = self.volume_paths[frame_index].name
+            for cell in frame_cells:
+                key = (frame_file, cell.name, cell.source_node_id if any(
+                    _normalized_csv_key(field) in {
+                        "nodeid", "cellid", "trackid", "id"
+                    }
+                    for field in fieldnames
+                ) else "")
+                candidates = available_rows.get(key, [])
+                if not candidates:
+                    raise ValueError(f"Cannot map saved CSV row back to cell {cell.name}.")
+                cell.source_csv_row = candidates.pop(0)
+                cell.source_template_csv_row = cell.source_csv_row
+                self._gallery_result_original_geometry[cell.source_csv_row] = self._gallery_cell_geometry(cell)
+                self._gallery_result_original_identity[cell.source_csv_row] = self._gallery_cell_identity(cell)
+                self._gallery_source_row_frame_index[cell.source_csv_row] = frame_index
+                rebuilt_flat.append((frame_index, cell))
+        self._gallery_result_cells = rebuilt_flat
+        self._gallery_deleted_source_rows.clear()
+        self._lineage_repair_undo_stack.clear()
+        self._lineage_columns_need_save = False
+        self._refresh_lineage_repair_ui()
+        added_count = sum(len(cells) for cells in new_after_template.values()) + len(new_without_template)
+        return len(updated_indices), added_count, len(deleted_rows), timestamped_copy
 
     def _single_frame_gallery_rows(
         self,
@@ -10563,6 +11345,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if cell.source_csv_row >= 0:
                 row_index = self._resolve_gallery_source_row_index(cell, source_rows)
                 base = source_rows[row_index]
+            elif 0 <= cell.source_template_csv_row < len(source_rows):
+                base = dict(source_rows[cell.source_template_csv_row])
+                base["file"] = current_file
+                base["name"] = cell.name
+                if "isTrash" in base:
+                    base["isTrash"] = "0"
             else:
                 base = {field: "" for field in fieldnames}
                 base["file"] = current_file
@@ -10578,6 +11366,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         timestamp: str,
     ) -> list[Path]:
         fieldnames, source_rows = self._read_current_gallery_source()
+        if self._gallery_lineage_editable:
+            fieldnames = self._ensure_gallery_lineage_fieldnames(fieldnames)
+            self._assign_gallery_lineage_ages()
         output_dir = Path(self.output_dir.text()).expanduser()
         output_dir.mkdir(parents=True, exist_ok=True)
         source_name = re.sub(
@@ -10616,17 +11407,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
         mode = str(self.multi_frame_save_mode_combo.currentData() or "single")
         modified_by_index = self._modified_gallery_cells_by_index()
         modified = [cell for cells in modified_by_index.values() for cell in cells]
+        deleted_count = len(self._gallery_deleted_source_rows)
+        structural_count = len(modified) + deleted_count
+        writes_lineage_columns = self._gallery_lineage_editable and self._lineage_columns_need_save
         timestamp = self._multi_frame_save_timestamp()
-        if mode in {"overwrite", "both"} and modified:
+        if mode in {"overwrite", "both"} and (structural_count or writes_lineage_columns):
+            lineage_note = (
+                "\nThe derived cellType and cellAge columns will also be written for every lineage row."
+                if writes_lineage_columns
+                else ""
+            )
             answer = QtWidgets.QMessageBox.warning(
                 self,
                 "Overwrite multi frame CSV",
                 (
-                    f"This will update {len(modified)} edited cell row(s) across "
+                    f"This will write {len(modified)} changed or new cell row(s), remove "
+                    f"{deleted_count} row(s), across "
                     f"{len(modified_by_index)} frame(s) inside:\n"
                     f"{self._gallery_result_source}\n\n"
                     "A full timestamped copy will be saved beside source first. "
-                    "Lineage columns and untouched rows remain unchanged. Continue?"
+                    "Untouched geometry rows remain unchanged."
+                    f"{lineage_note}\nContinue?"
                 ),
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
                 QtWidgets.QMessageBox.Cancel,
@@ -10635,9 +11436,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return
         try:
             if mode in {"overwrite", "both"}:
-                overwritten, full_copy = self._overwrite_multi_frame_source(modified, timestamp)
+                overwritten, added, deleted, full_copy = self._overwrite_multi_frame_source(
+                    modified, timestamp
+                )
             else:
-                overwritten, full_copy = 0, None
+                overwritten, added, deleted, full_copy = 0, 0, 0, None
             export_indices = sorted(modified_by_index)
             if not export_indices:
                 export_indices = [self.current_volume_index]
@@ -10655,9 +11458,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         result_lines: list[str] = []
         if mode in {"overwrite", "both"}:
             result_lines.append(
-                f"Updated {overwritten} edited cell row(s) in source CSV."
-                if overwritten
-                else "Source CSV already matched the editable cells, no geometry row needed updating."
+                f"Updated {overwritten} row(s), added {added} row(s), and removed "
+                f"{deleted} row(s) in source CSV."
+                if overwritten or added or deleted
+                else (
+                    "Saved derived cellType and cellAge for the complete lineage CSV."
+                    if writes_lineage_columns
+                    else "Source CSV already matched the editable cells, no row needed updating."
+                )
             )
             if full_copy is not None:
                 result_lines.append(f"Timestamped full copy:\n{full_copy}")
