@@ -1040,6 +1040,8 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._corner_widgets: list[QtWidgets.QWidget] = []
         self._center_overlay_widget: QtWidgets.QWidget | None = None
         self._top_right_panel_widget: QtWidgets.QWidget | None = None
+        self._top_left_button_widget: QtWidgets.QWidget | None = None
+        self._top_left_panel_widget: QtWidgets.QWidget | None = None
 
     def set_corner_widget(self, widget: QtWidgets.QWidget) -> None:
         self.set_corner_widgets(widget)
@@ -1090,11 +1092,35 @@ class ViewerHostFrame(QtWidgets.QFrame):
         widget.move(max(margin, self.width() - widget.width() - margin), 50)
         widget.raise_()
 
+    def set_top_left_widgets(
+        self,
+        button: QtWidgets.QWidget,
+        panel: QtWidgets.QWidget,
+    ) -> None:
+        self._top_left_button_widget = button
+        self._top_left_panel_widget = panel
+        button.setParent(self)
+        panel.setParent(self)
+        self.position_top_left_widgets()
+
+    def position_top_left_widgets(self) -> None:
+        button = self._top_left_button_widget
+        panel = self._top_left_panel_widget
+        if button is None or panel is None:
+            return
+        margin = 10
+        button.move(margin, margin)
+        panel.adjustSize()
+        panel.move(margin, margin + button.height() + 10)
+        button.raise_()
+        panel.raise_()
+
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         self.position_corner_widget()
         self.position_center_overlay_widget()
         self.position_top_right_panel_widget()
+        self.position_top_left_widgets()
 
 
 class FullscreenToolButton(QtWidgets.QToolButton):
@@ -2936,7 +2962,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         opacity_value_row.addWidget(self.ellipsoid_opacity)
         opacity_layout.addLayout(opacity_value_row)
         opacity_layout.addWidget(self.ellipsoid_opacity_slider)
-        self.ellipsoid_visibility_button = QtWidgets.QPushButton("Hide Ellipsoid Shells")
+        self.ellipsoid_visibility_button = QtWidgets.QPushButton("Hide shells")
         self.ellipsoid_visibility_button.setCheckable(True)
         self.ellipsoid_visibility_button.setChecked(True)
         self.ellipsoid_visibility_button.clicked.connect(self.toggle_ellipsoid_shells)
@@ -2950,7 +2976,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.selected_shell_when_hidden_button.toggled.connect(
             self.toggle_selected_shell_when_hidden
         )
-        self.center_visibility_button = QtWidgets.QPushButton("Hide Cell Centers")
+        self.center_visibility_button = QtWidgets.QPushButton("Hide centers")
         self.center_visibility_button.setCheckable(True)
         self.center_visibility_button.setChecked(True)
         self.center_visibility_button.clicked.connect(self.toggle_cell_centers)
@@ -3281,6 +3307,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.multi_frame_save_widget.hide()
         save_layout.addWidget(self.multi_frame_save_widget)
         self._refresh_multi_frame_save_mode_ui()
+
+        # Voxel controls live inside the canvas overlay.  Keep the same widgets
+        # and signal connections, while removing the duplicate left panel copy.
+        self.voxel_display_overlay_body = voxel_group.body
+        self.voxel_display_overlay_body.setParent(self)
+        self.voxel_display_overlay_body.hide()
+        controls.removeWidget(voxel_group)
+        voxel_group.hide()
+        self.control_sections.pop("voxel_display", None)
         controls.addStretch(1)
         for section_key in ("manual_cell", "selected_ellipsoid", "cell_list"):
             self.control_sections[section_key].set_expanded(False)
@@ -3302,6 +3337,65 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host_layout = QtWidgets.QVBoxLayout(self.viewer_host)
         self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
         self.viewer_host_layout.addWidget(self.workspace_status, 1)
+
+        self.voxel_display_toggle_button = QtWidgets.QToolButton(self.viewer_host)
+        self.voxel_display_toggle_button.setObjectName("VoxelDisplayToggleButton")
+        self.voxel_display_toggle_button.setFixedSize(30, 30)
+        self.voxel_display_toggle_button.setCheckable(True)
+        voxel_panel_open = str(
+            self.settings.value("initializer/voxel_display_panel_open", "true")
+        ).lower() not in {"0", "false", "no"}
+        self.voxel_display_toggle_button.setChecked(voxel_panel_open)
+        self.voxel_display_toggle_button.clicked.connect(self.toggle_voxel_display_panel)
+
+        self.voxel_display_panel = QtWidgets.QFrame(self.viewer_host)
+        self.voxel_display_panel.setObjectName("VoxelDisplayPanel")
+        self.voxel_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        self.voxel_display_panel.setFixedWidth(420)
+        self.voxel_display_panel.setStyleSheet(
+            "QFrame#VoxelDisplayPanel { "
+            "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(35, 43, 56, 205), stop:0.5 rgba(15, 21, 31, 184), "
+            "stop:1 rgba(28, 35, 48, 198)); "
+            "border: 1px solid rgba(232, 239, 248, 82); border-radius: 12px; } "
+            "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); } "
+            "QPushButton { color: rgba(247, 249, 252, 238); "
+            "background-color: rgba(76, 86, 103, 122); "
+            "border: 1px solid rgba(235, 241, 249, 62); border-radius: 6px; "
+            "padding: 3px 9px; font-weight: 600; } "
+            "QPushButton:hover { background-color: rgba(93, 112, 140, 160); }"
+        )
+        voxel_panel_shadow = QtWidgets.QGraphicsDropShadowEffect(self.voxel_display_panel)
+        voxel_panel_shadow.setBlurRadius(24.0)
+        voxel_panel_shadow.setOffset(0.0, 5.0)
+        voxel_panel_shadow.setColor(QtGui.QColor(0, 0, 0, 145))
+        self.voxel_display_panel.setGraphicsEffect(voxel_panel_shadow)
+        voxel_panel_layout = QtWidgets.QVBoxLayout(self.voxel_display_panel)
+        voxel_panel_layout.setContentsMargins(12, 9, 12, 11)
+        voxel_panel_layout.setSpacing(5)
+        voxel_overlay_title = QtWidgets.QLabel("Voxel and display")
+        voxel_overlay_title.setStyleSheet("font-weight: 650; font-size: 14px;")
+        voxel_panel_layout.addWidget(voxel_overlay_title)
+        self.voxel_display_overlay_body.setParent(self.voxel_display_panel)
+        self.voxel_display_overlay_body.show()
+        voxel_panel_layout.addWidget(self.voxel_display_overlay_body)
+        voxel_form.setContentsMargins(0, 2, 0, 0)
+        voxel_form.setVerticalSpacing(6)
+        voxel_form.setHorizontalSpacing(8)
+        for compact_button in (
+            self.ellipsoid_visibility_button,
+            self.center_visibility_button,
+            self.fine_shape_visibility_button,
+        ):
+            compact_button.setMinimumWidth(132)
+            compact_button.setMaximumWidth(168)
+            compact_button.setMinimumHeight(28)
+            compact_button.setSizePolicy(
+                QtWidgets.QSizePolicy.Fixed,
+                QtWidgets.QSizePolicy.Fixed,
+            )
+        self.voxel_display_panel.setVisible(voxel_panel_open)
+
         self.workspace_camera_button = CameraViewToolButton(self.viewer_host)
         self.workspace_camera_button.setObjectName("WorkspaceCameraButton")
         self.workspace_camera_button.setFixedSize(30, 30)
@@ -3436,6 +3530,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.dataset_display_toggle_button,
         )
         self.viewer_host.set_top_right_panel_widget(self.dataset_display_panel)
+        self.viewer_host.set_top_left_widgets(
+            self.voxel_display_toggle_button,
+            self.voxel_display_panel,
+        )
+        self._refresh_voxel_display_toggle()
         self._refresh_dataset_display_toggle()
         self.rotation_mode_feedback = QtWidgets.QLabel(self.viewer_host)
         self.rotation_mode_feedback.setObjectName("RotationModeFeedback")
@@ -8487,6 +8586,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if hasattr(self, "viewer_host"):
             self.viewer_host.position_corner_widget()
 
+    def toggle_voxel_display_panel(self, visible: bool | None = None) -> None:
+        if visible is None:
+            visible = self.voxel_display_panel.isHidden()
+        visible = bool(visible)
+        self.voxel_display_panel.setVisible(visible)
+        self.voxel_display_toggle_button.setChecked(visible)
+        self.settings.setValue("initializer/voxel_display_panel_open", visible)
+        self.settings.sync()
+        self._refresh_voxel_display_toggle()
+        self.viewer_host.position_top_left_widgets()
+
+    def _refresh_voxel_display_toggle(self) -> None:
+        visible = not self.voxel_display_panel.isHidden()
+        self.voxel_display_toggle_button.setArrowType(
+            QtCore.Qt.DownArrow if visible else QtCore.Qt.RightArrow
+        )
+        action = "Hide voxel and display controls" if visible else "Show voxel and display controls"
+        self.voxel_display_toggle_button.setToolTip(action)
+        self.voxel_display_toggle_button.setAccessibleName(action)
+
     def toggle_dataset_display_panel(self, visible: bool | None = None) -> None:
         if visible is None:
             visible = self.dataset_display_panel.isHidden()
@@ -9031,11 +9150,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             shells_visible, centers_visible, selected_shell_enabled, fine_shape_visible = saved
             self.ellipsoid_visibility_button.setChecked(shells_visible)
             self.ellipsoid_visibility_button.setText(
-                "Hide Ellipsoid Shells" if shells_visible else "Show Ellipsoid Shells"
+                "Hide shells" if shells_visible else "Show shells"
             )
             self.center_visibility_button.setChecked(centers_visible)
             self.center_visibility_button.setText(
-                "Hide Cell Centers" if centers_visible else "Show Cell Centers"
+                "Hide centers" if centers_visible else "Show centers"
             )
             self.selected_shell_when_hidden_button.setChecked(selected_shell_enabled)
             self._set_overlay_compare_controls_enabled(True)
@@ -9066,9 +9185,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             fine_shape_visible,
         )
         self.ellipsoid_visibility_button.setChecked(False)
-        self.ellipsoid_visibility_button.setText("Show Ellipsoid Shells")
+        self.ellipsoid_visibility_button.setText("Show shells")
         self.center_visibility_button.setChecked(False)
-        self.center_visibility_button.setText("Show Cell Centers")
+        self.center_visibility_button.setText("Show centers")
         self.selected_shell_when_hidden_button.setChecked(False)
         self._set_overlay_compare_controls_enabled(False)
         self._set_overlay_compare_button_state(True)
@@ -9101,7 +9220,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def toggle_ellipsoid_shells(self) -> None:
         visible = self._ellipsoid_shells_visible()
-        self.ellipsoid_visibility_button.setText("Hide Ellipsoid Shells" if visible else "Show Ellipsoid Shells")
+        self.ellipsoid_visibility_button.setText("Hide shells" if visible else "Show shells")
         if self.napari_viewer is not None:
             if visible:
                 for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
@@ -9124,7 +9243,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def toggle_cell_centers(self) -> None:
         visible = self._cell_centers_visible()
-        self.center_visibility_button.setText("Hide Cell Centers" if visible else "Show Cell Centers")
+        self.center_visibility_button.setText("Hide centers" if visible else "Show centers")
         self._apply_center_point_style_to_layers()
 
     def set_center_point_size_from_slider(self, value: int) -> None:

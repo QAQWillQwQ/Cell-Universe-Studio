@@ -678,7 +678,8 @@ def stylesheet(theme: Theme) -> str:
 
     QToolButton#WorkspaceCameraButton,
     QToolButton#WorkspaceNapariToolsButton,
-    QToolButton#WorkspaceFullscreenButton {{
+    QToolButton#WorkspaceFullscreenButton,
+    QToolButton#VoxelDisplayToggleButton {{
         background: {theme.panel};
         color: {theme.text};
         border: 1px solid {theme.border_strong};
@@ -696,9 +697,15 @@ def stylesheet(theme: Theme) -> str:
         border-color: {theme.accent};
     }}
 
+    QToolButton#VoxelDisplayToggleButton:checked {{
+        background: {theme.button_hover};
+        border-color: {theme.accent};
+    }}
+
     QToolButton#WorkspaceCameraButton:hover,
     QToolButton#WorkspaceNapariToolsButton:hover,
-    QToolButton#WorkspaceFullscreenButton:hover {{
+    QToolButton#WorkspaceFullscreenButton:hover,
+    QToolButton#VoxelDisplayToggleButton:hover {{
         background: {theme.button_hover};
         border-color: {theme.accent};
     }}
