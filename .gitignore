@@ -13,4 +13,5 @@ dist/
 *.egg-info/
 Dist/
 output/
+.recovery/
 *.log

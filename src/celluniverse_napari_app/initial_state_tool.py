@@ -150,8 +150,7 @@ INITIALIZER_RECOVERY_VERSION = 1
 # Keep drag and rotation drawing on the fast path.  Edits become dirty right
 # away, then the small recovery JSON is written once interaction has been idle
 # briefly instead of being written for every mouse-move event.
-INITIALIZER_RECOVERY_DEBOUNCE_MS = 450
-INITIALIZER_RECOVERY_HEARTBEAT_MS = 2000
+INITIALIZER_RECOVERY_DEBOUNCE_MS = 2000
 AUTO_CONFIG_SETTINGS_KEY = "initial_state/last_auto_config"
 DROSOPHILA_ANNOTATION_SETTINGS_KEY = "initial_state/drosophila_annotation_source"
 DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = Path(
@@ -2622,6 +2621,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._manual_voxel_axes: set[str] = set()
         self._initializer_saved_fingerprint = ""
         self._last_recovery_draft_fingerprint = ""
+        self._recovery_write_error_fingerprint = ""
         self._initializer_dirty_pending = False
         self._recovery_restore_in_progress = False
         self._close_approved = False
@@ -2655,10 +2655,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._recovery_autosave_timer.setSingleShot(True)
         self._recovery_autosave_timer.setInterval(INITIALIZER_RECOVERY_DEBOUNCE_MS)
         self._recovery_autosave_timer.timeout.connect(self._flush_initializer_recovery_draft)
-        self._recovery_heartbeat_timer = QtCore.QTimer(self)
-        self._recovery_heartbeat_timer.setInterval(INITIALIZER_RECOVERY_HEARTBEAT_MS)
-        self._recovery_heartbeat_timer.timeout.connect(self._heartbeat_initializer_recovery)
-        self._recovery_heartbeat_timer.start()
         app = QtWidgets.QApplication.instance()
         if app is not None:
             self._recovery_application = app
@@ -3580,6 +3576,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _initializer_recovery_path(self) -> Path:
         """Return the small, durable recovery file used for unsaved edits."""
+        configured_directory = os.environ.get("CELL_GENESIS_RECOVERY_DIR", "").strip()
+        if configured_directory:
+            return (
+                Path(configured_directory).expanduser()
+                / f"initializer_unsaved_{self._workspace_id}.json"
+            )
         app_data = QtCore.QStandardPaths.writableLocation(
             QtCore.QStandardPaths.AppDataLocation
         )
@@ -3727,14 +3729,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 save_file.cancelWriting()
             except (AttributeError, RuntimeError):
                 pass
-            self._log_napari_error("write_initializer_recovery_draft", exc)
+            if fingerprint != self._recovery_write_error_fingerprint:
+                self._log_napari_error("write_initializer_recovery_draft", exc)
+            self._recovery_write_error_fingerprint = fingerprint
+            self._last_recovery_draft_fingerprint = fingerprint
+            self._initializer_dirty_pending = False
             return False
+        self._recovery_write_error_fingerprint = ""
         self._last_recovery_draft_fingerprint = fingerprint
         self._initializer_dirty_pending = False
         return True
-
-    def _heartbeat_initializer_recovery(self) -> None:
-        self._flush_initializer_recovery_draft()
 
     def _flush_initializer_recovery_when_inactive(self, state) -> None:
         inactive_states = {QtCore.Qt.ApplicationInactive}
@@ -4021,7 +4025,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         finally:
             self._recovery_restore_in_progress = False
 
-        self._mark_initializer_dirty(immediate=True)
+        self._mark_initializer_dirty()
         if unavailable_source:
             QtWidgets.QMessageBox.warning(
                 self,
@@ -4109,7 +4113,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._flush_initializer_recovery_draft(force=True)
         self._recovery_autosave_timer.stop()
-        self._recovery_heartbeat_timer.stop()
         if self._recovery_application is not None:
             try:
                 self._recovery_application.aboutToQuit.disconnect(
@@ -4221,6 +4224,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._drop_event_filter_installed = True
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        if self._prepare_napari_wheel_zoom(watched, event):
+            return True
         if self._handle_rotation_canvas_event(watched, event):
             return True
         if event.type() == QtCore.QEvent.KeyPress:
@@ -4250,6 +4255,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._load_tiff_mime_with_error_dialog(event.mimeData())
                 return True
         return super().eventFilter(watched, event)
+
+    def _prepare_napari_wheel_zoom(
+        self,
+        watched: QtCore.QObject,
+        event: QtCore.QEvent,
+    ) -> bool:
+        """Make wheel zoom camera owned and never let it edit control points."""
+        if (
+            watched is not getattr(self, "_napari_rotation_canvas", None)
+            or event.type() != QtCore.QEvent.Wheel
+            or self.napari_viewer is None
+        ):
+            return False
+        self._stop_control_drag()
+        if self._interaction_mode != "view":
+            self.set_interaction_mode("view")
+        else:
+            self._activate_view_layer()
+        return False
 
     def _accepts_global_drop_for(self, watched: QtCore.QObject) -> bool:
         if not self.isVisible():
@@ -6595,7 +6619,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_input_path = None
         self._mark_background_rings_dirty()
         self._reload_list(select=min(self.selected_index, len(self.cells) - 1))
-        self._mark_initializer_dirty(immediate=True)
+        self._mark_initializer_dirty()
         self._append_auto_log(f"Cleaned {removed} auto detected cells.")
 
     def load_initial_csv(self, path: Path) -> None:
@@ -6775,7 +6799,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._mark_background_rings_dirty()
             self._reload_list(select=len(self.cells) - 1)
         self.set_interaction_mode("edit")
-        self._mark_initializer_dirty(immediate=True)
+        self._mark_initializer_dirty()
 
     def copy_selected_cell(self) -> bool:
         """Keep an editable cell template for keyboard paste without shared pair state."""
@@ -6836,7 +6860,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_background_rings_dirty()
         self._reload_list(select=len(self.cells) - 1)
         self.set_interaction_mode("edit")
-        self._mark_initializer_dirty(immediate=True)
+        self._mark_initializer_dirty()
         self._show_rotation_mode_feedback("Cell pasted", 850)
         return True
 
@@ -6968,7 +6992,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._remove_napari_layer("selected XYZ axes")
             self._remove_napari_layer("selected ellipsoid rings")
         self._mark_background_rings_dirty()
-        self._mark_initializer_dirty(immediate=True)
+        self._mark_initializer_dirty()
 
     def _candidate_center(self, fallback: tuple[float, float, float] | None = None) -> tuple[float, float, float]:
         if self.volume is None:
@@ -6986,7 +7010,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._set_cell_rotation_mode(False, show_feedback=False)
         cell.finalized = True
-        self._mark_initializer_dirty(immediate=True)
+        self._mark_initializer_dirty()
         if cell.category == "split" and cell.pair_id:
             for index, other in enumerate(self.cells):
                 if other.pair_id == cell.pair_id and other.name != cell.name and not other.finalized:
@@ -7000,7 +7024,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_cell_rotation_mode(False, show_feedback=False)
         deleted_name = self.cells[self.selected_index].name
         del self.cells[self.selected_index]
-        self._mark_initializer_dirty(immediate=True)
+        self._mark_initializer_dirty()
         self._mark_background_rings_dirty()
         self._stop_control_drag()
         if self.napari_viewer is not None:
@@ -7243,7 +7267,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.update_napari_edit_layers()
         if phase == "release":
             self._drag_mode = None
-            self._mark_initializer_dirty(immediate=True)
+            self._mark_initializer_dirty()
         else:
             self._mark_initializer_dirty()
 
@@ -7386,7 +7410,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._cell_to_controls()
         self._update_selected_list_item()
         self.update_napari_edit_layers()
-        self._mark_initializer_dirty(immediate=True)
+        self._mark_initializer_dirty()
 
     def scale_selected(self, delta: float) -> None:
         cell = self.selected_cell
@@ -7402,7 +7426,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._cell_to_controls()
         self._update_selected_list_item()
         self.update_napari_edit_layers()
-        self._mark_initializer_dirty(immediate=True)
+        self._mark_initializer_dirty()
 
     def _clamp_cell_to_volume(self, cell: ManualCell) -> None:
         if self.volume is None:
@@ -9302,16 +9326,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         data = np.asarray(self.napari_viewer.layers[layer_name].data, dtype=float)
         if data.ndim != 2 or data.shape[1] != 3:
             return
-        moved_index = self._detect_moved_control_index(data)
-        clamped = self._sync_selected_cell_from_control_layer(data, moved_index)
-        self._refresh_control_layer_data(clamped)
-        data = clamped
-        self._last_control_data = data.copy()
-        self._refresh_selected_ellipsoid_feedback(
-            fast=(self._dragging_control_point is not None),
-            ring_segments=DRAG_RING_SEGMENTS,
-            rings_per_axis=DRAG_RINGS_PER_AXIS,
-        )
+        # A layer data event is not proof of a user geometry edit. Napari can
+        # emit it while changing camera or Points interaction state. Only the
+        # explicit mouse drag generator may write center or axis lengths.
+        control_points, _colors, _sizes = self._selected_control_points()
+        canonical = np.asarray(control_points, dtype=np.float32)
+        if canonical.shape == data.shape and not np.allclose(
+            data,
+            canonical,
+            rtol=0.0,
+            atol=1.0e-6,
+        ):
+            self._refresh_control_layer_data(canonical)
+        self._last_control_data = canonical.astype(float, copy=True)
 
     def _sync_live_control_drag(self, moved_index: int | None = None, *, finalize: bool = False) -> None:
         if self._syncing_napari or self.napari_viewer is None:
@@ -9336,7 +9363,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             rings_per_axis=DRAG_RINGS_PER_AXIS if not finalize else SELECTED_RINGS_PER_AXIS,
         )
         if finalize:
-            self._mark_initializer_dirty(immediate=True)
+            self._mark_initializer_dirty()
             self._stop_control_drag()
         else:
             self._mark_initializer_dirty()
@@ -9707,7 +9734,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _finish_selected_cell_rotation_drag(self) -> None:
         if self._cell_rotation_drag_active:
             self._refresh_cell_rotation_drag(finalize=True)
-            self._mark_initializer_dirty(immediate=True)
+            self._mark_initializer_dirty()
         self._clear_cell_rotation_drag_state()
 
     def _on_selected_cell_rotation_drag(self, viewer, event):
@@ -9855,8 +9882,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._record_selected_cell_world_click(cell_index)
         self._select_existing_cell(cell_index)
-        self.set_interaction_mode("edit")
-        self._select_control_point(0)
+        # Selecting a cell only reveals its controls. Camera ownership remains
+        # unchanged so an immediate wheel gesture cannot become a Points edit.
+        self.set_interaction_mode("view")
 
     def _control_point_hit_index(self, event) -> int | None:
         if self.napari_viewer is None or not self._selected_shell_visible():
