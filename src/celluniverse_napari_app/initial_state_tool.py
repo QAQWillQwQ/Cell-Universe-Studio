@@ -6627,30 +6627,111 @@ class InitialStateBuilder(QtWidgets.QWidget):
         frame = self.frame_spin.value()
         with path.open("r", newline="", encoding="utf-8-sig") as handle:
             reader = csv.DictReader(handle)
-            required = {"cellType", "z", "y", "x"}
-            if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+            fieldnames = list(reader.fieldnames or ())
+            fields_by_key = {
+                _normalized_csv_key(field): field for field in fieldnames
+            }
+
+            def resolve_column(*aliases: str) -> str | None:
+                for alias in aliases:
+                    field = fields_by_key.get(_normalized_csv_key(alias))
+                    if field is not None:
+                        return field
+                return None
+
+            columns = {
+                "name": resolve_column(
+                    "name", "cellName", "cellId", "cell_id", "id",
+                    "label", "trackId", "track_id", "objectId",
+                ),
+                "file": resolve_column("file", "filePath", "filename", "image", "frameFile"),
+                "cell_type": resolve_column("cellType", "type", "cellCategory", "class"),
+                "manual_category": resolve_column("manualCategory", "category"),
+                "x": resolve_column(
+                    "x", "centerX", "centreX", "centroidX", "positionX",
+                    "posX", "xCoordinate", "coordX",
+                ),
+                "y": resolve_column(
+                    "y", "centerY", "centreY", "centroidY", "positionY",
+                    "posY", "yCoordinate", "coordY",
+                ),
+                "z": resolve_column(
+                    "z", "centerZ", "centreZ", "centroidZ", "positionZ",
+                    "posZ", "zCoordinate", "coordZ",
+                ),
+                "display_z": resolve_column("displayZ", "voxelZ", "rawZ"),
+                "a": resolve_column(
+                    "aRadius", "majorRadius", "radiusA", "axisA",
+                    "semiAxisA", "majorAxis", "radiusX",
+                ),
+                "b": resolve_column(
+                    "bRadius", "middleRadius", "radiusB", "axisB",
+                    "semiAxisB", "intermediateRadius", "radiusY",
+                ),
+                "c": resolve_column(
+                    "cRadius", "minorRadius", "radiusC", "axisC",
+                    "semiAxisC", "minorAxis", "radiusZ",
+                ),
+                "display_c": resolve_column("displayCRadius", "displayRadiusC", "rawCRadius"),
+                "theta_x": resolve_column("theta_x", "thetaX", "rotationX", "angleX"),
+                "theta_y": resolve_column("theta_y", "thetaY", "rotationY", "angleY"),
+                "theta_z": resolve_column("theta_z", "thetaZ", "rotationZ", "angleZ"),
+                "pair_id": resolve_column("pairId", "pair_id"),
+                "pair_role": resolve_column("pairRole", "pair_role"),
+                "finalized": resolve_column("finalized", "isFinalized"),
+                "is_trash": resolve_column("isTrash", "trash"),
+                "notes": resolve_column("notes", "note", "comment"),
+                "voxel_x": resolve_column("voxel_size_x", "voxelSizeX", "pixelSizeX"),
+                "voxel_y": resolve_column("voxel_size_y", "voxelSizeY", "pixelSizeY"),
+                "voxel_z": resolve_column("voxel_size_z", "voxelSizeZ", "pixelSizeZ"),
+            }
+            required_semantics = {
+                "cell name or id": "name",
+                "X center": "x",
+                "Y center": "y",
+                "Z center": "z",
+                "first axis length": "a",
+                "second axis length": "b",
+                "third axis length": "c",
+            }
+            missing = [
+                label for label, key in required_semantics.items() if columns[key] is None
+            ]
+            if missing:
                 QtWidgets.QMessageBox.warning(
                     self,
                     "Invalid CSV",
-                    "Initial CSV must contain cellType,z,y,x columns.",
+                    "Initial CSV is missing required 3D information:\n"
+                    + ", ".join(missing)
+                    + "\n\nAvailable columns:\n"
+                    + (", ".join(fieldnames) if fieldnames else "none"),
                 )
                 return
             rows = list(reader)
-            fieldnames = set(reader.fieldnames)
         if not rows:
             QtWidgets.QMessageBox.warning(self, "Empty CSV", "The selected Initial CSV has no cell rows.")
             return
 
+        def text(row: dict[str, str], key: str) -> str:
+            field = columns.get(key)
+            return str(row.get(field, "") or "").strip() if field else ""
+
         def number(row: dict[str, str], *keys: str, default: float) -> float:
             for key in keys:
-                value = (row.get(key) or "").strip()
+                value = text(row, key)
                 if value:
-                    return float(value)
+                    parsed = float(value)
+                    if not math.isfinite(parsed):
+                        raise ValueError(f"{key} contains a non finite number")
+                    return parsed
             return default
 
         first = rows[0]
         try:
-            saved_voxels = tuple(number(first, f"voxel_size_{axis}", default=0.0) for axis in ("x", "y", "z"))
+            saved_voxels = tuple(
+                number(first, f"voxel_{axis}", default=0.0)
+                for axis in ("x", "y", "z")
+            )
             if all(value > 0.0 for value in saved_voxels):
                 for spin, value in zip((self.voxel_x, self.voxel_y, self.voxel_z), saved_voxels):
                     spin.blockSignals(True)
@@ -6659,52 +6740,67 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._manual_voxel_axes = {"x", "y", "z"}
                 self._voxel_scale_origin = "imported Initial CSV"
 
-            source_frame = (first.get("file") or first.get("filePath") or "").strip()
+            source_frame = text(first, "file")
             match = "".join(ch if ch.isdigit() else " " for ch in source_frame or path.stem).split()
             if match:
                 frame = int(match[-1])
                 self.frame_spin.setValue(frame)
 
             category_by_label = {value.casefold(): key for key, value in CATEGORY_LABELS.items()}
-            full_review_format = "displayCRadius" in fieldnames
-            old_review_format = "theta_x" in fieldnames and not full_review_format
+            full_review_format = columns["display_c"] is not None
+            old_review_format = columns["theta_x"] is not None and not full_review_format
             z_scale = self.z_display_scale()
             for row_index, row in enumerate(rows, start=1):
-                cell_type = (row.get("cellType") or "").strip()
-                category = category_by_label.get((row.get("manualCategory") or "").strip().casefold(), "")
+                cell_type = text(row, "cell_type")
+                category = category_by_label.get(text(row, "manual_category").casefold(), "")
                 if not category:
                     lowered = cell_type.lower()
                     category = "split" if "type 2" in lowered else "pre_split" if "type 3" in lowered else "mature"
-                prefix = {"mature": "M", "split": "S", "pre_split": "P"}[category]
-                default_name = f"{prefix}{row_index:03d}"
-                saved_c = number(row, "cRadius", "minorRadius", "radiusC", default=8.0)
-                display_c = number(row, "displayCRadius", default=saved_c)
+                cell_name = text(row, "name")
+                if not cell_name:
+                    raise ValueError(f"row {row_index + 1} has no cell name or id")
+                x = number(row, "x", default=math.nan)
+                y = number(row, "y", default=math.nan)
+                z = number(row, "display_z", "z", default=math.nan)
+                a = number(row, "a", default=math.nan)
+                b = number(row, "b", default=math.nan)
+                saved_c = number(row, "c", default=math.nan)
+                display_c = number(row, "display_c", default=saved_c)
                 if not full_review_format and not old_review_format:
                     display_c /= z_scale
-                finalized_text = (row.get("finalized") or "").strip()
+                geometry = (x, y, z, a, b, display_c)
+                if not all(math.isfinite(value) for value in geometry):
+                    raise ValueError(
+                        f"row {row_index + 1} has an empty or invalid XYZ or axis value"
+                    )
+                if min(a, b, display_c) <= 0.0:
+                    raise ValueError(
+                        f"row {row_index + 1} has an axis length that is not positive"
+                    )
+                finalized_text = text(row, "finalized")
                 loaded.append(
                     ManualCell(
-                        name=(row.get("name") or row.get("cellName") or default_name).strip(),
+                        name=cell_name,
                         frame=frame,
                         category=category,
-                        z=number(row, "displayZ", "z", default=0.0),
-                        y=number(row, "y", default=0.0),
-                        x=number(row, "x", default=0.0),
-                        a=number(row, "aRadius", "majorRadius", "radiusA", default=13.0),
-                        b=number(row, "bRadius", "radiusB", "middleRadius", "aRadius", default=13.0),
+                        z=z,
+                        y=y,
+                        x=x,
+                        a=a,
+                        b=b,
                         c=display_c,
                         theta_x=number(row, "theta_x", default=0.0),
                         theta_y=number(row, "theta_y", default=0.0),
                         theta_z=number(row, "theta_z", default=0.0),
-                        pair_id=(row.get("pairId") or "").strip(),
-                        pair_role=(row.get("pairRole") or "").strip(),
+                        pair_id=text(row, "pair_id"),
+                        pair_role=text(row, "pair_role"),
                         order=row_index,
                         finalized=(
                             finalized_text not in {"0", "false", "False"}
                             if finalized_text
-                            else (row.get("isTrash") or "0").strip() in {"0", "false", "False"}
+                            else (text(row, "is_trash") or "0") in {"0", "false", "False"}
                         ),
-                        notes=(row.get("notes") or f"loaded from {path.name}").strip(),
+                        notes=text(row, "notes") or f"loaded from {path.name}",
                     )
                 )
         except (TypeError, ValueError) as exc:
