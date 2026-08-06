@@ -1256,12 +1256,28 @@ class NapariToolsButton(QtWidgets.QToolButton):
 class OverlayVisibilityButton(QtWidgets.QToolButton):
     """Draw a compact icon for comparing the image with its cell overlays."""
 
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._observation_mode = ""
+
+    def set_observation_mode(self, mode: str) -> None:
+        self._observation_mode = str(mode)
+        self.update()
+
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         super().paintEvent(event)
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        color = self.palette().color(QtGui.QPalette.ButtonText)
-        color.setAlpha(225 if self.isChecked() else 165)
+        mode_colors = {
+            "edit": QtGui.QColor(184, 94, 255),
+            "centers": QtGui.QColor(62, 224, 132),
+            "combined": QtGui.QColor(81, 183, 255),
+        }
+        color = mode_colors.get(
+            self._observation_mode,
+            self.palette().color(QtGui.QPalette.ButtonText),
+        )
+        color.setAlpha(235 if self._observation_mode else 175)
         if not self.isEnabled():
             color.setAlpha(90)
         painter.setPen(QtGui.QPen(color, 1.8, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
@@ -2685,8 +2701,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drop_event_filter_installed = False
         self._interaction_mode = "view"
         self._camera_rotation_forced = False
-        self._overlay_compare_hidden = False
-        self._overlay_compare_saved_state: tuple[bool, bool, bool, bool] | None = None
+        self._observation_mode_index = -1
+        self._center_point_opacity = 0.94
+        self._observation_saved_fine_shape_visible = False
         self._cell_rotation_mode = False
         self._cell_rotation_drag_active = False
         self._rotation_locked_cell_state: tuple[float, float, float, float, float, float] | None = None
@@ -3408,8 +3425,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_overlay_button.setObjectName("WorkspaceOverlayButton")
         self.workspace_overlay_button.setFixedSize(30, 30)
         self.workspace_overlay_button.setCheckable(True)
-        self.workspace_overlay_button.setToolTip("Hide cell overlays")
-        self.workspace_overlay_button.setAccessibleName("Hide cell overlays")
+        self.workspace_overlay_button.setToolTip("Switch observation mode")
+        self.workspace_overlay_button.setAccessibleName("Switch cell observation mode")
         self.workspace_overlay_button.clicked.connect(self.toggle_overlay_comparison)
         self.workspace_napari_tools_button = NapariToolsButton(self.viewer_host)
         self.workspace_napari_tools_button.setObjectName("WorkspaceNapariToolsButton")
@@ -5188,6 +5205,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 points[:, 0] = float(current_step[0])
 
         scale = (1.0, *self._layer_scale())
+        center_opacity = float(getattr(self, "_center_point_opacity", 0.94))
+        center_size = float(self._center_point_size_value())
+        face_color = np.asarray((1.0, 0.05, 0.05, center_opacity), dtype=float)
         if GALLERY_GT_LAYER_NAME in layers:
             layer = layers[GALLERY_GT_LAYER_NAME]
             current = np.asarray(layer.data)
@@ -5195,13 +5215,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 layer.data = points
                 layer.features = {"node_id": node_ids}
             self._set_layer_attr_if_changed(layer, "scale", scale)
+            self._set_layer_attr_if_changed(layer, "size", center_size)
+            self._set_layer_attr_if_changed(layer, "face_color", face_color)
             return
 
-        face_color = np.asarray((1.0, 0.05, 0.05, 0.95), dtype=float)
-        border_color = np.asarray((1.0, 1.0, 1.0, 0.9), dtype=float)
+        border_color = np.asarray((1.0, 1.0, 1.0, center_opacity), dtype=float)
         kwargs = {
             "name": GALLERY_GT_LAYER_NAME,
-            "size": 6.0,
+            "size": center_size,
             "face_color": face_color,
             "border_color": border_color,
             "border_width": 0.12,
@@ -9122,32 +9143,67 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is not None:
             self._sync_napari_cells()
 
-    def _set_overlay_compare_button_state(self, hidden: bool) -> None:
-        self._overlay_compare_hidden = bool(hidden)
-        button = getattr(self, "workspace_overlay_button", None)
-        if button is not None:
-            button.blockSignals(True)
-            button.setChecked(self._overlay_compare_hidden)
-            button.blockSignals(False)
-            label = "Show cell overlays" if self._overlay_compare_hidden else "Hide cell overlays"
-            button.setToolTip(label)
-            button.setAccessibleName(label)
-
-    def _set_overlay_compare_controls_enabled(self, enabled: bool) -> None:
-        for control_name in (
-            "ellipsoid_visibility_button",
-            "selected_shell_when_hidden_button",
-            "center_visibility_button",
-        ):
-            control = getattr(self, control_name, None)
-            if control is not None:
-                control.setEnabled(enabled)
-
     def toggle_overlay_comparison(self) -> None:
-        """Toggle every editable cell overlay while preserving its prior state."""
-        if self._overlay_compare_hidden:
-            saved = self._overlay_compare_saved_state or (True, True, True, False)
-            shells_visible, centers_visible, selected_shell_enabled, fine_shape_visible = saved
+        """Cycle edit, center search, and combined cell observation modes."""
+        self._observation_mode_index = (self._observation_mode_index + 1) % 3
+        modes = (
+            {
+                "key": "edit",
+                "title": "Cell edit mode",
+                "detail": "Shell 0.10  ·  Center 0.50  ·  Size 2",
+                "shells": True,
+                "shell_opacity": 0.10,
+                "centers": True,
+                "center_opacity": 0.50,
+                "center_size": 2,
+                "selected_shell": True,
+            },
+            {
+                "key": "centers",
+                "title": "Center search mode",
+                "detail": "Centers only  ·  Size 1",
+                "shells": False,
+                "shell_opacity": 0.10,
+                "centers": True,
+                "center_opacity": 1.0,
+                "center_size": 1,
+                "selected_shell": False,
+            },
+            {
+                "key": "combined",
+                "title": "Combined observation mode",
+                "detail": "Shell 0.40  ·  Center size 4",
+                "shells": True,
+                "shell_opacity": 0.40,
+                "centers": True,
+                "center_opacity": 0.94,
+                "center_size": 4,
+                "selected_shell": True,
+            },
+        )
+        mode = modes[self._observation_mode_index]
+        if self._observation_mode_index == 0 and self.napari_viewer is not None:
+            layers = self.napari_viewer.layers
+            self._observation_saved_fine_shape_visible = bool(
+                FINE_SHAPE_LAYER_NAME in layers and layers[FINE_SHAPE_LAYER_NAME].visible
+            )
+
+        controls = (
+            self.ellipsoid_visibility_button,
+            self.center_visibility_button,
+            self.selected_shell_when_hidden_button,
+            self.ellipsoid_opacity,
+            self.ellipsoid_opacity_slider,
+            self.center_point_size,
+            self.center_point_size_slider,
+        )
+        for control in controls:
+            control.blockSignals(True)
+        try:
+            shells_visible = bool(mode["shells"])
+            centers_visible = bool(mode["centers"])
+            shell_opacity = float(mode["shell_opacity"])
+            center_size = int(mode["center_size"])
             self.ellipsoid_visibility_button.setChecked(shells_visible)
             self.ellipsoid_visibility_button.setText(
                 "Hide shells" if shells_visible else "Show shells"
@@ -9156,59 +9212,53 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.center_visibility_button.setText(
                 "Hide centers" if centers_visible else "Show centers"
             )
-            self.selected_shell_when_hidden_button.setChecked(selected_shell_enabled)
-            self._set_overlay_compare_controls_enabled(True)
-            self._set_overlay_compare_button_state(False)
-            if self.napari_viewer is not None:
-                self._sync_napari_cells()
-                fine_layer = (
-                    self.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
-                    if FINE_SHAPE_LAYER_NAME in self.napari_viewer.layers
-                    else None
-                )
-                if fine_layer is not None:
-                    self._set_layer_attr_if_changed(fine_layer, "visible", fine_shape_visible)
-            return
+            self.selected_shell_when_hidden_button.setChecked(
+                bool(mode["selected_shell"])
+            )
+            self.ellipsoid_opacity.setValue(shell_opacity)
+            self.ellipsoid_opacity_slider.setValue(int(round(shell_opacity * 100.0)))
+            self.center_point_size.setValue(center_size)
+            self.center_point_size_slider.setValue(center_size)
+            self._center_point_opacity = float(mode["center_opacity"])
+        finally:
+            for control in controls:
+                control.blockSignals(False)
 
-        fine_shape_visible = False
+        button = self.workspace_overlay_button
+        button.blockSignals(True)
+        button.setChecked(True)
+        button.blockSignals(False)
+        button.set_observation_mode(str(mode["key"]))
+        button.setToolTip(
+            f"{mode['title']}. Click to switch to next observation mode."
+        )
+        button.setAccessibleName(str(mode["title"]))
+
         if self.napari_viewer is not None:
             fine_layer = (
                 self.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
                 if FINE_SHAPE_LAYER_NAME in self.napari_viewer.layers
                 else None
             )
-            fine_shape_visible = bool(fine_layer is not None and fine_layer.visible)
-        self._overlay_compare_saved_state = (
-            bool(self.ellipsoid_visibility_button.isChecked()),
-            bool(self.center_visibility_button.isChecked()),
-            bool(self.selected_shell_when_hidden_button.isChecked()),
-            fine_shape_visible,
+            if fine_layer is not None:
+                fine_visible = (
+                    False
+                    if mode["key"] == "centers"
+                    else self._observation_saved_fine_shape_visible
+                )
+                self._set_layer_attr_if_changed(fine_layer, "visible", fine_visible)
+                self.fine_shape_visibility_button.setText(
+                    "Hide FineShape 3D" if fine_visible else "Show FineShape 3D"
+                )
+            if shells_visible:
+                self._mark_background_rings_dirty()
+            self._sync_napari_cells()
+            self._apply_ellipsoid_opacity_to_layers()
+            self._apply_center_point_style_to_layers()
+        self._show_rotation_mode_feedback(
+            f"{mode['title']}\n{mode['detail']}",
+            1600,
         )
-        self.ellipsoid_visibility_button.setChecked(False)
-        self.ellipsoid_visibility_button.setText("Show shells")
-        self.center_visibility_button.setChecked(False)
-        self.center_visibility_button.setText("Show centers")
-        self.selected_shell_when_hidden_button.setChecked(False)
-        self._set_overlay_compare_controls_enabled(False)
-        self._set_overlay_compare_button_state(True)
-        if self.napari_viewer is None:
-            return
-        self._sync_napari_cells()
-        hidden_names = {
-            MANUAL_CENTER_LAYER_NAME,
-            ANNOTATION_CENTER_LAYER_NAME,
-            GALLERY_GT_LAYER_NAME,
-            LEGACY_FINALIZED_CENTER_LAYER_NAME,
-            "selected 3D center and XYZ handles",
-            "selected ellipsoid rings",
-            "selected XYZ axes",
-            FINE_SHAPE_LAYER_NAME,
-        }
-        hidden_names.update(self._background_ring_layer_names())
-        for layer_name in hidden_names:
-            if layer_name in self.napari_viewer.layers:
-                layer = self.napari_viewer.layers[layer_name]
-                self._set_layer_attr_if_changed(layer, "visible", False)
 
     def _cell_centers_visible(self) -> bool:
         return not hasattr(self, "center_visibility_button") or self.center_visibility_button.isChecked()
@@ -9337,7 +9387,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         center_cells = [cell for _, cell in center_items]
         self._center_layer_cell_indices = [index for index, _ in center_items]
         centers = np.asarray([[cell.z, cell.y, cell.x] for cell in center_cells], dtype=np.float32)
-        colors = [self._rgba_for_cell(cell, alpha=0.94) for cell in center_cells]
+        center_opacity = float(getattr(self, "_center_point_opacity", 0.94))
+        colors = [self._rgba_for_cell(cell, alpha=center_opacity) for cell in center_cells]
         sizes = [float(self._center_point_size_value()) for _ in center_cells]
         if not center_cells:
             self._remove_napari_layer(MANUAL_CENTER_LAYER_NAME)
@@ -9370,22 +9421,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._remove_napari_layer(ANNOTATION_CENTER_LAYER_NAME)
             return
         points = np.asarray(self._annotation_centers_zyx, dtype=np.float32)
-        face_color = np.asarray((1.0, 0.0, 0.82, 1.0), dtype=float)
-        border_color = np.asarray((1.0, 1.0, 1.0, 1.0), dtype=float)
+        center_opacity = float(getattr(self, "_center_point_opacity", 0.94))
+        face_color = np.asarray((1.0, 0.0, 0.82, center_opacity), dtype=float)
+        border_color = np.asarray((1.0, 1.0, 1.0, center_opacity), dtype=float)
         if ANNOTATION_CENTER_LAYER_NAME in self.napari_viewer.layers:
             layer = self.napari_viewer.layers[ANNOTATION_CENTER_LAYER_NAME]
             current = np.asarray(layer.data)
             if current.shape != points.shape or not np.array_equal(current, points):
                 layer.data = points
             self._set_layer_attr_if_changed(layer, "scale", scale)
-            self._set_layer_attr_if_changed(layer, "size", 7.0)
+            self._set_layer_attr_if_changed(
+                layer,
+                "size",
+                float(self._center_point_size_value()),
+            )
             self._set_layer_attr_if_changed(layer, "symbol", "square")
             self._set_layer_attr_if_changed(layer, "face_color", face_color)
             self._set_layer_attr_if_changed(layer, "border_color", border_color)
         else:
             kwargs = {
                 "name": ANNOTATION_CENTER_LAYER_NAME,
-                "size": 7.0,
+                "size": float(self._center_point_size_value()),
                 "symbol": "square",
                 "face_color": face_color,
                 "border_color": border_color,
@@ -9429,11 +9485,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             point_sizes = float(max(sizes))
         else:
             point_sizes = 8.0
+        border_alpha = (
+            float(getattr(self, "_center_point_opacity", 0.94))
+            if name == MANUAL_CENTER_LAYER_NAME
+            else 0.65
+        )
         kwargs = {
             "name": name,
             "size": point_sizes,
             "face_color": self._napari_color_argument(colors),
-            "border_color": np.asarray((0.0, 0.0, 0.0, 0.65), dtype=float),
+            "border_color": np.asarray((0.0, 0.0, 0.0, border_alpha), dtype=float),
             "border_width": 0.18,
             "scale": scale,
             "out_of_slice_display": True,
@@ -9447,6 +9508,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_layer_attr_if_changed(layer, "scale", scale)
             self._set_layer_attr_if_changed(layer, "size", point_sizes)
             self._set_layer_attr_if_changed(layer, "face_color", self._napari_color_argument(colors))
+            if name == MANUAL_CENTER_LAYER_NAME:
+                border_color = np.asarray((0.0, 0.0, 0.0, border_alpha), dtype=float)
+                self._set_layer_attr_if_changed(layer, "border_color", border_color)
+                self._set_layer_attr_if_changed(layer, "edge_color", border_color)
             return layer
         try:
             return self.napari_viewer.add_points(points, **kwargs)
@@ -10063,7 +10128,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         center_visible = self._cell_centers_visible()
         center_size = float(self._center_point_size_value()) if center_visible else 0.01
         center_color = (
-            self._rgba_for_cell(cell, alpha=0.9)
+            self._rgba_for_cell(
+                cell,
+                alpha=float(getattr(self, "_center_point_opacity", 0.94)),
+            )
             if center_visible
             else self._rgba_for_cell(cell, alpha=0.0)
         )
