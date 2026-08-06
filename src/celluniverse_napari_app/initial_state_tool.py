@@ -16,6 +16,7 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -140,6 +141,9 @@ TIFF_EXTENSIONS = {".tif", ".tiff"}
 NAPARI_CLIPBOARD_IMAGE_ACTION_ID = "napari.window.file._image_from_clipboard"
 SEQUENCE_CACHE_SIZE = 8
 SEQUENCE_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
+GALLERY_GT_CACHE_SIZE = 128
+GALLERY_GT_CACHE_BUDGET_BYTES = 2 * 1024 * 1024 * 1024
+GALLERY_GT_MIN_FREE_HEADROOM_BYTES = 384 * 1024 * 1024
 SEQUENCE_PLAY_INTERVAL_MS = 200
 SEQUENCE_LOAD_DEBOUNCE_MS = 35
 SEQUENCE_PREVIEW_CACHE_SIZE = 128
@@ -789,6 +793,10 @@ class SequencePlayButton(QtWidgets.QPushButton):
 class SequenceTimelineSlider(WheelSafeSlider):
     """Timeline slider with frame ticks and start, current, and end values."""
 
+    playPauseRequested = QtCore.pyqtSignal()
+    previousFrameRequested = QtCore.pyqtSignal()
+    nextFrameRequested = QtCore.pyqtSignal()
+
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(QtCore.Qt.Horizontal, parent)
         self._frame_numbers: list[int] = []
@@ -835,6 +843,7 @@ class SequenceTimelineSlider(WheelSafeSlider):
         if event.button() != QtCore.Qt.LeftButton:
             super().mousePressEvent(event)
             return
+        self.setFocus(QtCore.Qt.MouseFocusReason)
         self.setSliderDown(True)
         self.setSliderPosition(self._value_for_position(event.localPos().x()))
         event.accept()
@@ -853,6 +862,26 @@ class SequenceTimelineSlider(WheelSafeSlider):
         self.setSliderPosition(self._value_for_position(event.localPos().x()))
         self.setSliderDown(False)
         event.accept()
+
+    def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
+        if event.modifiers() not in (QtCore.Qt.NoModifier, QtCore.Qt.KeypadModifier):
+            super().keyPressEvent(event)
+            return
+        key = event.key()
+        if key == QtCore.Qt.Key_Space:
+            if not event.isAutoRepeat():
+                self.playPauseRequested.emit()
+            event.accept()
+            return
+        if key in (QtCore.Qt.Key_A, QtCore.Qt.Key_Left):
+            self.previousFrameRequested.emit()
+            event.accept()
+            return
+        if key in (QtCore.Qt.Key_D, QtCore.Qt.Key_Right):
+            self.nextFrameRequested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
@@ -2087,11 +2116,62 @@ class TiffSequenceStore:
         self._lock = threading.RLock()
         self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
         self._cache_bytes = 0
+        self._cache_size_limit = SEQUENCE_CACHE_SIZE
+        self._cache_budget_bytes = SEQUENCE_CACHE_BUDGET_BYTES
+        self._loads_in_progress: dict[int, threading.Event] = {}
         self._preview_lock = threading.RLock()
         self._preview_cache: OrderedDict[int, np.ndarray] = OrderedDict()
         self._preview_cache_bytes = 0
         self._put_locked(0, first_volume)
         self.remember_preview(0, first_volume)
+
+    @staticmethod
+    def _safe_gallery_cache_budget() -> int:
+        """Use spare RAM for playback without deliberately pushing macOS into swap."""
+        total_bytes = 0
+        try:
+            total_bytes = int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE"))
+        except (OSError, TypeError, ValueError):
+            pass
+        available_bytes = 0
+        try:
+            import psutil
+
+            available_bytes = int(psutil.virtual_memory().available)
+        except (ImportError, AttributeError, OSError, RuntimeError):
+            pass
+        total_limit = int(total_bytes * 0.18) if total_bytes > 0 else GALLERY_GT_CACHE_BUDGET_BYTES
+        available_limit = (
+            min(
+                int(available_bytes * 0.70),
+                max(0, available_bytes - GALLERY_GT_MIN_FREE_HEADROOM_BYTES),
+            )
+            if available_bytes > 0
+            else GALLERY_GT_CACHE_BUDGET_BYTES
+        )
+        return max(
+            SEQUENCE_CACHE_BUDGET_BYTES,
+            min(GALLERY_GT_CACHE_BUDGET_BYTES, total_limit, available_limit),
+        )
+
+    def prepare_gallery_playback_cache(self, indices: Iterable[int]) -> tuple[int, int, int]:
+        """Expand the raw frame cache only when all requested GT frames safely fit."""
+        requested = tuple(
+            sorted({int(index) for index in indices if 0 <= int(index) < len(self.paths)})
+        )
+        frame_bytes = int(np.prod(self.shape, dtype=np.int64)) * int(self.dtype.itemsize)
+        required_bytes = frame_bytes * len(requested)
+        safe_budget = self._safe_gallery_cache_budget()
+        if requested and required_bytes <= safe_budget:
+            self._cache_size_limit = max(SEQUENCE_CACHE_SIZE, len(requested))
+            self._cache_budget_bytes = max(SEQUENCE_CACHE_BUDGET_BYTES, required_bytes)
+            return len(requested), required_bytes, safe_budget
+        self._cache_size_limit = min(
+            GALLERY_GT_CACHE_SIZE,
+            max(SEQUENCE_CACHE_SIZE, safe_budget // max(1, frame_bytes)),
+        )
+        self._cache_budget_bytes = safe_budget
+        return 0, required_bytes, safe_budget
 
     @property
     def preview_enabled(self) -> bool:
@@ -2109,17 +2189,35 @@ class TiffSequenceStore:
             self._lock.release()
 
     def load(self, index: int) -> np.ndarray:
-        with self._lock:
-            cached = self._cache.pop(index, None)
-            if cached is not None:
-                self._cache[index] = cached
-                return cached
+        while True:
+            with self._lock:
+                cached = self._cache.pop(index, None)
+                if cached is not None:
+                    self._cache[index] = cached
+                    return cached
+                waiting = self._loads_in_progress.get(index)
+                if waiting is None:
+                    waiting = threading.Event()
+                    self._loads_in_progress[index] = waiting
+                    break
+            waiting.wait()
+        try:
             volume = _read_compatible_sequence_frame(
                 self.paths[index],
                 self.shape,
                 self.dtype.str,
             )
+        except Exception:
+            with self._lock:
+                finished = self._loads_in_progress.pop(index, None)
+                if finished is not None:
+                    finished.set()
+            raise
+        with self._lock:
             self._put_locked(index, volume)
+            finished = self._loads_in_progress.pop(index, None)
+            if finished is not None:
+                finished.set()
             return volume
 
     def _put_locked(self, index: int, volume: np.ndarray) -> None:
@@ -2129,8 +2227,8 @@ class TiffSequenceStore:
         self._cache[index] = volume
         self._cache_bytes += int(volume.nbytes)
         while len(self._cache) > 1 and (
-            len(self._cache) > SEQUENCE_CACHE_SIZE
-            or self._cache_bytes > SEQUENCE_CACHE_BUDGET_BYTES
+            len(self._cache) > self._cache_size_limit
+            or self._cache_bytes > self._cache_budget_bytes
         ):
             _, removed = self._cache.popitem(last=False)
             self._cache_bytes -= int(removed.nbytes)
@@ -2526,7 +2624,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._on_sequence_preview_loaded
         )
         self._sequence_preview_thread_pool = QtCore.QThreadPool(self)
-        self._sequence_preview_thread_pool.setMaxThreadCount(2)
+        self._sequence_preview_thread_pool.setMaxThreadCount(4)
+        self._gallery_cache_warm_thread_pool = QtCore.QThreadPool(self)
+        self._gallery_cache_warm_thread_pool.setMaxThreadCount(4)
+        self._gallery_cache_warm_pending: set[int] = set()
+        self._gallery_cache_warm_total = 0
+        self._gallery_cache_warm_failures = 0
         self._syncing_sequence_step = False
         self._napari_dims_event_viewer = None
         self.cells: list[ManualCell] = []
@@ -2588,6 +2691,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_divisions_by_index: dict[int, int] = {}
         self._sequence_editable_cells_by_index: dict[int, list[ManualCell]] = {}
         self._sequence_selected_cell_by_index: dict[int, int] = {}
+        self._gallery_ring_cache_by_index: dict[
+            int,
+            tuple[
+                tuple[float, float, float],
+                tuple[tuple[float, ...], ...],
+                tuple[tuple[np.ndarray, ...], ...],
+            ],
+        ] = {}
         self._last_auto_import_total_rows = 0
         self._last_auto_import_matched_rows = 0
         self._busy_dialog: QtWidgets.QDialog | None = None
@@ -3339,6 +3450,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_slider.setRange(0, 0)
         self.sequence_slider.valueChanged.connect(self._on_sequence_slider_changed)
         self.sequence_slider.sliderReleased.connect(self._on_sequence_slider_released)
+        self.sequence_slider.playPauseRequested.connect(self.sequence_play_button.click)
+        self.sequence_slider.previousFrameRequested.connect(self.step_sequence_backward)
+        self.sequence_slider.nextFrameRequested.connect(self.step_sequence_forward)
         self.sequence_frame_label = QtWidgets.QLabel("Frame 1 of 1")
         self.sequence_frame_label.setObjectName("SequenceFrameLabel")
         self.sequence_frame_label.hide()
@@ -4658,6 +4772,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._clear_gallery_result_cells()
 
     def _clear_gallery_result_cells(self) -> None:
+        if hasattr(self, "_gallery_cache_warm_thread_pool"):
+            self._gallery_cache_warm_thread_pool.clear()
+        self._pending_sequence_preview_loads.clear()
+        self._gallery_cache_warm_pending.clear()
+        self._gallery_cache_warm_total = 0
+        self._gallery_cache_warm_failures = 0
+        if hasattr(self, "sequence_play_button") and not self._sequence_playback_active:
+            self.sequence_play_button.setEnabled(len(self.volume_paths) > 1)
+            self.sequence_play_button.setText("Play")
         self._gallery_result_cells = []
         self._gallery_result_source = None
         self._gallery_result_frame_indices = ()
@@ -4667,6 +4790,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_divisions_by_index = {}
         self._sequence_editable_cells_by_index = {}
         self._sequence_selected_cell_by_index = {}
+        self._gallery_ring_cache_by_index = {}
         self._refresh_multi_frame_save_visibility()
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is None:
@@ -4708,6 +4832,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     cell.theta_z,
                 )
         self._sequence_editable_cells_by_index = grouped
+        self._prepare_gallery_ring_cache()
         child_births: dict[tuple[str, str], int] = {}
         for time_index, cell in cells:
             if not cell.source_parent_id or not cell.source_node_id:
@@ -4725,14 +4850,117 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_selected_cell_by_index = {
             time_index: 0 for time_index, frame_cells in grouped.items() if frame_cells
         }
+        self._warm_gallery_playback_cache()
         self._load_sequence_editable_cells(self.current_volume_index)
-        self._mark_initializer_dirty()
+        # Importing an unchanged source is the recovery baseline. Only a real
+        # manual edit after this point should schedule a draft write.
+        self._mark_initializer_saved(clear_recovery_draft=False)
         self.annotation_match_checkbox.blockSignals(True)
         self.annotation_match_checkbox.setChecked(False)
         self.annotation_match_checkbox.blockSignals(False)
         self._refresh_multi_frame_save_visibility()
         self._update_annotation_source_status()
         return len(cells)
+
+    @staticmethod
+    def _gallery_ring_fingerprint(cell: ManualCell) -> tuple[float, ...]:
+        return (
+            float(cell.x),
+            float(cell.y),
+            float(cell.z),
+            float(cell.a),
+            float(cell.b),
+            float(cell.c),
+            float(cell.theta_x),
+            float(cell.theta_y),
+            float(cell.theta_z),
+        )
+
+    def _gallery_frame_ring_paths(
+        self,
+        index: int,
+        scale: tuple[float, float, float],
+    ) -> tuple[tuple[np.ndarray, ...], ...]:
+        frame_cells = self._sequence_editable_cells_by_index.get(int(index), [])
+        fingerprints = tuple(self._gallery_ring_fingerprint(cell) for cell in frame_cells)
+        normalized_scale = tuple(float(value) for value in scale)
+        cached = self._gallery_ring_cache_by_index.get(int(index))
+        if cached is not None and cached[0] == normalized_scale and cached[1] == fingerprints:
+            return cached[2]
+        rings_by_cell = tuple(
+            tuple(
+                make_cell_rings(
+                    cell,
+                    segments=BACKGROUND_RING_SEGMENTS,
+                    rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
+                    radius_scale=1.0,
+                    layer_scale_zyx=normalized_scale,
+                )
+            )
+            for cell in frame_cells
+        )
+        self._gallery_ring_cache_by_index[int(index)] = (
+            normalized_scale,
+            fingerprints,
+            rings_by_cell,
+        )
+        return rings_by_cell
+
+    def _prepare_gallery_ring_cache(self) -> None:
+        self._gallery_ring_cache_by_index.clear()
+        scale = self._layer_scale()
+        for index in self._gallery_result_frame_indices:
+            self._gallery_frame_ring_paths(index, scale)
+
+    def _warm_gallery_playback_cache(self) -> None:
+        store = self._sequence_store
+        if store is None or not self._gallery_result_frame_indices:
+            return
+        requested_indices = tuple(
+            sorted({*self._gallery_result_frame_indices, int(self.current_volume_index)})
+        )
+        cached_count, required_bytes, safe_budget = store.prepare_gallery_playback_cache(
+            requested_indices
+        )
+        if cached_count <= 0:
+            self._append_auto_log(
+                "GT playback keeps a moving raw frame cache because the full sequence needs "
+                f"{required_bytes / (1024 ** 2):.0f} MB and safe RAM budget is "
+                f"{safe_budget / (1024 ** 2):.0f} MB."
+            )
+            return
+        generation = self._sequence_load_generation
+        session = self._sequence_preview_session
+        missing_indices = [index for index in requested_indices if store.peek(index) is None]
+        self._gallery_cache_warm_pending = set(missing_indices)
+        self._gallery_cache_warm_total = len(requested_indices)
+        self._gallery_cache_warm_failures = 0
+        if missing_indices:
+            self.sequence_play_timer.stop()
+            self.sequence_play_button.setText("Preparing...")
+            self.sequence_play_button.setEnabled(False)
+            self._update_sequence_frame_label()
+        else:
+            self._append_auto_log("Full resolution GT playback cache is already ready.")
+            return
+        for index in missing_indices:
+            key = (generation, session, int(index))
+            if key in self._pending_sequence_preview_loads:
+                continue
+            self._pending_sequence_preview_loads.add(key)
+            self._gallery_cache_warm_thread_pool.start(
+                _SequencePreviewLoadTask(
+                    store,
+                    generation,
+                    session,
+                    int(index),
+                    self._sequence_preview_load_signals,
+                )
+            )
+        self._append_auto_log(
+            f"Preparing {cached_count} full resolution GT frames in RAM, "
+            f"about {required_bytes / (1024 ** 2):.0f} MB without downsampling."
+        )
 
     def _store_sequence_editable_cells(self) -> None:
         if self._gallery_result_source is None:
@@ -4747,7 +4975,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_cell_rotation_mode(False, show_feedback=False)
         self.cells = self._sequence_editable_cells_by_index.setdefault(int(index), [])
         selected = self._sequence_selected_cell_by_index.get(int(index), 0 if self.cells else -1)
-        self._remove_background_ring_layers()
+        # Keep the same Napari Shapes layer alive while playing. Replacing its
+        # small data array is much cheaper than deleting and recreating a GPU
+        # backed layer for every frame.
         self._mark_background_rings_dirty()
         self._reload_list(select=selected, refresh=False)
 
@@ -4869,6 +5099,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         status = ""
         if self._sequence_restore_request is not None:
             status = "   Loading full frame"
+        elif self._gallery_cache_warm_pending:
+            ready = max(0, self._gallery_cache_warm_total - len(self._gallery_cache_warm_pending))
+            status = f"   Preparing GT cache {ready}/{self._gallery_cache_warm_total}"
         elif self._sequence_playback_active:
             status = "   Smooth preview"
         frame_number = _frame_number_from_path(self.volume_paths[index], index)
@@ -4933,7 +5166,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if target != self.current_volume_index:
             self._stop_control_drag()
             self._store_sequence_editable_cells()
-            self._flush_initializer_recovery_draft(force=True)
+            if self._initializer_dirty_pending:
+                self._flush_initializer_recovery_draft(force=True)
             # A 3D prototype mask belongs to exactly one source TIFF. Keeping
             # it visible after a sequence step would present stale topology as
             # if it came from the new frame.
@@ -5295,6 +5529,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
         error: object,
     ) -> None:
         self._pending_sequence_preview_loads.discard((generation, session, index))
+        if index in self._gallery_cache_warm_pending:
+            if error is not None:
+                self._gallery_cache_warm_failures += 1
+            self._gallery_cache_warm_pending.discard(index)
+            if not self._gallery_cache_warm_pending:
+                self.sequence_play_button.setEnabled(len(self.volume_paths) > 1)
+                if not self._sequence_playback_active:
+                    self.sequence_play_button.setText("Play")
+                if self._gallery_cache_warm_failures:
+                    self._append_auto_log(
+                        f"GT cache preparation finished with {self._gallery_cache_warm_failures} "
+                        "frame read errors. Playback will retry those frames when needed."
+                    )
+                else:
+                    self._append_auto_log("Full resolution GT playback cache is ready.")
+            self._update_sequence_frame_label()
         if (
             generation != self._sequence_load_generation
             or session != self._sequence_preview_session
@@ -8831,6 +9081,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if layer_name not in expected_layer_names:
                     self._remove_napari_layer(layer_name)
 
+        cached_gallery_rings = (
+            self._gallery_frame_ring_paths(self.current_volume_index, scale)
+            if self._gallery_result_source is not None
+            else None
+        )
         for chunk_index in sorted(chunk_indices):
             start = chunk_index * BACKGROUND_CELLS_PER_LAYER
             stop = min(cell_count_for_layers, start + BACKGROUND_CELLS_PER_LAYER)
@@ -8842,13 +9097,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if cell_index == selected_cell_index:
                     continue
                 cell = self.cells[cell_index]
-                cell_rings = make_cell_rings(
-                    cell,
-                    segments=BACKGROUND_RING_SEGMENTS,
-                    rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
-                    radius_scale=1.0,
-                    layer_scale_zyx=scale,
-                )
+                if cached_gallery_rings is not None and cell_index < len(cached_gallery_rings):
+                    cell_rings = cached_gallery_rings[cell_index]
+                else:
+                    cell_rings = make_cell_rings(
+                        cell,
+                        segments=BACKGROUND_RING_SEGMENTS,
+                        rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
+                        radius_scale=1.0,
+                        layer_scale_zyx=scale,
+                    )
                 rings.extend(cell_rings)
                 ring_colors.extend([self._rgba_for_cell(cell, alpha=1.0)] * len(cell_rings))
                 ring_owner_ids.extend([cell.name] * len(cell_rings))
