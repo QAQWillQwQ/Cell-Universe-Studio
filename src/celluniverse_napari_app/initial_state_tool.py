@@ -6748,7 +6748,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
             category_by_label = {value.casefold(): key for key, value in CATEGORY_LABELS.items()}
             full_review_format = columns["display_c"] is not None
-            old_review_format = columns["theta_x"] is not None and not full_review_format
+            a_column_kind = _normalized_csv_key(columns["a"] or "")
+            c_column_kind = _normalized_csv_key(columns["c"] or "")
+            physical_ellipsoid_format = (
+                a_column_kind in {"majorradius", "majoraxis"}
+                and c_column_kind in {"minorradius", "minoraxis"}
+                and not full_review_format
+            )
+            old_review_format = (
+                columns["theta_x"] is not None
+                and not full_review_format
+                and not physical_ellipsoid_format
+            )
             z_scale = self.z_display_scale()
             for row_index, row in enumerate(rows, start=1):
                 cell_type = text(row, "cell_type")
@@ -6766,7 +6777,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 b = number(row, "b", default=math.nan)
                 saved_c = number(row, "c", default=math.nan)
                 display_c = number(row, "display_c", default=saved_c)
-                if not full_review_format and not old_review_format:
+                theta_x = number(row, "theta_x", default=0.0)
+                theta_y = number(row, "theta_y", default=0.0)
+                theta_z = number(row, "theta_z", default=0.0)
+                if physical_ellipsoid_format:
+                    a, b, display_c, theta_x, theta_y, theta_z = (
+                        physical_ellipsoid_to_raw_coordinates(
+                            a,
+                            b,
+                            saved_c,
+                            theta_x,
+                            theta_y,
+                            theta_z,
+                            z_scale,
+                        )
+                    )
+                elif not full_review_format and not old_review_format:
                     display_c /= z_scale
                 geometry = (x, y, z, a, b, display_c)
                 if not all(math.isfinite(value) for value in geometry):
@@ -6789,9 +6815,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         a=a,
                         b=b,
                         c=display_c,
-                        theta_x=number(row, "theta_x", default=0.0),
-                        theta_y=number(row, "theta_y", default=0.0),
-                        theta_z=number(row, "theta_z", default=0.0),
+                        theta_x=theta_x,
+                        theta_y=theta_y,
+                        theta_z=theta_z,
                         pair_id=text(row, "pair_id"),
                         pair_role=text(row, "pair_role"),
                         order=row_index,
