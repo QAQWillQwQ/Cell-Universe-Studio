@@ -116,7 +116,7 @@ CATEGORY_COLORS_BGR = {
 
 
 AUTO_DETECT_NOTE = "auto detected by Cell Lumen and PCA"
-DEFAULT_ELLIPSOID_OPACITY = 1.0
+DEFAULT_ELLIPSOID_OPACITY = 0.15
 DEFAULT_FINE_SHAPE_OPACITY = 0.5
 DEFAULT_CENTER_POINT_SIZE = 5
 DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 7.0)
@@ -11213,7 +11213,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     @staticmethod
     def _multi_frame_save_timestamp() -> str:
-        return datetime.now().astimezone().strftime("%m%d%Y.%H%M%S")
+        return datetime.now().astimezone().strftime("%m%d%Y.%H%M")
 
     @staticmethod
     def _format_gallery_csv_number(value: float) -> str:
@@ -11464,8 +11464,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if "isTrash" in base:
                 base["isTrash"] = "0"
             output_rows.append(self._updated_gallery_source_row(new_cell, base, fieldnames))
+        frame_count = len(
+            {
+                str(row.get("file", "")).strip()
+                for row in output_rows
+                if str(row.get("file", "")).strip()
+            }
+        )
+        division_count = sum(self._gallery_result_divisions_by_index.values())
         timestamped_copy = source.with_name(
-            f"{source.stem}_{timestamp}{source.suffix or '.csv'}"
+            f"{frame_count}frames_{len(output_rows)}cells_"
+            f"{division_count}div_{timestamp}{source.suffix or '.csv'}"
         )
         self._atomic_write_csv_rows(timestamped_copy, fieldnames, output_rows)
         self._atomic_write_csv_rows(source, fieldnames, output_rows)
@@ -11558,11 +11567,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._assign_gallery_lineage_ages()
         output_dir = Path(self.output_dir.text()).expanduser()
         output_dir.mkdir(parents=True, exist_ok=True)
-        source_name = re.sub(
-            r"[^A-Za-z0-9]+",
-            "_",
-            self._gallery_result_source.stem if self._gallery_result_source is not None else "cells",
-        ).strip("_") or "cells"
         outputs: list[Path] = []
         for frame_index in sorted(set(frame_indices)):
             frame_cells = self._sequence_editable_cells_by_index.get(frame_index, [])
@@ -11579,8 +11583,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
             divisions = self._gallery_result_divisions_by_index.get(frame_index, 0)
             output = output_dir / (
-                f"frame_{frame:03d}_{len(rows)}cells_{divisions}divisions_"
-                f"{source_name}_{timestamp}.csv"
+                f"{frame}_{len(rows)}cells_{divisions}div_{timestamp}.csv"
             )
             self._atomic_write_csv_rows(output, fieldnames, rows)
             outputs.append(output)
@@ -11672,8 +11675,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         output_dir.mkdir(parents=True, exist_ok=True)
         frame = self.frame_spin.value()
         z_scale = self.z_display_scale()
-        dataset_name = self._output_dataset_short_name()
-        initial_output = output_dir / f"{frame}_{len(self.cells)}cells_{dataset_name}.csv"
+        division_count = len(
+            {
+                cell.pair_id
+                for cell in self.cells
+                if cell.category == "split" and cell.pair_id
+            }
+        )
+        timestamp = self._multi_frame_save_timestamp()
+        initial_output = output_dir / (
+            f"{frame}_{len(self.cells)}cells_{division_count}div_{timestamp}.csv"
+        )
         fieldnames = [
             "file",
             "name",
