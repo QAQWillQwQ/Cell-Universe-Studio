@@ -588,6 +588,9 @@ class DatasetGammaSlider(QtWidgets.QWidget):
     def value(self) -> float:
         return self._value
 
+    def _format_value(self) -> str:
+        return f"{self._value:.3f}"
+
     def _track_geometry(self) -> tuple[float, float, float]:
         return 10.0, max(11.0, float(self.width()) - 10.0), 12.0
 
@@ -660,7 +663,7 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         label_font.setPointSizeF(max(8.0, label_font.pointSizeF() - 1.0))
         label_font.setBold(True)
         painter.setFont(label_font)
-        value_text = f"{self._value:.3f}"
+        value_text = self._format_value()
         width = max(50.0, float(painter.fontMetrics().horizontalAdvance(value_text)) + 10.0)
         left_edge = float(np.clip(value_x - width / 2.0, 0.0, self.width() - width))
         rect = QtCore.QRectF(left_edge, 25.0, width, 16.0)
@@ -669,6 +672,45 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         painter.drawRoundedRect(rect, 5.0, 5.0)
         painter.setPen(QtGui.QColor(240, 244, 249, 240))
         painter.drawText(rect, QtCore.Qt.AlignCenter, value_text)
+
+
+class MeasuredIntegerSlider(DatasetGammaSlider):
+    """Integer control drawn with a compact live measurement below its handle."""
+
+    valueChanged = QtCore.pyqtSignal(int)
+
+    def __init__(
+        self,
+        *,
+        display_scale: float = 1.0,
+        decimals: int = 0,
+        accessible_name: str = "Value",
+        parent: QtWidgets.QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._display_scale = max(1.0e-12, float(display_scale))
+        self._display_decimals = max(0, int(decimals))
+        self.setAccessibleName(accessible_name)
+
+    def setRange(self, minimum: int, maximum: int) -> None:
+        self._minimum = float(int(minimum))
+        self._maximum = float(max(int(minimum) + 1, int(maximum)))
+        self.setValue(int(round(self._value)))
+
+    def setValue(self, value: float, *, emit: bool = False) -> None:
+        value = float(int(round(np.clip(float(value), self._minimum, self._maximum))))
+        changed = not math.isclose(value, self._value)
+        self._value = value
+        self.update()
+        if emit and changed:
+            self.valueChanged.emit(int(value))
+
+    def value(self) -> int:
+        return int(round(self._value))
+
+    def _format_value(self) -> str:
+        value = self._value / self._display_scale
+        return f"{value:.{self._display_decimals}f}"
 
 
 class WheelSafeComboBox(QtWidgets.QComboBox):
@@ -2968,7 +3010,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.colormap_combo.currentTextChanged.connect(self.apply_colormap_to_volume)
         self.ellipsoid_opacity = self._double_spin(0.0, 1.0, DEFAULT_ELLIPSOID_OPACITY, 0.02)
         self.ellipsoid_opacity.valueChanged.connect(self.set_ellipsoid_opacity_from_spin)
-        self.ellipsoid_opacity_slider = WheelSafeSlider(QtCore.Qt.Horizontal)
+        self.ellipsoid_opacity_slider = MeasuredIntegerSlider(
+            display_scale=100.0,
+            decimals=3,
+            accessible_name="Shell opacity",
+        )
         self.ellipsoid_opacity_slider.setRange(0, 100)
         self.ellipsoid_opacity_slider.setValue(int(round(DEFAULT_ELLIPSOID_OPACITY * 100)))
         self.ellipsoid_opacity_slider.valueChanged.connect(self.set_ellipsoid_opacity_from_slider)
@@ -2986,7 +3032,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.ellipsoid_opacity.setMaximumWidth(120)
         opacity_value_row.addWidget(opacity_title)
         opacity_value_row.addStretch(1)
-        opacity_value_row.addWidget(self.ellipsoid_opacity)
+        self.ellipsoid_opacity.hide()
         opacity_layout.addLayout(opacity_value_row)
         opacity_layout.addWidget(self.ellipsoid_opacity_slider)
         self.ellipsoid_visibility_button = QtWidgets.QPushButton("Hide shells")
@@ -3013,7 +3059,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.center_point_size.setMinimumWidth(96)
         self.center_point_size.setMaximumWidth(120)
         self.center_point_size.valueChanged.connect(self.set_center_point_size_from_spin)
-        self.center_point_size_slider = WheelSafeSlider(QtCore.Qt.Horizontal)
+        self.center_point_size_slider = MeasuredIntegerSlider(
+            display_scale=1.0,
+            decimals=0,
+            accessible_name="Center size",
+        )
         self.center_point_size_slider.setRange(1, 10)
         self.center_point_size_slider.setValue(DEFAULT_CENTER_POINT_SIZE)
         self.center_point_size_slider.valueChanged.connect(self.set_center_point_size_from_slider)
@@ -3029,7 +3079,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         center_size_title.setObjectName("MutedLabel")
         center_size_value_row.addWidget(center_size_title)
         center_size_value_row.addStretch(1)
-        center_size_value_row.addWidget(self.center_point_size)
+        self.center_point_size.hide()
         center_size_layout.addLayout(center_size_value_row)
         center_size_layout.addWidget(self.center_point_size_slider)
         self.voxel_status = QtWidgets.QLabel("TIFF metadata not loaded yet.")
@@ -3081,7 +3131,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             0.02,
         )
         self.fine_shape_opacity.valueChanged.connect(self.set_fine_shape_opacity_from_spin)
-        self.fine_shape_opacity_slider = WheelSafeSlider(QtCore.Qt.Horizontal)
+        self.fine_shape_opacity_slider = MeasuredIntegerSlider(
+            display_scale=100.0,
+            decimals=3,
+            accessible_name="FineShape opacity",
+        )
         self.fine_shape_opacity_slider.setRange(0, 100)
         self.fine_shape_opacity_slider.setValue(int(round(DEFAULT_FINE_SHAPE_OPACITY * 100)))
         self.fine_shape_opacity_slider.valueChanged.connect(
@@ -3101,7 +3155,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.fine_shape_opacity.setMaximumWidth(120)
         fine_shape_opacity_value_row.addWidget(fine_shape_opacity_title)
         fine_shape_opacity_value_row.addStretch(1)
-        fine_shape_opacity_value_row.addWidget(self.fine_shape_opacity)
+        self.fine_shape_opacity.hide()
         fine_shape_opacity_layout.addLayout(fine_shape_opacity_value_row)
         fine_shape_opacity_layout.addWidget(self.fine_shape_opacity_slider)
         voxel_form.addRow(fine_shape_opacity_widget)
@@ -3165,7 +3219,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         choose_annotation_source = QtWidgets.QPushButton("Choose annotations")
         choose_annotation_source.clicked.connect(self.choose_annotation_source)
         self.close_annotation_source_button = QtWidgets.QPushButton("Close GT")
-        self.close_annotation_source_button.setFixedWidth(76)
+        self.close_annotation_source_button.setMinimumWidth(100)
+        self.close_annotation_source_button.setMaximumWidth(112)
+        self.close_annotation_source_button.setSizePolicy(
+            QtWidgets.QSizePolicy.Minimum,
+            QtWidgets.QSizePolicy.Fixed,
+        )
         self.close_annotation_source_button.setToolTip(
             "Unload imported GT centers and ellipsoid shells from this dataset"
         )
