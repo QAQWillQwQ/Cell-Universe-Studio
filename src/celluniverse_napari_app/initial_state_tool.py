@@ -1042,6 +1042,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._top_right_panel_widget: QtWidgets.QWidget | None = None
         self._top_left_button_widget: QtWidgets.QWidget | None = None
         self._top_left_panel_widget: QtWidgets.QWidget | None = None
+        self._top_left_x_offset = 0
 
     def set_corner_widget(self, widget: QtWidgets.QWidget) -> None:
         self.set_corner_widgets(widget)
@@ -1103,15 +1104,22 @@ class ViewerHostFrame(QtWidgets.QFrame):
         panel.setParent(self)
         self.position_top_left_widgets()
 
+    def set_top_left_x_offset(self, offset: int) -> None:
+        """Move canvas controls aside when another overlay occupies the corner."""
+
+        self._top_left_x_offset = max(0, int(offset))
+        self.position_top_left_widgets()
+
     def position_top_left_widgets(self) -> None:
         button = self._top_left_button_widget
         panel = self._top_left_panel_widget
         if button is None or panel is None:
             return
         margin = 10
-        button.move(margin, margin)
+        x = margin + self._top_left_x_offset
+        button.move(x, margin)
         panel.adjustSize()
-        panel.move(margin, margin + button.height() + 10)
+        panel.move(x, margin + button.height() + 10)
         button.raise_()
         panel.raise_()
 
@@ -3054,7 +3062,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_compact_layout.setColumnStretch(1, 1)
         voxel_compact_layout.setColumnStretch(2, 1)
         voxel_compact_layout.setColumnStretch(3, 1)
-        voxel_form.addRow(voxel_compact_widget)
         voxel_form.addRow(opacity_widget)
         voxel_form.addRow("shell display", self.ellipsoid_visibility_button)
         voxel_form.addRow("selected shell", self.selected_shell_when_hidden_button)
@@ -3098,7 +3105,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.addRow(fine_shape_opacity_widget)
         voxel_form.addRow("fine shape display", self.fine_shape_visibility_button)
         voxel_form.addRow(center_size_widget)
-        voxel_form.addRow("metadata", self.voxel_status)
+
+        self.voxel_advanced_section = CollapsibleSection("Advanced", voxel_group.body)
+        self.voxel_advanced_section.setObjectName("VoxelAdvancedSection")
+        advanced_layout = QtWidgets.QVBoxLayout(self.voxel_advanced_section.body)
+        advanced_layout.setContentsMargins(10, 6, 10, 9)
+        advanced_layout.setSpacing(8)
+        advanced_layout.addWidget(voxel_compact_widget)
+        metadata_row = QtWidgets.QWidget(self.voxel_advanced_section.body)
+        metadata_layout = QtWidgets.QHBoxLayout(metadata_row)
+        metadata_layout.setContentsMargins(0, 0, 0, 0)
+        metadata_layout.setSpacing(12)
+        metadata_label = QtWidgets.QLabel("metadata")
+        metadata_label.setAlignment(QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft)
+        metadata_label.setMinimumWidth(72)
+        metadata_layout.addWidget(metadata_label, 0)
+        metadata_layout.addWidget(self.voxel_status, 1)
+        advanced_layout.addWidget(metadata_row)
+        self.voxel_advanced_section.set_expanded(False)
+        voxel_form.addRow(self.voxel_advanced_section)
 
         auto_group = add_section("auto_detection", "Auto detection")
         auto_layout = QtWidgets.QVBoxLayout(auto_group.body)
@@ -3381,6 +3406,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "border: 1px solid rgba(235, 241, 249, 62); border-radius: 6px; "
             "padding: 3px 9px; font-weight: 600; } "
             "QPushButton:hover { background-color: rgba(93, 112, 140, 160); }"
+            "QFrame#VoxelAdvancedSection { "
+            "background-color: rgba(8, 13, 21, 88); "
+            "border: 1px solid rgba(232, 239, 248, 35); border-radius: 8px; } "
+            "QFrame#VoxelAdvancedSection QFrame#SectionHeader { "
+            "background: transparent; border: none; } "
+            "QFrame#VoxelAdvancedSection QWidget#SectionBody { "
+            "background: transparent; border: none; }"
         )
         voxel_panel_shadow = QtWidgets.QGraphicsDropShadowEffect(self.voxel_display_panel)
         voxel_panel_shadow.setBlurRadius(24.0)
@@ -3399,6 +3431,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.setContentsMargins(0, 2, 0, 0)
         voxel_form.setVerticalSpacing(6)
         voxel_form.setHorizontalSpacing(8)
+        self.voxel_advanced_section.header.layout().setContentsMargins(10, 4, 5, 4)
+        self.voxel_advanced_section.title_label.setStyleSheet("font-weight: 600;")
         for compact_button in (
             self.ellipsoid_visibility_button,
             self.center_visibility_button,
@@ -3692,6 +3726,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             action = "Show controls"
         self.control_panel_toggle_button.setToolTip(action)
         self.control_panel_toggle_button.setAccessibleName(action)
+        if hasattr(self, "viewer_host"):
+            # When the left toolbar is hidden its restore button occupies the
+            # canvas corner. Keep the voxel panel button beside it, not below it.
+            self.viewer_host.set_top_left_x_offset(
+                36 if not self._control_panel_visible else 0
+            )
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
 
     def toggle_control_panel(self) -> None:
