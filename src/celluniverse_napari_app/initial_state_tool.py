@@ -2772,7 +2772,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_after_sequence_restore = False
         self._cell_lumen_runtime: CellLumenRuntime = discover_cell_lumen_runtime()
         self._auto_detect_preset_config = self._saved_auto_detect_config_path()
-        self._annotation_source = self._saved_drosophila_annotation_source()
+        # An editable GT CSV must be chosen for the current dataset session.
+        # Restoring an old path here made its cells leak into unrelated Gallery datasets.
+        self._annotation_source: Path | None = None
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
         self._auto_detect_input_path: Path | None = None
@@ -3156,14 +3158,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_config_status.setObjectName("MutedLabel")
         self.auto_config_status.setWordWrap(True)
         annotation_source_row = QtWidgets.QHBoxLayout()
-        self.annotation_source_path = QtWidgets.QLineEdit(str(self._annotation_source))
+        self.annotation_source_path = QtWidgets.QLineEdit("")
         self.annotation_source_path.setPlaceholderText(
             "cells.csv, TRA folder, man_track.txt, or man_trackNNN.tif"
         )
         choose_annotation_source = QtWidgets.QPushButton("Choose annotations")
         choose_annotation_source.clicked.connect(self.choose_annotation_source)
+        self.close_annotation_source_button = QtWidgets.QPushButton("Close GT")
+        self.close_annotation_source_button.setFixedWidth(76)
+        self.close_annotation_source_button.setToolTip(
+            "Unload imported GT centers and ellipsoid shells from this dataset"
+        )
+        self.close_annotation_source_button.clicked.connect(self.close_annotation_source)
         annotation_source_row.addWidget(self.annotation_source_path, 1)
         annotation_source_row.addWidget(choose_annotation_source)
+        annotation_source_row.addWidget(self.close_annotation_source_button)
         self.annotation_match_checkbox = QtWidgets.QCheckBox(
             "Import one nearest Cell Lumen detection per annotated cell"
         )
@@ -3314,10 +3323,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.multi_frame_save_source_label.setObjectName("MutedLabel")
         self.multi_frame_save_source_label.setWordWrap(True)
         self.multi_frame_save_mode_combo = WheelSafeComboBox()
-        self.multi_frame_save_mode_combo.addItem("Overwrite source CSV", "overwrite")
-        self.multi_frame_save_mode_combo.addItem("Save current frame", "single")
-        self.multi_frame_save_mode_combo.addItem("Save both", "both")
-        self.multi_frame_save_mode_combo.setCurrentIndex(1)
+        self.multi_frame_save_mode_combo.addItem("Overwrite imported CSV", "overwrite")
+        self.multi_frame_save_mode_combo.setCurrentIndex(0)
+        self.multi_frame_save_mode_combo.hide()
         self.multi_frame_save_mode_combo.currentIndexChanged.connect(
             self._refresh_multi_frame_save_mode_ui
         )
@@ -5885,12 +5893,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if path:
             self._set_auto_detect_config_path(Path(path))
 
-    def _saved_drosophila_annotation_source(self) -> Path:
-        saved = str(self.settings.value(DROSOPHILA_ANNOTATION_SETTINGS_KEY, "")).strip()
-        if saved:
-            return Path(saved).expanduser().resolve(strict=False)
-        return DROSOPHILA_DEFAULT_ANNOTATION_SOURCE
-
     def _set_annotation_source_path(self, path: Path, *, persist: bool = True) -> None:
         resolved = path.expanduser().resolve(strict=False)
         self._annotation_source = resolved
@@ -5902,9 +5904,37 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.settings.sync()
         self._update_annotation_source_status()
 
+    def close_annotation_source(self, *, clear_saved_path: bool = True) -> None:
+        """Unload an editable GT CSV and remove every visualization it created."""
+
+        self._stop_sequence_playback(restore_full=False)
+        self._clear_gallery_result_cells()
+        self.cells.clear()
+        self.selected_index = -1
+        self.cell_list.clear()
+        self._mark_background_rings_dirty()
+        self._annotation_source = None
+        self.annotation_source_path.clear()
+        self.annotation_source_path.setToolTip("")
+        self.annotation_match_checkbox.blockSignals(True)
+        self.annotation_match_checkbox.setChecked(False)
+        self.annotation_match_checkbox.blockSignals(False)
+        if clear_saved_path:
+            self.settings.remove(DROSOPHILA_ANNOTATION_SETTINGS_KEY)
+            self.settings.sync()
+        self._update_annotation_source_status()
+        self.sync_napari()
+
     def choose_annotation_source(self) -> None:
-        current = Path(self.annotation_source_path.text()).expanduser()
-        start_dir = current if current.is_dir() else current.parent
+        current_text = self.annotation_source_path.text().strip()
+        current = Path(current_text).expanduser() if current_text else None
+        start_dir = (
+            current
+            if current is not None and current.is_dir()
+            else current.parent
+            if current is not None
+            else DROSOPHILA_DEFAULT_ANNOTATION_SOURCE.parent
+        )
         if not start_dir.is_dir():
             start_dir = DROSOPHILA_DEFAULT_ANNOTATION_SOURCE.parent
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
@@ -5941,20 +5971,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
                     QtWidgets.QMessageBox.warning(self, "Cannot load cells.csv", str(exc))
         else:
+            self.close_annotation_source()
             self._update_annotation_source_status()
 
     def _configure_annotation_source_for_dataset(self, path: Path) -> None:
-        source_text = self.annotation_source_path.text().strip()
-        if source_text and Path(source_text).suffix.lower() == ".csv":
-            self.annotation_match_checkbox.blockSignals(True)
-            self.annotation_match_checkbox.setChecked(False)
-            self.annotation_match_checkbox.blockSignals(False)
-            try:
-                self.load_gallery_result_cells_csv(Path(source_text))
-            except Exception as exc:
-                self._log_napari_error("restore_gallery_result_cells_csv", traceback.format_exc())
-                self.annotation_source_status.setText(f"cells.csv could not be loaded: {exc}")
-            return
+        # Gallery cards and manually opened TIFF folders are independent datasets.
+        # Never carry an editable CSV across this boundary or reload a saved path.
+        if self.annotation_source_path.text().strip().lower().endswith(".csv"):
+            self.close_annotation_source()
         drosophila = is_drosophila_embryo_path(path)
         self.annotation_match_checkbox.blockSignals(True)
         self.annotation_match_checkbox.setChecked(drosophila)
@@ -11183,26 +11207,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _refresh_multi_frame_save_mode_ui(self, _index: int = -1) -> None:
         if not hasattr(self, "multi_frame_save_mode_combo"):
             return
-        mode = str(self.multi_frame_save_mode_combo.currentData() or "single")
+        mode = "overwrite"
         descriptions = {
             "overwrite": (
-                "Update every edited frame inside source CSV and keep a timestamped full copy beside it."
-            ),
-            "single": (
-                "Write one separate CSV for every edited frame. Names include cells, divisions, and save time."
-            ),
-            "both": (
-                "Update all edited source rows, keep a timestamped full copy, and export every edited frame."
+                "Write all edited frames directly back into the imported CSV file."
             ),
         }
         button_text = {
-            "overwrite": "Overwrite source",
-            "single": "Save edited frames",
-            "both": "Save both",
+            "overwrite": "Save to imported CSV",
         }
         self.multi_frame_save_description.setText(descriptions[mode])
         self.multi_frame_save_button.setText(button_text[mode])
-        needs_output_folder = mode in {"single", "both"} or self._gallery_result_source is None
+        needs_output_folder = self._gallery_result_source is None
         self.output_dir.setEnabled(needs_output_folder)
         self.choose_output_button.setEnabled(needs_output_folder)
 
@@ -11455,7 +11471,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _overwrite_multi_frame_source(
         self,
         modified: list[ManualCell],
-        timestamp: str,
     ) -> tuple[int, int, int, Path | None]:
         source = self._gallery_result_source
         if source is None:
@@ -11515,19 +11530,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if "isTrash" in base:
                 base["isTrash"] = "0"
             output_rows.append(self._updated_gallery_source_row(new_cell, base, fieldnames))
-        frame_count = len(
-            {
-                str(row.get("file", "")).strip()
-                for row in output_rows
-                if str(row.get("file", "")).strip()
-            }
-        )
-        division_count = sum(self._gallery_result_divisions_by_index.values())
-        timestamped_copy = source.with_name(
-            f"{frame_count}frames_{len(output_rows)}cells_"
-            f"{division_count}div_{timestamp}{source.suffix or '.csv'}"
-        )
-        self._atomic_write_csv_rows(timestamped_copy, fieldnames, output_rows)
         self._atomic_write_csv_rows(source, fieldnames, output_rows)
         self._gallery_result_csv_fieldnames = fieldnames
         self._gallery_result_csv_rows = [dict(row) for row in output_rows]
@@ -11573,7 +11575,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._lineage_columns_need_save = False
         self._refresh_lineage_repair_ui()
         added_count = sum(len(cells) for cells in new_after_template.values()) + len(new_without_template)
-        return len(updated_indices), added_count, len(deleted_rows), timestamped_copy
+        return len(updated_indices), added_count, len(deleted_rows), None
 
     def _single_frame_gallery_rows(
         self,
@@ -11645,14 +11647,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QMessageBox.information(self, "No multi frame CSV", "Import cells.csv first.")
             return
         self._store_sequence_editable_cells()
-        mode = str(self.multi_frame_save_mode_combo.currentData() or "single")
         modified_by_index = self._modified_gallery_cells_by_index()
         modified = [cell for cells in modified_by_index.values() for cell in cells]
         deleted_count = len(self._gallery_deleted_source_rows)
         structural_count = len(modified) + deleted_count
         writes_lineage_columns = self._gallery_lineage_editable and self._lineage_columns_need_save
-        timestamp = self._multi_frame_save_timestamp()
-        if mode in {"overwrite", "both"} and (structural_count or writes_lineage_columns):
+        if structural_count or writes_lineage_columns:
             lineage_note = (
                 "\nThe derived cellType and cellAge columns will also be written for every lineage row."
                 if writes_lineage_columns
@@ -11666,8 +11666,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"{deleted_count} row(s), across "
                     f"{len(modified_by_index)} frame(s) inside:\n"
                     f"{self._gallery_result_source}\n\n"
-                    "A full timestamped copy will be saved beside source first. "
-                    "Untouched geometry rows remain unchanged."
+                    "The imported CSV itself will be updated. Untouched geometry rows remain unchanged."
                     f"{lineage_note}\nContinue?"
                 ),
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
@@ -11676,19 +11675,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if answer != QtWidgets.QMessageBox.Yes:
                 return
         try:
-            if mode in {"overwrite", "both"}:
-                overwritten, added, deleted, full_copy = self._overwrite_multi_frame_source(
-                    modified, timestamp
-                )
-            else:
-                overwritten, added, deleted, full_copy = 0, 0, 0, None
-            export_indices = sorted(modified_by_index)
-            if not export_indices:
-                export_indices = [self.current_volume_index]
-            frame_outputs = (
-                self._save_gallery_frames(export_indices, timestamp)
-                if mode in {"single", "both"}
-                else []
+            overwritten, added, deleted, _full_copy = self._overwrite_multi_frame_source(
+                modified
             )
         except (OSError, RuntimeError, ValueError) as exc:
             self._log_napari_error("save_multi_frame_gt", traceback.format_exc())
@@ -11697,24 +11685,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self._mark_initializer_saved(clear_recovery_draft=True)
         result_lines: list[str] = []
-        if mode in {"overwrite", "both"}:
-            result_lines.append(
-                f"Updated {overwritten} row(s), added {added} row(s), and removed "
-                f"{deleted} row(s) in source CSV."
-                if overwritten or added or deleted
-                else (
-                    "Saved derived cellType and cellAge for the complete lineage CSV."
-                    if writes_lineage_columns
-                    else "Source CSV already matched the editable cells, no row needed updating."
-                )
+        result_lines.append(
+            f"Updated {overwritten} row(s), added {added} row(s), and removed "
+            f"{deleted} row(s) in source CSV."
+            if overwritten or added or deleted
+            else (
+                "Saved derived cellType and cellAge for the complete lineage CSV."
+                if writes_lineage_columns
+                else "Source CSV already matched the editable cells, no row needed updating."
             )
-            if full_copy is not None:
-                result_lines.append(f"Timestamped full copy:\n{full_copy}")
-        if frame_outputs:
-            result_lines.append(
-                f"Saved {len(frame_outputs)} edited frame CSV file(s):\n"
-                + "\n".join(str(path) for path in frame_outputs)
-            )
+        )
         QtWidgets.QMessageBox.information(self, "Multi frame GT saved", "\n\n".join(result_lines))
         self._append_auto_log("Multi frame GT save completed. " + " ".join(result_lines))
 
