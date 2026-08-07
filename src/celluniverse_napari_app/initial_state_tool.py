@@ -2781,6 +2781,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_gt_source: Path | None = None
         self._gallery_result_cells: list[tuple[int, ManualCell]] = []
         self._gallery_result_source: Path | None = None
+        self._gt_annotation_visible = True
         self._gallery_result_frame_indices: tuple[int, ...] = ()
         self._gallery_result_csv_fieldnames: list[str] = []
         self._gallery_result_csv_rows: list[dict[str, str]] = []
@@ -3256,6 +3257,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.annotation_match_checkbox.toggled.connect(self._update_annotation_source_status)
         self._update_auto_detect_config_status()
         self._update_annotation_source_status()
+        self._refresh_gt_visibility_button()
 
         add_group = add_section("manual_cell", "Manual cell")
         add_form = QtWidgets.QFormLayout(add_group.body)
@@ -5077,6 +5079,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_selected_cell_by_index = {}
         self._gallery_ring_cache_by_index = {}
         self._refresh_multi_frame_save_visibility()
+        self._refresh_gt_visibility_button()
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is None:
             return
@@ -5094,6 +5097,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._clear_gallery_result_cells()
         self._gallery_result_cells = cells
         self._gallery_result_source = path
+        self._gt_annotation_visible = True
         self._gallery_result_frame_indices = tuple(sorted({index for index, _cell in cells}))
         with path.open(newline="", encoding="utf-8-sig") as handle:
             reader = csv.DictReader(handle)
@@ -5163,6 +5167,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._refresh_multi_frame_save_visibility()
         self._refresh_lineage_repair_ui()
         self._update_annotation_source_status()
+        self._refresh_gt_visibility_button()
         return len(cells)
 
     @staticmethod
@@ -5963,8 +5968,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.settings.sync()
         self._update_annotation_source_status()
 
-    def close_annotation_source(self, *, clear_saved_path: bool = True) -> None:
-        """Unload an editable GT CSV and remove every visualization it created."""
+    def _unload_annotation_source(self, *, clear_saved_path: bool = True) -> None:
+        """Discard the old GT only when its CSV is replaced or dataset changes."""
 
         self._stop_sequence_playback(restore_full=False)
         self._clear_gallery_result_cells()
@@ -5978,11 +5983,34 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.annotation_match_checkbox.blockSignals(True)
         self.annotation_match_checkbox.setChecked(False)
         self.annotation_match_checkbox.blockSignals(False)
+        self._gt_annotation_visible = True
         if clear_saved_path:
             self.settings.remove(DROSOPHILA_ANNOTATION_SETTINGS_KEY)
             self.settings.sync()
         self._update_annotation_source_status()
+        self._refresh_gt_visibility_button()
         self.sync_napari()
+
+    def close_annotation_source(self) -> None:
+        """Toggle GT drawing without unloading its CSV data or unsaved edits."""
+
+        if self._gallery_result_source is None:
+            self._refresh_gt_visibility_button()
+            return
+        self._gt_annotation_visible = not self._gt_annotation_visible
+        self._refresh_gt_visibility_button()
+        self._mark_background_rings_dirty()
+        self._sync_napari_cells()
+
+    def _refresh_gt_visibility_button(self) -> None:
+        if not hasattr(self, "close_annotation_source_button"):
+            return
+        has_gt = self._gallery_result_source is not None
+        visible = has_gt and self._gt_annotation_visible
+        self.close_annotation_source_button.setEnabled(has_gt)
+        self.close_annotation_source_button.setText("Close GT" if visible else "Show GT")
+        action = "Hide imported GT drawing" if visible else "Show imported GT drawing"
+        self.close_annotation_source_button.setToolTip(action)
 
     def choose_annotation_source(self) -> None:
         current_text = self.annotation_source_path.text().strip()
@@ -6003,6 +6031,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Cell results or annotations (*.csv *.txt *.tif *.tiff);;All files (*)",
         )
         if path:
+            if self._gallery_result_source is not None:
+                self._unload_annotation_source()
             self._set_annotation_source_path(Path(path), persist=True)
             if Path(path).suffix.lower() == ".csv":
                 try:
@@ -6030,14 +6060,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
                     QtWidgets.QMessageBox.warning(self, "Cannot load cells.csv", str(exc))
         else:
-            self.close_annotation_source()
+            self._unload_annotation_source()
             self._update_annotation_source_status()
 
     def _configure_annotation_source_for_dataset(self, path: Path) -> None:
         # Gallery cards and manually opened TIFF folders are independent datasets.
         # Never carry an editable CSV across this boundary or reload a saved path.
         if self.annotation_source_path.text().strip().lower().endswith(".csv"):
-            self.close_annotation_source()
+            self._unload_annotation_source()
         drosophila = is_drosophila_embryo_path(path)
         self.annotation_match_checkbox.blockSignals(True)
         self.annotation_match_checkbox.setChecked(drosophila)
@@ -9263,9 +9293,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "opacity", opacity)
 
     def _ellipsoid_shells_visible(self) -> bool:
+        if self._gallery_result_source is not None and not self._gt_annotation_visible:
+            return False
         return not hasattr(self, "ellipsoid_visibility_button") or self.ellipsoid_visibility_button.isChecked()
 
     def _selected_shell_visible(self) -> bool:
+        if self._gallery_result_source is not None and not self._gt_annotation_visible:
+            return False
         if self.selected_cell is None:
             return False
         return self._ellipsoid_shells_visible() or (
@@ -9395,6 +9429,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
 
     def _cell_centers_visible(self) -> bool:
+        if self._gallery_result_source is not None and not self._gt_annotation_visible:
+            return False
         return not hasattr(self, "center_visibility_button") or self.center_visibility_button.isChecked()
 
     def _center_point_size_value(self) -> int:
