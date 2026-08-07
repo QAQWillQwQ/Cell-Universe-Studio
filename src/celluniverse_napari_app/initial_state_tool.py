@@ -383,7 +383,7 @@ class DatasetContrastRangeSlider(QtWidgets.QWidget):
         self._low = 0.0
         self._high = 1.0
         self._active_handle: str | None = None
-        self.setMinimumSize(238, 43)
+        self.setMinimumSize(210, 43)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.setMouseTracking(True)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
@@ -391,7 +391,7 @@ class DatasetContrastRangeSlider(QtWidgets.QWidget):
         self.setAccessibleName("Contrast limits")
 
     def sizeHint(self) -> QtCore.QSize:
-        return QtCore.QSize(268, 43)
+        return QtCore.QSize(250, 43)
 
     def setRange(self, minimum: float, maximum: float) -> None:
         minimum = float(minimum)
@@ -427,7 +427,7 @@ class DatasetContrastRangeSlider(QtWidgets.QWidget):
         return max((self._maximum - self._minimum) * 1.0e-9, 1.0e-12)
 
     def _track_geometry(self) -> tuple[float, float, float]:
-        return 37.0, max(38.0, float(self.width()) - 37.0), 12.0
+        return 10.0, max(11.0, float(self.width()) - 10.0), 12.0
 
     def _position_for_value(self, value: float) -> float:
         left, right, _track_y = self._track_geometry()
@@ -568,14 +568,14 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         self._maximum = 5.0
         self._value = 1.0
         self._dragging = False
-        self.setMinimumSize(150, 43)
+        self.setMinimumSize(210, 43)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setAccessibleName("Gamma")
 
     def sizeHint(self) -> QtCore.QSize:
-        return QtCore.QSize(178, 43)
+        return QtCore.QSize(250, 43)
 
     def setValue(self, value: float, *, emit: bool = False) -> None:
         value = float(np.clip(float(value), self._minimum, self._maximum))
@@ -589,7 +589,7 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         return self._value
 
     def _track_geometry(self) -> tuple[float, float, float]:
-        return 32.0, max(33.0, float(self.width()) - 32.0), 12.0
+        return 10.0, max(11.0, float(self.width()) - 10.0), 12.0
 
     def _position_for_value(self, value: float) -> float:
         left, right, _track_y = self._track_geometry()
@@ -3459,7 +3459,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.dataset_display_panel = QtWidgets.QFrame(self.viewer_host)
         self.dataset_display_panel.setObjectName("DatasetDisplayPanel")
         self.dataset_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        self.dataset_display_panel.setFixedWidth(390)
+        self.dataset_display_panel.setFixedWidth(370)
         self.dataset_display_panel.setStyleSheet(
             "QFrame#DatasetDisplayPanel { "
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
@@ -3480,11 +3480,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         panel_shadow.setColor(QtGui.QColor(0, 0, 0, 135))
         self.dataset_display_panel.setGraphicsEffect(panel_shadow)
         display_layout = QtWidgets.QGridLayout(self.dataset_display_panel)
-        display_layout.setContentsMargins(10, 7, 10, 7)
-        display_layout.setHorizontalSpacing(6)
-        display_layout.setVerticalSpacing(2)
-        display_layout.setColumnMinimumWidth(0, 53)
+        display_layout.setContentsMargins(11, 8, 11, 8)
+        display_layout.setHorizontalSpacing(7)
+        display_layout.setVerticalSpacing(3)
+        display_layout.setColumnMinimumWidth(0, 56)
         display_layout.setColumnStretch(1, 1)
+        display_layout.setColumnMinimumWidth(2, 92)
         display_title = QtWidgets.QLabel("Dataset display")
         display_title.setStyleSheet("font-weight: 650;")
         self.dataset_display_name = QtWidgets.QLabel("No dataset")
@@ -3495,8 +3496,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QSizePolicy.Preferred,
         )
         self.dataset_display_name.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        display_layout.addWidget(display_title, 0, 0)
-        display_layout.addWidget(self.dataset_display_name, 0, 1, 1, 2)
+        display_heading = QtWidgets.QWidget(self.dataset_display_panel)
+        display_heading.setStyleSheet("background: transparent;")
+        heading_layout = QtWidgets.QHBoxLayout(display_heading)
+        heading_layout.setContentsMargins(0, 0, 0, 1)
+        heading_layout.setSpacing(8)
+        heading_layout.addWidget(display_title, 0)
+        heading_layout.addWidget(self.dataset_display_name, 1)
+        display_layout.addWidget(display_heading, 0, 0, 1, 3)
 
         self.dataset_contrast_slider = DatasetContrastRangeSlider(
             self.dataset_display_panel
@@ -3507,7 +3514,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.dataset_contrast_slider.interactionFinished.connect(
             self._finish_dataset_display_slider_change
         )
-        display_layout.addWidget(QtWidgets.QLabel("Contrast"), 1, 0)
+        contrast_label = QtWidgets.QLabel("Contrast")
+        contrast_label.setFixedWidth(56)
+        display_layout.addWidget(contrast_label, 1, 0)
         display_layout.addWidget(self.dataset_contrast_slider, 1, 1, 1, 2)
 
         self.dataset_gamma_slider = DatasetGammaSlider(self.dataset_display_panel)
@@ -3518,25 +3527,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._finish_dataset_display_slider_change
         )
         self.dataset_save_display_button = QtWidgets.QPushButton("Remember")
-        self.dataset_save_display_button.setFixedWidth(78)
+        self.dataset_save_display_button.setFixedWidth(92)
         self.dataset_save_display_button.setFixedHeight(27)
         self.dataset_save_display_button.clicked.connect(self.remember_dataset_display)
-        display_layout.addWidget(QtWidgets.QLabel("Gamma"), 2, 0)
-        display_layout.addWidget(self.dataset_gamma_slider, 2, 1)
-        display_layout.addWidget(
-            self.dataset_save_display_button,
-            2,
-            2,
-            1,
-            1,
-            QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
-        )
+        gamma_label = QtWidgets.QLabel("Gamma")
+        gamma_label.setFixedWidth(56)
+        display_layout.addWidget(gamma_label, 2, 0)
+        display_layout.addWidget(self.dataset_gamma_slider, 2, 1, 1, 2)
         self.dataset_display_status = QtWidgets.QLabel("Raw TIFF range, Gamma 1.0")
         self.dataset_display_status.setObjectName("MutedLabel")
         status_font = QtGui.QFont(self.dataset_display_status.font())
         status_font.setPointSizeF(max(8.0, status_font.pointSizeF() - 1.0))
         self.dataset_display_status.setFont(status_font)
-        display_layout.addWidget(self.dataset_display_status, 3, 0, 1, 3)
+        display_layout.addWidget(self.dataset_display_status, 3, 0, 1, 2)
+        display_layout.addWidget(
+            self.dataset_save_display_button,
+            3,
+            2,
+            1,
+            1,
+            QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
+        )
         self.dataset_display_panel.setVisible(display_panel_open)
         self.viewer_host.set_corner_widgets(
             self.workspace_camera_button,
