@@ -6007,21 +6007,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def choose_auto_config(self) -> None:
         config_root = self._cell_lumen_config_root()
-        dialog = QtWidgets.QFileDialog(self, "Choose Cell Lumen config", str(config_root))
-        dialog.setFileMode(QtWidgets.QFileDialog.ExistingFile)
-        dialog.setNameFilters(["YAML files (*.yaml *.yml)", "All files (*)"])
-        dialog.selectNameFilter("YAML files (*.yaml *.yml)")
-        dialog.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
-        for delay_ms in (100, 300, 650):
-            QtCore.QTimer.singleShot(
-                delay_ms,
-                lambda active_dialog=dialog: self._expand_yaml_config_directories(
-                    active_dialog,
-                    config_root,
-                ),
-            )
-        if dialog.exec_() == QtWidgets.QDialog.Accepted and dialog.selectedFiles():
-            self._set_auto_detect_config_path(Path(dialog.selectedFiles()[0]))
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self,
+            "Choose Cell Lumen config",
+            str(config_root),
+            "YAML files (*.yaml *.yml);;All files (*)",
+        )
+        if path:
+            self._set_auto_detect_config_path(Path(path))
 
     def _cell_lumen_config_root(self) -> Path:
         default_path = self._cell_lumen_runtime.default_config.resolve(strict=False)
@@ -6030,35 +6023,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return parent
         fallback = Path("/Users/wangyiding/CellUniverse/C++/config")
         return fallback if fallback.is_dir() else default_path.parent
-
-    @staticmethod
-    def _expand_yaml_config_directories(
-        dialog: QtWidgets.QFileDialog,
-        config_root: Path,
-    ) -> None:
-        yaml_directories: set[Path] = {config_root}
-        try:
-            yaml_files = [*config_root.rglob("*.yaml"), *config_root.rglob("*.yml")]
-        except OSError:
-            yaml_files = []
-        for yaml_path in yaml_files:
-            relative_parts = [part.casefold().replace(" ", "_") for part in yaml_path.parts]
-            if any("human_initial" in part for part in relative_parts):
-                continue
-            parent = yaml_path.parent
-            while parent == config_root or config_root in parent.parents:
-                yaml_directories.add(parent)
-                if parent == config_root:
-                    break
-                parent = parent.parent
-        for tree in dialog.findChildren(QtWidgets.QTreeView):
-            model = tree.model()
-            if not isinstance(model, QtWidgets.QFileSystemModel):
-                continue
-            for directory in sorted(yaml_directories, key=lambda item: len(item.parts)):
-                index = model.index(str(directory))
-                if index.isValid():
-                    tree.setExpanded(index, True)
 
     def _set_annotation_source_path(self, path: Path, *, persist: bool = True) -> None:
         resolved = path.expanduser().resolve(strict=False)
