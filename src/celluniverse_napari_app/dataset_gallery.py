@@ -13,6 +13,7 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .dataset_ground_truth import discover_local_dataset, discover_local_datasets, find_ground_truth_path
+from .file_dialog_history import choose_directory
 
 
 DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
@@ -1306,7 +1307,12 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         start = Path(saved).expanduser() if saved else Path.home()
         if not start.is_dir():
             start = Path.home()
-        selected = QtWidgets.QFileDialog.getExistingDirectory(self, "Create New Local Dataset", str(start))
+        selected = choose_directory(
+            self,
+            "Create New Local Dataset",
+            "gallery_local_dataset",
+            start,
+        )
         if not selected:
             return
         self.registry.settings.setValue(LAST_LOCAL_DATASET_KEY, selected)
@@ -1469,7 +1475,12 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             return
         current = card.record.tiff_path
         start = current if current.is_dir() else next((p for p in current.parents if p.is_dir()), Path.home())
-        selected = QtWidgets.QFileDialog.getExistingDirectory(self, f"Choose TIFF folder for {card.record.title}", str(start))
+        selected = choose_directory(
+            self,
+            f"Choose TIFF folder for {card.record.title}",
+            "gallery_tiff_folder",
+            start,
+        )
         if not selected:
             return
         try:

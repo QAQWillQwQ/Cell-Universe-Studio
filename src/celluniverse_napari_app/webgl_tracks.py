@@ -13,6 +13,7 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from .file_dialog_history import choose_directory, choose_open_file
 
 PROJECT_ROOT = Path("/Users/wangyiding/CellUniverse")
 DEFAULT_INTRACKTIVE_ROOT = PROJECT_ROOT / "inTRACKtive"
@@ -249,9 +250,15 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         def choose() -> None:
             current = line.text() or str(PROJECT_ROOT)
             if folder:
-                path = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose folder", current)
+                path = choose_directory(self, "Choose folder", "webgl_folder", current)
             else:
-                path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Choose file", current, "All files (*)")
+                path = choose_open_file(
+                    self,
+                    "Choose file",
+                    "webgl_file",
+                    current,
+                    "All files (*)",
+                )
             if path:
                 line.setText(path)
 

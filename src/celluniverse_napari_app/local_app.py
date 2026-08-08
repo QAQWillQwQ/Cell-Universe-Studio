@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets
 
+from .file_dialog_history import choose_directory, choose_open_file, choose_save_file
 from .theme import apply_theme
 from .workspace_process import (
     cancel_workspace_reservation,
@@ -129,11 +130,23 @@ class VideoExportPanel(QtWidgets.QWidget):
         def choose() -> None:
             current = line.text()
             if folder:
-                path = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose folder", current)
+                path = choose_directory(self, "Choose folder", "video_export_folder", current)
             elif save:
-                path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Choose output", current, "MP4 files (*.mp4)")
+                path = choose_save_file(
+                    self,
+                    "Choose output",
+                    "video_export_output",
+                    current,
+                    "MP4 files (*.mp4)",
+                )
             else:
-                path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Choose file", current, "CSV files (*.csv);;All files (*)")
+                path = choose_open_file(
+                    self,
+                    "Choose file",
+                    "video_export_csv",
+                    current,
+                    "CSV files (*.csv);;All files (*)",
+                )
             if path:
                 line.setText(path)
 

@@ -40,6 +40,11 @@ from .geometry import (
     rotate_local_raw_vectors_in_physical_space,
     rotation_matrix,
 )
+from .file_dialog_history import (
+    choose_directory,
+    choose_open_file,
+    remember_path_parent,
+)
 from .lineage import lineage_parent, lineage_root
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 
@@ -4636,14 +4641,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return None
 
     def choose_tif(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open frame tif", "", "TIFF files (*.tif *.tiff);;All files (*)")
+        path = choose_open_file(
+            self,
+            "Open frame tif",
+            "initializer_tiff",
+            self.volume_source_path,
+            "TIFF files (*.tif *.tiff);;All files (*)",
+        )
         if not path:
             return
         self._load_tiff_with_error_dialog(Path(path))
 
     def choose_tiff_folder(self) -> None:
         start = str(self.volume_source_path or Path.home())
-        path = QtWidgets.QFileDialog.getExistingDirectory(self, "Open TIFF frame folder", start)
+        path = choose_directory(
+            self,
+            "Open TIFF frame folder",
+            "initializer_tiff_folder",
+            start,
+        )
         if not path:
             return
         try:
@@ -5990,15 +6006,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_initializer_dirty()
 
     def choose_output_dir(self) -> None:
-        path = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose output folder", self.output_dir.text())
+        path = choose_directory(
+            self,
+            "Choose output folder",
+            "initializer_output",
+            self.output_dir.text(),
+        )
         if path:
             self.output_dir.setText(path)
 
     def choose_initial_csv(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+        path = choose_open_file(
             self,
             "Import Initial CSV for 3D Review",
-            "",
+            "initializer_csv",
+            None,
             "CSV files (*.csv);;All files (*)",
         )
         if not path:
@@ -6007,10 +6029,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def choose_auto_config(self) -> None:
         config_root = self._cell_lumen_config_root()
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+        path = choose_open_file(
             self,
             "Choose Cell Lumen config",
-            str(config_root),
+            "cell_lumen_config",
+            config_root,
             "YAML files (*.yaml *.yml);;All files (*)",
         )
         if path:
@@ -6026,6 +6049,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _set_annotation_source_path(self, path: Path, *, persist: bool = True) -> None:
         resolved = path.expanduser().resolve(strict=False)
+        remember_path_parent("reference_annotations", resolved)
         self._annotation_source = resolved
         if hasattr(self, "annotation_source_path"):
             self.annotation_source_path.setText(str(resolved))
@@ -6091,10 +6115,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if not start_dir.is_dir():
             start_dir = DROSOPHILA_DEFAULT_ANNOTATION_SOURCE.parent
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+        path = choose_open_file(
             self,
             "Choose reference annotations",
-            str(start_dir),
+            "reference_annotations",
+            start_dir,
             "Cell results or annotations (*.csv *.txt *.tif *.tiff);;All files (*)",
         )
         if path:
@@ -6266,6 +6291,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _set_auto_detect_config_path(self, path: Path) -> None:
         path = path.expanduser().resolve(strict=False)
+        remember_path_parent("cell_lumen_config", path)
         self._auto_detect_preset_config = path
         self.auto_config_path.setText(str(path))
         self.auto_config_path.setToolTip(str(path))

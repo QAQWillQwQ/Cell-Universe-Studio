@@ -11,6 +11,7 @@ import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
 from .colors import ERROR_COLOR, GT_COLOR, frame_color_plan
+from .file_dialog_history import choose_directory, choose_open_file
 from .geometry import cell_center_zyx, make_all_rings
 from .initial_state_tool import COLORMAP_OPTIONS, native_contrast_limits
 from .io import load_tif, read_cells, read_gt, resolve_frame_tif
@@ -337,9 +338,15 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         def choose() -> None:
             current = line.text().strip()
             if folder:
-                selected = QtWidgets.QFileDialog.getExistingDirectory(self, title, current)
+                selected = choose_directory(self, title, "algorithm_monitor_folder", current)
             else:
-                selected, _ = QtWidgets.QFileDialog.getOpenFileName(self, title, current, "CSV files (*.csv);;All files (*)")
+                selected = choose_open_file(
+                    self,
+                    title,
+                    "algorithm_monitor_csv",
+                    current,
+                    "CSV files (*.csv);;All files (*)",
+                )
             if not selected:
                 return
             line.setText(selected)

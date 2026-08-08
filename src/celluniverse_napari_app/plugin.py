@@ -14,6 +14,7 @@ from qtpy.QtWidgets import (
 )
 
 from .cli import DEFAULT_FIXED_GT
+from .file_dialog_history import choose_directory, choose_open_file, choose_save_file
 from .overlays import bake_overlay_tif
 from .viewer import open_review_viewer
 
@@ -63,11 +64,27 @@ class ReviewWidget(QWidget):
 
         def choose() -> None:
             if save_mode:
-                path, _ = QFileDialog.getSaveFileName(self, "Choose output tif", edit.text(), "TIFF (*.tif *.tiff)")
+                path = choose_save_file(
+                    self,
+                    "Choose output tif",
+                    "review_output_tiff",
+                    edit.text(),
+                    "TIFF (*.tif *.tiff)",
+                )
             elif file_mode:
-                path, _ = QFileDialog.getOpenFileName(self, "Choose file", edit.text())
+                path = choose_open_file(
+                    self,
+                    "Choose file",
+                    "review_input_file",
+                    edit.text(),
+                )
             else:
-                path = QFileDialog.getExistingDirectory(self, "Choose folder", edit.text())
+                path = choose_directory(
+                    self,
+                    "Choose folder",
+                    "review_folder",
+                    edit.text(),
+                )
             if path:
                 edit.setText(path)
 
