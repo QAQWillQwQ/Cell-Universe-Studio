@@ -157,6 +157,7 @@ INITIALIZER_RECOVERY_VERSION = 1
 # briefly instead of being written for every mouse-move event.
 INITIALIZER_RECOVERY_DEBOUNCE_MS = 2000
 AUTO_CONFIG_SETTINGS_KEY = "initial_state/last_auto_config"
+AUTO_CONFIG_HISTORY_SETTINGS_KEY = "initial_state/recent_auto_configs"
 DROSOPHILA_ANNOTATION_SETTINGS_KEY = "initial_state/drosophila_annotation_source"
 DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = Path(
     "/Volumes/T9/🦠Cell Universe/💿Data/In_Use/"
@@ -718,6 +719,57 @@ class WheelSafeComboBox(QtWidgets.QComboBox):
 
     def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
         _forward_wheel_to_parent_scroll_area(self, event)
+
+
+class ConfigHistoryComboBox(WheelSafeComboBox):
+    """Show short YAML names while retaining complete paths for execution."""
+
+    pathSelected = QtCore.pyqtSignal(str)
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(18)
+        self.currentIndexChanged.connect(self._emit_selected_path)
+
+    def text(self) -> str:
+        data = self.currentData(QtCore.Qt.UserRole)
+        return str(data or "")
+
+    def setText(self, value: str) -> None:
+        path = Path(value).expanduser().resolve(strict=False)
+        text = str(path)
+        index = self.findData(text, role=QtCore.Qt.UserRole)
+        if index < 0:
+            self.insertItem(0, path.name, text)
+            index = 0
+        self.blockSignals(True)
+        self.setCurrentIndex(index)
+        self.blockSignals(False)
+        self.setToolTip(text)
+
+    def set_paths(self, paths: list[Path], current: Path) -> None:
+        current_text = str(current.expanduser().resolve(strict=False))
+        self.blockSignals(True)
+        self.clear()
+        for path in paths:
+            resolved = path.expanduser().resolve(strict=False)
+            self.addItem(resolved.name, str(resolved))
+            self.setItemData(
+                self.count() - 1,
+                str(resolved),
+                QtCore.Qt.ToolTipRole,
+            )
+        self.blockSignals(False)
+        self.setText(current_text)
+
+    def _emit_selected_path(self, index: int) -> None:
+        if index < 0:
+            return
+        path = str(self.itemData(index, QtCore.Qt.UserRole) or "")
+        if path:
+            self.setToolTip(path)
+            self.pathSelected.emit(path)
 
 
 class SequenceStepButton(QtWidgets.QPushButton):
@@ -3185,7 +3237,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         auto_group = add_section("auto_detection", "Auto detection")
         auto_layout = QtWidgets.QVBoxLayout(auto_group.body)
         auto_config_row = QtWidgets.QHBoxLayout()
-        self.auto_config_path = QtWidgets.QLineEdit(str(self._auto_detect_preset_config))
+        self.auto_config_path = ConfigHistoryComboBox()
+        self.auto_config_path.set_paths(
+            self._recent_auto_config_paths(),
+            self._auto_detect_preset_config,
+        )
+        self.auto_config_path.pathSelected.connect(
+            lambda path: self._set_auto_detect_config_path(Path(path))
+        )
         choose_auto_config = QtWidgets.QPushButton("Choose config")
         choose_auto_config.clicked.connect(self.choose_auto_config)
         auto_config_row.addWidget(self.auto_config_path, 1)
@@ -3252,7 +3311,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         auto_layout.addLayout(annotation_source_row)
         auto_layout.addWidget(self.annotation_source_status)
         auto_layout.addLayout(auto_button_row)
-        self.auto_config_path.editingFinished.connect(self._update_auto_detect_config_status)
         self.annotation_source_path.editingFinished.connect(self._annotation_source_edited)
         self.annotation_match_checkbox.toggled.connect(self._update_annotation_source_status)
         self._update_auto_detect_config_status()
@@ -5948,18 +6006,59 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.load_initial_csv(Path(path))
 
     def choose_auto_config(self) -> None:
-        current_path = Path(self.auto_config_path.text()).expanduser()
-        start_dir = current_path if current_path.is_dir() else current_path.parent
-        if not start_dir.is_dir():
-            start_dir = self._cell_lumen_runtime.default_config.parent
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self,
-            "Choose Cell Lumen config",
-            str(start_dir),
-            "YAML files (*.yaml *.yml);;All files (*)",
-        )
-        if path:
-            self._set_auto_detect_config_path(Path(path))
+        config_root = self._cell_lumen_config_root()
+        dialog = QtWidgets.QFileDialog(self, "Choose Cell Lumen config", str(config_root))
+        dialog.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+        dialog.setNameFilters(["YAML files (*.yaml *.yml)", "All files (*)"])
+        dialog.selectNameFilter("YAML files (*.yaml *.yml)")
+        dialog.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
+        for delay_ms in (100, 300, 650):
+            QtCore.QTimer.singleShot(
+                delay_ms,
+                lambda active_dialog=dialog: self._expand_yaml_config_directories(
+                    active_dialog,
+                    config_root,
+                ),
+            )
+        if dialog.exec_() == QtWidgets.QDialog.Accepted and dialog.selectedFiles():
+            self._set_auto_detect_config_path(Path(dialog.selectedFiles()[0]))
+
+    def _cell_lumen_config_root(self) -> Path:
+        default_path = self._cell_lumen_runtime.default_config.resolve(strict=False)
+        for parent in (default_path.parent, *default_path.parents):
+            if parent.name.casefold() == "config":
+                return parent
+        fallback = Path("/Users/wangyiding/CellUniverse/C++/config")
+        return fallback if fallback.is_dir() else default_path.parent
+
+    @staticmethod
+    def _expand_yaml_config_directories(
+        dialog: QtWidgets.QFileDialog,
+        config_root: Path,
+    ) -> None:
+        yaml_directories: set[Path] = {config_root}
+        try:
+            yaml_files = [*config_root.rglob("*.yaml"), *config_root.rglob("*.yml")]
+        except OSError:
+            yaml_files = []
+        for yaml_path in yaml_files:
+            relative_parts = [part.casefold().replace(" ", "_") for part in yaml_path.parts]
+            if any("human_initial" in part for part in relative_parts):
+                continue
+            parent = yaml_path.parent
+            while parent == config_root or config_root in parent.parents:
+                yaml_directories.add(parent)
+                if parent == config_root:
+                    break
+                parent = parent.parent
+        for tree in dialog.findChildren(QtWidgets.QTreeView):
+            model = tree.model()
+            if not isinstance(model, QtWidgets.QFileSystemModel):
+                continue
+            for directory in sorted(yaml_directories, key=lambda item: len(item.parts)):
+                index = model.index(str(directory))
+                if index.isValid():
+                    tree.setExpanded(index, True)
 
     def _set_annotation_source_path(self, path: Path, *, persist: bool = True) -> None:
         resolved = path.expanduser().resolve(strict=False)
@@ -6173,6 +6272,34 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return candidate
         return self._cell_lumen_runtime.default_config
 
+    def _recent_auto_config_paths(self) -> list[Path]:
+        raw = str(self.settings.value(AUTO_CONFIG_HISTORY_SETTINGS_KEY, "")).strip()
+        try:
+            saved = json.loads(raw) if raw else []
+        except (TypeError, ValueError):
+            saved = []
+        paths: list[Path] = []
+        for value in [str(self._auto_detect_preset_config), *saved]:
+            path = Path(str(value)).expanduser().resolve(strict=False)
+            if (
+                path.is_file()
+                and path.suffix.casefold() in {".yaml", ".yml"}
+                and path not in paths
+            ):
+                paths.append(path)
+        return paths[:8]
+
+    def _remember_auto_config_path(self, path: Path) -> None:
+        history = [path, *self._recent_auto_config_paths()]
+        unique: list[Path] = []
+        for candidate in history:
+            if candidate not in unique:
+                unique.append(candidate)
+        self.settings.setValue(
+            AUTO_CONFIG_HISTORY_SETTINGS_KEY,
+            json.dumps([str(candidate) for candidate in unique[:8]], ensure_ascii=False),
+        )
+
     def _set_auto_detect_config_path(self, path: Path) -> None:
         path = path.expanduser().resolve(strict=False)
         self._auto_detect_preset_config = path
@@ -6180,7 +6307,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_config_path.setToolTip(str(path))
         if path.is_file() and path.suffix.lower() in {".yaml", ".yml"}:
             self.settings.setValue(AUTO_CONFIG_SETTINGS_KEY, str(path))
+            self._remember_auto_config_path(path)
             self.settings.sync()
+            self.auto_config_path.set_paths(self._recent_auto_config_paths(), path)
         self._refresh_auto_detect_config_menu()
         if path.exists():
             self.auto_config_path.setStyleSheet("")
