@@ -3022,7 +3022,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         opacity_widget = QtWidgets.QWidget()
         opacity_widget.setObjectName("FullWidthControl")
         opacity_layout = QtWidgets.QVBoxLayout(opacity_widget)
-        opacity_layout.setContentsMargins(0, 0, 0, 0)
+        opacity_layout.setContentsMargins(0, 0, 0, 5)
         opacity_layout.setSpacing(8)
         opacity_value_row = QtWidgets.QHBoxLayout()
         opacity_value_row.setContentsMargins(0, 0, 0, 0)
@@ -3071,7 +3071,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         center_size_widget = QtWidgets.QWidget()
         center_size_widget.setObjectName("FullWidthControl")
         center_size_layout = QtWidgets.QVBoxLayout(center_size_widget)
-        center_size_layout.setContentsMargins(0, 0, 0, 0)
+        center_size_layout.setContentsMargins(0, 0, 0, 5)
         center_size_layout.setSpacing(8)
         center_size_value_row = QtWidgets.QHBoxLayout()
         center_size_value_row.setContentsMargins(0, 0, 0, 0)
@@ -3145,7 +3145,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fine_shape_opacity_widget = QtWidgets.QWidget()
         fine_shape_opacity_widget.setObjectName("FullWidthControl")
         fine_shape_opacity_layout = QtWidgets.QVBoxLayout(fine_shape_opacity_widget)
-        fine_shape_opacity_layout.setContentsMargins(0, 0, 0, 0)
+        fine_shape_opacity_layout.setContentsMargins(0, 0, 0, 5)
         fine_shape_opacity_layout.setSpacing(8)
         fine_shape_opacity_value_row = QtWidgets.QHBoxLayout()
         fine_shape_opacity_value_row.setContentsMargins(0, 0, 0, 0)
@@ -3502,6 +3502,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.setHorizontalSpacing(8)
         self.voxel_advanced_section.header.layout().setContentsMargins(10, 4, 5, 4)
         self.voxel_advanced_section.title_label.setStyleSheet("font-weight: 600;")
+        self.voxel_advanced_section.expandedChanged.connect(
+            self._schedule_voxel_panel_resize
+        )
         for compact_button in (
             self.ellipsoid_visibility_button,
             self.center_visibility_button,
@@ -3515,6 +3518,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 QtWidgets.QSizePolicy.Fixed,
             )
         self.voxel_display_panel.setVisible(voxel_panel_open)
+        QtCore.QTimer.singleShot(0, self._resize_voxel_display_panel)
 
         self.workspace_camera_button = CameraViewToolButton(self.viewer_host)
         self.workspace_camera_button.setObjectName("WorkspaceCameraButton")
@@ -8780,6 +8784,31 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.settings.setValue("initializer/voxel_display_panel_open", visible)
         self.settings.sync()
         self._refresh_voxel_display_toggle()
+        self._schedule_voxel_panel_resize()
+
+    def _schedule_voxel_panel_resize(self, *_args) -> None:
+        """Wait for nested layout visibility changes before measuring the panel."""
+
+        QtCore.QTimer.singleShot(0, self._resize_voxel_display_panel)
+
+    def _resize_voxel_display_panel(self) -> None:
+        if not hasattr(self, "voxel_display_panel"):
+            return
+        body_layout = self.voxel_display_overlay_body.layout()
+        if body_layout is not None:
+            body_layout.invalidate()
+            body_layout.activate()
+        panel_layout = self.voxel_display_panel.layout()
+        if panel_layout is not None:
+            panel_layout.invalidate()
+            panel_layout.activate()
+        self.voxel_display_overlay_body.updateGeometry()
+        self.voxel_display_panel.updateGeometry()
+        target_height = max(
+            1,
+            panel_layout.sizeHint().height() if panel_layout is not None else 1,
+        )
+        self.voxel_display_panel.setFixedHeight(target_height)
         self.viewer_host.position_top_left_widgets()
 
     def _refresh_voxel_display_toggle(self) -> None:
