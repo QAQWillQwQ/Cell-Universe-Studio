@@ -5319,12 +5319,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return True
 
     def _clear_gallery_ground_truth(self) -> None:
+        old_source = self._gallery_gt_source
         self._gallery_gt_points_tzyx = np.empty((0, 4), dtype=np.float32)
         self._gallery_gt_node_ids = np.empty((0,), dtype=np.uint64)
         self._gallery_gt_source = None
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is not None and GALLERY_GT_LAYER_NAME in layers:
             self._remove_napari_layer(GALLERY_GT_LAYER_NAME)
+        if (
+            old_source is not None
+            and hasattr(self, "annotation_source_path")
+            and self.annotation_source_path.text().strip()
+            == str(old_source.expanduser().resolve(strict=False))
+        ):
+            self.annotation_source_path.clear()
+            self.annotation_source_path.setToolTip("")
+        self._update_annotation_source_status()
+        self._refresh_gt_visibility_button()
         self._clear_gallery_result_cells()
 
     def _clear_gallery_result_cells(self) -> None:
@@ -5580,7 +5591,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             raise ValueError("Ground truth centers and node ids have different lengths.")
         self._gallery_gt_points_tzyx = points
         self._gallery_gt_node_ids = ids
-        self._gallery_gt_source = Path(source)
+        self._gallery_gt_source = Path(source).expanduser().resolve(strict=False)
+        self._gt_annotation_visible = True
+        if hasattr(self, "annotation_source_path"):
+            self.annotation_source_path.setText(str(self._gallery_gt_source))
+            self.annotation_source_path.setToolTip(str(self._gallery_gt_source))
+        self._update_annotation_source_status()
+        self._refresh_gt_visibility_button()
         self._sync_gallery_ground_truth_layer()
 
     def _sync_gallery_ground_truth_layer(self) -> None:
@@ -5590,6 +5607,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not len(self._gallery_gt_points_tzyx):
             if GALLERY_GT_LAYER_NAME in layers:
                 self._remove_napari_layer(GALLERY_GT_LAYER_NAME)
+            return
+        if not self._gt_annotation_visible:
+            if GALLERY_GT_LAYER_NAME in layers:
+                self._set_layer_attr_if_changed(
+                    layers[GALLERY_GT_LAYER_NAME],
+                    "visible",
+                    False,
+                )
             return
 
         points = self._gallery_gt_points_tzyx
@@ -5610,6 +5635,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         face_color = np.asarray((1.0, 0.05, 0.05, center_opacity), dtype=float)
         if GALLERY_GT_LAYER_NAME in layers:
             layer = layers[GALLERY_GT_LAYER_NAME]
+            self._set_layer_attr_if_changed(layer, "visible", True)
             current = np.asarray(layer.data)
             if current.shape != points.shape or not np.array_equal(current, points):
                 layer.data = points
@@ -6285,18 +6311,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def close_annotation_source(self) -> None:
         """Toggle GT drawing without unloading its CSV data or unsaved edits."""
 
-        if self._gallery_result_source is None:
+        if self._gallery_result_source is None and not len(self._gallery_gt_points_tzyx):
             self._refresh_gt_visibility_button()
             return
         self._gt_annotation_visible = not self._gt_annotation_visible
         self._refresh_gt_visibility_button()
         self._mark_background_rings_dirty()
+        self._sync_gallery_ground_truth_layer()
         self._sync_napari_cells()
 
     def _refresh_gt_visibility_button(self) -> None:
         if not hasattr(self, "close_annotation_source_button"):
             return
-        has_gt = self._gallery_result_source is not None
+        has_gt = (
+            self._gallery_result_source is not None
+            or bool(len(self._gallery_gt_points_tzyx))
+        )
         visible = has_gt and self._gt_annotation_visible
         self.close_annotation_source_button.setEnabled(has_gt)
         self.close_annotation_source_button.setText("Close GT" if visible else "Show GT")
@@ -6323,6 +6353,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Cell results or annotations (*.csv *.txt *.tif *.tiff);;All files (*)",
         )
         if path:
+            if len(self._gallery_gt_points_tzyx):
+                self._clear_gallery_ground_truth()
             if self._gallery_result_source is not None:
                 self._unload_annotation_source()
             self._set_annotation_source_path(Path(path), persist=True)
@@ -6368,6 +6400,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _update_annotation_source_status(self) -> None:
         if not hasattr(self, "annotation_source_status"):
+            return
+        if self._gallery_gt_source is not None and len(self._gallery_gt_points_tzyx):
+            source = self._gallery_gt_source
+            self.annotation_source_status.setText(
+                f"Gallery GT centers · {len(self._gallery_gt_points_tzyx)} points · source: {source}"
+            )
             return
         source_text = self.annotation_source_path.text().strip() if hasattr(self, "annotation_source_path") else ""
         if not source_text:
