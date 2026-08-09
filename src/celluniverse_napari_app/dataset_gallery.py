@@ -1127,6 +1127,13 @@ class DatasetGroupCard(QtWidgets.QFrame):
         if start:
             movie.start()
 
+    def clear_preview(self, sequence: DatasetRecord) -> None:
+        movie = self.movies.pop(sequence.dataset_id, None)
+        if movie is not None:
+            movie.stop()
+            movie.deleteLater()
+        self.preview_labels[sequence.dataset_id].clear()
+
     def set_missing(self, sequence: DatasetRecord, reason: str) -> None:
         self.preview_labels[sequence.dataset_id].setText(reason)
 
@@ -1195,11 +1202,16 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self.cards: dict[str, DatasetCard | DatasetGroupCard] = {}
         self._preview_targets: dict[str, tuple[object, DatasetRecord]] = {}
         self._preview_jobs: dict[str, PreviewGenerationTask] = {}
+        self._missing_preview_ids: set[str] = set()
+        self._directory_availability: dict[str, bool] = {}
         self._pending_dataset_requests: set[str] = set()
         self._preview_pool = QtCore.QThreadPool(self)
         self._preview_pool.setMaxThreadCount(1)
         self._animations_running = False
         self._detail_content: QtWidgets.QWidget | None = None
+        self._path_watch_timer = QtCore.QTimer(self)
+        self._path_watch_timer.setInterval(1000)
+        self._path_watch_timer.timeout.connect(self._refresh_mounted_dataset_paths)
         self._build_ui()
 
     def _new_content(self, title_text: str) -> tuple[QtWidgets.QWidget, QtWidgets.QVBoxLayout]:
@@ -1251,6 +1263,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
 
     def _show_sequence_choices(self, record: DatasetRecord) -> None:
         self._cancel_preview_jobs()
+        self._preview_targets.clear()
         sequences = dataset_sequence_records(record)
         content, layout = self._new_content(record.title)
         top = QtWidgets.QHBoxLayout()
@@ -1294,6 +1307,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         QtCore.QTimer.singleShot(0, self.start_missing_previews)
 
     def _restore_gallery_targets(self) -> None:
+        self._preview_targets.clear()
         for card in self.cards.values():
             if isinstance(card, DatasetGroupCard):
                 for sequence in card.preview_sequences:
@@ -1363,9 +1377,12 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self._animations_running = True
         for card in self.cards.values():
             card.set_animation_running(True)
+        self._path_watch_timer.start()
+        QtCore.QTimer.singleShot(0, self._refresh_mounted_dataset_paths)
         QtCore.QTimer.singleShot(0, self.start_missing_previews)
 
     def hideEvent(self, event) -> None:
+        self._path_watch_timer.stop()
         self._animations_running = False
         for card in self.cards.values():
             card.set_animation_running(False)
@@ -1380,12 +1397,58 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             task.cancel()
             self._preview_pool.tryTake(task)
 
+    def _cancel_preview_job(self, dataset_id: str) -> None:
+        task = self._preview_jobs.pop(dataset_id, None)
+        if task is None:
+            return
+        task.cancel()
+        self._preview_pool.tryTake(task)
+
+    @QtCore.pyqtSlot()
+    def _refresh_mounted_dataset_paths(self) -> None:
+        if not self.isVisible():
+            return
+        for dataset_id, (target, record) in list(self._preview_targets.items()):
+            directory_available = record.tiff_path.is_dir()
+            previous_availability = self._directory_availability.get(dataset_id)
+            self._directory_availability[dataset_id] = directory_available
+            if not directory_available:
+                self._missing_preview_ids.add(dataset_id)
+                self._pending_dataset_requests.discard(dataset_id)
+                self._cancel_preview_job(dataset_id)
+                if isinstance(target, DatasetCard):
+                    if target.path_available is not False or target.movie is not None:
+                        target.clear_preview()
+                        target.set_path_missing("Local Path Lost, Please Choose")
+                else:
+                    if dataset_id in target.movies:
+                        target.clear_preview(record)
+                    target.set_missing(record, "Local Path Lost, Please Choose")
+                continue
+            if previous_availability is not False:
+                continue
+            self._missing_preview_ids.discard(dataset_id)
+            if isinstance(target, DatasetCard):
+                target.set_checking()
+            else:
+                target.set_generating(record)
+            if dataset_id not in self._preview_jobs:
+                self._start_preview(record, target)
+
     @QtCore.pyqtSlot()
     def start_missing_previews(self) -> None:
         if self.widget() is not self.gallery_content:
             return
         for dataset_id, (target, record) in list(self._preview_targets.items()):
             if dataset_id in self._preview_jobs:
+                continue
+            if not record.tiff_path.is_dir():
+                self._directory_availability[dataset_id] = False
+                self._missing_preview_ids.add(dataset_id)
+                if isinstance(target, DatasetCard):
+                    target.set_path_missing("Local Path Lost, Please Choose")
+                else:
+                    target.set_missing(record, "Local Path Lost, Please Choose")
                 continue
             if isinstance(target, DatasetCard) and target.movie is not None:
                 continue
@@ -1432,6 +1495,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             return
         _task, target, record = current
         self._preview_jobs.pop(dataset_id, None)
+        self._missing_preview_ids.discard(dataset_id)
         if isinstance(target, DatasetCard):
             target.set_preview(Path(path), start=self._animations_running)
         else:
@@ -1447,6 +1511,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             return
         _task, target, record = current
         self._preview_jobs.pop(dataset_id, None)
+        self._missing_preview_ids.add(dataset_id)
         self._pending_dataset_requests.discard(dataset_id)
         if isinstance(target, DatasetCard):
             target.set_path_missing(reason)
@@ -1460,6 +1525,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             return
         _task, target, record = current
         self._preview_jobs.pop(dataset_id, None)
+        self._missing_preview_ids.discard(dataset_id)
         self._pending_dataset_requests.discard(dataset_id)
         if isinstance(target, DatasetCard):
             target.set_path_available()
