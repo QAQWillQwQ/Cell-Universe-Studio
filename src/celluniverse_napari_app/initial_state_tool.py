@@ -163,6 +163,8 @@ INITIALIZER_RECOVERY_VERSION = 1
 INITIALIZER_RECOVERY_DEBOUNCE_MS = 2000
 AUTO_CONFIG_SETTINGS_KEY = "initial_state/last_auto_config"
 AUTO_CONFIG_HISTORY_SETTINGS_KEY = "initial_state/recent_auto_configs"
+RECENT_TIFF_SETTINGS_KEY = "initial_state/recent_tiff_sources"
+RECENT_TIFF_LIMIT = 8
 DROSOPHILA_ANNOTATION_SETTINGS_KEY = "initial_state/drosophila_annotation_source"
 DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = Path(
     "/Volumes/T9/🦠Cell Universe/💿Data/In_Use/"
@@ -2904,6 +2906,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._recovery_prompt_visible = False
         self._recovery_prompt_handled = False
         self._recovery_application: QtWidgets.QApplication | None = None
+        self._opening_recent_tiff = False
+        self._recent_tiff_panel_signature: tuple[tuple[str, bool, int], ...] | None = None
         self._build_ui()
         self._napari_sync_timer = QtCore.QTimer(self)
         self._napari_sync_timer.setSingleShot(True)
@@ -2931,10 +2935,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._recovery_autosave_timer.setSingleShot(True)
         self._recovery_autosave_timer.setInterval(INITIALIZER_RECOVERY_DEBOUNCE_MS)
         self._recovery_autosave_timer.timeout.connect(self._flush_initializer_recovery_draft)
+        self._recent_tiff_position_timer = QtCore.QTimer(self)
+        self._recent_tiff_position_timer.setSingleShot(True)
+        self._recent_tiff_position_timer.setInterval(700)
+        self._recent_tiff_position_timer.timeout.connect(
+            self._save_current_recent_tiff_position
+        )
+        self._recent_tiff_availability_timer = QtCore.QTimer(self)
+        self._recent_tiff_availability_timer.setInterval(2000)
+        self._recent_tiff_availability_timer.timeout.connect(
+            self._refresh_recent_tiff_panel
+        )
+        self._recent_tiff_availability_timer.start()
         app = QtWidgets.QApplication.instance()
         if app is not None:
             self._recovery_application = app
             app.aboutToQuit.connect(self._flush_initializer_recovery_draft)
+            app.aboutToQuit.connect(self._save_current_recent_tiff_position)
             state_signal = getattr(app, "applicationStateChanged", None)
             if state_signal is not None:
                 state_signal.connect(self._flush_initializer_recovery_when_inactive)
@@ -3500,17 +3517,57 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_panel.setObjectName("WorkspacePanel")
         self.workspace_layout = QtWidgets.QVBoxLayout(self.workspace_panel)
         self.workspace_layout.setContentsMargins(2, 2, 2, 2)
-        self.workspace_status = QtWidgets.QLabel("Open a TIFF stack to start the 3D editor.")
+        self.workspace_status = QtWidgets.QLabel("Recent TIFF")
         self.workspace_status.setWordWrap(True)
         self.workspace_status.setAlignment(QtCore.Qt.AlignCenter)
-        self.workspace_status.setObjectName("WorkspaceStatus")
+        self.workspace_status.setObjectName("RecentTiffTitle")
         self.viewer_host = ViewerHostFrame()
         self.viewer_host.setObjectName("ViewerHost")
         self.viewer_host.setAcceptDrops(True)
         self.viewer_host.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.viewer_host_layout = QtWidgets.QVBoxLayout(self.viewer_host)
         self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
-        self.viewer_host_layout.addWidget(self.workspace_status, 1)
+        self.workspace_empty_page = QtWidgets.QWidget(self.viewer_host)
+        empty_page_layout = QtWidgets.QVBoxLayout(self.workspace_empty_page)
+        empty_page_layout.setContentsMargins(56, 44, 56, 44)
+        empty_page_layout.addStretch(1)
+        self.recent_tiff_panel = QtWidgets.QFrame(self.workspace_empty_page)
+        self.recent_tiff_panel.setObjectName("RecentTiffPanel")
+        self.recent_tiff_panel.setMinimumWidth(620)
+        self.recent_tiff_panel.setMaximumWidth(820)
+        self.recent_tiff_panel.setStyleSheet(
+            "QFrame#RecentTiffPanel { background: rgba(18, 24, 35, 218); "
+            "border: 1px solid rgba(180, 200, 225, 80); border-radius: 18px; }"
+            "QLabel#RecentTiffTitle { color: #f4f6fb; font-size: 24px; "
+            "font-weight: 700; background: transparent; border: 0; }"
+            "QLabel#RecentTiffHint { color: rgba(224, 231, 242, 175); "
+            "font-size: 13px; background: transparent; border: 0; }"
+            "QPushButton#RecentTiffButton { text-align: left; padding: 10px 16px; "
+            "background: rgba(88, 76, 128, 150); border: 1px solid rgba(200, 190, 235, 80); "
+            "border-radius: 10px; color: #f7f5ff; font-weight: 600; }"
+            "QPushButton#RecentTiffButton:hover { background: rgba(112, 88, 170, 205); "
+            "border-color: rgba(210, 194, 255, 150); }"
+            "QPushButton#RecentTiffButton:disabled { color: rgba(220, 220, 228, 100); "
+            "background: rgba(55, 58, 68, 120); border-color: rgba(150, 150, 160, 45); }"
+        )
+        recent_panel_layout = QtWidgets.QVBoxLayout(self.recent_tiff_panel)
+        recent_panel_layout.setContentsMargins(24, 22, 24, 24)
+        recent_panel_layout.setSpacing(10)
+        recent_panel_layout.addWidget(self.workspace_status)
+        recent_hint = QtWidgets.QLabel(
+            "Open a recent TIFF frame or sequence. You can also drag TIFF data anywhere here."
+        )
+        recent_hint.setObjectName("RecentTiffHint")
+        recent_hint.setAlignment(QtCore.Qt.AlignCenter)
+        recent_hint.setWordWrap(True)
+        recent_panel_layout.addWidget(recent_hint)
+        self.recent_tiff_list_layout = QtWidgets.QVBoxLayout()
+        self.recent_tiff_list_layout.setSpacing(8)
+        recent_panel_layout.addLayout(self.recent_tiff_list_layout)
+        empty_page_layout.addWidget(self.recent_tiff_panel, 0, QtCore.Qt.AlignCenter)
+        empty_page_layout.addStretch(1)
+        self.viewer_host_layout.addWidget(self.workspace_empty_page, 1)
+        self._refresh_recent_tiff_panel()
 
         self.voxel_display_toggle_button = QtWidgets.QToolButton(self.viewer_host)
         self.voxel_display_toggle_button.setObjectName("VoxelDisplayToggleButton")
@@ -4640,6 +4697,146 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return self.cells[self.selected_index]
         return None
 
+    def _recent_tiff_entries(self) -> list[dict[str, object]]:
+        raw = str(self.settings.value(RECENT_TIFF_SETTINGS_KEY, "") or "").strip()
+        try:
+            values = json.loads(raw) if raw else []
+        except (TypeError, ValueError):
+            values = []
+        entries: list[dict[str, object]] = []
+        seen: set[str] = set()
+        for value in values if isinstance(values, list) else []:
+            if not isinstance(value, dict):
+                continue
+            path_text = str(value.get("path", "")).strip()
+            if not path_text:
+                continue
+            resolved = str(Path(path_text).expanduser().resolve(strict=False))
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            entries.append(
+                {
+                    "path": resolved,
+                    "kind": "folder" if value.get("kind") == "folder" else "file",
+                    "index": max(0, int(value.get("index", 0) or 0)),
+                    "frame": int(value.get("frame", 0) or 0),
+                    "count": max(1, int(value.get("count", 1) or 1)),
+                }
+            )
+        return entries[:RECENT_TIFF_LIMIT]
+
+    def _store_recent_tiff_entries(self, entries: list[dict[str, object]]) -> None:
+        self.settings.setValue(
+            RECENT_TIFF_SETTINGS_KEY,
+            json.dumps(entries[:RECENT_TIFF_LIMIT], ensure_ascii=False),
+        )
+        self.settings.sync()
+        self._recent_tiff_panel_signature = None
+
+    def _remember_recent_tiff_source(self) -> None:
+        if self.volume_source_path is None or not self.volume_paths:
+            return
+        source = self.volume_source_path.expanduser().resolve(strict=False)
+        source_text = str(source)
+        entry: dict[str, object] = {
+            "path": source_text,
+            "kind": "folder" if source.is_dir() or len(self.volume_paths) > 1 else "file",
+            "index": int(self.current_volume_index),
+            "frame": int(self.frame_spin.value()),
+            "count": len(self.volume_paths),
+        }
+        entries = [
+            existing
+            for existing in self._recent_tiff_entries()
+            if str(existing.get("path", "")) != source_text
+        ]
+        self._store_recent_tiff_entries([entry, *entries])
+
+    def _save_current_recent_tiff_position(self) -> None:
+        if self._opening_recent_tiff:
+            return
+        self._remember_recent_tiff_source()
+
+    def _schedule_recent_tiff_position_save(self) -> None:
+        if self.volume_source_path is not None and not self._opening_recent_tiff:
+            self._recent_tiff_position_timer.start()
+
+    def _refresh_recent_tiff_panel(self) -> None:
+        if not hasattr(self, "recent_tiff_list_layout"):
+            return
+        if self.volume is not None:
+            return
+        entries = self._recent_tiff_entries()
+        signature = tuple(
+            (
+                str(entry["path"]),
+                Path(str(entry["path"])).exists(),
+                int(entry["index"]),
+            )
+            for entry in entries
+        )
+        if signature == self._recent_tiff_panel_signature:
+            return
+        self._recent_tiff_panel_signature = signature
+        while self.recent_tiff_list_layout.count():
+            item = self.recent_tiff_list_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        if not entries:
+            empty = QtWidgets.QLabel("No recent TIFF yet")
+            empty.setObjectName("RecentTiffHint")
+            empty.setAlignment(QtCore.Qt.AlignCenter)
+            empty.setMinimumHeight(60)
+            self.recent_tiff_list_layout.addWidget(empty)
+            return
+        for entry in entries:
+            path = Path(str(entry["path"]))
+            available = path.exists()
+            count = int(entry["count"])
+            frame = int(entry["frame"])
+            source_type = "TIFF sequence" if count > 1 or entry["kind"] == "folder" else "TIFF frame"
+            state = "" if available else "  ·  Path unavailable"
+            button = QtWidgets.QPushButton(
+                f"{path.name or str(path)}   ·   {source_type}   ·   last frame {frame}{state}\n{path}"
+            )
+            button.setObjectName("RecentTiffButton")
+            button.setMinimumHeight(62)
+            button.setToolTip(str(path))
+            button.setEnabled(available)
+            button.clicked.connect(
+                lambda _checked=False, saved=dict(entry): self._open_recent_tiff(saved)
+            )
+            self.recent_tiff_list_layout.addWidget(button)
+
+    def _open_recent_tiff(self, entry: dict[str, object]) -> None:
+        path = Path(str(entry.get("path", ""))).expanduser()
+        if not path.exists():
+            self._recent_tiff_panel_signature = None
+            self._refresh_recent_tiff_panel()
+            return
+        self._opening_recent_tiff = True
+        try:
+            loaded = (
+                self.load_tiff_folder(path)
+                if entry.get("kind") == "folder" or path.is_dir()
+                else self.load_tif(path)
+            )
+            if loaded and self.volume_paths:
+                target = min(
+                    max(0, int(entry.get("index", 0) or 0)),
+                    len(self.volume_paths) - 1,
+                )
+                self.set_sequence_index(target)
+        except Exception as exc:
+            self._show_tiff_load_error(path, exc)
+            return
+        finally:
+            self._opening_recent_tiff = False
+        if loaded:
+            self._remember_recent_tiff_source()
+
     def choose_tif(self) -> None:
         path = choose_open_file(
             self,
@@ -5117,6 +5314,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # A recovery copy may belong to the workspace just replaced.  Never
         # delete it merely because the user opened another TIFF sequence.
         self._mark_initializer_saved(clear_recovery_draft=False)
+        if not self._opening_recent_tiff:
+            self._remember_recent_tiff_source()
         return True
 
     def _clear_gallery_ground_truth(self) -> None:
@@ -5602,6 +5801,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             and (store is None or not store.preview_enabled)
         ):
             self._sync_napari_time_step(target)
+        self._schedule_recent_tiff_position_save()
 
     def _request_sequence_frame(self, index: int) -> None:
         if self._sequence_store is None:
@@ -8507,6 +8707,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             finally:
                 self._syncing_napari = False
 
+        if self._embedded_napari_widget is not None:
+            self._embedded_napari_widget.hide()
+        self.workspace_empty_page.show()
+        self._recent_tiff_panel_signature = None
+        self._refresh_recent_tiff_panel()
+
         self.refresh_views()
 
     def _clear_auto_log(self) -> None:
@@ -8619,10 +8825,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def refresh_views(self) -> None:
         if hasattr(self, "workspace_status"):
             if self.volume is None:
-                self.workspace_status.setText("Open a TIFF stack to start the 3D editor.")
-            else:
-                count = len(self.cells)
-                self.workspace_status.setText(f"Frame {self.frame_spin.value():03d} · {count} cells")
+                self._refresh_recent_tiff_panel()
         if not hasattr(self, "xy_canvas"):
             self.sync_napari()
             return
@@ -8827,13 +9030,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._embedded_napari_widget.deleteLater()
             self._embedded_napari_widget = None
         if self._embedded_napari_widget is not qt_window:
-            self.workspace_status.hide()
+            self.workspace_empty_page.hide()
             qt_window.setParent(self.viewer_host)
             qt_window.setWindowFlags(QtCore.Qt.Widget)
             if hasattr(qt_window, "menuBar"):
                 qt_window.menuBar().hide()
             self.viewer_host_layout.addWidget(qt_window, 1)
             self._embedded_napari_widget = qt_window
+        else:
+            self.workspace_empty_page.hide()
         self._set_napari_native_tools_visible(self._napari_native_tools_visible)
         self._hide_napari_dimension_controls()
         qt_window.show()
