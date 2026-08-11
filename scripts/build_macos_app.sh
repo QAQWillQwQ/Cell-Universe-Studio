@@ -33,6 +33,7 @@ FALLBACK_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/cell_Lumi
 INITIAL_PRIOR_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/initial.csv_C.elegan/initial_files/00_core_start_points/initial_embryo_0.csv"
 FINE_TOPOLOGY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape.py"
 FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_v2.py"
+FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_center_only_v4.py"
 REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
 EQUIVALENCE_TIFF="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-${CPP_ROOT}/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif}"
 EQUIVALENCE_SEED="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_SEED:-20260702}"
@@ -75,7 +76,8 @@ for required_file in \
   "${CPP_ROOT}/scripts/run_cell_lumen_pending_repair_audit.py" \
   "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py" \
   "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" \
-  "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}"
+  "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" \
+  "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}"
 do
   if [ ! -f "${required_file}" ]; then
     echo "Missing required Cell Lumen source or resource: ${required_file}" >&2
@@ -168,6 +170,9 @@ cp "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
 # an explicit dataset YAML can select physical-space growth without changing
 # any previously validated FineShape or Cell Lumen behavior.
 cp "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
+# V4 reads only the automatic center from the CSV and derives its irregular
+# body from measured slice contours. Keep it beside the frozen older scripts.
+cp "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
@@ -179,6 +184,7 @@ cmp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${FALLBACK
 cmp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${INITIAL_PRIOR_SOURCE}")"
 cmp "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}")"
 cmp "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}")"
+cmp "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}")"
 
 python3 "${APP_DIR}/scripts/bundle_macos_native.py" bundle \
   --executable "${CELL_LUMEN_BACKEND}" \
@@ -240,7 +246,8 @@ fi
     "Resources/CellLumen/scripts/run_cell_lumen_pending_repair_audit.py" \
     "Resources/CellLumen/scripts/export_fine_shape_masks_from_cells.py" \
     "Resources/CellLumen/scripts/prototype_a549_fine_shape.py" \
-    "Resources/CellLumen/scripts/prototype_a549_fine_shape_v2.py"
+    "Resources/CellLumen/scripts/prototype_a549_fine_shape_v2.py" \
+    "Resources/CellLumen/scripts/prototype_a549_fine_shape_center_only_v4.py"
 ) > "${CELL_LUMEN_RESOURCES_DIR}/SHA256SUMS"
 
 cat > "${LAUNCHER}" <<EOF

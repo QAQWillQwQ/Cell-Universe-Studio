@@ -194,6 +194,7 @@ class FineTopologyPrototypeSpec:
     axial_margin_voxels: float
     z_scale: float
     v2_enabled: bool
+    center_only_enabled: bool
     use_viewer_voxel_spacing: bool
     local_density_radius: int
     min_lateral_support_voxels: int
@@ -209,6 +210,14 @@ class FineTopologyPrototypeSpec:
     cross_z_max_centroid_shift: float
     cross_z_min_area_ratio: float
     cross_z_max_area_ratio: float
+    center_body_close_radius_pixels: int
+    center_body_min_slice_area: int
+    center_body_seed_tolerance_pixels: float
+    center_body_propagation_dilation_pixels: int
+    center_body_min_overlap: float
+    center_body_min_area_ratio: float
+    center_body_max_area_ratio: float
+    center_body_min_axial_evidence_fraction: float
     surface_enabled: bool
     surface_step_size: int
     surface_show_labels: bool
@@ -584,6 +593,13 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
             "fineTopologyConnectivityMode must be either 'six3d' or 'slice2d', "
             f"found {connectivity!r}."
         )
+    v2_enabled = boolean("fineTopologyV2Enabled", False)
+    center_only_enabled = boolean("fineTopologyCenterOnlyEnabled", False)
+    if center_only_enabled and not v2_enabled:
+        raise ValueError(
+            "fineTopologyCenterOnlyEnabled requires fineTopologyV2Enabled because "
+            "it reuses the spacing-aware V2 protrusion growth stage."
+        )
     return FineTopologyPrototypeSpec(
         name=str(section.get("fineTopologyPrototypeName", "body_anchored_local_contrast")),
         signal_sigma=number("fineTopologySignalSigma", 4.0),
@@ -602,7 +618,11 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         z_scale=number("fineTopologyZScale", 7.0),
         # V2 is a separate executable path.  All defaults preserve the frozen
         # V1 behavior unless a dataset YAML explicitly enables the new method.
-        v2_enabled=boolean("fineTopologyV2Enabled", False),
+        v2_enabled=v2_enabled,
+        # V4 keeps the V2 protrusion growth but replaces its ellipsoid body with
+        # slice contours selected from x/y/z center identity and TIFF evidence.
+        # It remains a separate default-off executable so V1/V2/V3 stay frozen.
+        center_only_enabled=center_only_enabled,
         use_viewer_voxel_spacing=boolean("fineTopologyUseViewerVoxelSpacing", False),
         local_density_radius=number("fineTopologyV2LocalDensityRadius", 1, int),
         min_lateral_support_voxels=number("fineTopologyV2MinLateralSupportVoxels", 2, int),
@@ -622,6 +642,24 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         ),
         cross_z_min_area_ratio=number("fineTopologyV2CrossZMinAreaRatio", 0.33),
         cross_z_max_area_ratio=number("fineTopologyV2CrossZMaxAreaRatio", 3.0),
+        center_body_close_radius_pixels=max(
+            0, number("fineTopologyCenterBodyCloseRadiusPixels", 2, int)
+        ),
+        center_body_min_slice_area=max(
+            1, number("fineTopologyCenterBodyMinSliceArea", 20, int)
+        ),
+        center_body_seed_tolerance_pixels=max(
+            0.0, number("fineTopologyCenterBodySeedTolerancePixels", 20.0)
+        ),
+        center_body_propagation_dilation_pixels=max(
+            0, number("fineTopologyCenterBodyPropagationDilationPixels", 3, int)
+        ),
+        center_body_min_overlap=number("fineTopologyCenterBodyMinOverlap", 0.12),
+        center_body_min_area_ratio=number("fineTopologyCenterBodyMinAreaRatio", 0.15),
+        center_body_max_area_ratio=number("fineTopologyCenterBodyMaxAreaRatio", 4.0),
+        center_body_min_axial_evidence_fraction=number(
+            "fineTopologyCenterBodyMinAxialEvidenceFraction", 0.30
+        ),
         surface_enabled=boolean("fineTopologySurfaceEnabled", False),
         surface_step_size=max(1, number("fineTopologySurfaceStepSize", 1, int)),
         surface_show_labels=boolean("fineTopologySurfaceShowLabels", False),
@@ -666,22 +704,25 @@ def discover_fine_topology_script(
     bundled_scripts_dir: Path | None = None,
     *,
     v2_enabled: bool = False,
+    center_only_enabled: bool = False,
 ) -> Path:
     """Locate the review prototype without placing developer paths in the UI."""
 
     candidates: list[Path] = []
-    script_name = (
-        "prototype_a549_fine_shape_v2.py"
-        if v2_enabled
-        else "prototype_a549_fine_shape.py"
-    )
+    if center_only_enabled:
+        script_name = "prototype_a549_fine_shape_center_only_v4.py"
+    elif v2_enabled:
+        script_name = "prototype_a549_fine_shape_v2.py"
+    else:
+        script_name = "prototype_a549_fine_shape.py"
     # Keep V1 and V2 overrides separate. A developer's old V1 override must not
     # receive V2 command line arguments that it cannot understand.
-    override_name = (
-        "CELL_GENESIS_FINE_TOPOLOGY_V2_SCRIPT"
-        if v2_enabled
-        else "CELL_GENESIS_FINE_TOPOLOGY_SCRIPT"
-    )
+    if center_only_enabled:
+        override_name = "CELL_GENESIS_FINE_TOPOLOGY_CENTER_ONLY_SCRIPT"
+    elif v2_enabled:
+        override_name = "CELL_GENESIS_FINE_TOPOLOGY_V2_SCRIPT"
+    else:
+        override_name = "CELL_GENESIS_FINE_TOPOLOGY_SCRIPT"
     override = os.environ.get(override_name, "").strip()
     if override:
         candidates.append(Path(override).expanduser())
@@ -7561,6 +7602,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "--cross-z-min-area-ratio", str(spec.cross_z_min_area_ratio),
             "--cross-z-max-area-ratio", str(spec.cross_z_max_area_ratio),
         ])
+        if spec.center_only_enabled:
+            arguments.extend([
+                "--center-body-close-radius-pixels",
+                str(spec.center_body_close_radius_pixels),
+                "--center-body-min-slice-area",
+                str(spec.center_body_min_slice_area),
+                "--center-body-seed-tolerance-pixels",
+                str(spec.center_body_seed_tolerance_pixels),
+                "--center-body-propagation-dilation-pixels",
+                str(spec.center_body_propagation_dilation_pixels),
+                "--center-body-min-overlap",
+                str(spec.center_body_min_overlap),
+                "--center-body-min-area-ratio",
+                str(spec.center_body_min_area_ratio),
+                "--center-body-max-area-ratio",
+                str(spec.center_body_max_area_ratio),
+                "--center-body-min-axial-evidence-fraction",
+                str(spec.center_body_min_axial_evidence_fraction),
+            ])
         return arguments
 
     def _start_fine_topology_process(self, csv_path: Path) -> None:
@@ -7571,6 +7631,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             script_path = discover_fine_topology_script(
                 self._cell_lumen_runtime.scripts_dir,
                 v2_enabled=spec.v2_enabled,
+                center_only_enabled=spec.center_only_enabled,
             )
             # V2 reads microscope TIFF tags with Pillow so valid private tags
             # do not flood the live progress dialog with one warning per page.
