@@ -967,6 +967,7 @@ class DatasetCard(QtWidgets.QFrame):
         self.preview_label.setText("Checking local dataset…")
         self.preview_host.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, False)
         self.setCursor(QtCore.Qt.ArrowCursor)
+        self.title_label.raise_()
 
     def set_path_available(self) -> None:
         self.path_available = True
@@ -974,6 +975,7 @@ class DatasetCard(QtWidgets.QFrame):
         self.title_label.setVisible(True)
         self.preview_host.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
         self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.title_label.raise_()
 
     def set_path_missing(self, reason: str = "Local Path Lost, Please Choose") -> None:
         self.path_available = False
@@ -982,6 +984,7 @@ class DatasetCard(QtWidgets.QFrame):
         self.title_label.setVisible(True)
         self.preview_host.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, False)
         self.setCursor(QtCore.Qt.ArrowCursor)
+        self.title_label.raise_()
 
     def clear_preview(self) -> None:
         if self.movie is not None:
@@ -1014,6 +1017,7 @@ class DatasetCard(QtWidgets.QFrame):
         self._update_movie_size()
         if start:
             self.movie.start()
+        self.title_label.raise_()
 
     def set_preview_error(self) -> None:
         if self.preview_stack.currentWidget() is self.preview_label:
@@ -1090,6 +1094,7 @@ class DatasetGroupCard(QtWidgets.QFrame):
             size = QtCore.QSize(640, 360)
             size.scale(label.size(), QtCore.Qt.KeepAspectRatio)
             movie.setScaledSize(size)
+        self.title_label.raise_()
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
         if event.button() == QtCore.Qt.LeftButton:
@@ -1126,6 +1131,7 @@ class DatasetGroupCard(QtWidgets.QFrame):
         self.resizeEvent(QtGui.QResizeEvent(self.size(), self.size()))
         if start:
             movie.start()
+        self.title_label.raise_()
 
     def clear_preview(self, sequence: DatasetRecord) -> None:
         movie = self.movies.pop(sequence.dataset_id, None)
@@ -1136,9 +1142,11 @@ class DatasetGroupCard(QtWidgets.QFrame):
 
     def set_missing(self, sequence: DatasetRecord, reason: str) -> None:
         self.preview_labels[sequence.dataset_id].setText(reason)
+        self.title_label.raise_()
 
     def set_error(self, sequence: DatasetRecord) -> None:
         self.preview_labels[sequence.dataset_id].setText("Preview unavailable")
+        self.title_label.raise_()
 
     def set_animation_running(self, running: bool) -> None:
         for movie in self.movies.values():
@@ -1204,6 +1212,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self._preview_jobs: dict[str, PreviewGenerationTask] = {}
         self._missing_preview_ids: set[str] = set()
         self._directory_availability: dict[str, bool] = {}
+        self._storage_rebuild_scheduled = False
         self._pending_dataset_requests: set[str] = set()
         self._preview_pool = QtCore.QThreadPool(self)
         self._preview_pool.setMaxThreadCount(1)
@@ -1362,6 +1371,8 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             card.deleteLater()
         self.cards.clear()
         self._preview_targets.clear()
+        self._missing_preview_ids.clear()
+        self._directory_availability.clear()
         while self.grid.count():
             item = self.grid.takeAt(0)
             widget = item.widget()
@@ -1408,6 +1419,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
     def _refresh_mounted_dataset_paths(self) -> None:
         if not self.isVisible():
             return
+        storage_returned = False
         for dataset_id, (target, record) in list(self._preview_targets.items()):
             directory_available = record.tiff_path.is_dir()
             previous_availability = self._directory_availability.get(dataset_id)
@@ -1427,13 +1439,25 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
                 continue
             if previous_availability is not False:
                 continue
-            self._missing_preview_ids.discard(dataset_id)
-            if isinstance(target, DatasetCard):
-                target.set_checking()
-            else:
-                target.set_generating(record)
-            if dataset_id not in self._preview_jobs:
-                self._start_preview(record, target)
+            storage_returned = True
+
+        # Records made while a disk was absent may only describe the dataset root.
+        # Discover all sequence folders again once storage returns instead of trying
+        # to revive those incomplete cards one by one.
+        if storage_returned and self.widget() is self.gallery_content:
+            self._schedule_storage_rebuild()
+
+    def _schedule_storage_rebuild(self) -> None:
+        if self._storage_rebuild_scheduled:
+            return
+        self._storage_rebuild_scheduled = True
+        QtCore.QTimer.singleShot(0, self._rebuild_after_storage_return)
+
+    def _rebuild_after_storage_return(self) -> None:
+        self._storage_rebuild_scheduled = False
+        if not self.isVisible() or self.widget() is not self.gallery_content:
+            return
+        self._rebuild_gallery_cards()
 
     @QtCore.pyqtSlot()
     def start_missing_previews(self) -> None:
@@ -1453,6 +1477,19 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             if isinstance(target, DatasetCard) and target.movie is not None:
                 continue
             if isinstance(target, DatasetGroupCard) and dataset_id in target.movies:
+                continue
+            cached = existing_preview_path(record)
+            if cached is not None:
+                self._directory_availability[dataset_id] = True
+                self._missing_preview_ids.discard(dataset_id)
+                if isinstance(target, DatasetCard):
+                    target.set_preview(cached, start=self._animations_running)
+                else:
+                    target.set_preview(
+                        record,
+                        cached,
+                        start=self._animations_running,
+                    )
                 continue
             self._start_preview(record, target)
 
