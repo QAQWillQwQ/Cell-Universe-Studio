@@ -123,6 +123,9 @@ CATEGORY_COLORS_BGR = {
 AUTO_DETECT_NOTE = "auto detected by Cell Lumen and PCA"
 DEFAULT_ELLIPSOID_OPACITY = 0.15
 DEFAULT_FINE_SHAPE_OPACITY = 0.5
+# Viridis makes the fluorescence body predominantly green.  A vivid purple
+# mesh stays readable against that source volume from both XY and side views.
+DEFAULT_FINE_SHAPE_SURFACE_COLOR = "#D946EF"
 DEFAULT_CENTER_POINT_SIZE = 5
 DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 7.0)
 BACKGROUND_RING_SEGMENTS = 24
@@ -211,6 +214,336 @@ class FineTopologyPrototypeSpec:
     surface_show_labels: bool
     surface_wireframe_enabled: bool
     surface_min_component_voxels: int
+    surface_subvoxel_enabled: bool
+    surface_z_upsample_factor: int
+    surface_subvoxel_interpolation_order: int
+    surface_body_smoothing_microns: float
+    surface_protrusion_smoothing_microns: float
+    surface_automatic_body_curvature_enabled: bool
+
+
+@dataclass(frozen=True)
+class FineTopologySurfaceMesh:
+    """Physical-space triangle mesh plus review diagnostics."""
+
+    vertices: np.ndarray
+    faces: np.ndarray
+    values: np.ndarray
+    method: str
+    z_upsample_factor: int
+    automatic_body_curvature_used: bool
+
+
+def _fine_topology_surface_spacing(spacing: Iterable[float]) -> np.ndarray:
+    values = np.asarray(tuple(float(value) for value in spacing), dtype=np.float64)
+    if values.shape != (3,) or not np.isfinite(values).all() or np.any(values <= 0.0):
+        raise ValueError(
+            "FineShape surface spacing must contain three positive finite ZYX values."
+        )
+    return values
+
+
+def _fine_topology_signed_distance(
+    mask: np.ndarray,
+    spacing: np.ndarray,
+    smoothing_microns: float,
+) -> np.ndarray:
+    """Return a physical signed distance with positive values inside the mask."""
+
+    from scipy.ndimage import distance_transform_edt, gaussian_filter
+
+    binary = np.asarray(mask, dtype=bool)
+    # Padding gives distance_transform_edt an explicit exterior even when an
+    # experimental mask touches a TIFF boundary.  The padding is removed again
+    # before meshing, so this never changes the saved scientific mask.
+    padded = np.pad(binary, 1, mode="constant")
+    inside = distance_transform_edt(padded, sampling=tuple(spacing))[1:-1, 1:-1, 1:-1]
+    outside = distance_transform_edt(~padded, sampling=tuple(spacing))[1:-1, 1:-1, 1:-1]
+    field = inside - outside
+    if smoothing_microns > 0.0:
+        sigma = np.asarray([smoothing_microns] * 3, dtype=np.float64) / spacing
+        field = gaussian_filter(field, sigma=tuple(sigma), mode="nearest")
+    return np.asarray(field, dtype=np.float32)
+
+
+def _fine_topology_resample_z(
+    field: np.ndarray,
+    factor: int,
+    interpolation_order: int,
+) -> np.ndarray:
+    """Interpolate between measured Z centers without changing XY sampling."""
+
+    if factor <= 1 or field.shape[0] <= 1:
+        return np.asarray(field, dtype=np.float32)
+    from scipy.ndimage import zoom
+
+    # (Z - 1) * factor + 1 preserves the first and last measured slice centers.
+    # scipy.zoom maps those endpoints exactly when grid_mode is false.  This
+    # avoids the half-voxel origin drift produced by a simple Z repeat.
+    target_z = (int(field.shape[0]) - 1) * int(factor) + 1
+    zoom_ratio = float(target_z) / float(field.shape[0])
+    refined = zoom(
+        field,
+        zoom=(zoom_ratio, 1.0, 1.0),
+        order=int(interpolation_order),
+        mode="nearest",
+        prefilter=interpolation_order > 1,
+        grid_mode=False,
+    )
+    if refined.shape[0] != target_z:
+        # The ratio above normally gives the exact requested count.  Keeping a
+        # deterministic trim here protects physical coordinates across scipy
+        # versions that round an almost-integer output size differently.
+        refined = refined[:target_z]
+        if refined.shape[0] < target_z:
+            refined = np.pad(
+                refined,
+                ((0, target_z - refined.shape[0]), (0, 0), (0, 0)),
+                mode="edge",
+            )
+    return np.asarray(refined, dtype=np.float32)
+
+
+def _fine_topology_automatic_ellipsoid_field(
+    body_mask: np.ndarray,
+    spacing: np.ndarray,
+    z_upsample_factor: int,
+) -> np.ndarray | None:
+    """Recover a continuous ellipsoid from the automatically detected body mask.
+
+    The body mask was created by Cell Lumen without the manual initial CSV.  A
+    physical moment fit reconstructs that same automatic body between sparse Z
+    slices; it does not introduce a fixed A549 radius or a manual size prior.
+    """
+
+    coordinates = np.argwhere(np.asarray(body_mask, dtype=bool))
+    if len(coordinates) < 32:
+        return None
+    physical = coordinates.astype(np.float64) * spacing[None, :]
+    center = physical.mean(axis=0)
+    centered = physical - center[None, :]
+    covariance = centered.T @ centered / float(len(centered))
+    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+    if not np.isfinite(eigenvalues).all() or float(eigenvalues.min()) <= 1e-9:
+        return None
+
+    # For a uniformly filled ellipsoid, covariance eigenvalues equal a^2 / 5.
+    # Matching the detected body volume removes the small scale bias caused by
+    # fitting a continuous surface to discrete voxel centers.
+    radii = np.sqrt(5.0 * eigenvalues)
+    detected_volume = float(len(coordinates)) * float(np.prod(spacing))
+    fitted_volume = 4.0 * math.pi * float(np.prod(radii)) / 3.0
+    if fitted_volume <= 0.0 or not math.isfinite(fitted_volume):
+        return None
+    radii *= (detected_volume / fitted_volume) ** (1.0 / 3.0)
+    if not np.isfinite(radii).all() or float(radii.min()) <= 0.0:
+        return None
+
+    source_shape = np.asarray(body_mask.shape, dtype=np.int64)
+    refined_z = (int(source_shape[0]) - 1) * int(z_upsample_factor) + 1
+    z_coordinates = (
+        np.arange(refined_z, dtype=np.float64)
+        * float(spacing[0])
+        / float(z_upsample_factor)
+    )
+    y_coordinates = np.arange(source_shape[1], dtype=np.float64) * float(spacing[1])
+    x_coordinates = np.arange(source_shape[2], dtype=np.float64) * float(spacing[2])
+    delta_y = y_coordinates[:, None] - center[1]
+    delta_x = x_coordinates[None, :] - center[2]
+    plane_terms = [
+        eigenvectors[1, axis] * delta_y + eigenvectors[2, axis] * delta_x
+        for axis in range(3)
+    ]
+    field = np.empty(
+        (refined_z, int(source_shape[1]), int(source_shape[2])),
+        dtype=np.float32,
+    )
+    distance_scale = float(radii.min())
+    for z_index, z_coordinate in enumerate(z_coordinates):
+        quadratic = np.zeros(field.shape[1:], dtype=np.float64)
+        delta_z = z_coordinate - center[0]
+        for axis in range(3):
+            local = plane_terms[axis] + eigenvectors[0, axis] * delta_z
+            quadratic += np.square(local / radii[axis])
+        # This is an approximate signed physical distance.  Its zero set is
+        # the fitted ellipsoid, which is all Marching Cubes needs for geometry.
+        field[z_index] = distance_scale * (1.0 - np.sqrt(quadratic))
+    return field
+
+
+def build_fine_topology_surface_mesh(
+    union_mask: np.ndarray,
+    spacing: Iterable[float],
+    *,
+    step_size: int = 1,
+    subvoxel_enabled: bool = False,
+    z_upsample_factor: int = 1,
+    interpolation_order: int = 1,
+    body_smoothing_microns: float = 0.0,
+    protrusion_smoothing_microns: float = 0.0,
+    automatic_body_curvature_enabled: bool = False,
+    body_mask: np.ndarray | None = None,
+    protrusion_mask: np.ndarray | None = None,
+) -> FineTopologySurfaceMesh:
+    """Build either the frozen direct mesh or an opt-in subvoxel review mesh.
+
+    The returned vertices already use physical ZYX coordinates.  The function
+    never mutates or writes the input masks; subvoxel interpolation only affects
+    the independent Surface layer used for visual inspection.
+    """
+
+    from skimage.measure import marching_cubes
+
+    binary_union = np.asarray(union_mask, dtype=bool)
+    if binary_union.ndim != 3 or min(binary_union.shape) < 2:
+        raise ValueError(
+            f"FineShape surface mask must be a 3D stack with size >= 2, found {binary_union.shape}."
+        )
+    if not np.any(binary_union):
+        raise ValueError("FineShape surface mask contains no foreground voxels.")
+    physical_spacing = _fine_topology_surface_spacing(spacing)
+    safe_step_size = max(1, int(step_size))
+
+    if not subvoxel_enabled:
+        padded = np.pad(binary_union.astype(np.float32), 1, mode="constant")
+        vertices, faces, _normals, values = marching_cubes(
+            padded,
+            level=0.5,
+            spacing=tuple(float(value) for value in physical_spacing),
+            step_size=safe_step_size,
+            allow_degenerate=False,
+        )
+        vertices -= physical_spacing[None, :]
+        return FineTopologySurfaceMesh(
+            vertices=np.asarray(vertices, dtype=np.float32),
+            faces=np.asarray(faces, dtype=np.int32),
+            values=np.asarray(values, dtype=np.float32),
+            method="direct_binary_marching_cubes",
+            z_upsample_factor=1,
+            automatic_body_curvature_used=False,
+        )
+
+    safe_factor = min(16, max(1, int(z_upsample_factor)))
+    safe_order = min(3, max(1, int(interpolation_order)))
+    body_smoothing = max(0.0, float(body_smoothing_microns))
+    protrusion_smoothing = max(0.0, float(protrusion_smoothing_microns))
+
+    valid_body: np.ndarray | None = None
+    if body_mask is not None:
+        candidate = np.asarray(body_mask, dtype=bool)
+        if candidate.shape != binary_union.shape:
+            raise ValueError(
+                f"FineShape body mask shape {candidate.shape} does not match union {binary_union.shape}."
+            )
+        candidate &= binary_union
+        if np.any(candidate):
+            valid_body = candidate
+
+    valid_protrusions: np.ndarray | None = None
+    if protrusion_mask is not None:
+        candidate = np.asarray(protrusion_mask, dtype=bool)
+        if candidate.shape != binary_union.shape:
+            raise ValueError(
+                "FineShape protrusion mask shape "
+                f"{candidate.shape} does not match union {binary_union.shape}."
+            )
+        candidate &= binary_union
+        if np.any(candidate):
+            valid_protrusions = candidate
+
+    if valid_body is not None:
+        # Preserve any union evidence not named by the companion masks.  This
+        # avoids losing a real branch because an older prototype wrote only a
+        # body mask and union mask.
+        residual = binary_union & ~valid_body
+        if valid_protrusions is not None:
+            residual &= ~valid_protrusions
+            valid_protrusions = valid_protrusions | residual
+        elif np.any(residual):
+            valid_protrusions = residual
+
+    fields: list[np.ndarray] = []
+    automatic_body_used = False
+    if valid_body is not None:
+        body_field = None
+        if automatic_body_curvature_enabled:
+            body_field = _fine_topology_automatic_ellipsoid_field(
+                valid_body,
+                physical_spacing,
+                safe_factor,
+            )
+            automatic_body_used = body_field is not None
+        if body_field is None:
+            body_field = _fine_topology_signed_distance(
+                valid_body,
+                physical_spacing,
+                body_smoothing,
+            )
+            body_field = _fine_topology_resample_z(
+                body_field,
+                safe_factor,
+                safe_order,
+            )
+        fields.append(body_field)
+        if valid_protrusions is not None:
+            protrusion_field = _fine_topology_signed_distance(
+                valid_protrusions,
+                physical_spacing,
+                protrusion_smoothing,
+            )
+            fields.append(
+                _fine_topology_resample_z(
+                    protrusion_field,
+                    safe_factor,
+                    safe_order,
+                )
+            )
+    else:
+        union_field = _fine_topology_signed_distance(
+            binary_union,
+            physical_spacing,
+            body_smoothing,
+        )
+        fields.append(
+            _fine_topology_resample_z(
+                union_field,
+                safe_factor,
+                safe_order,
+            )
+        )
+
+    field = np.maximum.reduce(fields)
+    refined_spacing = physical_spacing.copy()
+    refined_spacing[0] /= float(safe_factor)
+    # A negative scalar border closes the zero set.  It exists only in memory
+    # and is removed from the returned physical coordinates after meshing.
+    outside_value = min(float(field.min()), -float(refined_spacing.max()))
+    padded_field = np.pad(
+        field,
+        1,
+        mode="constant",
+        constant_values=outside_value,
+    )
+    vertices, faces, _normals, values = marching_cubes(
+        padded_field,
+        level=0.0,
+        spacing=tuple(float(value) for value in refined_spacing),
+        step_size=safe_step_size,
+        allow_degenerate=False,
+    )
+    vertices -= refined_spacing[None, :]
+    return FineTopologySurfaceMesh(
+        vertices=np.asarray(vertices, dtype=np.float32),
+        faces=np.asarray(faces, dtype=np.int32),
+        values=np.asarray(values, dtype=np.float32),
+        method=(
+            "subvoxel_automatic_body_plus_signed_distance"
+            if automatic_body_used
+            else "subvoxel_signed_distance"
+        ),
+        z_upsample_factor=safe_factor,
+        automatic_body_curvature_used=automatic_body_used,
+    )
 
 
 def _mapping_containing_key(document: object, key: str) -> dict | None:
@@ -298,6 +631,33 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         surface_min_component_voxels=max(
             0,
             number("fineTopologySurfaceMinComponentVoxels", 0, int),
+        ),
+        # The direct binary mesh remains the default.  These values are read
+        # only when a dataset YAML explicitly opts into subvoxel visualization.
+        surface_subvoxel_enabled=boolean(
+            "fineTopologySurfaceSubvoxelEnabled", False
+        ),
+        surface_z_upsample_factor=min(
+            16,
+            max(1, number("fineTopologySurfaceZUpsampleFactor", 1, int)),
+        ),
+        surface_subvoxel_interpolation_order=min(
+            3,
+            max(
+                1,
+                number("fineTopologySurfaceSubvoxelInterpolationOrder", 1, int),
+            ),
+        ),
+        surface_body_smoothing_microns=max(
+            0.0,
+            number("fineTopologySurfaceBodySmoothingMicrons", 0.0),
+        ),
+        surface_protrusion_smoothing_microns=max(
+            0.0,
+            number("fineTopologySurfaceProtrusionSmoothingMicrons", 0.0),
+        ),
+        surface_automatic_body_curvature_enabled=boolean(
+            "fineTopologySurfaceAutomaticBodyCurvatureEnabled", False
         ),
     )
 
@@ -2960,6 +3320,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._fine_topology_spec: FineTopologyPrototypeSpec | None = None
         self._fine_topology_output_dir: Path | None = None
         self._fine_topology_mask_path: Path | None = None
+        self._fine_shape_surface_color_hex = DEFAULT_FINE_SHAPE_SURFACE_COLOR
         self._auto_completion_detail = ""
         self._auto_process_description = "Cell Lumen"
         self._control_panel_visible = True
@@ -3329,6 +3690,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fine_shape_opacity_layout.addWidget(self.fine_shape_opacity_slider)
         voxel_form.addRow(fine_shape_opacity_widget)
         voxel_form.addRow("fine shape display", self.fine_shape_visibility_button)
+        self.fine_shape_surface_color_button = QtWidgets.QPushButton()
+        self.fine_shape_surface_color_button.setAccessibleName("FineShape mesh color")
+        self.fine_shape_surface_color_button.setToolTip(
+            "Choose the triangle surface and wireframe color. Bright purple is the default "
+            "because it contrasts with the viridis fluorescence volume."
+        )
+        self.fine_shape_surface_color_button.setEnabled(False)
+        self.fine_shape_surface_color_button.clicked.connect(
+            self.choose_fine_shape_surface_color
+        )
+        self._refresh_fine_shape_surface_color_button()
+        voxel_form.addRow("mesh color", self.fine_shape_surface_color_button)
         voxel_form.addRow(center_size_widget)
 
         self.voxel_advanced_section = CollapsibleSection("Advanced", voxel_group.body)
@@ -3723,6 +4096,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.ellipsoid_visibility_button,
             self.center_visibility_button,
             self.fine_shape_visibility_button,
+            self.fine_shape_surface_color_button,
         ):
             compact_button.setMinimumWidth(132)
             compact_button.setMaximumWidth(168)
@@ -7657,7 +8031,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 # here means the Surface layer must not receive a second scale,
                 # which would otherwise stretch Z twice.
                 from skimage.measure import label as label_components
-                from skimage.measure import marching_cubes
 
                 surface_labels = labels
                 removed_surface_voxels = 0
@@ -7686,22 +8059,62 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     [float(value) for value in self._layer_scale()],
                     dtype=np.float32,
                 )
-                # One background voxel closes an object even if a future mask
-                # touches an image edge. Subtracting the padding in physical
-                # units returns vertices to the original TIFF coordinates.
-                padded_labels = np.pad(surface_labels, 1, mode="constant")
-                vertices, faces, _normals, values = marching_cubes(
-                    padded_labels.astype(np.float32),
-                    level=0.5,
-                    spacing=tuple(float(value) for value in spacing),
+                body_surface_mask = None
+                protrusion_surface_mask = None
+                if spec.surface_subvoxel_enabled:
+                    # V2 writes body and protrusion evidence beside union_mask.
+                    # They are read only for this independent display surface;
+                    # the source TIFF masks are never rewritten or replaced.
+                    for companion_name, target_name in (
+                        ("body_mask.tif", "body"),
+                        ("protrusion_mask.tif", "protrusion"),
+                    ):
+                        companion_path = mask_path.with_name(companion_name)
+                        if not companion_path.is_file():
+                            continue
+                        try:
+                            companion = np.asarray(read_volume(companion_path)) > 0
+                            if companion.shape != surface_labels.shape:
+                                raise ValueError(
+                                    f"shape {companion.shape} does not match union {surface_labels.shape}"
+                                )
+                            # Respect the mesh-only component filter while
+                            # leaving every scientific mask byte untouched.
+                            companion &= surface_labels.astype(bool)
+                            if target_name == "body":
+                                body_surface_mask = companion
+                            else:
+                                protrusion_surface_mask = companion
+                        except Exception as exc:
+                            self._append_auto_log(
+                                "FineShape subvoxel companion ignored: "
+                                f"{companion_path.name}: {exc}"
+                            )
+
+                surface_mesh = build_fine_topology_surface_mesh(
+                    surface_labels,
+                    spacing,
                     step_size=spec.surface_step_size,
-                    allow_degenerate=False,
+                    subvoxel_enabled=spec.surface_subvoxel_enabled,
+                    z_upsample_factor=spec.surface_z_upsample_factor,
+                    interpolation_order=spec.surface_subvoxel_interpolation_order,
+                    body_smoothing_microns=spec.surface_body_smoothing_microns,
+                    protrusion_smoothing_microns=(
+                        spec.surface_protrusion_smoothing_microns
+                    ),
+                    automatic_body_curvature_enabled=(
+                        spec.surface_automatic_body_curvature_enabled
+                    ),
+                    body_mask=body_surface_mask,
+                    protrusion_mask=protrusion_surface_mask,
                 )
-                vertices -= spacing[None, :]
+                vertices = surface_mesh.vertices
+                faces = surface_mesh.faces
+                values = surface_mesh.values
                 surface_kwargs = {
                     "name": FINE_SHAPE_SURFACE_LAYER_NAME,
                     "opacity": self.fine_shape_opacity.value(),
-                    "colormap": "green",
+                    "colormap": self._fine_shape_surface_colormap(),
                     "shading": "smooth",
                     "blending": "translucent",
                 }
@@ -7711,7 +8124,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     # explicit triangles rather than enlarged label voxels.
                     surface_kwargs["wireframe"] = {
                         "visible": True,
-                        "color": "white",
+                        "color": self._fine_shape_surface_color_hex,
                         "width": 0.6,
                     }
                 surface_data = (
@@ -7736,11 +8149,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     )
                 self._set_layer_mode(surface_layer, "pan_zoom")
                 self._set_layer_attr_if_changed(surface_layer, "visible", True)
+                self.fine_shape_surface_color_button.setEnabled(True)
                 surface_loaded = True
                 self._append_auto_log(
                     "FineShape triangle surface: "
                     f"vertices={len(vertices)}, faces={len(faces)}, "
                     f"step_size={spec.surface_step_size}, "
+                    f"method={surface_mesh.method}, "
+                    f"z_upsample={surface_mesh.z_upsample_factor}, "
+                    "automatic_body_curvature="
+                    f"{surface_mesh.automatic_body_curvature_used}, "
                     f"wireframe={spec.surface_wireframe_enabled}, "
                     f"mesh_only_removed_components={removed_surface_components}, "
                     f"mesh_only_removed_voxels={removed_surface_voxels}."
@@ -7776,6 +8194,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.fine_shape_visibility_button.setToolTip(
                 "Run a YAML with fineTopologyPrototypeEnabled: true to create this independent 3D layer."
             )
+        if hasattr(self, "fine_shape_surface_color_button"):
+            self.fine_shape_surface_color_button.setEnabled(False)
 
     def toggle_fine_shape_visibility(self) -> None:
         layers = getattr(self.napari_viewer, "layers", None)
@@ -7833,6 +8253,86 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "opacity",
                     self.fine_shape_opacity.value(),
                 )
+
+    def _refresh_fine_shape_surface_color_button(self) -> None:
+        button = getattr(self, "fine_shape_surface_color_button", None)
+        if button is None:
+            return
+        color = QtGui.QColor(self._fine_shape_surface_color_hex)
+        # The swatch and the hex value make the control understandable without
+        # opening the dialog, including when the floating display panel is used.
+        button.setText(color.name(QtGui.QColor.HexRgb).upper())
+        lightness = color.lightnessF()
+        text_color = "#111111" if lightness >= 0.58 else "#FFFFFF"
+        button.setStyleSheet(
+            "QPushButton { "
+            f"background-color: {color.name()}; color: {text_color}; "
+            "border: 1px solid rgba(255, 255, 255, 150); "
+            "border-radius: 6px; padding: 4px 10px; font-weight: 700; } "
+            "QPushButton:disabled { color: rgba(20, 20, 20, 150); }"
+        )
+
+    def _fine_shape_surface_colormap(self):
+        """Create a solid Napari colormap from the user's mesh color."""
+
+        color = QtGui.QColor(self._fine_shape_surface_color_hex)
+        rgba = np.asarray(
+            [color.redF(), color.greenF(), color.blueF(), 1.0],
+            dtype=np.float32,
+        )
+        try:
+            from napari.utils.colormaps import Colormap
+
+            # Two identical endpoints keep every scalar value on the mesh at
+            # exactly the chosen color. Layer opacity remains an independent
+            # control, so the raw TIFF can still be inspected through it.
+            return Colormap(
+                colors=np.stack((rgba, rgba)),
+                name="FineShape mesh color",
+            )
+        except (ImportError, TypeError, ValueError):
+            # Unit-test and minimal developer environments may not import
+            # Napari. Magenta is its closest built-in high-contrast fallback;
+            # packaged Studio uses the exact QColor-backed custom colormap.
+            return "magenta"
+
+    def choose_fine_shape_surface_color(self) -> None:
+        selected = QtWidgets.QColorDialog.getColor(
+            QtGui.QColor(self._fine_shape_surface_color_hex),
+            self,
+            "Choose FineShape mesh color",
+        )
+        if not selected.isValid():
+            return
+        self._fine_shape_surface_color_hex = selected.name(
+            QtGui.QColor.HexRgb
+        ).upper()
+        self._refresh_fine_shape_surface_color_button()
+        self._apply_fine_shape_surface_color_to_layer()
+
+    def _apply_fine_shape_surface_color_to_layer(self) -> None:
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None or FINE_SHAPE_SURFACE_LAYER_NAME not in layers:
+            return
+        layer = layers[FINE_SHAPE_SURFACE_LAYER_NAME]
+        self._set_layer_attr_if_changed(
+            layer,
+            "colormap",
+            self._fine_shape_surface_colormap(),
+        )
+        wireframe = getattr(layer, "wireframe", None)
+        if isinstance(wireframe, dict):
+            updated_wireframe = dict(wireframe)
+            updated_wireframe["color"] = self._fine_shape_surface_color_hex
+            try:
+                layer.wireframe = updated_wireframe
+            except (AttributeError, TypeError, ValueError):
+                pass
+        elif wireframe is not None:
+            try:
+                wireframe.color = self._fine_shape_surface_color_hex
+            except (AttributeError, TypeError, ValueError):
+                pass
 
     def clean_auto_detected_cells(self) -> None:
         if self.auto_process is not None and self.auto_process.state() != QtCore.QProcess.NotRunning:

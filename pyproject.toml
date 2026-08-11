@@ -21,6 +21,9 @@ dependencies = [
   # Marching Cubes converts the reviewed FineShape occupancy mask into an
   # explicit vertices/faces surface for physical-scale 3D inspection.
   "scikit-image",
+  # Physical signed-distance transforms and Z-only subvoxel interpolation are
+  # used only by the explicitly enabled FineShape surface refinement path.
+  "scipy",
   "PyYAML",
   "PyQt5",
   "PyQtWebEngine",

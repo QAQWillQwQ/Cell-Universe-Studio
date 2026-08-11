@@ -22,6 +22,7 @@ from celluniverse_napari_app.initial_state_tool import (
     ANNOTATION_CENTER_LAYER_NAME,
     CameraViewToolButton,
     CollapsibleSection,
+    DEFAULT_FINE_SHAPE_SURFACE_COLOR,
     FINE_SHAPE_LAYER_NAME,
     FINE_SHAPE_SURFACE_LAYER_NAME,
     FullscreenToolButton,
@@ -34,6 +35,7 @@ from celluniverse_napari_app.initial_state_tool import (
     WheelSafeSlider,
     WheelSafeSpinBox,
     annotation_centroids_from_mask,
+    build_fine_topology_surface_mesh,
     discover_fine_topology_script,
     discover_fine_topology_python,
     fine_topology_prototype_spec,
@@ -177,12 +179,23 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(spec.surface_show_labels)
         self.assertFalse(spec.surface_wireframe_enabled)
         self.assertEqual(spec.surface_min_component_voxels, 0)
+        self.assertFalse(spec.surface_subvoxel_enabled)
+        self.assertEqual(spec.surface_z_upsample_factor, 1)
+        self.assertEqual(spec.surface_subvoxel_interpolation_order, 1)
+        self.assertEqual(spec.surface_body_smoothing_microns, 0.0)
+        self.assertEqual(spec.surface_protrusion_smoothing_microns, 0.0)
+        self.assertFalse(spec.surface_automatic_body_curvature_enabled)
         self.assertIn("Cell Lumen FineShape 3D", self.editor.auto_config_status.text())
         self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect FineShape 3D")
         self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
         self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
         self.assertEqual(self.editor.fine_shape_opacity.value(), 0.5)
         self.assertEqual(self.editor.fine_shape_opacity_slider.value(), 50)
+        self.assertEqual(
+            self.editor.fine_shape_surface_color_button.text(),
+            DEFAULT_FINE_SHAPE_SURFACE_COLOR,
+        )
+        self.assertFalse(self.editor.fine_shape_surface_color_button.isEnabled())
 
     def test_fine_topology_v2_and_triangle_surface_settings_are_explicitly_parsed(self) -> None:
         config = Path(self.settings_dir.name) / "A549_FineShape_v2.yaml"
@@ -210,7 +223,13 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "  fineTopologySurfaceStepSize: 2\n"
             "  fineTopologySurfaceShowLabels: false\n"
             "  fineTopologySurfaceWireframeEnabled: true\n"
-            "  fineTopologySurfaceMinComponentVoxels: 17\n",
+            "  fineTopologySurfaceMinComponentVoxels: 17\n"
+            "  fineTopologySurfaceSubvoxelEnabled: true\n"
+            "  fineTopologySurfaceZUpsampleFactor: 5\n"
+            "  fineTopologySurfaceSubvoxelInterpolationOrder: 3\n"
+            "  fineTopologySurfaceBodySmoothingMicrons: 0.42\n"
+            "  fineTopologySurfaceProtrusionSmoothingMicrons: 0.16\n"
+            "  fineTopologySurfaceAutomaticBodyCurvatureEnabled: true\n",
             encoding="utf-8",
         )
 
@@ -239,6 +258,12 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(spec.surface_show_labels)
         self.assertTrue(spec.surface_wireframe_enabled)
         self.assertEqual(spec.surface_min_component_voxels, 17)
+        self.assertTrue(spec.surface_subvoxel_enabled)
+        self.assertEqual(spec.surface_z_upsample_factor, 5)
+        self.assertEqual(spec.surface_subvoxel_interpolation_order, 3)
+        self.assertAlmostEqual(spec.surface_body_smoothing_microns, 0.42)
+        self.assertAlmostEqual(spec.surface_protrusion_smoothing_microns, 0.16)
+        self.assertTrue(spec.surface_automatic_body_curvature_enabled)
 
     def test_fine_topology_python_override_is_dependency_checked(self) -> None:
         runtime = Path(self.settings_dir.name) / "fine-shape-python"
@@ -422,7 +447,12 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor._fine_topology_spec = fine_topology_prototype_spec(config)
         self.editor._raise_interaction_point_layers = lambda: None
 
-        self.editor._load_fine_topology_layer(mask_path)
+        with patch.object(
+            self.editor,
+            "_fine_shape_surface_colormap",
+            return_value="test-purple-colormap",
+        ):
+            self.editor._load_fine_topology_layer(mask_path)
 
         layers = self.editor.napari_viewer.layers
         self.assertIn(FINE_SHAPE_LAYER_NAME, layers)
@@ -448,11 +478,34 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertGreater(physical_extent[1], physical_extent[2])
         self.assertGreaterEqual(float(vertices.min()), 0.0)
         self.assertFalse(hasattr(surface_layer, "scale"))
+        self.assertEqual(surface_layer.colormap, "test-purple-colormap")
         self.assertEqual(surface_layer.wireframe["visible"], True)
-        self.assertEqual(surface_layer.wireframe["color"], "white")
+        self.assertEqual(
+            surface_layer.wireframe["color"],
+            DEFAULT_FINE_SHAPE_SURFACE_COLOR,
+        )
         self.assertFalse(label_layer.visible)
         self.assertTrue(surface_layer.visible)
         self.assertEqual(surface_layer.opacity, 0.5)
+        self.assertTrue(self.editor.fine_shape_surface_color_button.isEnabled())
+
+        selected_color = QtGui.QColor("#7C3AED")
+        with (
+            patch.object(
+                QtWidgets.QColorDialog,
+                "getColor",
+                return_value=selected_color,
+            ),
+            patch.object(
+                self.editor,
+                "_fine_shape_surface_colormap",
+                return_value="chosen-purple-colormap",
+            ),
+        ):
+            self.editor.fine_shape_surface_color_button.click()
+        self.assertEqual(self.editor.fine_shape_surface_color_button.text(), "#7C3AED")
+        self.assertEqual(surface_layer.colormap, "chosen-purple-colormap")
+        self.assertEqual(surface_layer.wireframe["color"], "#7C3AED")
 
         self.editor.fine_shape_opacity_slider.setValue(27, emit=True)
         self.assertEqual(label_layer.opacity, 0.27)
@@ -471,6 +524,170 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertNotIn(FINE_SHAPE_LAYER_NAME, layers)
         self.assertNotIn(FINE_SHAPE_SURFACE_LAYER_NAME, layers)
         self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
+
+    def test_subvoxel_surface_restores_automatic_body_curvature_without_mutating_masks(self) -> None:
+        shape = (9, 49, 55)
+        spacing = (1.0, 0.126, 0.126)
+        z, y, x = np.indices(shape)
+        center = np.asarray([4.0, 24.0, 27.0])
+        radii = np.asarray([3.6, 18.0, 22.0])
+        body = (
+            np.square((z - center[0]) / radii[0])
+            + np.square((y - center[1]) / radii[1])
+            + np.square((x - center[2]) / radii[2])
+            <= 1.0
+        )
+        protrusions = np.zeros(shape, dtype=bool)
+        protrusions[3:6, 20:23, 45:53] = True
+        union = body | protrusions
+        original_union = union.copy()
+        original_body = body.copy()
+        original_protrusions = protrusions.copy()
+
+        direct = build_fine_topology_surface_mesh(union, spacing)
+        refined = build_fine_topology_surface_mesh(
+            union,
+            spacing,
+            subvoxel_enabled=True,
+            z_upsample_factor=4,
+            interpolation_order=1,
+            body_smoothing_microns=0.0,
+            protrusion_smoothing_microns=0.0,
+            automatic_body_curvature_enabled=True,
+            body_mask=body,
+            protrusion_mask=protrusions,
+        )
+
+        self.assertEqual(direct.method, "direct_binary_marching_cubes")
+        self.assertEqual(
+            refined.method,
+            "subvoxel_automatic_body_plus_signed_distance",
+        )
+        self.assertTrue(refined.automatic_body_curvature_used)
+        self.assertEqual(refined.z_upsample_factor, 4)
+        self.assertGreater(refined.vertices.shape[0], direct.vertices.shape[0])
+        self.assertGreater(refined.faces.shape[0], direct.faces.shape[0])
+        self.assertTrue(np.isfinite(refined.vertices).all())
+        self.assertTrue(np.isfinite(refined.values).all())
+
+        direct_top = float(direct.vertices[:, 0].max())
+        refined_top = float(refined.vertices[:, 0].max())
+        direct_flat_fraction = float(
+            np.mean(np.isclose(direct.vertices[:, 0], direct_top, atol=1e-5))
+        )
+        refined_flat_fraction = float(
+            np.mean(np.isclose(refined.vertices[:, 0], refined_top, atol=1e-5))
+        )
+        # Direct Marching Cubes creates a broad half-slice cap.  The automatic
+        # body fit produces a curved top with only the apex at maximum Z.
+        self.assertGreater(direct_flat_fraction, 0.05)
+        self.assertLess(refined_flat_fraction, direct_flat_fraction * 0.05)
+        self.assertGreater(
+            len(np.unique(np.round(refined.vertices[:, 0], decimals=4))),
+            len(np.unique(np.round(direct.vertices[:, 0], decimals=4))) * 10,
+        )
+        # The branch remains outside the automatic ellipsoid, showing that the
+        # refined path did not replace real protrusion evidence with a sphere.
+        self.assertGreater(float(refined.vertices[:, 2].max()), 6.0)
+        np.testing.assert_array_equal(union, original_union)
+        np.testing.assert_array_equal(body, original_body)
+        np.testing.assert_array_equal(protrusions, original_protrusions)
+        self.assertFalse(self.editor.fine_shape_surface_color_button.isEnabled())
+
+    def test_opt_in_subvoxel_layer_reads_body_and_protrusion_companions(self) -> None:
+        class FakeLayer:
+            def __init__(self, data, name, **kwargs):
+                self.data = data
+                self.name = name
+                self.visible = True
+                self.mode = "pan_zoom"
+                self.editable = True
+                for key, value in kwargs.items():
+                    setattr(self, key, value)
+
+        class FakeLayers(dict):
+            def remove(self, layer):
+                self.pop(layer.name, None)
+
+        class FakeViewer:
+            def __init__(self):
+                self.layers = FakeLayers()
+
+            def add_labels(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+            def add_surface(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+        config = Path(self.settings_dir.name) / "A549_FineShape_subvoxel.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologySurfaceEnabled: true\n"
+            "  fineTopologySurfaceSubvoxelEnabled: true\n"
+            "  fineTopologySurfaceZUpsampleFactor: 4\n"
+            "  fineTopologySurfaceSubvoxelInterpolationOrder: 1\n"
+            "  fineTopologySurfaceBodySmoothingMicrons: 0.2\n"
+            "  fineTopologySurfaceProtrusionSmoothingMicrons: 0.1\n"
+            "  fineTopologySurfaceAutomaticBodyCurvatureEnabled: true\n",
+            encoding="utf-8",
+        )
+        shape = (9, 31, 35)
+        z, y, x = np.indices(shape)
+        body = (
+            np.square((z - 4.0) / 3.4)
+            + np.square((y - 15.0) / 10.0)
+            + np.square((x - 17.0) / 12.0)
+            <= 1.0
+        )
+        protrusions = np.zeros(shape, dtype=bool)
+        protrusions[3:6, 14:17, 27:34] = True
+        union = body | protrusions
+        mask_path = Path(self.settings_dir.name) / "union_mask.tif"
+        tifffile.imwrite(mask_path, union.astype(np.uint8) * 255)
+        tifffile.imwrite(mask_path.with_name("body_mask.tif"), body.astype(np.uint8) * 255)
+        tifffile.imwrite(
+            mask_path.with_name("protrusion_mask.tif"),
+            protrusions.astype(np.uint8) * 255,
+        )
+        self.editor.volume = np.zeros(shape, dtype=np.uint16)
+        self.editor._close_approved = True
+        self.editor.voxel_z.setValue(1.0)
+        self.editor.voxel_y.setValue(0.126)
+        self.editor.voxel_x.setValue(0.126)
+        self.editor.napari_viewer = FakeViewer()
+        self.editor._fine_topology_spec = fine_topology_prototype_spec(config)
+        self.editor._raise_interaction_point_layers = lambda: None
+
+        with patch(
+            "celluniverse_napari_app.initial_state_tool.build_fine_topology_surface_mesh",
+            wraps=build_fine_topology_surface_mesh,
+        ) as mesh_builder:
+            self.editor._load_fine_topology_layer(mask_path)
+
+        self.assertEqual(mesh_builder.call_count, 1)
+        call = mesh_builder.call_args
+        self.assertTrue(call.kwargs["subvoxel_enabled"])
+        self.assertEqual(call.kwargs["z_upsample_factor"], 4)
+        self.assertEqual(call.kwargs["interpolation_order"], 1)
+        self.assertAlmostEqual(call.kwargs["body_smoothing_microns"], 0.2)
+        self.assertAlmostEqual(call.kwargs["protrusion_smoothing_microns"], 0.1)
+        self.assertTrue(call.kwargs["automatic_body_curvature_enabled"])
+        np.testing.assert_array_equal(call.kwargs["body_mask"], body)
+        np.testing.assert_array_equal(call.kwargs["protrusion_mask"], protrusions)
+        surface_layer = self.editor.napari_viewer.layers[
+            FINE_SHAPE_SURFACE_LAYER_NAME
+        ]
+        vertices, faces, _values = surface_layer.data
+        self.assertGreater(len(vertices), 0)
+        self.assertGreater(len(faces), 0)
+        self.assertFalse(
+            self.editor.napari_viewer.layers[FINE_SHAPE_LAYER_NAME].visible
+        )
 
     def test_biophysics_profile_is_labeled_as_complete_constraints_pipeline(self) -> None:
         config = Path(self.settings_dir.name) / "C.elegans_BioPhysicsRule.yaml"
