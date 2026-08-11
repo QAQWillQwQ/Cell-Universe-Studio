@@ -18,6 +18,9 @@ dependencies = [
   "qtpy",
   "imageio",
   "opencv-python",
+  # Marching Cubes converts the reviewed FineShape occupancy mask into an
+  # explicit vertices/faces surface for physical-scale 3D inspection.
+  "scikit-image",
   "PyYAML",
   "PyQt5",
   "PyQtWebEngine",
@@ -29,7 +32,7 @@ celluniverse-review = "celluniverse_napari_app.cli:main"
 celluniverse-local-app = "celluniverse_napari_app.bootstrap:main"
 
 [project.entry-points."napari.manifest"]
-celluniverse-napari-app = "celluniverse_napari_app:napari.yaml"
+cell-genesis-studio = "celluniverse_napari_app:napari.yaml"
 
 [tool.setuptools.packages.find]
 where = ["src"]

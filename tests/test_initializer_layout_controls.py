@@ -23,6 +23,7 @@ from celluniverse_napari_app.initial_state_tool import (
     CameraViewToolButton,
     CollapsibleSection,
     FINE_SHAPE_LAYER_NAME,
+    FINE_SHAPE_SURFACE_LAYER_NAME,
     FullscreenToolButton,
     GALLERY_GT_LAYER_NAME,
     InitialStateBuilder,
@@ -169,12 +170,75 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(spec.name, "visual_best_v1")
         self.assertEqual(spec.background_sigma, 12.0)
         self.assertEqual(spec.min_far_linearity, 1.4)
+        self.assertFalse(spec.v2_enabled)
+        self.assertFalse(spec.use_viewer_voxel_spacing)
+        self.assertFalse(spec.surface_enabled)
+        self.assertEqual(spec.surface_step_size, 1)
+        self.assertFalse(spec.surface_show_labels)
+        self.assertFalse(spec.surface_wireframe_enabled)
+        self.assertEqual(spec.surface_min_component_voxels, 0)
         self.assertIn("Cell Lumen FineShape 3D", self.editor.auto_config_status.text())
         self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect FineShape 3D")
         self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
         self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
         self.assertEqual(self.editor.fine_shape_opacity.value(), 0.5)
         self.assertEqual(self.editor.fine_shape_opacity_slider.value(), 50)
+
+    def test_fine_topology_v2_and_triangle_surface_settings_are_explicitly_parsed(self) -> None:
+        config = Path(self.settings_dir.name) / "A549_FineShape_v2.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyPrototypeName: anisotropic_mesh_v2\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyUseViewerVoxelSpacing: true\n"
+            "  fineTopologyV2LocalDensityRadius: 3\n"
+            "  fineTopologyV2MinLateralSupportVoxels: 4\n"
+            "  fineTopologyV2StrongLocalMinHighVoxels: 5\n"
+            "  fineTopologyV2StrongLocalMinHighFraction: 0.22\n"
+            "  fineTopologyV2MaxWeakDistanceMicrons: 1.75\n"
+            "  fineTopologyV2CrossZRadius: 4\n"
+            "  fineTopologyV2CrossZMinOverlap: 0.31\n"
+            "  fineTopologyV2CrossZMinHighVoxels: 6\n"
+            "  fineTopologyV2CrossZMinHighFraction: 0.18\n"
+            "  fineTopologyV2CrossZMinCorrelation: 0.52\n"
+            "  fineTopologyV2CrossZMinAxialProfileFraction: 0.44\n"
+            "  fineTopologyV2CrossZMaxCentroidShiftMicrons: 0.68\n"
+            "  fineTopologyV2CrossZMinAreaRatio: 0.41\n"
+            "  fineTopologyV2CrossZMaxAreaRatio: 2.4\n"
+            "  fineTopologySurfaceEnabled: true\n"
+            "  fineTopologySurfaceStepSize: 2\n"
+            "  fineTopologySurfaceShowLabels: false\n"
+            "  fineTopologySurfaceWireframeEnabled: true\n"
+            "  fineTopologySurfaceMinComponentVoxels: 17\n",
+            encoding="utf-8",
+        )
+
+        spec = fine_topology_prototype_spec(config)
+
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec.name, "anisotropic_mesh_v2")
+        self.assertTrue(spec.v2_enabled)
+        self.assertTrue(spec.use_viewer_voxel_spacing)
+        self.assertEqual(spec.local_density_radius, 3)
+        self.assertEqual(spec.min_lateral_support_voxels, 4)
+        self.assertEqual(spec.strong_local_min_high_voxels, 5)
+        self.assertAlmostEqual(spec.strong_local_min_high_fraction, 0.22)
+        self.assertAlmostEqual(spec.max_weak_distance, 1.75)
+        self.assertEqual(spec.cross_z_radius, 4)
+        self.assertAlmostEqual(spec.cross_z_min_overlap, 0.31)
+        self.assertEqual(spec.cross_z_min_high_voxels, 6)
+        self.assertAlmostEqual(spec.cross_z_min_high_fraction, 0.18)
+        self.assertAlmostEqual(spec.cross_z_min_correlation, 0.52)
+        self.assertAlmostEqual(spec.cross_z_min_axial_profile_fraction, 0.44)
+        self.assertAlmostEqual(spec.cross_z_max_centroid_shift, 0.68)
+        self.assertAlmostEqual(spec.cross_z_min_area_ratio, 0.41)
+        self.assertAlmostEqual(spec.cross_z_max_area_ratio, 2.4)
+        self.assertTrue(spec.surface_enabled)
+        self.assertEqual(spec.surface_step_size, 2)
+        self.assertFalse(spec.surface_show_labels)
+        self.assertTrue(spec.surface_wireframe_enabled)
+        self.assertEqual(spec.surface_min_component_voxels, 17)
 
     def test_fine_topology_python_override_is_dependency_checked(self) -> None:
         runtime = Path(self.settings_dir.name) / "fine-shape-python"
@@ -204,6 +268,19 @@ class InitializerLayoutControlTests(unittest.TestCase):
             selected = discover_fine_topology_script(scripts_dir)
 
         self.assertEqual(selected, prototype.resolve())
+
+    def test_fine_topology_v2_script_uses_its_separate_bundled_resource(self) -> None:
+        scripts_dir = Path(self.settings_dir.name) / "Contents/Resources/CellLumen/scripts"
+        scripts_dir.mkdir(parents=True)
+        v1_prototype = scripts_dir / "prototype_a549_fine_shape.py"
+        v2_prototype = scripts_dir / "prototype_a549_fine_shape_v2.py"
+        v1_prototype.write_text("# bundled v1 prototype\n", encoding="utf-8")
+        v2_prototype.write_text("# bundled v2 prototype\n", encoding="utf-8")
+
+        with patch.dict(os.environ, {"CELL_GENESIS_FINE_TOPOLOGY_SCRIPT": ""}):
+            selected = discover_fine_topology_script(scripts_dir, v2_enabled=True)
+
+        self.assertEqual(selected, v2_prototype.resolve())
 
     def test_fine_topology_script_override_precedes_the_bundled_resource(self) -> None:
         scripts_dir = Path(self.settings_dir.name) / "Contents/Resources/CellLumen/scripts"
@@ -261,6 +338,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         mask_path = Path(self.settings_dir.name) / "union_mask.tif"
         tifffile.imwrite(mask_path, mask)
         self.editor.volume = np.zeros(shape, dtype=np.uint16)
+        self.editor._close_approved = True
         self.editor.napari_viewer = FakeViewer()
         self.editor._raise_interaction_point_layers = lambda: None
 
@@ -274,7 +352,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertTrue(self.editor.fine_shape_visibility_button.isEnabled())
         self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Hide FineShape 3D")
 
-        self.editor.fine_shape_opacity_slider.setValue(34)
+        self.editor.fine_shape_opacity_slider.setValue(34, emit=True)
         self.assertEqual(self.editor.fine_shape_opacity.value(), 0.34)
         self.assertEqual(layer.opacity, 0.34)
         self.editor.fine_shape_opacity.setValue(0.62)
@@ -286,6 +364,112 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
         self.editor._clear_fine_topology_layer()
         self.assertNotIn(FINE_SHAPE_LAYER_NAME, self.editor.napari_viewer.layers)
+        self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
+
+    def test_fine_topology_triangle_surface_uses_physical_vertices_and_shared_controls(self) -> None:
+        class FakeLayer:
+            def __init__(self, data, name, **kwargs):
+                self.data = data
+                self.name = name
+                self.visible = True
+                self.mode = "pan_zoom"
+                self.editable = True
+                for key, value in kwargs.items():
+                    setattr(self, key, value)
+
+        class FakeLayers(dict):
+            def remove(self, layer):
+                self.pop(layer.name, None)
+
+        class FakeViewer:
+            def __init__(self):
+                self.layers = FakeLayers()
+
+            def add_labels(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+            def add_surface(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+        config = Path(self.settings_dir.name) / "A549_FineShape_mesh_v2.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologySurfaceEnabled: true\n"
+            "  fineTopologySurfaceStepSize: 1\n"
+            "  fineTopologySurfaceShowLabels: false\n"
+            "  fineTopologySurfaceWireframeEnabled: true\n"
+            "  fineTopologySurfaceMinComponentVoxels: 10\n",
+            encoding="utf-8",
+        )
+        shape = (7, 12, 14)
+        mask = np.zeros(shape, dtype=np.uint8)
+        mask[1:6, 2:10, 3:12] = 255
+        mask[0, 0, 0] = 255
+        mask_path = Path(self.settings_dir.name) / "union_mask_mesh.tif"
+        tifffile.imwrite(mask_path, mask)
+        self.editor.volume = np.zeros(shape, dtype=np.uint16)
+        self.editor._close_approved = True
+        self.editor.voxel_z.setValue(2.0)
+        self.editor.voxel_y.setValue(0.5)
+        self.editor.voxel_x.setValue(0.25)
+        self.editor.napari_viewer = FakeViewer()
+        self.editor._fine_topology_spec = fine_topology_prototype_spec(config)
+        self.editor._raise_interaction_point_layers = lambda: None
+
+        self.editor._load_fine_topology_layer(mask_path)
+
+        layers = self.editor.napari_viewer.layers
+        self.assertIn(FINE_SHAPE_LAYER_NAME, layers)
+        self.assertIn(FINE_SHAPE_SURFACE_LAYER_NAME, layers)
+        label_layer = layers[FINE_SHAPE_LAYER_NAME]
+        surface_layer = layers[FINE_SHAPE_SURFACE_LAYER_NAME]
+        vertices, faces, values = surface_layer.data
+        self.assertEqual(vertices.ndim, 2)
+        self.assertEqual(vertices.shape[1], 3)
+        self.assertGreater(vertices.shape[0], 0)
+        self.assertEqual(faces.ndim, 2)
+        self.assertEqual(faces.shape[1], 3)
+        self.assertGreater(faces.shape[0], 0)
+        self.assertEqual(values.shape, (vertices.shape[0],))
+        self.assertTrue(np.isfinite(vertices).all())
+        self.assertTrue(np.isfinite(values).all())
+        self.assertEqual(int(label_layer.data.sum()), (5 * 8 * 9) + 1)
+        # Marching Cubes has already converted ZYX vertices to physical units.
+        # A 4-voxel Z extent must therefore be visibly larger than the 8-voxel
+        # Y or X extents under the deliberately anisotropic test calibration.
+        physical_extent = np.ptp(vertices, axis=0)
+        self.assertGreater(physical_extent[0], physical_extent[1])
+        self.assertGreater(physical_extent[1], physical_extent[2])
+        self.assertGreaterEqual(float(vertices.min()), 0.0)
+        self.assertFalse(hasattr(surface_layer, "scale"))
+        self.assertEqual(surface_layer.wireframe["visible"], True)
+        self.assertEqual(surface_layer.wireframe["color"], "white")
+        self.assertFalse(label_layer.visible)
+        self.assertTrue(surface_layer.visible)
+        self.assertEqual(surface_layer.opacity, 0.5)
+
+        self.editor.fine_shape_opacity_slider.setValue(27, emit=True)
+        self.assertEqual(label_layer.opacity, 0.27)
+        self.assertEqual(surface_layer.opacity, 0.27)
+
+        self.editor.toggle_fine_shape_visibility()
+        self.assertFalse(label_layer.visible)
+        self.assertFalse(surface_layer.visible)
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
+        self.editor.toggle_fine_shape_visibility()
+        self.assertFalse(label_layer.visible)
+        self.assertTrue(surface_layer.visible)
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Hide FineShape 3D")
+
+        self.editor._clear_fine_topology_layer()
+        self.assertNotIn(FINE_SHAPE_LAYER_NAME, layers)
+        self.assertNotIn(FINE_SHAPE_SURFACE_LAYER_NAME, layers)
         self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
 
     def test_biophysics_profile_is_labeled_as_complete_constraints_pipeline(self) -> None:

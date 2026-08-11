@@ -143,6 +143,7 @@ GALLERY_CELLS_CENTER_LAYER_NAME = "cells.csv result centers"
 GALLERY_CELLS_RING_LAYER_NAME = "cells.csv 3D ellipsoid outlines"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 FINE_SHAPE_LAYER_NAME = "FineShape 3D cell topology"
+FINE_SHAPE_SURFACE_LAYER_NAME = "FineShape 3D triangle surface"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 NAPARI_CLIPBOARD_IMAGE_ACTION_ID = "napari.window.file._image_from_clipboard"
 SEQUENCE_CACHE_SIZE = 8
@@ -189,6 +190,27 @@ class FineTopologyPrototypeSpec:
     connectivity_mode: str
     axial_margin_voxels: float
     z_scale: float
+    v2_enabled: bool
+    use_viewer_voxel_spacing: bool
+    local_density_radius: int
+    min_lateral_support_voxels: int
+    strong_local_min_high_voxels: int
+    strong_local_min_high_fraction: float
+    max_weak_distance: float
+    cross_z_radius: int
+    cross_z_min_overlap: float
+    cross_z_min_high_voxels: int
+    cross_z_min_high_fraction: float
+    cross_z_min_correlation: float
+    cross_z_min_axial_profile_fraction: float
+    cross_z_max_centroid_shift: float
+    cross_z_min_area_ratio: float
+    cross_z_max_area_ratio: float
+    surface_enabled: bool
+    surface_step_size: int
+    surface_show_labels: bool
+    surface_wireframe_enabled: bool
+    surface_min_component_voxels: int
 
 
 def _mapping_containing_key(document: object, key: str) -> dict | None:
@@ -217,6 +239,12 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid FineTopology value for {name}: {section.get(name)!r}") from exc
 
+    def boolean(name: str, default: bool) -> bool:
+        value = section.get(name, default)
+        if isinstance(value, bool):
+            return value
+        raise ValueError(f"Invalid FineTopology value for {name}: {value!r}")
+
     connectivity = str(section.get("fineTopologyConnectivityMode", "six3d"))
     if connectivity not in {"six3d", "slice2d"}:
         raise ValueError(
@@ -239,23 +267,71 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         # Seven is the acquisition-space Z scale used to develop the visual
         # prototype. Future datasets can override it explicitly in their YAML.
         z_scale=number("fineTopologyZScale", 7.0),
+        # V2 is a separate executable path.  All defaults preserve the frozen
+        # V1 behavior unless a dataset YAML explicitly enables the new method.
+        v2_enabled=boolean("fineTopologyV2Enabled", False),
+        use_viewer_voxel_spacing=boolean("fineTopologyUseViewerVoxelSpacing", False),
+        local_density_radius=number("fineTopologyV2LocalDensityRadius", 1, int),
+        min_lateral_support_voxels=number("fineTopologyV2MinLateralSupportVoxels", 2, int),
+        strong_local_min_high_voxels=number("fineTopologyV2StrongLocalMinHighVoxels", 2, int),
+        strong_local_min_high_fraction=number("fineTopologyV2StrongLocalMinHighFraction", 0.10),
+        max_weak_distance=number("fineTopologyV2MaxWeakDistanceMicrons", 1.0),
+        cross_z_radius=number("fineTopologyV2CrossZRadius", 2, int),
+        cross_z_min_overlap=number("fineTopologyV2CrossZMinOverlap", 0.25),
+        cross_z_min_high_voxels=number("fineTopologyV2CrossZMinHighVoxels", 2, int),
+        cross_z_min_high_fraction=number("fineTopologyV2CrossZMinHighFraction", 0.10),
+        cross_z_min_correlation=number("fineTopologyV2CrossZMinCorrelation", 0.40),
+        cross_z_min_axial_profile_fraction=number(
+            "fineTopologyV2CrossZMinAxialProfileFraction", 0.35
+        ),
+        cross_z_max_centroid_shift=number(
+            "fineTopologyV2CrossZMaxCentroidShiftMicrons", 0.50
+        ),
+        cross_z_min_area_ratio=number("fineTopologyV2CrossZMinAreaRatio", 0.33),
+        cross_z_max_area_ratio=number("fineTopologyV2CrossZMaxAreaRatio", 3.0),
+        surface_enabled=boolean("fineTopologySurfaceEnabled", False),
+        surface_step_size=max(1, number("fineTopologySurfaceStepSize", 1, int)),
+        surface_show_labels=boolean("fineTopologySurfaceShowLabels", False),
+        surface_wireframe_enabled=boolean(
+            "fineTopologySurfaceWireframeEnabled", False
+        ),
+        surface_min_component_voxels=max(
+            0,
+            number("fineTopologySurfaceMinComponentVoxels", 0, int),
+        ),
     )
 
 
-def discover_fine_topology_script(bundled_scripts_dir: Path | None = None) -> Path:
+def discover_fine_topology_script(
+    bundled_scripts_dir: Path | None = None,
+    *,
+    v2_enabled: bool = False,
+) -> Path:
     """Locate the review prototype without placing developer paths in the UI."""
 
     candidates: list[Path] = []
-    override = os.environ.get("CELL_GENESIS_FINE_TOPOLOGY_SCRIPT", "").strip()
+    script_name = (
+        "prototype_a549_fine_shape_v2.py"
+        if v2_enabled
+        else "prototype_a549_fine_shape.py"
+    )
+    # Keep V1 and V2 overrides separate. A developer's old V1 override must not
+    # receive V2 command line arguments that it cannot understand.
+    override_name = (
+        "CELL_GENESIS_FINE_TOPOLOGY_V2_SCRIPT"
+        if v2_enabled
+        else "CELL_GENESIS_FINE_TOPOLOGY_SCRIPT"
+    )
+    override = os.environ.get(override_name, "").strip()
     if override:
         candidates.append(Path(override).expanduser())
     if bundled_scripts_dir is not None:
         candidates.append(
-            Path(bundled_scripts_dir).expanduser() / "prototype_a549_fine_shape.py"
+            Path(bundled_scripts_dir).expanduser() / script_name
         )
     candidates.append(
         Path(__file__).resolve().parents[3]
-        / "C++/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape.py"
+        / f"C++/config/A549 lung cancer/cell_illuminate_Tuning/tools/{script_name}"
     )
     for candidate in candidates:
         resolved = candidate.resolve(strict=False)
@@ -265,8 +341,8 @@ def discover_fine_topology_script(bundled_scripts_dir: Path | None = None) -> Pa
     raise FileNotFoundError(f"Cannot find the FineTopology prototype script. Searched:\n{searched}")
 
 
-def discover_fine_topology_python() -> Path:
-    """Find a Python runtime with the OpenCV dependency used by the prototype."""
+def discover_fine_topology_python(*, require_pillow: bool = False) -> Path:
+    """Find a Python runtime with the dependencies used by the selected prototype."""
 
     candidates: list[Path] = []
     override = os.environ.get("CELL_GENESIS_FINE_TOPOLOGY_PYTHON", "").strip()
@@ -298,8 +374,9 @@ def discover_fine_topology_python() -> Path:
             continue
         seen.add(resolved)
         try:
+            imports = "import cv2, numpy; from PIL import Image" if require_pillow else "import cv2, numpy"
             check = subprocess.run(
-                [str(resolved), "-c", "import cv2, numpy"],
+                [str(resolved), "-c", imports],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -7058,7 +7135,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         input_path = self._auto_detect_input_path
         if input_path is None:
             raise RuntimeError("The FineTopology stage has no captured input TIFF path.")
-        return [
+        arguments = [
             str(script_path),
             "--raw", str(input_path),
             "--cell-csv", str(csv_path),
@@ -7076,14 +7153,56 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "--connectivity-mode", spec.connectivity_mode,
             "--axial-margin-voxels", str(spec.axial_margin_voxels),
         ]
+        if not spec.v2_enabled:
+            return arguments
+
+        if spec.use_viewer_voxel_spacing:
+            voxel_size_z = float(self.voxel_z.value())
+            voxel_size_y = float(self.voxel_y.value())
+            voxel_size_x = float(self.voxel_x.value())
+        else:
+            # This fallback keeps V2 runnable for synthetic tests without TIFF
+            # metadata.  Dataset YAML files should normally request the live
+            # viewer spacing so growth uses acquisition units.
+            voxel_size_z = float(spec.z_scale)
+            voxel_size_y = 1.0
+            voxel_size_x = 1.0
+        arguments.extend([
+            "--voxel-size-z", str(voxel_size_z),
+            "--voxel-size-y", str(voxel_size_y),
+            "--voxel-size-x", str(voxel_size_x),
+            "--local-density-radius", str(spec.local_density_radius),
+            "--min-lateral-support-voxels", str(spec.min_lateral_support_voxels),
+            "--strong-local-min-high-voxels", str(spec.strong_local_min_high_voxels),
+            "--strong-local-min-high-fraction", str(spec.strong_local_min_high_fraction),
+            "--max-weak-distance", str(spec.max_weak_distance),
+            "--cross-z-radius", str(spec.cross_z_radius),
+            "--cross-z-min-overlap", str(spec.cross_z_min_overlap),
+            "--cross-z-min-high-voxels", str(spec.cross_z_min_high_voxels),
+            "--cross-z-min-high-fraction", str(spec.cross_z_min_high_fraction),
+            "--cross-z-min-correlation", str(spec.cross_z_min_correlation),
+            "--cross-z-min-axial-profile-fraction",
+            str(spec.cross_z_min_axial_profile_fraction),
+            "--cross-z-max-centroid-shift", str(spec.cross_z_max_centroid_shift),
+            "--cross-z-min-area-ratio", str(spec.cross_z_min_area_ratio),
+            "--cross-z-max-area-ratio", str(spec.cross_z_max_area_ratio),
+        ])
+        return arguments
 
     def _start_fine_topology_process(self, csv_path: Path) -> None:
         spec = self._fine_topology_spec
         if spec is None:
             raise RuntimeError("FineTopology process requested without an enabled YAML specification.")
         try:
-            script_path = discover_fine_topology_script(self._cell_lumen_runtime.scripts_dir)
-            python_path = discover_fine_topology_python()
+            script_path = discover_fine_topology_script(
+                self._cell_lumen_runtime.scripts_dir,
+                v2_enabled=spec.v2_enabled,
+            )
+            # V2 reads microscope TIFF tags with Pillow so valid private tags
+            # do not flood the live progress dialog with one warning per page.
+            python_path = discover_fine_topology_python(
+                require_pillow=spec.v2_enabled,
+            )
             output_dir = csv_path.parent / "fine_shape" / csv_path.stem
             output_dir.mkdir(parents=True, exist_ok=True)
             mask_path = output_dir / "union_mask.tif"
@@ -7501,8 +7620,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is None:
             raise RuntimeError("Napari viewer is unavailable for the FineShape layer.")
 
-        if FINE_SHAPE_LAYER_NAME in self.napari_viewer.layers:
-            self._remove_napari_layer(FINE_SHAPE_LAYER_NAME)
+        for layer_name in (FINE_SHAPE_LAYER_NAME, FINE_SHAPE_SURFACE_LAYER_NAME):
+            if layer_name in self.napari_viewer.layers:
+                self._remove_napari_layer(layer_name)
         kwargs = {
             "name": FINE_SHAPE_LAYER_NAME,
             "scale": self._layer_scale(),
@@ -7527,18 +7647,128 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer.editable = False
         self._set_layer_mode(layer, "pan_zoom")
         self._set_layer_attr_if_changed(layer, "visible", True)
+
+        spec = self._fine_topology_spec
+        surface_loaded = False
+        if spec is not None and spec.surface_enabled:
+            try:
+                # Marching Cubes converts the reviewed occupancy mask into an
+                # explicit vertices/faces surface.  Applying physical spacing
+                # here means the Surface layer must not receive a second scale,
+                # which would otherwise stretch Z twice.
+                from skimage.measure import label as label_components
+                from skimage.measure import marching_cubes
+
+                surface_labels = labels
+                removed_surface_voxels = 0
+                removed_surface_components = 0
+                if spec.surface_min_component_voxels > 1:
+                    # This filter changes only the display mesh. The source
+                    # Labels layer and saved union mask remain untouched for
+                    # scientific review and possible manual correction.
+                    components = label_components(surface_labels, connectivity=1)
+                    counts = np.bincount(components.ravel())
+                    keep_ids = np.flatnonzero(
+                        counts >= spec.surface_min_component_voxels
+                    )
+                    keep_ids = keep_ids[keep_ids != 0]
+                    surface_labels = np.isin(components, keep_ids).astype(np.uint8)
+                    removed_surface_voxels = int(labels.sum() - surface_labels.sum())
+                    removed_surface_components = int(
+                        np.count_nonzero(counts[1:]) - len(keep_ids)
+                    )
+                    if not np.any(surface_labels):
+                        raise ValueError(
+                            "Surface component filter removed every foreground voxel."
+                        )
+
+                spacing = np.asarray(
+                    [float(value) for value in self._layer_scale()],
+                    dtype=np.float32,
+                )
+                # One background voxel closes an object even if a future mask
+                # touches an image edge. Subtracting the padding in physical
+                # units returns vertices to the original TIFF coordinates.
+                padded_labels = np.pad(surface_labels, 1, mode="constant")
+                vertices, faces, _normals, values = marching_cubes(
+                    padded_labels.astype(np.float32),
+                    level=0.5,
+                    spacing=tuple(float(value) for value in spacing),
+                    step_size=spec.surface_step_size,
+                    allow_degenerate=False,
+                )
+                vertices -= spacing[None, :]
+                surface_kwargs = {
+                    "name": FINE_SHAPE_SURFACE_LAYER_NAME,
+                    "opacity": self.fine_shape_opacity.value(),
+                    "colormap": "green",
+                    "shading": "smooth",
+                    "blending": "translucent",
+                }
+                if spec.surface_wireframe_enabled:
+                    # Smooth shading stays available, while thin visible edges
+                    # make it clear that the scientific surface is composed of
+                    # explicit triangles rather than enlarged label voxels.
+                    surface_kwargs["wireframe"] = {
+                        "visible": True,
+                        "color": "white",
+                        "width": 0.6,
+                    }
+                surface_data = (
+                    np.asarray(vertices, dtype=np.float32),
+                    np.asarray(faces, dtype=np.int32),
+                    np.asarray(values, dtype=np.float32),
+                )
+                try:
+                    surface_layer = self.napari_viewer.add_surface(
+                        surface_data,
+                        **surface_kwargs,
+                    )
+                except (TypeError, ValueError):
+                    # Older Napari versions expose fewer Surface keywords.  The
+                    # mesh geometry and physical coordinates stay identical.
+                    surface_kwargs.pop("shading", None)
+                    surface_kwargs.pop("blending", None)
+                    surface_kwargs.pop("wireframe", None)
+                    surface_layer = self.napari_viewer.add_surface(
+                        surface_data,
+                        **surface_kwargs,
+                    )
+                self._set_layer_mode(surface_layer, "pan_zoom")
+                self._set_layer_attr_if_changed(surface_layer, "visible", True)
+                surface_loaded = True
+                self._append_auto_log(
+                    "FineShape triangle surface: "
+                    f"vertices={len(vertices)}, faces={len(faces)}, "
+                    f"step_size={spec.surface_step_size}, "
+                    f"wireframe={spec.surface_wireframe_enabled}, "
+                    f"mesh_only_removed_components={removed_surface_components}, "
+                    f"mesh_only_removed_voxels={removed_surface_voxels}."
+                )
+            except Exception as exc:
+                # A mesh failure must never hide the validated body or the
+                # original label evidence.  The user can still review the mask.
+                self._append_auto_log(
+                    f"FineShape triangle surface could not be created; keeping labels: {exc}"
+                )
+
+        if surface_loaded and spec is not None and not spec.surface_show_labels:
+            self._set_layer_attr_if_changed(layer, "visible", False)
         self._fine_topology_mask_path = mask_path.resolve(strict=False)
         self.fine_shape_visibility_button.setEnabled(True)
         self.fine_shape_visibility_button.setText("Hide FineShape 3D")
+        display_kind = "triangle surface and source mask" if surface_loaded else "body and protrusion mask"
         self.fine_shape_visibility_button.setToolTip(
-            f"Independent body and protrusion mask:\n{self._fine_topology_mask_path}"
+            f"Independent {display_kind}:\n{self._fine_topology_mask_path}"
         )
         self._raise_interaction_point_layers()
 
     def _clear_fine_topology_layer(self) -> None:
         layers = getattr(self.napari_viewer, "layers", None)
-        if layers is not None and FINE_SHAPE_LAYER_NAME in layers:
-            self._remove_napari_layer(FINE_SHAPE_LAYER_NAME)
+        if layers is not None:
+            for layer_name in (FINE_SHAPE_LAYER_NAME, FINE_SHAPE_SURFACE_LAYER_NAME):
+                if layer_name in layers:
+                    self._remove_napari_layer(layer_name)
         self._fine_topology_mask_path = None
         if hasattr(self, "fine_shape_visibility_button"):
             self.fine_shape_visibility_button.setEnabled(False)
@@ -7549,12 +7779,31 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def toggle_fine_shape_visibility(self) -> None:
         layers = getattr(self.napari_viewer, "layers", None)
-        if layers is None or FINE_SHAPE_LAYER_NAME not in layers:
+        if layers is None or not any(
+            layer_name in layers
+            for layer_name in (FINE_SHAPE_LAYER_NAME, FINE_SHAPE_SURFACE_LAYER_NAME)
+        ):
             self._clear_fine_topology_layer()
             return
-        layer = layers[FINE_SHAPE_LAYER_NAME]
-        visible = not bool(layer.visible)
-        self._set_layer_attr_if_changed(layer, "visible", visible)
+        surface_exists = FINE_SHAPE_SURFACE_LAYER_NAME in layers
+        active_names = [
+            layer_name
+            for layer_name in (FINE_SHAPE_SURFACE_LAYER_NAME, FINE_SHAPE_LAYER_NAME)
+            if layer_name in layers
+        ]
+        currently_visible = any(bool(layers[layer_name].visible) for layer_name in active_names)
+        visible = not currently_visible
+        spec = self._fine_topology_spec
+        for layer_name in active_names:
+            layer_visible = visible
+            if (
+                layer_name == FINE_SHAPE_LAYER_NAME
+                and surface_exists
+                and spec is not None
+                and not spec.surface_show_labels
+            ):
+                layer_visible = False
+            self._set_layer_attr_if_changed(layers[layer_name], "visible", layer_visible)
         self.fine_shape_visibility_button.setText(
             "Hide FineShape 3D" if visible else "Show FineShape 3D"
         )
@@ -7575,13 +7824,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _apply_fine_shape_opacity_to_layer(self) -> None:
         layers = getattr(self.napari_viewer, "layers", None)
-        if layers is None or FINE_SHAPE_LAYER_NAME not in layers:
+        if layers is None:
             return
-        self._set_layer_attr_if_changed(
-            layers[FINE_SHAPE_LAYER_NAME],
-            "opacity",
-            self.fine_shape_opacity.value(),
-        )
+        for layer_name in (FINE_SHAPE_LAYER_NAME, FINE_SHAPE_SURFACE_LAYER_NAME):
+            if layer_name in layers:
+                self._set_layer_attr_if_changed(
+                    layers[layer_name],
+                    "opacity",
+                    self.fine_shape_opacity.value(),
+                )
 
     def clean_auto_detected_cells(self) -> None:
         if self.auto_process is not None and self.auto_process.state() != QtCore.QProcess.NotRunning:
@@ -9761,7 +10012,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._observation_mode_index == 0 and self.napari_viewer is not None:
             layers = self.napari_viewer.layers
             self._observation_saved_fine_shape_visible = bool(
-                FINE_SHAPE_LAYER_NAME in layers and layers[FINE_SHAPE_LAYER_NAME].visible
+                any(
+                    layer_name in layers and layers[layer_name].visible
+                    for layer_name in (FINE_SHAPE_LAYER_NAME, FINE_SHAPE_SURFACE_LAYER_NAME)
+                )
             )
 
         controls = (
@@ -9811,18 +10065,29 @@ class InitialStateBuilder(QtWidgets.QWidget):
         button.setAccessibleName(str(mode["title"]))
 
         if self.napari_viewer is not None:
-            fine_layer = (
-                self.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
-                if FINE_SHAPE_LAYER_NAME in self.napari_viewer.layers
-                else None
-            )
-            if fine_layer is not None:
+            fine_layers = [
+                self.napari_viewer.layers[layer_name]
+                for layer_name in (FINE_SHAPE_LAYER_NAME, FINE_SHAPE_SURFACE_LAYER_NAME)
+                if layer_name in self.napari_viewer.layers
+            ]
+            if fine_layers:
                 fine_visible = (
                     False
                     if mode["key"] == "centers"
                     else self._observation_saved_fine_shape_visible
                 )
-                self._set_layer_attr_if_changed(fine_layer, "visible", fine_visible)
+                surface_exists = FINE_SHAPE_SURFACE_LAYER_NAME in self.napari_viewer.layers
+                spec = self._fine_topology_spec
+                for fine_layer in fine_layers:
+                    layer_visible = fine_visible
+                    if (
+                        fine_layer.name == FINE_SHAPE_LAYER_NAME
+                        and surface_exists
+                        and spec is not None
+                        and not spec.surface_show_labels
+                    ):
+                        layer_visible = False
+                    self._set_layer_attr_if_changed(fine_layer, "visible", layer_visible)
                 self.fine_shape_visibility_button.setText(
                     "Hide FineShape 3D" if fine_visible else "Show FineShape 3D"
                 )

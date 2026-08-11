@@ -32,9 +32,21 @@ BIOPHYSICS_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/cell_Lu
 FALLBACK_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/cell_Luminate_BestYaml/CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
 INITIAL_PRIOR_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/initial.csv_C.elegan/initial_files/00_core_start_points/initial_embryo_0.csv"
 FINE_TOPOLOGY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape.py"
+FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_v2.py"
 REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
 EQUIVALENCE_TIFF="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-${CPP_ROOT}/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif}"
 EQUIVALENCE_SEED="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_SEED:-20260702}"
+
+# The verified C. elegans sample was moved from the source examples directory
+# to the data volume. Keep the source-tree location first for portable builds,
+# then use the current local dataset instead of asking developers to skip the
+# exact backend equivalence gate.
+if [ ! -f "${EQUIVALENCE_TIFF}" ] && [ -z "${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-}" ]; then
+  MOVED_EQUIVALENCE_TIFF="/Volumes/T9/🦠Cell Universe/💿Data/C.elegans_developing embryo_Fluo-N3DH-CE_Training 1.54G/01/t000.tif"
+  if [ -f "${MOVED_EQUIVALENCE_TIFF}" ]; then
+    EQUIVALENCE_TIFF="${MOVED_EQUIVALENCE_TIFF}"
+  fi
+fi
 
 EXPECTED_DEFAULT_CONFIG_SHA256="de0cd0f6f7260f1e79a555a295e38338c70be3b598cf7b63503e72d162df3947"
 EXPECTED_FALLBACK_CONFIG_SHA256="71f27190d2892076eb295ed4e24a472c4aead5aa2066157ff2268f0f716682ca"
@@ -62,7 +74,8 @@ for required_file in \
   "${CPP_ROOT}/scripts/run_cell_lumen_true_rolling_audit.py" \
   "${CPP_ROOT}/scripts/run_cell_lumen_pending_repair_audit.py" \
   "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py" \
-  "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}"
+  "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" \
+  "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}"
 do
   if [ ! -f "${required_file}" ]; then
     echo "Missing required Cell Lumen source or resource: ${required_file}" >&2
@@ -151,6 +164,10 @@ cp "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py" "${CELL_LUMEN_SCR
 # FineTopology is an opt-in Studio review stage. Bundle the exact validated
 # prototype so the packaged desktop app does not depend on the source tree.
 cp "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
+# V2 is a separate default-off path.  Bundle it beside the frozen V1 script so
+# an explicit dataset YAML can select physical-space growth without changing
+# any previously validated FineShape or Cell Lumen behavior.
+cp "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
@@ -161,6 +178,7 @@ cmp "${BIOPHYSICS_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${BIOPHY
 cmp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${FALLBACK_CONFIG_SOURCE}")"
 cmp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${INITIAL_PRIOR_SOURCE}")"
 cmp "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}")"
+cmp "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}")"
 
 python3 "${APP_DIR}/scripts/bundle_macos_native.py" bundle \
   --executable "${CELL_LUMEN_BACKEND}" \
@@ -221,7 +239,8 @@ fi
     "Resources/CellLumen/scripts/run_cell_lumen_true_rolling_audit.py" \
     "Resources/CellLumen/scripts/run_cell_lumen_pending_repair_audit.py" \
     "Resources/CellLumen/scripts/export_fine_shape_masks_from_cells.py" \
-    "Resources/CellLumen/scripts/prototype_a549_fine_shape.py"
+    "Resources/CellLumen/scripts/prototype_a549_fine_shape.py" \
+    "Resources/CellLumen/scripts/prototype_a549_fine_shape_v2.py"
 ) > "${CELL_LUMEN_RESOURCES_DIR}/SHA256SUMS"
 
 cat > "${LAUNCHER}" <<EOF
