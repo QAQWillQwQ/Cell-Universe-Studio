@@ -1668,16 +1668,17 @@ class SliceTimelineSlider(SequenceTimelineSlider):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(40)
-        self.setMaximumHeight(40)
+        # The inherited painter needs enough room for its value bubble and END.
+        self.setMinimumHeight(54)
+        self.setMaximumHeight(54)
 
     def sizeHint(self) -> QtCore.QSize:
-        return QtCore.QSize(520, 40)
+        return QtCore.QSize(520, 54)
 
     def _track_geometry(self) -> tuple[float, float, float]:
         left = 34.0
         right = max(left + 1.0, float(self.width()) - 34.0)
-        return left, right, 21.0
+        return left, right, 25.0
 
     def displayed_frame_number(self, index: int | None = None) -> int:
         return (self.value() if index is None else int(index)) + 1
@@ -4498,18 +4499,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         sequence_layout = QtWidgets.QHBoxLayout(self.sequence_controls)
         sequence_layout.setContentsMargins(2, 2, 2, 0)
         sequence_layout.setSpacing(10)
-        navigation = QtWidgets.QWidget(self.sequence_controls)
-        navigation.setObjectName("SequenceNavigation")
-        navigation_layout = QtWidgets.QHBoxLayout(navigation)
+        self.sequence_navigation = QtWidgets.QWidget(self.sequence_controls)
+        self.sequence_navigation.setObjectName("SequenceNavigation")
+        navigation_layout = QtWidgets.QHBoxLayout(self.sequence_navigation)
         navigation_layout.setContentsMargins(0, 0, 0, 0)
         navigation_layout.setSpacing(1)
-        self.sequence_previous_button = SequenceStepButton(-1, navigation)
+        self.sequence_previous_button = SequenceStepButton(-1, self.sequence_navigation)
         self.sequence_previous_button.setObjectName("SequencePreviousButton")
         self.sequence_previous_button.clicked.connect(self.step_sequence_backward)
-        self.sequence_play_button = SequencePlayButton(navigation)
+        self.sequence_play_button = SequencePlayButton(self.sequence_navigation)
         self.sequence_play_button.setObjectName("SequencePlayButton")
         self.sequence_play_button.clicked.connect(self.toggle_sequence_playback)
-        self.sequence_next_button = SequenceStepButton(1, navigation)
+        self.sequence_next_button = SequenceStepButton(1, self.sequence_navigation)
         self.sequence_next_button.setObjectName("SequenceNextButton")
         self.sequence_next_button.clicked.connect(self.step_sequence_forward)
         navigation_layout.addWidget(self.sequence_previous_button)
@@ -4526,22 +4527,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_frame_label = QtWidgets.QLabel("Frame 1 of 1")
         self.sequence_frame_label.setObjectName("SequenceFrameLabel")
         self.sequence_frame_label.hide()
-        sequence_layout.addWidget(navigation)
+        sequence_layout.addWidget(self.sequence_navigation)
         sequence_layout.addWidget(self.sequence_slider, 1)
         self.sequence_controls.hide()
         self.slice_controls = QtWidgets.QWidget()
         self.slice_controls.setObjectName("SliceControls")
         slice_layout = QtWidgets.QHBoxLayout(self.slice_controls)
-        slice_layout.setContentsMargins(8, 0, 8, 0)
-        slice_layout.setSpacing(8)
+        slice_layout.setContentsMargins(2, 0, 2, 0)
+        slice_layout.setSpacing(10)
+        self.slice_prefix = QtWidgets.QWidget(self.slice_controls)
+        slice_prefix_layout = QtWidgets.QHBoxLayout(self.slice_prefix)
+        slice_prefix_layout.setContentsMargins(8, 0, 0, 0)
         slice_label = QtWidgets.QLabel("Z slice")
         slice_label.setObjectName("SequenceFrameLabel")
         slice_label.setMinimumWidth(44)
+        slice_prefix_layout.addWidget(slice_label)
+        slice_prefix_layout.addStretch(1)
         self.slice_slider = SliceTimelineSlider(self.slice_controls)
         self.slice_slider.setObjectName("SliceSlider")
         self.slice_slider.setRange(0, 0)
         self.slice_slider.valueChanged.connect(self._on_slice_slider_changed)
-        slice_layout.addWidget(slice_label)
+        slice_layout.addWidget(self.slice_prefix)
         slice_layout.addWidget(self.slice_slider, 1)
         self.slice_controls.hide()
         self.workspace_layout.addWidget(self.viewer_host, 1)
@@ -10484,21 +10490,28 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return True
 
     def _sync_slice_slider_from_napari(self) -> None:
-        if self.napari_viewer is None or not hasattr(self, "slice_slider"):
+        if (
+            self.napari_viewer is None
+            or self.volume is None
+            or not hasattr(self, "slice_slider")
+        ):
             return
         dims = self.napari_viewer.dims
         current_step = tuple(getattr(dims, "current_step", ()))
-        ranges = tuple(getattr(dims, "range", ()))
-        if len(current_step) < 3 or len(ranges) < 3:
+        if len(current_step) < 3 or self.volume.ndim < 3:
             return
         z_axis = len(current_step) - 3
-        z_range = ranges[z_axis]
-        maximum = max(0, int(round(float(z_range[1]))))
+        # Napari's dimension range includes layer scale, so an anisotropic
+        # Z voxel size can look like hundreds of slices. The editor must use
+        # the untouched TIFF array depth instead.
+        maximum = max(0, int(self.volume.shape[-3]) - 1)
         value = min(max(0, int(round(float(current_step[z_axis])))), maximum)
         self.slice_slider.blockSignals(True)
         self.slice_slider.setRange(0, maximum)
         self.slice_slider.setValue(value)
         self.slice_slider.blockSignals(False)
+        if hasattr(self, "slice_prefix") and hasattr(self, "sequence_navigation"):
+            self.slice_prefix.setFixedWidth(self.sequence_navigation.sizeHint().width())
 
     def _on_slice_slider_changed(self, value: int) -> None:
         if self.napari_viewer is None:
