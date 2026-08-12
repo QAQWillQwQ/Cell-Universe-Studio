@@ -1759,6 +1759,8 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._top_left_button_widget: QtWidgets.QWidget | None = None
         self._top_left_mode_widget: QtWidgets.QWidget | None = None
         self._top_left_panel_widget: QtWidgets.QWidget | None = None
+        self._bottom_overlay_widget: QtWidgets.QWidget | None = None
+        self._bottom_overlay_toggle: QtWidgets.QWidget | None = None
         self._top_left_x_offset = 0
 
     def set_corner_widget(self, widget: QtWidgets.QWidget) -> None:
@@ -1848,12 +1850,41 @@ class ViewerHostFrame(QtWidgets.QFrame):
         button.raise_()
         panel.raise_()
 
+    def set_bottom_overlay_widgets(
+        self,
+        panel: QtWidgets.QWidget,
+        toggle: QtWidgets.QWidget,
+    ) -> None:
+        self._bottom_overlay_widget = panel
+        self._bottom_overlay_toggle = toggle
+        panel.setParent(self)
+        toggle.setParent(self)
+        self.position_bottom_overlay_widgets()
+
+    def position_bottom_overlay_widgets(self) -> None:
+        panel = self._bottom_overlay_widget
+        toggle = self._bottom_overlay_toggle
+        if panel is None or toggle is None:
+            return
+        margin = 10
+        panel_width = max(260, self.width() - margin * 2)
+        panel.setFixedWidth(panel_width)
+        panel.adjustSize()
+        panel.move(margin, max(margin, self.height() - panel.height() - margin))
+        toggle.move(
+            max(margin, self.width() - toggle.width() - margin - 6),
+            max(margin, self.height() - toggle.height() - margin - 6),
+        )
+        panel.raise_()
+        toggle.raise_()
+
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         self.position_corner_widget()
         self.position_center_overlay_widget()
         self.position_top_right_panel_widget()
         self.position_top_left_widgets()
+        self.position_bottom_overlay_widgets()
 
 
 class DimensionModeToolButton(QtWidgets.QToolButton):
@@ -1881,7 +1912,10 @@ class DimensionModeToolButton(QtWidgets.QToolButton):
                 2.0,
                 2.0,
             )
-            painter.drawLine(center.x() - 4.0, center.y(), center.x() + 4.0, center.y())
+            painter.drawLine(
+                QtCore.QPointF(center.x() - 4.0, center.y()),
+                QtCore.QPointF(center.x() + 4.0, center.y()),
+            )
 
 class FullscreenToolButton(QtWidgets.QToolButton):
     """Draw a high contrast full screen icon that follows the active palette."""
@@ -4495,6 +4529,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host.set_center_overlay_widget(self.rotation_mode_feedback)
         self.sequence_controls = QtWidgets.QWidget()
         self.sequence_controls.setObjectName("SequenceControls")
+        self.sequence_controls.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        self.sequence_controls.setStyleSheet(
+            "QWidget#SequenceControls { "
+            "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            "stop:0 rgba(17, 24, 35, 180), stop:0.5 rgba(11, 16, 25, 154), "
+            "stop:1 rgba(28, 34, 46, 178)); "
+            "border: 1px solid rgba(236, 242, 250, 68); border-radius: 11px; }"
+        )
+        sequence_shadow = QtWidgets.QGraphicsDropShadowEffect(self.sequence_controls)
+        sequence_shadow.setBlurRadius(22.0)
+        sequence_shadow.setOffset(0.0, 4.0)
+        sequence_shadow.setColor(QtGui.QColor(0, 0, 0, 135))
+        self.sequence_controls.setGraphicsEffect(sequence_shadow)
         sequence_layout = QtWidgets.QGridLayout(self.sequence_controls)
         sequence_layout.setContentsMargins(2, 0, 2, 0)
         sequence_layout.setHorizontalSpacing(6)
@@ -4537,8 +4584,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
         sequence_layout.addWidget(self.sequence_slider, 1, 1)
         sequence_layout.setColumnStretch(1, 1)
         self.sequence_controls.hide()
+        self.sequence_overlay_toggle = QtWidgets.QToolButton(self.viewer_host)
+        self.sequence_overlay_toggle.setObjectName("SequenceOverlayToggle")
+        self.sequence_overlay_toggle.setFixedSize(25, 25)
+        self.sequence_overlay_toggle.setCheckable(True)
+        self.sequence_overlay_toggle.setChecked(True)
+        self.sequence_overlay_toggle.setArrowType(QtCore.Qt.DownArrow)
+        self.sequence_overlay_toggle.setToolTip("Hide timeline controls")
+        self.sequence_overlay_toggle.clicked.connect(self.toggle_sequence_overlay)
+        self.sequence_overlay_toggle.hide()
+        self.viewer_host.set_bottom_overlay_widgets(
+            self.sequence_controls,
+            self.sequence_overlay_toggle,
+        )
         self.workspace_layout.addWidget(self.viewer_host, 1)
-        self.workspace_layout.addWidget(self.sequence_controls)
         main.addWidget(self.workspace_panel, 1)
 
         self._install_shortcuts()
@@ -4645,6 +4704,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if dims is None:
             return
         dims.ndisplay = 3 if int(getattr(dims, "ndisplay", 3)) == 2 else 2
+
+    def toggle_sequence_overlay(self) -> None:
+        expanded = bool(self.sequence_overlay_toggle.isChecked())
+        has_controls = self.volume is not None and (
+            len(self.volume_paths) > 1
+            or (
+                self.napari_viewer is not None
+                and int(getattr(self.napari_viewer.dims, "ndisplay", 3)) == 2
+            )
+        )
+        self.sequence_controls.setVisible(expanded and has_controls)
+        self.sequence_overlay_toggle.setArrowType(
+            QtCore.Qt.DownArrow if expanded else QtCore.Qt.UpArrow
+        )
+        self.sequence_overlay_toggle.setToolTip(
+            "Hide timeline controls" if expanded else "Show timeline controls"
+        )
+        self.viewer_host.position_bottom_overlay_widgets()
 
     def _show_rotation_mode_feedback(self, text: str, duration_ms: int) -> None:
         if not hasattr(self, "rotation_mode_feedback"):
@@ -6412,7 +6489,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.napari_viewer is not None
             and int(getattr(self.napari_viewer.dims, "ndisplay", 3)) == 2
         )
-        self.sequence_controls.setVisible(count > 1 or is_2d)
+        expanded = not hasattr(self, "sequence_overlay_toggle") or bool(
+            self.sequence_overlay_toggle.isChecked()
+        )
+        self.sequence_controls.setVisible(expanded and (count > 1 or is_2d))
+        if hasattr(self, "sequence_overlay_toggle"):
+            self.sequence_overlay_toggle.setVisible(count > 1 or is_2d)
+            self.viewer_host.position_bottom_overlay_widgets()
         self.sequence_play_button.setEnabled(count > 1)
         self.sequence_previous_button.setEnabled(count > 1)
         self.sequence_next_button.setEnabled(count > 1)
@@ -10477,9 +10560,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if hasattr(self, "slice_slider"):
             self.slice_slider.setVisible(is_2d and self.volume is not None)
         if hasattr(self, "sequence_controls"):
+            expanded = not hasattr(self, "sequence_overlay_toggle") or bool(
+                self.sequence_overlay_toggle.isChecked()
+            )
             self.sequence_controls.setVisible(
+                expanded
+                and self.volume is not None
+                and (is_2d or len(self.volume_paths) > 1)
+            )
+        if hasattr(self, "sequence_overlay_toggle"):
+            self.sequence_overlay_toggle.setVisible(
                 self.volume is not None and (is_2d or len(self.volume_paths) > 1)
             )
+            self.viewer_host.position_bottom_overlay_widgets()
         self._sync_slice_slider_from_napari()
         return True
 
