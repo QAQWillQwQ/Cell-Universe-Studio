@@ -195,6 +195,8 @@ class FineTopologyPrototypeSpec:
     z_scale: float
     v2_enabled: bool
     center_only_enabled: bool
+    soft_bound_v5_enabled: bool
+    shrinkable_ellipsoid_upper_bound_scale: float
     use_viewer_voxel_spacing: bool
     local_density_radius: int
     min_lateral_support_voxels: int
@@ -229,6 +231,7 @@ class FineTopologyPrototypeSpec:
     surface_body_smoothing_microns: float
     surface_protrusion_smoothing_microns: float
     surface_automatic_body_curvature_enabled: bool
+    surface_body_upper_bound_intersection_enabled: bool
 
 
 @dataclass(frozen=True)
@@ -391,8 +394,11 @@ def build_fine_topology_surface_mesh(
     body_smoothing_microns: float = 0.0,
     protrusion_smoothing_microns: float = 0.0,
     automatic_body_curvature_enabled: bool = False,
+    body_upper_bound_intersection_enabled: bool = False,
     body_mask: np.ndarray | None = None,
     protrusion_mask: np.ndarray | None = None,
+    body_evidence_mask: np.ndarray | None = None,
+    body_upper_bound_mask: np.ndarray | None = None,
 ) -> FineTopologySurfaceMesh:
     """Build either the frozen direct mesh or an opt-in subvoxel review mesh.
 
@@ -460,6 +466,37 @@ def build_fine_topology_surface_mesh(
         if np.any(candidate):
             valid_protrusions = candidate
 
+    valid_body_evidence: np.ndarray | None = None
+    valid_body_upper_bound: np.ndarray | None = None
+    if body_upper_bound_intersection_enabled:
+        # V5 needs the two original operands of its implicit intersection.
+        # Never clip either operand to union_mask here: doing so converts the
+        # continuous min(field_evidence, field_ellipsoid) operation back into
+        # a hard binary intersection and recreates broad flat Z end caps.
+        if body_evidence_mask is None or body_upper_bound_mask is None:
+            raise ValueError(
+                "FineShape shrinkable body surface requires both "
+                "body_evidence_mask and body_upper_bound_mask."
+            )
+        evidence_candidate = np.asarray(body_evidence_mask, dtype=bool)
+        upper_bound_candidate = np.asarray(body_upper_bound_mask, dtype=bool)
+        if evidence_candidate.shape != binary_union.shape:
+            raise ValueError(
+                "FineShape body evidence mask shape "
+                f"{evidence_candidate.shape} does not match union {binary_union.shape}."
+            )
+        if upper_bound_candidate.shape != binary_union.shape:
+            raise ValueError(
+                "FineShape body upper bound mask shape "
+                f"{upper_bound_candidate.shape} does not match union {binary_union.shape}."
+            )
+        if not np.any(evidence_candidate):
+            raise ValueError("FineShape body evidence mask contains no foreground voxels.")
+        if not np.any(upper_bound_candidate):
+            raise ValueError("FineShape body upper bound mask contains no foreground voxels.")
+        valid_body_evidence = evidence_candidate
+        valid_body_upper_bound = upper_bound_candidate
+
     if valid_body is not None:
         # Preserve any union evidence not named by the companion masks.  This
         # avoids losing a real branch because an older prototype wrote only a
@@ -473,7 +510,52 @@ def build_fine_topology_surface_mesh(
 
     fields: list[np.ndarray] = []
     automatic_body_used = False
-    if valid_body is not None:
+    body_upper_bound_intersection_used = False
+    if body_upper_bound_intersection_enabled:
+        assert valid_body_evidence is not None
+        assert valid_body_upper_bound is not None
+        evidence_field = _fine_topology_signed_distance(
+            valid_body_evidence,
+            physical_spacing,
+            body_smoothing,
+        )
+        evidence_field = _fine_topology_resample_z(
+            evidence_field,
+            safe_factor,
+            safe_order,
+        )
+        upper_bound_field = _fine_topology_automatic_ellipsoid_field(
+            valid_body_upper_bound,
+            physical_spacing,
+            safe_factor,
+        )
+        if upper_bound_field is None:
+            raise ValueError(
+                "FineShape body upper bound is too small or degenerate for a "
+                "continuous automatic ellipsoid field."
+            )
+        # Positive values mean inside. The minimum is therefore the implicit
+        # intersection: measured evidence may carve any inward concavity, but
+        # the main body can never cross the automatic ellipsoid upper bound.
+        # Protrusions are combined separately below with maximum, so validated
+        # thin branches remain free to extend outside the main body bound.
+        fields.append(np.minimum(upper_bound_field, evidence_field))
+        automatic_body_used = True
+        body_upper_bound_intersection_used = True
+        if valid_protrusions is not None:
+            protrusion_field = _fine_topology_signed_distance(
+                valid_protrusions,
+                physical_spacing,
+                protrusion_smoothing,
+            )
+            fields.append(
+                _fine_topology_resample_z(
+                    protrusion_field,
+                    safe_factor,
+                    safe_order,
+                )
+            )
+    elif valid_body is not None:
         body_field = None
         if automatic_body_curvature_enabled:
             body_field = _fine_topology_automatic_ellipsoid_field(
@@ -546,9 +628,13 @@ def build_fine_topology_surface_mesh(
         faces=np.asarray(faces, dtype=np.int32),
         values=np.asarray(values, dtype=np.float32),
         method=(
-            "subvoxel_automatic_body_plus_signed_distance"
-            if automatic_body_used
-            else "subvoxel_signed_distance"
+            "subvoxel_evidence_intersect_automatic_upper_bound"
+            if body_upper_bound_intersection_used
+            else (
+                "subvoxel_automatic_body_plus_signed_distance"
+                if automatic_body_used
+                else "subvoxel_signed_distance"
+            )
         ),
         z_upsample_factor=safe_factor,
         automatic_body_curvature_used=automatic_body_used,
@@ -595,10 +681,28 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         )
     v2_enabled = boolean("fineTopologyV2Enabled", False)
     center_only_enabled = boolean("fineTopologyCenterOnlyEnabled", False)
+    soft_bound_v5_enabled = boolean(
+        "fineTopologyShrinkableEllipsoidEnabled",
+        False,
+    )
     if center_only_enabled and not v2_enabled:
         raise ValueError(
             "fineTopologyCenterOnlyEnabled requires fineTopologyV2Enabled because "
             "it reuses the spacing-aware V2 protrusion growth stage."
+        )
+    if soft_bound_v5_enabled and not v2_enabled:
+        raise ValueError(
+            "fineTopologyShrinkableEllipsoidEnabled requires fineTopologyV2Enabled "
+            "because it reuses V2 physical-space protrusion validation."
+        )
+    shrinkable_upper_bound_scale = number(
+        "fineTopologyShrinkableEllipsoidUpperBoundScale",
+        1.0,
+    )
+    if shrinkable_upper_bound_scale <= 0.0:
+        raise ValueError(
+            "fineTopologyShrinkableEllipsoidUpperBoundScale must be positive, "
+            f"found {shrinkable_upper_bound_scale!r}."
         )
     return FineTopologyPrototypeSpec(
         name=str(section.get("fineTopologyPrototypeName", "body_anchored_local_contrast")),
@@ -623,6 +727,11 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         # slice contours selected from x/y/z center identity and TIFF evidence.
         # It remains a separate default-off executable so V1/V2/V3 stay frozen.
         center_only_enabled=center_only_enabled,
+        # V5 keeps the raw center-selected evidence, intersects it with a
+        # data-derived ellipsoid upper bound, then grows validated protrusions
+        # independently. Its executable and switch are both default off.
+        soft_bound_v5_enabled=soft_bound_v5_enabled,
+        shrinkable_ellipsoid_upper_bound_scale=shrinkable_upper_bound_scale,
         use_viewer_voxel_spacing=boolean("fineTopologyUseViewerVoxelSpacing", False),
         local_density_radius=number("fineTopologyV2LocalDensityRadius", 1, int),
         min_lateral_support_voxels=number("fineTopologyV2MinLateralSupportVoxels", 2, int),
@@ -697,6 +806,9 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         surface_automatic_body_curvature_enabled=boolean(
             "fineTopologySurfaceAutomaticBodyCurvatureEnabled", False
         ),
+        surface_body_upper_bound_intersection_enabled=boolean(
+            "fineTopologySurfaceBodyUpperBoundIntersectionEnabled", False
+        ),
     )
 
 
@@ -705,11 +817,14 @@ def discover_fine_topology_script(
     *,
     v2_enabled: bool = False,
     center_only_enabled: bool = False,
+    soft_bound_v5_enabled: bool = False,
 ) -> Path:
     """Locate the review prototype without placing developer paths in the UI."""
 
     candidates: list[Path] = []
-    if center_only_enabled:
+    if soft_bound_v5_enabled:
+        script_name = "prototype_a549_fine_shape_soft_bound_v5.py"
+    elif center_only_enabled:
         script_name = "prototype_a549_fine_shape_center_only_v4.py"
     elif v2_enabled:
         script_name = "prototype_a549_fine_shape_v2.py"
@@ -717,7 +832,9 @@ def discover_fine_topology_script(
         script_name = "prototype_a549_fine_shape.py"
     # Keep V1 and V2 overrides separate. A developer's old V1 override must not
     # receive V2 command line arguments that it cannot understand.
-    if center_only_enabled:
+    if soft_bound_v5_enabled:
+        override_name = "CELL_GENESIS_FINE_TOPOLOGY_SOFT_BOUND_V5_SCRIPT"
+    elif center_only_enabled:
         override_name = "CELL_GENESIS_FINE_TOPOLOGY_CENTER_ONLY_SCRIPT"
     elif v2_enabled:
         override_name = "CELL_GENESIS_FINE_TOPOLOGY_V2_SCRIPT"
@@ -7602,7 +7719,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "--cross-z-min-area-ratio", str(spec.cross_z_min_area_ratio),
             "--cross-z-max-area-ratio", str(spec.cross_z_max_area_ratio),
         ])
-        if spec.center_only_enabled:
+        if spec.center_only_enabled or spec.soft_bound_v5_enabled:
+            # V4 and V5 share the same center-led slice evidence controls. V5
+            # then intersects that raw evidence with its independent automatic
+            # ellipsoid upper bound instead of accepting it as the final body.
             arguments.extend([
                 "--center-body-close-radius-pixels",
                 str(spec.center_body_close_radius_pixels),
@@ -7621,6 +7741,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "--center-body-min-axial-evidence-fraction",
                 str(spec.center_body_min_axial_evidence_fraction),
             ])
+        if spec.soft_bound_v5_enabled:
+            # The executable also guards its new method. Both the YAML switch
+            # and this explicit CLI flag must be present before V5 can alter
+            # FineShape output, leaving every older script invocation intact.
+            arguments.extend([
+                "--shrinkable-ellipsoid-enabled",
+                "--upper-bound-scale",
+                str(spec.shrinkable_ellipsoid_upper_bound_scale),
+            ])
         return arguments
 
     def _start_fine_topology_process(self, csv_path: Path) -> None:
@@ -7632,6 +7761,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._cell_lumen_runtime.scripts_dir,
                 v2_enabled=spec.v2_enabled,
                 center_only_enabled=spec.center_only_enabled,
+                soft_bound_v5_enabled=spec.soft_bound_v5_enabled,
             )
             # V2 reads microscope TIFF tags with Pillow so valid private tags
             # do not flood the live progress dialog with one warning per page.
@@ -8122,13 +8252,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
                 body_surface_mask = None
                 protrusion_surface_mask = None
+                body_evidence_surface_mask = None
+                body_upper_bound_surface_mask = None
                 if spec.surface_subvoxel_enabled:
-                    # V2 writes body and protrusion evidence beside union_mask.
-                    # They are read only for this independent display surface;
-                    # the source TIFF masks are never rewritten or replaced.
+                    # Older methods write body/protrusion companions. V5 also
+                    # writes the two untouched operands of its body
+                    # intersection. All are display inputs only; no scientific
+                    # TIFF mask is rewritten or replaced by Studio.
                     for companion_name, target_name in (
                         ("body_mask.tif", "body"),
                         ("protrusion_mask.tif", "protrusion"),
+                        ("body_evidence_mask.tif", "body_evidence"),
+                        ("body_upper_bound_mask.tif", "body_upper_bound"),
                     ):
                         companion_path = mask_path.with_name(companion_name)
                         if not companion_path.is_file():
@@ -8139,13 +8274,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
                                 raise ValueError(
                                     f"shape {companion.shape} does not match union {surface_labels.shape}"
                                 )
-                            # Respect the mesh-only component filter while
-                            # leaving every scientific mask byte untouched.
-                            companion &= surface_labels.astype(bool)
                             if target_name == "body":
+                                # Legacy body/protrusion masks describe final
+                                # union membership, so the mesh-only component
+                                # filter can be applied safely to those copies.
+                                companion &= surface_labels.astype(bool)
                                 body_surface_mask = companion
-                            else:
+                            elif target_name == "protrusion":
+                                companion &= surface_labels.astype(bool)
                                 protrusion_surface_mask = companion
+                            elif target_name == "body_evidence":
+                                # Do not clip either V5 operand to union. The
+                                # body evidence must remain positive beyond the
+                                # upper bound so the continuous ellipsoid field,
+                                # rather than a binary slice edge, creates the
+                                # curved cap at their implicit intersection.
+                                body_evidence_surface_mask = companion
+                            else:
+                                body_upper_bound_surface_mask = companion
                         except Exception as exc:
                             self._append_auto_log(
                                 "FineShape subvoxel companion ignored: "
@@ -8166,8 +8312,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     automatic_body_curvature_enabled=(
                         spec.surface_automatic_body_curvature_enabled
                     ),
+                    body_upper_bound_intersection_enabled=(
+                        spec.surface_body_upper_bound_intersection_enabled
+                    ),
                     body_mask=body_surface_mask,
                     protrusion_mask=protrusion_surface_mask,
+                    body_evidence_mask=body_evidence_surface_mask,
+                    body_upper_bound_mask=body_upper_bound_surface_mask,
                 )
                 vertices = surface_mesh.vertices
                 faces = surface_mesh.faces
@@ -8220,6 +8371,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"z_upsample={surface_mesh.z_upsample_factor}, "
                     "automatic_body_curvature="
                     f"{surface_mesh.automatic_body_curvature_used}, "
+                    "body_upper_bound_intersection="
+                    f"{spec.surface_body_upper_bound_intersection_enabled}, "
                     f"wireframe={spec.surface_wireframe_enabled}, "
                     f"mesh_only_removed_components={removed_surface_components}, "
                     f"mesh_only_removed_voxels={removed_surface_voxels}."

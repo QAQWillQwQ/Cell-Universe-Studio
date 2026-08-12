@@ -34,6 +34,7 @@ INITIAL_PRIOR_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/initial.csv
 FINE_TOPOLOGY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape.py"
 FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_v2.py"
 FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_center_only_v4.py"
+FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_soft_bound_v5.py"
 REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
 EQUIVALENCE_TIFF="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-${CPP_ROOT}/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif}"
 EQUIVALENCE_SEED="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_SEED:-20260702}"
@@ -77,7 +78,8 @@ for required_file in \
   "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py" \
   "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" \
   "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" \
-  "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}"
+  "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" \
+  "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}"
 do
   if [ ! -f "${required_file}" ]; then
     echo "Missing required Cell Lumen source or resource: ${required_file}" >&2
@@ -173,6 +175,9 @@ cp "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
 # V4 reads only the automatic center from the CSV and derives its irregular
 # body from measured slice contours. Keep it beside the frozen older scripts.
 cp "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
+# V5 is another independent default-off path. Bundle its shrinkable automatic
+# body upper bound implementation without replacing the preserved V1-V4 files.
+cp "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
@@ -185,6 +190,7 @@ cmp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${INITIAL_PR
 cmp "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}")"
 cmp "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}")"
 cmp "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}")"
+cmp "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}")"
 
 python3 "${APP_DIR}/scripts/bundle_macos_native.py" bundle \
   --executable "${CELL_LUMEN_BACKEND}" \
@@ -247,7 +253,8 @@ fi
     "Resources/CellLumen/scripts/export_fine_shape_masks_from_cells.py" \
     "Resources/CellLumen/scripts/prototype_a549_fine_shape.py" \
     "Resources/CellLumen/scripts/prototype_a549_fine_shape_v2.py" \
-    "Resources/CellLumen/scripts/prototype_a549_fine_shape_center_only_v4.py"
+    "Resources/CellLumen/scripts/prototype_a549_fine_shape_center_only_v4.py" \
+    "Resources/CellLumen/scripts/prototype_a549_fine_shape_soft_bound_v5.py"
 ) > "${CELL_LUMEN_RESOURCES_DIR}/SHA256SUMS"
 
 cat > "${LAUNCHER}" <<EOF
