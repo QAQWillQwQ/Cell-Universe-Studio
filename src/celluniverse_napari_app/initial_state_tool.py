@@ -3382,6 +3382,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_cache_warm_failures = 0
         self._syncing_sequence_step = False
         self._napari_dims_event_viewer = None
+        self._napari_ndisplay_event_viewer = None
         self.cells: list[ManualCell] = []
         self.selected_index: int = -1
         self._pair_counter = 1
@@ -10060,7 +10061,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         else:
             self.workspace_empty_page.hide()
         self._set_napari_native_tools_visible(self._napari_native_tools_visible)
-        self._hide_napari_dimension_controls()
+        self._connect_napari_dimension_display()
+        self._update_napari_dimension_controls()
         qt_window.show()
         self.viewer_host.position_corner_widget()
         self.viewer_host.position_top_right_panel_widget()
@@ -10349,15 +10351,44 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.remember_dataset_display(quiet=True)
         self.dataset_display_status.setText("Napari values saved for this dataset")
 
-    def _hide_napari_dimension_controls(self) -> bool:
-        """Hide napari's duplicate time slider in the embedded workspace."""
+    def _napari_dimension_widget(self):
         qt_viewer = self._napari_qt_viewer_widget()
-        dims_widget = getattr(qt_viewer, "dims", None)
+        return getattr(qt_viewer, "dims", None)
+
+    def _connect_napari_dimension_display(self) -> None:
+        if (
+            self.napari_viewer is None
+            or self._napari_ndisplay_event_viewer is self.napari_viewer
+        ):
+            return
+        events = getattr(getattr(self.napari_viewer, "dims", None), "events", None)
+        ndisplay_event = getattr(events, "ndisplay", None)
+        connect = getattr(ndisplay_event, "connect", None)
+        if callable(connect):
+            connect(self._update_napari_dimension_controls)
+            self._napari_ndisplay_event_viewer = self.napari_viewer
+
+    def _update_napari_dimension_controls(self, event=None) -> bool:
+        """Show the native Z slice axis in 2D and hide duplicate axes in 3D."""
+        dims_widget = self._napari_dimension_widget()
         if dims_widget is None:
             return False
-        stop = getattr(dims_widget, "stop", None)
-        if callable(stop):
-            stop()
+        ndisplay = int(getattr(getattr(self.napari_viewer, "dims", None), "ndisplay", 3))
+        if ndisplay == 2:
+            dims_widget.show()
+            dims_widget.raise_()
+        else:
+            stop = getattr(dims_widget, "stop", None)
+            if callable(stop):
+                stop()
+            dims_widget.hide()
+        return True
+
+    def _hide_napari_dimension_controls(self) -> bool:
+        """Compatibility helper used when the embedded viewer is in 3D."""
+        dims_widget = self._napari_dimension_widget()
+        if dims_widget is None:
+            return False
         dims_widget.hide()
         return True
 
