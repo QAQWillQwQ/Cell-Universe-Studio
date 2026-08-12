@@ -1663,6 +1663,26 @@ class SequenceTimelineSlider(WheelSafeSlider):
         )
 
 
+class SliceTimelineSlider(SequenceTimelineSlider):
+    """A shorter timeline used for the spatial Z slice in 2D view."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumHeight(40)
+        self.setMaximumHeight(40)
+
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(520, 40)
+
+    def _track_geometry(self) -> tuple[float, float, float]:
+        left = 34.0
+        right = max(left + 1.0, float(self.width()) - 34.0)
+        return left, right, 21.0
+
+    def displayed_frame_number(self, index: int | None = None) -> int:
+        return (self.value() if index is None else int(index)) + 1
+
+
 class CollapsibleSection(QtWidgets.QFrame):
     """A compact control section whose body can be hidden without rebuilding it."""
 
@@ -1737,6 +1757,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._center_overlay_widget: QtWidgets.QWidget | None = None
         self._top_right_panel_widget: QtWidgets.QWidget | None = None
         self._top_left_button_widget: QtWidgets.QWidget | None = None
+        self._top_left_mode_widget: QtWidgets.QWidget | None = None
         self._top_left_panel_widget: QtWidgets.QWidget | None = None
         self._top_left_x_offset = 0
 
@@ -1793,10 +1814,14 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self,
         button: QtWidgets.QWidget,
         panel: QtWidgets.QWidget,
+        mode_button: QtWidgets.QWidget | None = None,
     ) -> None:
         self._top_left_button_widget = button
+        self._top_left_mode_widget = mode_button
         self._top_left_panel_widget = panel
         button.setParent(self)
+        if mode_button is not None:
+            mode_button.setParent(self)
         panel.setParent(self)
         self.position_top_left_widgets()
 
@@ -1814,6 +1839,10 @@ class ViewerHostFrame(QtWidgets.QFrame):
         margin = 10
         x = margin + self._top_left_x_offset
         button.move(x, margin)
+        mode_button = self._top_left_mode_widget
+        if mode_button is not None:
+            mode_button.move(x + button.width() + 6, margin)
+            mode_button.raise_()
         panel.adjustSize()
         panel.move(x, margin + button.height() + 10)
         button.raise_()
@@ -1826,6 +1855,33 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self.position_top_right_panel_widget()
         self.position_top_left_widgets()
 
+
+class DimensionModeToolButton(QtWidgets.QToolButton):
+    """Studio 2D and 3D switch with a small stacked-slice icon."""
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        color = self.palette().color(QtGui.QPalette.ButtonText)
+        color.setAlpha(225 if self.isChecked() else 165)
+        painter.setPen(QtGui.QPen(color, 1.5, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.setBrush(QtCore.Qt.NoBrush)
+        center = QtCore.QPointF(self.width() / 2.0, self.height() / 2.0)
+        if self.isChecked():
+            for offset in (-4.0, 0.0, 4.0):
+                painter.drawRoundedRect(
+                    QtCore.QRectF(center.x() - 7.0, center.y() - 4.0 + offset, 14.0, 8.0),
+                    2.0,
+                    2.0,
+                )
+        else:
+            painter.drawRoundedRect(
+                QtCore.QRectF(center.x() - 7.5, center.y() - 6.0, 15.0, 12.0),
+                2.0,
+                2.0,
+            )
+            painter.drawLine(center.x() - 4.0, center.y(), center.x() + 4.0, center.y())
 
 class FullscreenToolButton(QtWidgets.QToolButton):
     """Draw a high contrast full screen icon that follows the active palette."""
@@ -4204,6 +4260,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ).lower() not in {"0", "false", "no"}
         self.voxel_display_toggle_button.setChecked(voxel_panel_open)
         self.voxel_display_toggle_button.clicked.connect(self.toggle_voxel_display_panel)
+        self.dimension_mode_button = DimensionModeToolButton(self.viewer_host)
+        self.dimension_mode_button.setObjectName("DimensionModeButton")
+        self.dimension_mode_button.setFixedSize(30, 30)
+        self.dimension_mode_button.setCheckable(True)
+        self.dimension_mode_button.setChecked(False)
+        self.dimension_mode_button.setToolTip("Switch to 2D slice view")
+        self.dimension_mode_button.setAccessibleName("Switch between 2D and 3D view")
+        self.dimension_mode_button.clicked.connect(self.toggle_dimension_mode)
 
         self.voxel_display_panel = QtWidgets.QFrame(self.viewer_host)
         self.voxel_display_panel.setObjectName("VoxelDisplayPanel")
@@ -4415,6 +4479,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host.set_top_left_widgets(
             self.voxel_display_toggle_button,
             self.voxel_display_panel,
+            self.dimension_mode_button,
         )
         self._refresh_voxel_display_toggle()
         self._refresh_dataset_display_toggle()
@@ -4464,7 +4529,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
         sequence_layout.addWidget(navigation)
         sequence_layout.addWidget(self.sequence_slider, 1)
         self.sequence_controls.hide()
+        self.slice_controls = QtWidgets.QWidget()
+        self.slice_controls.setObjectName("SliceControls")
+        slice_layout = QtWidgets.QHBoxLayout(self.slice_controls)
+        slice_layout.setContentsMargins(8, 0, 8, 0)
+        slice_layout.setSpacing(8)
+        slice_label = QtWidgets.QLabel("Z slice")
+        slice_label.setObjectName("SequenceFrameLabel")
+        slice_label.setMinimumWidth(44)
+        self.slice_slider = SliceTimelineSlider(self.slice_controls)
+        self.slice_slider.setObjectName("SliceSlider")
+        self.slice_slider.setRange(0, 0)
+        self.slice_slider.valueChanged.connect(self._on_slice_slider_changed)
+        slice_layout.addWidget(slice_label)
+        slice_layout.addWidget(self.slice_slider, 1)
+        self.slice_controls.hide()
         self.workspace_layout.addWidget(self.viewer_host, 1)
+        self.workspace_layout.addWidget(self.slice_controls)
         self.workspace_layout.addWidget(self.sequence_controls)
         main.addWidget(self.workspace_panel, 1)
 
@@ -4563,6 +4644,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_cell_rotation_mode(False, show_feedback=False)
         self._camera_rotation_forced = True
         self._give_camera_mouse_control()
+
+    def toggle_dimension_mode(self) -> None:
+        if self.napari_viewer is None:
+            self.dimension_mode_button.setChecked(False)
+            return
+        dims = getattr(self.napari_viewer, "dims", None)
+        if dims is None:
+            return
+        dims.ndisplay = 3 if int(getattr(dims, "ndisplay", 3)) == 2 else 2
 
     def _show_rotation_mode_feedback(self, text: str, duration_ms: int) -> None:
         if not hasattr(self, "rotation_mode_feedback"):
@@ -6602,6 +6692,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._napari_dims_event_viewer = self.napari_viewer
 
     def _on_napari_current_step_changed(self, event=None) -> None:
+        self._sync_slice_slider_from_napari()
         if (
             self._syncing_sequence_step
             or self._sequence_preview_visible
@@ -10369,20 +10460,54 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._napari_ndisplay_event_viewer = self.napari_viewer
 
     def _update_napari_dimension_controls(self, event=None) -> bool:
-        """Show the native Z slice axis in 2D and hide duplicate axes in 3D."""
+        """Use Studio's compact Z slice bar instead of duplicate native axes."""
         dims_widget = self._napari_dimension_widget()
         if dims_widget is None:
             return False
         ndisplay = int(getattr(getattr(self.napari_viewer, "dims", None), "ndisplay", 3))
-        if ndisplay == 2:
-            dims_widget.show()
-            dims_widget.raise_()
-        else:
-            stop = getattr(dims_widget, "stop", None)
-            if callable(stop):
-                stop()
-            dims_widget.hide()
+        stop = getattr(dims_widget, "stop", None)
+        if callable(stop):
+            stop()
+        dims_widget.hide()
+        is_2d = ndisplay == 2
+        if hasattr(self, "dimension_mode_button"):
+            self.dimension_mode_button.blockSignals(True)
+            self.dimension_mode_button.setChecked(is_2d)
+            self.dimension_mode_button.blockSignals(False)
+            self.dimension_mode_button.setToolTip(
+                "Switch to 3D volume view" if is_2d else "Switch to 2D slice view"
+            )
+            self.dimension_mode_button.update()
+        if hasattr(self, "slice_controls"):
+            self.slice_controls.setVisible(is_2d and self.volume is not None)
+        self._sync_slice_slider_from_napari()
         return True
+
+    def _sync_slice_slider_from_napari(self) -> None:
+        if self.napari_viewer is None or not hasattr(self, "slice_slider"):
+            return
+        dims = self.napari_viewer.dims
+        current_step = tuple(getattr(dims, "current_step", ()))
+        ranges = tuple(getattr(dims, "range", ()))
+        if len(current_step) < 3 or len(ranges) < 3:
+            return
+        z_axis = len(current_step) - 3
+        z_range = ranges[z_axis]
+        maximum = max(0, int(round(float(z_range[1]))))
+        value = min(max(0, int(round(float(current_step[z_axis])))), maximum)
+        self.slice_slider.blockSignals(True)
+        self.slice_slider.setRange(0, maximum)
+        self.slice_slider.setValue(value)
+        self.slice_slider.blockSignals(False)
+
+    def _on_slice_slider_changed(self, value: int) -> None:
+        if self.napari_viewer is None:
+            return
+        dims = self.napari_viewer.dims
+        current_step = tuple(getattr(dims, "current_step", ()))
+        if len(current_step) < 3:
+            return
+        dims.set_current_step(len(current_step) - 3, int(value))
 
     def _hide_napari_dimension_controls(self) -> bool:
         """Compatibility helper used when the embedded viewer is in 3D."""
