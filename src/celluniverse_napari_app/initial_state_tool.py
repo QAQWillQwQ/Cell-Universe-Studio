@@ -178,7 +178,7 @@ DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = Path(
 
 @dataclass(frozen=True)
 class FineTopologyPrototypeSpec:
-    """Studio-only settings for the opt-in A549 topology review layer."""
+    """Studio-only settings for the opt-in topology review layers."""
 
     name: str
     signal_sigma: float
@@ -241,6 +241,12 @@ class FineTopologyPrototypeSpec:
     surface_protrusion_smoothing_microns: float
     surface_automatic_body_curvature_enabled: bool
     surface_body_upper_bound_intersection_enabled: bool
+    # This separate, default-off display path refines each integer instance in
+    # isolation. It never rewrites the scientific label TIFF or candidate CSV.
+    multi_instance_surface_subvoxel_v2_enabled: bool
+    multi_instance_surface_z_upsample_factor: int
+    multi_instance_surface_interpolation_order: int
+    multi_instance_surface_smoothing_microns: float
 
 
 @dataclass(frozen=True)
@@ -650,18 +656,85 @@ def build_fine_topology_surface_mesh(
     )
 
 
+def _fine_topology_instance_subvoxel_surface_mesh(
+    mask: np.ndarray,
+    spacing: np.ndarray,
+    *,
+    step_size: int,
+    z_upsample_factor: int,
+    interpolation_order: int,
+    smoothing_microns: float,
+) -> FineTopologySurfaceMesh:
+    """Build one display-only mesh from a physical signed-distance field."""
+
+    from scipy.ndimage import gaussian_filter
+    from skimage.measure import marching_cubes
+
+    safe_factor = min(16, max(1, int(z_upsample_factor)))
+    safe_order = min(3, max(1, int(interpolation_order)))
+    safe_step_size = max(1, int(step_size))
+    smoothing = float(smoothing_microns)
+    if not math.isfinite(smoothing) or smoothing < 0.0:
+        raise ValueError(
+            "FineShape multi-instance surface smoothing must be finite and nonnegative."
+        )
+
+    # Distance values are measured in physical units before interpolation. This
+    # prevents a sparse Z index from being treated like one high-resolution XY
+    # pixel and keeps the derived surface calibrated to acquisition spacing.
+    field = _fine_topology_signed_distance(mask, spacing, 0.0)
+    field = _fine_topology_resample_z(field, safe_factor, safe_order)
+    refined_spacing = spacing.copy()
+    refined_spacing[0] /= float(safe_factor)
+    if smoothing > 0.0:
+        # Smoothing occurs after Z refinement so the same physical sigma is used
+        # along every axis. It changes only this in-memory display field; the
+        # integer instance_labels TIFF and ownership decisions remain untouched.
+        sigma = np.asarray([smoothing] * 3, dtype=np.float64) / refined_spacing
+        field = gaussian_filter(field, sigma=tuple(sigma), mode="nearest")
+
+    outside_value = min(float(field.min()), -float(refined_spacing.max()))
+    padded_field = np.pad(
+        field,
+        1,
+        mode="constant",
+        constant_values=outside_value,
+    )
+    vertices, faces, _normals, values = marching_cubes(
+        padded_field,
+        level=0.0,
+        spacing=tuple(float(value) for value in refined_spacing),
+        step_size=safe_step_size,
+        allow_degenerate=False,
+    )
+    vertices -= refined_spacing[None, :]
+    return FineTopologySurfaceMesh(
+        vertices=np.asarray(vertices, dtype=np.float32),
+        faces=np.asarray(faces, dtype=np.int32),
+        values=np.asarray(values, dtype=np.float32),
+        method="per_instance_subvoxel_signed_distance_marching_cubes",
+        z_upsample_factor=safe_factor,
+        automatic_body_curvature_used=False,
+    )
+
+
 def build_fine_topology_instance_surface_mesh(
     instance_labels: np.ndarray,
     spacing: Iterable[float],
     *,
     step_size: int = 1,
+    subvoxel_enabled: bool = False,
+    z_upsample_factor: int = 1,
+    interpolation_order: int = 1,
+    smoothing_microns: float = 0.0,
 ) -> FineTopologySurfaceMesh:
     """Mesh every positive instance independently, then combine the components.
 
     Touching cell labels must not be converted to one binary union before
     Marching Cubes: that would erase the shared ownership boundary and create a
-    single fused surface. Tight per-label ROIs keep memory bounded and preserve
-    each Cell Lumen candidate as an independently reviewable closed mesh.
+    single fused surface. The default path preserves the frozen direct mesh.
+    The explicitly enabled V2 path refines a separate physical signed-distance
+    field per label without mutating the input label volume.
     """
 
     labels = np.asarray(instance_labels)
@@ -677,24 +750,59 @@ def build_fine_topology_instance_surface_mesh(
         raise ValueError("FineShape instance labels contain no positive instance ID.")
 
     physical_spacing = _fine_topology_surface_spacing(spacing)
+    smoothing = float(smoothing_microns)
+    if not math.isfinite(smoothing) or smoothing < 0.0:
+        raise ValueError(
+            "FineShape multi-instance surface smoothing must be finite and nonnegative."
+        )
+    if subvoxel_enabled:
+        # Four Gaussian sigmas plus one exterior voxel keep the local field
+        # independent of its tight crop while avoiding a full-frame float field
+        # for every cell. At zero smoothing this reduces to a one-voxel halo.
+        halo = np.maximum(
+            1,
+            np.ceil(4.0 * smoothing / physical_spacing).astype(np.int64) + 1,
+        )
+        safe_factor = min(16, max(1, int(z_upsample_factor)))
+    else:
+        halo = np.ones(3, dtype=np.int64)
+        safe_factor = 1
+
     all_vertices: list[np.ndarray] = []
     all_faces: list[np.ndarray] = []
     all_values: list[np.ndarray] = []
     vertex_offset = 0
+    volume_shape = np.asarray(labels.shape, dtype=np.int64)
     for label_id_value in label_ids:
         label_id = int(label_id_value)
         coordinates = np.argwhere(labels == label_id)
-        lower = np.maximum(coordinates.min(axis=0) - 1, 0)
-        upper = np.minimum(coordinates.max(axis=0) + 2, np.asarray(labels.shape))
+        lower = np.maximum(coordinates.min(axis=0) - halo, 0)
+        upper = np.minimum(coordinates.max(axis=0) + halo + 1, volume_shape)
         slices = tuple(slice(int(lower[axis]), int(upper[axis])) for axis in range(3))
         local_mask = labels[slices] == label_id
-        local_mesh = build_fine_topology_surface_mesh(
-            local_mask,
-            physical_spacing,
-            step_size=step_size,
-            subvoxel_enabled=False,
+        if subvoxel_enabled:
+            # Each label receives its own scalar field and Marching Cubes call.
+            # Faces can therefore never bridge two ownership IDs, even when the
+            # scientific masks touch along an entire voxel face.
+            local_mesh = _fine_topology_instance_subvoxel_surface_mesh(
+                local_mask,
+                physical_spacing,
+                step_size=step_size,
+                z_upsample_factor=safe_factor,
+                interpolation_order=interpolation_order,
+                smoothing_microns=smoothing,
+            )
+        else:
+            local_mesh = build_fine_topology_surface_mesh(
+                local_mask,
+                physical_spacing,
+                step_size=step_size,
+                subvoxel_enabled=False,
+            )
+        vertices = (
+            local_mesh.vertices
+            + lower.astype(np.float32)[None, :] * physical_spacing[None, :]
         )
-        vertices = local_mesh.vertices + lower.astype(np.float32)[None, :] * physical_spacing[None, :]
         faces = local_mesh.faces + vertex_offset
         # Surface values carry stable instance IDs so a future categorical
         # colormap can distinguish cells without changing geometry or layers.
@@ -708,8 +816,12 @@ def build_fine_topology_instance_surface_mesh(
         vertices=np.concatenate(all_vertices, axis=0),
         faces=np.concatenate(all_faces, axis=0),
         values=np.concatenate(all_values, axis=0),
-        method="per_instance_direct_binary_marching_cubes",
-        z_upsample_factor=1,
+        method=(
+            "per_instance_subvoxel_signed_distance_marching_cubes"
+            if subvoxel_enabled
+            else "per_instance_direct_binary_marching_cubes"
+        ),
+        z_upsample_factor=safe_factor,
         automatic_body_curvature_used=False,
     )
 
@@ -754,6 +866,44 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
             raise ValueError(
                 f"FineTopology value for {name} must be finite and between "
                 f"zero and one, found {value!r}."
+            )
+        return value
+
+    def bounded_integer(name: str, default: int, minimum: int, maximum: int) -> int:
+        """Read an exact integer without silently truncating a YAML float."""
+
+        raw_value = section.get(name, default)
+        if isinstance(raw_value, bool):
+            raise ValueError(f"Invalid FineTopology integer for {name}: {raw_value!r}")
+        try:
+            numeric_value = float(raw_value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid FineTopology integer for {name}: {raw_value!r}"
+            ) from exc
+        if not math.isfinite(numeric_value) or not numeric_value.is_integer():
+            raise ValueError(f"Invalid FineTopology integer for {name}: {raw_value!r}")
+        value = int(numeric_value)
+        if not minimum <= value <= maximum:
+            raise ValueError(
+                f"FineTopology value for {name} must be between {minimum} and "
+                f"{maximum}, found {value!r}."
+            )
+        return value
+
+    def bounded_finite_number(
+        name: str,
+        default: float,
+        minimum: float,
+        maximum: float,
+    ) -> float:
+        """Read a finite physical display parameter with explicit bounds."""
+
+        value = number(name, default)
+        if not math.isfinite(value) or not minimum <= value <= maximum:
+            raise ValueError(
+                f"FineTopology value for {name} must be finite and between "
+                f"{minimum} and {maximum}, found {value!r}."
             )
         return value
 
@@ -833,6 +983,39 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         "fineTopologyReconciliationMinEvidenceContainment",
         0.98,
     )
+    surface_enabled = boolean("fineTopologySurfaceEnabled", False)
+    multi_instance_surface_subvoxel_v2_enabled = boolean(
+        "fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled",
+        False,
+    )
+    multi_instance_surface_z_upsample_factor = bounded_integer(
+        "fineTopologyMultiInstanceSurfaceZUpsampleFactor",
+        4,
+        2,
+        16,
+    )
+    multi_instance_surface_interpolation_order = bounded_integer(
+        "fineTopologyMultiInstanceSurfaceInterpolationOrder",
+        1,
+        1,
+        3,
+    )
+    multi_instance_surface_smoothing_microns = bounded_finite_number(
+        "fineTopologyMultiInstanceSurfaceSmoothingMicrons",
+        0.08,
+        0.0,
+        0.5,
+    )
+    if multi_instance_surface_subvoxel_v2_enabled and not multi_instance_enabled:
+        raise ValueError(
+            "fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled requires "
+            "fineTopologyMultiInstanceEnabled."
+        )
+    if multi_instance_surface_subvoxel_v2_enabled and not surface_enabled:
+        raise ValueError(
+            "fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled requires "
+            "fineTopologySurfaceEnabled."
+        )
     return FineTopologyPrototypeSpec(
         name=str(section.get("fineTopologyPrototypeName", "body_anchored_local_contrast")),
         signal_sigma=number("fineTopologySignalSigma", 4.0),
@@ -907,7 +1090,7 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         center_body_min_axial_evidence_fraction=number(
             "fineTopologyCenterBodyMinAxialEvidenceFraction", 0.30
         ),
-        surface_enabled=boolean("fineTopologySurfaceEnabled", False),
+        surface_enabled=surface_enabled,
         surface_step_size=max(1, number("fineTopologySurfaceStepSize", 1, int)),
         surface_show_labels=boolean("fineTopologySurfaceShowLabels", False),
         surface_wireframe_enabled=boolean(
@@ -946,6 +1129,18 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         ),
         surface_body_upper_bound_intersection_enabled=boolean(
             "fineTopologySurfaceBodyUpperBoundIntersectionEnabled", False
+        ),
+        multi_instance_surface_subvoxel_v2_enabled=(
+            multi_instance_surface_subvoxel_v2_enabled
+        ),
+        multi_instance_surface_z_upsample_factor=(
+            multi_instance_surface_z_upsample_factor
+        ),
+        multi_instance_surface_interpolation_order=(
+            multi_instance_surface_interpolation_order
+        ),
+        multi_instance_surface_smoothing_microns=(
+            multi_instance_surface_smoothing_microns
         ),
     )
 
@@ -8705,14 +8900,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
                             )
 
                 if multi_instance:
-                    # The first generic release deliberately uses direct
-                    # per-instance surfaces. Smoothing or one union implicit
-                    # field would rejoin touching labels across their ownership
-                    # boundary and make the mesh scientifically misleading.
+                    # V1 remains direct Marching Cubes by default. The separate
+                    # V2 switch refines one signed-distance field per label, so
+                    # no mesh face can bridge two ownership IDs. Both paths are
+                    # derived displays and leave instance_labels.tif untouched.
                     surface_mesh = build_fine_topology_instance_surface_mesh(
                         surface_labels,
                         spacing,
                         step_size=spec.surface_step_size,
+                        subvoxel_enabled=(
+                            spec.multi_instance_surface_subvoxel_v2_enabled
+                        ),
+                        z_upsample_factor=(
+                            spec.multi_instance_surface_z_upsample_factor
+                        ),
+                        interpolation_order=(
+                            spec.multi_instance_surface_interpolation_order
+                        ),
+                        smoothing_microns=(
+                            spec.multi_instance_surface_smoothing_microns
+                        ),
                     )
                 else:
                     surface_mesh = build_fine_topology_surface_mesh(

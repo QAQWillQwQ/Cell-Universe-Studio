@@ -186,6 +186,10 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(spec.surface_body_smoothing_microns, 0.0)
         self.assertEqual(spec.surface_protrusion_smoothing_microns, 0.0)
         self.assertFalse(spec.surface_automatic_body_curvature_enabled)
+        self.assertFalse(spec.multi_instance_surface_subvoxel_v2_enabled)
+        self.assertEqual(spec.multi_instance_surface_z_upsample_factor, 4)
+        self.assertEqual(spec.multi_instance_surface_interpolation_order, 1)
+        self.assertAlmostEqual(spec.multi_instance_surface_smoothing_microns, 0.08)
         self.assertIn("Cell Lumen FineShape 3D", self.editor.auto_config_status.text())
         self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect FineShape 3D")
         self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
@@ -346,6 +350,88 @@ class InitializerLayoutControlTests(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(ValueError, setting_name):
                     fine_topology_prototype_spec(config)
+
+    def test_multi_instance_subvoxel_surface_v2_settings_are_separately_gated(self) -> None:
+        config = Path(self.settings_dir.name) / "Pavac_surface_v2.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologySurfaceEnabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceZUpsampleFactor: 4\n"
+            "  fineTopologyMultiInstanceSurfaceInterpolationOrder: 2\n"
+            "  fineTopologyMultiInstanceSurfaceSmoothingMicrons: 0.09\n",
+            encoding="utf-8",
+        )
+
+        spec = fine_topology_prototype_spec(config)
+
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertTrue(spec.multi_instance_surface_subvoxel_v2_enabled)
+        self.assertEqual(spec.multi_instance_surface_z_upsample_factor, 4)
+        self.assertEqual(spec.multi_instance_surface_interpolation_order, 2)
+        self.assertAlmostEqual(spec.multi_instance_surface_smoothing_microns, 0.09)
+        # The A549 subvoxel switch remains independent and default-off.
+        self.assertFalse(spec.surface_subvoxel_enabled)
+
+    def test_multi_instance_subvoxel_surface_v2_requires_the_exact_gate_name(self) -> None:
+        config = Path(self.settings_dir.name) / "Pavac_surface_v2_old_gate.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologySurfaceEnabled: true\n"
+            # This former draft spelling remains an unknown key. It must not
+            # silently activate experimental display geometry in old YAMLs.
+            "  fineTopologyMultiInstanceSubvoxelSurfaceV2Enabled: true\n",
+            encoding="utf-8",
+        )
+
+        spec = fine_topology_prototype_spec(config)
+
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertFalse(spec.multi_instance_surface_subvoxel_v2_enabled)
+
+    def test_multi_instance_subvoxel_surface_v2_parser_rejects_unsafe_values(self) -> None:
+        config = Path(self.settings_dir.name) / "invalid_Pavac_surface_v2.yaml"
+        invalid_settings = (
+            ("fineTopologyMultiInstanceSurfaceZUpsampleFactor", "1"),
+            ("fineTopologyMultiInstanceSurfaceZUpsampleFactor", "4.5"),
+            ("fineTopologyMultiInstanceSurfaceZUpsampleFactor", "17"),
+            ("fineTopologyMultiInstanceSurfaceInterpolationOrder", "0"),
+            ("fineTopologyMultiInstanceSurfaceInterpolationOrder", "4"),
+            ("fineTopologyMultiInstanceSurfaceSmoothingMicrons", "-0.01"),
+            ("fineTopologyMultiInstanceSurfaceSmoothingMicrons", "0.51"),
+            ("fineTopologyMultiInstanceSurfaceSmoothingMicrons", ".nan"),
+        )
+        for setting_name, setting_value in invalid_settings:
+            with self.subTest(setting_name=setting_name, setting_value=setting_value):
+                config.write_text(
+                    "prob:\n"
+                    "  fineTopologyPrototypeEnabled: true\n"
+                    "  fineTopologyV2Enabled: true\n"
+                    "  fineTopologyMultiInstanceEnabled: true\n"
+                    "  fineTopologySurfaceEnabled: true\n"
+                    f"  {setting_name}: {setting_value}\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, setting_name):
+                    fine_topology_prototype_spec(config)
+
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologySurfaceEnabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled: true\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "requires fineTopologyMultiInstanceEnabled"):
+            fine_topology_prototype_spec(config)
 
     def test_fine_topology_python_override_is_dependency_checked(self) -> None:
         runtime = Path(self.settings_dir.name) / "fine-shape-python"
@@ -528,6 +614,80 @@ class InitializerLayoutControlTests(unittest.TestCase):
         # its categorical label colors, so every preserved ID is distinguishable.
         self.assertFalse(hasattr(layer, "color"))
 
+    def test_multi_instance_layer_routes_explicit_surface_v2_settings(self) -> None:
+        class FakeLayer:
+            def __init__(self, data, name, **kwargs):
+                self.data = data
+                self.name = name
+                self.visible = True
+                self.mode = "pan_zoom"
+                self.editable = True
+                for key, value in kwargs.items():
+                    setattr(self, key, value)
+
+        class FakeLayers(dict):
+            def remove(self, layer):
+                self.pop(layer.name, None)
+
+        class FakeViewer:
+            def __init__(self):
+                self.layers = FakeLayers()
+
+            def add_labels(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+            def add_surface(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+        config = Path(self.settings_dir.name) / "Pavac_multi_surface_v2.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologySurfaceEnabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceZUpsampleFactor: 4\n"
+            "  fineTopologyMultiInstanceSurfaceInterpolationOrder: 2\n"
+            "  fineTopologyMultiInstanceSurfaceSmoothingMicrons: 0.07\n",
+            encoding="utf-8",
+        )
+        labels = np.zeros((6, 15, 18), dtype=np.uint16)
+        labels[1:5, 3:11, 4:12] = 7
+        mask_path = Path(self.settings_dir.name) / "instance_labels.tif"
+        tifffile.imwrite(mask_path, labels)
+        self.editor.volume = np.zeros(labels.shape, dtype=np.uint16)
+        self.editor._close_approved = True
+        self.editor.voxel_z.setValue(0.65)
+        self.editor.voxel_y.setValue(0.1625)
+        self.editor.voxel_x.setValue(0.1625)
+        self.editor.napari_viewer = FakeViewer()
+        self.editor._fine_topology_spec = fine_topology_prototype_spec(config)
+        self.editor._raise_interaction_point_layers = lambda: None
+
+        with patch(
+            "celluniverse_napari_app.initial_state_tool."
+            "build_fine_topology_instance_surface_mesh",
+            wraps=build_fine_topology_instance_surface_mesh,
+        ) as mesh_builder:
+            self.editor._load_fine_topology_layer(mask_path)
+
+        self.assertEqual(mesh_builder.call_count, 1)
+        call = mesh_builder.call_args
+        self.assertTrue(call.kwargs["subvoxel_enabled"])
+        self.assertEqual(call.kwargs["z_upsample_factor"], 4)
+        self.assertEqual(call.kwargs["interpolation_order"], 2)
+        self.assertAlmostEqual(call.kwargs["smoothing_microns"], 0.07)
+        surface = self.editor.napari_viewer.layers[FINE_SHAPE_SURFACE_LAYER_NAME]
+        self.assertGreater(len(surface.data[0]), 0)
+        self.assertFalse(
+            self.editor.napari_viewer.layers[FINE_SHAPE_LAYER_NAME].visible
+        )
+
     def test_per_instance_surface_mesh_keeps_touching_noncontiguous_labels_separate(self) -> None:
         labels = np.zeros((7, 12, 14), dtype=np.uint16)
         # The two cells share a complete face in the binary union. Meshing that
@@ -565,6 +725,54 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertAlmostEqual(
             float(label_two_vertices[:, 0].min()),
             0.5 * float(spacing[0]),
+        )
+        np.testing.assert_array_equal(labels, original)
+
+    def test_multi_instance_subvoxel_surface_v2_refines_each_label_without_mutating_ids(self) -> None:
+        labels = np.zeros((8, 22, 26), dtype=np.uint16)
+        z, y, x = np.indices(labels.shape)
+        first = (
+            np.square((z - 3.0) / 2.2)
+            + np.square((y - 10.0) / 6.0)
+            + np.square((x - 8.0) / 5.0)
+            <= 1.0
+        )
+        second = (
+            np.square((z - 3.5) / 2.4)
+            + np.square((y - 11.0) / 6.0)
+            + np.square((x - 17.0) / 5.0)
+            <= 1.0
+        )
+        labels[first] = 3
+        labels[second & ~first] = 11
+        original = labels.copy()
+        spacing = (0.65, 0.1625, 0.1625)
+
+        direct = build_fine_topology_instance_surface_mesh(labels, spacing)
+        refined = build_fine_topology_instance_surface_mesh(
+            labels,
+            spacing,
+            subvoxel_enabled=True,
+            z_upsample_factor=4,
+            interpolation_order=1,
+            smoothing_microns=0.08,
+        )
+
+        self.assertEqual(direct.method, "per_instance_direct_binary_marching_cubes")
+        self.assertEqual(
+            refined.method,
+            "per_instance_subvoxel_signed_distance_marching_cubes",
+        )
+        self.assertEqual(refined.z_upsample_factor, 4)
+        self.assertEqual(set(np.unique(refined.values)), {3.0, 11.0})
+        refined_face_values = refined.values[refined.faces]
+        self.assertTrue(np.all(refined_face_values == refined_face_values[:, :1]))
+        self.assertEqual(set(np.unique(refined_face_values[:, 0])), {3.0, 11.0})
+        self.assertTrue(np.isfinite(refined.vertices).all())
+        self.assertTrue(np.isfinite(refined.values).all())
+        self.assertGreater(
+            len(np.unique(np.round(refined.vertices[:, 0], decimals=5))),
+            len(np.unique(np.round(direct.vertices[:, 0], decimals=5))),
         )
         np.testing.assert_array_equal(labels, original)
 
