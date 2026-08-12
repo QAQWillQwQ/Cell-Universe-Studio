@@ -1498,7 +1498,7 @@ class SequenceTimelineSlider(WheelSafeSlider):
         super().__init__(QtCore.Qt.Horizontal, parent)
         self._frame_numbers: list[int] = []
         # Keep the timeline easy to use while giving more vertical room to the viewer.
-        self.setMinimumHeight(56)
+        self.setMinimumHeight(46)
         self.setTracking(True)
         self.setMouseTracking(True)
         self.setCursor(QtCore.Qt.PointingHandCursor)
@@ -1516,12 +1516,12 @@ class SequenceTimelineSlider(WheelSafeSlider):
         return value
 
     def sizeHint(self) -> QtCore.QSize:
-        return QtCore.QSize(520, 56)
+        return QtCore.QSize(520, 46)
 
     def _track_geometry(self) -> tuple[float, float, float]:
         left = 34.0
         right = max(left + 1.0, float(self.width()) - 34.0)
-        return left, right, 26.0
+        return left, right, 21.0
 
     def _position_for_value(self, value: int) -> float:
         left, right, _ = self._track_geometry()
@@ -1627,7 +1627,7 @@ class SequenceTimelineSlider(WheelSafeSlider):
         current_text = str(self.displayed_frame_number())
         bubble_width = max(34.0, painter.fontMetrics().horizontalAdvance(current_text) + 18.0)
         bubble_x = min(max(2.0, current_x - bubble_width / 2.0), self.width() - bubble_width - 2.0)
-        bubble = QtCore.QRectF(bubble_x, 2.0, bubble_width, 24.0)
+        bubble = QtCore.QRectF(bubble_x, 1.0, bubble_width, 19.0)
         painter.setPen(QtCore.Qt.NoPen)
         painter.setBrush(active)
         painter.drawRoundedRect(bubble, 8.0, 8.0)
@@ -1652,12 +1652,12 @@ class SequenceTimelineSlider(WheelSafeSlider):
         start_text = str(self.displayed_frame_number(self.minimum()))
         end_text = f"{self.displayed_frame_number(self.maximum())}  END"
         painter.drawText(
-            QtCore.QRectF(0.0, track_y + 10.0, 72.0, 20.0),
+            QtCore.QRectF(0.0, track_y + 7.0, 72.0, 16.0),
             QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter,
             start_text,
         )
         painter.drawText(
-            QtCore.QRectF(self.width() - 104.0, track_y + 10.0, 104.0, 20.0),
+            QtCore.QRectF(self.width() - 104.0, track_y + 7.0, 104.0, 16.0),
             QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
             end_text,
         )
@@ -1668,17 +1668,16 @@ class SliceTimelineSlider(SequenceTimelineSlider):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
-        # The inherited painter needs enough room for its value bubble and END.
-        self.setMinimumHeight(54)
-        self.setMaximumHeight(54)
+        self.setMinimumHeight(46)
+        self.setMaximumHeight(46)
 
     def sizeHint(self) -> QtCore.QSize:
-        return QtCore.QSize(520, 54)
+        return QtCore.QSize(520, 46)
 
     def _track_geometry(self) -> tuple[float, float, float]:
         left = 34.0
         right = max(left + 1.0, float(self.width()) - 34.0)
-        return left, right, 25.0
+        return left, right, 21.0
 
     def displayed_frame_number(self, index: int | None = None) -> int:
         return (self.value() if index is None else int(index)) + 1
@@ -4496,9 +4495,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host.set_center_overlay_widget(self.rotation_mode_feedback)
         self.sequence_controls = QtWidgets.QWidget()
         self.sequence_controls.setObjectName("SequenceControls")
-        sequence_layout = QtWidgets.QHBoxLayout(self.sequence_controls)
-        sequence_layout.setContentsMargins(2, 2, 2, 0)
-        sequence_layout.setSpacing(10)
+        sequence_layout = QtWidgets.QGridLayout(self.sequence_controls)
+        sequence_layout.setContentsMargins(2, 0, 2, 0)
+        sequence_layout.setHorizontalSpacing(6)
+        sequence_layout.setVerticalSpacing(0)
         self.sequence_navigation = QtWidgets.QWidget(self.sequence_controls)
         self.sequence_navigation.setObjectName("SequenceNavigation")
         navigation_layout = QtWidgets.QHBoxLayout(self.sequence_navigation)
@@ -4527,31 +4527,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_frame_label = QtWidgets.QLabel("Frame 1 of 1")
         self.sequence_frame_label.setObjectName("SequenceFrameLabel")
         self.sequence_frame_label.hide()
-        sequence_layout.addWidget(self.sequence_navigation)
-        sequence_layout.addWidget(self.sequence_slider, 1)
-        self.sequence_controls.hide()
-        self.slice_controls = QtWidgets.QWidget()
-        self.slice_controls.setObjectName("SliceControls")
-        slice_layout = QtWidgets.QHBoxLayout(self.slice_controls)
-        slice_layout.setContentsMargins(2, 0, 2, 0)
-        slice_layout.setSpacing(10)
-        self.slice_prefix = QtWidgets.QWidget(self.slice_controls)
-        slice_prefix_layout = QtWidgets.QHBoxLayout(self.slice_prefix)
-        slice_prefix_layout.setContentsMargins(8, 0, 0, 0)
-        slice_label = QtWidgets.QLabel("Z slice")
-        slice_label.setObjectName("SequenceFrameLabel")
-        slice_label.setMinimumWidth(44)
-        slice_prefix_layout.addWidget(slice_label)
-        slice_prefix_layout.addStretch(1)
-        self.slice_slider = SliceTimelineSlider(self.slice_controls)
+        self.slice_slider = SliceTimelineSlider(self.sequence_controls)
         self.slice_slider.setObjectName("SliceSlider")
         self.slice_slider.setRange(0, 0)
         self.slice_slider.valueChanged.connect(self._on_slice_slider_changed)
-        slice_layout.addWidget(self.slice_prefix)
-        slice_layout.addWidget(self.slice_slider, 1)
-        self.slice_controls.hide()
+        self.slice_slider.hide()
+        sequence_layout.addWidget(self.sequence_navigation, 0, 0, 2, 1)
+        sequence_layout.addWidget(self.slice_slider, 0, 1)
+        sequence_layout.addWidget(self.sequence_slider, 1, 1)
+        sequence_layout.setColumnStretch(1, 1)
+        self.sequence_controls.hide()
         self.workspace_layout.addWidget(self.viewer_host, 1)
-        self.workspace_layout.addWidget(self.slice_controls)
         self.workspace_layout.addWidget(self.sequence_controls)
         main.addWidget(self.workspace_panel, 1)
 
@@ -6422,7 +6408,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self.sequence_slider.setValue(min(self.current_volume_index, max(0, count - 1)))
         self.sequence_slider.blockSignals(False)
-        self.sequence_controls.setVisible(count > 1)
+        is_2d = bool(
+            self.napari_viewer is not None
+            and int(getattr(self.napari_viewer.dims, "ndisplay", 3)) == 2
+        )
+        self.sequence_controls.setVisible(count > 1 or is_2d)
         self.sequence_play_button.setEnabled(count > 1)
         self.sequence_previous_button.setEnabled(count > 1)
         self.sequence_next_button.setEnabled(count > 1)
@@ -10484,8 +10474,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "Switch to 3D volume view" if is_2d else "Switch to 2D slice view"
             )
             self.dimension_mode_button.update()
-        if hasattr(self, "slice_controls"):
-            self.slice_controls.setVisible(is_2d and self.volume is not None)
+        if hasattr(self, "slice_slider"):
+            self.slice_slider.setVisible(is_2d and self.volume is not None)
+        if hasattr(self, "sequence_controls"):
+            self.sequence_controls.setVisible(
+                self.volume is not None and (is_2d or len(self.volume_paths) > 1)
+            )
         self._sync_slice_slider_from_napari()
         return True
 
@@ -10510,8 +10504,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.slice_slider.setRange(0, maximum)
         self.slice_slider.setValue(value)
         self.slice_slider.blockSignals(False)
-        if hasattr(self, "slice_prefix") and hasattr(self, "sequence_navigation"):
-            self.slice_prefix.setFixedWidth(self.sequence_navigation.sizeHint().width())
 
     def _on_slice_slider_changed(self, value: int) -> None:
         if self.napari_viewer is None:
