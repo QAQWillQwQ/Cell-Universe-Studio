@@ -25,6 +25,9 @@ class CellLumenRuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.default_config.name, DEFAULT_CONFIG_NAME)
             self.assertEqual(runtime.fallback_config.name, FALLBACK_CONFIG_NAME)
             self.assertEqual(runtime.initial_prior.name, DEFAULT_INITIAL_PRIOR_NAME)
+            self.assertEqual(runtime.default_config.parent.name, "cell_Luminate_BestYaml")
+            self.assertEqual(runtime.fallback_config.parent.name, "Best_until_now")
+            self.assertEqual(runtime.initial_prior.parents[2].name, "initial.csv_C.elegan")
             self.assertEqual(runtime.source, "development tree")
 
     def test_app_bundle_runtime_uses_files_inside_contents(self) -> None:

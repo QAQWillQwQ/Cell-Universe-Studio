@@ -29,12 +29,16 @@ MACOS_DEPLOYMENT_TARGET="${CELL_GENESIS_MACOS_DEPLOYMENT_TARGET:-15.0}"
 
 DEFAULT_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/cell_Luminate_BestYaml/C_elegans_DensityAuto_Best.yaml"
 BIOPHYSICS_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/cell_Luminate_BestYaml/C.elegans_BioPhysicsRule.yaml"
-FALLBACK_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/cell_Luminate_BestYaml/CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
+# The fallback was archived with the other C. elegans tuning evidence. Keep a
+# single explicit source path here so rebuilding Studio remains reproducible
+# even though the older BestYaml copy was removed during config organization.
+FALLBACK_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/cellLumen_Tuning_C.elegan/Best_until_now/CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
 INITIAL_PRIOR_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/initial.csv_C.elegan/initial_files/00_core_start_points/initial_embryo_0.csv"
 FINE_TOPOLOGY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape.py"
 FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_v2.py"
 FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_center_only_v4.py"
 FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_soft_bound_v5.py"
+FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_cell_lumen_fine_shape_multi_instance_v1.py"
 REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
 EQUIVALENCE_TIFF="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-${CPP_ROOT}/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif}"
 EQUIVALENCE_SEED="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_SEED:-20260702}"
@@ -79,7 +83,8 @@ for required_file in \
   "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" \
   "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" \
   "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" \
-  "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}"
+  "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}" \
+  "${FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE}"
 do
   if [ ! -f "${required_file}" ]; then
     echo "Missing required Cell Lumen source or resource: ${required_file}" >&2
@@ -178,6 +183,10 @@ cp "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
 # V5 is another independent default-off path. Bundle its shrinkable automatic
 # body upper bound implementation without replacing the preserved V1-V4 files.
 cp "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
+# The generic multi-instance path is independently gated and bundled beside the
+# frozen A549 prototypes so future dataset YAMLs can use one stable Studio
+# output protocol without another application-code edit.
+cp "${FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
@@ -191,6 +200,7 @@ cmp "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "$
 cmp "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}")"
 cmp "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}")"
 cmp "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}")"
+cmp "${FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE}")"
 
 python3 "${APP_DIR}/scripts/bundle_macos_native.py" bundle \
   --executable "${CELL_LUMEN_BACKEND}" \
@@ -254,7 +264,8 @@ fi
     "Resources/CellLumen/scripts/prototype_a549_fine_shape.py" \
     "Resources/CellLumen/scripts/prototype_a549_fine_shape_v2.py" \
     "Resources/CellLumen/scripts/prototype_a549_fine_shape_center_only_v4.py" \
-    "Resources/CellLumen/scripts/prototype_a549_fine_shape_soft_bound_v5.py"
+    "Resources/CellLumen/scripts/prototype_a549_fine_shape_soft_bound_v5.py" \
+    "Resources/CellLumen/scripts/prototype_cell_lumen_fine_shape_multi_instance_v1.py"
 ) > "${CELL_LUMEN_RESOURCES_DIR}/SHA256SUMS"
 
 cat > "${LAUNCHER}" <<EOF

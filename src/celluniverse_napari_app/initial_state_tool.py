@@ -196,6 +196,15 @@ class FineTopologyPrototypeSpec:
     v2_enabled: bool
     center_only_enabled: bool
     soft_bound_v5_enabled: bool
+    # Multi-instance segmentation is a separate, default-off path. It never
+    # changes the frozen A549 V1-V5 scripts or the validated Cell Lumen CSV.
+    multi_instance_enabled: bool
+    competitive_ownership_enabled: bool
+    reconciliation_enabled: bool
+    reconciliation_diagnostic_only: bool
+    reconciliation_apply_enabled: bool
+    reconciliation_min_evidence_iou: float
+    reconciliation_min_evidence_containment: float
     shrinkable_ellipsoid_upper_bound_scale: float
     use_viewer_voxel_spacing: bool
     local_density_radius: int
@@ -641,6 +650,70 @@ def build_fine_topology_surface_mesh(
     )
 
 
+def build_fine_topology_instance_surface_mesh(
+    instance_labels: np.ndarray,
+    spacing: Iterable[float],
+    *,
+    step_size: int = 1,
+) -> FineTopologySurfaceMesh:
+    """Mesh every positive instance independently, then combine the components.
+
+    Touching cell labels must not be converted to one binary union before
+    Marching Cubes: that would erase the shared ownership boundary and create a
+    single fused surface. Tight per-label ROIs keep memory bounded and preserve
+    each Cell Lumen candidate as an independently reviewable closed mesh.
+    """
+
+    labels = np.asarray(instance_labels)
+    if labels.ndim != 3 or min(labels.shape) < 2:
+        raise ValueError(
+            f"FineShape instance labels must be a 3D stack with size >= 2, found {labels.shape}."
+        )
+    if not np.issubdtype(labels.dtype, np.integer):
+        raise ValueError("FineShape instance labels must use an integer dtype.")
+    label_ids = np.unique(labels)
+    label_ids = label_ids[label_ids > 0]
+    if label_ids.size == 0:
+        raise ValueError("FineShape instance labels contain no positive instance ID.")
+
+    physical_spacing = _fine_topology_surface_spacing(spacing)
+    all_vertices: list[np.ndarray] = []
+    all_faces: list[np.ndarray] = []
+    all_values: list[np.ndarray] = []
+    vertex_offset = 0
+    for label_id_value in label_ids:
+        label_id = int(label_id_value)
+        coordinates = np.argwhere(labels == label_id)
+        lower = np.maximum(coordinates.min(axis=0) - 1, 0)
+        upper = np.minimum(coordinates.max(axis=0) + 2, np.asarray(labels.shape))
+        slices = tuple(slice(int(lower[axis]), int(upper[axis])) for axis in range(3))
+        local_mask = labels[slices] == label_id
+        local_mesh = build_fine_topology_surface_mesh(
+            local_mask,
+            physical_spacing,
+            step_size=step_size,
+            subvoxel_enabled=False,
+        )
+        vertices = local_mesh.vertices + lower.astype(np.float32)[None, :] * physical_spacing[None, :]
+        faces = local_mesh.faces + vertex_offset
+        # Surface values carry stable instance IDs so a future categorical
+        # colormap can distinguish cells without changing geometry or layers.
+        values = np.full(len(vertices), float(label_id), dtype=np.float32)
+        all_vertices.append(np.asarray(vertices, dtype=np.float32))
+        all_faces.append(np.asarray(faces, dtype=np.int32))
+        all_values.append(values)
+        vertex_offset += len(vertices)
+
+    return FineTopologySurfaceMesh(
+        vertices=np.concatenate(all_vertices, axis=0),
+        faces=np.concatenate(all_faces, axis=0),
+        values=np.concatenate(all_values, axis=0),
+        method="per_instance_direct_binary_marching_cubes",
+        z_upsample_factor=1,
+        automatic_body_curvature_used=False,
+    )
+
+
 def _mapping_containing_key(document: object, key: str) -> dict | None:
     if not isinstance(document, dict):
         return None
@@ -673,6 +746,17 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
             return value
         raise ValueError(f"Invalid FineTopology value for {name}: {value!r}")
 
+    def unit_interval_number(name: str, default: float) -> float:
+        """Read a finite [0, 1] score threshold from the dataset YAML."""
+
+        value = number(name, default)
+        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise ValueError(
+                f"FineTopology value for {name} must be finite and between "
+                f"zero and one, found {value!r}."
+            )
+        return value
+
     connectivity = str(section.get("fineTopologyConnectivityMode", "six3d"))
     if connectivity not in {"six3d", "slice2d"}:
         raise ValueError(
@@ -685,6 +769,43 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         "fineTopologyShrinkableEllipsoidEnabled",
         False,
     )
+    multi_instance_enabled = boolean("fineTopologyMultiInstanceEnabled", False)
+    competitive_ownership_enabled = boolean(
+        "fineTopologyCompetitiveOwnershipEnabled",
+        False,
+    )
+    reconciliation_enabled = boolean(
+        "fineTopologyCandidateReconciliationEnabled",
+        False,
+    )
+    reconciliation_diagnostic_only = boolean(
+        "fineTopologyCandidateReconciliationDiagnosticOnly",
+        True,
+    )
+    reconciliation_apply_enabled = boolean(
+        "fineTopologyCandidateReconciliationApplyEnabled",
+        False,
+    )
+    if multi_instance_enabled and not v2_enabled:
+        raise ValueError(
+            "fineTopologyMultiInstanceEnabled requires fineTopologyV2Enabled because "
+            "the generic path reuses the spacing-aware evidence helpers."
+        )
+    if competitive_ownership_enabled and not multi_instance_enabled:
+        raise ValueError(
+            "fineTopologyCompetitiveOwnershipEnabled requires fineTopologyMultiInstanceEnabled."
+        )
+    if reconciliation_enabled and not multi_instance_enabled:
+        raise ValueError(
+            "fineTopologyCandidateReconciliationEnabled requires fineTopologyMultiInstanceEnabled."
+        )
+    if reconciliation_apply_enabled and (
+        not reconciliation_enabled or reconciliation_diagnostic_only
+    ):
+        raise ValueError(
+            "FineTopology reconciliation apply requires reconciliation enabled and "
+            "fineTopologyCandidateReconciliationDiagnosticOnly: false."
+        )
     if center_only_enabled and not v2_enabled:
         raise ValueError(
             "fineTopologyCenterOnlyEnabled requires fineTopologyV2Enabled because "
@@ -699,11 +820,19 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         "fineTopologyShrinkableEllipsoidUpperBoundScale",
         1.0,
     )
-    if shrinkable_upper_bound_scale <= 0.0:
+    if not math.isfinite(shrinkable_upper_bound_scale) or shrinkable_upper_bound_scale <= 0.0:
         raise ValueError(
-            "fineTopologyShrinkableEllipsoidUpperBoundScale must be positive, "
+            "fineTopologyShrinkableEllipsoidUpperBoundScale must be finite and positive, "
             f"found {shrinkable_upper_bound_scale!r}."
         )
+    reconciliation_min_evidence_iou = unit_interval_number(
+        "fineTopologyReconciliationMinEvidenceIoU",
+        0.95,
+    )
+    reconciliation_min_evidence_containment = unit_interval_number(
+        "fineTopologyReconciliationMinEvidenceContainment",
+        0.98,
+    )
     return FineTopologyPrototypeSpec(
         name=str(section.get("fineTopologyPrototypeName", "body_anchored_local_contrast")),
         signal_sigma=number("fineTopologySignalSigma", 4.0),
@@ -731,6 +860,15 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         # data-derived ellipsoid upper bound, then grows validated protrusions
         # independently. Its executable and switch are both default off.
         soft_bound_v5_enabled=soft_bound_v5_enabled,
+        multi_instance_enabled=multi_instance_enabled,
+        competitive_ownership_enabled=competitive_ownership_enabled,
+        reconciliation_enabled=reconciliation_enabled,
+        reconciliation_diagnostic_only=reconciliation_diagnostic_only,
+        reconciliation_apply_enabled=reconciliation_apply_enabled,
+        reconciliation_min_evidence_iou=reconciliation_min_evidence_iou,
+        reconciliation_min_evidence_containment=(
+            reconciliation_min_evidence_containment
+        ),
         shrinkable_ellipsoid_upper_bound_scale=shrinkable_upper_bound_scale,
         use_viewer_voxel_spacing=boolean("fineTopologyUseViewerVoxelSpacing", False),
         local_density_radius=number("fineTopologyV2LocalDensityRadius", 1, int),
@@ -818,11 +956,14 @@ def discover_fine_topology_script(
     v2_enabled: bool = False,
     center_only_enabled: bool = False,
     soft_bound_v5_enabled: bool = False,
+    multi_instance_enabled: bool = False,
 ) -> Path:
     """Locate the review prototype without placing developer paths in the UI."""
 
     candidates: list[Path] = []
-    if soft_bound_v5_enabled:
+    if multi_instance_enabled:
+        script_name = "prototype_cell_lumen_fine_shape_multi_instance_v1.py"
+    elif soft_bound_v5_enabled:
         script_name = "prototype_a549_fine_shape_soft_bound_v5.py"
     elif center_only_enabled:
         script_name = "prototype_a549_fine_shape_center_only_v4.py"
@@ -832,7 +973,9 @@ def discover_fine_topology_script(
         script_name = "prototype_a549_fine_shape.py"
     # Keep V1 and V2 overrides separate. A developer's old V1 override must not
     # receive V2 command line arguments that it cannot understand.
-    if soft_bound_v5_enabled:
+    if multi_instance_enabled:
+        override_name = "CELL_GENESIS_FINE_TOPOLOGY_MULTI_INSTANCE_SCRIPT"
+    elif soft_bound_v5_enabled:
         override_name = "CELL_GENESIS_FINE_TOPOLOGY_SOFT_BOUND_V5_SCRIPT"
     elif center_only_enabled:
         override_name = "CELL_GENESIS_FINE_TOPOLOGY_CENTER_ONLY_SCRIPT"
@@ -2170,6 +2313,14 @@ def dataset_voxel_size_fallback(
     """Return a conservative fallback only for datasets we can identify safely."""
 
     normalized = str(Path(path).expanduser()).casefold()
+    if "pavak_2026" in normalized or "pavac_2026" in normalized:
+        # CleanData is a channel crop of the Pavac acquisition and keeps the
+        # original XY/Z sampling. Its TIFF pages do not carry calibration and
+        # the authoritative XML lives in a sibling original-data directory, so
+        # the generic nearby-XML search cannot discover it. This explicit
+        # dataset profile keeps viewer ellipsoids, geodesic distances and mesh
+        # physical coordinates on the same 4:1 Z/XY scale used by Cell Lumen.
+        return (0.1625, 0.1625, 0.65), "Pavac PAVAK_2026 acquisition fallback"
     # The Cell Tracking Challenge distributes this simulated HL-60 dataset as
     # Fluo-N3DH-SIM+. Its TIFF frames do not contain the published calibration,
     # so the otherwise safe manual fallback of z=7 would stretch this volume.
@@ -7890,10 +8041,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "--cross-z-min-area-ratio", str(spec.cross_z_min_area_ratio),
             "--cross-z-max-area-ratio", str(spec.cross_z_max_area_ratio),
         ])
-        if spec.center_only_enabled or spec.soft_bound_v5_enabled:
-            # V4 and V5 share the same center-led slice evidence controls. V5
-            # then intersects that raw evidence with its independent automatic
-            # ellipsoid upper bound instead of accepting it as the final body.
+        if (
+            spec.center_only_enabled
+            or spec.soft_bound_v5_enabled
+            or spec.multi_instance_enabled
+        ):
+            # V4, V5 and the generic multi-instance path share the same
+            # center-led slice evidence controls. Passing the YAML values to
+            # every consumer prevents the Pavac path from silently falling
+            # back to the A549 helper defaults while legacy dispatch stays
+            # byte-for-byte gated by its existing switches.
             arguments.extend([
                 "--center-body-close-radius-pixels",
                 str(spec.center_body_close_radius_pixels),
@@ -7921,6 +8078,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "--upper-bound-scale",
                 str(spec.shrinkable_ellipsoid_upper_bound_scale),
             ])
+        if spec.multi_instance_enabled:
+            # The generic executable requires its own explicit CLI opt-in in
+            # addition to the YAML switch. This double gate prevents merely
+            # discovering a bundled script from changing any legacy dataset.
+            arguments.append("--multi-instance-enabled")
+            arguments.extend([
+                "--upper-bound-scale",
+                str(spec.shrinkable_ellipsoid_upper_bound_scale),
+                "--reconciliation-min-evidence-iou",
+                str(spec.reconciliation_min_evidence_iou),
+                "--reconciliation-min-evidence-containment",
+                str(spec.reconciliation_min_evidence_containment),
+            ])
+            if spec.competitive_ownership_enabled:
+                arguments.append("--competitive-ownership-enabled")
+            if spec.reconciliation_enabled:
+                arguments.append("--reconciliation-enabled")
+            if spec.reconciliation_diagnostic_only:
+                arguments.append("--reconciliation-diagnostic-only")
+            if spec.reconciliation_apply_enabled:
+                arguments.append("--reconciliation-apply")
         return arguments
 
     def _start_fine_topology_process(self, csv_path: Path) -> None:
@@ -7933,6 +8111,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 v2_enabled=spec.v2_enabled,
                 center_only_enabled=spec.center_only_enabled,
                 soft_bound_v5_enabled=spec.soft_bound_v5_enabled,
+                multi_instance_enabled=spec.multi_instance_enabled,
             )
             # V2 reads microscope TIFF tags with Pillow so valid private tags
             # do not flood the live progress dialog with one warning per page.
@@ -7942,7 +8121,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
             output_dir = csv_path.parent / "fine_shape" / csv_path.stem
             output_dir.mkdir(parents=True, exist_ok=True)
             mask_path = output_dir / "union_mask.tif"
-            mask_path.unlink(missing_ok=True)
+            # Remove only known FineTopology products from a previous attempt.
+            # A stale instance label must never be paired with a fresh Cell
+            # Lumen CSV after a failed rerun.
+            for product_name in (
+                "union_mask.tif",
+                "instance_labels.tif",
+                "body_instance_labels.tif",
+                "protrusion_instance_labels.tif",
+                "instance_map.csv",
+                "instance_metrics.csv",
+                "reconciliation_pairs.csv",
+                "reconciled_cells.csv",
+                "reconciliation_provenance.csv",
+                "summary.csv",
+            ):
+                (output_dir / product_name).unlink(missing_ok=True)
             arguments = self._fine_topology_process_arguments(
                 script_path,
                 csv_path,
@@ -7961,7 +8155,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_process_description = "FineShape topology prototype"
         self._auto_completion_detail = (
             "Cell Lumen generated the automatic body without a manual size prior. "
-            "FineShape then added an independent body and protrusion mask for 3D visual review."
+            + (
+                "FineShape then generated non-overlapping per-cell instance labels and "
+                "independent triangle surfaces for 3D review."
+                if spec.multi_instance_enabled
+                else "FineShape then added an independent body and protrusion mask for 3D visual review."
+            )
         )
         self._update_busy_dialog(
             "Cell Lumen body detection finished. Extending the FineShape mask through attached local contrast..."
@@ -8028,7 +8227,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         csv_path = self._auto_detect_csv
         output_dir = self._fine_topology_output_dir
-        mask_path = output_dir / "union_mask.tif" if output_dir is not None else None
+        spec = self._fine_topology_spec
+        expected_mask_name = (
+            "instance_labels.tif"
+            if spec is not None and spec.multi_instance_enabled
+            else "union_mask.tif"
+        )
+        mask_path = output_dir / expected_mask_name if output_dir is not None else None
         if status != QtCore.QProcess.NormalExit or exit_code != 0:
             if csv_path is None:
                 self._hide_busy_dialog()
@@ -8052,12 +8257,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if mask_path is None or not mask_path.is_file():
             self._complete_body_after_fine_topology_failure(
                 csv_path,
-                "FineShape finished but did not create union_mask.tif.",
+                f"FineShape finished but did not create {expected_mask_name}.",
             )
             return
 
         self._fine_topology_mask_path = mask_path
-        self._append_auto_log(f"FineShape union mask: {mask_path}")
+        self._append_auto_log(f"FineShape scientific mask: {mask_path}")
         summary_path = output_dir / "summary.csv"
         if summary_path.is_file():
             try:
@@ -8075,8 +8280,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
             except Exception as exc:
                 self._append_auto_log(f"FineShape summary could not be read: {exc}")
+        import_csv_path = csv_path
+        if spec is not None and spec.reconciliation_apply_enabled:
+            reconciled_path = output_dir / "reconciled_cells.csv"
+            if not reconciled_path.is_file():
+                self._complete_body_after_fine_topology_failure(
+                    csv_path,
+                    "FineShape reconciliation apply was enabled but reconciled_cells.csv is missing.",
+                )
+                return
+            # The original detector CSV is immutable. Only this separate,
+            # explicitly enabled result may become the editable Studio import.
+            import_csv_path = reconciled_path
+            self._append_auto_log(f"FineShape reconciled cell CSV: {reconciled_path}")
         self._complete_auto_detection_import(
-            csv_path,
+            import_csv_path,
             completion_detail=self._auto_completion_detail,
         )
 
@@ -8348,7 +8566,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
             raise ValueError(
                 f"FineShape mask shape {tuple(mask.shape)} does not match the current TIFF {expected}."
             )
-        labels = (mask > 0).astype(np.uint8)
+        spec = self._fine_topology_spec
+        multi_instance = bool(spec is not None and spec.multi_instance_enabled)
+        if multi_instance:
+            if not np.issubdtype(mask.dtype, np.integer):
+                if not np.all(np.isfinite(mask)) or not np.all(mask == np.round(mask)):
+                    raise ValueError("FineShape instance labels must contain finite integers.")
+            if np.any(mask < 0):
+                raise ValueError("FineShape instance labels must be nonnegative.")
+            maximum_label = int(np.max(mask)) if mask.size else 0
+            if maximum_label > np.iinfo(np.uint32).max:
+                raise ValueError(f"FineShape instance label {maximum_label} exceeds uint32.")
+            labels = mask.astype(np.uint16 if maximum_label <= 65535 else np.uint32)
+        else:
+            labels = (mask > 0).astype(np.uint8)
         if not np.any(labels):
             raise ValueError("FineShape union mask contains no foreground voxels.")
         if self.napari_viewer is None:
@@ -8366,8 +8597,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # users can compare the proposed boundary with the source volume.
             "opacity": self.fine_shape_opacity.value(),
             "rendering": "iso_categorical",
-            "color": {1: (0.15, 1.0, 0.28, 1.0)},
         }
+        if not multi_instance:
+            # Preserve the frozen single-cell green display. Multi-instance
+            # labels intentionally omit a one-label color dictionary so Napari
+            # assigns distinct categorical colors to every preserved integer
+            # instance ID instead of rendering labels 2..N ambiguously.
+            kwargs["color"] = {1: (0.15, 1.0, 0.28, 1.0)}
         try:
             layer = self.napari_viewer.add_labels(labels, **kwargs)
         except (TypeError, ValueError):
@@ -8384,7 +8620,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_layer_mode(layer, "pan_zoom")
         self._set_layer_attr_if_changed(layer, "visible", True)
 
-        spec = self._fine_topology_spec
         surface_loaded = False
         if spec is not None and spec.surface_enabled:
             try:
@@ -8397,7 +8632,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 surface_labels = labels
                 removed_surface_voxels = 0
                 removed_surface_components = 0
-                if spec.surface_min_component_voxels > 1:
+                if spec.surface_min_component_voxels > 1 and not multi_instance:
                     # This filter changes only the display mesh. The source
                     # Labels layer and saved union mask remain untouched for
                     # scientific review and possible manual correction.
@@ -8425,7 +8660,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 protrusion_surface_mask = None
                 body_evidence_surface_mask = None
                 body_upper_bound_surface_mask = None
-                if spec.surface_subvoxel_enabled:
+                if spec.surface_subvoxel_enabled and not multi_instance:
                     # Older methods write body/protrusion companions. V5 also
                     # writes the two untouched operands of its body
                     # intersection. All are display inputs only; no scientific
@@ -8469,28 +8704,39 @@ class InitialStateBuilder(QtWidgets.QWidget):
                                 f"{companion_path.name}: {exc}"
                             )
 
-                surface_mesh = build_fine_topology_surface_mesh(
-                    surface_labels,
-                    spacing,
-                    step_size=spec.surface_step_size,
-                    subvoxel_enabled=spec.surface_subvoxel_enabled,
-                    z_upsample_factor=spec.surface_z_upsample_factor,
-                    interpolation_order=spec.surface_subvoxel_interpolation_order,
-                    body_smoothing_microns=spec.surface_body_smoothing_microns,
-                    protrusion_smoothing_microns=(
-                        spec.surface_protrusion_smoothing_microns
-                    ),
-                    automatic_body_curvature_enabled=(
-                        spec.surface_automatic_body_curvature_enabled
-                    ),
-                    body_upper_bound_intersection_enabled=(
-                        spec.surface_body_upper_bound_intersection_enabled
-                    ),
-                    body_mask=body_surface_mask,
-                    protrusion_mask=protrusion_surface_mask,
-                    body_evidence_mask=body_evidence_surface_mask,
-                    body_upper_bound_mask=body_upper_bound_surface_mask,
-                )
+                if multi_instance:
+                    # The first generic release deliberately uses direct
+                    # per-instance surfaces. Smoothing or one union implicit
+                    # field would rejoin touching labels across their ownership
+                    # boundary and make the mesh scientifically misleading.
+                    surface_mesh = build_fine_topology_instance_surface_mesh(
+                        surface_labels,
+                        spacing,
+                        step_size=spec.surface_step_size,
+                    )
+                else:
+                    surface_mesh = build_fine_topology_surface_mesh(
+                        surface_labels,
+                        spacing,
+                        step_size=spec.surface_step_size,
+                        subvoxel_enabled=spec.surface_subvoxel_enabled,
+                        z_upsample_factor=spec.surface_z_upsample_factor,
+                        interpolation_order=spec.surface_subvoxel_interpolation_order,
+                        body_smoothing_microns=spec.surface_body_smoothing_microns,
+                        protrusion_smoothing_microns=(
+                            spec.surface_protrusion_smoothing_microns
+                        ),
+                        automatic_body_curvature_enabled=(
+                            spec.surface_automatic_body_curvature_enabled
+                        ),
+                        body_upper_bound_intersection_enabled=(
+                            spec.surface_body_upper_bound_intersection_enabled
+                        ),
+                        body_mask=body_surface_mask,
+                        protrusion_mask=protrusion_surface_mask,
+                        body_evidence_mask=body_evidence_surface_mask,
+                        body_upper_bound_mask=body_upper_bound_surface_mask,
+                    )
                 vertices = surface_mesh.vertices
                 faces = surface_mesh.faces
                 values = surface_mesh.values

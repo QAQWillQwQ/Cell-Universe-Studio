@@ -35,6 +35,7 @@ from celluniverse_napari_app.initial_state_tool import (
     WheelSafeSlider,
     WheelSafeSpinBox,
     annotation_centroids_from_mask,
+    build_fine_topology_instance_surface_mesh,
     build_fine_topology_surface_mesh,
     discover_fine_topology_script,
     discover_fine_topology_python,
@@ -265,6 +266,87 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertAlmostEqual(spec.surface_protrusion_smoothing_microns, 0.16)
         self.assertTrue(spec.surface_automatic_body_curvature_enabled)
 
+    def test_multi_instance_fine_topology_forwards_center_body_and_reconciliation_settings(self) -> None:
+        config = Path(self.settings_dir.name) / "Pavac_FineShape_multi.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologyCompetitiveOwnershipEnabled: true\n"
+            "  fineTopologyCandidateReconciliationEnabled: true\n"
+            "  fineTopologyCandidateReconciliationDiagnosticOnly: true\n"
+            "  fineTopologyReconciliationMinEvidenceIoU: 0.81\n"
+            "  fineTopologyReconciliationMinEvidenceContainment: 0.92\n"
+            "  fineTopologyCenterBodyCloseRadiusPixels: 7\n"
+            "  fineTopologyCenterBodyMinSliceArea: 31\n"
+            "  fineTopologyCenterBodySeedTolerancePixels: 14.5\n"
+            "  fineTopologyCenterBodyPropagationDilationPixels: 6\n"
+            "  fineTopologyCenterBodyMinOverlap: 0.23\n"
+            "  fineTopologyCenterBodyMinAreaRatio: 0.29\n"
+            "  fineTopologyCenterBodyMaxAreaRatio: 2.75\n"
+            "  fineTopologyCenterBodyMinAxialEvidenceFraction: 0.41\n",
+            encoding="utf-8",
+        )
+        spec = fine_topology_prototype_spec(config)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.editor._auto_detect_input_path = Path(self.settings_dir.name) / "frame.tif"
+
+        arguments = self.editor._fine_topology_process_arguments(
+            Path(self.settings_dir.name) / "multi.py",
+            Path(self.settings_dir.name) / "cells.csv",
+            Path(self.settings_dir.name) / "fine_shape",
+            spec,
+        )
+
+        def option_value(name: str) -> str:
+            return arguments[arguments.index(name) + 1]
+
+        self.assertIn("--multi-instance-enabled", arguments)
+        self.assertIn("--competitive-ownership-enabled", arguments)
+        self.assertIn("--reconciliation-enabled", arguments)
+        self.assertIn("--reconciliation-diagnostic-only", arguments)
+        self.assertEqual(option_value("--center-body-close-radius-pixels"), "7")
+        self.assertEqual(option_value("--center-body-min-slice-area"), "31")
+        self.assertEqual(option_value("--center-body-seed-tolerance-pixels"), "14.5")
+        self.assertEqual(
+            option_value("--center-body-propagation-dilation-pixels"),
+            "6",
+        )
+        self.assertEqual(option_value("--center-body-min-overlap"), "0.23")
+        self.assertEqual(option_value("--center-body-min-area-ratio"), "0.29")
+        self.assertEqual(option_value("--center-body-max-area-ratio"), "2.75")
+        self.assertEqual(
+            option_value("--center-body-min-axial-evidence-fraction"),
+            "0.41",
+        )
+        self.assertEqual(option_value("--reconciliation-min-evidence-iou"), "0.81")
+        self.assertEqual(
+            option_value("--reconciliation-min-evidence-containment"),
+            "0.92",
+        )
+
+    def test_fine_topology_reconciliation_thresholds_must_be_finite_unit_intervals(self) -> None:
+        config = Path(self.settings_dir.name) / "invalid_reconciliation_threshold.yaml"
+        invalid_settings = (
+            ("fineTopologyReconciliationMinEvidenceIoU", "-0.01"),
+            ("fineTopologyReconciliationMinEvidenceIoU", "1.01"),
+            ("fineTopologyReconciliationMinEvidenceContainment", ".nan"),
+        )
+        for setting_name, setting_value in invalid_settings:
+            with self.subTest(setting_name=setting_name, setting_value=setting_value):
+                config.write_text(
+                    "prob:\n"
+                    "  fineTopologyPrototypeEnabled: true\n"
+                    "  fineTopologyV2Enabled: true\n"
+                    "  fineTopologyMultiInstanceEnabled: true\n"
+                    f"  {setting_name}: {setting_value}\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, setting_name):
+                    fine_topology_prototype_spec(config)
+
     def test_fine_topology_python_override_is_dependency_checked(self) -> None:
         runtime = Path(self.settings_dir.name) / "fine-shape-python"
         runtime.write_text("stub", encoding="utf-8")
@@ -390,6 +472,101 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor._clear_fine_topology_layer()
         self.assertNotIn(FINE_SHAPE_LAYER_NAME, self.editor.napari_viewer.layers)
         self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
+
+    def test_multi_instance_layer_preserves_integer_ids_and_uses_categorical_colors(self) -> None:
+        class FakeLayer:
+            def __init__(self, data, name, **kwargs):
+                self.data = data
+                self.name = name
+                self.visible = True
+                self.mode = "pan_zoom"
+                self.editable = True
+                for key, value in kwargs.items():
+                    setattr(self, key, value)
+
+        class FakeLayers(dict):
+            def remove(self, layer):
+                self.pop(layer.name, None)
+
+        class FakeViewer:
+            def __init__(self):
+                self.layers = FakeLayers()
+
+            def add_labels(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+        config = Path(self.settings_dir.name) / "Pavac_multi_labels.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologyCompetitiveOwnershipEnabled: true\n",
+            encoding="utf-8",
+        )
+        shape = (5, 12, 15)
+        instance_labels = np.zeros(shape, dtype=np.uint16)
+        instance_labels[1:4, 2:7, 2:6] = 2
+        instance_labels[1:4, 5:10, 8:13] = 400
+        mask_path = Path(self.settings_dir.name) / "instance_labels.tif"
+        tifffile.imwrite(mask_path, instance_labels)
+        self.editor.volume = np.zeros(shape, dtype=np.uint16)
+        self.editor._close_approved = True
+        self.editor.napari_viewer = FakeViewer()
+        self.editor._fine_topology_spec = fine_topology_prototype_spec(config)
+        self.editor._raise_interaction_point_layers = lambda: None
+
+        self.editor._load_fine_topology_layer(mask_path)
+
+        layer = self.editor.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
+        self.assertEqual(layer.data.dtype, np.uint16)
+        self.assertEqual(set(np.unique(layer.data)), {0, 2, 400})
+        self.assertEqual(layer.rendering, "iso_categorical")
+        # Omitting the frozen single-cell color dictionary asks Napari to use
+        # its categorical label colors, so every preserved ID is distinguishable.
+        self.assertFalse(hasattr(layer, "color"))
+
+    def test_per_instance_surface_mesh_keeps_touching_noncontiguous_labels_separate(self) -> None:
+        labels = np.zeros((7, 12, 14), dtype=np.uint16)
+        # The two cells share a complete face in the binary union. Meshing that
+        # union once would erase their ownership interface and fuse the result.
+        labels[1:6, 2:10, 2:5] = 2
+        labels[1:6, 2:10, 5:9] = 9
+        original = labels.copy()
+        spacing = np.asarray((2.0, 0.5, 0.25), dtype=np.float32)
+
+        mesh = build_fine_topology_instance_surface_mesh(
+            labels,
+            spacing,
+            step_size=1,
+        )
+
+        self.assertEqual(mesh.method, "per_instance_direct_binary_marching_cubes")
+        self.assertEqual(set(np.unique(mesh.values)), {2.0, 9.0})
+        face_values = mesh.values[mesh.faces]
+        self.assertTrue(np.all(face_values == face_values[:, :1]))
+        self.assertEqual(set(np.unique(face_values[:, 0])), {2.0, 9.0})
+        self.assertGreater(np.count_nonzero(face_values[:, 0] == 2.0), 0)
+        self.assertGreater(np.count_nonzero(face_values[:, 0] == 9.0), 0)
+
+        label_two_vertices = mesh.vertices[mesh.values == 2.0]
+        label_nine_vertices = mesh.vertices[mesh.values == 9.0]
+        expected_interface_x = 4.5 * float(spacing[2])
+        self.assertAlmostEqual(
+            float(label_two_vertices[:, 2].max()),
+            expected_interface_x,
+        )
+        self.assertAlmostEqual(
+            float(label_nine_vertices[:, 2].min()),
+            expected_interface_x,
+        )
+        self.assertAlmostEqual(
+            float(label_two_vertices[:, 0].min()),
+            0.5 * float(spacing[0]),
+        )
+        np.testing.assert_array_equal(labels, original)
 
     def test_fine_topology_triangle_surface_uses_physical_vertices_and_shared_controls(self) -> None:
         class FakeLayer:

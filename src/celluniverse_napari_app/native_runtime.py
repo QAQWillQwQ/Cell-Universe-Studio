@@ -96,19 +96,27 @@ def _find_app_contents(*paths: Path) -> Path | None:
 def _runtime_from_development_tree(module_path: Path) -> CellLumenRuntime:
     studio_root = _normalized_path(module_path).parents[2]
     cpp_root = studio_root.parent / "C++"
-    config_dir = cpp_root / "config" / "C.elegans developing embryo" / "Concentrated"
+    config_root = cpp_root / "config" / "C.elegans developing embryo"
+    config_dir = config_root / "cell_Luminate_BestYaml"
+    # Configuration housekeeping moved this frozen fallback out of BestYaml.
+    # Resolve its current explicit archive location in development while the
+    # app bundle continues to expose the stable basename in one config folder.
+    fallback_config = (
+        config_root
+        / "cellLumen_Tuning_C.elegan"
+        / "Best_until_now"
+        / FALLBACK_CONFIG_NAME
+    )
     initial_dir = (
-        cpp_root
-        / "config"
-        / "C.elegans developing embryo"
-        / "C.elegans_initial"
+        config_root
+        / "initial.csv_C.elegan"
         / "initial_files"
         / "00_core_start_points"
     )
     return CellLumenRuntime(
         binary=cpp_root / "build" / "celluniverse",
         default_config=config_dir / DEFAULT_CONFIG_NAME,
-        fallback_config=config_dir / FALLBACK_CONFIG_NAME,
+        fallback_config=fallback_config,
         initial_prior=initial_dir / DEFAULT_INITIAL_PRIOR_NAME,
         source="development tree",
         biophysics_config=config_dir / BIOPHYSICS_CONFIG_NAME,

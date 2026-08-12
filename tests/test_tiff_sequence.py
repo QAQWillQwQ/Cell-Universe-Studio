@@ -93,6 +93,50 @@ def write_ctc_stack(
 
 
 class TiffSequenceDiscoveryTests(unittest.TestCase):
+    def test_pavac_aliases_use_acquisition_spacing_without_changing_other_fallbacks(self) -> None:
+        expected_spacing = (0.1625, 0.1625, 0.65)
+        expected_profile = (expected_spacing, "Pavac PAVAK_2026 acquisition fallback")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for dataset_name in ("PAVAK_2026", "PAVAC_2026"):
+                with self.subTest(dataset_name=dataset_name):
+                    # Both spellings exist in local paths and historical notes.
+                    # Guarding both prevents a silent return to the uncalibrated
+                    # 1:1:7 display scale when a dataset folder is renamed.
+                    path = (
+                        root
+                        / dataset_name
+                        / "Pos0"
+                        / "CleanData_pos0_2.45G"
+                        / "SPIMA_t028.tif"
+                    )
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    write_stack(path, 1)
+
+                    self.assertEqual(dataset_voxel_size_fallback(path), expected_profile)
+                    resolved, mode = resolve_tiff_voxel_size(path)
+                    self.assertEqual(mode, "automatic")
+                    self.assertEqual(
+                        tuple(resolved[axis][0] for axis in ("x", "y", "z")),
+                        expected_spacing,
+                    )
+                    self.assertTrue(
+                        all(
+                            "Pavac PAVAK_2026 acquisition fallback" in resolved[axis][1]
+                            for axis in ("x", "y", "z")
+                        )
+                    )
+
+        # The new Pavac alias match must remain narrow: retain an established
+        # dataset profile and leave an unrelated path without a guessed scale.
+        self.assertEqual(
+            dataset_voxel_size_fallback(Path("/datasets/Fluo-N3DH-SIM+/02/t000.tif")),
+            ((0.125, 0.125, 0.2), "HL-60 Fluo-N3DH-SIM+ dataset fallback"),
+        )
+        self.assertIsNone(
+            dataset_voxel_size_fallback(Path("/datasets/unrelated/sample_t000.tif"))
+        )
+
     def test_ctc_private_z_resolution_is_read_with_verified_tag_pair(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "t000.tif"
