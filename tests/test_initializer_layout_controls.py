@@ -289,7 +289,9 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "  fineTopologyCenterBodyMinOverlap: 0.23\n"
             "  fineTopologyCenterBodyMinAreaRatio: 0.29\n"
             "  fineTopologyCenterBodyMaxAreaRatio: 2.75\n"
-            "  fineTopologyCenterBodyMinAxialEvidenceFraction: 0.41\n",
+            "  fineTopologyCenterBodyMinAxialEvidenceFraction: 0.41\n"
+            "  fineTopologyCandidateAxialSeedFallbackEnabled: true\n"
+            "  fineTopologyCandidateAxialSeedFallbackFraction: 0.19\n",
             encoding="utf-8",
         )
         spec = fine_topology_prototype_spec(config)
@@ -325,11 +327,48 @@ class InitializerLayoutControlTests(unittest.TestCase):
             option_value("--center-body-min-axial-evidence-fraction"),
             "0.41",
         )
+        self.assertIn("--candidate-axial-seed-fallback-enabled", arguments)
+        self.assertEqual(
+            option_value("--candidate-axial-seed-fallback-fraction"),
+            "0.19",
+        )
         self.assertEqual(option_value("--reconciliation-min-evidence-iou"), "0.81")
         self.assertEqual(
             option_value("--reconciliation-min-evidence-containment"),
             "0.92",
         )
+
+    def test_candidate_axial_seed_fallback_is_default_off_and_strictly_bounded(self) -> None:
+        config = Path(self.settings_dir.name) / "Pavac_axial_fallback.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n",
+            encoding="utf-8",
+        )
+        spec = fine_topology_prototype_spec(config)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertFalse(spec.candidate_axial_seed_fallback_enabled)
+
+        for invalid in ("0.30", "0.31", ".nan"):
+            with self.subTest(invalid=invalid):
+                config.write_text(
+                    "prob:\n"
+                    "  fineTopologyPrototypeEnabled: true\n"
+                    "  fineTopologyV2Enabled: true\n"
+                    "  fineTopologyMultiInstanceEnabled: true\n"
+                    "  fineTopologyCenterBodyMinAxialEvidenceFraction: 0.30\n"
+                    "  fineTopologyCandidateAxialSeedFallbackEnabled: true\n"
+                    f"  fineTopologyCandidateAxialSeedFallbackFraction: {invalid}\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "fineTopologyCandidateAxialSeedFallbackFraction",
+                ):
+                    fine_topology_prototype_spec(config)
 
     def test_fine_topology_reconciliation_thresholds_must_be_finite_unit_intervals(self) -> None:
         config = Path(self.settings_dir.name) / "invalid_reconciliation_threshold.yaml"

@@ -39,6 +39,12 @@ FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illu
 FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_center_only_v4.py"
 FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_soft_bound_v5.py"
 FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_cell_lumen_fine_shape_multi_instance_v1.py"
+PAVAC_FINE_TOPOLOGY_CONFIG_DIR="${CPP_ROOT}/config/Dr.Pavac's Datasets/CellLuminate_pavac_ComprehensiveBest"
+PAVAC_BASE_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/🟣AdaptivePeakShape_08052026.1212.yaml"
+PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_v1.yaml"
+PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_SubvoxelSurfaceV2_v1.yaml"
+PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_ContinuousBoundV3_v1.yaml"
+PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_ContinuousBoundV3_ReconciliationApply_FRAME8_EXPERIMENTAL_v1.yaml"
 REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
 EQUIVALENCE_TIFF="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-${CPP_ROOT}/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif}"
 EQUIVALENCE_SEED="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_SEED:-20260702}"
@@ -84,7 +90,12 @@ for required_file in \
   "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" \
   "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" \
   "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}" \
-  "${FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE}"
+  "${FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE}" \
+  "${PAVAC_BASE_CONFIG_SOURCE}" \
+  "${PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE}" \
+  "${PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE}" \
+  "${PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE}" \
+  "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}"
 do
   if [ ! -f "${required_file}" ]; then
     echo "Missing required Cell Lumen source or resource: ${required_file}" >&2
@@ -187,6 +198,14 @@ cp "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/
 # frozen A549 prototypes so future dataset YAMLs can use one stable Studio
 # output protocol without another application-code edit.
 cp "${FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/"
+# Keep the complete relative base_config chain beside the packaged V3 presets.
+# This lets a packaged Studio select the safe diagnostic V3 or the explicit
+# frame-8 reconciliation review without reaching back into the source tree.
+cp "${PAVAC_BASE_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp "${PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp "${PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp "${PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
@@ -201,6 +220,11 @@ cmp "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename
 cmp "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}")"
 cmp "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_SOFT_BOUND_V5_PROTOTYPE_SOURCE}")"
 cmp "${FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_MULTI_INSTANCE_PROTOTYPE_SOURCE}")"
+cmp "${PAVAC_BASE_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${PAVAC_BASE_CONFIG_SOURCE}")"
+cmp "${PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE}")"
+cmp "${PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE}")"
+cmp "${PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE}")"
+cmp "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}")"
 
 python3 "${APP_DIR}/scripts/bundle_macos_native.py" bundle \
   --executable "${CELL_LUMEN_BACKEND}" \
@@ -258,6 +282,11 @@ fi
     "Resources/CellLumen/config/$(basename "${BIOPHYSICS_CONFIG_SOURCE}")" \
     "Resources/CellLumen/config/$(basename "${FALLBACK_CONFIG_SOURCE}")" \
     "Resources/CellLumen/config/$(basename "${INITIAL_PRIOR_SOURCE}")" \
+    "Resources/CellLumen/config/$(basename "${PAVAC_BASE_CONFIG_SOURCE}")" \
+    "Resources/CellLumen/config/$(basename "${PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE}")" \
+    "Resources/CellLumen/config/$(basename "${PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE}")" \
+    "Resources/CellLumen/config/$(basename "${PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE}")" \
+    "Resources/CellLumen/config/$(basename "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}")" \
     "Resources/CellLumen/scripts/run_cell_lumen_true_rolling_audit.py" \
     "Resources/CellLumen/scripts/run_cell_lumen_pending_repair_audit.py" \
     "Resources/CellLumen/scripts/export_fine_shape_masks_from_cells.py" \

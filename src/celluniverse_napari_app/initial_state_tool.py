@@ -16,6 +16,7 @@ import threading
 import time
 import traceback
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
@@ -229,6 +230,11 @@ class FineTopologyPrototypeSpec:
     center_body_min_area_ratio: float
     center_body_max_area_ratio: float
     center_body_min_axial_evidence_fraction: float
+    # A weak center Z slice must not make one late-frame candidate discard an
+    # otherwise complete multi-instance result. This retry remains default-off
+    # and changes only the axial gate after that exact candidate failure.
+    candidate_axial_seed_fallback_enabled: bool
+    candidate_axial_seed_fallback_fraction: float
     surface_enabled: bool
     surface_step_size: int
     surface_show_labels: bool
@@ -244,6 +250,7 @@ class FineTopologyPrototypeSpec:
     # This separate, default-off display path refines each integer instance in
     # isolation. It never rewrites the scientific label TIFF or candidate CSV.
     multi_instance_surface_subvoxel_v2_enabled: bool
+    multi_instance_surface_continuous_bound_v3_enabled: bool
     multi_instance_surface_z_upsample_factor: int
     multi_instance_surface_interpolation_order: int
     multi_instance_surface_smoothing_microns: float
@@ -259,6 +266,22 @@ class FineTopologySurfaceMesh:
     method: str
     z_upsample_factor: int
     automatic_body_curvature_used: bool
+
+
+@dataclass(frozen=True)
+class FineTopologyContinuousBoundV3Sidecar:
+    """Validated compact operands for the display-only continuous V3 mesh."""
+
+    rois: np.ndarray
+    evidence_shapes: np.ndarray
+    evidence_offsets: np.ndarray
+    evidence_packed: np.ndarray
+    geometry: np.ndarray
+    group_label_ids: np.ndarray
+    group_offsets: np.ndarray
+    group_source_positions: np.ndarray
+    z_scale: float
+    upper_bound_scale: float
 
 
 def _fine_topology_surface_spacing(spacing: Iterable[float]) -> np.ndarray:
@@ -718,6 +741,442 @@ def _fine_topology_instance_subvoxel_surface_mesh(
     )
 
 
+def load_fine_topology_continuous_bound_v3_sidecar(
+    path: Path,
+    volume_shape: Iterable[int],
+    expected_label_ids: Iterable[int],
+) -> FineTopologyContinuousBoundV3Sidecar:
+    """Load the fixed numeric NPZ protocol without allowing pickle payloads."""
+
+    expected_keys = {
+        "format_version",
+        "rois",
+        "evidence_shapes",
+        "evidence_offsets",
+        "evidence_packed",
+        "geometry",
+        "group_label_ids",
+        "group_offsets",
+        "group_source_positions",
+        "z_scale",
+        "upper_bound_scale",
+    }
+    # NPZ is a ZIP container. Check declared uncompressed sizes before numpy
+    # materializes any member so a damaged or substituted sidecar cannot turn
+    # a small compressed file into an unbounded allocation inside Studio.
+    sidecar_path = Path(path)
+    try:
+        if sidecar_path.stat().st_size > 256 * 1024 * 1024:
+            raise ValueError("FineShape V3 sidecar exceeds 256 MiB on disk.")
+        with zipfile.ZipFile(sidecar_path) as container:
+            members = container.infolist()
+            member_names = [member.filename for member in members]
+            if len(member_names) != len(set(member_names)):
+                raise ValueError("FineShape V3 sidecar contains duplicate ZIP members.")
+            total_uncompressed = sum(member.file_size for member in members)
+            if total_uncompressed > 256 * 1024 * 1024:
+                raise ValueError(
+                    "FineShape V3 sidecar exceeds 256 MiB after decompression."
+                )
+            if any(member.file_size > 128 * 1024 * 1024 for member in members):
+                raise ValueError(
+                    "FineShape V3 sidecar contains an array larger than 128 MiB."
+                )
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"Cannot inspect FineShape V3 sidecar {path}: {exc}") from exc
+    try:
+        archive = np.load(sidecar_path, allow_pickle=False)
+    except Exception as exc:
+        raise ValueError(f"Cannot read FineShape V3 sidecar {path}: {exc}") from exc
+    with archive:
+        if set(archive.files) != expected_keys:
+            missing = sorted(expected_keys - set(archive.files))
+            extra = sorted(set(archive.files) - expected_keys)
+            raise ValueError(
+                f"FineShape V3 sidecar keys mismatch; missing={missing}, extra={extra}."
+            )
+        arrays = {name: np.asarray(archive[name]) for name in expected_keys}
+
+    for name, array in arrays.items():
+        if array.dtype.hasobject:
+            raise ValueError(f"FineShape V3 sidecar array {name} must not contain objects.")
+
+    version = arrays["format_version"]
+    if version.ndim != 0 or not np.issubdtype(version.dtype, np.integer) or int(version) != 1:
+        raise ValueError("FineShape V3 sidecar format_version must be integer scalar 1.")
+
+    shape = np.asarray(tuple(volume_shape), dtype=np.int64)
+    if shape.shape != (3,) or np.any(shape < 2):
+        raise ValueError(f"FineShape V3 volume shape must be three values >= 2, found {shape}.")
+
+    rois = arrays["rois"]
+    evidence_shapes = arrays["evidence_shapes"]
+    geometry = arrays["geometry"]
+    if not np.issubdtype(rois.dtype, np.integer) or rois.ndim != 2 or rois.shape[1:] != (6,):
+        raise ValueError("FineShape V3 rois must be an N by 6 integer array.")
+    source_count = int(rois.shape[0])
+    if source_count == 0:
+        raise ValueError("FineShape V3 sidecar contains no sources.")
+    if (
+        not np.issubdtype(evidence_shapes.dtype, np.integer)
+        or evidence_shapes.shape != (source_count, 3)
+    ):
+        raise ValueError("FineShape V3 evidence_shapes must be an N by 3 integer array.")
+    if geometry.shape != (source_count, 9) or not np.issubdtype(geometry.dtype, np.number):
+        raise ValueError("FineShape V3 geometry must be an N by 9 numeric array.")
+    geometry = np.asarray(geometry, dtype=np.float64)
+    if not np.isfinite(geometry).all() or np.any(geometry[:, 3:6] <= 0.0):
+        raise ValueError("FineShape V3 geometry must be finite with positive radii.")
+
+    rois = np.asarray(rois, dtype=np.int64)
+    evidence_shapes = np.asarray(evidence_shapes, dtype=np.int64)
+    lower = rois[:, (0, 2, 4)]
+    upper = rois[:, (1, 3, 5)]
+    if (
+        np.any(lower < 0)
+        or np.any(upper > shape[None, :])
+        or np.any(lower >= upper)
+        or not np.array_equal(upper - lower, evidence_shapes)
+    ):
+        raise ValueError("FineShape V3 ROI bounds and evidence shapes are inconsistent.")
+
+    offsets = arrays["evidence_offsets"]
+    packed = arrays["evidence_packed"]
+    if (
+        not np.issubdtype(offsets.dtype, np.integer)
+        or offsets.shape != (source_count + 1,)
+        or int(offsets[0]) != 0
+        or np.any(np.diff(offsets) < 0)
+    ):
+        raise ValueError("FineShape V3 evidence_offsets must be monotonic N+1 integers from zero.")
+    if packed.ndim != 1 or packed.dtype != np.uint8:
+        raise ValueError("FineShape V3 evidence_packed must be a one dimensional uint8 array.")
+    offsets = np.asarray(offsets, dtype=np.int64)
+    if int(offsets[-1]) != int(packed.size):
+        raise ValueError("FineShape V3 evidence_offsets do not cover evidence_packed exactly.")
+    expected_bytes = (np.prod(evidence_shapes, axis=1, dtype=np.int64) + 7) // 8
+    if not np.array_equal(np.diff(offsets), expected_bytes):
+        raise ValueError("FineShape V3 each source must use independent big-endian bit padding.")
+
+    label_ids = arrays["group_label_ids"]
+    group_offsets = arrays["group_offsets"]
+    source_positions = arrays["group_source_positions"]
+    if (
+        not np.issubdtype(label_ids.dtype, np.integer)
+        or label_ids.ndim != 1
+        or label_ids.size == 0
+        or np.any(label_ids <= 0)
+        or np.unique(label_ids).size != label_ids.size
+    ):
+        raise ValueError("FineShape V3 group_label_ids must contain unique positive integers.")
+    group_count = int(label_ids.size)
+    if (
+        not np.issubdtype(group_offsets.dtype, np.integer)
+        or group_offsets.shape != (group_count + 1,)
+        or int(group_offsets[0]) != 0
+        or np.any(np.diff(group_offsets) <= 0)
+    ):
+        raise ValueError("FineShape V3 every group must have one or more source positions.")
+    if (
+        not np.issubdtype(source_positions.dtype, np.integer)
+        or source_positions.ndim != 1
+        or int(group_offsets[-1]) != int(source_positions.size)
+        or np.any(source_positions < 0)
+        or np.any(source_positions >= source_count)
+        or np.unique(source_positions).size != source_count
+        or source_positions.size != source_count
+    ):
+        raise ValueError("FineShape V3 group sources must cover every source exactly once.")
+    expected = np.sort(np.asarray(tuple(expected_label_ids), dtype=np.int64))
+    if expected.ndim != 1 or not np.array_equal(np.sort(label_ids.astype(np.int64)), expected):
+        raise ValueError("FineShape V3 groups do not exactly cover scientific label IDs.")
+
+    def positive_scalar(name: str) -> float:
+        value = arrays[name]
+        if value.ndim != 0 or not np.issubdtype(value.dtype, np.number):
+            raise ValueError(f"FineShape V3 {name} must be a numeric scalar.")
+        result = float(value)
+        if not math.isfinite(result) or result <= 0.0:
+            raise ValueError(f"FineShape V3 {name} must be finite and positive.")
+        return result
+
+    return FineTopologyContinuousBoundV3Sidecar(
+        rois=rois,
+        evidence_shapes=evidence_shapes,
+        evidence_offsets=offsets,
+        evidence_packed=np.asarray(packed, dtype=np.uint8),
+        geometry=geometry,
+        group_label_ids=np.asarray(label_ids, dtype=np.int64),
+        group_offsets=np.asarray(group_offsets, dtype=np.int64),
+        group_source_positions=np.asarray(source_positions, dtype=np.int64),
+        z_scale=positive_scalar("z_scale"),
+        upper_bound_scale=positive_scalar("upper_bound_scale"),
+    )
+
+
+def _fine_topology_v3_evidence(sidecar: FineTopologyContinuousBoundV3Sidecar, source: int) -> np.ndarray:
+    """Decode one independently padded C-order evidence mask."""
+
+    start = int(sidecar.evidence_offsets[source])
+    stop = int(sidecar.evidence_offsets[source + 1])
+    size = int(np.prod(sidecar.evidence_shapes[source], dtype=np.int64))
+    bits = np.unpackbits(sidecar.evidence_packed[start:stop], bitorder="big")[:size]
+    return bits.reshape(tuple(int(value) for value in sidecar.evidence_shapes[source])).astype(bool)
+
+
+def _fine_topology_v3_rotation_matrix(angles: np.ndarray) -> np.ndarray:
+    theta_x, theta_y, theta_z = (float(value) for value in angles)
+    cx, sx = math.cos(theta_x), math.sin(theta_x)
+    cy, sy = math.cos(theta_y), math.sin(theta_y)
+    cz, sz = math.cos(theta_z), math.sin(theta_z)
+    return np.asarray(
+        [
+            [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+            [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+            [-sy, cy * sx, cy * cx],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _fine_topology_v3_score_field(
+    geometry: np.ndarray,
+    roi: np.ndarray,
+    refined_shape: tuple[int, int, int],
+    factor: int,
+    z_scale: float,
+    upper_bound_scale: float,
+) -> np.ndarray:
+    """Evaluate the detector's analytic rotated PCA score on a refined ROI."""
+
+    z0, _z1, y0, _y1, x0, _x1 = (int(value) for value in roi)
+    center_x, center_y, center_z = geometry[:3]
+    radii = geometry[3:6] * float(upper_bound_scale)
+    rotation = _fine_topology_v3_rotation_matrix(geometry[6:9])
+    zz = z0 + np.arange(refined_shape[0], dtype=np.float64) / float(factor)
+    yy = y0 + np.arange(refined_shape[1], dtype=np.float64)
+    xx = x0 + np.arange(refined_shape[2], dtype=np.float64)
+    delta_y = yy[:, None] - center_y
+    delta_x = xx[None, :] - center_x
+    plane_terms = [rotation[0, axis] * delta_x + rotation[1, axis] * delta_y for axis in range(3)]
+    score = np.empty(refined_shape, dtype=np.float32)
+    for z_index, z_coordinate in enumerate(zz):
+        delta_z = (z_coordinate - center_z) * float(z_scale)
+        quadratic = np.zeros(refined_shape[1:], dtype=np.float64)
+        for axis in range(3):
+            local = plane_terms[axis] + rotation[2, axis] * delta_z
+            quadratic += np.square(local / radii[axis])
+        score[z_index] = np.sqrt(quadratic)
+    return score
+
+
+def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
+    instance_labels: np.ndarray,
+    spacing: Iterable[float],
+    sidecar_path: Path,
+    *,
+    step_size: int = 1,
+    z_upsample_factor: int = 4,
+    interpolation_order: int = 1,
+    smoothing_microns: float = 0.08,
+) -> FineTopologySurfaceMesh:
+    """Mesh continuous evidence/PCA intersections without changing label data."""
+
+    from scipy.ndimage import gaussian_filter
+    from skimage.measure import marching_cubes
+
+    labels = np.asarray(instance_labels)
+    if labels.ndim != 3 or not np.issubdtype(labels.dtype, np.integer):
+        raise ValueError("FineShape V3 instance labels must be a 3D integer stack.")
+    label_ids = np.unique(labels)
+    label_ids = label_ids[label_ids > 0].astype(np.int64)
+    if not label_ids.size:
+        raise ValueError("FineShape V3 instance labels contain no positive IDs.")
+    physical_spacing = _fine_topology_surface_spacing(spacing)
+    factor = min(16, max(1, int(z_upsample_factor)))
+    order = min(3, max(1, int(interpolation_order)))
+    smoothing = float(smoothing_microns)
+    if not math.isfinite(smoothing) or smoothing < 0.0:
+        raise ValueError("FineShape V3 smoothing must be finite and nonnegative.")
+    sidecar = load_fine_topology_continuous_bound_v3_sidecar(
+        Path(sidecar_path), labels.shape, label_ids
+    )
+    source_to_label = np.empty(len(sidecar.rois), dtype=np.int64)
+    for group_index, label_id in enumerate(sidecar.group_label_ids):
+        start = int(sidecar.group_offsets[group_index])
+        stop = int(sidecar.group_offsets[group_index + 1])
+        source_to_label[sidecar.group_source_positions[start:stop]] = int(label_id)
+
+    def source_continuous_field(source: int) -> tuple[np.ndarray, np.ndarray]:
+        """Build one compact source field and release it after its group."""
+
+        evidence = _fine_topology_v3_evidence(sidecar, source)
+        evidence_field = _fine_topology_signed_distance(evidence, physical_spacing, 0.0)
+        evidence_field = _fine_topology_resample_z(evidence_field, factor, order)
+        score = _fine_topology_v3_score_field(
+            sidecar.geometry[source],
+            sidecar.rois[source],
+            evidence_field.shape,
+            factor,
+            sidecar.z_scale,
+            sidecar.upper_bound_scale,
+        )
+        xy_microns = 0.5 * float(physical_spacing[1] + physical_spacing[2])
+        distance_scale = (
+            float(np.min(sidecar.geometry[source, 3:6]))
+            * sidecar.upper_bound_scale
+            * xy_microns
+        )
+        ellipsoid_field = distance_scale * (1.0 - score)
+        return np.minimum(evidence_field, ellipsoid_field), score
+
+    refined_spacing = physical_spacing.copy()
+    refined_spacing[0] /= float(factor)
+    refined_volume_shape = (
+        (int(labels.shape[0]) - 1) * factor + 1,
+        int(labels.shape[1]),
+        int(labels.shape[2]),
+    )
+    ownership_bytes = int(np.prod(refined_volume_shape, dtype=np.int64)) * 8
+    if ownership_bytes > 768 * 1024 * 1024:
+        raise ValueError(
+            "FineShape V3 continuous ownership would exceed 768 MiB; reduce "
+            "Z upsample before building this display mesh."
+        )
+    # First streaming pass reproduces competitive ownership on continuous
+    # positive source fields. float32 is required for deterministic score ties;
+    # each source field is released before decoding the next source.
+    best_score = np.full(refined_volume_shape, np.inf, dtype=np.float32)
+    continuous_owner = np.zeros(refined_volume_shape, dtype=np.uint32)
+    for source, roi in enumerate(sidecar.rois):
+        field, score = source_continuous_field(source)
+        target = (
+            slice(int(roi[0]) * factor, (int(roi[1]) - 1) * factor + 1),
+            slice(int(roi[2]), int(roi[3])),
+            slice(int(roi[4]), int(roi[5])),
+        )
+        local_best = best_score[target]
+        local_owner = continuous_owner[target]
+        label_id = int(source_to_label[source])
+        positive = field > 0.0
+        take = positive & (
+            (score < local_best)
+            | ((score == local_best) & ((local_owner == 0) | (label_id < local_owner)))
+        )
+        local_best[take] = score[take]
+        local_owner[take] = label_id
+
+    del best_score
+
+    all_vertices: list[np.ndarray] = []
+    all_faces: list[np.ndarray] = []
+    all_values: list[np.ndarray] = []
+    vertex_offset = 0
+    for group_index, label_id_value in enumerate(sidecar.group_label_ids):
+        label_id = int(label_id_value)
+        member_start = int(sidecar.group_offsets[group_index])
+        member_stop = int(sidecar.group_offsets[group_index + 1])
+        members = sidecar.group_source_positions[member_start:member_stop]
+        member_rois = sidecar.rois[members]
+        group_roi = np.asarray(
+            [
+                member_rois[:, 0].min(), member_rois[:, 1].max(),
+                member_rois[:, 2].min(), member_rois[:, 3].max(),
+                member_rois[:, 4].min(), member_rois[:, 5].max(),
+            ],
+            dtype=np.int64,
+        )
+        group_shape = (
+            (int(group_roi[1] - group_roi[0]) - 1) * factor + 1,
+            int(group_roi[3] - group_roi[2]),
+            int(group_roi[5] - group_roi[4]),
+        )
+        estimated_working_bytes = int(np.prod(group_shape, dtype=np.int64)) * 24
+        if estimated_working_bytes > 512 * 1024 * 1024:
+            raise ValueError(
+                f"FineShape V3 label {label_id} local mesh would exceed 512 MiB "
+                "working memory; reduce Z upsample or inspect reconciliation group."
+            )
+        group_field = np.full(group_shape, -np.inf, dtype=np.float32)
+        for source in members:
+            source = int(source)
+            roi = sidecar.rois[source]
+            field, _score = source_continuous_field(source)
+            z0 = int((roi[0] - group_roi[0]) * factor)
+            z1 = z0 + field.shape[0]
+            target = (
+                slice(z0, z1),
+                slice(int(roi[2] - group_roi[2]), int(roi[3] - group_roi[2])),
+                slice(int(roi[4] - group_roi[4]), int(roi[5] - group_roi[4])),
+            )
+            np.maximum(group_field[target], field, out=group_field[target])
+        owner_target = (
+            slice(int(group_roi[0]) * factor, (int(group_roi[1]) - 1) * factor + 1),
+            slice(int(group_roi[2]), int(group_roi[3])),
+            slice(int(group_roi[4]), int(group_roi[5])),
+        )
+        owner_crop = continuous_owner[owner_target]
+        group_allowed = owner_crop == label_id
+
+        finite_floor = min(
+            float(group_field[np.isfinite(group_field)].min()),
+            -float(refined_spacing.max()),
+        )
+        group_field = np.where(np.isfinite(group_field), group_field, finite_floor)
+        if smoothing > 0.0:
+            sigma = np.asarray([smoothing] * 3, dtype=np.float64) / refined_spacing
+            group_field = gaussian_filter(group_field, sigma=tuple(sigma), mode="nearest")
+        # Reapply competition after smoothing so positive values cannot blur
+        # back into a voxel owned by another final group. At a direct interface
+        # both cells receive the same positive/negative magnitude on opposite
+        # grid points, placing their independent zero crossings on one shared
+        # midpoint instead of allowing asymmetric fields to cross each other.
+        group_field[~group_allowed] = finite_floor
+        competitor = (owner_crop != 0) & ~group_allowed
+        if np.any(competitor):
+            from scipy.ndimage import binary_dilation, generate_binary_structure
+
+            interface_value = float(refined_spacing.min())
+            interface_inside = group_allowed & binary_dilation(
+                competitor,
+                structure=generate_binary_structure(3, 1),
+            )
+            group_field[competitor] = -interface_value
+            group_field[interface_inside] = interface_value
+        if not np.any(group_field > 0.0):
+            raise ValueError(f"FineShape V3 label {label_id} has no positive continuous field.")
+        outside_value = min(float(np.nanmin(group_field)), -float(refined_spacing.max()))
+        padded = np.pad(group_field, 1, mode="constant", constant_values=outside_value)
+        vertices, faces, _normals, _values = marching_cubes(
+            padded,
+            level=0.0,
+            spacing=tuple(float(value) for value in refined_spacing),
+            step_size=max(1, int(step_size)),
+            allow_degenerate=False,
+        )
+        vertices -= refined_spacing[None, :]
+        origin = np.asarray(
+            [group_roi[0] * physical_spacing[0], group_roi[2] * physical_spacing[1], group_roi[4] * physical_spacing[2]],
+            dtype=np.float32,
+        )
+        vertices = np.asarray(vertices, dtype=np.float32) + origin[None, :]
+        faces = np.asarray(faces, dtype=np.int32) + vertex_offset
+        values = np.full(len(vertices), float(label_id), dtype=np.float32)
+        all_vertices.append(vertices)
+        all_faces.append(faces)
+        all_values.append(values)
+        vertex_offset += len(vertices)
+
+    return FineTopologySurfaceMesh(
+        vertices=np.concatenate(all_vertices),
+        faces=np.concatenate(all_faces),
+        values=np.concatenate(all_values),
+        method="per_instance_continuous_evidence_pca_bound_v3",
+        z_upsample_factor=factor,
+        automatic_body_curvature_used=True,
+    )
+
+
 def build_fine_topology_instance_surface_mesh(
     instance_labels: np.ndarray,
     spacing: Iterable[float],
@@ -988,6 +1447,10 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         "fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled",
         False,
     )
+    multi_instance_surface_continuous_bound_v3_enabled = boolean(
+        "fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled",
+        False,
+    )
     multi_instance_surface_z_upsample_factor = bounded_integer(
         "fineTopologyMultiInstanceSurfaceZUpsampleFactor",
         4,
@@ -1006,6 +1469,32 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         0.0,
         0.5,
     )
+    candidate_axial_seed_fallback_enabled = boolean(
+        "fineTopologyCandidateAxialSeedFallbackEnabled",
+        False,
+    )
+    candidate_axial_seed_fallback_fraction = unit_interval_number(
+        "fineTopologyCandidateAxialSeedFallbackFraction",
+        0.20,
+    )
+    center_body_min_axial_evidence_fraction = number(
+        "fineTopologyCenterBodyMinAxialEvidenceFraction",
+        0.30,
+    )
+    if candidate_axial_seed_fallback_enabled and not multi_instance_enabled:
+        raise ValueError(
+            "fineTopologyCandidateAxialSeedFallbackEnabled requires "
+            "fineTopologyMultiInstanceEnabled."
+        )
+    if candidate_axial_seed_fallback_enabled and (
+        not math.isfinite(center_body_min_axial_evidence_fraction)
+        or candidate_axial_seed_fallback_fraction
+        >= center_body_min_axial_evidence_fraction
+    ):
+        raise ValueError(
+            "fineTopologyCandidateAxialSeedFallbackFraction must be lower than "
+            "fineTopologyCenterBodyMinAxialEvidenceFraction."
+        )
     if multi_instance_surface_subvoxel_v2_enabled and not multi_instance_enabled:
         raise ValueError(
             "fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled requires "
@@ -1015,6 +1504,14 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         raise ValueError(
             "fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled requires "
             "fineTopologySurfaceEnabled."
+        )
+    if (
+        multi_instance_surface_continuous_bound_v3_enabled
+        and not multi_instance_surface_subvoxel_v2_enabled
+    ):
+        raise ValueError(
+            "fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled requires "
+            "fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled."
         )
     return FineTopologyPrototypeSpec(
         name=str(section.get("fineTopologyPrototypeName", "body_anchored_local_contrast")),
@@ -1087,8 +1584,14 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         center_body_min_overlap=number("fineTopologyCenterBodyMinOverlap", 0.12),
         center_body_min_area_ratio=number("fineTopologyCenterBodyMinAreaRatio", 0.15),
         center_body_max_area_ratio=number("fineTopologyCenterBodyMaxAreaRatio", 4.0),
-        center_body_min_axial_evidence_fraction=number(
-            "fineTopologyCenterBodyMinAxialEvidenceFraction", 0.30
+        center_body_min_axial_evidence_fraction=(
+            center_body_min_axial_evidence_fraction
+        ),
+        candidate_axial_seed_fallback_enabled=(
+            candidate_axial_seed_fallback_enabled
+        ),
+        candidate_axial_seed_fallback_fraction=(
+            candidate_axial_seed_fallback_fraction
         ),
         surface_enabled=surface_enabled,
         surface_step_size=max(1, number("fineTopologySurfaceStepSize", 1, int)),
@@ -1132,6 +1635,9 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         ),
         multi_instance_surface_subvoxel_v2_enabled=(
             multi_instance_surface_subvoxel_v2_enabled
+        ),
+        multi_instance_surface_continuous_bound_v3_enabled=(
+            multi_instance_surface_continuous_bound_v3_enabled
         ),
         multi_instance_surface_z_upsample_factor=(
             multi_instance_surface_z_upsample_factor
@@ -8294,6 +8800,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 arguments.append("--reconciliation-diagnostic-only")
             if spec.reconciliation_apply_enabled:
                 arguments.append("--reconciliation-apply")
+            if spec.multi_instance_surface_continuous_bound_v3_enabled:
+                arguments.append("--surface-continuous-bound-v3-sidecar-enabled")
+            if spec.candidate_axial_seed_fallback_enabled:
+                # Only the generic multi-instance executable understands this
+                # retry. Legacy A549 scripts and every YAML without this switch
+                # keep the original fixed axial evidence gate byte for byte.
+                arguments.extend([
+                    "--candidate-axial-seed-fallback-enabled",
+                    "--candidate-axial-seed-fallback-fraction",
+                    str(spec.candidate_axial_seed_fallback_fraction),
+                ])
         return arguments
 
     def _start_fine_topology_process(self, csv_path: Path) -> None:
@@ -8329,6 +8846,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "reconciliation_pairs.csv",
                 "reconciled_cells.csv",
                 "reconciliation_provenance.csv",
+                "instance_surface_sources_v3.npz",
                 "summary.csv",
             ):
                 (output_dir / product_name).unlink(missing_ok=True)
@@ -8904,23 +9422,50 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     # V2 switch refines one signed-distance field per label, so
                     # no mesh face can bridge two ownership IDs. Both paths are
                     # derived displays and leave instance_labels.tif untouched.
-                    surface_mesh = build_fine_topology_instance_surface_mesh(
-                        surface_labels,
-                        spacing,
-                        step_size=spec.surface_step_size,
-                        subvoxel_enabled=(
-                            spec.multi_instance_surface_subvoxel_v2_enabled
-                        ),
-                        z_upsample_factor=(
-                            spec.multi_instance_surface_z_upsample_factor
-                        ),
-                        interpolation_order=(
-                            spec.multi_instance_surface_interpolation_order
-                        ),
-                        smoothing_microns=(
-                            spec.multi_instance_surface_smoothing_microns
-                        ),
-                    )
+                    if spec.multi_instance_surface_continuous_bound_v3_enabled:
+                        sidecar_path = mask_path.with_name(
+                            "instance_surface_sources_v3.npz"
+                        )
+                        if not sidecar_path.is_file():
+                            raise ValueError(
+                                "FineShape V3 was enabled but "
+                                "instance_surface_sources_v3.npz is missing."
+                            )
+                        surface_mesh = (
+                            build_fine_topology_instance_continuous_bound_v3_surface_mesh(
+                                surface_labels,
+                                spacing,
+                                sidecar_path,
+                                step_size=spec.surface_step_size,
+                                z_upsample_factor=(
+                                    spec.multi_instance_surface_z_upsample_factor
+                                ),
+                                interpolation_order=(
+                                    spec.multi_instance_surface_interpolation_order
+                                ),
+                                smoothing_microns=(
+                                    spec.multi_instance_surface_smoothing_microns
+                                ),
+                            )
+                        )
+                    else:
+                        surface_mesh = build_fine_topology_instance_surface_mesh(
+                            surface_labels,
+                            spacing,
+                            step_size=spec.surface_step_size,
+                            subvoxel_enabled=(
+                                spec.multi_instance_surface_subvoxel_v2_enabled
+                            ),
+                            z_upsample_factor=(
+                                spec.multi_instance_surface_z_upsample_factor
+                            ),
+                            interpolation_order=(
+                                spec.multi_instance_surface_interpolation_order
+                            ),
+                            smoothing_microns=(
+                                spec.multi_instance_surface_smoothing_microns
+                            ),
+                        )
                 else:
                     surface_mesh = build_fine_topology_surface_mesh(
                         surface_labels,
