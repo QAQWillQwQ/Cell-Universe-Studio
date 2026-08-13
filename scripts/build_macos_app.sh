@@ -18,6 +18,10 @@ CELL_LUMEN_CONFIG_DIR="${CELL_LUMEN_RESOURCES_DIR}/config"
 CELL_LUMEN_SCRIPTS_DIR="${CELL_LUMEN_RESOURCES_DIR}/scripts"
 LAUNCHER="${MACOS_DIR}/CellGenesisStudio"
 CELL_LUMEN_BACKEND="${HELPERS_DIR}/celluniverse"
+MACOS_GLASS_SOURCE="${APP_DIR}/native/macos_glass_bridge.m"
+MACOS_GLASS_LIBRARY_NAME="libCellGenesisGlass.dylib"
+MACOS_GLASS_LIBRARY="${FRAMEWORKS_DIR}/${MACOS_GLASS_LIBRARY_NAME}"
+MACOS_GLASS_INSTALL_NAME="@rpath/${MACOS_GLASS_LIBRARY_NAME}"
 PLIST="${CONTENTS_DIR}/Info.plist"
 ICON_SOURCE="${APP_DIR}/src/celluniverse_napari_app/resources/CellGenesisStudio.png"
 WORKSPACE_ENERGY_ICON_SOURCE="${APP_DIR}/src/celluniverse_napari_app/resources/WorkspaceEnergyPod.png"
@@ -77,6 +81,7 @@ for required_file in \
   "${ICON_SOURCE}" \
   "${WORKSPACE_ENERGY_ICON_SOURCE}" \
   "${WORKSPACE_RING_ICON_SOURCE}" \
+  "${MACOS_GLASS_SOURCE}" \
   "${CPP_ROOT}/CMakeLists.txt" \
   "${CPP_ROOT}/src/CellLumen.cpp" \
   "${DEFAULT_CONFIG_SOURCE}" \
@@ -230,6 +235,52 @@ python3 "${APP_DIR}/scripts/bundle_macos_native.py" bundle \
   --executable "${CELL_LUMEN_BACKEND}" \
   --frameworks-dir "${FRAMEWORKS_DIR}"
 
+if ! command -v xcrun >/dev/null 2>&1; then
+  echo "xcrun is required to build the native macOS glass bridge." >&2
+  exit 1
+fi
+MACOS_SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+MACOS_GLASS_CLANG="$(xcrun --sdk macosx --find clang)"
+"${MACOS_GLASS_CLANG}" \
+  -dynamiclib \
+  -fobjc-arc \
+  -O2 \
+  -isysroot "${MACOS_SDK_PATH}" \
+  -mmacosx-version-min="${MACOS_DEPLOYMENT_TARGET}" \
+  -framework AppKit \
+  -framework QuartzCore \
+  "-Wl,-install_name,${MACOS_GLASS_INSTALL_NAME}" \
+  -o "${MACOS_GLASS_LIBRARY}" \
+  "${MACOS_GLASS_SOURCE}"
+
+if [ ! -s "${MACOS_GLASS_LIBRARY}" ]; then
+  echo "The native macOS glass bridge was not created: ${MACOS_GLASS_LIBRARY}" >&2
+  exit 1
+fi
+for required_symbol in \
+  _CGSGlassBridgeVersion \
+  _CGSInstallGlass \
+  _CGSRemoveGlass
+do
+  if ! /usr/bin/nm -gU "${MACOS_GLASS_LIBRARY}" \
+    | /usr/bin/awk -v expected="${required_symbol}" \
+      '$NF == expected { found = 1 } END { exit(found ? 0 : 1) }'
+  then
+    echo "The native macOS glass bridge is missing ${required_symbol}." >&2
+    exit 1
+  fi
+done
+if ! /usr/bin/otool -D "${MACOS_GLASS_LIBRARY}" \
+  | /usr/bin/awk -v expected="${MACOS_GLASS_INSTALL_NAME}" \
+    '$0 == expected { found = 1 } END { exit(found ? 0 : 1) }'
+then
+  echo "The native macOS glass bridge has the wrong install name." >&2
+  exit 1
+fi
+python3 "${APP_DIR}/scripts/bundle_macos_native.py" verify \
+  --executable "${MACOS_GLASS_LIBRARY}" \
+  --frameworks-dir "${FRAMEWORKS_DIR}"
+
 if ! command -v codesign >/dev/null 2>&1; then
   echo "codesign is required after changing native library paths." >&2
   exit 1
@@ -256,6 +307,23 @@ while IFS= read -r -d '' native_library
 do
   /usr/bin/codesign --verify --strict --verbose=2 "${native_library}"
 done < <(find "${FRAMEWORKS_DIR}" -type f -print0)
+/usr/bin/codesign --verify --strict --verbose=2 "${MACOS_GLASS_LIBRARY}"
+python3 - "${MACOS_GLASS_LIBRARY}" <<'PY'
+import ctypes
+import os
+import sys
+
+library_path = os.path.abspath(sys.argv[1])
+bridge = ctypes.CDLL(library_path)
+bridge.CGSGlassBridgeVersion.argtypes = []
+bridge.CGSGlassBridgeVersion.restype = ctypes.c_int
+if bridge.CGSGlassBridgeVersion() != 1:
+    raise SystemExit("The native macOS glass bridge returned an unexpected ABI version.")
+for symbol in ("CGSInstallGlass", "CGSRemoveGlass"):
+    if not hasattr(bridge, symbol):
+        raise SystemExit(f"The native macOS glass bridge cannot load {symbol}.")
+print(f"Validated native macOS glass bridge: {library_path}")
+PY
 
 if [ "${CELL_GENESIS_SKIP_CELL_LUMEN_EQUIVALENCE_CHECK:-0}" = "1" ]; then
   echo "WARNING: Cell Lumen backend equivalence check was skipped by request." >&2
@@ -556,5 +624,6 @@ codesign_native "${BUNDLE_DIR}"
 
 echo "Created: ${BUNDLE_DIR}"
 echo "Bundled Cell Lumen backend: ${CELL_LUMEN_BACKEND}"
+echo "Bundled native macOS glass bridge: ${MACOS_GLASS_LIBRARY}"
 echo "C++ source hash remained unchanged: ${CPP_SOURCE_HASH_FINAL}"
 echo "Runtime log: ${LOG_FILE}"

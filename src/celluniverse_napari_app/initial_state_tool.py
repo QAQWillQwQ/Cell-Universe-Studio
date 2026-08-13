@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import colorsys
 import copy
-from ctypes import c_void_p
+import ctypes
 import hashlib
 import io
 import json
@@ -54,42 +54,113 @@ os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cach
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/celluniverse_local_python_app_numba_cache")
 
 
-def apply_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
-    """Put the real macOS blur material behind a Qt widget, with a safe fallback."""
+def apply_macos_vibrancy(widget: QtWidgets.QWidget) -> int:
+    """Install packaged Cocoa glass and return 2=glass, 1=blur, or 0=failure."""
 
-    if sys.platform != "darwin":
-        return False
-    try:
-        import objc
-        from AppKit import (
-            NSColor,
-            NSVisualEffectBlendingModeBehindWindow,
-            NSVisualEffectMaterialHUDWindow,
-            NSVisualEffectStateActive,
-            NSVisualEffectView,
-            NSViewHeightSizable,
-            NSViewWidthSizable,
-            NSWindowBelow,
-            NSWindowTitleHidden,
+    host_name = widget.objectName() or type(widget).__name__
+
+    def report(message: str) -> None:
+        # The packaged launcher redirects stderr to /tmp/cell_genesis_studio.log.
+        # Keep this independent of the dialog log so native failures are never silent.
+        print(
+            f"[native-glass] host={host_name} {message}",
+            file=sys.stderr,
+            flush=True,
         )
 
-        native_view = objc.objc_object(c_void_p=int(widget.winId()))
-        native_window = native_view.window()
-        if native_window is None:
+    if sys.platform != "darwin":
+        report("result=0 platform is not macOS")
+        return 0
+
+    contents = os.environ.get("CELL_GENESIS_APP_CONTENTS")
+    if not contents:
+        report("result=0 CELL_GENESIS_APP_CONTENTS is not set")
+        return 0
+    library_path = (
+        Path(contents)
+        / "Frameworks"
+        / "libCellGenesisGlass.dylib"
+    ).resolve(strict=False)
+    if not library_path.is_file():
+        report(f"result=0 bridge is missing: {library_path}")
+        return 0
+
+    try:
+        bridge = getattr(apply_macos_vibrancy, "_bridge", None)
+        loaded_path = getattr(apply_macos_vibrancy, "_bridge_path", None)
+        if bridge is None or loaded_path != library_path:
+            bridge = ctypes.CDLL(os.fspath(library_path))
+            bridge.CGSGlassBridgeVersion.argtypes = []
+            bridge.CGSGlassBridgeVersion.restype = ctypes.c_int
+            bridge.CGSInstallGlass.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+            ]
+            bridge.CGSInstallGlass.restype = ctypes.c_int
+            bridge.CGSRemoveGlass.argtypes = [ctypes.c_void_p]
+            bridge.CGSRemoveGlass.restype = None
+            version = int(bridge.CGSGlassBridgeVersion())
+            if version != 1:
+                raise RuntimeError(f"unsupported bridge ABI version {version}")
+            apply_macos_vibrancy._bridge = bridge
+            apply_macos_vibrancy._bridge_path = library_path
+
+        native_view = int(widget.winId())
+        if native_view == 0:
+            report("result=0 Qt did not create a native panel view")
+            return 0
+        result = int(
+            bridge.CGSInstallGlass(
+                ctypes.c_void_p(native_view),
+                18.0,
+                0.22,
+                0.10,
+                0.36,
+                0.16,
+            )
+        )
+        if result == 2:
+            report(f"result=2 NSGlassEffectView active via {library_path}")
+            return 2
+        if result == 1:
+            report(f"result=1 NSVisualEffectView fallback active via {library_path}")
+            return 1
+        report(f"result=0 CGSInstallGlass returned {result}")
+        return 0
+    except Exception as exc:
+        report(f"result=0 {type(exc).__name__}: {exc}")
+        return 0
+
+
+def remove_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
+    """Remove a packaged native glass sibling before its Qt host is hidden."""
+
+    bridge = getattr(apply_macos_vibrancy, "_bridge", None)
+    if bridge is None or sys.platform != "darwin":
+        return False
+    try:
+        native_view = int(widget.winId())
+        if native_view == 0:
             return False
-        native_window.setOpaque_(False)
-        native_window.setBackgroundColor_(NSColor.clearColor())
-        native_window.setTitlebarAppearsTransparent_(True)
-        native_window.setTitleVisibility_(NSWindowTitleHidden)
-        effect = NSVisualEffectView.alloc().initWithFrame_(native_view.bounds())
-        effect.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
-        effect.setMaterial_(NSVisualEffectMaterialHUDWindow)
-        effect.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
-        effect.setState_(NSVisualEffectStateActive)
-        native_view.addSubview_positioned_relative_(effect, NSWindowBelow, None)
-        widget._cell_genesis_native_vibrancy = effect
+        bridge.CGSRemoveGlass(ctypes.c_void_p(native_view))
+        print(
+            f"[native-glass] host={widget.objectName() or type(widget).__name__} "
+            "removed",
+            file=sys.stderr,
+            flush=True,
+        )
         return True
-    except Exception:
+    except Exception as exc:
+        print(
+            f"[native-glass] host={widget.objectName() or type(widget).__name__} "
+            f"remove failed: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
         return False
 
 
@@ -2128,6 +2199,11 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         self.interactionFinished.emit()
         event.accept()
 
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        """Reserve trackpad wheels for a surrounding scrollable panel."""
+
+        _forward_wheel_to_parent_scroll_area(self, event)
+
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
         painter = QtGui.QPainter(self)
@@ -2633,8 +2709,86 @@ class CollapsibleSection(QtWidgets.QFrame):
         self.toggle_button.setAccessibleName(f"{action} {title}")
 
 
+class PanelHeightResizeHandle(QtWidgets.QWidget):
+    """Small bottom-edge handle used to resize an in-canvas control panel."""
+
+    heightRequested = QtCore.pyqtSignal(int)
+    resizeFinished = QtCore.pyqtSignal(int)
+
+    def __init__(
+        self,
+        target: QtWidgets.QWidget,
+        parent: QtWidgets.QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._target = target
+        self._drag_start_y: int | None = None
+        self._drag_start_height = 0
+        self.setObjectName("PanelHeightResizeHandle")
+        self.setFixedHeight(10)
+        self.setCursor(QtCore.Qt.SizeVerCursor)
+        self.setToolTip("Drag to resize this panel")
+        self.setAccessibleName("Resize voxel and display panel")
+        self.setSizePolicy(
+            QtWidgets.QSizePolicy.Expanding,
+            QtWidgets.QSizePolicy.Fixed,
+        )
+
+    def _requested_height(self, event: QtGui.QMouseEvent) -> int:
+        if self._drag_start_y is None:
+            return self._target.height()
+        return self._drag_start_height + event.globalPos().y() - self._drag_start_y
+
+    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() != QtCore.Qt.LeftButton:
+            super().mousePressEvent(event)
+            return
+        self._drag_start_y = event.globalPos().y()
+        self._drag_start_height = self._target.height()
+        self.grabMouse()
+        self.update()
+        event.accept()
+
+    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
+        if self._drag_start_y is None or not (event.buttons() & QtCore.Qt.LeftButton):
+            super().mouseMoveEvent(event)
+            return
+        self.heightRequested.emit(self._requested_height(event))
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() != QtCore.Qt.LeftButton or self._drag_start_y is None:
+            super().mouseReleaseEvent(event)
+            return
+        requested_height = self._requested_height(event)
+        self.heightRequested.emit(requested_height)
+        self._drag_start_y = None
+        self.releaseMouse()
+        self.update()
+        self.resizeFinished.emit(requested_height)
+        event.accept()
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        color = QtGui.QColor(235, 241, 249, 155 if self._drag_start_y is not None else 90)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(color)
+        width = min(74.0, max(34.0, float(self.width()) * 0.18))
+        rect = QtCore.QRectF(
+            (float(self.width()) - width) * 0.5,
+            (float(self.height()) - 3.0) * 0.5,
+            width,
+            3.0,
+        )
+        painter.drawRoundedRect(rect, 1.5, 1.5)
+
+
 class ViewerHostFrame(QtWidgets.QFrame):
     """Keep compact corner actions above the embedded napari widget."""
+
+    resized = QtCore.pyqtSignal()
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2730,7 +2884,8 @@ class ViewerHostFrame(QtWidgets.QFrame):
         if mode_button is not None:
             mode_button.move(x + button.width() + 6, margin)
             mode_button.raise_()
-        panel.adjustSize()
+        if not panel.property("userResizablePanel"):
+            panel.adjustSize()
         panel.move(x, margin + button.height() + 10)
         button.raise_()
         panel.raise_()
@@ -2772,6 +2927,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self.position_top_right_panel_widget()
         self.position_top_left_widgets()
         self.position_bottom_overlay_widgets()
+        self.resized.emit()
 
 
 class DimensionModeToolButton(QtWidgets.QToolButton):
@@ -4420,8 +4576,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_gt_node_ids = np.empty((0,), dtype=np.uint64)
         self._gallery_gt_source: Path | None = None
         self._segmentation_gt_source: Path | None = None
-        self._segmentation_gt_by_frame: dict[int, tuple[Path, int | None]] = {}
+        self._segmentation_gt_by_frame: dict[
+            int, tuple[tuple[Path, int | None], ...]
+        ] = {}
         self._segmentation_gt_cache: OrderedDict[Path, np.ndarray] = OrderedDict()
+        self._pending_segmentation_jump: tuple[int, int, int | None] | None = None
         self._segmentation_gt_opacity = 0.42
         self._segmentation_gt_color_hex: str | None = None
         self._gallery_result_cells: list[tuple[int, ManualCell]] = []
@@ -4702,29 +4861,33 @@ class InitialStateBuilder(QtWidgets.QWidget):
             accessible_name="Shell opacity",
         )
         self.ellipsoid_opacity_slider.setRange(0, 100)
+        self.ellipsoid_opacity_slider.setMaximumWidth(300)
         self.ellipsoid_opacity_slider.setValue(int(round(DEFAULT_ELLIPSOID_OPACITY * 100)))
         self.ellipsoid_opacity_slider.valueChanged.connect(self.set_ellipsoid_opacity_from_slider)
         opacity_widget = QtWidgets.QWidget()
         opacity_widget.setObjectName("FullWidthControl")
-        opacity_layout = QtWidgets.QVBoxLayout(opacity_widget)
-        opacity_layout.setContentsMargins(0, 0, 0, 5)
+        opacity_layout = QtWidgets.QHBoxLayout(opacity_widget)
+        opacity_layout.setContentsMargins(0, 0, 0, 0)
         opacity_layout.setSpacing(8)
-        opacity_value_row = QtWidgets.QHBoxLayout()
-        opacity_value_row.setContentsMargins(0, 0, 0, 0)
-        opacity_value_row.setSpacing(10)
         opacity_title = QtWidgets.QLabel("shell opacity")
         opacity_title.setObjectName("MutedLabel")
+        opacity_title.setFixedWidth(112)
         self.ellipsoid_opacity.setMinimumWidth(96)
         self.ellipsoid_opacity.setMaximumWidth(120)
-        opacity_value_row.addWidget(opacity_title)
-        opacity_value_row.addStretch(1)
         self.ellipsoid_opacity.hide()
-        opacity_layout.addLayout(opacity_value_row)
-        opacity_layout.addWidget(self.ellipsoid_opacity_slider)
-        self.ellipsoid_visibility_button = QtWidgets.QPushButton("Hide shells")
+        opacity_layout.addWidget(opacity_title)
+        opacity_layout.addWidget(self.ellipsoid_opacity_slider, 1)
+        self.ellipsoid_visibility_button = QtWidgets.QPushButton("ON")
+        self.ellipsoid_visibility_button.setObjectName("CompactStateToggle")
         self.ellipsoid_visibility_button.setCheckable(True)
         self.ellipsoid_visibility_button.setChecked(True)
         self.ellipsoid_visibility_button.clicked.connect(self.toggle_ellipsoid_shells)
+        shell_visibility_widget = QtWidgets.QWidget()
+        shell_visibility_layout = QtWidgets.QHBoxLayout(shell_visibility_widget)
+        shell_visibility_layout.setContentsMargins(0, 0, 0, 0)
+        shell_visibility_layout.setSpacing(8)
+        shell_visibility_layout.addWidget(QtWidgets.QLabel("Shell"))
+        shell_visibility_layout.addWidget(self.ellipsoid_visibility_button)
         self.selected_shell_when_hidden_button = QtWidgets.QCheckBox(
             "Show selected shell when hidden"
         )
@@ -4735,10 +4898,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.selected_shell_when_hidden_button.toggled.connect(
             self.toggle_selected_shell_when_hidden
         )
-        self.center_visibility_button = QtWidgets.QPushButton("Hide centers")
+        self.center_visibility_button = QtWidgets.QPushButton("ON")
+        self.center_visibility_button.setObjectName("CompactStateToggle")
         self.center_visibility_button.setCheckable(True)
         self.center_visibility_button.setChecked(True)
         self.center_visibility_button.clicked.connect(self.toggle_cell_centers)
+        center_visibility_widget = QtWidgets.QWidget()
+        center_visibility_layout = QtWidgets.QHBoxLayout(center_visibility_widget)
+        center_visibility_layout.setContentsMargins(0, 0, 0, 0)
+        center_visibility_layout.setSpacing(8)
+        center_visibility_layout.addWidget(QtWidgets.QLabel("Centers"))
+        center_visibility_layout.addWidget(self.center_visibility_button)
         self.center_point_size = WheelSafeSpinBox()
         self.center_point_size.setRange(1, 10)
         self.center_point_size.setValue(DEFAULT_CENTER_POINT_SIZE)
@@ -4751,23 +4921,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
             accessible_name="Center size",
         )
         self.center_point_size_slider.setRange(1, 10)
+        self.center_point_size_slider.setMaximumWidth(300)
         self.center_point_size_slider.setValue(DEFAULT_CENTER_POINT_SIZE)
         self.center_point_size_slider.valueChanged.connect(self.set_center_point_size_from_slider)
         center_size_widget = QtWidgets.QWidget()
         center_size_widget.setObjectName("FullWidthControl")
-        center_size_layout = QtWidgets.QVBoxLayout(center_size_widget)
-        center_size_layout.setContentsMargins(0, 0, 0, 5)
+        center_size_layout = QtWidgets.QHBoxLayout(center_size_widget)
+        center_size_layout.setContentsMargins(0, 0, 0, 0)
         center_size_layout.setSpacing(8)
-        center_size_value_row = QtWidgets.QHBoxLayout()
-        center_size_value_row.setContentsMargins(0, 0, 0, 0)
-        center_size_value_row.setSpacing(10)
         center_size_title = QtWidgets.QLabel("center size")
         center_size_title.setObjectName("MutedLabel")
-        center_size_value_row.addWidget(center_size_title)
-        center_size_value_row.addStretch(1)
+        center_size_title.setFixedWidth(112)
         self.center_point_size.hide()
-        center_size_layout.addLayout(center_size_value_row)
-        center_size_layout.addWidget(self.center_point_size_slider)
+        center_size_layout.addWidget(center_size_title)
+        center_size_layout.addWidget(self.center_point_size_slider, 1)
         self.voxel_status = QtWidgets.QLabel("TIFF metadata not loaded yet.")
         self.voxel_status.setWordWrap(True)
         self.voxel_status.setObjectName("MutedLabel")
@@ -4801,7 +4968,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_compact_layout.setColumnStretch(2, 1)
         voxel_compact_layout.setColumnStretch(3, 1)
         voxel_form.addRow(opacity_widget)
-        voxel_form.addRow("shell display", self.ellipsoid_visibility_button)
         voxel_form.addRow("selected shell", self.selected_shell_when_hidden_button)
         shell_color_widget = QtWidgets.QWidget()
         shell_color_layout = QtWidgets.QHBoxLayout(shell_color_widget)
@@ -4827,13 +4993,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         shell_color_layout.addWidget(self.ellipsoid_shell_color_reset_button)
         self._refresh_ellipsoid_shell_color_buttons()
         voxel_form.addRow("shell color", shell_color_widget)
-        voxel_form.addRow("center display", self.center_visibility_button)
-        self.fine_shape_visibility_button = QtWidgets.QPushButton("Show FineShape 3D")
+        self.fine_shape_visibility_button = QtWidgets.QPushButton("OFF")
+        self.fine_shape_visibility_button.setObjectName("CompactStateToggle")
+        self.fine_shape_visibility_button.setCheckable(True)
+        self.fine_shape_visibility_button.setChecked(False)
         self.fine_shape_visibility_button.setEnabled(False)
         self.fine_shape_visibility_button.setToolTip(
             "Run a YAML with fineTopologyPrototypeEnabled: true to create this independent 3D layer."
         )
         self.fine_shape_visibility_button.clicked.connect(self.toggle_fine_shape_visibility)
+        fine_shape_visibility_widget = QtWidgets.QWidget()
+        fine_shape_visibility_layout = QtWidgets.QHBoxLayout(fine_shape_visibility_widget)
+        fine_shape_visibility_layout.setContentsMargins(0, 0, 0, 0)
+        fine_shape_visibility_layout.setSpacing(8)
+        fine_shape_visibility_layout.addWidget(QtWidgets.QLabel("FineShape"))
+        fine_shape_visibility_layout.addWidget(self.fine_shape_visibility_button)
         self.fine_shape_opacity = self._double_spin(
             0.0,
             1.0,
@@ -4847,29 +5021,34 @@ class InitialStateBuilder(QtWidgets.QWidget):
             accessible_name="FineShape opacity",
         )
         self.fine_shape_opacity_slider.setRange(0, 100)
+        self.fine_shape_opacity_slider.setMaximumWidth(300)
         self.fine_shape_opacity_slider.setValue(int(round(DEFAULT_FINE_SHAPE_OPACITY * 100)))
         self.fine_shape_opacity_slider.valueChanged.connect(
             self.set_fine_shape_opacity_from_slider
         )
         fine_shape_opacity_widget = QtWidgets.QWidget()
         fine_shape_opacity_widget.setObjectName("FullWidthControl")
-        fine_shape_opacity_layout = QtWidgets.QVBoxLayout(fine_shape_opacity_widget)
-        fine_shape_opacity_layout.setContentsMargins(0, 0, 0, 5)
+        fine_shape_opacity_layout = QtWidgets.QHBoxLayout(fine_shape_opacity_widget)
+        fine_shape_opacity_layout.setContentsMargins(0, 0, 0, 0)
         fine_shape_opacity_layout.setSpacing(8)
-        fine_shape_opacity_value_row = QtWidgets.QHBoxLayout()
-        fine_shape_opacity_value_row.setContentsMargins(0, 0, 0, 0)
-        fine_shape_opacity_value_row.setSpacing(10)
         fine_shape_opacity_title = QtWidgets.QLabel("FineShape opacity")
         fine_shape_opacity_title.setObjectName("MutedLabel")
+        fine_shape_opacity_title.setFixedWidth(112)
         self.fine_shape_opacity.setMinimumWidth(96)
         self.fine_shape_opacity.setMaximumWidth(120)
-        fine_shape_opacity_value_row.addWidget(fine_shape_opacity_title)
-        fine_shape_opacity_value_row.addStretch(1)
         self.fine_shape_opacity.hide()
-        fine_shape_opacity_layout.addLayout(fine_shape_opacity_value_row)
-        fine_shape_opacity_layout.addWidget(self.fine_shape_opacity_slider)
+        fine_shape_opacity_layout.addWidget(fine_shape_opacity_title)
+        fine_shape_opacity_layout.addWidget(self.fine_shape_opacity_slider, 1)
         voxel_form.addRow(fine_shape_opacity_widget)
-        voxel_form.addRow("fine shape display", self.fine_shape_visibility_button)
+        display_switches_widget = QtWidgets.QWidget()
+        display_switches_layout = QtWidgets.QHBoxLayout(display_switches_widget)
+        display_switches_layout.setContentsMargins(0, 0, 0, 0)
+        display_switches_layout.setSpacing(14)
+        display_switches_layout.addWidget(shell_visibility_widget)
+        display_switches_layout.addWidget(center_visibility_widget)
+        display_switches_layout.addWidget(fine_shape_visibility_widget)
+        display_switches_layout.addStretch(1)
+        voxel_form.addRow(display_switches_widget)
         self.fine_shape_surface_color_button = QtWidgets.QPushButton()
         self.fine_shape_surface_color_button.setAccessibleName("FineShape mesh color")
         self.fine_shape_surface_color_button.setToolTip(
@@ -4888,6 +5067,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             accessible_name="Segmentation GT opacity",
         )
         self.segmentation_gt_opacity_slider.setRange(0, 100)
+        self.segmentation_gt_opacity_slider.setMaximumWidth(300)
         self.segmentation_gt_opacity_slider.setValue(
             int(round(self._segmentation_gt_opacity * 100.0))
         )
@@ -4897,6 +5077,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.segmentation_gt_opacity_slider.setToolTip(
             "Opacity of imported segmentation TIFF labels"
         )
+        segmentation_opacity_widget = QtWidgets.QWidget()
+        segmentation_opacity_widget.setObjectName("FullWidthControl")
+        segmentation_opacity_layout = QtWidgets.QHBoxLayout(segmentation_opacity_widget)
+        segmentation_opacity_layout.setContentsMargins(0, 0, 0, 0)
+        segmentation_opacity_layout.setSpacing(8)
+        segmentation_opacity_title = QtWidgets.QLabel("SEG opacity")
+        segmentation_opacity_title.setObjectName("MutedLabel")
+        segmentation_opacity_title.setFixedWidth(112)
+        segmentation_opacity_layout.addWidget(segmentation_opacity_title)
+        segmentation_opacity_layout.addWidget(self.segmentation_gt_opacity_slider, 1)
         self.segmentation_gt_color_button = QtWidgets.QPushButton("Label colors")
         self.segmentation_gt_color_button.setToolTip(
             "Use distinct label colors or choose one display color for every segmentation region"
@@ -4915,7 +5105,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         segmentation_color_layout.setSpacing(6)
         segmentation_color_layout.addWidget(self.segmentation_gt_color_button, 1)
         segmentation_color_layout.addWidget(self.segmentation_gt_color_reset_button)
-        voxel_form.addRow("SEG opacity", self.segmentation_gt_opacity_slider)
+        voxel_form.addRow(segmentation_opacity_widget)
         voxel_form.addRow("SEG color", segmentation_color_widget)
         voxel_form.addRow(center_size_widget)
 
@@ -5257,7 +5447,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_display_toggle_button.setObjectName("VoxelDisplayToggleButton")
         self.voxel_display_toggle_button.setFixedSize(30, 30)
         self.voxel_display_toggle_button.setCheckable(True)
-        voxel_panel_open = True
+        voxel_panel_open = str(
+            self.settings.value("initializer/voxel_display_panel_open", "true")
+        ).lower() not in {"0", "false", "no"}
         self.voxel_display_toggle_button.setChecked(voxel_panel_open)
         self.voxel_display_toggle_button.clicked.connect(self.toggle_voxel_display_panel)
         self.dimension_mode_button = DimensionModeToolButton(self.viewer_host)
@@ -5271,14 +5463,32 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self.voxel_display_panel = QtWidgets.QFrame(self.viewer_host)
         self.voxel_display_panel.setObjectName("VoxelDisplayPanel")
+        self.voxel_display_panel.setProperty("userResizablePanel", True)
         self.voxel_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        self.voxel_display_panel.setAttribute(QtCore.Qt.WA_NativeWindow, True)
+        self.voxel_display_panel.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        self.voxel_display_panel.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        self.voxel_display_panel.setAutoFillBackground(False)
+        self._voxel_native_glass_result = 0
+        self._voxel_native_glass_attempts = 0
         self.voxel_display_panel.setFixedWidth(520)
+        saved_voxel_panel_height = str(
+            self.settings.value("initializer/voxel_display_panel_height", "") or ""
+        ).strip()
+        try:
+            self._voxel_panel_user_height: int | None = (
+                max(1, int(saved_voxel_panel_height))
+                if saved_voxel_panel_height
+                else None
+            )
+        except (TypeError, ValueError):
+            self._voxel_panel_user_height = None
         self.voxel_display_panel.setStyleSheet(
             "QFrame#VoxelDisplayPanel { "
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-            "stop:0 rgba(35, 43, 56, 142), stop:0.5 rgba(15, 21, 31, 112), "
-            "stop:1 rgba(28, 35, 48, 132)); "
-            "border: 1px solid rgba(232, 239, 248, 82); border-radius: 12px; } "
+            "stop:0 rgba(43, 50, 64, 38), stop:0.5 rgba(13, 19, 29, 24), "
+            "stop:1 rgba(38, 30, 54, 34)); "
+            "border: 1px solid rgba(232, 239, 248, 108); border-radius: 12px; } "
             "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); } "
             "QLineEdit { color: rgba(247, 249, 252, 238); background: rgba(5, 8, 14, 118); "
             "border: 1px solid rgba(235, 241, 249, 52); border-radius: 6px; padding: 4px 7px; } "
@@ -5287,6 +5497,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "border: 1px solid rgba(235, 241, 249, 62); border-radius: 6px; "
             "padding: 3px 9px; font-weight: 600; } "
             "QPushButton:hover { background-color: rgba(93, 112, 140, 160); }"
+            "QPushButton#CompactStateToggle { color: rgba(255, 238, 238, 248); "
+            "background-color: rgba(181, 48, 57, 218); border-color: rgba(255, 145, 151, 180); "
+            "border-radius: 12px; padding: 2px 7px; font-weight: 750; } "
+            "QPushButton#CompactStateToggle:checked { color: rgba(238, 255, 241, 250); "
+            "background-color: rgba(34, 152, 79, 225); border-color: rgba(122, 240, 160, 190); } "
+            "QPushButton#CompactStateToggle:disabled { color: rgba(231, 235, 241, 125); "
+            "background-color: rgba(90, 96, 107, 145); border-color: rgba(215, 222, 233, 55); } "
             "QPushButton#AutoDetectButton { color: white; "
             "background-color: rgba(119, 41, 225, 205); "
             "border-color: rgba(207, 161, 255, 175); } "
@@ -5302,24 +5519,50 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "background: transparent; border: none; } "
             "QFrame#VoxelAdvancedSection QWidget#SectionBody { "
             "background: transparent; border: none; }"
+            "QScrollArea#VoxelDisplayScroll, QScrollArea#VoxelDisplayScroll > QWidget > QWidget { "
+            "background: transparent; border: none; }"
         )
-        voxel_panel_shadow = QtWidgets.QGraphicsDropShadowEffect(self.voxel_display_panel)
-        voxel_panel_shadow.setBlurRadius(24.0)
-        voxel_panel_shadow.setOffset(0.0, 5.0)
-        voxel_panel_shadow.setColor(QtGui.QColor(0, 0, 0, 145))
-        self.voxel_display_panel.setGraphicsEffect(voxel_panel_shadow)
+        if sys.platform != "darwin":
+            voxel_panel_shadow = QtWidgets.QGraphicsDropShadowEffect(
+                self.voxel_display_panel
+            )
+            voxel_panel_shadow.setBlurRadius(24.0)
+            voxel_panel_shadow.setOffset(0.0, 5.0)
+            voxel_panel_shadow.setColor(QtGui.QColor(0, 0, 0, 145))
+            self.voxel_display_panel.setGraphicsEffect(voxel_panel_shadow)
         voxel_panel_layout = QtWidgets.QVBoxLayout(self.voxel_display_panel)
         voxel_panel_layout.setContentsMargins(12, 9, 12, 11)
         voxel_panel_layout.setSpacing(5)
         voxel_overlay_title = QtWidgets.QLabel("Voxel and display")
         voxel_overlay_title.setStyleSheet("font-weight: 650; font-size: 14px;")
         voxel_panel_layout.addWidget(voxel_overlay_title)
-        self.voxel_display_overlay_body.setParent(self.voxel_display_panel)
+
+        self.voxel_display_scroll = QtWidgets.QScrollArea(self.voxel_display_panel)
+        self.voxel_display_scroll.setObjectName("VoxelDisplayScroll")
+        self.voxel_display_scroll.setWidgetResizable(True)
+        self.voxel_display_scroll.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.voxel_display_scroll.viewport().setAttribute(QtCore.Qt.WA_StyledBackground, False)
+        self.voxel_display_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.voxel_display_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.voxel_display_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.voxel_display_scroll.setMinimumHeight(80)
+        self.voxel_display_scroll.setStyleSheet(
+            "QScrollArea#VoxelDisplayScroll { background: transparent; border: none; } "
+            "QScrollArea#VoxelDisplayScroll QWidget#qt_scrollarea_viewport { background: transparent; }"
+        )
+        self.voxel_display_scroll_contents = QtWidgets.QWidget()
+        self.voxel_display_scroll_contents.setObjectName("VoxelDisplayScrollContents")
+        self.voxel_display_scroll_contents.setAttribute(QtCore.Qt.WA_StyledBackground, False)
+        voxel_scroll_layout = QtWidgets.QVBoxLayout(self.voxel_display_scroll_contents)
+        voxel_scroll_layout.setContentsMargins(0, 0, 4, 0)
+        voxel_scroll_layout.setSpacing(5)
+        voxel_scroll_layout.setSizeConstraint(QtWidgets.QLayout.SetMinAndMaxSize)
+        self.voxel_display_overlay_body.setParent(self.voxel_display_scroll_contents)
         self.voxel_display_overlay_body.show()
-        voxel_panel_layout.addWidget(self.voxel_display_overlay_body)
+        voxel_scroll_layout.addWidget(self.voxel_display_overlay_body)
         self.auto_detection_overlay_section = CollapsibleSection(
             "Auto detection",
-            self.voxel_display_panel,
+            self.voxel_display_scroll_contents,
         )
         self.auto_detection_overlay_section.setObjectName("OverlayAutoDetectionSection")
         overlay_auto_layout = QtWidgets.QVBoxLayout(
@@ -5392,7 +5635,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_detection_overlay_section.expandedChanged.connect(
             self._schedule_voxel_panel_resize
         )
-        voxel_panel_layout.addWidget(self.auto_detection_overlay_section)
+        voxel_scroll_layout.addWidget(self.auto_detection_overlay_section)
+        voxel_scroll_layout.addStretch(1)
+        self.voxel_display_scroll.setWidget(self.voxel_display_scroll_contents)
+        voxel_panel_layout.addWidget(self.voxel_display_scroll, 1)
+        self.voxel_display_resize_handle = PanelHeightResizeHandle(
+            self.voxel_display_panel,
+            self.voxel_display_panel,
+        )
+        self.voxel_display_resize_handle.heightRequested.connect(
+            self._resize_voxel_panel_from_handle
+        )
+        self.voxel_display_resize_handle.resizeFinished.connect(
+            self._finish_voxel_panel_resize
+        )
+        voxel_panel_layout.addWidget(self.voxel_display_resize_handle)
         voxel_form.setContentsMargins(0, 2, 0, 0)
         voxel_form.setVerticalSpacing(6)
         voxel_form.setHorizontalSpacing(8)
@@ -5405,17 +5662,37 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.ellipsoid_visibility_button,
             self.center_visibility_button,
             self.fine_shape_visibility_button,
-            self.fine_shape_surface_color_button,
         ):
-            compact_button.setMinimumWidth(132)
-            compact_button.setMaximumWidth(168)
-            compact_button.setMinimumHeight(28)
+            compact_button.setFixedSize(58, 26)
             compact_button.setSizePolicy(
                 QtWidgets.QSizePolicy.Fixed,
                 QtWidgets.QSizePolicy.Fixed,
             )
+        self.fine_shape_surface_color_button.setMinimumWidth(132)
+        self.fine_shape_surface_color_button.setMaximumWidth(168)
+        self.fine_shape_surface_color_button.setMinimumHeight(28)
+        self.fine_shape_surface_color_button.setSizePolicy(
+            QtWidgets.QSizePolicy.Fixed,
+            QtWidgets.QSizePolicy.Fixed,
+        )
+        self._sync_compact_display_toggle(
+            self.ellipsoid_visibility_button,
+            True,
+            "shell display",
+        )
+        self._sync_compact_display_toggle(
+            self.center_visibility_button,
+            True,
+            "center display",
+        )
+        self._sync_compact_display_toggle(
+            self.fine_shape_visibility_button,
+            False,
+            "FineShape display",
+        )
         self.voxel_display_panel.setVisible(voxel_panel_open)
         self._sync_auto_detection_overlay()
+        self.viewer_host.resized.connect(self._schedule_voxel_panel_resize)
         QtCore.QTimer.singleShot(0, self._resize_voxel_display_panel)
 
         self.workspace_camera_button = CameraViewToolButton(self.viewer_host)
@@ -5568,6 +5845,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.voxel_display_panel,
             self.dimension_mode_button,
         )
+        if voxel_panel_open:
+            QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
         self._refresh_voxel_display_toggle()
         self._refresh_dataset_display_toggle()
         self.rotation_mode_feedback = QtWidgets.QLabel(self.viewer_host)
@@ -5776,6 +6055,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Hide timeline controls" if expanded else "Show timeline controls"
         )
         self.viewer_host.position_bottom_overlay_widgets()
+        self._schedule_voxel_panel_resize()
 
     def _show_rotation_mode_feedback(self, text: str, duration_ms: int) -> None:
         if not hasattr(self, "rotation_mode_feedback"):
@@ -6355,14 +6635,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         else None
                     )
                 self._refresh_ellipsoid_shell_color_buttons()
-                self.ellipsoid_visibility_button.setChecked(
-                    bool(display.get("shells_visible", True))
+                self._sync_compact_display_toggle(
+                    self.ellipsoid_visibility_button,
+                    bool(display.get("shells_visible", True)),
+                    "shell display",
                 )
                 self.selected_shell_when_hidden_button.setChecked(
                     bool(display.get("selected_shell_when_hidden", True))
                 )
-                self.center_visibility_button.setChecked(
-                    bool(display.get("centers_visible", True))
+                self._sync_compact_display_toggle(
+                    self.center_visibility_button,
+                    bool(display.get("centers_visible", True)),
+                    "center display",
                 )
                 self.center_point_size.setValue(
                     int(display.get("center_size", self._center_point_size_value()))
@@ -7192,12 +7476,47 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._clear_gallery_result_cells()
 
     def _clear_segmentation_ground_truth(self) -> None:
+        old_source = self._segmentation_gt_source
+        old_registered_sources = {
+            path.expanduser().resolve(strict=False)
+            for entries in self._segmentation_gt_by_frame.values()
+            for path, _z_index in entries
+        }
+        if old_source is not None:
+            old_registered_sources.add(old_source.expanduser().resolve(strict=False))
+        self._pending_segmentation_jump = None
         self._segmentation_gt_source = None
         self._segmentation_gt_by_frame.clear()
         self._segmentation_gt_cache.clear()
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is not None and SEGMENTATION_GT_LAYER_NAME in layers:
             self._remove_napari_layer(SEGMENTATION_GT_LAYER_NAME)
+        if old_source is None:
+            return
+
+        def belongs_to_cleared_seg(value: object) -> bool:
+            text = str(value or "").strip()
+            if not text:
+                return False
+            try:
+                return Path(text).expanduser().resolve(strict=False) in old_registered_sources
+            except (OSError, RuntimeError, ValueError):
+                return False
+
+        if belongs_to_cleared_seg(getattr(self, "_annotation_source", None)):
+            self._annotation_source = None
+        if hasattr(self, "annotation_source_path") and belongs_to_cleared_seg(
+            self.annotation_source_path.text()
+        ):
+            self.annotation_source_path.clear()
+            self.annotation_source_path.setToolTip("")
+        if hasattr(self, "settings") and belongs_to_cleared_seg(
+            self.settings.value(DROSOPHILA_ANNOTATION_SETTINGS_KEY, "")
+        ):
+            self.settings.remove(DROSOPHILA_ANNOTATION_SETTINGS_KEY)
+            self.settings.sync()
+        self._update_annotation_source_status()
+        self._refresh_gt_visibility_button()
 
     def _jump_to_segmentation_location(self, frame: int, z_index: int | None) -> None:
         matching_index = next(
@@ -7212,24 +7531,71 @@ class InitialStateBuilder(QtWidgets.QWidget):
             raise ValueError(
                 f"Segmentation frame {frame} is not present in the open raw TIFF sequence."
             )
+        self._pending_segmentation_jump = (
+            self._sequence_load_generation,
+            matching_index,
+            z_index,
+        )
         self.set_sequence_index(matching_index)
         if self.napari_viewer is None:
             self.open_napari_adjuster()
         if self.napari_viewer is None:
             return
+        self._finish_pending_segmentation_jump(
+            self._sequence_load_generation,
+            matching_index,
+        )
+
+    def _finish_pending_segmentation_jump(self, generation: int, index: int) -> bool:
+        """Apply Z only after the requested full-resolution raw frame is loaded."""
+
+        pending = self._pending_segmentation_jump
+        if pending is None or pending[:2] != (int(generation), int(index)):
+            return False
+        if (
+            int(index) != self.current_volume_index
+            or int(index) != self._loaded_volume_index
+            or self.napari_viewer is None
+            or self.volume is None
+        ):
+            return False
+        _pending_generation, _pending_index, z_index = pending
         dims = self.napari_viewer.dims
-        dims.ndisplay = 2
+        dims.ndisplay = 2 if z_index is not None else 3
         if z_index is not None:
+            z_count = int(self.volume.shape[-3])
+            if not 0 <= int(z_index) < z_count:
+                raise ValueError(
+                    f"SEG Z slice {z_index} is outside raw frame range 0..{z_count - 1}."
+                )
             current_step = tuple(getattr(dims, "current_step", ()))
             if len(current_step) >= 3:
                 dims.set_current_step(len(current_step) - 3, int(z_index))
+        self._pending_segmentation_jump = None
+        return True
+
+    def _apply_pending_segmentation_jump_safely(
+        self,
+        generation: int,
+        index: int,
+    ) -> None:
+        """Complete a queued jump without letting a UI callback raise."""
+
+        try:
+            self._finish_pending_segmentation_jump(generation, index)
+        except Exception:
+            self._pending_segmentation_jump = None
+            self._log_napari_error(
+                "finish_pending_segmentation_jump",
+                traceback.format_exc(),
+            )
 
     @staticmethod
     def _segmentation_tiff_identity(path: Path) -> tuple[int | None, int | None]:
         """Return CTC frame and Z indices without inventing missing dimensions."""
 
         match = re.fullmatch(
-            r"man_seg_(\d+)(?:_(\d+))?",
+            r"man_seg_?(\d+)(?:_(\d+))?",
             path.stem,
             flags=re.IGNORECASE,
         )
@@ -7239,12 +7605,65 @@ class InitialStateBuilder(QtWidgets.QWidget):
         z_index = int(match.group(2)) if match.group(2) is not None else None
         return frame, z_index
 
-    def load_segmentation_ground_truth(self, source: Path) -> int:
-        """Register sparse 2D CTC masks or full 3D label TIFFs from one folder."""
+    def _validated_segmentation_ground_truth_entries(
+        self,
+        source: Path,
+    ) -> dict[int, tuple[tuple[Path, int | None], ...]]:
+        """Validate SEG files against the complete open raw sequence without mutation."""
 
         source = source.expanduser().resolve(strict=False)
         if not source.is_file():
             raise FileNotFoundError(f"Segmentation TIFF not found: {source}")
+        if not self.volume_paths or self._sequence_shape is None:
+            raise ValueError("Open the matching raw TIFF sequence before choosing SEG annotations.")
+
+        raw_shape = tuple(int(value) for value in self._sequence_shape)
+        if len(raw_shape) != 3:
+            raise ValueError(f"The open raw TIFF sequence is not ZYX data: shape={raw_shape}.")
+
+        # CTC datasets use <dataset>/<sequence>/tNNN.tif and
+        # <dataset>/<ground-truth>/SEG/man_seg_*.tif. When both sides follow
+        # that convention, compare their dataset roots as well as dimensions;
+        # two unrelated acquisitions can legitimately have identical shapes.
+        raw_parent = self.volume_paths[0].parent
+        raw_sequence_match = re.fullmatch(
+            r"(\d+)(?:_res)?",
+            raw_parent.name,
+            flags=re.IGNORECASE,
+        )
+        if source.parent.name.casefold() == "seg" and raw_sequence_match is not None:
+            segmentation_dataset_root = source.parent.parent.parent.resolve(strict=False)
+            raw_dataset_root = raw_parent.parent.resolve(strict=False)
+            if segmentation_dataset_root != raw_dataset_root:
+                raise ValueError(
+                    "The selected SEG folder belongs to a different CTC dataset than the "
+                    "open raw TIFF sequence."
+                )
+            annotation_sequence_match = re.fullmatch(
+                r"(\d+)_(?:gt|st)",
+                source.parent.parent.name,
+                flags=re.IGNORECASE,
+            )
+            if (
+                annotation_sequence_match is not None
+                and int(annotation_sequence_match.group(1))
+                != int(raw_sequence_match.group(1))
+            ):
+                raise ValueError(
+                    f"The open raw CTC sequence is {raw_parent.name}, but the selected "
+                    f"SEG folder belongs to {source.parent.parent.name}. Choose its matching "
+                    "sequence GT or ST folder."
+                )
+        raw_frame_indices: dict[int, int] = {}
+        for index, raw_path in enumerate(self.volume_paths):
+            frame = _frame_number_from_path(raw_path, index)
+            if frame in raw_frame_indices:
+                raise ValueError(
+                    f"The open raw TIFF sequence contains duplicate frame number {frame}; "
+                    "SEG annotations cannot be matched unambiguously."
+                )
+            raw_frame_indices[frame] = index
+
         import tifffile
 
         candidates = [
@@ -7252,7 +7671,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for path in sorted(source.parent.glob("*.tif*"))
             if not path.name.startswith("._")
         ]
-        registered: dict[int, tuple[Path, int | None]] = {}
+        registered: dict[int, list[tuple[Path, int | None]]] = {}
         for path in candidates:
             frame, z_index = self._segmentation_tiff_identity(path)
             if frame is None:
@@ -7261,31 +7680,102 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 shape = tuple(int(value) for value in tif.series[0].shape)
                 dtype = np.dtype(tif.series[0].dtype)
             if len(shape) not in (2, 3) or not np.issubdtype(dtype, np.integer):
-                continue
-            if len(shape) == 2 and z_index is None:
                 raise ValueError(
-                    f"{path.name} is a single 2D label image but its Z slice is not encoded "
-                    "in the filename. Expected man_seg_FRAME_Z.tif."
+                    f"{path.name} must contain a 2D or 3D integer label image; "
+                    f"got shape={shape}, dtype={dtype}."
                 )
-            registered[frame] = (path, z_index if len(shape) == 2 else None)
+            if frame not in raw_frame_indices:
+                raise ValueError(
+                    f"SEG frame {frame} from {path.name} is not present in the open raw "
+                    "TIFF sequence. Choose annotations from the same dataset."
+                )
+            if len(shape) == 2:
+                if shape != raw_shape[-2:]:
+                    raise ValueError(
+                        f"SEG size {shape} does not match open raw sequence XY "
+                        f"{raw_shape[-2:]}. Choose annotations from the same dataset."
+                    )
+                if z_index is None:
+                    if raw_shape[0] == 1:
+                        z_index = 0
+                    else:
+                        raise ValueError(
+                            f"{path.name} is a single 2D label image but its Z slice is not "
+                            "encoded in the filename. Expected man_seg_FRAME_Z.tif for a "
+                            "multi-slice raw frame."
+                        )
+                if z_index is None or not 0 <= int(z_index) < raw_shape[0]:
+                    raise ValueError(
+                        f"SEG Z slice {z_index} from {path.name} is outside the open raw "
+                        f"sequence range 0..{raw_shape[0] - 1}."
+                    )
+                entry = (path, int(z_index))
+            else:
+                if z_index is not None:
+                    raise ValueError(
+                        f"{path.name} is a 3D label volume but its filename also encodes "
+                        "a Z slice. Use man_segFRAME.tif or man_seg_FRAME.tif without a "
+                        "_Z suffix for a full 3D SEG volume."
+                    )
+                if shape != raw_shape:
+                    raise ValueError(
+                        f"3D SEG shape {shape} does not match open raw sequence ZYX "
+                        f"{raw_shape}. Choose annotations from the same dataset."
+                    )
+                entry = (path, None)
+            registered.setdefault(frame, []).append(entry)
         if not registered:
             raise ValueError(
                 "No compatible segmentation TIFF was found. Expected integer labels in a "
                 "2D man_seg_FRAME_Z.tif or a 3D man_seg_FRAME.tif."
             )
+        if not any(path == source for entries in registered.values() for path, _z in entries):
+            raise ValueError(
+                f"{source.name} is not a compatible man_seg_FRAME_Z.tif or "
+                "man_seg_FRAME.tif annotation."
+            )
+        return {
+            frame: tuple(
+                sorted(
+                    entries,
+                    key=lambda entry: (
+                        -1 if entry[1] is None else int(entry[1]),
+                        entry[0].name.casefold(),
+                    ),
+                )
+            )
+            for frame, entries in registered.items()
+        }
+
+    def load_segmentation_ground_truth(self, source: Path) -> int:
+        """Register validated sparse 2D masks or full 3D label TIFFs."""
+
+        source = source.expanduser().resolve(strict=False)
+        registered = self._validated_segmentation_ground_truth_entries(source)
+
+        # All validation above is deliberately read-only. Preserve the current
+        # usable GT if the newly chosen folder belongs to another dataset.
+        if self._gallery_result_source is not None:
+            self._unload_annotation_source()
+        elif len(self._gallery_gt_points_tzyx):
+            self._clear_gallery_ground_truth()
         self._clear_segmentation_ground_truth()
         self._segmentation_gt_source = source
         self._segmentation_gt_by_frame = registered
         self._gt_annotation_visible = True
         self._set_annotation_source_path(source, persist=True)
-        self._sync_segmentation_ground_truth_layer()
-        selected_frame, selected_z = self._segmentation_tiff_identity(source)
+        selected_frame, _filename_z = self._segmentation_tiff_identity(source)
         if selected_frame is not None:
+            selected_z = next(
+                z_index
+                for path, z_index in registered[selected_frame]
+                if path == source
+            )
             self._jump_to_segmentation_location(selected_frame, selected_z)
             self._sync_segmentation_ground_truth_layer()
         self._refresh_gt_visibility_button()
         self._update_annotation_source_status()
-        return len(registered)
+        return sum(len(entries) for entries in registered.values())
 
     def _read_segmentation_ground_truth(self, path: Path) -> np.ndarray:
         cached = self._segmentation_gt_cache.pop(path, None)
@@ -7307,101 +7797,186 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _segmentation_outline_color(self) -> np.ndarray:
         color = QtGui.QColor(self._segmentation_gt_color_hex or "#36D7FF")
         return np.asarray(
-            (color.redF(), color.greenF(), color.blueF(), self._segmentation_gt_opacity),
+            (color.redF(), color.greenF(), color.blueF(), 1.0),
             dtype=float,
         )
 
     @staticmethod
     def _segmentation_outline_paths(labels: np.ndarray, z_index: int) -> list[np.ndarray]:
+        """Return ordered subpixel contours; never treat mask interiors as polygons."""
+
+        from scipy.ndimage import binary_fill_holes
+        from skimage.measure import find_contours
+
         paths: list[np.ndarray] = []
         for label_id in np.unique(labels):
             if int(label_id) == 0:
                 continue
-            binary = (labels == label_id).astype(np.uint8)
-            if cv2 is not None:
-                contours, _hierarchy = cv2.findContours(
-                    binary,
-                    cv2.RETR_EXTERNAL,
-                    cv2.CHAIN_APPROX_SIMPLE,
-                )
-                for contour in contours:
-                    xy = contour[:, 0, :]
-                    if len(xy) >= 3:
-                        paths.append(
-                            np.column_stack(
-                                (
-                                    np.full(len(xy), float(z_index)),
-                                    xy[:, 1].astype(float),
-                                    xy[:, 0].astype(float),
-                                )
-                            )
-                        )
-                continue
-            # Fallback keeps the exact mask visible if OpenCV is unavailable.
-            yy, xx = np.nonzero(binary)
-            if len(xx) >= 3:
+            # Padding closes objects that touch an image edge. Coordinates are
+            # shifted back into the original raw YX system afterwards.
+            binary = np.pad(binary_fill_holes(labels == label_id), 1, mode="constant")
+            for contour_yx in find_contours(
+                binary.astype(np.uint8),
+                0.5,
+                fully_connected="high",
+            ):
+                contour_yx = np.asarray(contour_yx, dtype=np.float32) - 1.0
+                if len(contour_yx) < 3:
+                    continue
+                if not np.allclose(contour_yx[0], contour_yx[-1]):
+                    contour_yx = np.vstack((contour_yx, contour_yx[0]))
                 paths.append(
-                    np.column_stack((np.full(len(xx), float(z_index)), yy, xx))
+                    np.column_stack(
+                        (
+                            np.full(len(contour_yx), float(z_index), dtype=np.float32),
+                            contour_yx,
+                        )
+                    )
                 )
         return paths
+
+    @staticmethod
+    def _segmentation_outline_mesh(
+        paths: list[np.ndarray],
+        *,
+        width: float = 0.70,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Build an XY ribbon whose every vertex remains on the exact source Z."""
+
+        vertices: list[np.ndarray] = []
+        faces: list[np.ndarray] = []
+        half_width = max(0.05, float(width) / 2.0)
+        vertex_offset = 0
+        for raw_path in paths:
+            path = np.asarray(raw_path, dtype=np.float32)
+            if path.ndim != 2 or path.shape[1] != 3 or len(path) < 3:
+                continue
+            if np.allclose(path[0], path[-1]):
+                path = path[:-1]
+            if len(path) < 3:
+                continue
+            keep = np.ones(len(path), dtype=bool)
+            keep[1:] = np.any(np.diff(path, axis=0) != 0, axis=1)
+            path = path[keep]
+            if len(path) < 3:
+                continue
+
+            yx = path[:, 1:3]
+            tangent = np.roll(yx, -1, axis=0) - np.roll(yx, 1, axis=0)
+            tangent_norm = np.linalg.norm(tangent, axis=1)
+            degenerate = tangent_norm < 1e-6
+            if np.any(degenerate):
+                tangent[degenerate] = (
+                    np.roll(yx, -1, axis=0) - yx
+                )[degenerate]
+                tangent_norm = np.linalg.norm(tangent, axis=1)
+            valid = tangent_norm >= 1e-6
+            if not np.all(valid):
+                path = path[valid]
+                yx = yx[valid]
+                tangent = tangent[valid]
+                tangent_norm = tangent_norm[valid]
+            if len(path) < 3:
+                continue
+            tangent /= tangent_norm[:, None]
+            normals = np.column_stack((-tangent[:, 1], tangent[:, 0]))
+            left_yx = yx + normals * half_width
+            right_yx = yx - normals * half_width
+            ribbon_vertices = np.empty((len(path) * 2, 3), dtype=np.float32)
+            ribbon_vertices[0::2, 0] = path[:, 0]
+            ribbon_vertices[1::2, 0] = path[:, 0]
+            ribbon_vertices[0::2, 1:3] = left_yx
+            ribbon_vertices[1::2, 1:3] = right_yx
+            vertices.append(ribbon_vertices)
+
+            path_faces = np.empty((len(path) * 2, 3), dtype=np.int32)
+            for point_index in range(len(path)):
+                next_index = (point_index + 1) % len(path)
+                left = vertex_offset + point_index * 2
+                right = left + 1
+                next_left = vertex_offset + next_index * 2
+                next_right = next_left + 1
+                path_faces[point_index * 2] = (left, next_left, right)
+                path_faces[point_index * 2 + 1] = (right, next_left, next_right)
+            faces.append(path_faces)
+            vertex_offset += len(ribbon_vertices)
+
+        if not vertices:
+            return (
+                np.empty((0, 3), dtype=np.float32),
+                np.empty((0, 3), dtype=np.int32),
+            )
+        return np.concatenate(vertices, axis=0), np.concatenate(faces, axis=0)
 
     def _sync_segmentation_ground_truth_layer(self) -> None:
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is None:
             return
         frame = int(self.frame_spin.value()) if hasattr(self, "frame_spin") else 0
-        entry = self._segmentation_gt_by_frame.get(frame)
-        if entry is None or not self._gt_annotation_visible:
+        entries = self._segmentation_gt_by_frame.get(frame)
+        raw_frame_ready = self._loaded_volume_index == self.current_volume_index
+        if entries is None or not self._gt_annotation_visible or not raw_frame_ready:
             if SEGMENTATION_GT_LAYER_NAME in layers:
                 self._set_layer_attr_if_changed(
                     layers[SEGMENTATION_GT_LAYER_NAME], "visible", False
                 )
             return
-        path, z_index = entry
-        labels = self._read_segmentation_ground_truth(path)
         outline_paths: list[np.ndarray] = []
-        if labels.ndim == 2:
-            if self.volume is None:
-                return
-            z_count, y_count, x_count = self.volume.shape[-3:]
-            if labels.shape != (y_count, x_count):
-                raise ValueError(
-                    f"SEG size {labels.shape} does not match raw frame XY {(y_count, x_count)}."
-                )
-            if z_index is None or not 0 <= z_index < z_count:
-                raise ValueError(
-                    f"SEG Z slice {z_index} is outside raw frame range 0..{z_count - 1}."
-                )
-            outline_paths = self._segmentation_outline_paths(labels, z_index)
-        else:
-            for plane_index in range(labels.shape[0]):
-                if np.any(labels[plane_index]):
-                    outline_paths.extend(
-                        self._segmentation_outline_paths(labels[plane_index], plane_index)
-                    )
+        for path, z_index in entries:
+            labels = self._read_segmentation_ground_truth(path)
+            if labels.ndim == 2:
+                if z_index is None:
+                    continue
+                outline_paths.extend(self._segmentation_outline_paths(labels, z_index))
+            else:
+                for plane_index in range(labels.shape[0]):
+                    if np.any(labels[plane_index]):
+                        outline_paths.extend(
+                            self._segmentation_outline_paths(labels[plane_index], plane_index)
+                        )
+        vertices, faces = self._segmentation_outline_mesh(outline_paths)
         edge_color = self._segmentation_outline_color()
-        if SEGMENTATION_GT_LAYER_NAME in layers:
-            layer = layers[SEGMENTATION_GT_LAYER_NAME]
-            layer.data = outline_paths
-            self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
-            self._set_layer_attr_if_changed(layer, "edge_color", edge_color)
-            self._set_layer_attr_if_changed(layer, "opacity", self._segmentation_gt_opacity)
-            self._set_layer_attr_if_changed(layer, "visible", True)
+        vertex_colors = np.repeat(edge_color[None, :], len(vertices), axis=0)
+        if not len(vertices) or not len(faces):
+            if SEGMENTATION_GT_LAYER_NAME in layers:
+                self._set_layer_attr_if_changed(
+                    layers[SEGMENTATION_GT_LAYER_NAME], "visible", False
+                )
             return
-        if not outline_paths:
-            return
-        layer = self.napari_viewer.add_shapes(
-            outline_paths,
-            shape_type="polygon",
-            name=SEGMENTATION_GT_LAYER_NAME,
-            scale=self._layer_scale(),
-            edge_color=edge_color,
-            edge_width=1.4,
-            face_color=np.asarray((0.0, 0.0, 0.0, 0.0), dtype=float),
-            opacity=self._segmentation_gt_opacity,
-        )
-        layer.editable = False
+
+        layer = layers[SEGMENTATION_GT_LAYER_NAME] if SEGMENTATION_GT_LAYER_NAME in layers else None
+        if layer is not None and hasattr(layer, "vertex_colors"):
+            try:
+                layer.vertex_colors = None
+                layer.data = (vertices, faces)
+                layer.vertex_colors = vertex_colors
+                self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
+                self._set_layer_attr_if_changed(layer, "opacity", self._segmentation_gt_opacity)
+                self._set_layer_attr_if_changed(layer, "visible", True)
+                return
+            except Exception:
+                self._remove_napari_layer(SEGMENTATION_GT_LAYER_NAME)
+        elif layer is not None:
+            # Replace the old Shapes implementation so its 3D edge extrusion
+            # cannot survive an in-process source reload.
+            self._remove_napari_layer(SEGMENTATION_GT_LAYER_NAME)
+
+        surface_kwargs = {
+            "name": SEGMENTATION_GT_LAYER_NAME,
+            "scale": self._layer_scale(),
+            "vertex_colors": vertex_colors,
+            "opacity": self._segmentation_gt_opacity,
+            "shading": "none",
+            "blending": "translucent",
+        }
+        try:
+            layer = self.napari_viewer.add_surface((vertices, faces), **surface_kwargs)
+        except TypeError:
+            surface_kwargs.pop("shading", None)
+            surface_kwargs.pop("blending", None)
+            layer = self.napari_viewer.add_surface((vertices, faces), **surface_kwargs)
         self._set_layer_mode(layer, "pan_zoom")
+        self._set_layer_attr_if_changed(layer, "visible", True)
 
     def set_segmentation_gt_opacity(self, value: int) -> None:
         self._segmentation_gt_opacity = float(value) / 100.0
@@ -7809,6 +8384,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if hasattr(self, "sequence_overlay_toggle"):
             self.sequence_overlay_toggle.setVisible(count > 1 or is_2d)
             self.viewer_host.position_bottom_overlay_widgets()
+            self._schedule_voxel_panel_resize()
         self.sequence_play_button.setEnabled(count > 1)
         self.sequence_previous_button.setEnabled(count > 1)
         self.sequence_next_button.setEnabled(count > 1)
@@ -7882,6 +8458,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self.volume_paths:
             return
         target = min(max(0, int(index)), len(self.volume_paths) - 1)
+        pending_segmentation_jump = self._pending_segmentation_jump
+        if pending_segmentation_jump is not None and pending_segmentation_jump[1] != target:
+            self._pending_segmentation_jump = None
         if self._sequence_preview_visible and not self._sequence_playback_active:
             self._sequence_preview_session += 1
             self._sequence_restore_request = None
@@ -7977,6 +8556,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         if error is not None:
             if index == self.current_volume_index:
+                if self._pending_segmentation_jump is not None and (
+                    self._pending_segmentation_jump[:2] == (generation, index)
+                ):
+                    self._pending_segmentation_jump = None
                 failed_path = self.volume_paths[index]
                 self._auto_detect_after_sequence_restore = False
                 if hasattr(self, "auto_detect_button"):
@@ -7997,6 +8580,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.volume = volume
         self._loaded_volume_index = index
         self._cached_base.clear()
+        self._apply_pending_segmentation_jump_safely(generation, index)
+        self._sync_segmentation_ground_truth_layer()
         volume_layer = self._napari_volume_layer()
         if volume_layer is not None and not self._sequence_preview_visible:
             self._set_layer_attr_if_changed(
@@ -8055,6 +8640,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_slider.blockSignals(False)
         self._update_sequence_frame_label()
         self._sync_napari_time_step(index)
+        self._sync_segmentation_ground_truth_layer()
 
     def _sync_napari_time_step(self, index: int) -> None:
         if (
@@ -8510,15 +9096,42 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Cell results or annotations (*.csv *.txt *.tif *.tiff);;All files (*)",
         )
         if path:
+            chosen_path = Path(path)
+            segmentation_frame, _segmentation_z = self._segmentation_tiff_identity(
+                chosen_path
+            )
+            if (
+                chosen_path.suffix.lower() in TIFF_EXTENSIONS
+                and (
+                    segmentation_frame is not None
+                    or chosen_path.parent.name.casefold() == "seg"
+                )
+            ):
+                try:
+                    count = self.load_segmentation_ground_truth(chosen_path)
+                    frames = sorted(self._segmentation_gt_by_frame)
+                    QtWidgets.QMessageBox.information(
+                        self,
+                        "Segmentation GT loaded",
+                        f"Loaded {count} segmentation TIFF annotations for frames "
+                        f"{', '.join(str(frame) for frame in frames)}.\n\n"
+                        "Each 2D man_seg_FRAME_Z TIFF is drawn as a true zero-Z-thickness "
+                        "outline on its exact raw slice. A multi-page man_seg_FRAME TIFF "
+                        "is displayed as its full 3D label volume.",
+                    )
+                except Exception as exc:
+                    self._log_napari_error("load_segmentation_ground_truth", traceback.format_exc())
+                    QtWidgets.QMessageBox.warning(self, "Cannot load segmentation GT", str(exc))
+                return
             self._clear_segmentation_ground_truth()
             if len(self._gallery_gt_points_tzyx):
                 self._clear_gallery_ground_truth()
             if self._gallery_result_source is not None:
                 self._unload_annotation_source()
-            self._set_annotation_source_path(Path(path), persist=True)
-            if Path(path).suffix.lower() == ".csv":
+            self._set_annotation_source_path(chosen_path, persist=True)
+            if chosen_path.suffix.lower() == ".csv":
                 try:
-                    count = self.load_gallery_result_cells_csv(Path(path))
+                    count = self.load_gallery_result_cells_csv(chosen_path)
                     frames = len(self._gallery_result_frame_indices)
                     QtWidgets.QMessageBox.information(
                         self,
@@ -8530,21 +9143,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 except Exception as exc:
                     self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
                     QtWidgets.QMessageBox.warning(self, "Cannot load cells.csv", str(exc))
-            elif Path(path).suffix.lower() in TIFF_EXTENSIONS:
-                try:
-                    count = self.load_segmentation_ground_truth(Path(path))
-                    frames = sorted(self._segmentation_gt_by_frame)
-                    QtWidgets.QMessageBox.information(
-                        self,
-                        "Segmentation GT loaded",
-                        f"Loaded {count} segmentation TIFF annotations for frames "
-                        f"{', '.join(str(frame) for frame in frames)}.\n\n"
-                        "A 2D man_seg_FRAME_Z TIFF is kept on its exact raw Z slice. "
-                        "A multi page man_seg_FRAME TIFF is displayed as its full 3D label volume.",
-                    )
-                except Exception as exc:
-                    self._log_napari_error("load_segmentation_ground_truth", traceback.format_exc())
-                    QtWidgets.QMessageBox.warning(self, "Cannot load segmentation GT", str(exc))
 
     def _annotation_source_edited(self) -> None:
         text = self.annotation_source_path.text().strip()
@@ -8619,6 +9217,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sync_auto_detection_overlay()
             return
         frame = self.frame_spin.value() if hasattr(self, "frame_spin") else 0
+        segmentation_frame, _segmentation_z = self._segmentation_tiff_identity(source_path)
+        if (
+            segmentation_frame is not None
+            or source_path.parent.name.casefold() == "seg"
+        ):
+            self.annotation_source_status.setText(
+                "Segmentation TIFF sources are display GT only; TRA annotation matching "
+                "is disabled for this source"
+            )
+            self._sync_auto_detection_overlay()
+            return
         mask_path = resolve_annotation_mask_path(source_text, frame)
         if not self.annotation_match_checkbox.isChecked():
             self.annotation_source_status.setText("Annotation matching is off; all detections will remain available")
@@ -8631,12 +9240,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_auto_detection_overlay()
 
     def _annotation_matching_requested(self) -> bool:
-        return bool(
-            hasattr(self, "annotation_match_checkbox")
-            and self.annotation_match_checkbox.isChecked()
-            and self.annotation_source_path.text().strip()
-            and Path(self.annotation_source_path.text().strip()).suffix.lower() != ".csv"
+        if (
+            not hasattr(self, "annotation_match_checkbox")
+            or not self.annotation_match_checkbox.isChecked()
+            or self._segmentation_gt_source is not None
+        ):
+            return False
+        source_text = self.annotation_source_path.text().strip()
+        if not source_text:
+            return False
+        source_path = Path(source_text).expanduser()
+        if source_path.suffix.lower() == ".csv":
+            return False
+        # SEG masks and TRA masks are distinct CTC annotation products. Even
+        # a manually typed SEG path must never be resolved to a sibling
+        # man_trackNNN.tif for nearest-detection filtering.
+        segmentation_frame, _segmentation_z = InitialStateBuilder._segmentation_tiff_identity(
+            source_path
         )
+        return segmentation_frame is None and source_path.parent.name.casefold() != "seg"
 
     def _refresh_auto_detect_config_menu(self) -> None:
         candidates = self._auto_detect_config_candidates()
@@ -9137,14 +9759,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.setMinimumWidth(700)
         dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose, False)
         dialog.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        dialog.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        dialog.setAutoFillBackground(False)
         dialog.setWindowModality(QtCore.Qt.ApplicationModal)
         dialog.setWindowFlags(dialog.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
+        dialog.setStyleSheet(
+            "QDialog#AutoDetectBusyDialog { background: transparent; }"
+        )
         layout = QtWidgets.QVBoxLayout(dialog)
         layout.setContentsMargins(10, 10, 10, 10)
         glass = QtWidgets.QFrame(dialog)
         glass.setObjectName("AutoDetectGlassPanel")
+        glass.setAttribute(QtCore.Qt.WA_NativeWindow, True)
+        glass.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        glass.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        glass.setAutoFillBackground(False)
         glass.setStyleSheet(
-            "QFrame#AutoDetectGlassPanel { background: rgba(20, 13, 38, 112); "
+            "QFrame#AutoDetectGlassPanel { background: rgba(20, 13, 38, 34); "
             "border: 1px solid rgba(202, 151, 255, 145); border-radius: 18px; } "
             "QLabel { background: transparent; color: rgba(250, 247, 255, 242); border: 0; } "
             "QLabel#AutoDetectDialogTitle { font-size: 20px; font-weight: 700; } "
@@ -9193,7 +9824,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_busy_stage(0, message)
         self._append_auto_log(message)
         dialog.show()
-        apply_macos_vibrancy(dialog)
+        QtWidgets.QApplication.processEvents()
+        glass_result = apply_macos_vibrancy(glass)
+        if glass_result == 2:
+            self._append_auto_log(
+                "Native glass result=2: macOS NSGlassEffectView Liquid Glass is active."
+            )
+        elif glass_result == 1:
+            self._append_auto_log(
+                "Native glass result=1: NSVisualEffectView compatibility blur is active."
+            )
+        else:
+            self._append_auto_log(
+                "ERROR: Native glass result=0: installation failed; see the launcher log."
+            )
         QtWidgets.QApplication.processEvents()
 
     def _set_busy_stage(self, index: int, message: str | None = None) -> None:
@@ -10194,9 +10838,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         if surface_loaded and spec is not None and not spec.surface_show_labels:
             self._set_layer_attr_if_changed(layer, "visible", False)
+        fine_shape_visible = any(
+            bool(self.napari_viewer.layers[layer_name].visible)
+            for layer_name in (FINE_SHAPE_LAYER_NAME, FINE_SHAPE_SURFACE_LAYER_NAME)
+            if layer_name in self.napari_viewer.layers
+        )
         self._fine_topology_mask_path = mask_path.resolve(strict=False)
         self.fine_shape_visibility_button.setEnabled(True)
-        self.fine_shape_visibility_button.setText("Hide FineShape 3D")
+        self._sync_compact_display_toggle(
+            self.fine_shape_visibility_button,
+            fine_shape_visible,
+            "FineShape display",
+        )
         display_kind = "triangle surface and source mask" if surface_loaded else "body and protrusion mask"
         self.fine_shape_visibility_button.setToolTip(
             f"Independent {display_kind}:\n{self._fine_topology_mask_path}"
@@ -10212,7 +10865,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._fine_topology_mask_path = None
         if hasattr(self, "fine_shape_visibility_button"):
             self.fine_shape_visibility_button.setEnabled(False)
-            self.fine_shape_visibility_button.setText("Show FineShape 3D")
+            self._sync_compact_display_toggle(
+                self.fine_shape_visibility_button,
+                False,
+                "FineShape display",
+            )
             self.fine_shape_visibility_button.setToolTip(
                 "Run a YAML with fineTopologyPrototypeEnabled: true to create this independent 3D layer."
             )
@@ -10246,8 +10903,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             ):
                 layer_visible = False
             self._set_layer_attr_if_changed(layers[layer_name], "visible", layer_visible)
-        self.fine_shape_visibility_button.setText(
-            "Hide FineShape 3D" if visible else "Show FineShape 3D"
+        self._sync_compact_display_toggle(
+            self.fine_shape_visibility_button,
+            visible,
+            "FineShape display",
         )
 
     def set_fine_shape_opacity_from_slider(self, value: int) -> None:
@@ -11480,6 +12139,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _reset_workspace_after_successful_save(self) -> None:
         self._stop_sequence_playback(restore_full=False)
         self._clear_gallery_ground_truth()
+        self._clear_segmentation_ground_truth()
         self._clear_fine_topology_layer()
         self.volume = None
         self.volume_path = None
@@ -11958,12 +12618,91 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if visible is None:
             visible = self.voxel_display_panel.isHidden()
         visible = bool(visible)
+        if not visible and self._voxel_native_glass_result in (1, 2):
+            remove_macos_vibrancy(self.voxel_display_panel)
+            self._voxel_native_glass_result = 0
+            self._voxel_native_glass_attempts = 0
         self.voxel_display_panel.setVisible(visible)
         self.voxel_display_toggle_button.setChecked(visible)
         self.settings.setValue("initializer/voxel_display_panel_open", visible)
         self.settings.sync()
         self._refresh_voxel_display_toggle()
         self._schedule_voxel_panel_resize()
+        if visible and self._voxel_native_glass_result not in (1, 2):
+            QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
+
+    def _install_voxel_display_native_glass(self) -> None:
+        """Attach packaged macOS glass after the native overlay has a parent view."""
+
+        panel = getattr(self, "voxel_display_panel", None)
+        if panel is None or not panel.isVisible():
+            return
+        if self._voxel_native_glass_result in (1, 2):
+            return
+        if self._voxel_native_glass_attempts >= 3:
+            return
+        self._voxel_native_glass_attempts += 1
+        QtWidgets.QApplication.processEvents()
+        self._voxel_native_glass_result = apply_macos_vibrancy(panel)
+        panel.setProperty("nativeGlassResult", self._voxel_native_glass_result)
+        if (
+            self._voxel_native_glass_result == 0
+            and self._voxel_native_glass_attempts < 3
+            and os.environ.get("CELL_GENESIS_APP_CONTENTS")
+        ):
+            QtCore.QTimer.singleShot(120, self._install_voxel_display_native_glass)
+
+    @staticmethod
+    def _sync_compact_display_toggle(
+        button: QtWidgets.QPushButton,
+        checked: bool,
+        accessible_label: str,
+    ) -> None:
+        """Keep compact display switches readable without replacing live controls."""
+
+        checked = bool(checked)
+        signals_were_blocked = button.blockSignals(True)
+        try:
+            button.setChecked(checked)
+            button.setText("ON" if checked else "OFF")
+        finally:
+            button.blockSignals(signals_were_blocked)
+        state = "on" if checked else "off"
+        button.setToolTip(f"Turn {accessible_label} {'off' if checked else 'on'}")
+        button.setAccessibleName(f"{accessible_label} {state}")
+        button.update()
+
+    def _voxel_panel_height_bounds(self) -> tuple[int, int]:
+        minimum_height = 180
+        if not hasattr(self, "viewer_host"):
+            return minimum_height, minimum_height
+        panel_top = self.voxel_display_panel.y() if hasattr(self, "voxel_display_panel") else 50
+        bottom_margin = 10
+        if hasattr(self, "sequence_controls") and self.sequence_controls.isVisible():
+            bottom_margin += self.sequence_controls.height() + 10
+        maximum_height = max(1, self.viewer_host.height() - panel_top - bottom_margin)
+        minimum_height = min(minimum_height, maximum_height)
+        return minimum_height, maximum_height
+
+    def _clamped_voxel_panel_height(self, requested_height: int) -> int:
+        minimum_height, maximum_height = self._voxel_panel_height_bounds()
+        return int(np.clip(int(requested_height), minimum_height, maximum_height))
+
+    def _resize_voxel_panel_from_handle(self, requested_height: int) -> None:
+        if not hasattr(self, "voxel_display_panel"):
+            return
+        clamped_height = self._clamped_voxel_panel_height(requested_height)
+        self._voxel_panel_user_height = clamped_height
+        self.voxel_display_panel.setFixedHeight(clamped_height)
+        self.viewer_host.position_top_left_widgets()
+
+    def _finish_voxel_panel_resize(self, requested_height: int) -> None:
+        self._resize_voxel_panel_from_handle(requested_height)
+        self.settings.setValue(
+            "initializer/voxel_display_panel_height",
+            int(self._voxel_panel_user_height),
+        )
+        self.settings.sync()
 
     def _schedule_voxel_panel_resize(self, *_args) -> None:
         """Wait for nested layout visibility changes before measuring the panel."""
@@ -11977,16 +12716,43 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if body_layout is not None:
             body_layout.invalidate()
             body_layout.activate()
+        scroll_contents = getattr(self, "voxel_display_scroll_contents", None)
+        scroll_contents_layout = (
+            scroll_contents.layout() if scroll_contents is not None else body_layout
+        )
+        if scroll_contents_layout is not None:
+            scroll_contents_layout.invalidate()
+            scroll_contents_layout.activate()
         panel_layout = self.voxel_display_panel.layout()
         if panel_layout is not None:
             panel_layout.invalidate()
             panel_layout.activate()
         self.voxel_display_overlay_body.updateGeometry()
+        if scroll_contents is not None:
+            scroll_contents.updateGeometry()
         self.voxel_display_panel.updateGeometry()
-        target_height = max(
-            1,
-            panel_layout.sizeHint().height() if panel_layout is not None else 1,
+        content_height = (
+            scroll_contents_layout.sizeHint().height()
+            if scroll_contents_layout is not None
+            else self.voxel_display_overlay_body.sizeHint().height()
         )
+        panel_chrome_height = (
+            panel_layout.contentsMargins().top()
+            + panel_layout.contentsMargins().bottom()
+            + self.voxel_display_resize_handle.height()
+            + 28
+            + panel_layout.spacing() * 2
+            if panel_layout is not None
+            else 58
+        )
+        natural_height = max(180, content_height + panel_chrome_height)
+        requested_height = self._voxel_panel_user_height
+        if requested_height is None:
+            requested_height = min(
+                natural_height,
+                max(180, int(round(float(self.viewer_host.height()) * 0.72))),
+            )
+        target_height = self._clamped_voxel_panel_height(requested_height)
         self.voxel_display_panel.setFixedHeight(target_height)
         self.viewer_host.position_top_left_widgets()
 
@@ -12236,6 +13002,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.volume is not None and (is_2d or len(self.volume_paths) > 1)
             )
             self.viewer_host.position_bottom_overlay_widgets()
+            self._schedule_voxel_panel_resize()
         self._sync_slice_slider_from_napari()
         return True
 
@@ -12719,13 +13486,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             centers_visible = bool(mode["centers"])
             shell_opacity = float(mode["shell_opacity"])
             center_size = int(mode["center_size"])
-            self.ellipsoid_visibility_button.setChecked(shells_visible)
-            self.ellipsoid_visibility_button.setText(
-                "Hide shells" if shells_visible else "Show shells"
+            self._sync_compact_display_toggle(
+                self.ellipsoid_visibility_button,
+                shells_visible,
+                "shell display",
             )
-            self.center_visibility_button.setChecked(centers_visible)
-            self.center_visibility_button.setText(
-                "Hide centers" if centers_visible else "Show centers"
+            self._sync_compact_display_toggle(
+                self.center_visibility_button,
+                centers_visible,
+                "center display",
             )
             self.selected_shell_when_hidden_button.setChecked(
                 bool(mode["selected_shell"])
@@ -12773,8 +13542,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     ):
                         layer_visible = False
                     self._set_layer_attr_if_changed(fine_layer, "visible", layer_visible)
-                self.fine_shape_visibility_button.setText(
-                    "Hide FineShape 3D" if fine_visible else "Show FineShape 3D"
+                self._sync_compact_display_toggle(
+                    self.fine_shape_visibility_button,
+                    fine_visible,
+                    "FineShape display",
                 )
             if shells_visible:
                 self._mark_background_rings_dirty()
@@ -12798,7 +13569,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def toggle_ellipsoid_shells(self) -> None:
         visible = self._ellipsoid_shells_visible()
-        self.ellipsoid_visibility_button.setText("Hide shells" if visible else "Show shells")
+        self._sync_compact_display_toggle(
+            self.ellipsoid_visibility_button,
+            visible,
+            "shell display",
+        )
         if self.napari_viewer is not None:
             if visible:
                 for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
@@ -12821,7 +13596,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def toggle_cell_centers(self) -> None:
         visible = self._cell_centers_visible()
-        self.center_visibility_button.setText("Hide centers" if visible else "Show centers")
+        self._sync_compact_display_toggle(
+            self.center_visibility_button,
+            visible,
+            "center display",
+        )
         self._apply_center_point_style_to_layers()
 
     def set_center_point_size_from_slider(self, value: int) -> None:
