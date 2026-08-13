@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import colorsys
 import copy
+from ctypes import c_void_p
 import hashlib
 import io
 import json
@@ -51,6 +52,45 @@ from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cache")
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/celluniverse_local_python_app_numba_cache")
+
+
+def apply_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
+    """Put the real macOS blur material behind a Qt widget, with a safe fallback."""
+
+    if sys.platform != "darwin":
+        return False
+    try:
+        import objc
+        from AppKit import (
+            NSColor,
+            NSVisualEffectBlendingModeBehindWindow,
+            NSVisualEffectMaterialHUDWindow,
+            NSVisualEffectStateActive,
+            NSVisualEffectView,
+            NSViewHeightSizable,
+            NSViewWidthSizable,
+            NSWindowBelow,
+            NSWindowTitleHidden,
+        )
+
+        native_view = objc.objc_object(c_void_p=int(widget.winId()))
+        native_window = native_view.window()
+        if native_window is None:
+            return False
+        native_window.setOpaque_(False)
+        native_window.setBackgroundColor_(NSColor.clearColor())
+        native_window.setTitlebarAppearsTransparent_(True)
+        native_window.setTitleVisibility_(NSWindowTitleHidden)
+        effect = NSVisualEffectView.alloc().initWithFrame_(native_view.bounds())
+        effect.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+        effect.setMaterial_(NSVisualEffectMaterialHUDWindow)
+        effect.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
+        effect.setState_(NSVisualEffectStateActive)
+        native_view.addSubview_positioned_relative_(effect, NSWindowBelow, None)
+        widget._cell_genesis_native_vibrancy = effect
+        return True
+    except Exception:
+        return False
 
 
 def _redirect_napari_appdirs_to_tmp() -> None:
@@ -145,6 +185,7 @@ ANNOTATION_CENTER_LAYER_NAME = "reference annotation centers"
 GALLERY_GT_LAYER_NAME = "ground truth cell centers"
 GALLERY_CELLS_CENTER_LAYER_NAME = "cells.csv result centers"
 GALLERY_CELLS_RING_LAYER_NAME = "cells.csv 3D ellipsoid outlines"
+SEGMENTATION_GT_LAYER_NAME = "segmentation GT outlines"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 FINE_SHAPE_LAYER_NAME = "FineShape 3D cell topology"
 FINE_SHAPE_SURFACE_LAYER_NAME = "FineShape 3D triangle surface"
@@ -4378,6 +4419,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_gt_points_tzyx = np.empty((0, 4), dtype=np.float32)
         self._gallery_gt_node_ids = np.empty((0,), dtype=np.uint64)
         self._gallery_gt_source: Path | None = None
+        self._segmentation_gt_source: Path | None = None
+        self._segmentation_gt_by_frame: dict[int, tuple[Path, int | None]] = {}
+        self._segmentation_gt_cache: OrderedDict[Path, np.ndarray] = OrderedDict()
+        self._segmentation_gt_opacity = 0.42
+        self._segmentation_gt_color_hex: str | None = None
         self._gallery_result_cells: list[tuple[int, ManualCell]] = []
         self._gallery_result_source: Path | None = None
         self._gt_annotation_visible = True
@@ -4836,6 +4882,41 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self._refresh_fine_shape_surface_color_button()
         voxel_form.addRow("mesh color", self.fine_shape_surface_color_button)
+        self.segmentation_gt_opacity_slider = MeasuredIntegerSlider(
+            display_scale=100.0,
+            decimals=3,
+            accessible_name="Segmentation GT opacity",
+        )
+        self.segmentation_gt_opacity_slider.setRange(0, 100)
+        self.segmentation_gt_opacity_slider.setValue(
+            int(round(self._segmentation_gt_opacity * 100.0))
+        )
+        self.segmentation_gt_opacity_slider.valueChanged.connect(
+            self.set_segmentation_gt_opacity
+        )
+        self.segmentation_gt_opacity_slider.setToolTip(
+            "Opacity of imported segmentation TIFF labels"
+        )
+        self.segmentation_gt_color_button = QtWidgets.QPushButton("Label colors")
+        self.segmentation_gt_color_button.setToolTip(
+            "Use distinct label colors or choose one display color for every segmentation region"
+        )
+        self.segmentation_gt_color_button.clicked.connect(
+            self.choose_segmentation_gt_color
+        )
+        self.segmentation_gt_color_reset_button = QtWidgets.QPushButton("Label colors")
+        self.segmentation_gt_color_reset_button.clicked.connect(
+            self.reset_segmentation_gt_color
+        )
+        self.segmentation_gt_color_reset_button.setVisible(False)
+        segmentation_color_widget = QtWidgets.QWidget()
+        segmentation_color_layout = QtWidgets.QHBoxLayout(segmentation_color_widget)
+        segmentation_color_layout.setContentsMargins(0, 0, 0, 0)
+        segmentation_color_layout.setSpacing(6)
+        segmentation_color_layout.addWidget(self.segmentation_gt_color_button, 1)
+        segmentation_color_layout.addWidget(self.segmentation_gt_color_reset_button)
+        voxel_form.addRow("SEG opacity", self.segmentation_gt_opacity_slider)
+        voxel_form.addRow("SEG color", segmentation_color_widget)
         voxel_form.addRow(center_size_widget)
 
         self.voxel_advanced_section = CollapsibleSection("Advanced", voxel_group.body)
@@ -5195,8 +5276,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_display_panel.setStyleSheet(
             "QFrame#VoxelDisplayPanel { "
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-            "stop:0 rgba(35, 43, 56, 205), stop:0.5 rgba(15, 21, 31, 184), "
-            "stop:1 rgba(28, 35, 48, 198)); "
+            "stop:0 rgba(35, 43, 56, 142), stop:0.5 rgba(15, 21, 31, 112), "
+            "stop:1 rgba(28, 35, 48, 132)); "
             "border: 1px solid rgba(232, 239, 248, 82); border-radius: 12px; } "
             "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); } "
             "QLineEdit { color: rgba(247, 249, 252, 238); background: rgba(5, 8, 14, 118); "
@@ -5206,6 +5287,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "border: 1px solid rgba(235, 241, 249, 62); border-radius: 6px; "
             "padding: 3px 9px; font-weight: 600; } "
             "QPushButton:hover { background-color: rgba(93, 112, 140, 160); }"
+            "QPushButton#AutoDetectButton { color: white; "
+            "background-color: rgba(119, 41, 225, 205); "
+            "border-color: rgba(207, 161, 255, 175); } "
+            "QPushButton#AutoDetectButton:hover { background-color: rgba(137, 62, 238, 225); } "
+            "QPushButton#CleanAutoButton { color: rgba(25, 20, 12, 245); "
+            "background-color: rgba(255, 151, 0, 215); "
+            "border-color: rgba(255, 221, 159, 190); } "
+            "QPushButton#CleanAutoButton:hover { background-color: rgba(255, 169, 25, 232); } "
             "QFrame#VoxelAdvancedSection { "
             "background-color: rgba(8, 13, 21, 88); "
             "border: 1px solid rgba(232, 239, 248, 35); border-radius: 8px; } "
@@ -7039,6 +7128,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
         self._annotation_mask_path = None
         self._annotation_match_active = False
+        self._clear_segmentation_ground_truth()
         self._clear_gallery_ground_truth()
         voxel_spins = (self.voxel_x, self.voxel_y, self.voxel_z)
         for spin in voxel_spins:
@@ -7100,6 +7190,252 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._update_annotation_source_status()
         self._refresh_gt_visibility_button()
         self._clear_gallery_result_cells()
+
+    def _clear_segmentation_ground_truth(self) -> None:
+        self._segmentation_gt_source = None
+        self._segmentation_gt_by_frame.clear()
+        self._segmentation_gt_cache.clear()
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is not None and SEGMENTATION_GT_LAYER_NAME in layers:
+            self._remove_napari_layer(SEGMENTATION_GT_LAYER_NAME)
+
+    def _jump_to_segmentation_location(self, frame: int, z_index: int | None) -> None:
+        matching_index = next(
+            (
+                index
+                for index, path in enumerate(self.volume_paths)
+                if _frame_number_from_path(path, index) == frame
+            ),
+            None,
+        )
+        if matching_index is None:
+            raise ValueError(
+                f"Segmentation frame {frame} is not present in the open raw TIFF sequence."
+            )
+        self.set_sequence_index(matching_index)
+        if self.napari_viewer is None:
+            self.open_napari_adjuster()
+        if self.napari_viewer is None:
+            return
+        dims = self.napari_viewer.dims
+        dims.ndisplay = 2
+        if z_index is not None:
+            current_step = tuple(getattr(dims, "current_step", ()))
+            if len(current_step) >= 3:
+                dims.set_current_step(len(current_step) - 3, int(z_index))
+
+    @staticmethod
+    def _segmentation_tiff_identity(path: Path) -> tuple[int | None, int | None]:
+        """Return CTC frame and Z indices without inventing missing dimensions."""
+
+        match = re.fullmatch(
+            r"man_seg_(\d+)(?:_(\d+))?",
+            path.stem,
+            flags=re.IGNORECASE,
+        )
+        if match is None:
+            return None, None
+        frame = int(match.group(1))
+        z_index = int(match.group(2)) if match.group(2) is not None else None
+        return frame, z_index
+
+    def load_segmentation_ground_truth(self, source: Path) -> int:
+        """Register sparse 2D CTC masks or full 3D label TIFFs from one folder."""
+
+        source = source.expanduser().resolve(strict=False)
+        if not source.is_file():
+            raise FileNotFoundError(f"Segmentation TIFF not found: {source}")
+        import tifffile
+
+        candidates = [
+            path
+            for path in sorted(source.parent.glob("*.tif*"))
+            if not path.name.startswith("._")
+        ]
+        registered: dict[int, tuple[Path, int | None]] = {}
+        for path in candidates:
+            frame, z_index = self._segmentation_tiff_identity(path)
+            if frame is None:
+                continue
+            with tifffile.TiffFile(path) as tif:
+                shape = tuple(int(value) for value in tif.series[0].shape)
+                dtype = np.dtype(tif.series[0].dtype)
+            if len(shape) not in (2, 3) or not np.issubdtype(dtype, np.integer):
+                continue
+            if len(shape) == 2 and z_index is None:
+                raise ValueError(
+                    f"{path.name} is a single 2D label image but its Z slice is not encoded "
+                    "in the filename. Expected man_seg_FRAME_Z.tif."
+                )
+            registered[frame] = (path, z_index if len(shape) == 2 else None)
+        if not registered:
+            raise ValueError(
+                "No compatible segmentation TIFF was found. Expected integer labels in a "
+                "2D man_seg_FRAME_Z.tif or a 3D man_seg_FRAME.tif."
+            )
+        self._clear_segmentation_ground_truth()
+        self._segmentation_gt_source = source
+        self._segmentation_gt_by_frame = registered
+        self._gt_annotation_visible = True
+        self._set_annotation_source_path(source, persist=True)
+        self._sync_segmentation_ground_truth_layer()
+        selected_frame, selected_z = self._segmentation_tiff_identity(source)
+        if selected_frame is not None:
+            self._jump_to_segmentation_location(selected_frame, selected_z)
+            self._sync_segmentation_ground_truth_layer()
+        self._refresh_gt_visibility_button()
+        self._update_annotation_source_status()
+        return len(registered)
+
+    def _read_segmentation_ground_truth(self, path: Path) -> np.ndarray:
+        cached = self._segmentation_gt_cache.pop(path, None)
+        if cached is not None:
+            self._segmentation_gt_cache[path] = cached
+            return cached
+        import tifffile
+
+        labels = np.asarray(tifffile.imread(path))
+        if labels.ndim not in (2, 3) or not np.issubdtype(labels.dtype, np.integer):
+            raise ValueError(f"Unsupported segmentation data shape or type in {path.name}")
+        maximum = int(np.max(labels)) if labels.size else 0
+        labels = labels.astype(np.uint16 if maximum <= 65535 else np.uint32, copy=False)
+        self._segmentation_gt_cache[path] = labels
+        while len(self._segmentation_gt_cache) > 5:
+            self._segmentation_gt_cache.popitem(last=False)
+        return labels
+
+    def _segmentation_outline_color(self) -> np.ndarray:
+        color = QtGui.QColor(self._segmentation_gt_color_hex or "#36D7FF")
+        return np.asarray(
+            (color.redF(), color.greenF(), color.blueF(), self._segmentation_gt_opacity),
+            dtype=float,
+        )
+
+    @staticmethod
+    def _segmentation_outline_paths(labels: np.ndarray, z_index: int) -> list[np.ndarray]:
+        paths: list[np.ndarray] = []
+        for label_id in np.unique(labels):
+            if int(label_id) == 0:
+                continue
+            binary = (labels == label_id).astype(np.uint8)
+            if cv2 is not None:
+                contours, _hierarchy = cv2.findContours(
+                    binary,
+                    cv2.RETR_EXTERNAL,
+                    cv2.CHAIN_APPROX_SIMPLE,
+                )
+                for contour in contours:
+                    xy = contour[:, 0, :]
+                    if len(xy) >= 3:
+                        paths.append(
+                            np.column_stack(
+                                (
+                                    np.full(len(xy), float(z_index)),
+                                    xy[:, 1].astype(float),
+                                    xy[:, 0].astype(float),
+                                )
+                            )
+                        )
+                continue
+            # Fallback keeps the exact mask visible if OpenCV is unavailable.
+            yy, xx = np.nonzero(binary)
+            if len(xx) >= 3:
+                paths.append(
+                    np.column_stack((np.full(len(xx), float(z_index)), yy, xx))
+                )
+        return paths
+
+    def _sync_segmentation_ground_truth_layer(self) -> None:
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        frame = int(self.frame_spin.value()) if hasattr(self, "frame_spin") else 0
+        entry = self._segmentation_gt_by_frame.get(frame)
+        if entry is None or not self._gt_annotation_visible:
+            if SEGMENTATION_GT_LAYER_NAME in layers:
+                self._set_layer_attr_if_changed(
+                    layers[SEGMENTATION_GT_LAYER_NAME], "visible", False
+                )
+            return
+        path, z_index = entry
+        labels = self._read_segmentation_ground_truth(path)
+        outline_paths: list[np.ndarray] = []
+        if labels.ndim == 2:
+            if self.volume is None:
+                return
+            z_count, y_count, x_count = self.volume.shape[-3:]
+            if labels.shape != (y_count, x_count):
+                raise ValueError(
+                    f"SEG size {labels.shape} does not match raw frame XY {(y_count, x_count)}."
+                )
+            if z_index is None or not 0 <= z_index < z_count:
+                raise ValueError(
+                    f"SEG Z slice {z_index} is outside raw frame range 0..{z_count - 1}."
+                )
+            outline_paths = self._segmentation_outline_paths(labels, z_index)
+        else:
+            for plane_index in range(labels.shape[0]):
+                if np.any(labels[plane_index]):
+                    outline_paths.extend(
+                        self._segmentation_outline_paths(labels[plane_index], plane_index)
+                    )
+        edge_color = self._segmentation_outline_color()
+        if SEGMENTATION_GT_LAYER_NAME in layers:
+            layer = layers[SEGMENTATION_GT_LAYER_NAME]
+            layer.data = outline_paths
+            self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
+            self._set_layer_attr_if_changed(layer, "edge_color", edge_color)
+            self._set_layer_attr_if_changed(layer, "opacity", self._segmentation_gt_opacity)
+            self._set_layer_attr_if_changed(layer, "visible", True)
+            return
+        if not outline_paths:
+            return
+        layer = self.napari_viewer.add_shapes(
+            outline_paths,
+            shape_type="polygon",
+            name=SEGMENTATION_GT_LAYER_NAME,
+            scale=self._layer_scale(),
+            edge_color=edge_color,
+            edge_width=1.4,
+            face_color=np.asarray((0.0, 0.0, 0.0, 0.0), dtype=float),
+            opacity=self._segmentation_gt_opacity,
+        )
+        layer.editable = False
+        self._set_layer_mode(layer, "pan_zoom")
+
+    def set_segmentation_gt_opacity(self, value: int) -> None:
+        self._segmentation_gt_opacity = float(value) / 100.0
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is not None and SEGMENTATION_GT_LAYER_NAME in layers:
+            self._set_layer_attr_if_changed(
+                layers[SEGMENTATION_GT_LAYER_NAME],
+                "opacity",
+                self._segmentation_gt_opacity,
+            )
+
+    def choose_segmentation_gt_color(self) -> None:
+        initial = QtGui.QColor(self._segmentation_gt_color_hex or "#36D7FF")
+        color = QtWidgets.QColorDialog.getColor(
+            initial,
+            self,
+            "Choose segmentation GT color",
+        )
+        if not color.isValid():
+            return
+        self._segmentation_gt_color_hex = color.name(QtGui.QColor.HexRgb).upper()
+        self.segmentation_gt_color_button.setText(self._segmentation_gt_color_hex)
+        self.segmentation_gt_color_button.setStyleSheet(
+            f"background-color: {self._segmentation_gt_color_hex}; color: #10141B;"
+        )
+        self.segmentation_gt_color_reset_button.setVisible(True)
+        self._sync_segmentation_ground_truth_layer()
+
+    def reset_segmentation_gt_color(self) -> None:
+        self._segmentation_gt_color_hex = None
+        self.segmentation_gt_color_button.setText("Label colors")
+        self.segmentation_gt_color_button.setStyleSheet("")
+        self.segmentation_gt_color_reset_button.setVisible(False)
+        self._sync_segmentation_ground_truth_layer()
 
     def _clear_gallery_result_cells(self) -> None:
         if hasattr(self, "_gallery_cache_warm_thread_pool"):
@@ -7595,6 +7931,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_slider.setValue(target)
         self.sequence_slider.blockSignals(False)
         self._update_sequence_frame_label()
+        self._sync_segmentation_ground_truth_layer()
         if (
             not self._sequence_preview_visible
             and (store is None or not store.preview_enabled)
@@ -8064,6 +8401,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self._stop_sequence_playback(restore_full=False)
         self._clear_gallery_result_cells()
+        self._clear_segmentation_ground_truth()
         self.cells.clear()
         self.selected_index = -1
         self.cell_list.clear()
@@ -8085,13 +8423,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def close_annotation_source(self) -> None:
         """Toggle GT drawing without unloading its CSV data or unsaved edits."""
 
-        if self._gallery_result_source is None and not len(self._gallery_gt_points_tzyx):
+        if (
+            self._gallery_result_source is None
+            and not len(self._gallery_gt_points_tzyx)
+            and self._segmentation_gt_source is None
+        ):
             self._refresh_gt_visibility_button()
             return
         self._gt_annotation_visible = not self._gt_annotation_visible
         self._refresh_gt_visibility_button()
         self._mark_background_rings_dirty()
         self._sync_gallery_ground_truth_layer()
+        self._sync_segmentation_ground_truth_layer()
         self._sync_napari_cells()
 
     def _refresh_gt_visibility_button(self) -> None:
@@ -8100,6 +8443,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         has_gt = (
             self._gallery_result_source is not None
             or bool(len(self._gallery_gt_points_tzyx))
+            or self._segmentation_gt_source is not None
         )
         visible = has_gt and self._gt_annotation_visible
         self.close_annotation_source_button.setEnabled(has_gt)
@@ -8166,6 +8510,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Cell results or annotations (*.csv *.txt *.tif *.tiff);;All files (*)",
         )
         if path:
+            self._clear_segmentation_ground_truth()
             if len(self._gallery_gt_points_tzyx):
                 self._clear_gallery_ground_truth()
             if self._gallery_result_source is not None:
@@ -8185,6 +8530,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 except Exception as exc:
                     self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
                     QtWidgets.QMessageBox.warning(self, "Cannot load cells.csv", str(exc))
+            elif Path(path).suffix.lower() in TIFF_EXTENSIONS:
+                try:
+                    count = self.load_segmentation_ground_truth(Path(path))
+                    frames = sorted(self._segmentation_gt_by_frame)
+                    QtWidgets.QMessageBox.information(
+                        self,
+                        "Segmentation GT loaded",
+                        f"Loaded {count} segmentation TIFF annotations for frames "
+                        f"{', '.join(str(frame) for frame in frames)}.\n\n"
+                        "A 2D man_seg_FRAME_Z TIFF is kept on its exact raw Z slice. "
+                        "A multi page man_seg_FRAME TIFF is displayed as its full 3D label volume.",
+                    )
+                except Exception as exc:
+                    self._log_napari_error("load_segmentation_ground_truth", traceback.format_exc())
+                    QtWidgets.QMessageBox.warning(self, "Cannot load segmentation GT", str(exc))
 
     def _annotation_source_edited(self) -> None:
         text = self.annotation_source_path.text().strip()
@@ -8219,6 +8579,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             source = self._gallery_gt_source
             self.annotation_source_status.setText(
                 f"Gallery GT centers · {len(self._gallery_gt_points_tzyx)} points · source: {source}"
+            )
+            self._sync_auto_detection_overlay()
+            return
+        if self._segmentation_gt_source is not None:
+            frames = sorted(self._segmentation_gt_by_frame)
+            self.annotation_source_status.setText(
+                f"Segmentation TIFF GT · {len(frames)} annotated frames · "
+                f"source: {self._segmentation_gt_source.parent}"
             )
             self._sync_auto_detection_overlay()
             return
@@ -8776,7 +9144,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         glass = QtWidgets.QFrame(dialog)
         glass.setObjectName("AutoDetectGlassPanel")
         glass.setStyleSheet(
-            "QFrame#AutoDetectGlassPanel { background: rgba(20, 13, 38, 184); "
+            "QFrame#AutoDetectGlassPanel { background: rgba(20, 13, 38, 112); "
             "border: 1px solid rgba(202, 151, 255, 145); border-radius: 18px; } "
             "QLabel { background: transparent; color: rgba(250, 247, 255, 242); border: 0; } "
             "QLabel#AutoDetectDialogTitle { font-size: 20px; font-weight: 700; } "
@@ -8785,7 +9153,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "padding: 5px 8px; color: rgba(235, 227, 247, 178); font-weight: 600; } "
             "QLabel#AutoStageChip[active='true'] { background: rgba(133, 58, 218, 205); "
             "border-color: rgba(235, 211, 255, 175); color: white; } "
-            "QPlainTextEdit#AutoDetectBusyLog { background: rgba(8, 5, 18, 128); "
+            "QPlainTextEdit#AutoDetectBusyLog { background: rgba(8, 5, 18, 82); "
             "color: rgba(247, 244, 255, 235); border: 1px solid rgba(190, 124, 255, 120); "
             "border-radius: 11px; selection-background-color: rgba(132, 64, 210, 190); }"
         )
@@ -8825,6 +9193,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_busy_stage(0, message)
         self._append_auto_log(message)
         dialog.show()
+        apply_macos_vibrancy(dialog)
         QtWidgets.QApplication.processEvents()
 
     def _set_busy_stage(self, index: int, message: str | None = None) -> None:
@@ -11914,6 +12283,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return False
         try:
             self._sync_napari_volume(force=False)
+            self._sync_segmentation_ground_truth_layer()
             self._sync_napari_cells()
             return True
         except Exception:
