@@ -3,7 +3,6 @@ from __future__ import annotations
 import csv
 import colorsys
 import copy
-import ctypes
 import hashlib
 import io
 import json
@@ -48,120 +47,11 @@ from .file_dialog_history import (
     remember_path_parent,
 )
 from .lineage import lineage_parent, lineage_root
+from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cache")
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/celluniverse_local_python_app_numba_cache")
-
-
-def apply_macos_vibrancy(widget: QtWidgets.QWidget) -> int:
-    """Install packaged Cocoa glass and return 2=glass, 1=blur, or 0=failure."""
-
-    host_name = widget.objectName() or type(widget).__name__
-
-    def report(message: str) -> None:
-        # The packaged launcher redirects stderr to /tmp/cell_genesis_studio.log.
-        # Keep this independent of the dialog log so native failures are never silent.
-        print(
-            f"[native-glass] host={host_name} {message}",
-            file=sys.stderr,
-            flush=True,
-        )
-
-    if sys.platform != "darwin":
-        report("result=0 platform is not macOS")
-        return 0
-
-    contents = os.environ.get("CELL_GENESIS_APP_CONTENTS")
-    if not contents:
-        report("result=0 CELL_GENESIS_APP_CONTENTS is not set")
-        return 0
-    library_path = (
-        Path(contents)
-        / "Frameworks"
-        / "libCellGenesisGlass.dylib"
-    ).resolve(strict=False)
-    if not library_path.is_file():
-        report(f"result=0 bridge is missing: {library_path}")
-        return 0
-
-    try:
-        bridge = getattr(apply_macos_vibrancy, "_bridge", None)
-        loaded_path = getattr(apply_macos_vibrancy, "_bridge_path", None)
-        if bridge is None or loaded_path != library_path:
-            bridge = ctypes.CDLL(os.fspath(library_path))
-            bridge.CGSGlassBridgeVersion.argtypes = []
-            bridge.CGSGlassBridgeVersion.restype = ctypes.c_int
-            bridge.CGSInstallGlass.argtypes = [
-                ctypes.c_void_p,
-                ctypes.c_double,
-                ctypes.c_double,
-                ctypes.c_double,
-                ctypes.c_double,
-                ctypes.c_double,
-            ]
-            bridge.CGSInstallGlass.restype = ctypes.c_int
-            bridge.CGSRemoveGlass.argtypes = [ctypes.c_void_p]
-            bridge.CGSRemoveGlass.restype = None
-            version = int(bridge.CGSGlassBridgeVersion())
-            if version != 1:
-                raise RuntimeError(f"unsupported bridge ABI version {version}")
-            apply_macos_vibrancy._bridge = bridge
-            apply_macos_vibrancy._bridge_path = library_path
-
-        native_view = int(widget.winId())
-        if native_view == 0:
-            report("result=0 Qt did not create a native panel view")
-            return 0
-        result = int(
-            bridge.CGSInstallGlass(
-                ctypes.c_void_p(native_view),
-                18.0,
-                0.22,
-                0.10,
-                0.36,
-                0.16,
-            )
-        )
-        if result == 2:
-            report(f"result=2 NSGlassEffectView active via {library_path}")
-            return 2
-        if result == 1:
-            report(f"result=1 NSVisualEffectView fallback active via {library_path}")
-            return 1
-        report(f"result=0 CGSInstallGlass returned {result}")
-        return 0
-    except Exception as exc:
-        report(f"result=0 {type(exc).__name__}: {exc}")
-        return 0
-
-
-def remove_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
-    """Remove a packaged native glass sibling before its Qt host is hidden."""
-
-    bridge = getattr(apply_macos_vibrancy, "_bridge", None)
-    if bridge is None or sys.platform != "darwin":
-        return False
-    try:
-        native_view = int(widget.winId())
-        if native_view == 0:
-            return False
-        bridge.CGSRemoveGlass(ctypes.c_void_p(native_view))
-        print(
-            f"[native-glass] host={widget.objectName() or type(widget).__name__} "
-            "removed",
-            file=sys.stderr,
-            flush=True,
-        )
-        return True
-    except Exception as exc:
-        print(
-            f"[native-glass] host={widget.objectName() or type(widget).__name__} "
-            f"remove failed: {type(exc).__name__}: {exc}",
-            file=sys.stderr,
-            flush=True,
-        )
-        return False
 
 
 def _redirect_napari_appdirs_to_tmp() -> None:
@@ -2644,6 +2534,80 @@ class SliceTimelineSlider(SequenceTimelineSlider):
         return (self.value() if index is None else int(index)) + 1
 
 
+class GuardedHorizontalRow(QtWidgets.QWidget):
+    """A compact row that always reserves paint clearance around its controls.
+
+    Styled buttons can paint a border a little beyond the text metrics used by
+    a parent form layout.  A plain QWidget row therefore becomes fragile when
+    the platform style or application font changes.  This row makes the safe
+    space part of its own size hint, so the following form row cannot move into
+    the controls' painted area.
+    """
+
+    def __init__(
+        self,
+        parent: QtWidgets.QWidget | None = None,
+        *,
+        vertical_clearance: int = 10,
+        spacing: int = 8,
+    ) -> None:
+        super().__init__(parent)
+        self._vertical_clearance = max(0, int(vertical_clearance))
+        self.content_layout = QtWidgets.QHBoxLayout(self)
+        self.content_layout.setContentsMargins(
+            0,
+            self._vertical_clearance,
+            0,
+            self._vertical_clearance,
+        )
+        self.content_layout.setSpacing(max(0, int(spacing)))
+        self.setSizePolicy(
+            QtWidgets.QSizePolicy.Expanding,
+            QtWidgets.QSizePolicy.Fixed,
+        )
+
+    @property
+    def vertical_clearance(self) -> int:
+        return self._vertical_clearance
+
+    def _guarded_size_hint(self, base_hint: QtCore.QSize) -> QtCore.QSize:
+        layout_hint = self.content_layout.sizeHint().expandedTo(
+            self.content_layout.minimumSize()
+        )
+        child_height = 0
+        for index in range(self.content_layout.count()):
+            widget = self.content_layout.itemAt(index).widget()
+            if widget is None:
+                continue
+            child_height = max(
+                child_height,
+                widget.minimumHeight(),
+                widget.minimumSizeHint().height(),
+                widget.sizeHint().height(),
+            )
+        required_height = child_height + (2 * self._vertical_clearance)
+        return QtCore.QSize(
+            max(base_hint.width(), layout_hint.width()),
+            max(base_hint.height(), layout_hint.height(), required_height),
+        )
+
+    def sizeHint(self) -> QtCore.QSize:
+        return self._guarded_size_hint(super().sizeHint())
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return self._guarded_size_hint(super().minimumSizeHint())
+
+    def changeEvent(self, event: QtCore.QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (
+            QtCore.QEvent.FontChange,
+            QtCore.QEvent.StyleChange,
+            QtCore.QEvent.ApplicationFontChange,
+        ):
+            self.content_layout.invalidate()
+            self.updateGeometry()
+
+
 class CollapsibleSection(QtWidgets.QFrame):
     """A compact control section whose body can be hidden without rebuilding it."""
 
@@ -5040,15 +5004,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fine_shape_opacity_layout.addWidget(fine_shape_opacity_title)
         fine_shape_opacity_layout.addWidget(self.fine_shape_opacity_slider, 1)
         voxel_form.addRow(fine_shape_opacity_widget)
-        display_switches_widget = QtWidgets.QWidget()
-        display_switches_layout = QtWidgets.QHBoxLayout(display_switches_widget)
-        display_switches_layout.setContentsMargins(0, 0, 0, 0)
-        display_switches_layout.setSpacing(14)
+        self.voxel_display_switches_row = GuardedHorizontalRow(
+            vertical_clearance=10,
+            spacing=14,
+        )
+        self.voxel_display_switches_row.setObjectName("VoxelDisplaySwitchesRow")
+        display_switches_layout = self.voxel_display_switches_row.content_layout
         display_switches_layout.addWidget(shell_visibility_widget)
         display_switches_layout.addWidget(center_visibility_widget)
         display_switches_layout.addWidget(fine_shape_visibility_widget)
         display_switches_layout.addStretch(1)
-        voxel_form.addRow(display_switches_widget)
+        voxel_form.addRow(self.voxel_display_switches_row)
         self.fine_shape_surface_color_button = QtWidgets.QPushButton()
         self.fine_shape_surface_color_button.setAccessibleName("FineShape mesh color")
         self.fine_shape_surface_color_button.setToolTip(
@@ -5471,6 +5437,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_display_panel.setAutoFillBackground(False)
         self._voxel_native_glass_result = 0
         self._voxel_native_glass_attempts = 0
+        self._dataset_display_native_glass_result = 0
+        self._dataset_display_native_glass_attempts = 0
+        self._sequence_native_glass_result = 0
+        self._sequence_native_glass_attempts = 0
         self.voxel_display_panel.setFixedWidth(520)
         saved_voxel_panel_height = str(
             self.settings.value("initializer/voxel_display_panel_height", "") or ""
@@ -5663,7 +5633,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.center_visibility_button,
             self.fine_shape_visibility_button,
         ):
-            compact_button.setFixedSize(58, 26)
+            compact_button.setFixedWidth(58)
+            compact_button.setMinimumHeight(28)
             compact_button.setSizePolicy(
                 QtWidgets.QSizePolicy.Fixed,
                 QtWidgets.QSizePolicy.Fixed,
@@ -5741,12 +5712,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.dataset_display_panel = QtWidgets.QFrame(self.viewer_host)
         self.dataset_display_panel.setObjectName("DatasetDisplayPanel")
         self.dataset_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        self.dataset_display_panel.setAttribute(QtCore.Qt.WA_NativeWindow, True)
+        self.dataset_display_panel.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        self.dataset_display_panel.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        self.dataset_display_panel.setAutoFillBackground(False)
         self.dataset_display_panel.setFixedWidth(370)
         self.dataset_display_panel.setStyleSheet(
             "QFrame#DatasetDisplayPanel { "
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-            "stop:0 rgba(35, 43, 56, 192), stop:0.52 rgba(17, 23, 33, 172), "
-            "stop:1 rgba(29, 35, 48, 184)); "
+            "stop:0 rgba(35, 43, 56, 30), stop:0.52 rgba(17, 23, 33, 18), "
+            "stop:1 rgba(29, 35, 48, 26)); "
             "border: 1px solid rgba(232, 239, 248, 76); border-radius: 11px; } "
             "QLabel { color: rgba(247, 249, 252, 235); background: transparent; } "
             "QPushButton { color: rgba(247, 249, 252, 238); "
@@ -5847,6 +5822,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if voxel_panel_open:
             QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
+        if display_panel_open:
+            QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
         self._refresh_voxel_display_toggle()
         self._refresh_dataset_display_toggle()
         self.rotation_mode_feedback = QtWidgets.QLabel(self.viewer_host)
@@ -5862,11 +5839,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_controls = QtWidgets.QWidget()
         self.sequence_controls.setObjectName("SequenceControls")
         self.sequence_controls.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        self.sequence_controls.setAttribute(QtCore.Qt.WA_NativeWindow, True)
+        self.sequence_controls.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        self.sequence_controls.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        self.sequence_controls.setAutoFillBackground(False)
         self.sequence_controls.setStyleSheet(
             "QWidget#SequenceControls { "
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-            "stop:0 rgba(17, 24, 35, 180), stop:0.5 rgba(11, 16, 25, 154), "
-            "stop:1 rgba(28, 34, 46, 178)); "
+            "stop:0 rgba(17, 24, 35, 28), stop:0.5 rgba(11, 16, 25, 18), "
+            "stop:1 rgba(28, 34, 46, 25)); "
             "border: 1px solid rgba(236, 242, 250, 68); border-radius: 11px; }"
         )
         sequence_shadow = QtWidgets.QGraphicsDropShadowEffect(self.sequence_controls)
@@ -5996,9 +5977,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
+        QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
+        QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
+        QtCore.QTimer.singleShot(0, self._sync_sequence_native_glass)
         # The Initializer is created lazily inside a stacked page. Offer the
         # recovery copy once it is actually visible rather than while hidden.
         QtCore.QTimer.singleShot(0, self._offer_initializer_recovery)
+
+    def hideEvent(self, event: QtGui.QHideEvent) -> None:
+        self._remove_initializer_overlay_glass()
+        super().hideEvent(event)
 
     def set_control_panel_visible(self, visible: bool) -> None:
         self._control_panel_visible = bool(visible)
@@ -6048,6 +6036,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
         )
         self.sequence_controls.setVisible(expanded and has_controls)
+        self._sync_sequence_native_glass()
         self.sequence_overlay_toggle.setArrowType(
             QtCore.Qt.DownArrow if expanded else QtCore.Qt.UpArrow
         )
@@ -6765,6 +6754,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             event.ignore()
             return
         self._flush_initializer_recovery_draft(force=True)
+        self._remove_initializer_overlay_glass()
         self._recovery_autosave_timer.stop()
         if self._recovery_application is not None:
             try:
@@ -12652,6 +12642,81 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ):
             QtCore.QTimer.singleShot(120, self._install_voxel_display_native_glass)
 
+    def _install_overlay_native_glass(
+        self,
+        panel: QtWidgets.QWidget,
+        result_name: str,
+        attempts_name: str,
+        retry,
+        *,
+        corner_radius: float,
+        tint: tuple[float, float, float, float],
+    ) -> None:
+        if not panel.isVisible() or int(getattr(self, result_name, 0)) in (1, 2):
+            return
+        attempts = int(getattr(self, attempts_name, 0))
+        if attempts >= 3:
+            return
+        setattr(self, attempts_name, attempts + 1)
+        QtWidgets.QApplication.processEvents()
+        result = apply_macos_vibrancy(
+            panel,
+            corner_radius=corner_radius,
+            tint_red=tint[0],
+            tint_green=tint[1],
+            tint_blue=tint[2],
+            tint_alpha=tint[3],
+        )
+        setattr(self, result_name, result)
+        panel.setProperty("nativeGlassResult", result)
+        if result == 0 and attempts + 1 < 3 and os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+            QtCore.QTimer.singleShot(120, retry)
+
+    def _install_dataset_display_native_glass(self) -> None:
+        self._install_overlay_native_glass(
+            self.dataset_display_panel,
+            "_dataset_display_native_glass_result",
+            "_dataset_display_native_glass_attempts",
+            self._install_dataset_display_native_glass,
+            corner_radius=13.0,
+            tint=(0.10, 0.16, 0.25, 0.10),
+        )
+
+    def _install_sequence_native_glass(self) -> None:
+        self._install_overlay_native_glass(
+            self.sequence_controls,
+            "_sequence_native_glass_result",
+            "_sequence_native_glass_attempts",
+            self._install_sequence_native_glass,
+            corner_radius=12.0,
+            tint=(0.08, 0.12, 0.22, 0.08),
+        )
+
+    def _remove_overlay_native_glass(self, panel, result_name: str, attempts_name: str) -> None:
+        if int(getattr(self, result_name, 0)) in (1, 2):
+            remove_macos_vibrancy(panel)
+        setattr(self, result_name, 0)
+        setattr(self, attempts_name, 0)
+        panel.setProperty("nativeGlassResult", 0)
+
+    def _sync_sequence_native_glass(self) -> None:
+        if self.isVisible() and self.sequence_controls.isVisible():
+            QtCore.QTimer.singleShot(0, self._install_sequence_native_glass)
+        else:
+            self._remove_overlay_native_glass(
+                self.sequence_controls,
+                "_sequence_native_glass_result",
+                "_sequence_native_glass_attempts",
+            )
+
+    def _remove_initializer_overlay_glass(self) -> None:
+        for panel, result_name, attempts_name in (
+            (self.voxel_display_panel, "_voxel_native_glass_result", "_voxel_native_glass_attempts"),
+            (self.dataset_display_panel, "_dataset_display_native_glass_result", "_dataset_display_native_glass_attempts"),
+            (self.sequence_controls, "_sequence_native_glass_result", "_sequence_native_glass_attempts"),
+        ):
+            self._remove_overlay_native_glass(panel, result_name, attempts_name)
+
     @staticmethod
     def _sync_compact_display_toggle(
         button: QtWidgets.QPushButton,
@@ -12769,12 +12834,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if visible is None:
             visible = self.dataset_display_panel.isHidden()
         visible = bool(visible)
+        if not visible:
+            self._remove_overlay_native_glass(
+                self.dataset_display_panel,
+                "_dataset_display_native_glass_result",
+                "_dataset_display_native_glass_attempts",
+            )
         self.dataset_display_panel.setVisible(visible)
         self.dataset_display_toggle_button.setChecked(visible)
         self.settings.setValue("initializer/dataset_display_panel_open", visible)
         self.settings.sync()
         self._refresh_dataset_display_toggle()
         self.viewer_host.position_top_right_panel_widget()
+        if visible:
+            QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
 
     def _refresh_dataset_display_toggle(self) -> None:
         visible = not self.dataset_display_panel.isHidden()

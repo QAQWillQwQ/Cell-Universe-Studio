@@ -8,6 +8,7 @@ from pathlib import Path
 from PyQt5 import QtCore, QtWidgets
 
 from .file_dialog_history import choose_directory, choose_open_file, choose_save_file
+from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy
 from .theme import apply_theme
 from .workspace_process import (
     cancel_workspace_reservation,
@@ -471,6 +472,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._dataset_progress_dialog: QtWidgets.QProgressDialog | None = None
         self._gallery_request_serial = 0
         self._pending_gallery_record = None
+        self._top_native_glass_result = 0
+        self._top_native_glass_install_pending = False
         self._build_appearance_bar()
         self.pages = QtWidgets.QStackedWidget()
         self.page_keys: dict[str, int] = {}
@@ -553,7 +556,43 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             if not window.builder.prepare_for_application_close():
                 event.ignore()
                 return
+        self._remove_top_navigation_glass()
         super().closeEvent(event)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._schedule_top_navigation_glass()
+
+    def hideEvent(self, event) -> None:
+        self._remove_top_navigation_glass()
+        super().hideEvent(event)
+
+    def _schedule_top_navigation_glass(self) -> None:
+        if self._top_native_glass_result or self._top_native_glass_install_pending:
+            return
+        self._top_native_glass_install_pending = True
+        QtCore.QTimer.singleShot(0, self._install_top_navigation_glass)
+
+    def _install_top_navigation_glass(self) -> None:
+        self._top_native_glass_install_pending = False
+        toolbar = getattr(self, "appearance_toolbar", None)
+        if toolbar is None or not self.isVisible() or not toolbar.isVisible():
+            return
+        self._top_native_glass_result = apply_macos_vibrancy(
+            toolbar,
+            corner_radius=0.0,
+            tint_red=0.12,
+            tint_green=0.10,
+            tint_blue=0.18,
+            tint_alpha=0.10,
+        )
+
+    def _remove_top_navigation_glass(self) -> None:
+        toolbar = getattr(self, "appearance_toolbar", None)
+        if toolbar is not None and self._top_native_glass_result:
+            remove_macos_vibrancy(toolbar)
+        self._top_native_glass_result = 0
+        self._top_native_glass_install_pending = False
 
     @QtCore.pyqtSlot(object)
     def _open_gallery_dataset(self, record) -> None:
@@ -682,6 +721,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         toolbar.setObjectName("AppearanceBar")
         toolbar.setMovable(False)
         toolbar.setFloatable(False)
+        toolbar.setAttribute(QtCore.Qt.WA_NativeWindow, True)
+        toolbar.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        toolbar.setAutoFillBackground(False)
+        self.appearance_toolbar = toolbar
 
         title = QtWidgets.QLabel("Cell Genesis Studio")
         title.setObjectName("AppTitle")

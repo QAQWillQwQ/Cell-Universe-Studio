@@ -14,6 +14,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .dataset_ground_truth import discover_local_dataset, discover_local_datasets, find_ground_truth_path
 from .file_dialog_history import choose_directory
+from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy
 
 
 DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
@@ -838,7 +839,56 @@ class PreviewGenerationTask(QtCore.QRunnable):
             )
 
 
-class DatasetCard(QtWidgets.QFrame):
+class NativeGlassDatasetCard(QtWidgets.QFrame):
+    """A card whose native glass exists only while it is inside the viewport."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._glass_requested = False
+        self._glass_result = 0
+        self._glass_attempts = 0
+        self._glass_pending = False
+        self.setAttribute(QtCore.Qt.WA_NativeWindow, True)
+        self.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        self.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        self.setAutoFillBackground(False)
+
+    def set_native_glass_active(self, active: bool) -> None:
+        self._glass_requested = bool(active)
+        if not active:
+            if self._glass_result in (1, 2):
+                remove_macos_vibrancy(self)
+            self._glass_result = 0
+            self._glass_attempts = 0
+            self._glass_pending = False
+            return
+        if self._glass_result in (1, 2) or self._glass_pending:
+            return
+        self._glass_pending = True
+        QtCore.QTimer.singleShot(0, self._install_native_glass)
+
+    def _install_native_glass(self) -> None:
+        self._glass_pending = False
+        if not self._glass_requested or not self.isVisible() or self._glass_result in (1, 2):
+            return
+        if self._glass_attempts >= 2:
+            return
+        self._glass_attempts += 1
+        QtWidgets.QApplication.processEvents()
+        self._glass_result = apply_macos_vibrancy(
+            self,
+            corner_radius=12.0,
+            tint_red=0.18,
+            tint_green=0.08,
+            tint_blue=0.30,
+            tint_alpha=0.08,
+        )
+        if self._glass_result == 0 and self._glass_attempts < 2:
+            self._glass_pending = True
+            QtCore.QTimer.singleShot(120, self._install_native_glass)
+
+
+class DatasetCard(NativeGlassDatasetCard):
     activated = QtCore.pyqtSignal(object)
     choosePathRequested = QtCore.pyqtSignal(str)
 
@@ -1032,7 +1082,7 @@ class DatasetCard(QtWidgets.QFrame):
             self.movie.stop()
 
 
-class DatasetGroupCard(QtWidgets.QFrame):
+class DatasetGroupCard(NativeGlassDatasetCard):
     """Gallery card that previews several independent sequences side by side."""
 
     activated = QtCore.pyqtSignal(object)
@@ -1221,7 +1271,39 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self._path_watch_timer = QtCore.QTimer(self)
         self._path_watch_timer.setInterval(1000)
         self._path_watch_timer.timeout.connect(self._refresh_mounted_dataset_paths)
+        self._glass_refresh_timer = QtCore.QTimer(self)
+        self._glass_refresh_timer.setSingleShot(True)
+        self._glass_refresh_timer.setInterval(70)
+        self._glass_refresh_timer.timeout.connect(self._refresh_visible_card_glass)
+        self.verticalScrollBar().valueChanged.connect(self._schedule_card_glass_refresh)
+        self.viewport().installEventFilter(self)
         self._build_ui()
+
+    def eventFilter(self, watched, event):
+        if watched is self.viewport() and event.type() in (
+            QtCore.QEvent.Resize,
+            QtCore.QEvent.Show,
+        ):
+            self._schedule_card_glass_refresh()
+        return super().eventFilter(watched, event)
+
+    def _glass_cards(self, root=None) -> list[NativeGlassDatasetCard]:
+        root = root or self.widget()
+        return root.findChildren(NativeGlassDatasetCard) if root is not None else []
+
+    def _schedule_card_glass_refresh(self, *_args) -> None:
+        self._glass_refresh_timer.start()
+
+    def _refresh_visible_card_glass(self) -> None:
+        viewport = self.viewport().rect().adjusted(0, -48, 0, 48)
+        for card in self._glass_cards():
+            top_left = card.mapTo(self.viewport(), QtCore.QPoint(0, 0))
+            card_rect = QtCore.QRect(top_left, card.size())
+            card.set_native_glass_active(self.isVisible() and card_rect.intersects(viewport))
+
+    def _disable_card_glass(self, root=None) -> None:
+        for card in self._glass_cards(root):
+            card.set_native_glass_active(False)
 
     def _new_content(self, title_text: str) -> tuple[QtWidgets.QWidget, QtWidgets.QVBoxLayout]:
         content = QtWidgets.QWidget()
@@ -1301,17 +1383,21 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         layout.addLayout(grid, 1)
         old = self.takeWidget()
         if old is not self.gallery_content and old is not None:
+            self._disable_card_glass(old)
             old.deleteLater()
         self._detail_content = content
         self.setWidget(content)
+        self._schedule_card_glass_refresh()
 
     def _show_gallery_root(self) -> None:
         self._cancel_preview_jobs()
         old = self.takeWidget()
         if old is not None and old is not self.gallery_content:
+            self._disable_card_glass(old)
             old.deleteLater()
         self._detail_content = None
         self.setWidget(self.gallery_content)
+        self._schedule_card_glass_refresh()
         self._restore_gallery_targets()
         QtCore.QTimer.singleShot(0, self.start_missing_previews)
 
@@ -1368,6 +1454,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
     def _rebuild_gallery_cards(self) -> None:
         self._cancel_preview_jobs()
         for card in list(self.cards.values()):
+            card.set_native_glass_active(False)
             card.deleteLater()
         self.cards.clear()
         self._preview_targets.clear()
@@ -1391,6 +1478,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self._path_watch_timer.start()
         QtCore.QTimer.singleShot(0, self._refresh_mounted_dataset_paths)
         QtCore.QTimer.singleShot(0, self.start_missing_previews)
+        self._schedule_card_glass_refresh()
 
     def hideEvent(self, event) -> None:
         self._path_watch_timer.stop()
@@ -1398,6 +1486,8 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         for card in self.cards.values():
             card.set_animation_running(False)
         self._cancel_preview_jobs()
+        self._glass_refresh_timer.stop()
+        self._disable_card_glass()
         super().hideEvent(event)
 
     def _cancel_preview_jobs(self) -> None:

@@ -181,7 +181,7 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QToolBar#AppearanceBar {{
-        background: {theme.panel};
+        background: transparent;
         border: 0;
         border-bottom: 1px solid {theme.border};
         spacing: 0;
@@ -282,14 +282,14 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QFrame#DatasetCard {{
-        background: {theme.panel};
+        background: transparent;
         border: 1px solid {theme.border_strong};
         border-radius: 12px;
     }}
 
     QFrame#DatasetCard:hover {{
         border-color: {theme.accent};
-        background: {theme.panel_alt};
+        background: rgba(120, 76, 190, 18);
     }}
 
     QFrame#DatasetPreviewHost,

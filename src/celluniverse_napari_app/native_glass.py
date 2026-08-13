@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import ctypes
+import os
+import sys
+from pathlib import Path
+
+from PyQt5 import QtWidgets
+
+
+def _report(widget: QtWidgets.QWidget, message: str) -> None:
+    """Write native glass status into the packaged application log."""
+
+    host_name = widget.objectName() or type(widget).__name__
+    print(
+        f"[native-glass] host={host_name} {message}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def _load_bridge(widget: QtWidgets.QWidget):
+    if sys.platform != "darwin":
+        return None
+
+    contents = os.environ.get("CELL_GENESIS_APP_CONTENTS")
+    if not contents:
+        _report(widget, "result=0 CELL_GENESIS_APP_CONTENTS is not set")
+        return None
+    library_path = (
+        Path(contents) / "Frameworks" / "libCellGenesisGlass.dylib"
+    ).resolve(strict=False)
+    if not library_path.is_file():
+        _report(widget, f"result=0 bridge is missing: {library_path}")
+        return None
+
+    bridge = getattr(_load_bridge, "_bridge", None)
+    loaded_path = getattr(_load_bridge, "_bridge_path", None)
+    if bridge is not None and loaded_path == library_path:
+        return bridge
+
+    try:
+        bridge = ctypes.CDLL(os.fspath(library_path))
+        bridge.CGSGlassBridgeVersion.argtypes = []
+        bridge.CGSGlassBridgeVersion.restype = ctypes.c_int
+        bridge.CGSInstallGlass.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_double,
+        ]
+        bridge.CGSInstallGlass.restype = ctypes.c_int
+        bridge.CGSRemoveGlass.argtypes = [ctypes.c_void_p]
+        bridge.CGSRemoveGlass.restype = None
+        version = int(bridge.CGSGlassBridgeVersion())
+        if version != 1:
+            raise RuntimeError(f"unsupported bridge ABI version {version}")
+    except Exception as exc:
+        _report(widget, f"result=0 {type(exc).__name__}: {exc}")
+        return None
+
+    _load_bridge._bridge = bridge
+    _load_bridge._bridge_path = library_path
+    return bridge
+
+
+def apply_macos_vibrancy(
+    widget: QtWidgets.QWidget,
+    *,
+    corner_radius: float = 18.0,
+    tint_red: float = 0.22,
+    tint_green: float = 0.10,
+    tint_blue: float = 0.36,
+    tint_alpha: float = 0.16,
+) -> int:
+    """Install Cocoa glass and return 2=glass, 1=blur, or 0=failure."""
+
+    if sys.platform != "darwin":
+        return 0
+    bridge = _load_bridge(widget)
+    if bridge is None:
+        return 0
+
+    try:
+        native_view = int(widget.winId())
+        if native_view == 0:
+            _report(widget, "result=0 Qt did not create a native panel view")
+            return 0
+        result = int(
+            bridge.CGSInstallGlass(
+                ctypes.c_void_p(native_view),
+                float(corner_radius),
+                float(tint_red),
+                float(tint_green),
+                float(tint_blue),
+                float(tint_alpha),
+            )
+        )
+        if result == 2:
+            _report(widget, "result=2 NSGlassEffectView active")
+        elif result == 1:
+            _report(widget, "result=1 NSVisualEffectView fallback active")
+        else:
+            _report(widget, f"result=0 CGSInstallGlass returned {result}")
+        return result if result in (1, 2) else 0
+    except Exception as exc:
+        _report(widget, f"result=0 {type(exc).__name__}: {exc}")
+        return 0
+
+
+def remove_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
+    """Remove a native glass sibling before its Qt host is hidden or deleted."""
+
+    if sys.platform != "darwin":
+        return False
+    bridge = getattr(_load_bridge, "_bridge", None)
+    if bridge is None:
+        return False
+    try:
+        native_view = int(widget.winId())
+        if native_view == 0:
+            return False
+        bridge.CGSRemoveGlass(ctypes.c_void_p(native_view))
+        _report(widget, "removed")
+        return True
+    except Exception as exc:
+        _report(widget, f"remove failed: {type(exc).__name__}: {exc}")
+        return False

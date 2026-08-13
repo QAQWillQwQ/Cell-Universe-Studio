@@ -27,6 +27,7 @@ from celluniverse_napari_app.initial_state_tool import (
     FINE_SHAPE_SURFACE_LAYER_NAME,
     FullscreenToolButton,
     GALLERY_GT_LAYER_NAME,
+    GuardedHorizontalRow,
     InitialStateBuilder,
     ManualCell,
     NapariToolsButton,
@@ -1548,6 +1549,62 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.assertIsInstance(section, CollapsibleSection)
             self.assertTrue(section.is_expanded())
             self.assertEqual(section.toggle_button.arrowType(), QtCore.Qt.DownArrow)
+
+    def test_voxel_display_toggle_row_keeps_safe_clearance_from_mesh_color(self) -> None:
+        """Platform font and panel width changes must not make adjacent rows collide."""
+        self.editor.resize(1280, 820)
+        self.editor.show()
+        body = self.editor.voxel_display_overlay_body
+        row = self.editor.voxel_display_switches_row
+        mesh_button = self.editor.fine_shape_surface_color_button
+        toggles = (
+            self.editor.ellipsoid_visibility_button,
+            self.editor.center_visibility_button,
+            self.editor.fine_shape_visibility_button,
+        )
+        self.assertIsInstance(row, GuardedHorizontalRow)
+
+        original_font = QtGui.QFont(body.font())
+        original_panel_width = self.editor.voxel_display_panel.width()
+        try:
+            for panel_width in (480, 520, 640):
+                self.editor.voxel_display_panel.setFixedWidth(panel_width)
+                for point_size_delta in (0.0, 3.0):
+                    font = QtGui.QFont(original_font)
+                    base_size = font.pointSizeF()
+                    if base_size <= 0:
+                        base_size = 13.0
+                    font.setPointSizeF(base_size + point_size_delta)
+                    body.setFont(font)
+                    body.layout().activate()
+                    self.app.processEvents()
+
+                    mesh_top = mesh_button.mapTo(
+                        body,
+                        QtCore.QPoint(0, 0),
+                    ).y()
+                    toggle_bottom = max(
+                        button.mapTo(body, QtCore.QPoint(0, 0)).y()
+                        + button.height()
+                        for button in toggles
+                    )
+                    actual_clearance = mesh_top - toggle_bottom
+                    self.assertGreaterEqual(
+                        actual_clearance,
+                        row.vertical_clearance,
+                        msg=(
+                            f"toggle row clearance={actual_clearance}px at "
+                            f"width={panel_width}, font_delta={point_size_delta}"
+                        ),
+                    )
+                    self.assertGreaterEqual(
+                        row.minimumSizeHint().height(),
+                        max(button.sizeHint().height() for button in toggles)
+                        + (2 * row.vertical_clearance),
+                    )
+        finally:
+            body.setFont(original_font)
+            self.editor.voxel_display_panel.setFixedWidth(original_panel_width)
 
     def test_one_section_can_collapse_without_changing_the_others(self) -> None:
         target = self.editor.control_sections["frame_input"]
