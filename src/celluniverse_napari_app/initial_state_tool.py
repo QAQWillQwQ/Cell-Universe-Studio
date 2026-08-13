@@ -2363,8 +2363,8 @@ class SequenceTimelineSlider(WheelSafeSlider):
         return QtCore.QSize(520, 46)
 
     def _track_geometry(self) -> tuple[float, float, float]:
-        left = 34.0
-        right = max(left + 1.0, float(self.width()) - 34.0)
+        left = 10.0
+        right = max(left + 1.0, float(self.width()) - 10.0)
         return left, right, 21.0
 
     def _position_for_value(self, value: int) -> float:
@@ -2494,15 +2494,15 @@ class SequenceTimelineSlider(WheelSafeSlider):
         painter.setFont(edge_font)
         painter.setPen(text)
         start_text = str(self.displayed_frame_number(self.minimum()))
-        end_text = f"{self.displayed_frame_number(self.maximum())}  END"
+        end_text = str(self.displayed_frame_number(self.maximum()))
         painter.drawText(
-            QtCore.QRectF(0.0, track_y + 7.0, 72.0, 16.0),
-            QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter,
+            QtCore.QRectF(left - 24.0, track_y - 8.0, 48.0, 16.0),
+            QtCore.Qt.AlignHCenter | QtCore.Qt.AlignVCenter,
             start_text,
         )
         painter.drawText(
-            QtCore.QRectF(self.width() - 104.0, track_y + 7.0, 104.0, 16.0),
-            QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
+            QtCore.QRectF(right - 24.0, track_y - 8.0, 48.0, 16.0),
+            QtCore.Qt.AlignHCenter | QtCore.Qt.AlignVCenter,
             end_text,
         )
 
@@ -2519,8 +2519,8 @@ class SliceTimelineSlider(SequenceTimelineSlider):
         return QtCore.QSize(520, 46)
 
     def _track_geometry(self) -> tuple[float, float, float]:
-        left = 34.0
-        right = max(left + 1.0, float(self.width()) - 34.0)
+        left = 10.0
+        right = max(left + 1.0, float(self.width()) - 10.0)
         return left, right, 21.0
 
     def displayed_frame_number(self, index: int | None = None) -> int:
@@ -2711,7 +2711,9 @@ class ViewerHostFrame(QtWidgets.QFrame):
         if panel is None or toggle is None:
             return
         margin = 10
-        panel_width = max(260, self.width() - margin * 2)
+        # Reserve a real lane for the collapse button so it cannot cover the
+        # final frame value at the right edge of either slider.
+        panel_width = max(260, self.width() - margin * 2 - 40)
         panel.setFixedWidth(panel_width)
         panel.adjustSize()
         panel.move(margin, max(margin, self.height() - panel.height() - margin))
@@ -4407,6 +4409,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_dialog: QtWidgets.QDialog | None = None
         self._busy_log_widget: QtWidgets.QPlainTextEdit | None = None
         self._busy_status_label: QtWidgets.QLabel | None = None
+        self._busy_title_label: QtWidgets.QLabel | None = None
+        self._busy_stage_labels: list[QtWidgets.QLabel] = []
+        self._busy_stage_index = -1
         self._auto_detect_log_lines: list[str] = []
         self._auto_detect_log_path: Path | None = None
         self._auto_detect_after_sequence_restore = False
@@ -4428,7 +4433,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._ellipsoid_shell_color_hex: str | None = None
         self._auto_completion_detail = ""
         self._auto_process_description = "Cell Lumen"
-        self._control_panel_visible = True
+        self._control_panel_visible = False
         self._workspace_fullscreen = False
         self._control_panel_visible_before_fullscreen = True
         self._window_was_fullscreen = False
@@ -4929,6 +4934,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         auto_layout.addLayout(annotation_source_row)
         auto_layout.addWidget(self.annotation_source_status)
         auto_layout.addLayout(auto_button_row)
+        self.auto_detection_overlay_body = auto_group.body
         self.annotation_source_path.editingFinished.connect(self._annotation_source_edited)
         self.annotation_match_checkbox.toggled.connect(self._update_annotation_source_status)
         self._update_auto_detect_config_status()
@@ -5095,8 +5101,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         save_layout.addWidget(self.multi_frame_save_widget)
         self._refresh_multi_frame_save_mode_ui()
 
-        # Voxel controls live inside the canvas overlay.  Keep the same widgets
-        # and signal connections, while removing the duplicate left panel copy.
+        # Voxel controls live inside the canvas overlay. Keep the left Auto
+        # detection section as a compact fallback, then mirror its live widgets
+        # into the same floating panel when that panel is open.
         self.voxel_display_overlay_body = voxel_group.body
         self.voxel_display_overlay_body.setParent(self)
         self.voxel_display_overlay_body.hide()
@@ -5169,9 +5176,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_display_toggle_button.setObjectName("VoxelDisplayToggleButton")
         self.voxel_display_toggle_button.setFixedSize(30, 30)
         self.voxel_display_toggle_button.setCheckable(True)
-        voxel_panel_open = str(
-            self.settings.value("initializer/voxel_display_panel_open", "true")
-        ).lower() not in {"0", "false", "no"}
+        voxel_panel_open = True
         self.voxel_display_toggle_button.setChecked(voxel_panel_open)
         self.voxel_display_toggle_button.clicked.connect(self.toggle_voxel_display_panel)
         self.dimension_mode_button = DimensionModeToolButton(self.viewer_host)
@@ -5186,7 +5191,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_display_panel = QtWidgets.QFrame(self.viewer_host)
         self.voxel_display_panel.setObjectName("VoxelDisplayPanel")
         self.voxel_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        self.voxel_display_panel.setFixedWidth(420)
+        self.voxel_display_panel.setFixedWidth(520)
         self.voxel_display_panel.setStyleSheet(
             "QFrame#VoxelDisplayPanel { "
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
@@ -5194,6 +5199,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "stop:1 rgba(28, 35, 48, 198)); "
             "border: 1px solid rgba(232, 239, 248, 82); border-radius: 12px; } "
             "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); } "
+            "QLineEdit { color: rgba(247, 249, 252, 238); background: rgba(5, 8, 14, 118); "
+            "border: 1px solid rgba(235, 241, 249, 52); border-radius: 6px; padding: 4px 7px; } "
             "QPushButton { color: rgba(247, 249, 252, 238); "
             "background-color: rgba(76, 86, 103, 122); "
             "border: 1px solid rgba(235, 241, 249, 62); border-radius: 6px; "
@@ -5221,6 +5228,82 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_display_overlay_body.setParent(self.voxel_display_panel)
         self.voxel_display_overlay_body.show()
         voxel_panel_layout.addWidget(self.voxel_display_overlay_body)
+        self.auto_detection_overlay_section = CollapsibleSection(
+            "Auto detection",
+            self.voxel_display_panel,
+        )
+        self.auto_detection_overlay_section.setObjectName("OverlayAutoDetectionSection")
+        overlay_auto_layout = QtWidgets.QVBoxLayout(
+            self.auto_detection_overlay_section.body
+        )
+        overlay_auto_layout.setContentsMargins(8, 6, 8, 8)
+        overlay_auto_layout.setSpacing(6)
+        self.overlay_auto_config_path = QtWidgets.QLineEdit()
+        self.overlay_auto_config_path.setReadOnly(True)
+        self.overlay_auto_config_path.setMinimumWidth(0)
+        self.overlay_auto_config_path.setToolTip(self.auto_config_path.toolTip())
+        overlay_config_row = QtWidgets.QHBoxLayout()
+        overlay_config_row.setContentsMargins(0, 0, 0, 0)
+        overlay_config_row.setSpacing(6)
+        overlay_choose_config = QtWidgets.QPushButton("Choose config")
+        overlay_choose_config.clicked.connect(self.choose_auto_config)
+        overlay_config_row.addWidget(self.overlay_auto_config_path, 1)
+        overlay_config_row.addWidget(overlay_choose_config)
+        self.overlay_auto_config_status = QtWidgets.QLabel()
+        self.overlay_auto_config_status.setObjectName("MutedLabel")
+        self.overlay_auto_config_status.setWordWrap(True)
+        self.overlay_annotation_match_checkbox = QtWidgets.QCheckBox(
+            self.annotation_match_checkbox.text()
+        )
+        self.overlay_annotation_match_checkbox.setToolTip(
+            self.annotation_match_checkbox.toolTip()
+        )
+        self.overlay_annotation_match_checkbox.toggled.connect(
+            self._on_overlay_annotation_match_toggled
+        )
+        overlay_annotation_row = QtWidgets.QHBoxLayout()
+        overlay_annotation_row.setContentsMargins(0, 0, 0, 0)
+        overlay_annotation_row.setSpacing(6)
+        self.overlay_annotation_source_path = QtWidgets.QLineEdit()
+        self.overlay_annotation_source_path.setReadOnly(True)
+        self.overlay_annotation_source_path.setPlaceholderText("No GT selected")
+        overlay_choose_annotations = QtWidgets.QPushButton("Choose annotations")
+        overlay_choose_annotations.clicked.connect(self.choose_annotation_source)
+        self.overlay_gt_visibility_button = QtWidgets.QPushButton("Show GT")
+        self.overlay_gt_visibility_button.setMinimumWidth(74)
+        self.overlay_gt_visibility_button.clicked.connect(self.close_annotation_source)
+        overlay_annotation_row.addWidget(self.overlay_annotation_source_path, 1)
+        overlay_annotation_row.addWidget(overlay_choose_annotations)
+        overlay_annotation_row.addWidget(self.overlay_gt_visibility_button)
+        self.overlay_annotation_status = QtWidgets.QLabel()
+        self.overlay_annotation_status.setObjectName("MutedLabel")
+        self.overlay_annotation_status.setWordWrap(True)
+        overlay_action_row = QtWidgets.QHBoxLayout()
+        overlay_action_row.setContentsMargins(0, 0, 0, 0)
+        overlay_action_row.setSpacing(6)
+        self.overlay_auto_detect_button = QtWidgets.QPushButton()
+        self.overlay_auto_detect_button.setObjectName("AutoDetectButton")
+        self.overlay_auto_detect_button.clicked.connect(self.run_auto_detect_cells)
+        self.overlay_auto_config_menu_button = QtWidgets.QToolButton()
+        self.overlay_auto_config_menu_button.setText("▼")
+        self.overlay_auto_config_menu_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.overlay_auto_config_menu_button.setFixedWidth(32)
+        self.overlay_clean_auto_button = QtWidgets.QPushButton("Clean Auto Detect")
+        self.overlay_clean_auto_button.setObjectName("CleanAutoButton")
+        self.overlay_clean_auto_button.clicked.connect(self.clean_auto_detected_cells)
+        overlay_action_row.addWidget(self.overlay_auto_detect_button, 1)
+        overlay_action_row.addWidget(self.overlay_auto_config_menu_button)
+        overlay_action_row.addWidget(self.overlay_clean_auto_button)
+        overlay_auto_layout.addLayout(overlay_config_row)
+        overlay_auto_layout.addWidget(self.overlay_auto_config_status)
+        overlay_auto_layout.addWidget(self.overlay_annotation_match_checkbox)
+        overlay_auto_layout.addLayout(overlay_annotation_row)
+        overlay_auto_layout.addWidget(self.overlay_annotation_status)
+        overlay_auto_layout.addLayout(overlay_action_row)
+        self.auto_detection_overlay_section.expandedChanged.connect(
+            self._schedule_voxel_panel_resize
+        )
+        voxel_panel_layout.addWidget(self.auto_detection_overlay_section)
         voxel_form.setContentsMargins(0, 2, 0, 0)
         voxel_form.setVerticalSpacing(6)
         voxel_form.setHorizontalSpacing(8)
@@ -5243,6 +5326,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 QtWidgets.QSizePolicy.Fixed,
             )
         self.voxel_display_panel.setVisible(voxel_panel_open)
+        self._sync_auto_detection_overlay()
         QtCore.QTimer.singleShot(0, self._resize_voxel_display_panel)
 
         self.workspace_camera_button = CameraViewToolButton(self.viewer_host)
@@ -5482,6 +5566,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self._install_shortcuts()
         self.set_interaction_mode("view")
+        self.set_control_panel_visible(False)
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
 
     def _view_box(self, title: str, canvas: ProjectionCanvas) -> QtWidgets.QWidget:
@@ -8021,6 +8106,45 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.close_annotation_source_button.setText("Close GT" if visible else "Show GT")
         action = "Hide imported GT drawing" if visible else "Show imported GT drawing"
         self.close_annotation_source_button.setToolTip(action)
+        if hasattr(self, "overlay_gt_visibility_button"):
+            self.overlay_gt_visibility_button.setEnabled(has_gt)
+            self.overlay_gt_visibility_button.setText("Close GT" if visible else "Show GT")
+            self.overlay_gt_visibility_button.setToolTip(action)
+        self._sync_auto_detection_overlay()
+
+    def _on_overlay_annotation_match_toggled(self, checked: bool) -> None:
+        if not hasattr(self, "annotation_match_checkbox"):
+            return
+        self.annotation_match_checkbox.setChecked(bool(checked))
+
+    def _sync_auto_detection_overlay(self) -> None:
+        """Mirror Auto detection state without duplicating its data model."""
+
+        if not hasattr(self, "overlay_auto_config_path"):
+            return
+        config_text = self.auto_config_path.text()
+        self.overlay_auto_config_path.setText(config_text)
+        self.overlay_auto_config_path.setToolTip(config_text)
+        self.overlay_auto_config_status.setText(self.auto_config_status.text())
+        self.overlay_auto_config_status.setToolTip(self.auto_config_status.toolTip())
+        annotation_text = self.annotation_source_path.text()
+        self.overlay_annotation_source_path.setText(annotation_text)
+        self.overlay_annotation_source_path.setToolTip(annotation_text)
+        self.overlay_annotation_status.setText(self.annotation_source_status.text())
+        self.overlay_annotation_status.setToolTip(self.annotation_source_status.toolTip())
+        self.overlay_annotation_match_checkbox.blockSignals(True)
+        self.overlay_annotation_match_checkbox.setChecked(
+            self.annotation_match_checkbox.isChecked()
+        )
+        self.overlay_annotation_match_checkbox.blockSignals(False)
+        self.overlay_auto_detect_button.setText(self.auto_detect_button.text())
+        self.overlay_auto_detect_button.setEnabled(self.auto_detect_button.isEnabled())
+        self.overlay_clean_auto_button.setEnabled(self.clean_auto_button.isEnabled())
+        self.overlay_auto_config_menu_button.setEnabled(
+            self.auto_detect_config_button.isEnabled()
+        )
+        self._refresh_overlay_auto_detect_config_menu()
+        self._schedule_voxel_panel_resize()
 
     def choose_annotation_source(self) -> None:
         current_text = self.annotation_source_path.text().strip()
@@ -8089,16 +8213,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _update_annotation_source_status(self) -> None:
         if not hasattr(self, "annotation_source_status"):
+            self._sync_auto_detection_overlay()
             return
         if self._gallery_gt_source is not None and len(self._gallery_gt_points_tzyx):
             source = self._gallery_gt_source
             self.annotation_source_status.setText(
                 f"Gallery GT centers · {len(self._gallery_gt_points_tzyx)} points · source: {source}"
             )
+            self._sync_auto_detection_overlay()
             return
         source_text = self.annotation_source_path.text().strip() if hasattr(self, "annotation_source_path") else ""
         if not source_text:
             self.annotation_source_status.setText("No reference annotation source selected")
+            self._sync_auto_detection_overlay()
             return
         source_path = Path(source_text).expanduser()
         if source_path.suffix.lower() == ".csv":
@@ -8121,6 +8248,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.annotation_source_status.setText(f"cells.csv not found: {source_path}")
             else:
                 self.annotation_source_status.setText("cells.csv selected; waiting to load the review layers")
+            self._sync_auto_detection_overlay()
             return
         frame = self.frame_spin.value() if hasattr(self, "frame_spin") else 0
         mask_path = resolve_annotation_mask_path(source_text, frame)
@@ -8132,6 +8260,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
         else:
             self.annotation_source_status.setText(f"Frame annotation mask not found: {mask_path}")
+        self._sync_auto_detection_overlay()
 
     def _annotation_matching_requested(self) -> bool:
         return bool(
@@ -8157,6 +8286,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
         menu.addSeparator()
         menu.addAction("Browse custom config...", self.choose_auto_config)
         self.auto_detect_config_button.setMenu(menu)
+        self._refresh_overlay_auto_detect_config_menu()
+
+    def _refresh_overlay_auto_detect_config_menu(self) -> None:
+        if not hasattr(self, "overlay_auto_config_menu_button"):
+            return
+        menu = QtWidgets.QMenu(self.overlay_auto_config_menu_button)
+        candidates = self._auto_detect_config_candidates()
+        if not candidates:
+            action = menu.addAction("No config files found")
+            action.setEnabled(False)
+        else:
+            for config_path in candidates:
+                action = menu.addAction(config_path.name)
+                action.setToolTip(str(config_path))
+                action.triggered.connect(
+                    lambda checked=False, p=config_path: self._set_auto_detect_config_path(p)
+                )
+        menu.addSeparator()
+        menu.addAction("Browse custom config...", self.choose_auto_config)
+        self.overlay_auto_config_menu_button.setMenu(menu)
 
     def _auto_detect_config_candidates(self) -> list[Path]:
         seen = set[str]()
@@ -8234,6 +8383,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.auto_config_path.setStyleSheet("border-color: #e56b6b;")
         if hasattr(self, "auto_config_status"):
             self._update_auto_detect_config_status()
+        self._sync_auto_detection_overlay()
 
     def _update_auto_detect_config_status(self) -> None:
         config_path = Path(self.auto_config_path.text()).expanduser()
@@ -8246,6 +8396,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.auto_config_path.setStyleSheet("border-color: #e56b6b;")
             if self.auto_process is None or self.auto_process.state() == QtCore.QProcess.NotRunning:
                 self.auto_detect_button.setText("Auto Detect(Cell Lumen)")
+            self._sync_auto_detection_overlay()
             return
 
         self.auto_config_path.setStyleSheet("")
@@ -8289,6 +8440,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             idle_text = "Run Pipeline Frame"
         if self.auto_process is None or self.auto_process.state() == QtCore.QProcess.NotRunning:
             self.auto_detect_button.setText(idle_text)
+        self._sync_auto_detection_overlay()
 
     def run_auto_detect_cells(self) -> None:
         if self.volume is None or self.volume_path is None:
@@ -8589,6 +8741,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cleaned = text.rstrip()
         if not cleaned:
             return
+        self._update_busy_stage_from_log(cleaned)
         self._auto_detect_log_lines.append(cleaned)
         if len(self._auto_detect_log_lines) > 500:
             del self._auto_detect_log_lines[:-500]
@@ -8613,33 +8766,101 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog = QtWidgets.QDialog(self)
         dialog.setObjectName("AutoDetectBusyDialog")
         dialog.setWindowTitle(title)
-        dialog.setMinimumWidth(620)
+        dialog.setMinimumWidth(700)
         dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose, False)
+        dialog.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         dialog.setWindowModality(QtCore.Qt.ApplicationModal)
         dialog.setWindowFlags(dialog.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
         layout = QtWidgets.QVBoxLayout(dialog)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(8)
-        title_label = QtWidgets.QLabel("Cell Lumen Auto Detection")
-        title_label.setObjectName("AutoDetectDialogTitle")
-        title_label.setAlignment(QtCore.Qt.AlignCenter)
-        layout.addWidget(title_label)
+        layout.setContentsMargins(10, 10, 10, 10)
+        glass = QtWidgets.QFrame(dialog)
+        glass.setObjectName("AutoDetectGlassPanel")
+        glass.setStyleSheet(
+            "QFrame#AutoDetectGlassPanel { background: rgba(20, 13, 38, 184); "
+            "border: 1px solid rgba(202, 151, 255, 145); border-radius: 18px; } "
+            "QLabel { background: transparent; color: rgba(250, 247, 255, 242); border: 0; } "
+            "QLabel#AutoDetectDialogTitle { font-size: 20px; font-weight: 700; } "
+            "QLabel#AutoStageChip { background: rgba(111, 76, 150, 105); "
+            "border: 1px solid rgba(224, 205, 255, 58); border-radius: 8px; "
+            "padding: 5px 8px; color: rgba(235, 227, 247, 178); font-weight: 600; } "
+            "QLabel#AutoStageChip[active='true'] { background: rgba(133, 58, 218, 205); "
+            "border-color: rgba(235, 211, 255, 175); color: white; } "
+            "QPlainTextEdit#AutoDetectBusyLog { background: rgba(8, 5, 18, 128); "
+            "color: rgba(247, 244, 255, 235); border: 1px solid rgba(190, 124, 255, 120); "
+            "border-radius: 11px; selection-background-color: rgba(132, 64, 210, 190); }"
+        )
+        glass_layout = QtWidgets.QVBoxLayout(glass)
+        glass_layout.setContentsMargins(18, 15, 18, 17)
+        glass_layout.setSpacing(9)
+        self._busy_title_label = QtWidgets.QLabel("Detecting bright cell centers")
+        self._busy_title_label.setObjectName("AutoDetectDialogTitle")
+        self._busy_title_label.setAlignment(QtCore.Qt.AlignCenter)
+        glass_layout.addWidget(self._busy_title_label)
+        stage_row = QtWidgets.QHBoxLayout()
+        stage_row.setSpacing(6)
+        self._busy_stage_labels = []
+        for stage_name in ("Centers", "PCA shape", "3D model", "Draw layers"):
+            stage_label = QtWidgets.QLabel(stage_name)
+            stage_label.setObjectName("AutoStageChip")
+            stage_label.setAlignment(QtCore.Qt.AlignCenter)
+            stage_label.setProperty("active", False)
+            stage_row.addWidget(stage_label, 1)
+            self._busy_stage_labels.append(stage_label)
+        glass_layout.addLayout(stage_row)
         self._busy_status_label = QtWidgets.QLabel(message)
         self._busy_status_label.setWordWrap(True)
-        layout.addWidget(self._busy_status_label)
+        glass_layout.addWidget(self._busy_status_label)
         self._busy_log_widget = QtWidgets.QPlainTextEdit()
         self._busy_log_widget.setObjectName("AutoDetectBusyLog")
         self._busy_log_widget.setReadOnly(True)
-        self._busy_log_widget.setMinimumHeight(220)
-        self._busy_log_widget.setMaximumHeight(280)
-        layout.addWidget(self._busy_log_widget)
+        self._busy_log_widget.setMinimumHeight(250)
+        self._busy_log_widget.setMaximumHeight(340)
+        glass_layout.addWidget(self._busy_log_widget)
+        layout.addWidget(glass)
         if self._auto_detect_log_lines:
             self._busy_log_widget.setPlainText("\n".join(self._auto_detect_log_lines))
             self._busy_log_widget.moveCursor(QtGui.QTextCursor.End)
         self._busy_dialog = dialog
+        self._busy_stage_index = -1
+        self._set_busy_stage(0, message)
         self._append_auto_log(message)
         dialog.show()
         QtWidgets.QApplication.processEvents()
+
+    def _set_busy_stage(self, index: int, message: str | None = None) -> None:
+        if self._busy_dialog is None:
+            return
+        index = min(3, max(0, int(index)))
+        if self._busy_stage_index >= 0:
+            index = max(self._busy_stage_index, index)
+        titles = (
+            "Detecting bright cell centers",
+            "Fitting PCA ellipsoid shape",
+            "Building precise 3D cell model",
+            "Drawing editable 3D cell layers",
+        )
+        if index != self._busy_stage_index:
+            self._busy_stage_index = index
+            self._busy_dialog.setWindowTitle(titles[index])
+            if self._busy_title_label is not None:
+                self._busy_title_label.setText(titles[index])
+            for stage_index, label in enumerate(self._busy_stage_labels):
+                label.setProperty("active", stage_index == index)
+                label.style().unpolish(label)
+                label.style().polish(label)
+        if message and self._busy_status_label is not None:
+            self._busy_status_label.setText(message)
+
+    def _update_busy_stage_from_log(self, text: str) -> None:
+        lowered = text.casefold()
+        if any(token in lowered for token in ("finalizing editable", "opening the 3d viewer", "drawing", "napari editable")):
+            self._set_busy_stage(3)
+        elif any(token in lowered for token in ("fineshape", "fine topology", "3d model", "triangle surface", "instance label")):
+            self._set_busy_stage(2)
+        elif any(token in lowered for token in ("stableshapepca", " pca", "pca ", "ellipsoid fit", "makeellipsoid")):
+            self._set_busy_stage(1)
+        elif any(token in lowered for token in ("celllumen", "seededwatershed", "ccstats", "candidate", "bright", "center")):
+            self._set_busy_stage(0)
 
     def _update_busy_dialog(self, message: str) -> None:
         self._append_auto_log(message)
@@ -8655,6 +8876,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._busy_dialog = None
         self._busy_log_widget = None
         self._busy_status_label = None
+        self._busy_title_label = None
+        self._busy_stage_labels = []
+        self._busy_stage_index = -1
         QtWidgets.QApplication.processEvents()
 
     def _set_auto_detect_running(self, running: bool) -> None:
@@ -8670,6 +8894,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.auto_detect_config_button.setEnabled(not running)
         if not running and hasattr(self, "auto_config_status"):
             self._update_auto_detect_config_status()
+        self._sync_auto_detection_overlay()
 
     def _read_auto_detect_output(self) -> None:
         if self.auto_process is None:
@@ -9059,7 +9284,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
     ) -> None:
 
         try:
-            self._show_busy_dialog("Preparing Editable Cells", "Cell Lumen finished. Importing detected ellipsoids...")
+            import_message = "Cell Lumen finished. Drawing editable ellipsoids and centers..."
+            if self._busy_dialog is None:
+                self._show_busy_dialog("Drawing Editable Cells", import_message)
+            else:
+                self._append_auto_log(import_message)
+            self._set_busy_stage(3, import_message)
             imported = self._import_auto_detect_csv(csv_path)
             self._update_busy_dialog(f"Prepared {imported} editable cells. Opening the 3D viewer...")
             if imported > 0:
@@ -11286,10 +11516,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             qt_window.setWindowFlags(QtCore.Qt.Widget)
             if hasattr(qt_window, "menuBar"):
                 qt_window.menuBar().hide()
+            if hasattr(qt_window, "statusBar"):
+                qt_window.statusBar().hide()
             self.viewer_host_layout.addWidget(qt_window, 1)
             self._embedded_napari_widget = qt_window
         else:
             self.workspace_empty_page.hide()
+            if hasattr(qt_window, "statusBar"):
+                qt_window.statusBar().hide()
         self._set_napari_native_tools_visible(self._napari_native_tools_visible)
         self._connect_napari_dimension_display()
         self._update_napari_dimension_controls()
