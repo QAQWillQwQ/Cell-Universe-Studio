@@ -4422,6 +4422,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._fine_topology_output_dir: Path | None = None
         self._fine_topology_mask_path: Path | None = None
         self._fine_shape_surface_color_hex = DEFAULT_FINE_SHAPE_SURFACE_COLOR
+        # None preserves the established category or lineage shell colors.
+        # A user color is kept separately so changing display style never
+        # rewrites biological cell metadata or saved detection CSV values.
+        self._ellipsoid_shell_color_hex: str | None = None
         self._auto_completion_detail = ""
         self._auto_process_description = "Cell Lumen"
         self._control_panel_visible = True
@@ -4748,6 +4752,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.addRow(opacity_widget)
         voxel_form.addRow("shell display", self.ellipsoid_visibility_button)
         voxel_form.addRow("selected shell", self.selected_shell_when_hidden_button)
+        shell_color_widget = QtWidgets.QWidget()
+        shell_color_layout = QtWidgets.QHBoxLayout(shell_color_widget)
+        shell_color_layout.setContentsMargins(0, 0, 0, 0)
+        shell_color_layout.setSpacing(8)
+        self.ellipsoid_shell_color_button = QtWidgets.QPushButton()
+        self.ellipsoid_shell_color_button.setAccessibleName("Ellipsoid shell color")
+        self.ellipsoid_shell_color_button.setToolTip(
+            "Choose one display color for all 3D ellipsoid outlines. Cell type and lineage "
+            "colors remain the default until a custom color is chosen."
+        )
+        self.ellipsoid_shell_color_button.clicked.connect(
+            self.choose_ellipsoid_shell_color
+        )
+        self.ellipsoid_shell_color_reset_button = QtWidgets.QPushButton("Use defaults")
+        self.ellipsoid_shell_color_reset_button.setToolTip(
+            "Restore each outline to its original cell type or lineage color."
+        )
+        self.ellipsoid_shell_color_reset_button.clicked.connect(
+            self.reset_ellipsoid_shell_color
+        )
+        shell_color_layout.addWidget(self.ellipsoid_shell_color_button, 1)
+        shell_color_layout.addWidget(self.ellipsoid_shell_color_reset_button)
+        self._refresh_ellipsoid_shell_color_buttons()
+        voxel_form.addRow("shell color", shell_color_widget)
         voxel_form.addRow("center display", self.center_visibility_button)
         self.fine_shape_visibility_button = QtWidgets.QPushButton("Show FineShape 3D")
         self.fine_shape_visibility_button.setEnabled(False)
@@ -5737,6 +5765,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         display = {
             "colormap": self.colormap_combo.currentText(),
             "shell_opacity": float(self.ellipsoid_opacity.value()),
+            "shell_color": self._ellipsoid_shell_color_hex,
             "shells_visible": bool(self._ellipsoid_shells_visible()),
             "selected_shell_when_hidden": bool(
                 self.selected_shell_when_hidden_button.isChecked()
@@ -6141,6 +6170,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.ellipsoid_opacity.setValue(
                     float(display.get("shell_opacity", self.ellipsoid_opacity.value()))
                 )
+                recovered_shell_color = display.get("shell_color")
+                if recovered_shell_color is None:
+                    self._ellipsoid_shell_color_hex = None
+                else:
+                    recovered_color = QtGui.QColor(str(recovered_shell_color))
+                    self._ellipsoid_shell_color_hex = (
+                        recovered_color.name(QtGui.QColor.HexRgb).upper()
+                        if recovered_color.isValid()
+                        else None
+                    )
+                self._refresh_ellipsoid_shell_color_buttons()
                 self.ellipsoid_visibility_button.setChecked(
                     bool(display.get("shells_visible", True))
                 )
@@ -9505,7 +9545,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     # explicit triangles rather than enlarged label voxels.
                     surface_kwargs["wireframe"] = {
                         "visible": True,
-                        "color": self._fine_shape_surface_color_hex,
+                        "color": self._fine_shape_wireframe_rgba(),
                         "width": 0.6,
                     }
                 surface_data = (
@@ -9636,6 +9676,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "opacity",
                     self.fine_shape_opacity.value(),
                 )
+        if FINE_SHAPE_SURFACE_LAYER_NAME in layers:
+            # Napari Surface opacity affects triangle fill but its wireframe is
+            # a separate visual. Update wire alpha too, otherwise opacity zero
+            # leaves an opaque triangle cage covering the fluorescence image.
+            self._apply_fine_shape_wireframe_style(
+                layers[FINE_SHAPE_SURFACE_LAYER_NAME]
+            )
 
     def _refresh_fine_shape_surface_color_button(self) -> None:
         button = getattr(self, "fine_shape_surface_color_button", None)
@@ -9679,6 +9726,33 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # packaged Studio uses the exact QColor-backed custom colormap.
             return "magenta"
 
+    def _fine_shape_wireframe_rgba(self) -> np.ndarray:
+        color = QtGui.QColor(self._fine_shape_surface_color_hex)
+        return np.asarray(
+            [
+                color.redF(),
+                color.greenF(),
+                color.blueF(),
+                float(self.fine_shape_opacity.value()),
+            ],
+            dtype=np.float32,
+        )
+
+    def _apply_fine_shape_wireframe_style(self, layer) -> None:
+        wireframe = getattr(layer, "wireframe", None)
+        if isinstance(wireframe, dict):
+            updated_wireframe = dict(wireframe)
+            updated_wireframe["color"] = self._fine_shape_wireframe_rgba()
+            try:
+                layer.wireframe = updated_wireframe
+            except (AttributeError, TypeError, ValueError):
+                pass
+        elif wireframe is not None:
+            try:
+                wireframe.color = self._fine_shape_wireframe_rgba()
+            except (AttributeError, TypeError, ValueError):
+                pass
+
     def choose_fine_shape_surface_color(self) -> None:
         selected = QtWidgets.QColorDialog.getColor(
             QtGui.QColor(self._fine_shape_surface_color_hex),
@@ -9703,19 +9777,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "colormap",
             self._fine_shape_surface_colormap(),
         )
-        wireframe = getattr(layer, "wireframe", None)
-        if isinstance(wireframe, dict):
-            updated_wireframe = dict(wireframe)
-            updated_wireframe["color"] = self._fine_shape_surface_color_hex
-            try:
-                layer.wireframe = updated_wireframe
-            except (AttributeError, TypeError, ValueError):
-                pass
-        elif wireframe is not None:
-            try:
-                wireframe.color = self._fine_shape_surface_color_hex
-            except (AttributeError, TypeError, ValueError):
-                pass
+        self._apply_fine_shape_wireframe_style(layer)
 
     def clean_auto_detected_cells(self) -> None:
         if self.auto_process is not None and self.auto_process.state() != QtCore.QProcess.NotRunning:
@@ -11917,6 +11979,59 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if layer_name in self.napari_viewer.layers:
                 self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "opacity", opacity)
 
+    def _refresh_ellipsoid_shell_color_buttons(self) -> None:
+        button = getattr(self, "ellipsoid_shell_color_button", None)
+        reset_button = getattr(self, "ellipsoid_shell_color_reset_button", None)
+        if button is None:
+            return
+        if self._ellipsoid_shell_color_hex is None:
+            button.setText("Cell type defaults")
+            button.setStyleSheet("")
+            if reset_button is not None:
+                reset_button.setEnabled(False)
+            return
+        color = QtGui.QColor(self._ellipsoid_shell_color_hex)
+        text_color = "#111111" if color.lightnessF() >= 0.58 else "#FFFFFF"
+        button.setText(color.name(QtGui.QColor.HexRgb).upper())
+        button.setStyleSheet(
+            "QPushButton { "
+            f"background-color: {color.name()}; color: {text_color}; "
+            "border: 1px solid rgba(255, 255, 255, 150); "
+            "border-radius: 6px; padding: 4px 10px; font-weight: 700; }"
+        )
+        if reset_button is not None:
+            reset_button.setEnabled(True)
+
+    def choose_ellipsoid_shell_color(self) -> None:
+        initial = QtGui.QColor(
+            self._ellipsoid_shell_color_hex or "#22C55E"
+        )
+        selected = QtWidgets.QColorDialog.getColor(
+            initial,
+            self,
+            "Choose 3D ellipsoid outline color",
+        )
+        if not selected.isValid():
+            return
+        self._ellipsoid_shell_color_hex = selected.name(
+            QtGui.QColor.HexRgb
+        ).upper()
+        self._refresh_ellipsoid_shell_color_buttons()
+        self._apply_ellipsoid_shell_color_to_layers()
+
+    def reset_ellipsoid_shell_color(self) -> None:
+        self._ellipsoid_shell_color_hex = None
+        self._refresh_ellipsoid_shell_color_buttons()
+        self._apply_ellipsoid_shell_color_to_layers()
+
+    def _apply_ellipsoid_shell_color_to_layers(self) -> None:
+        # Rebuild only lightweight outline paths. Detection, PCA geometry and
+        # FineShape data remain untouched when a display color is changed.
+        self._mark_background_rings_dirty()
+        if self.napari_viewer is not None:
+            self._sync_background_ring_layer(self._layer_scale(), force=True)
+            self._sync_selected_ring_layer(self._layer_scale())
+
     def _ellipsoid_shells_visible(self) -> bool:
         if self._gallery_result_source is not None and not self._gt_annotation_visible:
             return False
@@ -12506,10 +12621,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(colors))
             self._set_layer_attr_if_changed(layer, "edge_width", max(edge_width, 0.1))
             self._set_layer_attr_if_changed(layer, "opacity", opacity)
+            # 3D transparent paths must not write an invisible depth mask. The
+            # old translucent mode erased FineShape triangles behind a shell
+            # when the camera moved close to the ellipsoid outline.
+            self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
             self._set_layer_attr_if_changed(layer, "visible", True)
             return
         try:
-            self.napari_viewer.add_shapes(
+            layer = self.napari_viewer.add_shapes(
                 paths,
                 shape_type="path",
                 name=name,
@@ -12531,6 +12650,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 layer.scale = scale
             except Exception:
                 pass
+        self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
 
     def _background_ring_layer_name(self, chunk_index: int) -> str:
         return "manual ellipsoid rings" if chunk_index == 0 else f"manual ellipsoid rings {chunk_index:04d}"
@@ -12638,7 +12758,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         layer_scale_zyx=scale,
                     )
                 rings.extend(cell_rings)
-                ring_colors.extend([self._rgba_for_cell(cell, alpha=1.0)] * len(cell_rings))
+                ring_colors.extend(
+                    [self._rgba_for_ellipsoid_shell(cell, alpha=1.0)] * len(cell_rings)
+                )
                 ring_owner_ids.extend([cell.name] * len(cell_rings))
             layer_name = self._background_ring_layer_name(chunk_index)
             self._replace_shapes_layer(
@@ -12700,7 +12822,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             radius_scale=1.0,
             layer_scale_zyx=scale,
         )
-        colors = [self._rgba_for_cell(cell, alpha=1.0)] * len(paths)
+        colors = [self._rgba_for_ellipsoid_shell(cell, alpha=1.0)] * len(paths)
         if layer_name in self.napari_viewer.layers:
             layer = self.napari_viewer.layers[layer_name]
             layer.data = paths
@@ -13842,6 +13964,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return (float(red), float(green), float(blue), alpha)
         b, g, r = CATEGORY_COLORS_BGR[cell.category]
         return (r / 255.0, g / 255.0, b / 255.0, alpha)
+
+    def _rgba_for_ellipsoid_shell(
+        self,
+        cell: ManualCell,
+        *,
+        alpha: float,
+    ) -> tuple[float, float, float, float]:
+        if self._ellipsoid_shell_color_hex is None:
+            return self._rgba_for_cell(cell, alpha=alpha)
+        color = QtGui.QColor(self._ellipsoid_shell_color_hex)
+        return (color.redF(), color.greenF(), color.blueF(), alpha)
 
     def _bgr_for_cell(self, cell: ManualCell) -> tuple[int, int, int]:
         if cell.lineage_color_rgb is not None:

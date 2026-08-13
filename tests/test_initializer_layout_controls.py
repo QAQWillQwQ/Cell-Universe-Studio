@@ -904,9 +904,10 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(hasattr(surface_layer, "scale"))
         self.assertEqual(surface_layer.colormap, "test-purple-colormap")
         self.assertEqual(surface_layer.wireframe["visible"], True)
-        self.assertEqual(
+        np.testing.assert_allclose(
             surface_layer.wireframe["color"],
-            DEFAULT_FINE_SHAPE_SURFACE_COLOR,
+            np.asarray((0.8509804, 0.2745098, 0.9372549, 0.5)),
+            atol=1e-6,
         )
         self.assertFalse(label_layer.visible)
         self.assertTrue(surface_layer.visible)
@@ -929,11 +930,16 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.editor.fine_shape_surface_color_button.click()
         self.assertEqual(self.editor.fine_shape_surface_color_button.text(), "#7C3AED")
         self.assertEqual(surface_layer.colormap, "chosen-purple-colormap")
-        self.assertEqual(surface_layer.wireframe["color"], "#7C3AED")
+        np.testing.assert_allclose(
+            surface_layer.wireframe["color"],
+            np.asarray((124 / 255, 58 / 255, 237 / 255, 0.5)),
+            atol=1e-6,
+        )
 
         self.editor.fine_shape_opacity_slider.setValue(27, emit=True)
         self.assertEqual(label_layer.opacity, 0.27)
         self.assertEqual(surface_layer.opacity, 0.27)
+        self.assertAlmostEqual(float(surface_layer.wireframe["color"][3]), 0.27)
 
         self.editor.toggle_fine_shape_visibility()
         self.assertFalse(label_layer.visible)
@@ -1475,6 +1481,43 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertIsInstance(self.editor.ellipsoid_opacity_slider, WheelSafeSlider)
         self.assertIsInstance(self.editor.fine_shape_opacity_slider, WheelSafeSlider)
         self.assertIsInstance(self.editor.center_point_size_slider, WheelSafeSlider)
+
+    def test_shell_color_keeps_defaults_until_user_override(self) -> None:
+        cell = ManualCell(
+            name="cell",
+            frame=0,
+            category="mature",
+            x=1.0,
+            y=2.0,
+            z=3.0,
+            a=4.0,
+            b=3.0,
+            c=2.0,
+        )
+        default_color = self.editor._rgba_for_cell(cell, alpha=0.7)
+        self.assertEqual(
+            self.editor._rgba_for_ellipsoid_shell(cell, alpha=0.7),
+            default_color,
+        )
+        self.assertEqual(self.editor.ellipsoid_shell_color_button.text(), "Cell type defaults")
+
+        with patch.object(
+            QtWidgets.QColorDialog,
+            "getColor",
+            return_value=QtGui.QColor("#3366CC"),
+        ):
+            self.editor.ellipsoid_shell_color_button.click()
+        np.testing.assert_allclose(
+            self.editor._rgba_for_ellipsoid_shell(cell, alpha=0.7),
+            (0.2, 0.4, 0.8, 0.7),
+        )
+        self.assertEqual(self.editor.ellipsoid_shell_color_button.text(), "#3366CC")
+
+        self.editor.ellipsoid_shell_color_reset_button.click()
+        self.assertEqual(
+            self.editor._rgba_for_ellipsoid_shell(cell, alpha=0.7),
+            default_color,
+        )
 
     def test_wheel_events_do_not_change_numeric_values(self) -> None:
         self.editor.resize(1100, 420)
