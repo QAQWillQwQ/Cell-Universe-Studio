@@ -10,6 +10,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from .file_dialog_history import choose_directory, choose_open_file, choose_save_file
 from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy
 from .output_storage import (
+    STORAGE_REVISION_SETTING,
     StoredOutput,
     delete_stored_output,
     human_size,
@@ -274,6 +275,7 @@ class HomePage(QtWidgets.QWidget):
         self._open_page = open_page
         self.settings = settings
         self._storage_records: dict[str, StoredOutput] = {}
+        self._storage_revision: int | None = None
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -384,7 +386,7 @@ class HomePage(QtWidgets.QWidget):
         self.change_storage_button = QtWidgets.QPushButton("Change folder")
         self.change_storage_button.clicked.connect(self.change_storage_folder)
         refresh_button = QtWidgets.QPushButton("Refresh")
-        refresh_button.clicked.connect(self.refresh_storage)
+        refresh_button.clicked.connect(lambda: self.refresh_storage(force=True))
         location_row.addWidget(location_label)
         location_row.addWidget(self.storage_path, 1)
         location_row.addWidget(self.reveal_storage_button)
@@ -429,7 +431,10 @@ class HomePage(QtWidgets.QWidget):
         self._sync_storage_actions()
         return panel
 
-    def refresh_storage(self) -> None:
+    def refresh_storage(self, *, force: bool = True) -> None:
+        revision = int(self.settings.value(STORAGE_REVISION_SETTING, 0) or 0)
+        if not force and self._storage_revision == revision:
+            return
         self.storage_path.setText(str(output_root(self.settings)))
         self.storage_path.setCursorPosition(0)
         records = scan_outputs(self.settings)
@@ -467,6 +472,7 @@ class HomePage(QtWidgets.QWidget):
             )
             empty.setDisabled(True)
             self.storage_table.addTopLevelItem(empty)
+        self._storage_revision = revision
         self._sync_storage_actions()
 
     def _selected_storage_records(self) -> list[StoredOutput]:
@@ -710,6 +716,11 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             "video": VideoExportPanel,
         }
         self._add_page("home", HomePage(self.open_page, self.settings))
+        # Build the main scientific workspace while the startup splash is still
+        # covering the window. The Initializer itself stays hidden and Napari is
+        # still created only after data is opened, but page navigation no longer
+        # pays the full widget construction cost.
+        self._add_page("initializer", self._build_initializer_panel())
         self.setCentralWidget(self.pages)
         self.open_page("home")
 
@@ -759,10 +770,12 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             index = self.page_keys.get(key)
         if index is None:
             return
-        self.pages.setCurrentIndex(index)
         page = self.pages.widget(index)
+        if key == "initializer" and hasattr(page, "prepare_native_glass_before_show"):
+            page.prepare_native_glass_before_show()
+        self.pages.setCurrentIndex(index)
         if key == "home" and hasattr(page, "refresh_storage"):
-            page.refresh_storage()
+            page.refresh_storage(force=False)
         for button_key, button in getattr(self, "nav_buttons", {}).items():
             button.setChecked(button_key == key)
         return page

@@ -6236,8 +6236,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(0, self._offer_initializer_recovery)
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
-        self._remove_initializer_overlay_glass()
-        self._remove_native_glass_controls()
+        # QStackedWidget already hides the complete native view hierarchy.
+        # Keep installed glass children alive across page navigation so the
+        # next visit does not visibly rebuild every panel and button.
         super().hideEvent(event)
 
     def set_control_panel_visible(self, visible: bool) -> None:
@@ -7104,6 +7105,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._flush_initializer_recovery_draft(force=True)
         self._remove_initializer_overlay_glass()
+        self._remove_native_glass_controls()
         self._recovery_autosave_timer.stop()
         if self._recovery_application is not None:
             try:
@@ -13050,18 +13052,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if visible and self._voxel_native_glass_result not in (1, 2):
             QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
 
-    def _install_voxel_display_native_glass(self) -> None:
+    def _install_voxel_display_native_glass(self, allow_hidden: bool = False) -> None:
         """Attach packaged macOS glass after the native overlay has a parent view."""
 
         panel = getattr(self, "voxel_display_panel", None)
-        if panel is None or not panel.isVisible():
+        if panel is None or (
+            not panel.isVisible() and not (allow_hidden and not panel.isHidden())
+        ):
             return
         if self._voxel_native_glass_result in (1, 2):
             return
         if self._voxel_native_glass_attempts >= 3:
             return
         self._voxel_native_glass_attempts += 1
-        QtWidgets.QApplication.processEvents()
+        if not allow_hidden:
+            QtWidgets.QApplication.processEvents()
         self._voxel_native_glass_result = apply_macos_vibrancy(panel)
         set_native_glass_state(panel, self._voxel_native_glass_result)
         if (
@@ -13088,14 +13093,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             remove_macos_vibrancy(control)
         set_native_glass_state(control, 0)
 
-    def _install_native_glass_control(self, control: QtWidgets.QWidget) -> None:
+    def _install_native_glass_control(
+        self,
+        control: QtWidgets.QWidget,
+        allow_hidden: bool = False,
+    ) -> None:
         result, attempts = self._native_glass_controls.get(control, (0, 0))
         if result in (1, 2) or attempts >= 3:
             return
-        if not self.isVisible() or not control.isVisible():
+        if not control.isVisible() and not (allow_hidden and not control.isHidden()):
+            return
+        if not allow_hidden and not self.isVisible():
             return
         attempts += 1
-        QtWidgets.QApplication.processEvents()
+        if not allow_hidden:
+            QtWidgets.QApplication.processEvents()
         result = apply_macos_vibrancy(
             control,
             corner_radius=max(6.0, min(12.0, float(control.height()) * 0.28)),
@@ -13112,9 +13124,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 lambda target=control: self._install_native_glass_control(target),
             )
 
-    def _install_native_glass_controls(self) -> None:
+    def _install_native_glass_controls(self, allow_hidden: bool = False) -> None:
         for control in tuple(self._native_glass_controls):
-            self._install_native_glass_control(control)
+            self._install_native_glass_control(control, allow_hidden=allow_hidden)
 
     def _remove_native_glass_controls(self) -> None:
         for control, (result, _attempts) in tuple(self._native_glass_controls.items()):
@@ -13132,14 +13144,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         *,
         corner_radius: float,
         tint: tuple[float, float, float, float],
+        allow_hidden: bool = False,
     ) -> None:
-        if not panel.isVisible() or int(getattr(self, result_name, 0)) in (1, 2):
+        if (
+            not panel.isVisible()
+            and not (allow_hidden and not panel.isHidden())
+        ) or int(getattr(self, result_name, 0)) in (1, 2):
             return
         attempts = int(getattr(self, attempts_name, 0))
         if attempts >= 3:
             return
         setattr(self, attempts_name, attempts + 1)
-        QtWidgets.QApplication.processEvents()
+        if not allow_hidden:
+            QtWidgets.QApplication.processEvents()
         result = apply_macos_vibrancy(
             panel,
             corner_radius=corner_radius,
@@ -13153,7 +13170,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if result == 0 and attempts + 1 < 3 and os.environ.get("CELL_GENESIS_APP_CONTENTS"):
             QtCore.QTimer.singleShot(120, retry)
 
-    def _install_dataset_display_native_glass(self) -> None:
+    def _install_dataset_display_native_glass(self, allow_hidden: bool = False) -> None:
         self._install_overlay_native_glass(
             self.dataset_display_panel,
             "_dataset_display_native_glass_result",
@@ -13161,9 +13178,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._install_dataset_display_native_glass,
             corner_radius=13.0,
             tint=(0.10, 0.16, 0.25, 0.10),
+            allow_hidden=allow_hidden,
         )
 
-    def _install_recent_tiff_native_glass(self) -> None:
+    def _install_recent_tiff_native_glass(self, allow_hidden: bool = False) -> None:
         self._install_overlay_native_glass(
             self.recent_tiff_panel,
             "_recent_tiff_native_glass_result",
@@ -13171,6 +13189,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._install_recent_tiff_native_glass,
             corner_radius=18.0,
             tint=(0.22, 0.10, 0.36, 0.16),
+            allow_hidden=allow_hidden,
         )
 
     def _sync_recent_tiff_native_glass(self) -> None:
@@ -13184,7 +13203,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "_recent_tiff_native_glass_attempts",
             )
 
-    def _install_sequence_native_glass(self) -> None:
+    def _install_sequence_native_glass(self, allow_hidden: bool = False) -> None:
         self._install_overlay_native_glass(
             self.sequence_controls,
             "_sequence_native_glass_result",
@@ -13192,7 +13211,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._install_sequence_native_glass,
             corner_radius=12.0,
             tint=(0.08, 0.12, 0.22, 0.08),
+            allow_hidden=allow_hidden,
         )
+
+    def prepare_native_glass_before_show(self) -> None:
+        """Attach native hosts while this stacked page is still hidden."""
+
+        if not os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+            return
+        self._install_voxel_display_native_glass(allow_hidden=True)
+        self._install_dataset_display_native_glass(allow_hidden=True)
+        if not self.workspace_empty_page.isHidden():
+            self._install_recent_tiff_native_glass(allow_hidden=True)
+        if not self.sequence_controls.isHidden():
+            self._install_sequence_native_glass(allow_hidden=True)
+        self._install_native_glass_controls(allow_hidden=True)
 
     def _remove_overlay_native_glass(self, panel, result_name: str, attempts_name: str) -> None:
         if int(getattr(self, result_name, 0)) in (1, 2):

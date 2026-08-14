@@ -13,11 +13,20 @@ from PyQt5 import QtCore
 
 
 OUTPUT_ROOT_SETTING = "storage/output_root"
+STORAGE_REVISION_SETTING = "storage/revision"
 OUTPUT_ROOT_ENV = "CELL_GENESIS_OUTPUT_DIR"
 AUTO_CACHE_ENV = "CELL_GENESIS_AUTO_CACHE_DIR"
 RESULTS_FOLDER_NAME = "Algorithm Outputs"
 MANUAL_FOLDER_NAME = "Manual Initials"
 MANIFEST_NAME = "result.json"
+
+
+def _bump_storage_revision(settings: QtCore.QSettings) -> None:
+    try:
+        revision = int(settings.value(STORAGE_REVISION_SETTING, 0) or 0)
+    except (TypeError, ValueError):
+        revision = 0
+    settings.setValue(STORAGE_REVISION_SETTING, revision + 1)
 
 
 def safe_name(value: str, fallback: str = "unknown") -> str:
@@ -56,6 +65,7 @@ def set_output_root(settings: QtCore.QSettings, path: Path) -> Path:
     resolved = Path(path).expanduser().resolve()
     resolved.mkdir(parents=True, exist_ok=True)
     settings.setValue(OUTPUT_ROOT_SETTING, str(resolved))
+    _bump_storage_revision(settings)
     settings.sync()
     return resolved
 
@@ -208,6 +218,9 @@ def persist_result(
         encoding="utf-8",
     )
     shutil.move(str(source), str(destination))
+    if settings is not None:
+        _bump_storage_revision(settings)
+        settings.sync()
     return destination
 
 

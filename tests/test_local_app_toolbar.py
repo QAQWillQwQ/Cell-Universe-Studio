@@ -83,16 +83,24 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.assertTrue(all(button.isVisible() for button in self.window.nav_buttons.values()))
 
     def test_navigation_selection_behavior_is_unchanged(self) -> None:
-        self.window._add_page("initializer", QtWidgets.QWidget())
         self.window.open_page("initializer")
         checked = [key for key, button in self.window.nav_buttons.items() if button.isChecked()]
         self.assertEqual(checked, ["initializer"])
 
-    def test_large_pages_are_not_created_during_home_startup(self) -> None:
-        self.assertEqual(set(self.window.page_keys), {"home"})
-        self.assertEqual(self.window.pages.count(), 1)
-        self.assertTrue(callable(self.window.page_factories["initializer"]))
+    def test_initializer_is_prewarmed_but_optional_pages_stay_lazy(self) -> None:
+        self.assertEqual(set(self.window.page_keys), {"home", "initializer"})
+        self.assertEqual(self.window.pages.count(), 2)
+        self.assertIsNotNone(self.window._existing_initializer())
         self.assertTrue(callable(self.window.page_factories["monitor"]))
+
+    def test_initializer_prepares_glass_before_page_switch(self) -> None:
+        initializer = self.window._existing_initializer()
+        with patch.object(initializer, "prepare_native_glass_before_show") as prepare:
+            page = self.window.open_page("initializer")
+
+        self.assertIs(page, initializer)
+        prepare.assert_called_once_with()
+        self.assertIs(self.window.pages.currentWidget(), initializer)
 
     def test_gallery_page_is_lazy_and_reused(self) -> None:
         with patch(
@@ -102,7 +110,7 @@ class LocalAppToolbarTests(unittest.TestCase):
             second = self.window.open_page("gallery")
 
         self.assertIs(first, second)
-        self.assertEqual(self.window.pages.count(), 2)
+        self.assertEqual(self.window.pages.count(), 3)
         self.assertTrue(self.window.nav_buttons["gallery"].isChecked())
 
     def test_navigation_button_signals_keep_their_page_keys(self) -> None:
