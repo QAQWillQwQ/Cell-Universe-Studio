@@ -115,6 +115,27 @@ class InitializerLayoutControlTests(unittest.TestCase):
         finally:
             restored.close()
 
+    def test_display_change_resends_canvas_resize_without_reloading_data(self) -> None:
+        canvas = QtWidgets.QWidget()
+        canvas.resize(640, 480)
+        canvas.setParent(self.editor.viewer_host)
+        self.editor._napari_rotation_canvas = canvas
+        self.editor._embedded_napari_widget = QtWidgets.QWidget(self.editor.viewer_host)
+        self.editor._display_refresh_pending = True
+
+        with patch.object(self.editor, "isVisible", return_value=True), patch.object(
+            QtWidgets.QApplication, "sendEvent", wraps=QtWidgets.QApplication.sendEvent
+        ) as send_event:
+            self.editor._refresh_after_display_change()
+
+        self.assertFalse(self.editor._display_refresh_pending)
+        resize_events = [
+            call.args[1]
+            for call in send_event.call_args_list
+            if len(call.args) > 1 and isinstance(call.args[1], QtGui.QResizeEvent)
+        ]
+        self.assertTrue(resize_events)
+
     def test_named_biohub_best_config_is_labeled_as_a_frozen_pipeline_frame(self) -> None:
         config = Path(self.settings_dir.name) / (
             "6bba_0c7fa718_Best_EXP036_Miss0_Extra44.82Pct_dropout.yaml"

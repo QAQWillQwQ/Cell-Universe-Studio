@@ -4705,6 +4705,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._napari_native_tools_visible = False
         self._creating_candidate = False
         self._drop_event_filter_installed = False
+        self._display_refresh_pending = False
+        self._display_window_handle: QtGui.QWindow | None = None
         self._interaction_mode = "view"
         self._camera_rotation_forced = False
         self._observation_mode_index = -1
@@ -6225,6 +6227,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
+        self._bind_display_change_signal()
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
         QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
         QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
@@ -6240,6 +6243,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # Keep installed glass children alive across page navigation so the
         # next visit does not visibly rebuild every panel and button.
         super().hideEvent(event)
+
+    def _bind_display_change_signal(self) -> None:
+        top_window = self.window()
+        handle = top_window.windowHandle() if top_window is not None else None
+        if handle is None or handle is self._display_window_handle:
+            return
+        if self._display_window_handle is not None:
+            try:
+                self._display_window_handle.screenChanged.disconnect(
+                    self._schedule_display_refresh
+                )
+            except (RuntimeError, TypeError):
+                pass
+        handle.screenChanged.connect(self._schedule_display_refresh)
+        self._display_window_handle = handle
 
     def set_control_panel_visible(self, visible: bool) -> None:
         self._control_panel_visible = bool(visible)
@@ -7377,6 +7395,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._drop_event_filter_installed = True
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        screen_change_types = {
+            event_type
+            for event_type in (
+                getattr(QtCore.QEvent, "ScreenChangeInternal", None),
+                getattr(QtCore.QEvent, "DevicePixelRatioChange", None),
+            )
+            if event_type is not None
+        }
+        if event.type() in screen_change_types and self._belongs_to_initializer(watched):
+            self._schedule_display_refresh()
         if self._prepare_napari_wheel_zoom(watched, event):
             return True
         if self._handle_rotation_canvas_event(watched, event):
@@ -7408,6 +7436,56 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._load_tiff_mime_with_error_dialog(event.mimeData())
                 return True
         return super().eventFilter(watched, event)
+
+    def _belongs_to_initializer(self, watched: QtCore.QObject) -> bool:
+        current: QtCore.QObject | None = watched
+        while current is not None:
+            if current is self:
+                return True
+            current = current.parent()
+        return watched is self.window()
+
+    def _schedule_display_refresh(self) -> None:
+        """Coalesce macOS display scale changes into one canvas repair."""
+
+        if self._display_refresh_pending:
+            return
+        self._display_refresh_pending = True
+        QtCore.QTimer.singleShot(0, self._refresh_after_display_change)
+        # Cocoa may publish its final backing scale one frame after screenChanged.
+        QtCore.QTimer.singleShot(80, self._refresh_after_display_change)
+
+    def _refresh_after_display_change(self) -> None:
+        self._display_refresh_pending = False
+        if not self.isVisible():
+            return
+        self.updateGeometry()
+        if hasattr(self, "viewer_host"):
+            layout = self.viewer_host.layout()
+            if layout is not None:
+                layout.invalidate()
+                layout.activate()
+            self.viewer_host.resizeEvent(
+                QtGui.QResizeEvent(self.viewer_host.size(), self.viewer_host.size())
+            )
+            self.viewer_host.update()
+
+        qt_window = self._embedded_napari_widget
+        canvas = getattr(self, "_napari_rotation_canvas", None)
+        if canvas is None and self.napari_viewer is not None:
+            qt_viewer = getattr(getattr(self.napari_viewer, "window", None), "qt_viewer", None)
+            canvas = getattr(getattr(qt_viewer, "canvas", None), "native", None)
+        if isinstance(canvas, QtWidgets.QWidget):
+            size = canvas.size()
+            QtWidgets.QApplication.sendEvent(canvas, QtGui.QResizeEvent(size, size))
+            canvas.updateGeometry()
+            canvas.update()
+        if qt_window is not None:
+            qt_window.updateGeometry()
+            qt_window.update()
+        window = self.window()
+        if window is not None:
+            window.update()
 
     def _prepare_napari_wheel_zoom(
         self,
