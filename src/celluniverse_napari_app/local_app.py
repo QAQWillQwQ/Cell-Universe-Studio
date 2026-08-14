@@ -5,10 +5,18 @@ import sys
 import threading
 from pathlib import Path
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .file_dialog_history import choose_directory, choose_open_file, choose_save_file
 from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy
+from .output_storage import (
+    StoredOutput,
+    delete_stored_output,
+    human_size,
+    output_root,
+    scan_outputs,
+    set_output_root,
+)
 from .theme import apply_theme
 from .workspace_process import (
     cancel_workspace_reservation,
@@ -256,13 +264,28 @@ class VideoExportPanel(QtWidgets.QWidget):
 
 
 class HomePage(QtWidgets.QWidget):
-    def __init__(self, open_page, parent: QtWidgets.QWidget | None = None) -> None:
+    def __init__(
+        self,
+        open_page,
+        settings: QtCore.QSettings,
+        parent: QtWidgets.QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self._open_page = open_page
+        self.settings = settings
+        self._storage_records: dict[str, StoredOutput] = {}
         self._build_ui()
 
     def _build_ui(self) -> None:
-        layout = QtWidgets.QVBoxLayout(self)
+        outer_layout = QtWidgets.QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setObjectName("HomeScrollArea")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        contents = QtWidgets.QWidget()
+        contents.setObjectName("HomeContents")
+        layout = QtWidgets.QVBoxLayout(contents)
         layout.setContentsMargins(42, 36, 42, 42)
         layout.setSpacing(24)
 
@@ -320,7 +343,209 @@ class HomePage(QtWidgets.QWidget):
             1,
         )
         layout.addLayout(card_grid)
+        layout.addWidget(self._storage_panel())
         layout.addStretch(1)
+        scroll.setWidget(contents)
+        outer_layout.addWidget(scroll)
+
+    def _storage_panel(self) -> QtWidgets.QWidget:
+        panel = QtWidgets.QFrame()
+        panel.setObjectName("StorageManagerCard")
+        panel_layout = QtWidgets.QVBoxLayout(panel)
+        panel_layout.setContentsMargins(24, 20, 24, 22)
+        panel_layout.setSpacing(12)
+
+        header = QtWidgets.QHBoxLayout()
+        title = QtWidgets.QLabel("Generated files")
+        title.setObjectName("HomeCardTitle")
+        self.storage_summary = QtWidgets.QLabel("Checking saved output...")
+        self.storage_summary.setObjectName("StorageSummary")
+        header.addWidget(title)
+        header.addStretch(1)
+        header.addWidget(self.storage_summary)
+        panel_layout.addLayout(header)
+
+        description = QtWidgets.QLabel(
+            "Review Cell Lumen and FineShape results, see disk usage, or remove output you no longer need."
+        )
+        description.setObjectName("HomeCardBody")
+        description.setWordWrap(True)
+        panel_layout.addWidget(description)
+
+        location_row = QtWidgets.QHBoxLayout()
+        location_label = QtWidgets.QLabel("Save location")
+        location_label.setObjectName("StorageFieldLabel")
+        self.storage_path = QtWidgets.QLineEdit(str(output_root(self.settings)))
+        self.storage_path.setObjectName("StoragePath")
+        self.storage_path.setReadOnly(True)
+        self.storage_path.setCursorPosition(0)
+        self.reveal_storage_button = QtWidgets.QPushButton("Show folder")
+        self.reveal_storage_button.clicked.connect(self.reveal_storage)
+        self.change_storage_button = QtWidgets.QPushButton("Change folder")
+        self.change_storage_button.clicked.connect(self.change_storage_folder)
+        refresh_button = QtWidgets.QPushButton("Refresh")
+        refresh_button.clicked.connect(self.refresh_storage)
+        location_row.addWidget(location_label)
+        location_row.addWidget(self.storage_path, 1)
+        location_row.addWidget(self.reveal_storage_button)
+        location_row.addWidget(self.change_storage_button)
+        location_row.addWidget(refresh_button)
+        panel_layout.addLayout(location_row)
+
+        self.storage_table = QtWidgets.QTreeWidget()
+        self.storage_table.setObjectName("StorageOutputTable")
+        self.storage_table.setHeaderLabels(
+            ("Result", "Dataset", "Frame", "Type", "YAML", "Size", "Location")
+        )
+        self.storage_table.setRootIsDecorated(False)
+        self.storage_table.setAlternatingRowColors(True)
+        self.storage_table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.storage_table.setMinimumHeight(170)
+        self.storage_table.setSortingEnabled(True)
+        self.storage_table.itemSelectionChanged.connect(self._sync_storage_actions)
+        self.storage_table.itemDoubleClicked.connect(
+            lambda _item, _column: self.reveal_selected_output()
+        )
+        header_view = self.storage_table.header()
+        header_view.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        for column in range(1, 7):
+            header_view.setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeToContents)
+        panel_layout.addWidget(self.storage_table)
+
+        actions = QtWidgets.QHBoxLayout()
+        self.storage_note = QtWidgets.QLabel(
+            "Old output is shown as Legacy. Nothing is moved or deleted automatically."
+        )
+        self.storage_note.setObjectName("StorageNote")
+        self.open_selected_output_button = QtWidgets.QPushButton("Show selected")
+        self.open_selected_output_button.clicked.connect(self.reveal_selected_output)
+        self.delete_selected_output_button = QtWidgets.QPushButton("Delete selected")
+        self.delete_selected_output_button.setObjectName("DestructiveButton")
+        self.delete_selected_output_button.clicked.connect(self.delete_selected_outputs)
+        actions.addWidget(self.storage_note, 1)
+        actions.addWidget(self.open_selected_output_button)
+        actions.addWidget(self.delete_selected_output_button)
+        panel_layout.addLayout(actions)
+        self._sync_storage_actions()
+        return panel
+
+    def refresh_storage(self) -> None:
+        self.storage_path.setText(str(output_root(self.settings)))
+        self.storage_path.setCursorPosition(0)
+        records = scan_outputs(self.settings)
+        self._storage_records = {str(record.path): record for record in records}
+        self.storage_table.setSortingEnabled(False)
+        self.storage_table.clear()
+        for record in records:
+            item = QtWidgets.QTreeWidgetItem(
+                (
+                    record.name,
+                    record.dataset,
+                    record.frame,
+                    record.output_type.replace("_", " "),
+                    record.config_name,
+                    human_size(record.size_bytes),
+                    record.location,
+                )
+            )
+            item.setData(0, QtCore.Qt.UserRole, str(record.path))
+            item.setTextAlignment(2, QtCore.Qt.AlignCenter)
+            item.setTextAlignment(5, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+            item.setToolTip(0, str(record.path))
+            self.storage_table.addTopLevelItem(item)
+        self.storage_table.setSortingEnabled(True)
+        total = sum(record.size_bytes for record in records)
+        managed = sum(1 for record in records if record.location == "Managed")
+        legacy = len(records) - managed
+        self.storage_summary.setText(
+            f"{human_size(total)} used · {managed} saved result{'s' if managed != 1 else ''}"
+            + (f" · {legacy} legacy item{'s' if legacy != 1 else ''}" if legacy else "")
+        )
+        if not records:
+            empty = QtWidgets.QTreeWidgetItem(
+                ("No generated files yet", "", "", "", "", "", "")
+            )
+            empty.setDisabled(True)
+            self.storage_table.addTopLevelItem(empty)
+        self._sync_storage_actions()
+
+    def _selected_storage_records(self) -> list[StoredOutput]:
+        selected: list[StoredOutput] = []
+        for item in self.storage_table.selectedItems():
+            path = str(item.data(0, QtCore.Qt.UserRole) or "")
+            record = self._storage_records.get(path)
+            if record is not None:
+                selected.append(record)
+        return selected
+
+    def _sync_storage_actions(self) -> None:
+        selected = bool(self._selected_storage_records()) if hasattr(self, "storage_table") else False
+        if hasattr(self, "open_selected_output_button"):
+            self.open_selected_output_button.setEnabled(selected)
+        if hasattr(self, "delete_selected_output_button"):
+            self.delete_selected_output_button.setEnabled(selected)
+
+    def reveal_storage(self) -> None:
+        root = output_root(self.settings)
+        root.mkdir(parents=True, exist_ok=True)
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(root)))
+
+    def reveal_selected_output(self) -> None:
+        records = self._selected_storage_records()
+        if not records:
+            return
+        path = records[0].path
+        target = path if path.is_dir() else path.parent
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(target)))
+
+    def change_storage_folder(self) -> None:
+        selected = choose_directory(
+            self,
+            "Choose Cell Genesis Studio save folder",
+            "generated_output_root",
+            output_root(self.settings),
+        )
+        if not selected:
+            return
+        try:
+            set_output_root(self.settings, Path(selected))
+        except OSError as exc:
+            QtWidgets.QMessageBox.critical(
+                self,
+                "Cannot use folder",
+                f"Cell Genesis Studio cannot write to this folder:\n{selected}\n\n{exc}",
+            )
+            return
+        self.refresh_storage()
+
+    def delete_selected_outputs(self) -> None:
+        records = self._selected_storage_records()
+        if not records:
+            return
+        size = sum(record.size_bytes for record in records)
+        answer = QtWidgets.QMessageBox.warning(
+            self,
+            "Delete generated files?",
+            f"Delete {len(records)} selected item{'s' if len(records) != 1 else ''} "
+            f"and free about {human_size(size)}?\n\nThis cannot be undone.",
+            QtWidgets.QMessageBox.Cancel | QtWidgets.QMessageBox.Yes,
+            QtWidgets.QMessageBox.Cancel,
+        )
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        failures: list[str] = []
+        for record in records:
+            try:
+                delete_stored_output(record)
+            except OSError as exc:
+                failures.append(f"{record.name}: {exc}")
+        self.refresh_storage()
+        if failures:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Some files were not deleted",
+                "\n".join(failures),
+            )
 
     def _card(
         self,
@@ -484,7 +709,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             "webgl_tracks": self._build_webgl_tracks_panel,
             "video": VideoExportPanel,
         }
-        self._add_page("home", HomePage(self.open_page))
+        self._add_page("home", HomePage(self.open_page, self.settings))
         self.setCentralWidget(self.pages)
         self.open_page("home")
 
@@ -535,9 +760,12 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if index is None:
             return
         self.pages.setCurrentIndex(index)
+        page = self.pages.widget(index)
+        if key == "home" and hasattr(page, "refresh_storage"):
+            page.refresh_storage()
         for button_key, button in getattr(self, "nav_buttons", {}).items():
             button.setChecked(button_key == key)
-        return self.pages.widget(index)
+        return page
 
     def _existing_initializer(self):
         """Return the already-open Initializer without creating a new page."""

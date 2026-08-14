@@ -246,7 +246,14 @@ def stylesheet(theme: Theme) -> str:
         font-weight: 600;
     }}
 
-    QFrame#HomeCard {{
+    QScrollArea#HomeScrollArea,
+    QWidget#HomeContents {{
+        background: {theme.window};
+        border: 0;
+    }}
+
+    QFrame#HomeCard,
+    QFrame#StorageManagerCard {{
         background: {theme.panel};
         border: 1px solid {theme.border};
         border-radius: 14px;
@@ -262,6 +269,52 @@ def stylesheet(theme: Theme) -> str:
         color: {theme.muted};
         font-size: 13px;
         line-height: 1.35em;
+    }}
+
+    QLabel#StorageSummary {{
+        color: {theme.accent};
+        font-size: 13px;
+        font-weight: 700;
+    }}
+
+    QLabel#StorageFieldLabel {{
+        color: {theme.text};
+        font-weight: 700;
+    }}
+
+    QLabel#StorageNote {{
+        color: {theme.muted};
+        font-size: 12px;
+    }}
+
+    QLineEdit#StoragePath {{
+        background: {theme.input_bg};
+        color: {theme.text};
+        border: 1px solid {theme.border_strong};
+        border-radius: 7px;
+        padding: 7px 10px;
+    }}
+
+    QTreeWidget#StorageOutputTable {{
+        background: {theme.input_bg};
+        alternate-background-color: {theme.panel_alt};
+        border: 1px solid {theme.border};
+        border-radius: 9px;
+    }}
+
+    QTreeWidget#StorageOutputTable::item {{
+        padding: 6px;
+    }}
+
+    QPushButton#DestructiveButton {{
+        background: rgba(176, 49, 58, 175);
+        border-color: rgba(255, 151, 157, 130);
+        color: white;
+    }}
+
+    QPushButton#DestructiveButton:hover {{
+        background: rgba(205, 54, 65, 220);
+        border-color: rgba(255, 180, 185, 190);
     }}
 
     QScrollArea#DatasetGalleryPage,

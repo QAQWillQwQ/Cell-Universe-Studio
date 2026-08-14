@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt5 import QtCore, QtWidgets
+
+from celluniverse_napari_app.local_app import HomePage
+from celluniverse_napari_app.output_storage import (
+    MANIFEST_NAME,
+    OUTPUT_ROOT_ENV,
+    RESULTS_FOLDER_NAME,
+    create_transient_result,
+    discard_result,
+    delete_stored_output,
+    persist_result,
+    result_basename,
+    scan_outputs,
+)
+
+
+class OutputStorageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.settings = QtCore.QSettings(
+            str(self.root / "settings.ini"),
+            QtCore.QSettings.IniFormat,
+        )
+        self.env = patch.dict(
+            os.environ,
+            {
+                OUTPUT_ROOT_ENV: str(self.root / "user_files"),
+                "CELL_GENESIS_AUTO_CACHE_DIR": str(self.root / "cache"),
+            },
+        )
+        self.env.start()
+
+    def tearDown(self) -> None:
+        self.env.stop()
+        self.temp.cleanup()
+
+    def _pending(self, *, output_type: str = "fine_shape"):
+        pending = create_transient_result(
+            workspace_id="main",
+            dataset="A549 Lung Cancer",
+            frame=42,
+            output_type=output_type,
+            config_name="FineTopology v3.yaml",
+            source_tiff=self.root / "dataset" / "t042.tif",
+        )
+        (pending.path / "result.csv").write_text("x,y,z\n1,2,3\n", encoding="utf-8")
+        return pending
+
+    def test_result_name_contains_dataset_frame_type_and_yaml(self) -> None:
+        name = result_basename(
+            "A549 Lung Cancer",
+            42,
+            "fine_shape",
+            "FineTopology v3.yaml",
+        )
+        self.assertEqual(
+            name,
+            "A549_Lung_Cancer__f0042__fine_shape__FineTopology_v3.yaml",
+        )
+
+    def test_temporary_result_moves_to_managed_folder_with_manifest(self) -> None:
+        pending = self._pending()
+        old_path = pending.path
+
+        destination = persist_result(pending, self.settings)
+
+        self.assertFalse(old_path.exists())
+        self.assertEqual(destination.parent.name, RESULTS_FOLDER_NAME)
+        self.assertIn("A549_Lung_Cancer__f0042__fine_shape", destination.name)
+        manifest = json.loads((destination / MANIFEST_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(manifest["dataset"], "A549_Lung_Cancer")
+        self.assertEqual(manifest["frame"], 42)
+        self.assertEqual(manifest["output_type"], "fine_shape")
+        with patch(
+            "celluniverse_napari_app.output_storage.legacy_output_root",
+            return_value=self.root / "missing_legacy",
+        ):
+            self.assertEqual(len(scan_outputs(self.settings)), 1)
+
+    def test_discard_removes_only_transient_result(self) -> None:
+        pending = self._pending(output_type="cell_lumen")
+        sibling = pending.path.parent / "do_not_delete"
+        sibling.mkdir()
+
+        discard_result(pending)
+
+        self.assertFalse(pending.path.exists())
+        self.assertTrue(sibling.is_dir())
+
+    def test_home_storage_panel_lists_saved_result(self) -> None:
+        destination = persist_result(self._pending(), self.settings)
+        with patch(
+            "celluniverse_napari_app.output_storage.legacy_output_root",
+            return_value=self.root / "missing_legacy",
+        ):
+            page = HomePage(lambda _key: None, self.settings)
+            page.refresh_storage()
+
+        self.assertEqual(page.storage_table.topLevelItemCount(), 1)
+        item = page.storage_table.topLevelItem(0)
+        self.assertEqual(item.data(0, QtCore.Qt.UserRole), str(destination))
+        self.assertIn("1 saved result", page.storage_summary.text())
+        page.deleteLater()
+
+    def test_legacy_csv_and_matching_fine_shape_are_one_deletable_result(self) -> None:
+        legacy = self.root / "legacy"
+        legacy.mkdir()
+        csv_path = legacy / "CellLumen_auto_detect_t035_035.csv"
+        csv_path.write_text("x,y,z\n", encoding="utf-8")
+        fine_shape = legacy / "fine_shape" / csv_path.stem
+        fine_shape.mkdir(parents=True)
+        (fine_shape / "instance_labels.tif").write_bytes(b"labels")
+
+        with patch(
+            "celluniverse_napari_app.output_storage.legacy_output_root",
+            return_value=legacy,
+        ):
+            records = scan_outputs(self.settings)
+
+        legacy_records = [record for record in records if record.location == "Legacy"]
+        self.assertEqual(len(legacy_records), 1)
+        self.assertEqual(legacy_records[0].frame, "35")
+        self.assertEqual(legacy_records[0].output_type, "fine_shape")
+        self.assertEqual(legacy_records[0].related_paths, (fine_shape,))
+        delete_stored_output(legacy_records[0])
+        self.assertFalse(csv_path.exists())
+        self.assertFalse(fine_shape.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

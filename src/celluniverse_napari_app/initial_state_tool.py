@@ -53,6 +53,18 @@ from .native_glass import (
     set_native_glass_state,
 )
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
+from .output_storage import (
+    MANUAL_FOLDER_NAME,
+    PendingAutoResult,
+    create_transient_result,
+    directory_size,
+    discard_result,
+    human_size,
+    infer_dataset_name,
+    output_root,
+    persist_result,
+    result_basename,
+)
 
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cache")
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/celluniverse_local_python_app_numba_cache")
@@ -250,6 +262,15 @@ class FineTopologyPrototypeSpec:
     candidate_local_evidence_high_percentile: float
     candidate_local_evidence_min_positive_voxels: int
     candidate_local_evidence_min_slice_area_fraction: float
+    # Underfilled candidates may descend one finite evidence ladder using only
+    # their own occupancy, leakage and overlap ratios. The controller remains
+    # default-off and receives no dataset name or annotation input.
+    candidate_adaptive_evidence_controller_enabled: bool
+    candidate_adaptive_evidence_target_prior_occupancy: float
+    candidate_adaptive_evidence_min_occupancy_gain: float
+    candidate_adaptive_evidence_max_shell_leakage: float
+    candidate_adaptive_evidence_min_interior_contrast_support: float
+    candidate_adaptive_evidence_max_added_neighbor_overlap: float
     # If a known measured-body gate still rejects one valid detector row, this
     # separate last-resort switch can preserve that candidate with an audited,
     # low-confidence rotated PCA proposal. It is never enabled implicitly.
@@ -1531,6 +1552,30 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         0.0,
         1.0,
     )
+    candidate_adaptive_evidence_controller_enabled = boolean(
+        "fineTopologyCandidateAdaptiveEvidenceControllerEnabled",
+        False,
+    )
+    candidate_adaptive_evidence_target_prior_occupancy = unit_interval_number(
+        "fineTopologyCandidateAdaptiveEvidenceTargetPriorOccupancy",
+        0.75,
+    )
+    candidate_adaptive_evidence_min_occupancy_gain = unit_interval_number(
+        "fineTopologyCandidateAdaptiveEvidenceMinOccupancyGain",
+        0.03,
+    )
+    candidate_adaptive_evidence_max_shell_leakage = unit_interval_number(
+        "fineTopologyCandidateAdaptiveEvidenceMaxShellLeakage",
+        0.95,
+    )
+    candidate_adaptive_evidence_min_interior_contrast_support = unit_interval_number(
+        "fineTopologyCandidateAdaptiveEvidenceMinInteriorContrastSupport",
+        0.05,
+    )
+    candidate_adaptive_evidence_max_added_neighbor_overlap = unit_interval_number(
+        "fineTopologyCandidateAdaptiveEvidenceMaxAddedNeighborOverlap",
+        0.35,
+    )
     candidate_safe_geometry_fallback_enabled = boolean(
         "fineTopologyCandidateSafeGeometryFallbackEnabled",
         False,
@@ -1578,6 +1623,19 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
     ):
         raise ValueError(
             "fineTopologyCandidateLocalEvidenceMinSliceAreaFraction must be "
+            "greater than zero."
+        )
+    if candidate_adaptive_evidence_controller_enabled and not multi_instance_enabled:
+        raise ValueError(
+            "fineTopologyCandidateAdaptiveEvidenceControllerEnabled requires "
+            "fineTopologyMultiInstanceEnabled."
+        )
+    if (
+        candidate_adaptive_evidence_controller_enabled
+        and candidate_adaptive_evidence_target_prior_occupancy <= 0.0
+    ):
+        raise ValueError(
+            "fineTopologyCandidateAdaptiveEvidenceTargetPriorOccupancy must be "
             "greater than zero."
         )
     if candidate_safe_geometry_fallback_enabled and not multi_instance_enabled:
@@ -1708,6 +1766,24 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         ),
         candidate_local_evidence_min_slice_area_fraction=(
             candidate_local_evidence_min_slice_area_fraction
+        ),
+        candidate_adaptive_evidence_controller_enabled=(
+            candidate_adaptive_evidence_controller_enabled
+        ),
+        candidate_adaptive_evidence_target_prior_occupancy=(
+            candidate_adaptive_evidence_target_prior_occupancy
+        ),
+        candidate_adaptive_evidence_min_occupancy_gain=(
+            candidate_adaptive_evidence_min_occupancy_gain
+        ),
+        candidate_adaptive_evidence_max_shell_leakage=(
+            candidate_adaptive_evidence_max_shell_leakage
+        ),
+        candidate_adaptive_evidence_min_interior_contrast_support=(
+            candidate_adaptive_evidence_min_interior_contrast_support
+        ),
+        candidate_adaptive_evidence_max_added_neighbor_overlap=(
+            candidate_adaptive_evidence_max_added_neighbor_overlap
         ),
         candidate_safe_geometry_fallback_enabled=(
             candidate_safe_geometry_fallback_enabled
@@ -4715,6 +4791,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
         self._auto_detect_input_path: Path | None = None
+        self._active_auto_result: PendingAutoResult | None = None
+        self._pending_auto_result: PendingAutoResult | None = None
         self._fine_topology_spec: FineTopologyPrototypeSpec | None = None
         self._fine_topology_output_dir: Path | None = None
         self._fine_topology_mask_path: Path | None = None
@@ -5387,12 +5465,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         save_group = add_section("save", "Save")
         save_layout = QtWidgets.QVBoxLayout(save_group.body)
-        default_output_dir = Path(
-            os.environ.get(
-                "CELL_GENESIS_OUTPUT_DIR",
-                str(Path.home() / "Cell Genesis Studio" / "output" / "manual_initials"),
-            )
-        ).expanduser()
+        default_output_dir = output_root(self.settings) / MANUAL_FOLDER_NAME
         self.output_dir = QtWidgets.QLineEdit(str(default_output_dir))
         self.choose_output_button = QtWidgets.QPushButton("Choose folder")
         self.choose_output_button.setMaximumWidth(118)
@@ -6896,10 +6969,104 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return True
         return False
 
+    def _ask_pending_auto_result_action(
+        self,
+        pending: PendingAutoResult,
+        action: str,
+    ) -> str:
+        size_text = human_size(directory_size(pending.path))
+        dialog = QtWidgets.QMessageBox(self)
+        dialog.setIcon(QtWidgets.QMessageBox.Question)
+        dialog.setWindowTitle("Keep this algorithm result?")
+        dialog.setText(
+            f"Frame {pending.frame} has a generated {pending.output_type.replace('_', ' ')} result."
+        )
+        dialog.setInformativeText(
+            f"You are {action}. Save this {size_text} result to managed output, "
+            "or delete its temporary files now?\n\n"
+            f"Dataset: {pending.dataset}\n"
+            f"YAML: {pending.config_name}"
+        )
+        keep_button = dialog.addButton("Keep Result", QtWidgets.QMessageBox.AcceptRole)
+        delete_button = dialog.addButton(
+            "Delete Temporary Files", QtWidgets.QMessageBox.DestructiveRole
+        )
+        cancel_button = dialog.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+        dialog.setDefaultButton(keep_button)
+        dialog.exec_()
+        clicked = dialog.clickedButton()
+        if clicked is keep_button:
+            return "keep"
+        if clicked is delete_button:
+            return "delete"
+        return "cancel"
+
+    def _resolve_pending_auto_result(self, action: str) -> bool:
+        pending = self._pending_auto_result
+        if pending is None:
+            return True
+        decision = self._ask_pending_auto_result_action(pending, action)
+        if decision == "cancel":
+            return False
+        if decision == "keep":
+            try:
+                destination = persist_result(pending, self.settings)
+            except OSError as exc:
+                QtWidgets.QMessageBox.critical(
+                    self,
+                    "Result was not saved",
+                    "The temporary result is still available. Choose another save folder "
+                    f"or try again.\n\n{exc}",
+                )
+                return False
+            self._append_auto_log(f"Saved algorithm result: {destination}")
+        elif decision == "delete":
+            try:
+                discard_result(pending)
+            except OSError as exc:
+                QtWidgets.QMessageBox.critical(
+                    self,
+                    "Result was not deleted",
+                    f"The temporary result remains available:\n{pending.path}\n\n{exc}",
+                )
+                return False
+            self._append_auto_log(f"Deleted temporary algorithm result: {pending.path}")
+        self._pending_auto_result = None
+        self._auto_detect_csv = None
+        self._fine_topology_output_dir = None
+        self._fine_topology_mask_path = None
+        return True
+
+    def _discard_active_auto_result(self) -> None:
+        pending = self._active_auto_result
+        self._active_auto_result = None
+        if pending is None:
+            return
+        try:
+            discard_result(pending)
+        except OSError:
+            pass
+
+    def _register_pending_auto_result(self) -> None:
+        pending = self._active_auto_result
+        if pending is None:
+            return
+        if self._fine_topology_mask_path is not None:
+            pending.output_type = "fine_shape"
+        else:
+            pending.output_type = "cell_lumen"
+        self._active_auto_result = None
+        self._pending_auto_result = pending
+        self._append_auto_log(
+            f"Temporary result ready: {pending.display_name} ({human_size(directory_size(pending.path))})."
+        )
+
     def _confirm_workspace_replacement(
         self, *, replacement_name: str = "Opening another TIFF"
     ) -> bool:
         """Do not silently erase editable cells when a different TIFF is opened."""
+        if not self._resolve_pending_auto_result(replacement_name.lower()):
+            return False
         if self._recovery_restore_in_progress or not self._has_unsaved_initializer_changes():
             return True
         self._flush_initializer_recovery_draft(force=True)
@@ -6929,6 +7096,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return clicked is keep_button
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        if not self._resolve_pending_auto_result("closing the workspace"):
+            event.ignore()
+            return
         if not self._close_approved and not self.prepare_for_application_close():
             event.ignore()
             return
@@ -6976,6 +7146,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _terminate_auto_detection(self) -> None:
         process = self.auto_process
         if process is None:
+            self._discard_active_auto_result()
             return
         self.auto_process = None
         for signal_slot in (
@@ -6995,6 +7166,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         process.deleteLater()
         self._set_auto_detect_running(False)
         self._hide_busy_dialog()
+        self._discard_active_auto_result()
 
     @property
     def selected_cell(self) -> ManualCell | None:
@@ -8633,6 +8805,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self.volume_paths:
             return
         target = min(max(0, int(index)), len(self.volume_paths) - 1)
+        if target != self.current_volume_index and not self._resolve_pending_auto_result(
+            "opening another frame"
+        ):
+            self.sequence_slider.blockSignals(True)
+            self.sequence_slider.setValue(self.current_volume_index)
+            self.sequence_slider.blockSignals(False)
+            self._sync_napari_time_step(self.current_volume_index)
+            self._stop_sequence_playback()
+            return
         pending_segmentation_jump = self._pending_segmentation_jump
         if pending_segmentation_jump is not None and pending_segmentation_jump[1] != target:
             self._pending_segmentation_jump = None
@@ -9627,32 +9808,44 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QMessageBox.critical(self, "Config missing", f"Cannot find the Cell Lumen config:\n{config_path}")
             return
 
-        output_dir = self._auto_output_dir()
-        output_dir.mkdir(parents=True, exist_ok=True)
-        frame = self.frame_spin.value()
-        stem = re.sub(r"[^A-Za-z0-9_]+", "_", self.volume_path.stem).strip("_") or "frame"
-        csv_output = output_dir / f"CellLumen_auto_detect_{stem}_{frame:03d}.csv"
-        self._auto_detect_csv = None
-        self._begin_auto_detection_log(output_dir, stem, frame)
-        try:
-            csv_output.unlink(missing_ok=True)
-        except OSError as exc:
-            self._show_auto_detection_error(
-                "Cannot prepare auto detection",
-                f"Cannot replace the previous result CSV:\n{csv_output}\n\n{exc}",
-            )
-            return
-        self._append_auto_log("Starting Cell Genesis Studio auto detection dispatch.")
-        self._append_auto_log(f"Input TIFF: {self.volume_path}")
-        self._append_auto_log(f"Config: {config_path}")
-        self._append_auto_log(f"Output CSV: {csv_output}")
-
         try:
             profile = inspect_auto_detection_config(config_path)
             fine_spec = fine_topology_prototype_spec(config_path)
         except Exception as exc:
             self._show_auto_detection_error("Invalid Cell Lumen config", str(exc))
             return
+        if not self._resolve_pending_auto_result("running auto detection again"):
+            return
+
+        frame = self.frame_spin.value()
+        dataset = infer_dataset_name(self.volume_source_path or self.volume_path)
+        config_name = config_path.stem
+        output_type = "fine_shape" if fine_spec is not None else "cell_lumen"
+        try:
+            self._active_auto_result = create_transient_result(
+                workspace_id=self._workspace_id,
+                dataset=dataset,
+                frame=frame,
+                output_type=output_type,
+                config_name=config_name,
+                source_tiff=self.volume_path,
+            )
+        except OSError as exc:
+            self._show_auto_detection_error(
+                "Cannot prepare auto detection",
+                f"Cannot create temporary result workspace:\n{exc}",
+            )
+            return
+        output_dir = self._active_auto_result.path
+        stem = result_basename(dataset, frame, "cell_lumen", config_name)
+        csv_output = output_dir / f"{stem}.csv"
+        self._auto_detect_csv = None
+        self._begin_auto_detection_log(output_dir, stem, frame)
+        self._append_auto_log("Starting Cell Genesis Studio auto detection dispatch.")
+        self._append_auto_log(f"Input TIFF: {self.volume_path}")
+        self._append_auto_log(f"Config: {config_path}")
+        self._append_auto_log(f"Temporary output: {output_dir}")
+        self._append_auto_log(f"Output CSV: {csv_output}")
 
         # A new inference owns its topology review result. Remove only the old
         # independent FineShape layer; editable cells and legacy ellipsoids are
@@ -9837,9 +10030,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "The Biological and Physical Constraints runner could not start.",
             )
 
-    def _auto_output_dir(self) -> Path:
-        return Path(self.output_dir.text()).expanduser() / "auto_detect"
-
     def _begin_auto_detection_log(self, output_dir: Path, stem: str, frame: int) -> None:
         self._auto_detect_log_path = None
         self._clear_auto_log()
@@ -9863,6 +10053,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             title,
             f"{message}\n\nLast log lines:\n{tail}{log_note}",
         )
+        self._discard_active_auto_result()
 
     def _load_frozen_best_frame(
         self,
@@ -10281,6 +10472,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "--candidate-local-evidence-min-slice-area-fraction",
                     str(spec.candidate_local_evidence_min_slice_area_fraction),
                 ])
+            if spec.candidate_adaptive_evidence_controller_enabled:
+                # The standalone process receives only dimensionless evidence
+                # safety bounds. Dataset names, SEG and center GT are never
+                # forwarded into candidate routing.
+                arguments.extend([
+                    "--candidate-adaptive-evidence-controller-enabled",
+                    "--candidate-adaptive-evidence-target-prior-occupancy",
+                    str(spec.candidate_adaptive_evidence_target_prior_occupancy),
+                    "--candidate-adaptive-evidence-min-occupancy-gain",
+                    str(spec.candidate_adaptive_evidence_min_occupancy_gain),
+                    "--candidate-adaptive-evidence-max-shell-leakage",
+                    str(spec.candidate_adaptive_evidence_max_shell_leakage),
+                    "--candidate-adaptive-evidence-min-interior-contrast-support",
+                    str(
+                        spec.candidate_adaptive_evidence_min_interior_contrast_support
+                    ),
+                    "--candidate-adaptive-evidence-max-added-neighbor-overlap",
+                    str(
+                        spec.candidate_adaptive_evidence_max_added_neighbor_overlap
+                    ),
+                ])
             if spec.candidate_safe_geometry_fallback_enabled:
                 # Only an explicit dataset wrapper can authorize replacement of
                 # one known failed evidence body by an audited geometric prior.
@@ -10309,7 +10521,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             python_path = discover_fine_topology_python(
                 require_pillow=spec.v2_enabled,
             )
-            output_dir = csv_path.parent / "fine_shape" / csv_path.stem
+            output_dir = csv_path.parent / "fine_shape" / f"{csv_path.stem}__fine_shape"
             output_dir.mkdir(parents=True, exist_ok=True)
             mask_path = output_dir / "union_mask.tif"
             # Remove only known FineTopology products from a previous attempt.
@@ -10536,6 +10748,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._hide_busy_dialog()
             self._append_auto_log(f"Could not import auto detection CSV: {exc}")
             QtWidgets.QMessageBox.critical(self, "Auto CSV import failed", f"Cannot import the Cell Lumen output:\n{exc}")
+            self._discard_active_auto_result()
             return
         finally:
             self._hide_busy_dialog()
@@ -10549,11 +10762,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
         else:
             import_summary = f"Imported {imported} Cell Lumen cells."
+        self._register_pending_auto_result()
         QtWidgets.QMessageBox.information(
             self,
             "Auto detection finished",
             f"{import_summary}\n\n{completion_detail}\n\n"
-            "The result is editable. Please delete or adjust wrong cells before saving.",
+            "The result is editable and temporary. When you leave this frame, "
+            "Cell Genesis Studio will ask whether to keep or delete its files.",
         )
 
     def _import_auto_detect_csv(self, path: Path) -> int:

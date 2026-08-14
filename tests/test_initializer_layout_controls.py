@@ -52,6 +52,7 @@ from celluniverse_napari_app.geometry import (
     rotation_matrix,
     rotation_matrix_from_euler,
 )
+from celluniverse_napari_app.output_storage import PendingAutoResult, RESULTS_FOLDER_NAME
 
 
 def wheel_event(delta: int = 120) -> QtGui.QWheelEvent:
@@ -93,6 +94,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
     def tearDown(self) -> None:
         if self.editor._workspace_fullscreen:
             self.editor.set_workspace_fullscreen(False)
+        self.editor._close_approved = True
         self.editor.close()
         self.settings_dir.cleanup()
 
@@ -346,6 +348,12 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "  fineTopologyCandidateLocalEvidenceHighPercentile: 88.0\n"
             "  fineTopologyCandidateLocalEvidenceMinPositiveVoxels: 11\n"
             "  fineTopologyCandidateLocalEvidenceMinSliceAreaFraction: 0.14\n"
+            "  fineTopologyCandidateAdaptiveEvidenceControllerEnabled: true\n"
+            "  fineTopologyCandidateAdaptiveEvidenceTargetPriorOccupancy: 0.73\n"
+            "  fineTopologyCandidateAdaptiveEvidenceMinOccupancyGain: 0.04\n"
+            "  fineTopologyCandidateAdaptiveEvidenceMaxShellLeakage: 0.91\n"
+            "  fineTopologyCandidateAdaptiveEvidenceMinInteriorContrastSupport: 0.07\n"
+            "  fineTopologyCandidateAdaptiveEvidenceMaxAddedNeighborOverlap: 0.29\n"
             "  fineTopologyCandidateSafeGeometryFallbackEnabled: true\n"
             "  fineTopologyCandidateSafeGeometryFallbackScale: 0.57\n",
             encoding="utf-8",
@@ -417,6 +425,55 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(
             option_value("--candidate-local-evidence-min-slice-area-fraction"),
             "0.14",
+        )
+        self.assertTrue(spec.candidate_adaptive_evidence_controller_enabled)
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_target_prior_occupancy,
+            0.73,
+        )
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_min_occupancy_gain,
+            0.04,
+        )
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_max_shell_leakage,
+            0.91,
+        )
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_min_interior_contrast_support,
+            0.07,
+        )
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_max_added_neighbor_overlap,
+            0.29,
+        )
+        self.assertIn(
+            "--candidate-adaptive-evidence-controller-enabled",
+            arguments,
+        )
+        self.assertEqual(
+            option_value("--candidate-adaptive-evidence-target-prior-occupancy"),
+            "0.73",
+        )
+        self.assertEqual(
+            option_value("--candidate-adaptive-evidence-min-occupancy-gain"),
+            "0.04",
+        )
+        self.assertEqual(
+            option_value("--candidate-adaptive-evidence-max-shell-leakage"),
+            "0.91",
+        )
+        self.assertEqual(
+            option_value(
+                "--candidate-adaptive-evidence-min-interior-contrast-support"
+            ),
+            "0.07",
+        )
+        self.assertEqual(
+            option_value(
+                "--candidate-adaptive-evidence-max-added-neighbor-overlap"
+            ),
+            "0.29",
         )
         self.assertTrue(spec.candidate_safe_geometry_fallback_enabled)
         self.assertAlmostEqual(spec.candidate_safe_geometry_fallback_scale, 0.57)
@@ -600,6 +657,77 @@ class InitializerLayoutControlTests(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(ValueError, setting_name):
                     fine_topology_prototype_spec(config)
+
+    def test_candidate_adaptive_evidence_controller_is_default_off_and_bounded(self) -> None:
+        config = Path(self.settings_dir.name) / "adaptive_evidence.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n",
+            encoding="utf-8",
+        )
+        spec = fine_topology_prototype_spec(config)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertFalse(spec.candidate_adaptive_evidence_controller_enabled)
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_target_prior_occupancy,
+            0.75,
+        )
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_min_occupancy_gain,
+            0.03,
+        )
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_max_shell_leakage,
+            0.95,
+        )
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_min_interior_contrast_support,
+            0.05,
+        )
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_max_added_neighbor_overlap,
+            0.35,
+        )
+
+        invalid_settings = (
+            ("fineTopologyCandidateAdaptiveEvidenceTargetPriorOccupancy", "0"),
+            ("fineTopologyCandidateAdaptiveEvidenceMinOccupancyGain", ".nan"),
+            ("fineTopologyCandidateAdaptiveEvidenceMaxShellLeakage", "1.01"),
+            (
+                "fineTopologyCandidateAdaptiveEvidenceMinInteriorContrastSupport",
+                "-0.01",
+            ),
+            ("fineTopologyCandidateAdaptiveEvidenceMaxAddedNeighborOverlap", "-0.01"),
+        )
+        for setting_name, setting_value in invalid_settings:
+            with self.subTest(setting_name=setting_name):
+                config.write_text(
+                    "prob:\n"
+                    "  fineTopologyPrototypeEnabled: true\n"
+                    "  fineTopologyV2Enabled: true\n"
+                    "  fineTopologyMultiInstanceEnabled: true\n"
+                    "  fineTopologyCandidateAdaptiveEvidenceControllerEnabled: true\n"
+                    f"  {setting_name}: {setting_value}\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, setting_name):
+                    fine_topology_prototype_spec(config)
+
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyCandidateAdaptiveEvidenceControllerEnabled: true\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "fineTopologyCandidateAdaptiveEvidenceControllerEnabled requires",
+        ):
+            fine_topology_prototype_spec(config)
 
     def test_multi_instance_subvoxel_surface_v2_settings_are_separately_gated(self) -> None:
         config = Path(self.settings_dir.name) / "Pavac_surface_v2.yaml"
@@ -1625,13 +1753,13 @@ class InitializerLayoutControlTests(unittest.TestCase):
             tra_dir / "man_track000.tif",
         )
 
-    def test_annotation_source_is_persisted_for_future_sessions(self) -> None:
+    def test_annotation_source_does_not_leak_into_future_sessions(self) -> None:
         source = Path(self.settings_dir.name) / "TRA" / "man_track.txt"
         self.editor._set_annotation_source_path(source)
 
         restored = InitialStateBuilder(settings=self.settings)
         try:
-            self.assertEqual(Path(restored.annotation_source_path.text()), source.resolve())
+            self.assertEqual(restored.annotation_source_path.text(), "")
             self.assertFalse(restored.annotation_match_checkbox.isChecked())
             self.assertNotEqual(ANNOTATION_CENTER_LAYER_NAME, "manual cell centers")
         finally:
@@ -2209,6 +2337,78 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.editor.workspace_fullscreen_button.accessibleName(),
             "Full screen 3D view",
         )
+
+    def test_pending_auto_result_is_saved_only_after_keep_choice(self) -> None:
+        output_root = Path(self.settings_dir.name) / "saved"
+        self.settings.setValue("storage/output_root", str(output_root))
+        temporary = Path(self.settings_dir.name) / "temporary_result"
+        temporary.mkdir()
+        (temporary / "mask.tif").write_bytes(b"mask")
+        self.editor._pending_auto_result = PendingAutoResult(
+            path=temporary,
+            dataset="PAVAK_2026",
+            frame=35,
+            output_type="fine_shape",
+            config_name="FineTopology_v3",
+            source_tiff="/data/t035.tif",
+            created_at="2026-08-14T12:00:00+00:00",
+        )
+
+        with patch.object(
+            self.editor,
+            "_ask_pending_auto_result_action",
+            return_value="keep",
+        ):
+            self.assertTrue(
+                self.editor._resolve_pending_auto_result("opening another frame")
+            )
+
+        saved = list((output_root / RESULTS_FOLDER_NAME).iterdir())
+        self.assertEqual(len(saved), 1)
+        self.assertIn("PAVAK_2026__f0035__fine_shape__FineTopology_v3", saved[0].name)
+        self.assertFalse(temporary.exists())
+        self.assertIsNone(self.editor._pending_auto_result)
+
+    def test_pending_auto_result_cancel_keeps_temporary_files(self) -> None:
+        temporary = Path(self.settings_dir.name) / "temporary_result"
+        temporary.mkdir()
+        self.editor._pending_auto_result = PendingAutoResult(
+            path=temporary,
+            dataset="embryo",
+            frame=17,
+            output_type="cell_lumen",
+            config_name="default",
+            source_tiff="/data/t017.tif",
+            created_at="2026-08-14T12:00:00+00:00",
+        )
+
+        with patch.object(
+            self.editor,
+            "_ask_pending_auto_result_action",
+            return_value="cancel",
+        ):
+            self.assertFalse(
+                self.editor._resolve_pending_auto_result("opening another frame")
+            )
+
+        self.assertTrue(temporary.is_dir())
+        self.assertIsNotNone(self.editor._pending_auto_result)
+        self.editor._pending_auto_result = None
+
+    def test_frame_change_stops_when_result_decision_is_cancelled(self) -> None:
+        self.editor.volume_paths = [Path("t000.tif"), Path("t001.tif")]
+        self.editor.current_volume_index = 0
+
+        with patch.object(
+            self.editor,
+            "_resolve_pending_auto_result",
+            return_value=False,
+        ) as resolve:
+            self.editor.set_sequence_index(1)
+
+        resolve.assert_called_once_with("opening another frame")
+        self.assertEqual(self.editor.current_volume_index, 0)
+        self.assertEqual(self.editor.sequence_slider.value(), 0)
 
 
 if __name__ == "__main__":
