@@ -1,0 +1,40 @@
+import os
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt5 import QtCore, QtWidgets
+
+from celluniverse_napari_app.dialog_glass import install_dialog_glass
+
+
+class DialogGlassTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        cls.manager = install_dialog_glass(cls.app)
+
+    def test_message_box_is_prepared_and_glass_installed_on_show(self):
+        dialog = QtWidgets.QMessageBox()
+        with patch(
+            "celluniverse_napari_app.dialog_glass.apply_macos_vibrancy",
+            return_value=2,
+        ) as apply_glass:
+            self.manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Polish))
+            self.manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Show))
+        self.assertTrue(dialog.property("appLiquidGlass"))
+        self.assertTrue(dialog.testAttribute(QtCore.Qt.WA_TranslucentBackground))
+        self.assertEqual(dialog.property("nativeGlassResult"), 2)
+        apply_glass.assert_called_once()
+
+    def test_file_dialog_keeps_native_system_surface(self):
+        dialog = QtWidgets.QFileDialog()
+        with patch("celluniverse_napari_app.dialog_glass.apply_macos_vibrancy") as apply_glass:
+            self.manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Show))
+        self.assertFalse(bool(dialog.property("appLiquidGlass")))
+        apply_glass.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

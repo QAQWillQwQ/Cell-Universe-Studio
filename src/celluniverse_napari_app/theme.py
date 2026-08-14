@@ -800,13 +800,38 @@ def stylesheet(theme: Theme) -> str:
         padding: 18px;
     }}
 
-    QMessageBox {{
-        background: {theme.panel};
+    QDialog[appLiquidGlass="true"],
+    QMessageBox[appLiquidGlass="true"] {{
+        background: rgba(20, 13, 38, 42);
+        color: {theme.text};
+        border: 1px solid rgba(244, 248, 255, 105);
+        border-radius: 16px;
+    }}
+
+    QDialog[appLiquidGlass="true"][nativeGlassActive="true"],
+    QMessageBox[appLiquidGlass="true"][nativeGlassActive="true"] {{
+        background: rgba(20, 13, 38, 20);
+    }}
+
+    QMessageBox[appLiquidGlass="true"] QLabel {{
+        background: transparent;
         color: {theme.text};
     }}
 
+    QMessageBox[appLiquidGlass="true"] QPushButton {{
+        background: rgba(35, 42, 57, 92);
+        border: 1px solid rgba(244, 248, 255, 90);
+        border-radius: 8px;
+        padding: 8px 14px;
+    }}
+
+    QMessageBox[appLiquidGlass="true"] QPushButton:hover {{
+        background: rgba(72, 88, 112, 105);
+        border-color: rgba(255, 255, 255, 160);
+    }}
+
     QDialog#AutoDetectBusyDialog {{
-        background: #1f1136;
+        background: rgba(31, 17, 54, 42);
         border: 1px solid #6f3cb6;
         border-radius: 12px;
     }}

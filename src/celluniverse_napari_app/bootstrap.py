@@ -173,10 +173,12 @@ def run_app() -> int:
 
     # Keep the large Napari application imports after the splash is visible.
     from .local_app import CellUniverseLocalApp, StandaloneInitializerWindow
+    from .dialog_glass import install_dialog_glass
     from .theme import apply_theme
     from .workspace_process import register_workspace_process, release_workspace_process
 
     apply_theme(app, "dark")
+    install_dialog_glass(app)
     window = (
         StandaloneInitializerWindow(workspace_number)
         if workspace_number is not None
