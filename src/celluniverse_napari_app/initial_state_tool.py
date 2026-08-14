@@ -5561,6 +5561,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._dataset_display_native_glass_attempts = 0
         self._sequence_native_glass_result = 0
         self._sequence_native_glass_attempts = 0
+        self._native_glass_controls: dict[QtWidgets.QWidget, tuple[int, int]] = {}
         self.voxel_display_panel.setFixedWidth(520)
         saved_voxel_panel_height = str(
             self.settings.value("initializer/voxel_display_panel_height", "") or ""
@@ -5590,6 +5591,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "border: 1px solid rgba(235, 241, 249, 62); border-radius: 6px; "
             "padding: 3px 9px; font-weight: 600; } "
             "QPushButton:hover { background-color: rgba(93, 112, 140, 160); }"
+            "QPushButton[nativeGlassActive=\"true\"] { "
+            "background-color: rgba(29, 37, 50, 34); "
+            "border-color: rgba(244, 248, 255, 112); } "
+            "QPushButton[nativeGlassActive=\"true\"]:hover { "
+            "background-color: rgba(67, 82, 105, 66); } "
             "QPushButton#CompactStateToggle { color: rgba(255, 238, 238, 248); "
             "background-color: rgba(181, 48, 57, 218); border-color: rgba(255, 145, 151, 180); "
             "border-radius: 12px; padding: 2px 7px; font-weight: 750; } "
@@ -5856,6 +5862,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "padding: 3px 9px; font-weight: 600; } "
             "QPushButton:hover { background-color: rgba(93, 112, 140, 155); } "
             "QPushButton:pressed { background-color: rgba(54, 68, 91, 180); }"
+            "QPushButton[nativeGlassActive=\"true\"] { "
+            "background-color: rgba(29, 37, 50, 34); "
+            "border-color: rgba(244, 248, 255, 108); } "
+            "QPushButton[nativeGlassActive=\"true\"]:hover { "
+            "background-color: rgba(67, 82, 105, 66); }"
         )
         panel_shadow = QtWidgets.QGraphicsDropShadowEffect(self.dataset_display_panel)
         panel_shadow.setBlurRadius(22.0)
@@ -5931,6 +5942,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             1,
             QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
         )
+        for glass_button in (
+            self.ellipsoid_shell_color_button,
+            self.ellipsoid_shell_color_reset_button,
+            self.segmentation_gt_color_button,
+            self.segmentation_gt_color_reset_button,
+            overlay_choose_config,
+            overlay_choose_annotations,
+            self.overlay_gt_visibility_button,
+            self.dataset_save_display_button,
+        ):
+            self._prepare_native_glass_control(glass_button)
         self.dataset_display_panel.setVisible(display_panel_open)
         self.viewer_host.set_corner_widgets(
             self.workspace_camera_button,
@@ -6106,12 +6128,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
         QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
         QtCore.QTimer.singleShot(0, self._sync_sequence_native_glass)
+        QtCore.QTimer.singleShot(0, self._install_native_glass_controls)
         # The Initializer is created lazily inside a stacked page. Offer the
         # recovery copy once it is actually visible rather than while hidden.
         QtCore.QTimer.singleShot(0, self._offer_initializer_recovery)
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
         self._remove_initializer_overlay_glass()
+        self._remove_native_glass_controls()
         super().hideEvent(event)
 
     def set_control_panel_visible(self, visible: bool) -> None:
@@ -12793,6 +12817,52 @@ class InitialStateBuilder(QtWidgets.QWidget):
             and os.environ.get("CELL_GENESIS_APP_CONTENTS")
         ):
             QtCore.QTimer.singleShot(120, self._install_voxel_display_native_glass)
+
+    def _prepare_native_glass_control(self, control: QtWidgets.QWidget) -> None:
+        """Make one neutral Qt control a transparent native glass host."""
+
+        control.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        control.setAttribute(QtCore.Qt.WA_NativeWindow, True)
+        control.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        control.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        control.setAutoFillBackground(False)
+        control.setProperty("nativeGlassControl", True)
+        self._native_glass_controls[control] = (0, 0)
+
+    def _install_native_glass_control(self, control: QtWidgets.QWidget) -> None:
+        result, attempts = self._native_glass_controls.get(control, (0, 0))
+        if result in (1, 2) or attempts >= 3:
+            return
+        if not self.isVisible() or not control.isVisible():
+            return
+        attempts += 1
+        QtWidgets.QApplication.processEvents()
+        result = apply_macos_vibrancy(
+            control,
+            corner_radius=max(6.0, min(12.0, float(control.height()) * 0.28)),
+            tint_red=0.14,
+            tint_green=0.17,
+            tint_blue=0.23,
+            tint_alpha=0.20,
+        )
+        self._native_glass_controls[control] = (result, attempts)
+        set_native_glass_state(control, result)
+        if result == 0 and attempts < 3 and os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+            QtCore.QTimer.singleShot(
+                120,
+                lambda target=control: self._install_native_glass_control(target),
+            )
+
+    def _install_native_glass_controls(self) -> None:
+        for control in tuple(self._native_glass_controls):
+            self._install_native_glass_control(control)
+
+    def _remove_native_glass_controls(self) -> None:
+        for control, (result, _attempts) in tuple(self._native_glass_controls.items()):
+            if result in (1, 2):
+                remove_macos_vibrancy(control)
+            self._native_glass_controls[control] = (0, 0)
+            set_native_glass_state(control, 0)
 
     def _install_overlay_native_glass(
         self,

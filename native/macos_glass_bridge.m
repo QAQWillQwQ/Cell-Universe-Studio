@@ -108,6 +108,15 @@ int CGSInstallGlass(void *nativeView,
                 glass.style = NSGlassEffectViewStyleRegular;
                 glass.cornerRadius = radius;
                 glass.tintColor = tint;
+                // NSGlassEffectView is documented as a container for one
+                // content view. Supplying a transparent content plane keeps
+                // the material fully active even though Qt paints its labels
+                // in the sibling host view above this native effect.
+                NSView *content = [[NSView alloc] initWithFrame:glass.bounds];
+                content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                content.wantsLayer = YES;
+                content.layer.backgroundColor = NSColor.clearColor.CGColor;
+                glass.contentView = content;
                 effect = glass;
                 materialKind = 2;
             } else {

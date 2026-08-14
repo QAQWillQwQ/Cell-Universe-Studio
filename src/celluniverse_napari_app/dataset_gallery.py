@@ -853,6 +853,7 @@ class NativeGlassDatasetCard(QtWidgets.QFrame):
         self._glass_result = 0
         self._glass_attempts = 0
         self._glass_pending = False
+        self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         self.setAttribute(QtCore.Qt.WA_NativeWindow, True)
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         self.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
@@ -881,18 +882,22 @@ class NativeGlassDatasetCard(QtWidgets.QFrame):
             return
         self._glass_attempts += 1
         QtWidgets.QApplication.processEvents()
+        radius, red, green, blue, alpha = self._native_glass_appearance()
         self._glass_result = apply_macos_vibrancy(
             self,
-            corner_radius=12.0,
-            tint_red=0.18,
-            tint_green=0.08,
-            tint_blue=0.30,
-            tint_alpha=0.08,
+            corner_radius=radius,
+            tint_red=red,
+            tint_green=green,
+            tint_blue=blue,
+            tint_alpha=alpha,
         )
         set_native_glass_state(self, self._glass_result)
         if self._glass_result == 0 and self._glass_attempts < 2:
             self._glass_pending = True
             QtCore.QTimer.singleShot(120, self._install_native_glass)
+
+    def _native_glass_appearance(self) -> tuple[float, float, float, float, float]:
+        return 12.0, 0.18, 0.08, 0.30, 0.08
 
 
 class DatasetGlassTitle(NativeGlassDatasetCard):
@@ -918,6 +923,11 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
 
     def heightForWidth(self, width: int) -> int:
         return self.label.heightForWidth(max(1, width - 22)) + 12
+
+    def _native_glass_appearance(self) -> tuple[float, float, float, float, float]:
+        # A stronger neutral tint makes the live refraction readable on both
+        # bright fluorescence frames and black letterbox regions.
+        return 9.0, 0.14, 0.17, 0.24, 0.24
 
 
 class DatasetCard(NativeGlassDatasetCard):

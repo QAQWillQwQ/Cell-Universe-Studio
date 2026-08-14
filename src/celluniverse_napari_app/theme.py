@@ -310,8 +310,8 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QFrame#DatasetGlassTitle[nativeGlassActive="true"] {{
-        background: rgba(15, 18, 23, 8);
-        border: 1px solid rgba(255, 255, 255, 76);
+        background: rgba(15, 20, 29, 44);
+        border: 1px solid rgba(255, 255, 255, 108);
     }}
 
     QLabel#DatasetCardTitle {{
