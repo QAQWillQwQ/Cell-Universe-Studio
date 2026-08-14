@@ -688,14 +688,30 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QToolButton#WorkspaceCameraButton,
+    QToolButton#WorkspaceOverlayButton,
     QToolButton#WorkspaceNapariToolsButton,
     QToolButton#WorkspaceFullscreenButton,
-    QToolButton#VoxelDisplayToggleButton {{
+    QToolButton#WorkspaceNewViewerButton,
+    QToolButton#VoxelDisplayToggleButton,
+    QToolButton#DatasetDisplayToggleButton,
+    QToolButton#DimensionModeButton,
+    QToolButton#SequenceOverlayToggle {{
         background: {theme.panel};
         color: {theme.text};
         border: 1px solid {theme.border_strong};
         border-radius: 7px;
         padding: 0;
+    }}
+
+    QToolButton[nativeGlassControl="true"][nativeGlassActive="true"] {{
+        background: rgba(28, 35, 48, 30);
+        border: 1px solid rgba(244, 248, 255, 118);
+        border-radius: 7px;
+    }}
+
+    QToolButton[nativeGlassControl="true"][nativeGlassActive="true"]:hover {{
+        background: rgba(72, 88, 112, 65);
+        border-color: rgba(255, 255, 255, 170);
     }}
 
     QToolButton#WorkspaceCameraButton:checked {{

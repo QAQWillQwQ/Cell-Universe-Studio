@@ -4701,6 +4701,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_title_label: QtWidgets.QLabel | None = None
         self._busy_stage_labels: list[QtWidgets.QLabel] = []
         self._busy_stage_index = -1
+        self._native_glass_controls: dict[QtWidgets.QWidget, tuple[int, int]] = {}
+        self._recent_tiff_native_glass_result = 0
+        self._recent_tiff_native_glass_attempts = 0
         self._auto_detect_log_lines: list[str] = []
         self._auto_detect_log_path: Path | None = None
         self._auto_detect_after_sequence_restore = False
@@ -5493,18 +5496,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
         empty_page_layout.addStretch(1)
         self.recent_tiff_panel = QtWidgets.QFrame(self.workspace_empty_page)
         self.recent_tiff_panel.setObjectName("RecentTiffPanel")
+        self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_NativeWindow, True)
+        self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        self.recent_tiff_panel.setAutoFillBackground(False)
         self.recent_tiff_panel.setMinimumWidth(620)
         self.recent_tiff_panel.setMaximumWidth(820)
         self.recent_tiff_panel.setStyleSheet(
-            "QFrame#RecentTiffPanel { background: rgba(18, 24, 35, 218); "
-            "border: 1px solid rgba(180, 200, 225, 80); border-radius: 18px; }"
+            "QFrame#RecentTiffPanel { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(43, 50, 64, 68), stop:0.5 rgba(13, 19, 29, 46), "
+            "stop:1 rgba(38, 30, 54, 62)); "
+            "border: 1px solid rgba(232, 239, 248, 108); border-radius: 18px; }"
+            "QFrame#RecentTiffPanel[nativeGlassActive=\"true\"] { "
+            "background: rgba(20, 24, 34, 10); "
+            "border: 1px solid rgba(244, 248, 255, 126); }"
             "QLabel#RecentTiffTitle { color: #f4f6fb; font-size: 24px; "
             "font-weight: 700; background: transparent; border: 0; }"
             "QLabel#RecentTiffHint { color: rgba(224, 231, 242, 175); "
             "font-size: 13px; background: transparent; border: 0; }"
             "QPushButton#RecentTiffButton { text-align: left; padding: 10px 16px; "
-            "background: rgba(88, 76, 128, 150); border: 1px solid rgba(200, 190, 235, 80); "
+            "background: rgba(57, 65, 82, 118); border: 1px solid rgba(224, 232, 245, 92); "
             "border-radius: 10px; color: #f7f5ff; font-weight: 600; }"
+            "QPushButton#RecentTiffButton[nativeGlassActive=\"true\"] { "
+            "background: rgba(28, 35, 48, 34); border-color: rgba(244, 248, 255, 118); }"
             "QPushButton#RecentTiffButton:hover { background: rgba(112, 88, 170, 205); "
             "border-color: rgba(210, 194, 255, 150); }"
             "QPushButton#RecentTiffButton:disabled { color: rgba(220, 220, 228, 100); "
@@ -5561,7 +5576,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._dataset_display_native_glass_attempts = 0
         self._sequence_native_glass_result = 0
         self._sequence_native_glass_attempts = 0
-        self._native_glass_controls: dict[QtWidgets.QWidget, tuple[int, int]] = {}
         self.voxel_display_panel.setFixedWidth(520)
         saved_voxel_panel_height = str(
             self.settings.value("initializer/voxel_display_panel_height", "") or ""
@@ -5943,6 +5957,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
         )
         for glass_button in (
+            self.control_panel_toggle_button,
+            self.sections_toggle_button,
+            self.voxel_display_toggle_button,
+            self.dimension_mode_button,
+            self.workspace_camera_button,
+            self.workspace_overlay_button,
+            self.workspace_napari_tools_button,
+            self.workspace_fullscreen_button,
+            self.workspace_new_viewer_button,
+            self.dataset_display_toggle_button,
+            self.voxel_advanced_section.toggle_button,
+            self.auto_detection_overlay_section.toggle_button,
+            self.overlay_auto_config_menu_button,
             self.ellipsoid_shell_color_button,
             self.ellipsoid_shell_color_reset_button,
             self.segmentation_gt_color_button,
@@ -6054,6 +6081,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_overlay_toggle.setToolTip("Hide timeline controls")
         self.sequence_overlay_toggle.clicked.connect(self.toggle_sequence_overlay)
         self.sequence_overlay_toggle.hide()
+        self._prepare_native_glass_control(self.sequence_overlay_toggle)
         self.viewer_host.set_bottom_overlay_widgets(
             self.sequence_controls,
             self.sequence_overlay_toggle,
@@ -6127,6 +6155,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
         QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
         QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
+        QtCore.QTimer.singleShot(0, self._sync_recent_tiff_native_glass)
         QtCore.QTimer.singleShot(0, self._sync_sequence_native_glass)
         QtCore.QTimer.singleShot(0, self._install_native_glass_controls)
         # The Initializer is created lazily inside a stacked page. Offer the
@@ -7059,6 +7088,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             item = self.recent_tiff_list_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                self._unprepare_native_glass_control(widget)
                 widget.deleteLater()
         if not entries:
             empty = QtWidgets.QLabel("No recent TIFF yet")
@@ -7084,7 +7114,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             button.clicked.connect(
                 lambda _checked=False, saved=dict(entry): self._open_recent_tiff(saved)
             )
+            self._prepare_native_glass_control(button)
             self.recent_tiff_list_layout.addWidget(button)
+            QtCore.QTimer.singleShot(
+                0,
+                lambda target=button: self._install_native_glass_control(target),
+            )
 
     def _open_recent_tiff(self, entry: dict[str, object]) -> None:
         path = Path(str(entry.get("path", ""))).expanduser()
@@ -12388,6 +12423,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_empty_page.show()
         self._recent_tiff_panel_signature = None
         self._refresh_recent_tiff_panel()
+        self._sync_recent_tiff_native_glass()
 
         self.refresh_views()
 
@@ -12707,6 +12743,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._embedded_napari_widget = None
         if self._embedded_napari_widget is not qt_window:
             self.workspace_empty_page.hide()
+            self._sync_recent_tiff_native_glass()
             qt_window.setParent(self.viewer_host)
             qt_window.setWindowFlags(QtCore.Qt.Widget)
             if hasattr(qt_window, "menuBar"):
@@ -12717,6 +12754,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._embedded_napari_widget = qt_window
         else:
             self.workspace_empty_page.hide()
+            self._sync_recent_tiff_native_glass()
             if hasattr(qt_window, "statusBar"):
                 qt_window.statusBar().hide()
         self._set_napari_native_tools_visible(self._napari_native_tools_visible)
@@ -12829,6 +12867,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         control.setProperty("nativeGlassControl", True)
         self._native_glass_controls[control] = (0, 0)
 
+    def _unprepare_native_glass_control(self, control: QtWidgets.QWidget) -> None:
+        result, _attempts = self._native_glass_controls.pop(control, (0, 0))
+        if result in (1, 2):
+            remove_macos_vibrancy(control)
+        set_native_glass_state(control, 0)
+
     def _install_native_glass_control(self, control: QtWidgets.QWidget) -> None:
         result, attempts = self._native_glass_controls.get(control, (0, 0))
         if result in (1, 2) or attempts >= 3:
@@ -12904,6 +12948,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
             tint=(0.10, 0.16, 0.25, 0.10),
         )
 
+    def _install_recent_tiff_native_glass(self) -> None:
+        self._install_overlay_native_glass(
+            self.recent_tiff_panel,
+            "_recent_tiff_native_glass_result",
+            "_recent_tiff_native_glass_attempts",
+            self._install_recent_tiff_native_glass,
+            corner_radius=18.0,
+            tint=(0.22, 0.10, 0.36, 0.16),
+        )
+
+    def _sync_recent_tiff_native_glass(self) -> None:
+        if self.isVisible() and self.recent_tiff_panel.isVisible():
+            QtCore.QTimer.singleShot(0, self._install_recent_tiff_native_glass)
+            QtCore.QTimer.singleShot(0, self._install_native_glass_controls)
+        else:
+            self._remove_overlay_native_glass(
+                self.recent_tiff_panel,
+                "_recent_tiff_native_glass_result",
+                "_recent_tiff_native_glass_attempts",
+            )
+
     def _install_sequence_native_glass(self) -> None:
         self._install_overlay_native_glass(
             self.sequence_controls,
@@ -12924,6 +12989,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _sync_sequence_native_glass(self) -> None:
         if self.isVisible() and self.sequence_controls.isVisible():
             QtCore.QTimer.singleShot(0, self._install_sequence_native_glass)
+            QtCore.QTimer.singleShot(0, self._install_native_glass_controls)
         else:
             self._remove_overlay_native_glass(
                 self.sequence_controls,
@@ -12936,6 +13002,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             (self.voxel_display_panel, "_voxel_native_glass_result", "_voxel_native_glass_attempts"),
             (self.dataset_display_panel, "_dataset_display_native_glass_result", "_dataset_display_native_glass_attempts"),
             (self.sequence_controls, "_sequence_native_glass_result", "_sequence_native_glass_attempts"),
+            (self.recent_tiff_panel, "_recent_tiff_native_glass_result", "_recent_tiff_native_glass_attempts"),
         ):
             self._remove_overlay_native_glass(panel, result_name, attempts_name)
 

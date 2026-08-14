@@ -17,6 +17,7 @@ from .dataset_ground_truth import discover_local_dataset, discover_local_dataset
 from .file_dialog_history import choose_directory
 from .native_glass import (
     apply_macos_vibrancy,
+    glass_effects_enabled,
     remove_macos_vibrancy,
     set_native_glass_state,
 )
@@ -1002,19 +1003,22 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
         pixmap_top = (source.height() - source_pixmap.height()) // 2
         # A small optical enlargement makes structures under the capsule bend
         # instead of only looking like a transparent dark overlay.
-        enlarged = source_pixmap.scaled(
-            max(1, int(round(source_pixmap.width() * 1.045))),
-            max(1, int(round(source_pixmap.height() * 1.045))),
-            QtCore.Qt.IgnoreAspectRatio,
-            QtCore.Qt.SmoothTransformation,
+        sample_in_source = QtCore.QRectF(
+            source_top_left.x() - padding - pixmap_left,
+            source_top_left.y() - padding - pixmap_top,
+            expanded_size.width(),
+            expanded_size.height(),
         )
-        enlargement_x = (enlarged.width() - source_pixmap.width()) // 2
-        enlargement_y = (enlarged.height() - source_pixmap.height()) // 2
-        painter.drawPixmap(
-            pixmap_left - source_top_left.x() + padding - enlargement_x,
-            pixmap_top - source_top_left.y() + padding - enlargement_y,
-            enlarged,
+        optical_scale = 1.045
+        source_center = sample_in_source.center()
+        refracted_source = QtCore.QRectF(
+            0.0,
+            0.0,
+            sample_in_source.width() / optical_scale,
+            sample_in_source.height() / optical_scale,
         )
+        refracted_source.moveCenter(source_center)
+        painter.drawPixmap(QtCore.QRectF(sample.rect()), source_pixmap, refracted_source)
         painter.end()
         blurred = self._blur_pixmap(sample, 13.0)
         result = blurred.copy(
@@ -1035,15 +1039,19 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
         path = QtGui.QPainterPath()
         path.addRoundedRect(rect, 9.0, 9.0)
         painter.setClipPath(path)
-        backdrop = self._frosted_backdrop()
+        backdrop = self._frosted_backdrop() if glass_effects_enabled() else None
         if backdrop is not None:
             painter.setOpacity(0.92)
             painter.drawPixmap(self.rect(), backdrop)
             painter.setOpacity(1.0)
         gradient = QtGui.QLinearGradient(rect.topLeft(), rect.bottomRight())
-        gradient.setColorAt(0.0, QtGui.QColor(58, 67, 84, 118))
-        gradient.setColorAt(0.48, QtGui.QColor(18, 24, 35, 88))
-        gradient.setColorAt(1.0, QtGui.QColor(52, 38, 73, 108))
+        if glass_effects_enabled():
+            gradient.setColorAt(0.0, QtGui.QColor(58, 67, 84, 118))
+            gradient.setColorAt(0.48, QtGui.QColor(18, 24, 35, 88))
+            gradient.setColorAt(1.0, QtGui.QColor(52, 38, 73, 108))
+        else:
+            gradient.setColorAt(0.0, QtGui.QColor(35, 41, 52, 235))
+            gradient.setColorAt(1.0, QtGui.QColor(20, 24, 32, 235))
         painter.fillPath(path, gradient)
         painter.setClipping(False)
         painter.setPen(QtGui.QPen(QtGui.QColor(239, 245, 255, 142), 1.15))

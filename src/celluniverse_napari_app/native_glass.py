@@ -8,6 +8,20 @@ from pathlib import Path
 from PyQt5 import QtWidgets
 
 
+GLASS_DISABLE_ENV = "CELL_GENESIS_DISABLE_GLASS"
+
+
+def glass_effects_enabled() -> bool:
+    """Allow deterministic A/B profiling without changing the shipped UI."""
+
+    return os.environ.get(GLASS_DISABLE_ENV, "").strip().lower() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def _report(widget: QtWidgets.QWidget, message: str) -> None:
     """Write native glass status into the packaged application log."""
 
@@ -77,7 +91,7 @@ def apply_macos_vibrancy(
 ) -> int:
     """Install Cocoa glass and return 2=glass, 1=blur, or 0=failure."""
 
-    if sys.platform != "darwin":
+    if sys.platform != "darwin" or not glass_effects_enabled():
         return 0
     bridge = _load_bridge(widget)
     if bridge is None:
