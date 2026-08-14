@@ -914,6 +914,9 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
         self.label.setWordWrap(True)
         self.label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         layout.addWidget(self.label)
+        self._backdrop_widget: QtWidgets.QLabel | None = None
+        self._frosted_cache_key: tuple[object, ...] | None = None
+        self._frosted_cache: QtGui.QPixmap | None = None
 
     def setText(self, text: str) -> None:
         self.label.setText(text)
@@ -924,10 +927,133 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
     def heightForWidth(self, width: int) -> int:
         return self.label.heightForWidth(max(1, width - 22)) + 12
 
+    def bind_backdrop(self, widget: QtWidgets.QLabel) -> None:
+        """Use the live GIF directly below this capsule as its glass source."""
+
+        self._backdrop_widget = widget
+        self.refresh_backdrop()
+
+    def refresh_backdrop(self, *_args) -> None:
+        self._frosted_cache_key = None
+        self._frosted_cache = None
+        self.update()
+
+    def _source_pixmap(self) -> tuple[QtGui.QPixmap | None, int]:
+        source = self._backdrop_widget
+        if source is None:
+            return None, -1
+        movie = source.movie()
+        if movie is not None:
+            return movie.currentPixmap(), movie.currentFrameNumber()
+        pixmap = source.pixmap()
+        return pixmap, 0
+
+    @staticmethod
+    def _blur_pixmap(pixmap: QtGui.QPixmap, radius: float) -> QtGui.QPixmap:
+        # Downsample then smoothly expand the small title crop. It gives a
+        # stable frosted blur per GIF frame without allocating a graphics scene
+        # or attaching effects that can leak resources during rapid scrolling.
+        divisor = max(3, int(round(radius / 2.2)))
+        reduced = pixmap.scaled(
+            max(1, pixmap.width() // divisor),
+            max(1, pixmap.height() // divisor),
+            QtCore.Qt.IgnoreAspectRatio,
+            QtCore.Qt.SmoothTransformation,
+        )
+        return reduced.scaled(
+            pixmap.size(),
+            QtCore.Qt.IgnoreAspectRatio,
+            QtCore.Qt.SmoothTransformation,
+        )
+
+    def _frosted_backdrop(self) -> QtGui.QPixmap | None:
+        source = self._backdrop_widget
+        source_pixmap, frame = self._source_pixmap()
+        if source is None or source_pixmap is None or source_pixmap.isNull():
+            return None
+        # PyQt's QWidget.mapTo(sibling) overload can crash for native child
+        # views. Global positions are stable for the separate GIF/glass views.
+        source_top_left = (
+            self.mapToGlobal(QtCore.QPoint(0, 0))
+            - source.mapToGlobal(QtCore.QPoint(0, 0))
+        )
+        key = (
+            frame,
+            self.width(),
+            self.height(),
+            source.width(),
+            source.height(),
+            source_pixmap.cacheKey(),
+            source_top_left.x(),
+            source_top_left.y(),
+        )
+        if key == self._frosted_cache_key and self._frosted_cache is not None:
+            return self._frosted_cache
+
+        padding = 18
+        expanded_size = QtCore.QSize(
+            max(1, self.width() + padding * 2),
+            max(1, self.height() + padding * 2),
+        )
+        sample = QtGui.QPixmap(expanded_size)
+        sample.fill(QtGui.QColor(3, 5, 9, 255))
+        painter = QtGui.QPainter(sample)
+        pixmap_left = (source.width() - source_pixmap.width()) // 2
+        pixmap_top = (source.height() - source_pixmap.height()) // 2
+        # A small optical enlargement makes structures under the capsule bend
+        # instead of only looking like a transparent dark overlay.
+        enlarged = source_pixmap.scaled(
+            max(1, int(round(source_pixmap.width() * 1.045))),
+            max(1, int(round(source_pixmap.height() * 1.045))),
+            QtCore.Qt.IgnoreAspectRatio,
+            QtCore.Qt.SmoothTransformation,
+        )
+        enlargement_x = (enlarged.width() - source_pixmap.width()) // 2
+        enlargement_y = (enlarged.height() - source_pixmap.height()) // 2
+        painter.drawPixmap(
+            pixmap_left - source_top_left.x() + padding - enlargement_x,
+            pixmap_top - source_top_left.y() + padding - enlargement_y,
+            enlarged,
+        )
+        painter.end()
+        blurred = self._blur_pixmap(sample, 13.0)
+        result = blurred.copy(
+            padding,
+            padding,
+            max(1, self.width()),
+            max(1, self.height()),
+        )
+        self._frosted_cache_key = key
+        self._frosted_cache = result
+        return result
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        rect = QtCore.QRectF(self.rect()).adjusted(0.6, 0.6, -0.6, -0.6)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(rect, 9.0, 9.0)
+        painter.setClipPath(path)
+        backdrop = self._frosted_backdrop()
+        if backdrop is not None:
+            painter.setOpacity(0.92)
+            painter.drawPixmap(self.rect(), backdrop)
+            painter.setOpacity(1.0)
+        gradient = QtGui.QLinearGradient(rect.topLeft(), rect.bottomRight())
+        gradient.setColorAt(0.0, QtGui.QColor(58, 67, 84, 118))
+        gradient.setColorAt(0.48, QtGui.QColor(18, 24, 35, 88))
+        gradient.setColorAt(1.0, QtGui.QColor(52, 38, 73, 108))
+        painter.fillPath(path, gradient)
+        painter.setClipping(False)
+        painter.setPen(QtGui.QPen(QtGui.QColor(239, 245, 255, 142), 1.15))
+        painter.drawPath(path)
+        painter.end()
+
     def _native_glass_appearance(self) -> tuple[float, float, float, float, float]:
-        # A stronger neutral tint makes the live refraction readable on both
-        # bright fluorescence frames and black letterbox regions.
-        return 9.0, 0.14, 0.17, 0.24, 0.24
+        # Match the bottom playback bar, which already has the intended thick
+        # clear glass appearance in this application.
+        return 11.0, 0.08, 0.12, 0.22, 0.08
 
 
 class DatasetCard(NativeGlassDatasetCard):
@@ -952,6 +1078,8 @@ class DatasetCard(NativeGlassDatasetCard):
         layout.setContentsMargins(8, 8, 8, 8)
         self.preview_host = QtWidgets.QFrame(self)
         self.preview_host.setObjectName("DatasetPreviewHost")
+        if sys.platform == "darwin":
+            self.preview_host.setAttribute(QtCore.Qt.WA_NativeWindow, True)
         self.preview_stack = QtWidgets.QStackedLayout(self.preview_host)
         self.preview_stack.setContentsMargins(0, 0, 0, 0)
 
@@ -959,6 +1087,8 @@ class DatasetCard(NativeGlassDatasetCard):
             "Preview will be generated in the background"
         )
         self.preview_label.setObjectName("DatasetPreview")
+        if sys.platform == "darwin":
+            self.preview_label.setAttribute(QtCore.Qt.WA_NativeWindow, True)
         self.preview_label.setAlignment(QtCore.Qt.AlignCenter)
         self.preview_label.setWordWrap(True)
         self.preview_stack.addWidget(self.preview_label)
@@ -984,6 +1114,7 @@ class DatasetCard(NativeGlassDatasetCard):
 
         self.display_title = " ".join(self.record.title.split())
         self.title_label = DatasetGlassTitle(self.display_title, self.preview_host)
+        self.title_label.bind_backdrop(self.preview_label)
         title_shadow = QtWidgets.QGraphicsDropShadowEffect(self.title_label)
         title_shadow.setBlurRadius(16)
         title_shadow.setOffset(0, 2)
@@ -1007,7 +1138,7 @@ class DatasetCard(NativeGlassDatasetCard):
         )
         width = min(max(180, natural_width), max(180, self.preview_host.width() - 28))
         self.title_label.setFixedWidth(width)
-        self.title_label.setFixedHeight(max(38, self.title_label.heightForWidth(width)))
+        self.title_label.setFixedHeight(max(46, self.title_label.heightForWidth(width)))
         self.title_label.move(12, 12)
         self.title_label.raise_()
         self._update_movie_size()
@@ -1102,6 +1233,7 @@ class DatasetCard(NativeGlassDatasetCard):
         self.movie = QtGui.QMovie(str(path), b"gif", self)
         self.movie.setCacheMode(QtGui.QMovie.CacheAll)
         self.preview_label.setMovie(self.movie)
+        self.movie.frameChanged.connect(self.title_label.refresh_backdrop)
         self.preview_label.setText("")
         self.set_path_available()
         self._update_movie_size()
@@ -1147,6 +1279,8 @@ class DatasetGroupCard(NativeGlassDatasetCard):
         layout.setContentsMargins(8, 8, 8, 8)
         host = QtWidgets.QFrame()
         host.setObjectName("DatasetPreviewHost")
+        if sys.platform == "darwin":
+            host.setAttribute(QtCore.Qt.WA_NativeWindow, True)
         preview_layout = QtWidgets.QHBoxLayout(host)
         preview_layout.setContentsMargins(0, 0, 0, 0)
         preview_layout.setSpacing(6)
@@ -1158,6 +1292,8 @@ class DatasetGroupCard(NativeGlassDatasetCard):
             tile_layout.setSpacing(0)
             label = QtWidgets.QLabel("Checking local dataset…")
             label.setObjectName("DatasetPreview")
+            if sys.platform == "darwin":
+                label.setAttribute(QtCore.Qt.WA_NativeWindow, True)
             label.setAlignment(QtCore.Qt.AlignCenter)
             badge = QtWidgets.QLabel(sequence.title, tile)
             badge.setObjectName("DatasetSequenceBadge")
@@ -1168,6 +1304,10 @@ class DatasetGroupCard(NativeGlassDatasetCard):
             self.preview_labels[sequence.dataset_id] = label
         layout.addWidget(host, 1)
         self.title_label = DatasetGlassTitle(" ".join(record.title.split()), host)
+        if self.preview_sequences:
+            self.title_label.bind_backdrop(
+                self.preview_labels[self.preview_sequences[0].dataset_id]
+            )
         self.title_label.adjustSize()
         self.title_label.move(12, 12)
         self.title_label.raise_()
@@ -1176,7 +1316,7 @@ class DatasetGroupCard(NativeGlassDatasetCard):
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         width = min(self.title_label.sizeHint().width() + 24, max(180, self.width() - 40))
-        self.title_label.setFixedSize(width, max(38, self.title_label.sizeHint().height() + 12))
+        self.title_label.setFixedSize(width, max(46, self.title_label.sizeHint().height() + 16))
         for dataset_id, movie in self.movies.items():
             label = self.preview_labels[dataset_id]
             size = QtCore.QSize(640, 360)
@@ -1215,6 +1355,7 @@ class DatasetGroupCard(NativeGlassDatasetCard):
         movie = QtGui.QMovie(str(path), b"gif", self)
         movie.setCacheMode(QtGui.QMovie.CacheAll)
         label.setMovie(movie)
+        movie.frameChanged.connect(self.title_label.refresh_backdrop)
         self.movies[sequence.dataset_id] = movie
         self.resizeEvent(QtGui.QResizeEvent(self.size(), self.size()))
         if start:

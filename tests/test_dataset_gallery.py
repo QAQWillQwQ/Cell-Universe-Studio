@@ -25,6 +25,7 @@ from celluniverse_napari_app.dataset_gallery import (
     CreateDatasetCard,
     DatasetCard,
     DatasetGalleryPage,
+    DatasetGlassTitle,
     DatasetGroupCard,
     DatasetPreparationTask,
     DatasetRecord,
@@ -151,6 +152,43 @@ class DatasetGalleryTests(unittest.TestCase):
             )
         finally:
             card.close()
+
+    def test_gallery_title_paints_blurred_live_backdrop_not_plain_transparency(self) -> None:
+        host = QtWidgets.QWidget()
+        host.resize(400, 200)
+        source = QtWidgets.QLabel(host)
+        source.setGeometry(0, 0, 400, 200)
+        source_image = QtGui.QPixmap(400, 200)
+        source_image.fill(QtGui.QColor("#5b0071"))
+        painter = QtGui.QPainter(source_image)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor("#00e5aa"))
+        painter.drawEllipse(120, 30, 120, 120)
+        painter.end()
+        source.setPixmap(source_image)
+        title = DatasetGlassTitle("Live glass title", host)
+        title.setGeometry(65, 35, 250, 58)
+        title.bind_backdrop(source)
+        try:
+            host.show()
+            self.app.processEvents()
+            rendered = title.grab().toImage().convertToFormat(
+                QtGui.QImage.Format_ARGB32
+            )
+            sampled_colors = {
+                rendered.pixelColor(x, rendered.height() // 2).rgba()
+                for x in range(4, rendered.width() - 4, 8)
+            }
+            self.assertGreater(len(sampled_colors), 4)
+            self.assertGreaterEqual(
+                rendered.pixelColor(
+                    rendered.width() // 2,
+                    rendered.height() // 2,
+                ).alpha(),
+                220,
+            )
+        finally:
+            host.close()
 
     def test_create_dataset_card_emits_when_clicked(self) -> None:
         card = CreateDatasetCard()
