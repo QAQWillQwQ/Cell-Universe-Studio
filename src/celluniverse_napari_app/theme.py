@@ -302,12 +302,23 @@ def stylesheet(theme: Theme) -> str:
         font-weight: 600;
     }}
 
-    QLabel#DatasetCardTitle {{
+    QFrame#DatasetGlassTitle {{
         background: rgba(15, 18, 23, 122);
         color: #ffffff;
         border: 1px solid rgba(255, 255, 255, 58);
         border-radius: 8px;
-        padding: 6px 11px;
+    }}
+
+    QFrame#DatasetGlassTitle[nativeGlassActive="true"] {{
+        background: rgba(15, 18, 23, 8);
+        border: 1px solid rgba(255, 255, 255, 76);
+    }}
+
+    QLabel#DatasetCardTitle {{
+        background: transparent;
+        color: #ffffff;
+        border: 0;
+        padding: 0;
         font-family: "Helvetica Neue", Arial, sans-serif;
         font-size: 17px;
         font-weight: 600;

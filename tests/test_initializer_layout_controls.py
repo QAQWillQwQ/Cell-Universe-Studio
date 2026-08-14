@@ -18,6 +18,8 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 import numpy as np
 import tifffile
 
+from celluniverse_napari_app.biohub_best_runtime import load_merged_yaml
+
 from celluniverse_napari_app.initial_state_tool import (
     ANNOTATION_CENTER_LAYER_NAME,
     CameraViewToolButton,
@@ -148,6 +150,51 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "Cell Lumen C++ · current TIFF frame",
         )
         self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect(Cell Lumen)")
+
+    def test_ce_experimental_wrapper_keeps_density_profiles_and_selects_top_level_fine_topology(self) -> None:
+        config_root = (
+            Path(__file__).resolve().parents[2]
+            / "C++"
+            / "config"
+            / "C.elegans developing embryo"
+            / "cell_Luminate_BestYaml"
+        )
+        base_path = config_root / "C_elegans_DensityAuto_Best.yaml"
+        wrapper_path = (
+            config_root
+            / "C_elegans_FineTopologySafeGeometryFallback_EXPERIMENTAL_v1.yaml"
+        )
+
+        base = load_merged_yaml(base_path)
+        merged = load_merged_yaml(wrapper_path)
+        self.assertEqual(
+            merged["unified_density_profile_yaml"],
+            base["unified_density_profile_yaml"],
+        )
+        self.assertEqual(merged["profiles"], base["profiles"])
+        self.assertNotIn("cell_lumen", merged)
+        self.assertIn("fine_topology", merged)
+        self.assertNotIn("fineTopologyPrototypeEnabled", merged)
+
+        spec = fine_topology_prototype_spec(wrapper_path)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertEqual(spec.name, "cell_lumen_multi_instance_fine_shape_v1")
+        self.assertTrue(spec.multi_instance_enabled)
+        self.assertTrue(spec.competitive_ownership_enabled)
+        self.assertTrue(spec.reconciliation_diagnostic_only)
+        self.assertFalse(spec.reconciliation_apply_enabled)
+        self.assertTrue(spec.candidate_safe_geometry_fallback_enabled)
+        self.assertAlmostEqual(spec.candidate_safe_geometry_fallback_scale, 0.60)
+        self.assertTrue(spec.multi_instance_surface_continuous_bound_v3_enabled)
+
+        # Recursive key selection must find the independent top-level mapping,
+        # not a same-named field inside one CE density profile.
+        self.editor._set_auto_detect_config_path(wrapper_path)
+        self.assertEqual(
+            self.editor.auto_detect_button.text(),
+            "Auto Detect FineShape 3D",
+        )
 
     def test_fine_topology_yaml_selects_the_opt_in_studio_mode(self) -> None:
         config = Path(self.settings_dir.name) / "A549_FineShape.yaml"
@@ -292,7 +339,15 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "  fineTopologyCenterBodyMaxAreaRatio: 2.75\n"
             "  fineTopologyCenterBodyMinAxialEvidenceFraction: 0.41\n"
             "  fineTopologyCandidateAxialSeedFallbackEnabled: true\n"
-            "  fineTopologyCandidateAxialSeedFallbackFraction: 0.19\n",
+            "  fineTopologyCandidateAxialSeedFallbackFraction: 0.19\n"
+            "  fineTopologyCandidateLocalEvidenceFallbackEnabled: true\n"
+            "  fineTopologyCandidateLocalEvidenceRoiScale: 1.75\n"
+            "  fineTopologyCandidateLocalEvidenceLowPercentile: 61.0\n"
+            "  fineTopologyCandidateLocalEvidenceHighPercentile: 88.0\n"
+            "  fineTopologyCandidateLocalEvidenceMinPositiveVoxels: 11\n"
+            "  fineTopologyCandidateLocalEvidenceMinSliceAreaFraction: 0.14\n"
+            "  fineTopologyCandidateSafeGeometryFallbackEnabled: true\n"
+            "  fineTopologyCandidateSafeGeometryFallbackScale: 0.57\n",
             encoding="utf-8",
         )
         spec = fine_topology_prototype_spec(config)
@@ -333,6 +388,43 @@ class InitializerLayoutControlTests(unittest.TestCase):
             option_value("--candidate-axial-seed-fallback-fraction"),
             "0.19",
         )
+        self.assertTrue(spec.candidate_local_evidence_fallback_enabled)
+        self.assertAlmostEqual(spec.candidate_local_evidence_roi_scale, 1.75)
+        self.assertAlmostEqual(spec.candidate_local_evidence_low_percentile, 61.0)
+        self.assertAlmostEqual(spec.candidate_local_evidence_high_percentile, 88.0)
+        self.assertEqual(spec.candidate_local_evidence_min_positive_voxels, 11)
+        self.assertAlmostEqual(
+            spec.candidate_local_evidence_min_slice_area_fraction,
+            0.14,
+        )
+        self.assertIn("--candidate-local-evidence-fallback-enabled", arguments)
+        self.assertEqual(
+            option_value("--candidate-local-evidence-roi-scale"),
+            "1.75",
+        )
+        self.assertEqual(
+            option_value("--candidate-local-evidence-low-percentile"),
+            "61.0",
+        )
+        self.assertEqual(
+            option_value("--candidate-local-evidence-high-percentile"),
+            "88.0",
+        )
+        self.assertEqual(
+            option_value("--candidate-local-evidence-min-positive-voxels"),
+            "11",
+        )
+        self.assertEqual(
+            option_value("--candidate-local-evidence-min-slice-area-fraction"),
+            "0.14",
+        )
+        self.assertTrue(spec.candidate_safe_geometry_fallback_enabled)
+        self.assertAlmostEqual(spec.candidate_safe_geometry_fallback_scale, 0.57)
+        self.assertIn("--candidate-safe-geometry-fallback-enabled", arguments)
+        self.assertEqual(
+            option_value("--candidate-safe-geometry-fallback-scale"),
+            "0.57",
+        )
         self.assertEqual(option_value("--reconciliation-min-evidence-iou"), "0.81")
         self.assertEqual(
             option_value("--reconciliation-min-evidence-containment"),
@@ -370,6 +462,124 @@ class InitializerLayoutControlTests(unittest.TestCase):
                     "fineTopologyCandidateAxialSeedFallbackFraction",
                 ):
                     fine_topology_prototype_spec(config)
+
+    def test_candidate_safe_geometry_fallback_is_default_off_and_strictly_bounded(self) -> None:
+        config = Path(self.settings_dir.name) / "safe_geometry_fallback.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n",
+            encoding="utf-8",
+        )
+        spec = fine_topology_prototype_spec(config)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertFalse(spec.candidate_safe_geometry_fallback_enabled)
+        self.assertAlmostEqual(spec.candidate_safe_geometry_fallback_scale, 0.60)
+
+        for invalid in ("0", "-0.01", "1.01", ".nan"):
+            with self.subTest(invalid=invalid):
+                config.write_text(
+                    "prob:\n"
+                    "  fineTopologyPrototypeEnabled: true\n"
+                    "  fineTopologyV2Enabled: true\n"
+                    "  fineTopologyMultiInstanceEnabled: true\n"
+                    "  fineTopologyCandidateSafeGeometryFallbackEnabled: true\n"
+                    f"  fineTopologyCandidateSafeGeometryFallbackScale: {invalid}\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "fineTopologyCandidateSafeGeometryFallbackScale",
+                ):
+                    fine_topology_prototype_spec(config)
+
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyCandidateSafeGeometryFallbackEnabled: true\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "fineTopologyCandidateSafeGeometryFallbackEnabled requires",
+        ):
+            fine_topology_prototype_spec(config)
+
+    def test_candidate_local_evidence_fallback_is_default_off_and_strictly_bounded(self) -> None:
+        config = Path(self.settings_dir.name) / "local_evidence_fallback.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n",
+            encoding="utf-8",
+        )
+        spec = fine_topology_prototype_spec(config)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertFalse(spec.candidate_local_evidence_fallback_enabled)
+        self.assertAlmostEqual(spec.candidate_local_evidence_roi_scale, 1.50)
+        self.assertAlmostEqual(spec.candidate_local_evidence_low_percentile, 65.0)
+        self.assertAlmostEqual(spec.candidate_local_evidence_high_percentile, 90.0)
+        self.assertEqual(spec.candidate_local_evidence_min_positive_voxels, 8)
+        self.assertAlmostEqual(
+            spec.candidate_local_evidence_min_slice_area_fraction,
+            0.08,
+        )
+
+        invalid_settings = (
+            ("fineTopologyCandidateLocalEvidenceRoiScale", "0.99"),
+            ("fineTopologyCandidateLocalEvidenceRoiScale", ".nan"),
+            ("fineTopologyCandidateLocalEvidenceHighPercentile", "101"),
+            ("fineTopologyCandidateLocalEvidenceMinPositiveVoxels", "0"),
+            ("fineTopologyCandidateLocalEvidenceMinPositiveVoxels", "1.5"),
+            ("fineTopologyCandidateLocalEvidenceMinSliceAreaFraction", "-0.01"),
+        )
+        for setting_name, setting_value in invalid_settings:
+            with self.subTest(setting_name=setting_name, setting_value=setting_value):
+                config.write_text(
+                    "prob:\n"
+                    "  fineTopologyPrototypeEnabled: true\n"
+                    "  fineTopologyV2Enabled: true\n"
+                    "  fineTopologyMultiInstanceEnabled: true\n"
+                    "  fineTopologyCandidateLocalEvidenceFallbackEnabled: true\n"
+                    f"  {setting_name}: {setting_value}\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, setting_name):
+                    fine_topology_prototype_spec(config)
+
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyCandidateLocalEvidenceFallbackEnabled: true\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "fineTopologyCandidateLocalEvidenceFallbackEnabled requires",
+        ):
+            fine_topology_prototype_spec(config)
+
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologyCandidateLocalEvidenceFallbackEnabled: true\n"
+            "  fineTopologyCandidateLocalEvidenceLowPercentile: 90\n"
+            "  fineTopologyCandidateLocalEvidenceHighPercentile: 90\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "fineTopologyCandidateLocalEvidenceLowPercentile",
+        ):
+            fine_topology_prototype_spec(config)
 
     def test_fine_topology_reconciliation_thresholds_must_be_finite_unit_intervals(self) -> None:
         config = Path(self.settings_dir.name) / "invalid_reconciliation_threshold.yaml"

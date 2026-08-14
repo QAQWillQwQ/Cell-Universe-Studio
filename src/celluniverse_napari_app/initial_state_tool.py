@@ -47,7 +47,11 @@ from .file_dialog_history import (
     remember_path_parent,
 )
 from .lineage import lineage_parent, lineage_root
-from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy
+from .native_glass import (
+    apply_macos_vibrancy,
+    remove_macos_vibrancy,
+    set_native_glass_state,
+)
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cache")
@@ -237,6 +241,20 @@ class FineTopologyPrototypeSpec:
     # and changes only the axial gate after that exact candidate failure.
     candidate_axial_seed_fallback_enabled: bool
     candidate_axial_seed_fallback_fraction: float
+    # A frame-wide contrast percentile can be dominated by a remote camera
+    # edge in low-quality data. This separate retry measures thresholds only
+    # inside the candidate PCA neighborhood and remains default-off.
+    candidate_local_evidence_fallback_enabled: bool
+    candidate_local_evidence_roi_scale: float
+    candidate_local_evidence_low_percentile: float
+    candidate_local_evidence_high_percentile: float
+    candidate_local_evidence_min_positive_voxels: int
+    candidate_local_evidence_min_slice_area_fraction: float
+    # If a known measured-body gate still rejects one valid detector row, this
+    # separate last-resort switch can preserve that candidate with an audited,
+    # low-confidence rotated PCA proposal. It is never enabled implicitly.
+    candidate_safe_geometry_fallback_enabled: bool
+    candidate_safe_geometry_fallback_scale: float
     surface_enabled: bool
     surface_step_size: int
     surface_show_labels: bool
@@ -1479,6 +1497,50 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         "fineTopologyCandidateAxialSeedFallbackFraction",
         0.20,
     )
+    candidate_local_evidence_fallback_enabled = boolean(
+        "fineTopologyCandidateLocalEvidenceFallbackEnabled",
+        False,
+    )
+    candidate_local_evidence_roi_scale = bounded_finite_number(
+        "fineTopologyCandidateLocalEvidenceRoiScale",
+        1.50,
+        1.0,
+        4.0,
+    )
+    candidate_local_evidence_low_percentile = bounded_finite_number(
+        "fineTopologyCandidateLocalEvidenceLowPercentile",
+        65.0,
+        0.0,
+        100.0,
+    )
+    candidate_local_evidence_high_percentile = bounded_finite_number(
+        "fineTopologyCandidateLocalEvidenceHighPercentile",
+        90.0,
+        0.0,
+        100.0,
+    )
+    candidate_local_evidence_min_positive_voxels = bounded_integer(
+        "fineTopologyCandidateLocalEvidenceMinPositiveVoxels",
+        8,
+        1,
+        100000000,
+    )
+    candidate_local_evidence_min_slice_area_fraction = bounded_finite_number(
+        "fineTopologyCandidateLocalEvidenceMinSliceAreaFraction",
+        0.08,
+        0.0,
+        1.0,
+    )
+    candidate_safe_geometry_fallback_enabled = boolean(
+        "fineTopologyCandidateSafeGeometryFallbackEnabled",
+        False,
+    )
+    candidate_safe_geometry_fallback_scale = bounded_finite_number(
+        "fineTopologyCandidateSafeGeometryFallbackScale",
+        0.60,
+        0.0,
+        1.0,
+    )
     center_body_min_axial_evidence_fraction = number(
         "fineTopologyCenterBodyMinAxialEvidenceFraction",
         0.30,
@@ -1496,6 +1558,40 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         raise ValueError(
             "fineTopologyCandidateAxialSeedFallbackFraction must be lower than "
             "fineTopologyCenterBodyMinAxialEvidenceFraction."
+        )
+    if candidate_local_evidence_fallback_enabled and not multi_instance_enabled:
+        raise ValueError(
+            "fineTopologyCandidateLocalEvidenceFallbackEnabled requires "
+            "fineTopologyMultiInstanceEnabled."
+        )
+    if candidate_local_evidence_fallback_enabled and (
+        candidate_local_evidence_low_percentile
+        >= candidate_local_evidence_high_percentile
+    ):
+        raise ValueError(
+            "fineTopologyCandidateLocalEvidenceLowPercentile must be lower than "
+            "fineTopologyCandidateLocalEvidenceHighPercentile."
+        )
+    if (
+        candidate_local_evidence_fallback_enabled
+        and candidate_local_evidence_min_slice_area_fraction <= 0.0
+    ):
+        raise ValueError(
+            "fineTopologyCandidateLocalEvidenceMinSliceAreaFraction must be "
+            "greater than zero."
+        )
+    if candidate_safe_geometry_fallback_enabled and not multi_instance_enabled:
+        raise ValueError(
+            "fineTopologyCandidateSafeGeometryFallbackEnabled requires "
+            "fineTopologyMultiInstanceEnabled."
+        )
+    if (
+        candidate_safe_geometry_fallback_enabled
+        and candidate_safe_geometry_fallback_scale <= 0.0
+    ):
+        raise ValueError(
+            "fineTopologyCandidateSafeGeometryFallbackScale must be greater "
+            "than zero when the fallback is enabled."
         )
     if multi_instance_surface_subvoxel_v2_enabled and not multi_instance_enabled:
         raise ValueError(
@@ -1594,6 +1690,30 @@ def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec
         ),
         candidate_axial_seed_fallback_fraction=(
             candidate_axial_seed_fallback_fraction
+        ),
+        candidate_local_evidence_fallback_enabled=(
+            candidate_local_evidence_fallback_enabled
+        ),
+        candidate_local_evidence_roi_scale=(
+            candidate_local_evidence_roi_scale
+        ),
+        candidate_local_evidence_low_percentile=(
+            candidate_local_evidence_low_percentile
+        ),
+        candidate_local_evidence_high_percentile=(
+            candidate_local_evidence_high_percentile
+        ),
+        candidate_local_evidence_min_positive_voxels=(
+            candidate_local_evidence_min_positive_voxels
+        ),
+        candidate_local_evidence_min_slice_area_fraction=(
+            candidate_local_evidence_min_slice_area_fraction
+        ),
+        candidate_safe_geometry_fallback_enabled=(
+            candidate_safe_geometry_fallback_enabled
+        ),
+        candidate_safe_geometry_fallback_scale=(
+            candidate_safe_geometry_fallback_scale
         ),
         surface_enabled=surface_enabled,
         surface_step_size=max(1, number("fineTopologySurfaceStepSize", 1, int)),
@@ -5459,6 +5579,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "stop:0 rgba(43, 50, 64, 38), stop:0.5 rgba(13, 19, 29, 24), "
             "stop:1 rgba(38, 30, 54, 34)); "
             "border: 1px solid rgba(232, 239, 248, 108); border-radius: 12px; } "
+            "QFrame#VoxelDisplayPanel[nativeGlassActive=\"true\"] { "
+            "background: rgba(20, 24, 34, 10); "
+            "border: 1px solid rgba(244, 248, 255, 118); } "
             "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); } "
             "QLineEdit { color: rgba(247, 249, 252, 238); background: rgba(5, 8, 14, 118); "
             "border: 1px solid rgba(235, 241, 249, 52); border-radius: 6px; padding: 4px 7px; } "
@@ -5723,6 +5846,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "stop:0 rgba(35, 43, 56, 30), stop:0.52 rgba(17, 23, 33, 18), "
             "stop:1 rgba(29, 35, 48, 26)); "
             "border: 1px solid rgba(232, 239, 248, 76); border-radius: 11px; } "
+            "QFrame#DatasetDisplayPanel[nativeGlassActive=\"true\"] { "
+            "background: rgba(16, 21, 30, 8); "
+            "border: 1px solid rgba(244, 248, 255, 104); } "
             "QLabel { color: rgba(247, 249, 252, 235); background: transparent; } "
             "QPushButton { color: rgba(247, 249, 252, 238); "
             "background-color: rgba(76, 86, 103, 115); "
@@ -10079,6 +10205,32 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "--candidate-axial-seed-fallback-fraction",
                     str(spec.candidate_axial_seed_fallback_fraction),
                 ])
+            if spec.candidate_local_evidence_fallback_enabled:
+                # This retry remains candidate-local and forwards no dataset
+                # name or GT. It only runs after the normal measured-body path
+                # fails with one of its explicitly recognized empty gates.
+                arguments.extend([
+                    "--candidate-local-evidence-fallback-enabled",
+                    "--candidate-local-evidence-roi-scale",
+                    str(spec.candidate_local_evidence_roi_scale),
+                    "--candidate-local-evidence-low-percentile",
+                    str(spec.candidate_local_evidence_low_percentile),
+                    "--candidate-local-evidence-high-percentile",
+                    str(spec.candidate_local_evidence_high_percentile),
+                    "--candidate-local-evidence-min-positive-voxels",
+                    str(spec.candidate_local_evidence_min_positive_voxels),
+                    "--candidate-local-evidence-min-slice-area-fraction",
+                    str(spec.candidate_local_evidence_min_slice_area_fraction),
+                ])
+            if spec.candidate_safe_geometry_fallback_enabled:
+                # Only an explicit dataset wrapper can authorize replacement of
+                # one known failed evidence body by an audited geometric prior.
+                # Existing A549 and Pavac YAML files therefore forward nothing.
+                arguments.extend([
+                    "--candidate-safe-geometry-fallback-enabled",
+                    "--candidate-safe-geometry-fallback-scale",
+                    str(spec.candidate_safe_geometry_fallback_scale),
+                ])
         return arguments
 
     def _start_fine_topology_process(self, csv_path: Path) -> None:
@@ -12634,7 +12786,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._voxel_native_glass_attempts += 1
         QtWidgets.QApplication.processEvents()
         self._voxel_native_glass_result = apply_macos_vibrancy(panel)
-        panel.setProperty("nativeGlassResult", self._voxel_native_glass_result)
+        set_native_glass_state(panel, self._voxel_native_glass_result)
         if (
             self._voxel_native_glass_result == 0
             and self._voxel_native_glass_attempts < 3
@@ -12668,7 +12820,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             tint_alpha=tint[3],
         )
         setattr(self, result_name, result)
-        panel.setProperty("nativeGlassResult", result)
+        set_native_glass_state(panel, result)
         if result == 0 and attempts + 1 < 3 and os.environ.get("CELL_GENESIS_APP_CONTENTS"):
             QtCore.QTimer.singleShot(120, retry)
 
@@ -12697,7 +12849,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             remove_macos_vibrancy(panel)
         setattr(self, result_name, 0)
         setattr(self, attempts_name, 0)
-        panel.setProperty("nativeGlassResult", 0)
+        set_native_glass_state(panel, 0)
 
     def _sync_sequence_native_glass(self) -> None:
         if self.isVisible() and self.sequence_controls.isVisible():
@@ -14165,6 +14317,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 layer = self.napari_viewer.layers[layer_name]
                 self._set_layer_attr_if_changed(layer, "scale", scale)
                 self._set_layer_attr_if_changed(layer, "opacity", self.ellipsoid_opacity.value())
+                # Napari can retain an older Shapes blending mode while the
+                # layer data stays cached. Reassert the no-depth overlay mode
+                # on the cheap style-only path so a transparent path never
+                # returns as an invisible depth occluder after UI refreshes.
+                self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
                 self._set_layer_attr_if_changed(layer, "visible", True)
             return
 
@@ -14287,6 +14444,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._set_layer_attr_if_changed(layer, "opacity", self.ellipsoid_opacity.value())
                 self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(colors))
                 self._set_layer_attr_if_changed(layer, "edge_width", 0.32)
+            # Drag feedback reuses this selected Shapes layer and may skip the
+            # other style writes, but it must still keep depth writes disabled.
+            self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
             self._set_layer_attr_if_changed(layer, "visible", True)
             return
         self._replace_shapes_layer(
@@ -14319,6 +14479,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_layer_attr_if_changed(layer, "scale", scale)
             self._set_layer_attr_if_changed(layer, "opacity", 1.0)
             self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(axis_colors))
+            # The selected axes share the same 3D path renderer as the rings.
+            # Keeping no-depth blending here prevents axis ribbons from making
+            # matching holes in a nearby FineShape triangle surface.
+            self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
             self._set_layer_attr_if_changed(layer, "visible", True)
             return
         self._replace_shapes_layer(

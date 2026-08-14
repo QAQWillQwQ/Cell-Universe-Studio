@@ -110,6 +110,18 @@ def apply_macos_vibrancy(
         return 0
 
 
+def set_native_glass_state(widget: QtWidgets.QWidget, result: int) -> None:
+    """Expose native material state to Qt styling and repaint immediately."""
+
+    active = int(result) in (1, 2)
+    widget.setProperty("nativeGlassActive", active)
+    widget.setProperty("nativeGlassResult", int(result) if active else 0)
+    style = widget.style()
+    style.unpolish(widget)
+    style.polish(widget)
+    widget.update()
+
+
 def remove_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
     """Remove a native glass sibling before its Qt host is hidden or deleted."""
 

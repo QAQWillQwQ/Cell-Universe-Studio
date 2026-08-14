@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+import sys
 import tempfile
 import traceback
 import uuid
@@ -14,7 +15,11 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .dataset_ground_truth import discover_local_dataset, discover_local_datasets, find_ground_truth_path
 from .file_dialog_history import choose_directory
-from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy
+from .native_glass import (
+    apply_macos_vibrancy,
+    remove_macos_vibrancy,
+    set_native_glass_state,
+)
 
 
 DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
@@ -840,7 +845,7 @@ class PreviewGenerationTask(QtCore.QRunnable):
 
 
 class NativeGlassDatasetCard(QtWidgets.QFrame):
-    """A card whose native glass exists only while it is inside the viewport."""
+    """A surface whose native glass exists only while it is in the viewport."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -861,6 +866,7 @@ class NativeGlassDatasetCard(QtWidgets.QFrame):
             self._glass_result = 0
             self._glass_attempts = 0
             self._glass_pending = False
+            set_native_glass_state(self, 0)
             return
         if self._glass_result in (1, 2) or self._glass_pending:
             return
@@ -883,9 +889,35 @@ class NativeGlassDatasetCard(QtWidgets.QFrame):
             tint_blue=0.30,
             tint_alpha=0.08,
         )
+        set_native_glass_state(self, self._glass_result)
         if self._glass_result == 0 and self._glass_attempts < 2:
             self._glass_pending = True
             QtCore.QTimer.singleShot(120, self._install_native_glass)
+
+
+class DatasetGlassTitle(NativeGlassDatasetCard):
+    """Native Liquid Glass title capsule used above Gallery imagery."""
+
+    def __init__(self, text: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("DatasetGlassTitle")
+        self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(11, 6, 11, 6)
+        self.label = QtWidgets.QLabel(text, self)
+        self.label.setObjectName("DatasetCardTitle")
+        self.label.setWordWrap(True)
+        self.label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        layout.addWidget(self.label)
+
+    def setText(self, text: str) -> None:
+        self.label.setText(text)
+
+    def text(self) -> str:
+        return self.label.text()
+
+    def heightForWidth(self, width: int) -> int:
+        return self.label.heightForWidth(max(1, width - 22)) + 12
 
 
 class DatasetCard(NativeGlassDatasetCard):
@@ -941,15 +973,13 @@ class DatasetCard(NativeGlassDatasetCard):
         layout.addWidget(self.preview_host, 1)
 
         self.display_title = " ".join(self.record.title.split())
-        self.title_label = QtWidgets.QLabel(self.display_title, self.preview_host)
-        self.title_label.setObjectName("DatasetCardTitle")
-        self.title_label.setWordWrap(True)
-        self.title_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.title_label = DatasetGlassTitle(self.display_title, self.preview_host)
         title_shadow = QtWidgets.QGraphicsDropShadowEffect(self.title_label)
         title_shadow.setBlurRadius(16)
         title_shadow.setOffset(0, 2)
         title_shadow.setColor(QtGui.QColor(0, 0, 0, 135))
-        self.title_label.setGraphicsEffect(title_shadow)
+        if sys.platform != "darwin":
+            self.title_label.setGraphicsEffect(title_shadow)
         self.set_checking()
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
@@ -1127,9 +1157,7 @@ class DatasetGroupCard(NativeGlassDatasetCard):
             preview_layout.addWidget(tile, 1)
             self.preview_labels[sequence.dataset_id] = label
         layout.addWidget(host, 1)
-        self.title_label = QtWidgets.QLabel(" ".join(record.title.split()), host)
-        self.title_label.setObjectName("DatasetCardTitle")
-        self.title_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.title_label = DatasetGlassTitle(" ".join(record.title.split()), host)
         self.title_label.adjustSize()
         self.title_label.move(12, 12)
         self.title_label.raise_()
