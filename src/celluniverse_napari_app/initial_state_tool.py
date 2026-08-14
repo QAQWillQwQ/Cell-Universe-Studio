@@ -5200,13 +5200,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fine_shape_opacity_layout = QtWidgets.QHBoxLayout(fine_shape_opacity_widget)
         fine_shape_opacity_layout.setContentsMargins(0, 0, 0, 0)
         fine_shape_opacity_layout.setSpacing(8)
-        fine_shape_opacity_title = QtWidgets.QLabel("FineShape opacity")
-        fine_shape_opacity_title.setObjectName("MutedLabel")
-        fine_shape_opacity_title.setFixedWidth(112)
+        self.fine_shape_opacity_title = QtWidgets.QLabel("FineShape opacity")
+        self.fine_shape_opacity_title.setObjectName("MutedLabel")
+        self.fine_shape_opacity_title.setMinimumWidth(132)
+        self.fine_shape_opacity_title.setSizePolicy(
+            QtWidgets.QSizePolicy.Fixed,
+            QtWidgets.QSizePolicy.Preferred,
+        )
         self.fine_shape_opacity.setMinimumWidth(96)
         self.fine_shape_opacity.setMaximumWidth(120)
         self.fine_shape_opacity.hide()
-        fine_shape_opacity_layout.addWidget(fine_shape_opacity_title)
+        fine_shape_opacity_layout.addWidget(self.fine_shape_opacity_title)
         fine_shape_opacity_layout.addWidget(self.fine_shape_opacity_slider, 1)
         voxel_form.addRow(fine_shape_opacity_widget)
         self.voxel_display_switches_row = GuardedHorizontalRow(
@@ -5667,6 +5671,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._voxel_panel_user_height = None
         self.voxel_display_panel.setStyleSheet(
             "QFrame#VoxelDisplayPanel { "
+            "font-family: '.AppleSystemUIFont'; font-size: 12px; font-weight: 400; "
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
             "stop:0 rgba(43, 50, 64, 38), stop:0.5 rgba(13, 19, 29, 24), "
             "stop:1 rgba(38, 30, 54, 34)); "
@@ -5674,13 +5679,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "QFrame#VoxelDisplayPanel[nativeGlassActive=\"true\"] { "
             "background: rgba(20, 24, 34, 10); "
             "border: 1px solid rgba(244, 248, 255, 118); } "
-            "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); } "
+            "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); "
+            "font-family: '.AppleSystemUIFont'; font-weight: 400; } "
+            "QLabel#MutedLabel { font-weight: 400; } "
             "QLineEdit { color: rgba(247, 249, 252, 238); background: rgba(5, 8, 14, 118); "
             "border: 1px solid rgba(235, 241, 249, 52); border-radius: 6px; padding: 4px 7px; } "
             "QPushButton { color: rgba(247, 249, 252, 238); "
             "background-color: rgba(76, 86, 103, 122); "
             "border: 1px solid rgba(235, 241, 249, 62); border-radius: 6px; "
-            "padding: 3px 9px; font-weight: 600; } "
+            "padding: 3px 9px; font-weight: 500; } "
             "QPushButton:hover { background-color: rgba(93, 112, 140, 160); }"
             "QPushButton[nativeGlassActive=\"true\"] { "
             "background-color: rgba(29, 37, 50, 34); "
@@ -5689,7 +5696,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "background-color: rgba(67, 82, 105, 66); } "
             "QPushButton#CompactStateToggle { color: rgba(255, 238, 238, 248); "
             "background-color: rgba(181, 48, 57, 218); border-color: rgba(255, 145, 151, 180); "
-            "border-radius: 12px; padding: 2px 7px; font-weight: 750; } "
+            "border-radius: 12px; padding: 2px 7px; font-weight: 600; } "
             "QPushButton#CompactStateToggle:checked { color: rgba(238, 255, 241, 250); "
             "background-color: rgba(34, 152, 79, 225); border-color: rgba(122, 240, 160, 190); } "
             "QPushButton#CompactStateToggle:disabled { color: rgba(231, 235, 241, 125); "
@@ -5724,7 +5731,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_panel_layout.setContentsMargins(12, 9, 12, 11)
         voxel_panel_layout.setSpacing(5)
         voxel_overlay_title = QtWidgets.QLabel("Voxel and display")
-        voxel_overlay_title.setStyleSheet("font-weight: 650; font-size: 14px;")
+        voxel_overlay_title.setStyleSheet(
+            "font-family: '.AppleSystemUIFont'; font-weight: 600; font-size: 14px;"
+        )
         voxel_panel_layout.addWidget(voxel_overlay_title)
 
         self.voxel_display_scroll = QtWidgets.QScrollArea(self.voxel_display_panel)
@@ -5749,6 +5758,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_scroll_layout.setSizeConstraint(QtWidgets.QLayout.SetMinAndMaxSize)
         self.voxel_display_overlay_body.setParent(self.voxel_display_scroll_contents)
         self.voxel_display_overlay_body.show()
+        # Advanced is intentionally outside the common display form. It is a
+        # low-frequency metadata/calibration area and belongs at panel bottom.
+        voxel_form.removeWidget(self.voxel_advanced_section)
+        self.voxel_advanced_section.setParent(self.voxel_display_scroll_contents)
         voxel_scroll_layout.addWidget(self.voxel_display_overlay_body)
         self.auto_detection_overlay_section = CollapsibleSection(
             "Auto detection",
@@ -5826,6 +5839,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._schedule_voxel_panel_resize
         )
         voxel_scroll_layout.addWidget(self.auto_detection_overlay_section)
+        voxel_scroll_layout.addWidget(self.voxel_advanced_section)
         voxel_scroll_layout.addStretch(1)
         self.voxel_display_scroll.setWidget(self.voxel_display_scroll_contents)
         voxel_panel_layout.addWidget(self.voxel_display_scroll, 1)
@@ -5844,7 +5858,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.setVerticalSpacing(6)
         voxel_form.setHorizontalSpacing(8)
         self.voxel_advanced_section.header.layout().setContentsMargins(10, 4, 5, 4)
-        self.voxel_advanced_section.title_label.setStyleSheet("font-weight: 600;")
+        self.voxel_advanced_section.title_label.setStyleSheet(
+            "font-family: '.AppleSystemUIFont'; font-weight: 500;"
+        )
         self.voxel_advanced_section.expandedChanged.connect(
             self._schedule_voxel_panel_resize
         )

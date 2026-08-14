@@ -164,6 +164,20 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertGreaterEqual(synchronize.call_count, 2)
         self.assertEqual(self.editor._voxel_native_glass_result, 2)
 
+    def test_voxel_panel_keeps_fine_shape_opacity_label_readable(self) -> None:
+        label = self.editor.fine_shape_opacity_title
+
+        self.assertEqual(label.text(), "FineShape opacity")
+        self.assertGreaterEqual(label.minimumWidth(), 132)
+
+    def test_voxel_panel_places_advanced_after_auto_detection(self) -> None:
+        layout = self.editor.voxel_display_scroll_contents.layout()
+
+        auto_index = layout.indexOf(self.editor.auto_detection_overlay_section)
+        advanced_index = layout.indexOf(self.editor.voxel_advanced_section)
+        self.assertGreaterEqual(auto_index, 0)
+        self.assertGreater(advanced_index, auto_index)
+
     def test_named_biohub_best_config_is_labeled_as_a_frozen_pipeline_frame(self) -> None:
         config = Path(self.settings_dir.name) / (
             "6bba_0c7fa718_Best_EXP036_Miss0_Extra44.82Pct_dropout.yaml"
