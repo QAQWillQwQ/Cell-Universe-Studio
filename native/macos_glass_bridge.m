@@ -31,8 +31,12 @@ static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
         [effect removeFromSuperview];
         [parent addSubview:effect positioned:NSWindowBelow relativeTo:host];
     }
-    effect.frame = host.frame;
-    effect.hidden = host.hidden;
+    if (!NSEqualRects(effect.frame, host.frame)) {
+        effect.frame = host.frame;
+    }
+    if (effect.hidden != host.hidden) {
+        effect.hidden = host.hidden;
+    }
 }
 
 - (void)hostFrameDidChange:(NSNotification *)notification {
@@ -182,6 +186,25 @@ void CGSRemoveGlass(void *nativeView) {
             );
         } @catch (NSException *exception) {
             NSLog(@"Cell Genesis native glass removal failed: %@", exception);
+        }
+    }
+}
+
+__attribute__((visibility("default")))
+void CGSSynchronizeGlass(void *nativeView) {
+    if (nativeView == NULL || ![NSThread isMainThread]) {
+        return;
+    }
+    @autoreleasepool {
+        @try {
+            NSView *host = (__bridge NSView *)nativeView;
+            CGSGlassAttachment *attachment = objc_getAssociatedObject(
+                host,
+                CGSGlassAttachmentKey
+            );
+            [attachment synchronizeFrame];
+        } @catch (NSException *exception) {
+            NSLog(@"Cell Genesis native glass sync failed: %@", exception);
         }
     }
 }

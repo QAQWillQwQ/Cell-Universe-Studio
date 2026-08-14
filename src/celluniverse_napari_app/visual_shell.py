@@ -5,7 +5,12 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy, set_native_glass_state
+from .native_glass import (
+    apply_macos_vibrancy,
+    remove_macos_vibrancy,
+    set_native_glass_state,
+    synchronize_macos_vibrancy,
+)
 
 
 BACKGROUND_DIR = Path(__file__).resolve().parent / "resources" / "cell_background"
@@ -217,3 +222,8 @@ class PageGlassController(QtCore.QObject):
                 remove_macos_vibrancy(widget)
             set_native_glass_state(widget, 0)
         self._results.clear()
+
+    def synchronize_page(self, page: QtWidgets.QWidget) -> None:
+        for widget, result in tuple(self._results.items()):
+            if result in (1, 2) and (widget is page or page.isAncestorOf(widget)):
+                synchronize_macos_vibrancy(widget)

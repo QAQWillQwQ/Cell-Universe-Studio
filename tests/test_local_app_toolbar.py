@@ -120,6 +120,14 @@ class LocalAppToolbarTests(unittest.TestCase):
         prepare.assert_called_once_with()
         self.assertIs(self.window.pages.currentWidget(), initializer)
 
+    def test_initializer_resyncs_cached_glass_after_page_switch(self) -> None:
+        initializer = self.window._existing_initializer()
+        with patch.object(initializer, "synchronize_native_glass_after_show") as sync:
+            self.window.open_page("initializer")
+            self.app.processEvents()
+
+        sync.assert_called_once_with()
+
     def test_gallery_page_is_lazy_and_reused(self) -> None:
         with patch(
             "celluniverse_napari_app.dataset_gallery.DatasetGalleryPage.start_missing_previews"

@@ -150,6 +150,20 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertIsNotNone(cancel)
         self.assertEqual(cancel.text(), "Cancel Auto Detection")
 
+    def test_voxel_panel_toggle_reuses_installed_native_glass(self) -> None:
+        self.editor._voxel_native_glass_result = 2
+        with patch(
+            "celluniverse_napari_app.initial_state_tool.remove_macos_vibrancy"
+        ) as remove, patch(
+            "celluniverse_napari_app.initial_state_tool.synchronize_macos_vibrancy"
+        ) as synchronize:
+            self.editor.toggle_voxel_display_panel(False)
+            self.editor.toggle_voxel_display_panel(True)
+
+        remove.assert_not_called()
+        self.assertGreaterEqual(synchronize.call_count, 2)
+        self.assertEqual(self.editor._voxel_native_glass_result, 2)
+
     def test_named_biohub_best_config_is_labeled_as_a_frozen_pipeline_frame(self) -> None:
         config = Path(self.settings_dir.name) / (
             "6bba_0c7fa718_Best_EXP036_Miss0_Extra44.82Pct_dropout.yaml"

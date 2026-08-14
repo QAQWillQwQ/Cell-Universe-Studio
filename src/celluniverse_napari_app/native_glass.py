@@ -68,6 +68,8 @@ def _load_bridge(widget: QtWidgets.QWidget):
         bridge.CGSInstallGlass.restype = ctypes.c_int
         bridge.CGSRemoveGlass.argtypes = [ctypes.c_void_p]
         bridge.CGSRemoveGlass.restype = None
+        bridge.CGSSynchronizeGlass.argtypes = [ctypes.c_void_p]
+        bridge.CGSSynchronizeGlass.restype = None
         version = int(bridge.CGSGlassBridgeVersion())
         if version != 1:
             raise RuntimeError(f"unsupported bridge ABI version {version}")
@@ -153,4 +155,23 @@ def remove_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
         return True
     except Exception as exc:
         _report(widget, f"remove failed: {type(exc).__name__}: {exc}")
+        return False
+
+
+def synchronize_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
+    """Reattach cached material after Qt changes a native page hierarchy."""
+
+    if sys.platform != "darwin":
+        return False
+    bridge = getattr(_load_bridge, "_bridge", None)
+    if bridge is None:
+        return False
+    try:
+        native_view = int(widget.winId())
+        if native_view == 0:
+            return False
+        bridge.CGSSynchronizeGlass(ctypes.c_void_p(native_view))
+        return True
+    except Exception as exc:
+        _report(widget, f"sync failed: {type(exc).__name__}: {exc}")
         return False

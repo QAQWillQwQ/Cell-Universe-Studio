@@ -51,6 +51,7 @@ from .native_glass import (
     apply_macos_vibrancy,
     remove_macos_vibrancy,
     set_native_glass_state,
+    synchronize_macos_vibrancy,
 )
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
 from .output_storage import (
@@ -13195,17 +13196,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if visible is None:
             visible = self.voxel_display_panel.isHidden()
         visible = bool(visible)
-        if not visible and self._voxel_native_glass_result in (1, 2):
-            remove_macos_vibrancy(self.voxel_display_panel)
-            self._voxel_native_glass_result = 0
-            self._voxel_native_glass_attempts = 0
         self.voxel_display_panel.setVisible(visible)
         self.voxel_display_toggle_button.setChecked(visible)
         self.settings.setValue("initializer/voxel_display_panel_open", visible)
         self.settings.sync()
         self._refresh_voxel_display_toggle()
         self._schedule_voxel_panel_resize()
-        if visible and self._voxel_native_glass_result not in (1, 2):
+        if self._voxel_native_glass_result in (1, 2):
+            synchronize_macos_vibrancy(self.voxel_display_panel)
+        elif visible:
             QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
 
     def _install_voxel_display_native_glass(self, allow_hidden: bool = False) -> None:
@@ -13221,8 +13220,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._voxel_native_glass_attempts >= 3:
             return
         self._voxel_native_glass_attempts += 1
-        if not allow_hidden:
-            QtWidgets.QApplication.processEvents()
         self._voxel_native_glass_result = apply_macos_vibrancy(panel)
         set_native_glass_state(panel, self._voxel_native_glass_result)
         if (
@@ -13262,8 +13259,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not allow_hidden and not self.isVisible():
             return
         attempts += 1
-        if not allow_hidden:
-            QtWidgets.QApplication.processEvents()
         result = apply_macos_vibrancy(
             control,
             corner_radius=max(6.0, min(12.0, float(control.height()) * 0.28)),
@@ -13311,8 +13306,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if attempts >= 3:
             return
         setattr(self, attempts_name, attempts + 1)
-        if not allow_hidden:
-            QtWidgets.QApplication.processEvents()
         result = apply_macos_vibrancy(
             panel,
             corner_radius=corner_radius,
@@ -13349,15 +13342,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
 
     def _sync_recent_tiff_native_glass(self) -> None:
+        if self._recent_tiff_native_glass_result in (1, 2):
+            synchronize_macos_vibrancy(self.recent_tiff_panel)
+            return
         if self.isVisible() and self.recent_tiff_panel.isVisible():
             QtCore.QTimer.singleShot(0, self._install_recent_tiff_native_glass)
             QtCore.QTimer.singleShot(0, self._install_native_glass_controls)
-        else:
-            self._remove_overlay_native_glass(
-                self.recent_tiff_panel,
-                "_recent_tiff_native_glass_result",
-                "_recent_tiff_native_glass_attempts",
-            )
 
     def _install_sequence_native_glass(self, allow_hidden: bool = False) -> None:
         self._install_overlay_native_glass(
@@ -13383,6 +13373,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._install_sequence_native_glass(allow_hidden=True)
         self._install_native_glass_controls(allow_hidden=True)
 
+    def synchronize_native_glass_after_show(self) -> None:
+        """Repair cached Cocoa siblings after Qt activates this stacked page."""
+
+        for panel, result in (
+            (self.voxel_display_panel, self._voxel_native_glass_result),
+            (self.dataset_display_panel, self._dataset_display_native_glass_result),
+            (self.sequence_controls, self._sequence_native_glass_result),
+            (self.recent_tiff_panel, self._recent_tiff_native_glass_result),
+        ):
+            if result in (1, 2):
+                synchronize_macos_vibrancy(panel)
+        for control, (result, _attempts) in tuple(self._native_glass_controls.items()):
+            if result in (1, 2):
+                synchronize_macos_vibrancy(control)
+
     def _remove_overlay_native_glass(self, panel, result_name: str, attempts_name: str) -> None:
         if int(getattr(self, result_name, 0)) in (1, 2):
             remove_macos_vibrancy(panel)
@@ -13391,15 +13396,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         set_native_glass_state(panel, 0)
 
     def _sync_sequence_native_glass(self) -> None:
+        if self._sequence_native_glass_result in (1, 2):
+            synchronize_macos_vibrancy(self.sequence_controls)
+            return
         if self.isVisible() and self.sequence_controls.isVisible():
             QtCore.QTimer.singleShot(0, self._install_sequence_native_glass)
             QtCore.QTimer.singleShot(0, self._install_native_glass_controls)
-        else:
-            self._remove_overlay_native_glass(
-                self.sequence_controls,
-                "_sequence_native_glass_result",
-                "_sequence_native_glass_attempts",
-            )
 
     def _remove_initializer_overlay_glass(self) -> None:
         for panel, result_name, attempts_name in (
@@ -13527,19 +13529,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if visible is None:
             visible = self.dataset_display_panel.isHidden()
         visible = bool(visible)
-        if not visible:
-            self._remove_overlay_native_glass(
-                self.dataset_display_panel,
-                "_dataset_display_native_glass_result",
-                "_dataset_display_native_glass_attempts",
-            )
         self.dataset_display_panel.setVisible(visible)
         self.dataset_display_toggle_button.setChecked(visible)
         self.settings.setValue("initializer/dataset_display_panel_open", visible)
         self.settings.sync()
         self._refresh_dataset_display_toggle()
         self.viewer_host.position_top_right_panel_widget()
-        if visible:
+        if self._dataset_display_native_glass_result in (1, 2):
+            synchronize_macos_vibrancy(self.dataset_display_panel)
+        elif visible:
             QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
 
     def _refresh_dataset_display_toggle(self) -> None:

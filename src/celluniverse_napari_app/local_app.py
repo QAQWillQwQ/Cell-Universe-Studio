@@ -790,11 +790,22 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if key == "initializer" and hasattr(page, "prepare_native_glass_before_show"):
             page.prepare_native_glass_before_show()
         self.pages.setCurrentIndex(index)
+        QtCore.QTimer.singleShot(
+            0,
+            lambda current=page: self._synchronize_page_glass_after_show(current),
+        )
         if key == "home" and hasattr(page, "refresh_storage"):
             page.refresh_storage(force=False)
         for button_key, button in getattr(self, "nav_buttons", {}).items():
             button.setChecked(button_key == key)
         return page
+
+    def _synchronize_page_glass_after_show(self, page: QtWidgets.QWidget) -> None:
+        if self.pages.currentWidget() is not page:
+            return
+        self._page_glass.synchronize_page(page)
+        if hasattr(page, "synchronize_native_glass_after_show"):
+            page.synchronize_native_glass_after_show()
 
     def _existing_initializer(self):
         """Return the already-open Initializer without creating a new page."""
