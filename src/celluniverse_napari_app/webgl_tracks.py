@@ -99,7 +99,8 @@ class WebGLTracksPanel(QtWidgets.QWidget):
 
         controls_scroll = QtWidgets.QScrollArea()
         controls_scroll.setWidgetResizable(True)
-        controls_scroll.setObjectName("ControlsScroll")
+        controls_scroll.setObjectName("WebGLControlsSurface")
+        controls_scroll.setProperty("glassControlsScroll", True)
         controls_scroll.setMinimumWidth(430)
         controls_scroll.setMaximumWidth(560)
 
@@ -198,7 +199,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         splitter.addWidget(controls_scroll)
 
         viewer_panel = QtWidgets.QFrame()
-        viewer_panel.setObjectName("NapariFrame")
+        viewer_panel.setObjectName("WebGLWorkspaceSurface")
         viewer_layout = QtWidgets.QVBoxLayout(viewer_panel)
         viewer_layout.setContentsMargins(12, 12, 12, 12)
         viewer_layout.setSpacing(8)

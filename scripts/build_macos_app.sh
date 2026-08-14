@@ -17,6 +17,8 @@ CELL_LUMEN_RESOURCES_DIR="${RESOURCES_DIR}/CellLumen"
 CELL_LUMEN_CONFIG_DIR="${CELL_LUMEN_RESOURCES_DIR}/config"
 CELL_LUMEN_SCRIPTS_DIR="${CELL_LUMEN_RESOURCES_DIR}/scripts"
 LAUNCHER="${MACOS_DIR}/CellGenesisStudio"
+LAUNCHER_SCRIPT="${RESOURCES_DIR}/launcher.zsh"
+MACOS_LAUNCHER_SOURCE="${APP_DIR}/native/macos_app_launcher.c"
 CELL_LUMEN_BACKEND="${HELPERS_DIR}/celluniverse"
 MACOS_GLASS_SOURCE="${APP_DIR}/native/macos_glass_bridge.m"
 MACOS_GLASS_LIBRARY_NAME="libCellGenesisGlass.dylib"
@@ -82,6 +84,7 @@ for required_file in \
   "${WORKSPACE_ENERGY_ICON_SOURCE}" \
   "${WORKSPACE_RING_ICON_SOURCE}" \
   "${MACOS_GLASS_SOURCE}" \
+  "${MACOS_LAUNCHER_SOURCE}" \
   "${CPP_ROOT}/CMakeLists.txt" \
   "${CPP_ROOT}/src/CellLumen.cpp" \
   "${DEFAULT_CONFIG_SOURCE}" \
@@ -215,6 +218,11 @@ cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
 find "${APP_PAYLOAD_DIR}" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
+# Downloaded design assets can carry Finder quarantine into the generated app.
+# The bundle is a fresh local build, so clear copied metadata before signing it.
+if command -v xattr >/dev/null 2>&1; then
+  xattr -cr "${BUNDLE_DIR}"
+fi
 
 cmp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${DEFAULT_CONFIG_SOURCE}")"
 cmp "${BIOPHYSICS_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${BIOPHYSICS_CONFIG_SOURCE}")"
@@ -365,7 +373,7 @@ fi
     "Resources/CellLumen/scripts/prototype_cell_lumen_fine_shape_multi_instance_v1.py"
 ) > "${CELL_LUMEN_RESOURCES_DIR}/SHA256SUMS"
 
-cat > "${LAUNCHER}" <<EOF
+cat > "${LAUNCHER_SCRIPT}" <<EOF
 #!/bin/zsh
 set -u
 
@@ -442,7 +450,19 @@ find_conda() {
   exec python3 -m celluniverse_napari_app.bootstrap "\$@"
 } >> "${LOG_FILE}" 2>&1
 EOF
+chmod +x "${LAUNCHER_SCRIPT}"
+
+LAUNCHER_COMPILER="$(xcrun --find clang)"
+"${LAUNCHER_COMPILER}" \
+  -Os \
+  -mmacosx-version-min="${MACOS_DEPLOYMENT_TARGET}" \
+  "${MACOS_LAUNCHER_SOURCE}" \
+  -o "${LAUNCHER}"
 chmod +x "${LAUNCHER}"
+if ! /usr/bin/file "${LAUNCHER}" | /usr/bin/grep -q "Mach-O"; then
+  echo "The main application launcher is not a Mach-O executable." >&2
+  exit 1
+fi
 
 cat > "${PLIST}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -543,6 +563,7 @@ do
   helper_macos="${helper_contents}/MacOS"
   helper_resources="${helper_contents}/Resources"
   helper_launcher="${helper_macos}/CellGenesisStudioWorkspace"
+  helper_launcher_script="${helper_resources}/launcher.zsh"
   helper_plist="${helper_contents}/Info.plist"
   helper_icon="${helper_resources}/Workspace.icns"
 
@@ -558,7 +579,7 @@ do
     exit 1
   fi
 
-  cat > "${helper_launcher}" <<EOF
+  cat > "${helper_launcher_script}" <<EOF
 #!/bin/zsh
 set -u
 
@@ -571,7 +592,13 @@ exec "\${MAIN_CONTENTS}/MacOS/CellGenesisStudio" \
   --workspace-number "${workspace_number}" \
   "\$@"
 EOF
+  chmod +x "${helper_launcher_script}"
+  cp "${LAUNCHER}" "${helper_launcher}"
   chmod +x "${helper_launcher}"
+  if ! /usr/bin/file "${helper_launcher}" | /usr/bin/grep -q "Mach-O"; then
+    echo "Workspace ${workspace_number} launcher is not a Mach-O executable." >&2
+    exit 1
+  fi
 
   cat > "${helper_plist}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

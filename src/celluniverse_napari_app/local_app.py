@@ -24,6 +24,7 @@ from .workspace_process import (
     following_workspace_number,
     reserve_workspace,
 )
+from .visual_shell import PageGlassController, SharedWorkspaceSurface
 
 
 PROJECT_ROOT = Path("/Users/wangyiding/CellUniverse")
@@ -52,6 +53,7 @@ class VideoExportPanel(QtWidgets.QWidget):
         main = QtWidgets.QVBoxLayout(self)
 
         form_box = QtWidgets.QGroupBox("Showcase MP4 export")
+        form_box.setObjectName("VideoExportFormSurface")
         form = QtWidgets.QFormLayout(form_box)
         self.tif_dir = self._path_line(DEFAULT_TIF_DIR)
         self.lineage_csv = self._path_line(DEFAULT_LINEAGE_CSV)
@@ -104,6 +106,10 @@ class VideoExportPanel(QtWidgets.QWidget):
 
         main.addWidget(form_box)
 
+        output_surface = QtWidgets.QFrame()
+        output_surface.setObjectName("VideoExportOutputSurface")
+        output_layout = QtWidgets.QVBoxLayout(output_surface)
+        output_layout.setContentsMargins(12, 10, 12, 12)
         buttons = QtWidgets.QHBoxLayout()
         self.run_btn = QtWidgets.QPushButton("Run export")
         self.stop_btn = QtWidgets.QPushButton("Stop")
@@ -113,12 +119,13 @@ class VideoExportPanel(QtWidgets.QWidget):
         buttons.addWidget(self.run_btn)
         buttons.addWidget(self.stop_btn)
         buttons.addStretch(1)
-        main.addLayout(buttons)
+        output_layout.addLayout(buttons)
 
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(4000)
-        main.addWidget(self.log, 1)
+        output_layout.addWidget(self.log, 1)
+        main.addWidget(output_surface, 1)
 
     def _path_line(self, path: Path) -> QtWidgets.QLineEdit:
         line = QtWidgets.QLineEdit(str(path))
@@ -293,6 +300,11 @@ class HomePage(QtWidgets.QWidget):
 
         title = QtWidgets.QLabel("Cell Genesis Studio")
         title.setObjectName("HomeTitle")
+        title_shadow = QtWidgets.QGraphicsDropShadowEffect(title)
+        title_shadow.setBlurRadius(18.0)
+        title_shadow.setOffset(0.0, 2.0)
+        title_shadow.setColor(QtGui.QColor(0, 0, 0, 210))
+        title.setGraphicsEffect(title_shadow)
         subtitle = QtWidgets.QLabel(
             "Local tools for building initial cell states, monitoring algorithm output, and exporting embryo review media."
         )
@@ -705,6 +717,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._pending_gallery_record = None
         self._top_native_glass_result = 0
         self._top_native_glass_install_pending = False
+        self._page_glass = PageGlassController(self)
         self._build_appearance_bar()
         self.pages = QtWidgets.QStackedWidget()
         self.page_keys: dict[str, int] = {}
@@ -721,7 +734,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         # still created only after data is opened, but page navigation no longer
         # pays the full widget construction cost.
         self._add_page("initializer", self._build_initializer_panel())
-        self.setCentralWidget(self.pages)
+        self.workspace_surface = SharedWorkspaceSurface(self.pages)
+        self.setCentralWidget(self.workspace_surface)
         self.open_page("home")
 
     def _add_page(self, key: str, widget: QtWidgets.QWidget) -> None:
@@ -771,6 +785,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if index is None:
             return
         page = self.pages.widget(index)
+        self._page_glass.prepare_page(page)
         if key == "initializer" and hasattr(page, "prepare_native_glass_before_show"):
             page.prepare_native_glass_before_show()
         self.pages.setCurrentIndex(index)
@@ -798,11 +813,17 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
                 event.ignore()
                 return
         self._remove_top_navigation_glass()
+        self._page_glass.remove_all()
         super().closeEvent(event)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._schedule_top_navigation_glass()
+        current_page = self.pages.currentWidget()
+        if current_page is not None:
+            QtCore.QTimer.singleShot(
+                0, lambda page=current_page: self._page_glass.prepare_page(page)
+            )
 
     def hideEvent(self, event) -> None:
         self._remove_top_navigation_glass()

@@ -333,7 +333,11 @@ class DatasetGalleryTests(unittest.TestCase):
         self.assertEqual(len(completed), 1)
         movie = QtGui.QMovie(str(completed[0]))
         self.assertTrue(movie.isValid())
-        self.assertGreater(movie.frameCount(), 1)
+        self.assertGreaterEqual(movie.frameCount(), 9)
+        from PIL import Image
+
+        with Image.open(completed[0]) as preview:
+            self.assertLessEqual(int(preview.info.get("duration", 999)), 50)
 
     def test_preview_cache_refreshes_after_frames_change_or_path_moves(self) -> None:
         source = self.root / "frames"

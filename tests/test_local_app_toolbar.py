@@ -13,6 +13,7 @@ from PyQt5 import QtGui, QtWidgets
 
 from celluniverse_napari_app.local_app import CellUniverseLocalApp
 from celluniverse_napari_app.theme import DARK_THEME, LIGHT_THEME, apply_theme
+from celluniverse_napari_app.visual_shell import AnimatedCellBackdrop, SharedWorkspaceSurface
 
 
 class LocalAppToolbarTests(unittest.TestCase):
@@ -92,6 +93,23 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.assertEqual(self.window.pages.count(), 2)
         self.assertIsNotNone(self.window._existing_initializer())
         self.assertTrue(callable(self.window.page_factories["monitor"]))
+
+    def test_all_pages_share_one_animated_background(self) -> None:
+        self.assertIsInstance(self.window.workspace_surface, SharedWorkspaceSurface)
+        self.assertIsInstance(self.window.workspace_surface.backdrop, AnimatedCellBackdrop)
+        self.assertIs(self.window.workspace_surface.pages, self.window.pages)
+        self.assertEqual(
+            len(self.window.findChildren(AnimatedCellBackdrop)),
+            1,
+        )
+
+    def test_home_function_cards_are_registered_as_glass_surfaces(self) -> None:
+        home = self.window.pages.widget(self.window.page_keys["home"])
+        cards = home.findChildren(QtWidgets.QFrame, "HomeCard")
+        storage = home.findChild(QtWidgets.QFrame, "StorageManagerCard")
+        self.assertEqual(len(cards), 4)
+        self.assertTrue(all(bool(card.property("pageGlassSurface")) for card in cards))
+        self.assertTrue(bool(storage.property("pageGlassSurface")))
 
     def test_initializer_prepares_glass_before_page_switch(self) -> None:
         initializer = self.window._existing_initializer()

@@ -25,7 +25,8 @@ from .native_glass import (
 
 DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
 LAST_LOCAL_DATASET_KEY = "dataset_gallery/last_local_dataset_directory"
-PREVIEW_CACHE_VERSION = 2
+PREVIEW_CACHE_VERSION = 3
+SMOOTH_PREVIEW_ROOT = Path(__file__).resolve().parent / "resources/cell_background/gallery"
 
 DATA_ROOT = Path("/Volumes/T9/🦠Cell Universe/💿Data")
 ZEBRAFISH_ROOT = (
@@ -592,6 +593,9 @@ def existing_preview_path(
     source_files = files if files is not None else tiff_files(record.tiff_path)
     if not source_files:
         return None
+    bundled = bundled_smooth_preview(record)
+    if bundled is not None:
+        return bundled
     signature = _preview_source_signature(record, source_files)
     for candidate in preview_cache_candidates(record):
         metadata_path = _preview_metadata_path(candidate)
@@ -612,6 +616,30 @@ def existing_preview_path(
         ):
             return candidate
     return None
+
+
+def bundled_smooth_preview(record: DatasetRecord) -> Path | None:
+    """Resolve stable built in datasets to prebuilt smooth Gallery animation."""
+
+    normalized = str(record.tiff_path).replace("\\", "/").casefold()
+    sequence = record.tiff_path.name.casefold()
+    asset = ""
+    if "pavak_2026/original_data" in normalized:
+        asset = "pavak"
+    elif "c.elegans_developing embryo" in normalized:
+        asset = "c_elegans"
+    elif "simulated_nuclei_hl60" in normalized and sequence in {"01", "02"}:
+        asset = f"hl60_{sequence}"
+    elif "developing drosophila melanogaster" in normalized and sequence in {"01", "02"}:
+        asset = f"drosophila_{sequence}"
+    elif "zebrafish embryo_biohub" in normalized:
+        asset = "zebrafish"
+    elif "a549 lung cancer cells embedded" in normalized and sequence in {"01", "02"}:
+        asset = f"a549_{sequence}"
+    elif "fluo-c3dl-mda231_training_dataset" in normalized and sequence in {"01", "02"}:
+        asset = f"mda231_{sequence}"
+    candidate = SMOOTH_PREVIEW_ROOT / f"{asset}.gif"
+    return candidate if asset and candidate.is_file() else None
 
 
 def _viridis_lut():
@@ -750,6 +778,7 @@ class PreviewGenerationTask(QtCore.QRunnable):
                     for index in range(frame_total)
                 ]
             import numpy as np
+            from PIL import Image
 
             projections = []
             for path in selected:
@@ -773,10 +802,17 @@ class PreviewGenerationTask(QtCore.QRunnable):
                     high = low + 1.0
             else:
                 low, high = 0.0, 1.0
-            frames = [
+            source_frames = [
                 _projection_image(projection, float(low), float(high))
                 for projection in projections
             ]
+            frames = []
+            for index, frame in enumerate(source_frames):
+                following = source_frames[(index + 1) % len(source_frames)]
+                frames.extend(
+                    Image.blend(frame, following, amount / 3.0)
+                    for amount in range(3)
+                )
             if self.cancelled:
                 return
             destination: Path | None = None
@@ -804,7 +840,7 @@ class PreviewGenerationTask(QtCore.QRunnable):
                     format="GIF",
                     save_all=True,
                     append_images=frames[1:],
-                    duration=260,
+                    duration=50,
                     loop=0,
                     optimize=False,
                 )
@@ -935,6 +971,8 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
         self.refresh_backdrop()
 
     def refresh_backdrop(self, *_args) -> None:
+        if bool(self.property("nativeGlassActive")):
+            return
         self._frosted_cache_key = None
         self._frosted_cache = None
         self.update()
@@ -1039,7 +1077,11 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
         path = QtGui.QPainterPath()
         path.addRoundedRect(rect, 9.0, 9.0)
         painter.setClipPath(path)
-        backdrop = self._frosted_backdrop() if glass_effects_enabled() else None
+        backdrop = (
+            self._frosted_backdrop()
+            if glass_effects_enabled() and not bool(self.property("nativeGlassActive"))
+            else None
+        )
         if backdrop is not None:
             painter.setOpacity(0.92)
             painter.drawPixmap(self.rect(), backdrop)
@@ -1239,7 +1281,7 @@ class DatasetCard(NativeGlassDatasetCard):
             self.movie.stop()
             self.movie.deleteLater()
         self.movie = QtGui.QMovie(str(path), b"gif", self)
-        self.movie.setCacheMode(QtGui.QMovie.CacheAll)
+        self.movie.setCacheMode(QtGui.QMovie.CacheNone)
         self.preview_label.setMovie(self.movie)
         self.movie.frameChanged.connect(self.title_label.refresh_backdrop)
         self.preview_label.setText("")
@@ -1361,7 +1403,7 @@ class DatasetGroupCard(NativeGlassDatasetCard):
             old.deleteLater()
         label = self.preview_labels[sequence.dataset_id]
         movie = QtGui.QMovie(str(path), b"gif", self)
-        movie.setCacheMode(QtGui.QMovie.CacheAll)
+        movie.setCacheMode(QtGui.QMovie.CacheNone)
         label.setMovie(movie)
         movie.frameChanged.connect(self.title_label.refresh_backdrop)
         self.movies[sequence.dataset_id] = movie
@@ -1486,7 +1528,10 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         for card in self._glass_cards():
             top_left = card.mapTo(self.viewport(), QtCore.QPoint(0, 0))
             card_rect = QtCore.QRect(top_left, card.size())
-            card.set_native_glass_active(self.isVisible() and card_rect.intersects(viewport))
+            visible = self.isVisible() and card_rect.intersects(viewport)
+            card.set_native_glass_active(visible)
+            if hasattr(card, "set_animation_running"):
+                card.set_animation_running(self._animations_running and visible)
 
     def _disable_card_glass(self, root=None) -> None:
         for card in self._glass_cards(root):
@@ -1500,6 +1545,11 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         layout.setSpacing(22)
         title = QtWidgets.QLabel(title_text)
         title.setObjectName("DatasetGalleryTitle")
+        title_shadow = QtWidgets.QGraphicsDropShadowEffect(title)
+        title_shadow.setBlurRadius(16.0)
+        title_shadow.setOffset(0.0, 2.0)
+        title_shadow.setColor(QtGui.QColor(0, 0, 0, 205))
+        title.setGraphicsEffect(title_shadow)
         layout.addWidget(title)
         return content, layout
 
@@ -1660,8 +1710,6 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._animations_running = True
-        for card in self.cards.values():
-            card.set_animation_running(True)
         self._path_watch_timer.start()
         QtCore.QTimer.singleShot(0, self._refresh_mounted_dataset_paths)
         QtCore.QTimer.singleShot(0, self.start_missing_previews)

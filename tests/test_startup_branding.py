@@ -62,6 +62,23 @@ class StartupBrandingTests(unittest.TestCase):
         self.assertIn("-name '__pycache__'", script)
         self.assertIn("-name '*.pyc'", script)
 
+    def test_macos_bundle_uses_native_launchers(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "scripts" / "build_macos_app.sh").read_text(
+            encoding="utf-8"
+        )
+        launcher_source = (root / "native" / "macos_app_launcher.c").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn('MACOS_LAUNCHER_SOURCE="${APP_DIR}/native/macos_app_launcher.c"', script)
+        self.assertIn('LAUNCHER_SCRIPT="${RESOURCES_DIR}/launcher.zsh"', script)
+        self.assertIn('cp "${LAUNCHER}" "${helper_launcher}"', script)
+        self.assertIn('grep -q "Mach-O"', script)
+        self.assertIn('xattr -cr "${BUNDLE_DIR}"', script)
+        self.assertIn("_NSGetExecutablePath", launcher_source)
+        self.assertIn('Resources/launcher.zsh', launcher_source)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -198,7 +198,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         controls.setSpacing(8)
 
         controls_scroll = QtWidgets.QScrollArea()
-        controls_scroll.setObjectName("ControlsScroll")
+        controls_scroll.setObjectName("AlgorithmControlsSurface")
+        controls_scroll.setProperty("glassControlsScroll", True)
         controls_scroll.setWidgetResizable(True)
         controls_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         controls_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
@@ -294,6 +295,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         controls.addWidget(log_group, 1)
 
         workspace = QtWidgets.QGroupBox("3D Algorithm Monitor Workspace")
+        workspace.setObjectName("AlgorithmWorkspaceSurface")
         workspace_layout = QtWidgets.QVBoxLayout(workspace)
         workspace_layout.setContentsMargins(22, 22, 22, 22)
         self.workspace_status = QtWidgets.QLabel(

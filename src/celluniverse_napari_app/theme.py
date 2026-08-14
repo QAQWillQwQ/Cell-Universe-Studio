@@ -92,6 +92,20 @@ def _palette(theme: Theme) -> QtGui.QPalette:
 
 
 def stylesheet(theme: Theme) -> str:
+    if theme.name == "light":
+        glass_panel = "rgba(246, 249, 255, 168)"
+        glass_panel_active = "rgba(246, 249, 255, 62)"
+        glass_border = "rgba(72, 91, 123, 82)"
+        glass_border_active = "rgba(255, 255, 255, 178)"
+        backdrop_tint = "rgba(239, 245, 255, 82)"
+        backdrop_tint_active = "rgba(239, 245, 255, 24)"
+    else:
+        glass_panel = "rgba(15, 20, 34, 142)"
+        glass_panel_active = "rgba(15, 20, 34, 38)"
+        glass_border = "rgba(235, 242, 255, 78)"
+        glass_border_active = "rgba(245, 249, 255, 118)"
+        backdrop_tint = "rgba(5, 9, 18, 92)"
+        backdrop_tint_active = "rgba(5, 9, 18, 28)"
     return f"""
     QMainWindow, QDialog {{
         background: {theme.window};
@@ -106,17 +120,19 @@ def stylesheet(theme: Theme) -> str:
         selection-color: #ffffff;
     }}
 
-    QScrollArea#ControlsScroll {{
-        background: {theme.window};
+    QScrollArea#ControlsScroll,
+    QScrollArea[glassControlsScroll="true"] {{
+        background: transparent;
         border: 0;
     }}
 
-    QScrollArea#ControlsScroll > QWidget > QWidget {{
-        background: {theme.window};
+    QScrollArea#ControlsScroll > QWidget > QWidget,
+    QScrollArea[glassControlsScroll="true"] > QWidget > QWidget {{
+        background: transparent;
     }}
 
     QFrame#ControlPanel, QWidget#ControlPanelContents {{
-        background: {theme.window};
+        background: transparent;
     }}
 
     QFrame#ControlsHeader {{
@@ -247,16 +263,23 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QScrollArea#HomeScrollArea,
+    QScrollArea#HomeScrollArea > QWidget > QWidget,
     QWidget#HomeContents {{
-        background: {theme.window};
+        background: transparent;
         border: 0;
     }}
 
     QFrame#HomeCard,
     QFrame#StorageManagerCard {{
-        background: {theme.panel};
-        border: 1px solid {theme.border};
+        background: {glass_panel};
+        border: 1px solid {glass_border};
         border-radius: 14px;
+    }}
+
+    QFrame#HomeCard[nativeGlassActive="true"],
+    QFrame#StorageManagerCard[nativeGlassActive="true"] {{
+        background: {glass_panel_active};
+        border-color: {glass_border_active};
     }}
 
     QLabel#HomeCardTitle {{
@@ -318,8 +341,9 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QScrollArea#DatasetGalleryPage,
+    QScrollArea#DatasetGalleryPage > QWidget > QWidget,
     QWidget#DatasetGalleryContents {{
-        background: {theme.window};
+        background: transparent;
         border: 0;
     }}
 
@@ -343,6 +367,17 @@ def stylesheet(theme: Theme) -> str:
     QFrame#DatasetCard:hover {{
         border-color: {theme.accent};
         background: rgba(120, 76, 190, 18);
+    }}
+
+    QFrame#CreateDatasetCard {{
+        background: {glass_panel};
+        border: 1px dashed {glass_border};
+        border-radius: 14px;
+    }}
+
+    QFrame#CreateDatasetCard[nativeGlassActive="true"] {{
+        background: {glass_panel_active};
+        border-color: {glass_border_active};
     }}
 
     QFrame#DatasetPreviewHost,
@@ -406,13 +441,13 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QFrame#CreateDatasetCard {{
-        background: {theme.panel};
-        border: 1px dashed {theme.border_strong};
-        border-radius: 12px;
+        background: {glass_panel};
+        border: 1px dashed {glass_border};
+        border-radius: 14px;
     }}
 
     QFrame#CreateDatasetCard:hover {{
-        background: {theme.panel_alt};
+        background: rgba(61, 43, 88, 118);
         border: 1px solid {theme.accent};
     }}
 
@@ -490,8 +525,8 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QGroupBox {{
-        background: {theme.panel};
-        border: 1px solid {theme.border};
+        background: {glass_panel};
+        border: 1px solid {glass_border};
         border-radius: 12px;
         margin-top: 18px;
         padding: 12px;
@@ -504,7 +539,32 @@ def stylesheet(theme: Theme) -> str:
         left: 14px;
         padding: 0 7px;
         color: {theme.muted};
-        background: {theme.window};
+        background: transparent;
+    }}
+
+    QWidget[pageGlassSurface="true"] {{
+        background: {glass_panel};
+        border: 1px solid {glass_border};
+        border-radius: 14px;
+    }}
+
+    QWidget[pageGlassSurface="true"][nativeGlassActive="true"] {{
+        background: {glass_panel_active};
+        border-color: {glass_border_active};
+    }}
+
+    QFrame#SharedBackdropGlass {{
+        background: {backdrop_tint};
+        border: 0;
+    }}
+
+    QFrame#SharedBackdropGlass[nativeGlassActive="true"] {{
+        background: {backdrop_tint_active};
+    }}
+
+    QStackedWidget#MainPageStack {{
+        background: transparent;
+        border: 0;
     }}
 
     QPushButton {{
