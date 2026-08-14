@@ -7716,14 +7716,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ground_truth_points_tzyx: np.ndarray | None = None,
         ground_truth_node_ids: np.ndarray | None = None,
         ground_truth_source: Path | None = None,
-        autoplay: bool = True,
+        prepared_paths: list[Path] | None = None,
+        prepared_first_volume: np.ndarray | None = None,
+        autoplay: bool = False,
     ) -> bool:
         directory = Path(tiff_directory).expanduser()
+        self._stop_sequence_playback(restore_full=False)
         try:
-            if not self.load_tiff_folder(
-                directory,
-                reset_voxel_calibration=True,
-            ):
+            if prepared_paths is not None:
+                loaded = self.load_tiff_paths(
+                    prepared_paths,
+                    source_path=directory,
+                    reset_voxel_calibration=True,
+                    prepared_first_volume=prepared_first_volume,
+                    paths_prevalidated=True,
+                )
+            else:
+                loaded = self.load_tiff_folder(
+                    directory,
+                    reset_voxel_calibration=True,
+                )
+            if not loaded:
                 return False
         except Exception as exc:
             self._show_tiff_load_error(directory, exc)
@@ -7765,6 +7778,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         if autoplay and len(self.volume_paths) > 1:
             QtCore.QTimer.singleShot(0, self._start_gallery_sequence_playback)
+        else:
+            self._stop_sequence_playback(restore_full=False)
+        self._sync_napari_volume(force=True)
+        self.sync_napari()
+        self._schedule_display_refresh()
         return True
 
     def _start_gallery_sequence_playback(self) -> None:
@@ -7777,6 +7795,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         *,
         source_path: Path | None = None,
         reset_voxel_calibration: bool = False,
+        prepared_first_volume: np.ndarray | None = None,
+        paths_prevalidated: bool = False,
     ) -> bool:
         files = sorted(
             {
@@ -7795,10 +7815,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._fine_topology_spec = None
         self._fine_topology_output_dir = None
         self._auto_detect_input_path = None
-        first_volume = np.asarray(read_volume(files[0]))
+        first_volume = (
+            np.asarray(prepared_first_volume)
+            if prepared_first_volume is not None
+            else np.asarray(read_volume(files[0]))
+        )
         if first_volume.ndim != 3:
             raise ValueError(f"A frame must load as a 3D TIFF stack, but {files[0].name} has shape {first_volume.shape}.")
-        files = _compatible_tiff_sequence_paths(files, tuple(first_volume.shape), first_volume.dtype)
+        if not paths_prevalidated:
+            files = _compatible_tiff_sequence_paths(
+                files,
+                tuple(first_volume.shape),
+                first_volume.dtype,
+            )
         if not files:
             raise ValueError("No compatible TIFF frames were found in this dataset.")
         sequence_store = TiffSequenceStore(files, first_volume)

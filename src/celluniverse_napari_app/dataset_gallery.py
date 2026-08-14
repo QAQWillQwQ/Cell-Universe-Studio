@@ -72,6 +72,8 @@ class PreparedDataset:
     ground_truth_points_tzyx: np.ndarray | None = None
     ground_truth_node_ids: np.ndarray | None = None
     ground_truth_source: Path | None = None
+    tiff_paths: tuple[Path, ...] = ()
+    first_volume: np.ndarray | None = None
 
 
 def default_dataset_records() -> list[DatasetRecord]:
@@ -473,6 +475,27 @@ class DatasetPreparationTask(QtCore.QRunnable):
                     f"The TIFF sequence is missing one or more frames from 0 through "
                     f"{self.record.expected_frames - 1}."
                 )
+            # Directory enumeration, TIFF header checks and the first full frame
+            # are the slowest part on an external disk.  Finish them here so a
+            # card click never blocks Qt's event loop before feedback can paint.
+            from .initial_state_tool import (
+                _compatible_tiff_sequence_paths,
+                read_volume,
+            )
+
+            first_volume = np.asarray(read_volume(files[0]))
+            if first_volume.ndim != 3:
+                raise ValueError(
+                    f"A frame must load as a 3D TIFF stack, but {files[0].name} "
+                    f"has shape {first_volume.shape}."
+                )
+            files = _compatible_tiff_sequence_paths(
+                files,
+                tuple(first_volume.shape),
+                first_volume.dtype,
+            )
+            if not files:
+                raise ValueError("No compatible TIFF frames were found in this dataset.")
             geff = self.record.geff
             if geff is not None and not geff.is_dir():
                 raise FileNotFoundError(f"Ground truth path is unavailable: {geff}")
@@ -510,6 +533,8 @@ class DatasetPreparationTask(QtCore.QRunnable):
                     points,
                     node_ids,
                     ground_truth_source,
+                    tuple(files),
+                    first_volume,
                 )
             )
         except Exception:
@@ -1833,14 +1858,8 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
 
     @QtCore.pyqtSlot(object)
     def _validate_and_request_dataset(self, record: DatasetRecord) -> None:
-        if not tiff_files(record.tiff_path):
-            target = self._preview_targets.get(record.dataset_id)
-            if target is not None:
-                if isinstance(target[0], DatasetCard):
-                    target[0].set_path_missing("Local Path Lost, Please Choose")
-                else:
-                    target[0].set_missing(record, "Local Path Lost, Please Choose")
-            return
+        # Full external-drive validation belongs to DatasetPreparationTask.
+        # Doing it here froze the Gallery before its loading UI could appear.
         self.datasetRequested.emit(record)
 
     def _current_preview_job(self, dataset_id: str, request_id: str):

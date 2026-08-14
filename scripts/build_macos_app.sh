@@ -453,8 +453,10 @@ EOF
 chmod +x "${LAUNCHER_SCRIPT}"
 
 LAUNCHER_COMPILER="$(xcrun --find clang)"
+LAUNCHER_SDK="$(xcrun --sdk macosx --show-sdk-path)"
 "${LAUNCHER_COMPILER}" \
   -Os \
+  -isysroot "${LAUNCHER_SDK}" \
   -mmacosx-version-min="${MACOS_DEPLOYMENT_TARGET}" \
   "${MACOS_LAUNCHER_SOURCE}" \
   -o "${LAUNCHER}"

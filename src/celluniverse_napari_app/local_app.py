@@ -872,28 +872,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def _start_gallery_dataset_request(self, record, request_serial: int) -> None:
         if request_serial != self._gallery_request_serial:
             return
-        initializer = self.open_page("initializer")
-        if initializer is None:
-            return
-        if (
-            record.zarr is None
-            and record.geff is None
-            and record.ground_truth is None
-        ):
-            initializer.open_gallery_dataset(
-                Path(record.tiff_path),
-                autoplay=True,
-            )
-            return
-        if hasattr(initializer, "workspace_status"):
-            initializer.workspace_status.setText(
-                f"Preparing {record.title.replace(chr(10), ' ')}…"
-            )
-
         from .dataset_gallery import DatasetPreparationTask
 
         dialog = QtWidgets.QProgressDialog(
-            "Preparing TIFF frames and ground truth data…",
+            f"Opening {record.title.replace(chr(10), ' ')}…\nReading TIFF data from storage.",
             "",
             0,
             0,
@@ -915,6 +897,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._dataset_preparation_task = task
         self._dataset_preparation_request_serial = request_serial
         dialog.show()
+        dialog.raise_()
+        QtWidgets.QApplication.processEvents(
+            QtCore.QEventLoop.ExcludeUserInputEvents
+        )
         QtCore.QThreadPool.globalInstance().start(task)
 
     @QtCore.pyqtSlot(int, int)
@@ -929,10 +915,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(object)
     def _dataset_preparation_finished(self, prepared) -> None:
-        self._close_dataset_progress_dialog()
         completed_serial = self._dataset_preparation_request_serial
         self._dataset_preparation_task = None
         if completed_serial != self._gallery_request_serial:
+            self._close_dataset_progress_dialog()
             pending = self._pending_gallery_record
             if pending is not None:
                 self._start_gallery_dataset_request(
@@ -943,15 +929,39 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         record = prepared.record
         initializer = self.open_page("initializer")
         if initializer is None:
+            self._close_dataset_progress_dialog()
             return
+        dialog = self._dataset_progress_dialog
+        if dialog is not None:
+            dialog.setRange(0, 0)
+            dialog.setLabelText("Updating 3D viewer…")
+            dialog.raise_()
+        # Let the Initializer and its loading dialog paint before the short GUI
+        # step that swaps Napari layers.
+        QtCore.QTimer.singleShot(
+            0,
+            lambda: self._apply_prepared_gallery_dataset(initializer, prepared),
+        )
+
+    def _apply_prepared_gallery_dataset(self, initializer, prepared) -> None:
+        if self._dataset_preparation_request_serial != self._gallery_request_serial:
+            self._close_dataset_progress_dialog()
+            pending = self._pending_gallery_record
+            if pending is not None:
+                self._start_gallery_dataset_request(pending, self._gallery_request_serial)
+            return
+        record = prepared.record
         initializer.open_gallery_dataset(
             Path(record.tiff_path),
             geff_path=record.geff,
             ground_truth_points_tzyx=prepared.ground_truth_points_tzyx,
             ground_truth_node_ids=prepared.ground_truth_node_ids,
             ground_truth_source=prepared.ground_truth_source,
-            autoplay=True,
+            prepared_paths=list(prepared.tiff_paths),
+            prepared_first_volume=prepared.first_volume,
+            autoplay=False,
         )
+        self._close_dataset_progress_dialog()
 
     @QtCore.pyqtSlot(object, str)
     def _dataset_preparation_failed(self, record, details: str) -> None:
