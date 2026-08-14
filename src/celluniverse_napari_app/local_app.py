@@ -713,6 +713,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._dataset_preparation_task = None
         self._dataset_preparation_request_serial = 0
         self._dataset_progress_dialog: QtWidgets.QProgressDialog | None = None
+        self._dataset_cancel_requested_serial = 0
         self._gallery_request_serial = 0
         self._pending_gallery_record = None
         self._top_native_glass_result = 0
@@ -804,6 +805,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         return widget if hasattr(widget, "prepare_for_application_close") else None
 
     def closeEvent(self, event) -> None:
+        self._cancel_dataset_preparation()
         initializer = self._existing_initializer()
         if initializer is not None and not initializer.prepare_for_application_close():
             event.ignore()
@@ -883,8 +885,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         )
         dialog.setObjectName("DatasetPreparationDialog")
         dialog.setWindowTitle("Opening Dataset")
-        dialog.setCancelButton(None)
-        dialog.setWindowModality(QtCore.Qt.WindowModal)
+        dialog.setCancelButtonText("Cancel")
+        # Keep the application responsive: users may return to Gallery, move
+        # the window, or quit while a large external-drive dataset is reading.
+        dialog.setWindowModality(QtCore.Qt.NonModal)
         dialog.setMinimumDuration(0)
         dialog.setAutoClose(False)
         dialog.setAutoReset(False)
@@ -894,6 +898,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         task.signals.progress.connect(self._dataset_preparation_progress)
         task.signals.finished.connect(self._dataset_preparation_finished)
         task.signals.failed.connect(self._dataset_preparation_failed)
+        task.signals.cancelled.connect(self._dataset_preparation_cancelled)
+        dialog.canceled.connect(self._cancel_dataset_preparation)
         self._dataset_preparation_task = task
         self._dataset_preparation_request_serial = request_serial
         dialog.show()
@@ -902,6 +908,28 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             QtCore.QEventLoop.ExcludeUserInputEvents
         )
         QtCore.QThreadPool.globalInstance().start(task)
+
+    @QtCore.pyqtSlot()
+    def _cancel_dataset_preparation(self) -> None:
+        task = self._dataset_preparation_task
+        if task is None:
+            return
+        self._dataset_cancel_requested_serial = self._dataset_preparation_request_serial
+        self._gallery_request_serial += 1
+        self._pending_gallery_record = None
+        task.cancel()
+        self._close_dataset_progress_dialog()
+
+    @QtCore.pyqtSlot(object)
+    def _dataset_preparation_cancelled(self, _record) -> None:
+        completed_serial = self._dataset_preparation_request_serial
+        self._dataset_preparation_task = None
+        self._close_dataset_progress_dialog()
+        if completed_serial == self._dataset_cancel_requested_serial:
+            self._dataset_cancel_requested_serial = 0
+        pending = self._pending_gallery_record
+        if pending is not None:
+            self._start_gallery_dataset_request(pending, self._gallery_request_serial)
 
     @QtCore.pyqtSlot(int, int)
     def _dataset_preparation_progress(self, current: int, total: int) -> None:

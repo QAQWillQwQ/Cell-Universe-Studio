@@ -136,6 +136,20 @@ class InitializerLayoutControlTests(unittest.TestCase):
         ]
         self.assertTrue(resize_events)
 
+    def test_auto_detection_progress_stays_nonmodal_and_has_cancel(self) -> None:
+        with patch(
+            "celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy",
+            return_value=0,
+        ):
+            self.editor._show_busy_dialog("Cell Lumen Detecting", "Working…")
+
+        dialog = self.editor._busy_dialog
+        self.assertIsNotNone(dialog)
+        self.assertEqual(dialog.windowModality(), QtCore.Qt.NonModal)
+        cancel = dialog.findChild(QtWidgets.QPushButton, "CancelAutoDetection")
+        self.assertIsNotNone(cancel)
+        self.assertEqual(cancel.text(), "Cancel Auto Detection")
+
     def test_named_biohub_best_config_is_labeled_as_a_frozen_pipeline_frame(self) -> None:
         config = Path(self.settings_dir.name) / (
             "6bba_0c7fa718_Best_EXP036_Miss0_Extra44.82Pct_dropout.yaml"

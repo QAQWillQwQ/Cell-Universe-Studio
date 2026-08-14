@@ -5,6 +5,7 @@ import hashlib
 import re
 import sys
 import tempfile
+import threading
 import traceback
 import uuid
 from dataclasses import asdict, dataclass, replace
@@ -430,6 +431,11 @@ class _PreparationSignals(QtCore.QObject):
     progress = QtCore.pyqtSignal(int, int)
     finished = QtCore.pyqtSignal(object)
     failed = QtCore.pyqtSignal(object, str)
+    cancelled = QtCore.pyqtSignal(object)
+
+
+class DatasetPreparationCancelled(Exception):
+    """Internal cooperative stop for one Gallery dataset request."""
 
 
 class DatasetPreparationTask(QtCore.QRunnable):
@@ -439,12 +445,25 @@ class DatasetPreparationTask(QtCore.QRunnable):
         super().__init__()
         self.record = record
         self.signals = _PreparationSignals()
+        self._cancel_requested = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_requested.set()
+
+    def _check_cancelled(self) -> None:
+        if self._cancel_requested.is_set():
+            raise DatasetPreparationCancelled
+
+    def _report_progress(self, current: int, total: int) -> None:
+        self._check_cancelled()
+        self.signals.progress.emit(current, total)
 
     @QtCore.pyqtSlot()
     def run(self) -> None:
         try:
             source = self.record.zarr
             files = tiff_files(self.record.tiff_path)
+            self._check_cancelled()
             if self.record.expected_frames and not _has_complete_expected_sequence(
                 self.record,
                 files,
@@ -458,11 +477,10 @@ class DatasetPreparationTask(QtCore.QRunnable):
                 ensure_biohub_tiff_sequence(
                     source,
                     self.record.tiff_path,
-                    progress=lambda current, total: self.signals.progress.emit(
-                        current, total
-                    ),
+                    progress=self._report_progress,
                 )
                 files = tiff_files(self.record.tiff_path)
+                self._check_cancelled()
             if not files:
                 raise FileNotFoundError(
                     "No TIFF frames are available for this dataset."
@@ -484,6 +502,7 @@ class DatasetPreparationTask(QtCore.QRunnable):
             )
 
             first_volume = np.asarray(read_volume(files[0]))
+            self._check_cancelled()
             if first_volume.ndim != 3:
                 raise ValueError(
                     f"A frame must load as a 3D TIFF stack, but {files[0].name} "
@@ -494,6 +513,7 @@ class DatasetPreparationTask(QtCore.QRunnable):
                 tuple(first_volume.shape),
                 first_volume.dtype,
             )
+            self._check_cancelled()
             if not files:
                 raise ValueError("No compatible TIFF frames were found in this dataset.")
             geff = self.record.geff
@@ -512,6 +532,7 @@ class DatasetPreparationTask(QtCore.QRunnable):
                 from .biohub_data import read_geff_points
 
                 ground_truth = read_geff_points(geff)
+                self._check_cancelled()
                 points = ground_truth.points_tzyx
                 node_ids = ground_truth.node_ids
                 ground_truth_source = geff
@@ -520,9 +541,7 @@ class DatasetPreparationTask(QtCore.QRunnable):
 
                 ground_truth = read_label_ground_truth(
                     ground_truth_path,
-                    progress=lambda current, total: self.signals.progress.emit(
-                        current, total
-                    ),
+                    progress=self._report_progress,
                 )
                 points = ground_truth.points_tzyx
                 node_ids = ground_truth.node_ids
@@ -537,6 +556,9 @@ class DatasetPreparationTask(QtCore.QRunnable):
                     first_volume,
                 )
             )
+        except DatasetPreparationCancelled:
+            # Do not package or retain any partial arrays after the user stops.
+            self.signals.cancelled.emit(self.record)
         except Exception:
             self.signals.failed.emit(self.record, traceback.format_exc())
 

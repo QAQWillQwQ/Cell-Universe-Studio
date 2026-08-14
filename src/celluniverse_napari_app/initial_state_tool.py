@@ -4778,6 +4778,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_status_label: QtWidgets.QLabel | None = None
         self._busy_title_label: QtWidgets.QLabel | None = None
         self._busy_stage_labels: list[QtWidgets.QLabel] = []
+        self._busy_cancel_button: QtWidgets.QPushButton | None = None
         self._busy_stage_index = -1
         self._native_glass_controls: dict[QtWidgets.QWidget, tuple[int, int]] = {}
         self._recent_tiff_native_glass_result = 0
@@ -7179,14 +7180,50 @@ class InitialStateBuilder(QtWidgets.QWidget):
             except (RuntimeError, TypeError):
                 pass
         if process.state() != QtCore.QProcess.NotRunning:
+            # Never wait on a child process from the GUI thread. A large TIFF
+            # backend may take seconds to release memory after SIGTERM, and the
+            # old blocking waits made Dock Quit and every window look frozen.
+            process.finished.connect(
+                lambda _code, _status, p=process: self._finish_cancelled_auto_process(p)
+            )
             process.terminate()
-            if not process.waitForFinished(5000):
-                process.kill()
-                process.waitForFinished(2000)
-        process.deleteLater()
+            QtCore.QTimer.singleShot(
+                1500,
+                lambda p=process: self._kill_cancelled_auto_process(p),
+            )
+        else:
+            process.deleteLater()
+            self._discard_active_auto_result()
         self._set_auto_detect_running(False)
         self._hide_busy_dialog()
+
+    def _kill_cancelled_auto_process(self, process: QtCore.QProcess) -> None:
+        try:
+            if process.state() != QtCore.QProcess.NotRunning:
+                process.kill()
+        except RuntimeError:
+            pass
+
+    def _finish_cancelled_auto_process(self, process: QtCore.QProcess) -> None:
+        try:
+            process.deleteLater()
+        except RuntimeError:
+            pass
         self._discard_active_auto_result()
+
+    @QtCore.pyqtSlot()
+    def _cancel_auto_detection_by_user(self) -> None:
+        if self.auto_process is None:
+            return
+        if self._busy_cancel_button is not None:
+            self._busy_cancel_button.setEnabled(False)
+            self._busy_cancel_button.setText("Stopping…")
+        if self._busy_status_label is not None:
+            self._busy_status_label.setText(
+                "Stopping auto detection and releasing temporary data…"
+            )
+        self._append_auto_log("Cancellation requested by user.")
+        self._terminate_auto_detection()
 
     @property
     def selected_cell(self) -> ManualCell | None:
@@ -10236,7 +10273,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         dialog.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
         dialog.setAutoFillBackground(False)
-        dialog.setWindowModality(QtCore.Qt.ApplicationModal)
+        dialog.setWindowModality(QtCore.Qt.NonModal)
         dialog.setWindowFlags(dialog.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
         dialog.setStyleSheet(
             "QDialog#AutoDetectBusyDialog { background: transparent; }"
@@ -10261,7 +10298,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "border-color: rgba(235, 211, 255, 175); color: white; } "
             "QPlainTextEdit#AutoDetectBusyLog { background: rgba(8, 5, 18, 82); "
             "color: rgba(247, 244, 255, 235); border: 1px solid rgba(190, 124, 255, 120); "
-            "border-radius: 11px; selection-background-color: rgba(132, 64, 210, 190); }"
+            "border-radius: 11px; selection-background-color: rgba(132, 64, 210, 190); } "
+            "QPushButton#CancelAutoDetection { background: rgba(122, 35, 55, 175); "
+            "border: 1px solid rgba(255, 175, 192, 150); border-radius: 10px; "
+            "padding: 8px 18px; color: white; font-weight: 700; } "
+            "QPushButton#CancelAutoDetection:disabled { color: rgba(255,255,255,130); }"
         )
         glass_layout = QtWidgets.QVBoxLayout(glass)
         glass_layout.setContentsMargins(18, 15, 18, 17)
@@ -10290,6 +10331,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_log_widget.setMinimumHeight(250)
         self._busy_log_widget.setMaximumHeight(340)
         glass_layout.addWidget(self._busy_log_widget)
+        cancel_row = QtWidgets.QHBoxLayout()
+        cancel_row.addStretch(1)
+        self._busy_cancel_button = QtWidgets.QPushButton("Cancel Auto Detection")
+        self._busy_cancel_button.setObjectName("CancelAutoDetection")
+        self._busy_cancel_button.clicked.connect(self._cancel_auto_detection_by_user)
+        cancel_row.addWidget(self._busy_cancel_button)
+        glass_layout.addLayout(cancel_row)
         layout.addWidget(glass)
         if self._auto_detect_log_lines:
             self._busy_log_widget.setPlainText("\n".join(self._auto_detect_log_lines))
@@ -10367,6 +10415,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_title_label = None
         self._busy_stage_labels = []
         self._busy_stage_index = -1
+        self._busy_cancel_button = None
         QtWidgets.QApplication.processEvents()
 
     def _set_auto_detect_running(self, running: bool) -> None:

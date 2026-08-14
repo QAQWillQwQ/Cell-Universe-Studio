@@ -127,6 +127,20 @@ class DatasetGalleryTests(unittest.TestCase):
         self.assertEqual(restored.tiff_path, replacement)
         self.assertTrue(str(self.settings.value(DATASET_SETTINGS_KEY, "")))
 
+    def test_dataset_preparation_can_cancel_before_disk_read(self) -> None:
+        record = DatasetRecord("cancel", "Large sample", str(self.root / "large"))
+        task = DatasetPreparationTask(record)
+        cancelled: list[DatasetRecord] = []
+        failed: list[str] = []
+        task.signals.cancelled.connect(cancelled.append)
+        task.signals.failed.connect(lambda _record, details: failed.append(details))
+
+        task.cancel()
+        task.run()
+
+        self.assertEqual(cancelled, [record])
+        self.assertEqual(failed, [])
+
     def test_missing_dataset_card_shows_the_path_recovery_view(self) -> None:
         record = DatasetRecord("missing", "Missing sample", str(self.root / "gone"))
         card = DatasetCard(record)
