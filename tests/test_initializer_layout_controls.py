@@ -201,6 +201,26 @@ class InitializerLayoutControlTests(unittest.TestCase):
         synchronize.assert_called_once_with()
         self.assertIs(self.editor._napari_rotation_canvas, canvas)
 
+    def test_sequence_navigation_buttons_have_native_glass_lenses(self) -> None:
+        controls = self.editor._native_glass_controls
+
+        self.assertIn(self.editor.sequence_previous_button, controls)
+        self.assertIn(self.editor.sequence_play_button, controls)
+        self.assertIn(self.editor.sequence_next_button, controls)
+        self.assertEqual(
+            float(self.editor.sequence_play_button.property("nativeGlassCornerRadius")),
+            27.0,
+        )
+
+    def test_sequence_controls_install_glass_when_dataset_makes_them_visible(self) -> None:
+        self.editor.volume_paths = [Path("t000.tif"), Path("t001.tif")]
+
+        with patch.object(self.editor, "_sync_sequence_native_glass") as synchronize:
+            self.editor._configure_sequence_controls()
+
+        self.assertFalse(self.editor.sequence_controls.isHidden())
+        synchronize.assert_called_once_with()
+
     def test_voxel_panel_keeps_fine_shape_opacity_label_readable(self) -> None:
         label = self.editor.fine_shape_opacity_title
 

@@ -2496,6 +2496,11 @@ class SequencePlayButton(QtWidgets.QPushButton):
         fill = self.palette().color(QtGui.QPalette.AlternateBase)
         border = self.palette().color(QtGui.QPalette.Highlight)
         border.setAlpha(150)
+        if bool(self.property("nativeGlassActive")):
+            # Keep the Cocoa lens visible. An opaque Qt fill here used to hide
+            # the refraction even when the native material was installed.
+            fill = QtGui.QColor(10, 14, 24, 42)
+            border = QtGui.QColor(226, 235, 248, 108)
         if self.underMouse() and self.isEnabled():
             fill = self.palette().color(QtGui.QPalette.Highlight)
             fill.setAlpha(55)
@@ -6155,6 +6160,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_next_button = SequenceStepButton(1, self.sequence_navigation)
         self.sequence_next_button.setObjectName("SequenceNextButton")
         self.sequence_next_button.clicked.connect(self.step_sequence_forward)
+        for step_button in (self.sequence_previous_button, self.sequence_next_button):
+            step_button.setProperty("nativeGlassCornerRadius", 16.0)
+            step_button.setProperty("nativeGlassTintAlpha", 0.13)
+            self._prepare_native_glass_control(step_button)
+        self.sequence_play_button.setProperty("nativeGlassCornerRadius", 27.0)
+        self.sequence_play_button.setProperty("nativeGlassTintAlpha", 0.16)
+        self._prepare_native_glass_control(self.sequence_play_button)
         navigation_layout.addWidget(self.sequence_previous_button)
         navigation_layout.addWidget(self.sequence_play_button)
         navigation_layout.addWidget(self.sequence_next_button)
@@ -8905,6 +8917,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_overlay_toggle.isChecked()
         )
         self.sequence_controls.setVisible(expanded and (count > 1 or is_2d))
+        self._sync_sequence_native_glass()
         if hasattr(self, "sequence_overlay_toggle"):
             self.sequence_overlay_toggle.setVisible(count > 1 or is_2d)
             self.viewer_host.position_bottom_overlay_widgets()
@@ -13294,13 +13307,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not allow_hidden and not self.isVisible():
             return
         attempts += 1
+        requested_radius = control.property("nativeGlassCornerRadius")
+        requested_alpha = control.property("nativeGlassTintAlpha")
+        corner_radius = (
+            float(requested_radius)
+            if requested_radius is not None
+            else max(6.0, min(12.0, float(control.height()) * 0.28))
+        )
+        tint_alpha = float(requested_alpha) if requested_alpha is not None else 0.20
         result = apply_macos_vibrancy(
             control,
-            corner_radius=max(6.0, min(12.0, float(control.height()) * 0.28)),
+            corner_radius=corner_radius,
             tint_red=0.14,
             tint_green=0.17,
             tint_blue=0.23,
-            tint_alpha=0.20,
+            tint_alpha=tint_alpha,
         )
         self._native_glass_controls[control] = (result, attempts)
         set_native_glass_state(control, result)
@@ -13910,6 +13931,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 and self.volume is not None
                 and (is_2d or len(self.volume_paths) > 1)
             )
+            self._sync_sequence_native_glass()
         if hasattr(self, "sequence_overlay_toggle"):
             self.sequence_overlay_toggle.setVisible(
                 self.volume is not None and (is_2d or len(self.volume_paths) > 1)
