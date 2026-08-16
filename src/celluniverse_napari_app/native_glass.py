@@ -69,9 +69,11 @@ def _load_bridge(widget: QtWidgets.QWidget):
         bridge.CGSRemoveGlass.argtypes = [ctypes.c_void_p]
         bridge.CGSRemoveGlass.restype = None
         bridge.CGSSynchronizeGlass.argtypes = [ctypes.c_void_p]
-        bridge.CGSSynchronizeGlass.restype = None
+        bridge.CGSSynchronizeGlass.restype = ctypes.c_int
+        bridge.CGSDumpGlassDiagnostics.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        bridge.CGSDumpGlassDiagnostics.restype = None
         version = int(bridge.CGSGlassBridgeVersion())
-        if version != 1:
+        if version != 4:
             raise RuntimeError(f"unsupported bridge ABI version {version}")
     except Exception as exc:
         _report(widget, f"result=0 {type(exc).__name__}: {exc}")
@@ -170,8 +172,47 @@ def synchronize_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
         native_view = int(widget.winId())
         if native_view == 0:
             return False
-        bridge.CGSSynchronizeGlass(ctypes.c_void_p(native_view))
-        return True
+        synchronized = bool(
+            bridge.CGSSynchronizeGlass(ctypes.c_void_p(native_view))
+        )
+        if not synchronized:
+            _report(widget, "sync found stale native host")
+        return synchronized
     except Exception as exc:
         _report(widget, f"sync failed: {type(exc).__name__}: {exc}")
+        return False
+
+
+def dump_macos_glass_diagnostics(
+    widget: QtWidgets.QWidget,
+    reason: str,
+) -> bool:
+    """Print native view, material and window state for one live glass host."""
+
+    if sys.platform != "darwin":
+        return False
+    bridge = _load_bridge(widget)
+    if bridge is None:
+        return False
+    try:
+        native_view = int(widget.winId())
+        parent = widget.parentWidget()
+        window = widget.window()
+        _report(
+            widget,
+            "diagnostic "
+            f"reason={reason} winId=0x{native_view:x} "
+            f"visible={widget.isVisible()} hidden={widget.isHidden()} "
+            f"geometry={widget.geometry().getRect()} size={widget.size().width()}x{widget.size().height()} "
+            f"parent={parent.objectName() if parent is not None else '(none)'} "
+            f"window={window.objectName() if window is not None else '(none)'} "
+            f"dpr={widget.devicePixelRatioF():.3f}",
+        )
+        bridge.CGSDumpGlassDiagnostics(
+            ctypes.c_void_p(native_view),
+            reason.encode("utf-8", errors="replace"),
+        )
+        return True
+    except Exception as exc:
+        _report(widget, f"diagnostic failed: {type(exc).__name__}: {exc}")
         return False

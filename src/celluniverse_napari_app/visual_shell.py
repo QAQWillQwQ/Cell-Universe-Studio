@@ -143,6 +143,10 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         self.backdrop.lower()
         self.glass.raise_()
         self.pages.raise_()
+        if self._glass_result in (1, 2) and not synchronize_macos_vibrancy(self.glass):
+            self._glass_result = 0
+            set_native_glass_state(self.glass, 0)
+            QtCore.QTimer.singleShot(0, self._install_glass)
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
@@ -226,4 +230,10 @@ class PageGlassController(QtCore.QObject):
     def synchronize_page(self, page: QtWidgets.QWidget) -> None:
         for widget, result in tuple(self._results.items()):
             if result in (1, 2) and (widget is page or page.isAncestorOf(widget)):
-                synchronize_macos_vibrancy(widget)
+                if synchronize_macos_vibrancy(widget):
+                    continue
+                # Qt can replace a native NSView while keeping the same Python
+                # widget. A cached success then points at a dead Cocoa host.
+                self._results[widget] = 0
+                set_native_glass_state(widget, 0)
+        self.prepare_page(page)

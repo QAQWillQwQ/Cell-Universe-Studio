@@ -67,7 +67,170 @@ static NSColor *CGSGlassTint(double red,
 
 __attribute__((visibility("default")))
 int CGSGlassBridgeVersion(void) {
-    return 1;
+    return 4;
+}
+
+static const char *CGSUTF8(NSString *value) {
+    return value == nil ? "(nil)" : value.UTF8String;
+}
+
+static NSInteger CGSSubviewIndex(NSView *parent, NSView *child) {
+    if (parent == nil || child == nil) return NSNotFound;
+    return [parent.subviews indexOfObjectIdenticalTo:child];
+}
+
+static void CGSDumpViewLine(const char *role, NSView *view) {
+    if (view == nil) {
+        fprintf(stderr, "[glass-diagnostic] %s=(nil)\n", role);
+        return;
+    }
+    CALayer *layer = view.layer;
+    fprintf(
+        stderr,
+        "[glass-diagnostic] %s ptr=%p class=%s frame=%s bounds=%s hidden=%d "
+        "alpha=%.3f opaque=%d wantsLayer=%d layer=%p layerOpacity=%.3f "
+        "masks=%d super=%p window=%p\n",
+        role,
+        view,
+        CGSUTF8(NSStringFromClass(view.class)),
+        CGSUTF8(NSStringFromRect(view.frame)),
+        CGSUTF8(NSStringFromRect(view.bounds)),
+        view.hidden,
+        view.alphaValue,
+        view.opaque,
+        view.wantsLayer,
+        layer,
+        layer == nil ? -1.0 : layer.opacity,
+        layer == nil ? -1 : layer.masksToBounds,
+        view.superview,
+        view.window
+    );
+    fprintf(
+        stderr,
+        "[glass-diagnostic] %s layerFilters=%s backgroundFilters=%s "
+        "compositingFilter=%s contentsScale=%.3f\n",
+        role,
+        CGSUTF8(layer.filters.description),
+        CGSUTF8(layer.backgroundFilters.description),
+        CGSUTF8([layer.compositingFilter description]),
+        layer == nil ? -1.0 : layer.contentsScale
+    );
+}
+
+__attribute__((visibility("default")))
+void CGSDumpGlassDiagnostics(void *nativeView, const char *reason) {
+    if (nativeView == NULL || ![NSThread isMainThread]) return;
+    @autoreleasepool {
+        @try {
+            NSView *host = (__bridge NSView *)nativeView;
+            CGSGlassAttachment *attachment = objc_getAssociatedObject(
+                host,
+                CGSGlassAttachmentKey
+            );
+            NSView *effect = attachment.effect;
+            NSView *parent = host.superview;
+            NSWindow *window = host.window;
+            NSScreen *screen = window.screen;
+            NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+            fprintf(
+                stderr,
+                "[glass-diagnostic] BEGIN reason=%s mainThread=%d os=%s "
+                "reduceTransparency=%d reduceMotion=%d increaseContrast=%d\n",
+                reason == NULL ? "(none)" : reason,
+                NSThread.isMainThread,
+                CGSUTF8(NSProcessInfo.processInfo.operatingSystemVersionString),
+                workspace.accessibilityDisplayShouldReduceTransparency,
+                workspace.accessibilityDisplayShouldReduceMotion,
+                workspace.accessibilityDisplayShouldIncreaseContrast
+            );
+            CGSDumpViewLine("host", host);
+            CGSDumpViewLine("parent", parent);
+            CGSDumpViewLine("effect", effect);
+            fprintf(
+                stderr,
+                "[glass-diagnostic] attachment=%p attachedHost=%p hostMatch=%d "
+                "superMatch=%d frameMatch=%d hostIndex=%ld effectIndex=%ld\n",
+                attachment,
+                attachment.host,
+                attachment.host == host,
+                effect != nil && effect.superview == parent,
+                effect != nil && NSEqualRects(effect.frame, host.frame),
+                (long)CGSSubviewIndex(parent, host),
+                (long)CGSSubviewIndex(parent, effect)
+            );
+            if ([effect isKindOfClass:NSVisualEffectView.class]) {
+                NSVisualEffectView *blur = (NSVisualEffectView *)effect;
+                fprintf(
+                    stderr,
+                    "[glass-diagnostic] blur material=%ld blendingMode=%ld state=%ld "
+                    "emphasized=%d subviews=%ld\n",
+                    (long)blur.material,
+                    (long)blur.blendingMode,
+                    (long)blur.state,
+                    blur.emphasized,
+                    (long)blur.subviews.count
+                );
+            }
+            NSInteger childIndex = 0;
+            for (NSView *child in effect.subviews) {
+                char role[64];
+                snprintf(role, sizeof(role), "effectChild[%ld]", (long)childIndex++);
+                CGSDumpViewLine(role, child);
+                if (@available(macOS 26.0, *)) {
+                    if ([child isKindOfClass:NSGlassEffectView.class]) {
+                        NSGlassEffectView *glass = (NSGlassEffectView *)child;
+                        fprintf(
+                            stderr,
+                            "[glass-diagnostic] glass style=%ld corner=%.3f tint=%s "
+                            "content=%p\n",
+                            (long)glass.style,
+                            glass.cornerRadius,
+                            CGSUTF8(glass.tintColor.description),
+                            glass.contentView
+                        );
+                    }
+                }
+            }
+            fprintf(
+                stderr,
+                "[glass-diagnostic] window=%p number=%ld visible=%d key=%d alpha=%.3f "
+                "opaque=%d occlusion=%lu backingScale=%.3f screen=%s maxFPS=%ld\n",
+                window,
+                (long)window.windowNumber,
+                window.visible,
+                window.keyWindow,
+                window.alphaValue,
+                window.opaque,
+                (unsigned long)window.occlusionState,
+                window.backingScaleFactor,
+                CGSUTF8(screen.localizedName),
+                (long)screen.maximumFramesPerSecond
+            );
+            fprintf(stderr, "[glass-diagnostic] parentSubviews=%ld", (long)parent.subviews.count);
+            NSInteger index = 0;
+            for (NSView *sibling in parent.subviews) {
+                fprintf(
+                    stderr,
+                    " | %ld:%s:%p:hidden=%d:alpha=%.2f",
+                    (long)index++,
+                    CGSUTF8(NSStringFromClass(sibling.class)),
+                    sibling,
+                    sibling.hidden,
+                    sibling.alphaValue
+                );
+            }
+            fprintf(stderr, "\n[glass-diagnostic] END\n");
+            fflush(stderr);
+        } @catch (NSException *exception) {
+            fprintf(
+                stderr,
+                "[glass-diagnostic] exception=%s reason=%s\n",
+                CGSUTF8(exception.description),
+                reason == NULL ? "(none)" : reason
+            );
+            fflush(stderr);
+        }
+    }
 }
 
 // Return values are intentionally stable for logging and package validation:
@@ -107,8 +270,22 @@ int CGSInstallGlass(void *nativeView,
             int materialKind = 0;
 
             if (@available(macOS 26.0, *)) {
+                // NSGlassEffectView can report success but remain optically
+                // clear above Qt/Vispy OpenGL content. Keep a real
+                // within-window vibrancy sampler below it so the material
+                // always has a blurred image to refract.
+                NSVisualEffectView *blur =
+                    [[NSVisualEffectView alloc] initWithFrame:host.frame];
+                blur.material = NSVisualEffectMaterialHUDWindow;
+                blur.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+                blur.state = NSVisualEffectStateActive;
+                blur.wantsLayer = YES;
+                blur.layer.cornerRadius = radius;
+                blur.layer.masksToBounds = YES;
+                blur.layer.backgroundColor = tint.CGColor;
+
                 NSGlassEffectView *glass =
-                    [[NSGlassEffectView alloc] initWithFrame:host.frame];
+                    [[NSGlassEffectView alloc] initWithFrame:blur.bounds];
                 glass.style = NSGlassEffectViewStyleRegular;
                 glass.cornerRadius = radius;
                 glass.tintColor = tint;
@@ -121,13 +298,15 @@ int CGSInstallGlass(void *nativeView,
                 content.wantsLayer = YES;
                 content.layer.backgroundColor = NSColor.clearColor.CGColor;
                 glass.contentView = content;
-                effect = glass;
+                glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                [blur addSubview:glass];
+                effect = blur;
                 materialKind = 2;
             } else {
                 NSVisualEffectView *vibrancy =
                     [[NSVisualEffectView alloc] initWithFrame:host.frame];
                 vibrancy.material = NSVisualEffectMaterialHUDWindow;
-                vibrancy.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+                vibrancy.blendingMode = NSVisualEffectBlendingModeWithinWindow;
                 vibrancy.state = NSVisualEffectStateActive;
                 vibrancy.wantsLayer = YES;
                 vibrancy.layer.cornerRadius = radius;
@@ -191,9 +370,9 @@ void CGSRemoveGlass(void *nativeView) {
 }
 
 __attribute__((visibility("default")))
-void CGSSynchronizeGlass(void *nativeView) {
+int CGSSynchronizeGlass(void *nativeView) {
     if (nativeView == NULL || ![NSThread isMainThread]) {
-        return;
+        return 0;
     }
     @autoreleasepool {
         @try {
@@ -202,9 +381,14 @@ void CGSSynchronizeGlass(void *nativeView) {
                 host,
                 CGSGlassAttachmentKey
             );
+            if (attachment == nil || attachment.effect == nil) {
+                return 0;
+            }
             [attachment synchronizeFrame];
+            return attachment.effect.superview == host.superview ? 1 : 0;
         } @catch (NSException *exception) {
             NSLog(@"Cell Genesis native glass sync failed: %@", exception);
+            return 0;
         }
     }
 }

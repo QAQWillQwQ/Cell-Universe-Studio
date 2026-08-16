@@ -164,6 +164,20 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertGreaterEqual(synchronize.call_count, 2)
         self.assertEqual(self.editor._voxel_native_glass_result, 2)
 
+    def test_voxel_panel_reinstalls_when_cached_native_host_is_stale(self) -> None:
+        self.editor._voxel_native_glass_result = 2
+        self.editor._voxel_native_glass_attempts = 3
+
+        with patch(
+            "celluniverse_napari_app.initial_state_tool.synchronize_macos_vibrancy",
+            return_value=False,
+        ), patch.object(QtCore.QTimer, "singleShot") as single_shot:
+            self.editor.toggle_voxel_display_panel(True)
+
+        self.assertEqual(self.editor._voxel_native_glass_result, 0)
+        self.assertEqual(self.editor._voxel_native_glass_attempts, 0)
+        single_shot.assert_called()
+
     def test_voxel_panel_keeps_fine_shape_opacity_label_readable(self) -> None:
         label = self.editor.fine_shape_opacity_title
 

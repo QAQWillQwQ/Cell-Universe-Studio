@@ -49,6 +49,7 @@ from .file_dialog_history import (
 from .lineage import lineage_parent, lineage_root
 from .native_glass import (
     apply_macos_vibrancy,
+    dump_macos_glass_diagnostics,
     remove_macos_vibrancy,
     set_native_glass_state,
     synchronize_macos_vibrancy,
@@ -4718,6 +4719,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._rotation_locked_cell_state: tuple[float, float, float, float, float, float] | None = None
         self._napari_rotation_canvas: QtCore.QObject | None = None
         self._napari_rotation_canvas_bound = False
+        self._glass_diagnostic_generation = 0
         self._cell_rotation_drag_start_pos: np.ndarray | None = None
         self._cell_rotation_drag_start_matrix: np.ndarray | None = None
         self._cell_rotation_drag_right_xyz: np.ndarray | None = None
@@ -5671,7 +5673,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._voxel_panel_user_height = None
         self.voxel_display_panel.setStyleSheet(
             "QFrame#VoxelDisplayPanel { "
-            "font-family: '.AppleSystemUIFont'; font-size: 12px; font-weight: 400; "
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
             "stop:0 rgba(43, 50, 64, 38), stop:0.5 rgba(13, 19, 29, 24), "
             "stop:1 rgba(38, 30, 54, 34)); "
@@ -5679,9 +5680,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "QFrame#VoxelDisplayPanel[nativeGlassActive=\"true\"] { "
             "background: rgba(20, 24, 34, 10); "
             "border: 1px solid rgba(244, 248, 255, 118); } "
-            "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); "
-            "font-family: '.AppleSystemUIFont'; font-weight: 400; } "
-            "QLabel#MutedLabel { font-weight: 400; } "
+            "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); } "
             "QLineEdit { color: rgba(247, 249, 252, 238); background: rgba(5, 8, 14, 118); "
             "border: 1px solid rgba(235, 241, 249, 52); border-radius: 6px; padding: 4px 7px; } "
             "QPushButton { color: rgba(247, 249, 252, 238); "
@@ -5864,6 +5863,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_advanced_section.expandedChanged.connect(
             self._schedule_voxel_panel_resize
         )
+        # Apply the system font to text widgets without repolishing the
+        # Cocoa-backed panel host through an inherited stylesheet rule.
+        text_widgets = self.voxel_display_panel.findChildren(QtWidgets.QLabel)
+        text_widgets += self.voxel_display_panel.findChildren(QtWidgets.QCheckBox)
+        for text_widget in text_widgets:
+            clean_font = QtGui.QFont(text_widget.font())
+            clean_font.setFamily(".AppleSystemUIFont")
+            clean_font.setWeight(QtGui.QFont.Normal)
+            text_widget.setFont(clean_font)
+        button_widgets = self.voxel_display_panel.findChildren(QtWidgets.QPushButton)
+        button_widgets += self.voxel_display_panel.findChildren(QtWidgets.QToolButton)
+        for button in button_widgets:
+            clean_font = QtGui.QFont(button.font())
+            clean_font.setFamily(".AppleSystemUIFont")
+            button.setFont(clean_font)
         for compact_button in (
             self.ellipsoid_visibility_button,
             self.center_visibility_button,
@@ -13219,7 +13233,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._refresh_voxel_display_toggle()
         self._schedule_voxel_panel_resize()
         if self._voxel_native_glass_result in (1, 2):
-            synchronize_macos_vibrancy(self.voxel_display_panel)
+            if not synchronize_macos_vibrancy(self.voxel_display_panel):
+                self._voxel_native_glass_result = 0
+                self._voxel_native_glass_attempts = 0
+                set_native_glass_state(self.voxel_display_panel, 0)
+                if visible:
+                    QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
         elif visible:
             QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
 
@@ -13359,8 +13378,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _sync_recent_tiff_native_glass(self) -> None:
         if self._recent_tiff_native_glass_result in (1, 2):
-            synchronize_macos_vibrancy(self.recent_tiff_panel)
-            return
+            if synchronize_macos_vibrancy(self.recent_tiff_panel):
+                return
+            self._recent_tiff_native_glass_result = 0
+            self._recent_tiff_native_glass_attempts = 0
+            set_native_glass_state(self.recent_tiff_panel, 0)
         if self.isVisible() and self.recent_tiff_panel.isVisible():
             QtCore.QTimer.singleShot(0, self._install_recent_tiff_native_glass)
             QtCore.QTimer.singleShot(0, self._install_native_glass_controls)
@@ -13392,17 +13414,120 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def synchronize_native_glass_after_show(self) -> None:
         """Repair cached Cocoa siblings after Qt activates this stacked page."""
 
-        for panel, result in (
-            (self.voxel_display_panel, self._voxel_native_glass_result),
-            (self.dataset_display_panel, self._dataset_display_native_glass_result),
-            (self.sequence_controls, self._sequence_native_glass_result),
-            (self.recent_tiff_panel, self._recent_tiff_native_glass_result),
-        ):
-            if result in (1, 2):
-                synchronize_macos_vibrancy(panel)
+        overlays = (
+            (
+                self.voxel_display_panel,
+                "_voxel_native_glass_result",
+                "_voxel_native_glass_attempts",
+                self._install_voxel_display_native_glass,
+            ),
+            (
+                self.dataset_display_panel,
+                "_dataset_display_native_glass_result",
+                "_dataset_display_native_glass_attempts",
+                self._install_dataset_display_native_glass,
+            ),
+            (
+                self.sequence_controls,
+                "_sequence_native_glass_result",
+                "_sequence_native_glass_attempts",
+                self._install_sequence_native_glass,
+            ),
+            (
+                self.recent_tiff_panel,
+                "_recent_tiff_native_glass_result",
+                "_recent_tiff_native_glass_attempts",
+                self._install_recent_tiff_native_glass,
+            ),
+        )
+        for panel, result_name, attempts_name, installer in overlays:
+            result = int(getattr(self, result_name, 0))
+            if result not in (1, 2) or synchronize_macos_vibrancy(panel):
+                continue
+            setattr(self, result_name, 0)
+            setattr(self, attempts_name, 0)
+            set_native_glass_state(panel, 0)
+            if panel.isVisible():
+                QtCore.QTimer.singleShot(0, installer)
         for control, (result, _attempts) in tuple(self._native_glass_controls.items()):
-            if result in (1, 2):
-                synchronize_macos_vibrancy(control)
+            if result not in (1, 2) or synchronize_macos_vibrancy(control):
+                continue
+            self._native_glass_controls[control] = (0, 0)
+            set_native_glass_state(control, 0)
+            if control.isVisible():
+                QtCore.QTimer.singleShot(
+                    0,
+                    lambda target=control: self._install_native_glass_control(target),
+                )
+        self._schedule_glass_diagnostic_burst("initializer-after-show")
+
+    def _schedule_glass_diagnostic_burst(self, reason: str) -> None:
+        """Trace live Cocoa/Qt hierarchy changes for several seconds."""
+
+        if not os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+            return
+        self._glass_diagnostic_generation += 1
+        generation = self._glass_diagnostic_generation
+        for delay in (0, 250, 1000, 3000, 7000):
+            QtCore.QTimer.singleShot(
+                delay,
+                lambda expected=generation, wait=delay, source=reason: (
+                    self._dump_initializer_glass_diagnostics(source, wait)
+                    if expected == self._glass_diagnostic_generation
+                    else None
+                ),
+            )
+
+    def _dump_initializer_glass_diagnostics(self, reason: str, delay_ms: int) -> None:
+        if not self.isVisible():
+            print(
+                f"[glass-diagnostic-python] skip reason={reason} delay={delay_ms}ms "
+                "initializerVisible=false",
+                file=sys.stderr,
+                flush=True,
+            )
+            return
+        canvas = getattr(self, "_napari_rotation_canvas", None)
+        if isinstance(canvas, QtWidgets.QWidget):
+            canvas_window = canvas.window()
+            try:
+                canvas_win_id = int(canvas.winId())
+            except RuntimeError:
+                canvas_win_id = 0
+            print(
+                f"[glass-diagnostic-python] reason={reason} delay={delay_ms}ms "
+                f"canvas=0x{canvas_win_id:x} class={type(canvas).__name__} "
+                f"visible={canvas.isVisible()} geometry={canvas.geometry().getRect()} "
+                f"window={canvas_window.objectName()} dpr={canvas.devicePixelRatioF():.3f}",
+                file=sys.stderr,
+                flush=True,
+            )
+        else:
+            print(
+                f"[glass-diagnostic-python] reason={reason} delay={delay_ms}ms canvas=(none)",
+                file=sys.stderr,
+                flush=True,
+            )
+        hosts = (
+            ("voxel", self.voxel_display_panel, self._voxel_native_glass_result),
+            ("dataset", self.dataset_display_panel, self._dataset_display_native_glass_result),
+            ("sequence", self.sequence_controls, self._sequence_native_glass_result),
+        )
+        for label, host, result in hosts:
+            dump_macos_glass_diagnostics(
+                host,
+                f"{reason}:{delay_ms}ms:{label}:cachedResult={result}",
+            )
+        visible_controls = [
+            control
+            for control, (result, _attempts) in self._native_glass_controls.items()
+            if result in (1, 2) and control.isVisible()
+        ]
+        for index, control in enumerate(visible_controls[:3]):
+            dump_macos_glass_diagnostics(
+                control,
+                f"{reason}:{delay_ms}ms:control{index}",
+            )
 
     def _remove_overlay_native_glass(self, panel, result_name: str, attempts_name: str) -> None:
         if int(getattr(self, result_name, 0)) in (1, 2):
@@ -13413,8 +13538,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _sync_sequence_native_glass(self) -> None:
         if self._sequence_native_glass_result in (1, 2):
-            synchronize_macos_vibrancy(self.sequence_controls)
-            return
+            if synchronize_macos_vibrancy(self.sequence_controls):
+                return
+            self._sequence_native_glass_result = 0
+            self._sequence_native_glass_attempts = 0
+            set_native_glass_state(self.sequence_controls, 0)
         if self.isVisible() and self.sequence_controls.isVisible():
             QtCore.QTimer.singleShot(0, self._install_sequence_native_glass)
             QtCore.QTimer.singleShot(0, self._install_native_glass_controls)
@@ -13552,7 +13680,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._refresh_dataset_display_toggle()
         self.viewer_host.position_top_right_panel_widget()
         if self._dataset_display_native_glass_result in (1, 2):
-            synchronize_macos_vibrancy(self.dataset_display_panel)
+            if not synchronize_macos_vibrancy(self.dataset_display_panel):
+                self._dataset_display_native_glass_result = 0
+                self._dataset_display_native_glass_attempts = 0
+                set_native_glass_state(self.dataset_display_panel, 0)
+                if visible:
+                    QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
         elif visible:
             QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
 
@@ -15686,6 +15819,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             canvas.installEventFilter(self)
             self._napari_rotation_canvas = canvas
             self._napari_rotation_canvas_bound = True
+            self._schedule_glass_diagnostic_burst("napari-canvas-installed")
         except Exception as exc:
             self._log_napari_error("_install_napari_rotation_canvas_filter", exc)
 
