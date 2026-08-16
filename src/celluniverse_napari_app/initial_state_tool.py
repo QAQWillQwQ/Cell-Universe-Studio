@@ -15819,6 +15819,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             canvas.installEventFilter(self)
             self._napari_rotation_canvas = canvas
             self._napari_rotation_canvas_bound = True
+            # The Vispy native view is inserted after the overlay materials.
+            # Resync now so every blur sibling moves above the new canvas and
+            # remains directly below its Qt text/control host.
+            self.synchronize_native_glass_after_show()
             self._schedule_glass_diagnostic_burst("napari-canvas-installed")
         except Exception as exc:
             self._log_napari_error("_install_napari_rotation_canvas_filter", exc)

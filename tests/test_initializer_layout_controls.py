@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -177,6 +178,28 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(self.editor._voxel_native_glass_result, 0)
         self.assertEqual(self.editor._voxel_native_glass_attempts, 0)
         single_shot.assert_called()
+
+    def test_canvas_install_resyncs_native_glass_z_order(self) -> None:
+        canvas = QtWidgets.QWidget(self.editor.viewer_host)
+        self.editor.napari_viewer = SimpleNamespace(
+            window=SimpleNamespace(
+                qt_viewer=SimpleNamespace(
+                    canvas=SimpleNamespace(native=canvas),
+                )
+            )
+        )
+
+        with patch.object(
+            self.editor,
+            "synchronize_native_glass_after_show",
+        ) as synchronize, patch.object(
+            self.editor,
+            "_schedule_glass_diagnostic_burst",
+        ):
+            self.editor._install_napari_rotation_canvas_filter()
+
+        synchronize.assert_called_once_with()
+        self.assertIs(self.editor._napari_rotation_canvas, canvas)
 
     def test_voxel_panel_keeps_fine_shape_opacity_label_readable(self) -> None:
         label = self.editor.fine_shape_opacity_title

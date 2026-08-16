@@ -11,6 +11,7 @@ static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
 @property(nonatomic, weak) NSView *host;
 @property(nonatomic, strong) NSView *effect;
 - (void)synchronizeFrame;
+- (BOOL)isStackedDirectlyBelowHost;
 - (void)hostFrameDidChange:(NSNotification *)notification;
 @end
 
@@ -24,11 +25,19 @@ static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
         return;
     }
 
-    // The effect is a sibling below the Qt native view. This keeps Qt text and
-    // controls above the material while allowing the material to sample the
-    // window behind the transparent Qt surface.
-    if (effect.superview != parent) {
-        [effect removeFromSuperview];
+    // Qt inserts the Vispy canvas after these overlays are first installed.
+    // That can leave the canvas above the effect even though the Qt host is
+    // still above both. Reinsert the effect immediately below its own host on
+    // every sync so the material sees the canvas instead of sitting behind it.
+    NSInteger hostIndex = [parent.subviews indexOfObjectIdenticalTo:host];
+    NSInteger effectIndex = [parent.subviews indexOfObjectIdenticalTo:effect];
+    BOOL orderIsStale =
+        effect.superview != parent ||
+        hostIndex == NSNotFound ||
+        effectIndex == NSNotFound ||
+        effectIndex + 1 != hostIndex;
+    if (orderIsStale) {
+        [effect removeFromSuperviewWithoutNeedingDisplay];
         [parent addSubview:effect positioned:NSWindowBelow relativeTo:host];
     }
     if (!NSEqualRects(effect.frame, host.frame)) {
@@ -37,6 +46,18 @@ static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
     if (effect.hidden != host.hidden) {
         effect.hidden = host.hidden;
     }
+}
+
+- (BOOL)isStackedDirectlyBelowHost {
+    NSView *host = self.host;
+    NSView *effect = self.effect;
+    NSView *parent = host.superview;
+    if (host == nil || effect == nil || parent == nil || effect.superview != parent) {
+        return NO;
+    }
+    NSInteger hostIndex = [parent.subviews indexOfObjectIdenticalTo:host];
+    NSInteger effectIndex = [parent.subviews indexOfObjectIdenticalTo:effect];
+    return hostIndex != NSNotFound && effectIndex != NSNotFound && effectIndex + 1 == hostIndex;
 }
 
 - (void)hostFrameDidChange:(NSNotification *)notification {
@@ -67,7 +88,7 @@ static NSColor *CGSGlassTint(double red,
 
 __attribute__((visibility("default")))
 int CGSGlassBridgeVersion(void) {
-    return 4;
+    return 5;
 }
 
 static const char *CGSUTF8(NSString *value) {
@@ -149,12 +170,13 @@ void CGSDumpGlassDiagnostics(void *nativeView, const char *reason) {
             fprintf(
                 stderr,
                 "[glass-diagnostic] attachment=%p attachedHost=%p hostMatch=%d "
-                "superMatch=%d frameMatch=%d hostIndex=%ld effectIndex=%ld\n",
+                "superMatch=%d frameMatch=%d zOrderValid=%d hostIndex=%ld effectIndex=%ld\n",
                 attachment,
                 attachment.host,
                 attachment.host == host,
                 effect != nil && effect.superview == parent,
                 effect != nil && NSEqualRects(effect.frame, host.frame),
+                attachment.isStackedDirectlyBelowHost,
                 (long)CGSSubviewIndex(parent, host),
                 (long)CGSSubviewIndex(parent, effect)
             );
@@ -385,7 +407,7 @@ int CGSSynchronizeGlass(void *nativeView) {
                 return 0;
             }
             [attachment synchronizeFrame];
-            return attachment.effect.superview == host.superview ? 1 : 0;
+            return attachment.isStackedDirectlyBelowHost ? 1 : 0;
         } @catch (NSException *exception) {
             NSLog(@"Cell Genesis native glass sync failed: %@", exception);
             return 0;
