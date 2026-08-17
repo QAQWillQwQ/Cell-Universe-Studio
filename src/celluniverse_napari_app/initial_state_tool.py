@@ -8980,6 +8980,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_layer_attr_if_changed(layer, "scale", scale)
             self._set_layer_attr_if_changed(layer, "size", center_size)
             self._set_layer_attr_if_changed(layer, "face_color", face_color)
+            self._raise_interaction_point_layers()
             return
 
         border_color = np.asarray((1.0, 1.0, 1.0, center_opacity), dtype=float)
@@ -9003,6 +9004,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer.editable = False
         self._set_layer_mode(layer, "pan_zoom")
         self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
+        self._raise_interaction_point_layers()
 
     def _build_sequence_volume(self, store: TiffSequenceStore, first_volume: np.ndarray):
         if len(store.paths) == 1:
@@ -15099,6 +15101,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer_name = getattr(layer, "name", "")
         if layer_name == MANUAL_CENTER_LAYER_NAME:
             visible = self._cell_centers_visible()
+        elif layer_name == GALLERY_GT_LAYER_NAME:
+            visible = bool(self._gt_annotation_visible)
         elif layer_name == "selected 3D center and XYZ handles":
             visible = self._selected_shell_visible()
         else:
@@ -15118,13 +15122,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for layer_name in (
                 "selected ellipsoid rings",
                 "selected XYZ axes",
+                GALLERY_GT_LAYER_NAME,
                 MANUAL_CENTER_LAYER_NAME,
                 ANNOTATION_CENTER_LAYER_NAME,
                 "selected 3D center and XYZ handles",
             )
             if layer_name in self.napari_viewer.layers
         ]
-        for layer_name in (MANUAL_CENTER_LAYER_NAME, "selected 3D center and XYZ handles"):
+        for layer_name in (
+            GALLERY_GT_LAYER_NAME,
+            MANUAL_CENTER_LAYER_NAME,
+            "selected 3D center and XYZ handles",
+        ):
             if layer_name not in self.napari_viewer.layers:
                 continue
             self._style_high_priority_point_layer(self.napari_viewer.layers[layer_name])

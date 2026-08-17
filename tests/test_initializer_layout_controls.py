@@ -2677,6 +2677,34 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor._sync_gallery_ground_truth_layer()
         self.assertNotIn(GALLERY_GT_LAYER_NAME, viewer.layers)
 
+    def test_gallery_ground_truth_stays_above_volume_after_volume_rebuild(self) -> None:
+        from napari.components import ViewerModel
+
+        viewer = ViewerModel()
+        self.editor.napari_viewer = viewer
+        self.editor._set_gallery_ground_truth(
+            np.asarray([[0, 2, 3, 4]], dtype=np.float32),
+            np.asarray([21], dtype=np.uint64),
+            Path("sample.geff"),
+        )
+
+        # Dataset refresh can recreate the image after GT was already loaded.
+        # Interaction point ordering must put GT back over the volume.
+        viewer.add_image(
+            np.zeros((1, 8, 9, 10), dtype=np.uint16),
+            name="real frame volume",
+        )
+        self.assertEqual(viewer.layers[-1].name, "real frame volume")
+
+        self.editor._sync_gallery_ground_truth_layer()
+
+        self.assertEqual(viewer.layers[-1].name, GALLERY_GT_LAYER_NAME)
+        self.assertTrue(viewer.layers[GALLERY_GT_LAYER_NAME].visible)
+        self.assertEqual(
+            viewer.layers[GALLERY_GT_LAYER_NAME].blending,
+            "translucent_no_depth",
+        )
+
     def test_workspace_fullscreen_restores_previous_sidebar_state(self) -> None:
         self.editor.set_control_panel_visible(False)
         self.editor.set_workspace_fullscreen(True)
