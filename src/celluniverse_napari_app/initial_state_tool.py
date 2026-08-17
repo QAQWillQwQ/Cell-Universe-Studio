@@ -2505,22 +2505,36 @@ class SequencePlayButton(QtWidgets.QPushButton):
     """Circular playback button with play, pause, and loading glyphs."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        self._playback_state = "play"
         super().__init__("Play", parent)
         self.setFixedSize(54, 54)
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self._sync_accessibility()
 
     def setText(self, text: str) -> None:
-        super().setText(text)
+        lowered = str(text).strip().lower()
+        if lowered == "pause":
+            state = "pause"
+        elif lowered.startswith(("loading", "preparing")):
+            state = "loading"
+        else:
+            state = "play"
+        self.set_playback_state(state)
+
+    def set_playback_state(self, state: str) -> None:
+        state = state if state in {"play", "pause", "loading"} else "play"
+        self._playback_state = state
+        visible_text = {"play": "Play", "pause": "Pause", "loading": "Loading..."}[state]
+        QtWidgets.QPushButton.setText(self, visible_text)
         self._sync_accessibility()
         self.update()
 
     def _sync_accessibility(self) -> None:
         if not hasattr(self, "setAccessibleName"):
             return
-        state = self.text()
-        label = "Pause sequence" if state == "Pause" else "Play sequence"
-        if state.startswith("Loading"):
+        state = self._playback_state
+        label = "Pause sequence" if state == "pause" else "Play sequence"
+        if state == "loading":
             label = "Loading full resolution frame"
         self.setToolTip(label)
         self.setAccessibleName(label)
@@ -2560,10 +2574,10 @@ class SequencePlayButton(QtWidgets.QPushButton):
         painter.setBrush(glyph)
         cx = self.width() / 2.0
         cy = self.height() / 2.0
-        if self.text() == "Pause":
+        if self._playback_state == "pause":
             painter.drawRoundedRect(QtCore.QRectF(cx - 9.0, cy - 12.0, 6.0, 24.0), 2.0, 2.0)
             painter.drawRoundedRect(QtCore.QRectF(cx + 3.0, cy - 12.0, 6.0, 24.0), 2.0, 2.0)
-        elif self.text().startswith("Loading"):
+        elif self._playback_state == "loading":
             for offset in (-8.0, 0.0, 8.0):
                 painter.drawEllipse(QtCore.QPointF(cx + offset, cy), 2.6, 2.6)
         else:
@@ -2714,6 +2728,19 @@ class SequenceTimelineSlider(WheelSafeSlider):
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         self._position_value_bubble()
+
+    def sliderChange(self, change: QtWidgets.QAbstractSlider.SliderChange) -> None:
+        super().sliderChange(change)
+        if not hasattr(self, "_value_bubble"):
+            return
+        if change in (
+            QtWidgets.QAbstractSlider.SliderValueChange,
+            QtWidgets.QAbstractSlider.SliderRangeChange,
+        ):
+            # Playback blocks valueChanged while it synchronizes Napari. The
+            # child bubble still must follow the slider's authoritative value.
+            self._position_value_bubble()
+            self.update()
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         if event.button() != QtCore.Qt.LeftButton:
@@ -4795,6 +4822,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_cache_warm_total = 0
         self._gallery_cache_warm_failures = 0
         self._syncing_sequence_step = False
+        self._sequence_dataset_loading = False
         self._napari_dims_event_viewer = None
         self._napari_ndisplay_event_viewer = None
         self.cells: list[ManualCell] = []
@@ -7414,6 +7442,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._remember_recent_tiff_source()
 
+    def _remembered_sequence_index_for_source(
+        self,
+        source: Path,
+        count: int,
+    ) -> int:
+        """Return saved dataset frame, with first frame as safe new-dataset default."""
+
+        if count <= 0:
+            return 0
+        source_text = str(Path(source).expanduser().resolve(strict=False))
+        for entry in self._recent_tiff_entries():
+            if str(entry.get("path", "")) != source_text:
+                continue
+            try:
+                saved_index = int(entry.get("index", 0) or 0)
+            except (TypeError, ValueError):
+                saved_index = 0
+            return min(max(0, saved_index), count - 1)
+        return 0
+
     def _schedule_recent_tiff_position_save(self) -> None:
         if self.volume_source_path is not None and not self._opening_recent_tiff:
             self._recent_tiff_position_timer.start()
@@ -7966,13 +8014,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._stop_sequence_playback(restore_full=False)
         self._sync_napari_volume(force=True)
         self.sync_napari()
-        self._restore_canvas_interaction_after_dataset_switch()
+        self._finish_gallery_dataset_switch()
         self._schedule_display_refresh()
         QtCore.QTimer.singleShot(
             150,
-            self._restore_canvas_interaction_after_dataset_switch,
+            self._finish_gallery_dataset_switch,
         )
         return True
+
+    def _finish_gallery_dataset_switch(self) -> None:
+        """Refresh Vispy, then make timeline the initial keyboard control."""
+
+        self._restore_canvas_interaction_after_dataset_switch()
+        if len(self.volume_paths) > 1 and self.sequence_slider.isVisible():
+            self.sequence_slider.setFocus(QtCore.Qt.OtherFocusReason)
 
     def _restore_canvas_interaction_after_dataset_switch(self) -> None:
         """Return input and repaint ownership to Vispy after swapping layers."""
@@ -8018,6 +8073,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self._confirm_workspace_replacement():
             return False
 
+        # Persist the old dataset before replacing its source and frame list.
+        self._save_current_recent_tiff_position()
+
         self._clear_fine_topology_layer()
         self._fine_topology_spec = None
         self._fine_topology_output_dir = None
@@ -8037,6 +8095,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
         if not files:
             raise ValueError("No compatible TIFF frames were found in this dataset.")
+        resolved_source = (
+            Path(source_path).expanduser()
+            if source_path is not None
+            else files[0]
+        )
+        restored_index = self._remembered_sequence_index_for_source(
+            resolved_source,
+            len(files),
+        )
         sequence_store = TiffSequenceStore(files, first_volume)
         sequence_volume = self._build_sequence_volume(sequence_store, first_volume)
 
@@ -8056,7 +8123,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_after_sequence_restore = False
         self.volume_paths = files
         self.current_volume_index = 0
-        self.volume_source_path = Path(source_path).expanduser() if source_path is not None else files[0]
+        self.volume_source_path = resolved_source
         self.volume_path = files[0]
         self.volume = first_volume
         self._load_dataset_display_profile(first_volume)
@@ -8108,8 +8175,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._configure_sequence_controls()
         self._remove_napari_preview_layer()
         self._remove_napari_volume_layer()
-        self.open_napari_adjuster()
-        self._configure_annotation_source_for_dataset(files[0])
+        self._sequence_dataset_loading = True
+        try:
+            self.open_napari_adjuster()
+            # Napari may initialize a new time axis at its midpoint. Restore
+            # our dataset-specific frame only after the viewer axis exists.
+            self.set_sequence_index(restored_index)
+            self._sync_napari_time_step(restored_index)
+        finally:
+            self._sequence_dataset_loading = False
+        self._configure_annotation_source_for_dataset(
+            self.volume_paths[self.current_volume_index]
+        )
         self._prefetch_sequence_previews(self.current_volume_index)
         # A recovery copy may belong to the workspace just replaced.  Never
         # delete it merely because the user opened another TIFF sequence.
@@ -9054,6 +9131,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_play_button.setEnabled(count > 1)
         self.sequence_previous_button.setEnabled(count > 1)
         self.sequence_next_button.setEnabled(count > 1)
+        if self._sequence_playback_active:
+            self.sequence_play_button.set_playback_state("pause")
+        elif self._sequence_restore_request is not None:
+            self.sequence_play_button.set_playback_state("loading")
+        else:
+            self.sequence_play_button.set_playback_state("play")
         self._update_sequence_frame_label()
 
     def _update_sequence_frame_label(self) -> None:
@@ -9130,6 +9213,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_slider.blockSignals(True)
             self.sequence_slider.setValue(self.current_volume_index)
             self.sequence_slider.blockSignals(False)
+            self.sequence_slider._position_value_bubble()
             self._sync_napari_time_step(self.current_volume_index)
             self._stop_sequence_playback()
             return
@@ -9184,6 +9268,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_slider.blockSignals(True)
         self.sequence_slider.setValue(target)
         self.sequence_slider.blockSignals(False)
+        self.sequence_slider._position_value_bubble()
         self._update_sequence_frame_label()
         self._sync_segmentation_ground_truth_layer()
         if (
@@ -9313,6 +9398,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_slider.blockSignals(True)
         self.sequence_slider.setValue(index)
         self.sequence_slider.blockSignals(False)
+        self.sequence_slider._position_value_bubble()
         self._update_sequence_frame_label()
         self._sync_napari_time_step(index)
         self._sync_segmentation_ground_truth_layer()
@@ -9349,6 +9435,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_slice_slider_from_napari()
         if (
             self._syncing_sequence_step
+            or self._sequence_dataset_loading
             or self._sequence_preview_visible
             or self.napari_viewer is None
             or len(self.volume_paths) <= 1

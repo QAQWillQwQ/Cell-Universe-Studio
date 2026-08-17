@@ -21,6 +21,7 @@ from qtpy import QtCore, QtGui, QtTest, QtWidgets
 from celluniverse_napari_app.initial_state_tool import (
     InitialStateBuilder,
     SEQUENCE_PREVIEW_LAYER_NAME,
+    SequencePlayButton,
     SequenceTimelineSlider,
     TiffSequenceStore,
     _SequencePreviewLoadSignals,
@@ -476,6 +477,41 @@ class TiffSequenceEditorTests(unittest.TestCase):
             self.assertEqual(slider.displayed_frame_number(), 7)
         finally:
             slider.close()
+
+    def test_timeline_bubble_follows_programmatic_playback_value(self) -> None:
+        slider = SequenceTimelineSlider()
+        slider.setRange(0, 99)
+        slider.set_frame_numbers(list(range(100)))
+        slider.resize(700, 46)
+        slider.show()
+        self.app.processEvents()
+        try:
+            slider.setValue(10)
+            first_x = slider._value_bubble.geometry().center().x()
+            slider.blockSignals(True)
+            slider.setValue(79)
+            slider.blockSignals(False)
+            self.app.processEvents()
+
+            self.assertEqual(slider.value(), 79)
+            self.assertGreater(slider._value_bubble.geometry().center().x(), first_x)
+            self.assertEqual(slider._value_bubble._text, "79")
+        finally:
+            slider.close()
+
+    def test_play_button_keeps_explicit_playback_state(self) -> None:
+        button = SequencePlayButton()
+        try:
+            button.setText("Pause")
+            self.assertEqual(button._playback_state, "pause")
+            self.assertEqual(button.text(), "Pause")
+            self.assertEqual(button.accessibleName(), "Pause sequence")
+
+            button.setText("Play")
+            self.assertEqual(button._playback_state, "play")
+            self.assertEqual(button.accessibleName(), "Play sequence")
+        finally:
+            button.close()
 
     def test_napari_tools_button_stays_closed_without_a_viewer(self) -> None:
         editor = self.make_editor()
