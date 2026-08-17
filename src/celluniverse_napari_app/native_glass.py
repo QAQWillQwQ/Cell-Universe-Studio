@@ -76,7 +76,7 @@ def _load_bridge(widget: QtWidgets.QWidget):
         bridge.CGSDumpGlassDiagnostics.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         bridge.CGSDumpGlassDiagnostics.restype = None
         version = int(bridge.CGSGlassBridgeVersion())
-        if version != 6:
+        if version != 7:
             raise RuntimeError(f"unsupported bridge ABI version {version}")
     except Exception as exc:
         _report(widget, f"result=0 {type(exc).__name__}: {exc}")

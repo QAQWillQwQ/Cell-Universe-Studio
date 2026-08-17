@@ -769,44 +769,6 @@ def stylesheet(theme: Theme) -> str:
         font-weight: 600;
     }}
 
-    QPushButton#AutoDetectButton {{
-        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
-                                   stop: 0 #7a3edb, stop: 1 #5828b6);
-        border-color: #9e66e5;
-        min-height: 34px;
-        color: #f8f3ff;
-    }}
-
-    QPushButton#AutoDetectButton:hover {{
-        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
-                                   stop: 0 #894af0, stop: 1 #6641d4);
-        border-color: #b48cfa;
-    }}
-
-    QPushButton#AutoDetectButton:pressed {{
-        background: #4b1f9d;
-        border-color: #c4a5ff;
-    }}
-
-    QPushButton#CleanAutoButton {{
-        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
-                                   stop: 0 #ffb347, stop: 1 #de8200);
-        border-color: #ffcb80;
-        color: #3b2600;
-        min-height: 34px;
-        font-weight: 700;
-    }}
-
-    QPushButton#CleanAutoButton:hover {{
-        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
-                                   stop: 0 #ffc96d, stop: 1 #e48f17);
-    }}
-
-    QPushButton#CleanAutoButton:pressed {{
-        background: #c56d00;
-        border-color: #ffcc80;
-    }}
-
     QPushButton#CompactStateToggle {{
         color: rgba(255, 238, 238, 248);
         background: rgba(181, 48, 57, 218);
@@ -863,6 +825,56 @@ def stylesheet(theme: Theme) -> str:
         color: {theme.faint};
         background: {theme.input_alt};
         border-color: {theme.border};
+    }}
+
+    /* Keep action meaning above Voxel panel and generic button rules. */
+    QPushButton#AutoDetectButton,
+    QFrame#VoxelDisplayPanel QPushButton#AutoDetectButton {{
+        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                                   stop: 0 #7a3edb, stop: 1 #5828b6);
+        border-color: #9e66e5;
+        min-height: 34px;
+        color: #f8f3ff;
+    }}
+
+    QPushButton#AutoDetectButton:hover,
+    QFrame#VoxelDisplayPanel QPushButton#AutoDetectButton:hover {{
+        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                                   stop: 0 #894af0, stop: 1 #6641d4);
+        border-color: #b48cfa;
+        color: #ffffff;
+    }}
+
+    QPushButton#AutoDetectButton:pressed,
+    QFrame#VoxelDisplayPanel QPushButton#AutoDetectButton:pressed {{
+        background: #4b1f9d;
+        border-color: #c4a5ff;
+        color: #ffffff;
+    }}
+
+    QPushButton#CleanAutoButton,
+    QFrame#VoxelDisplayPanel QPushButton#CleanAutoButton {{
+        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                                   stop: 0 #ffb347, stop: 1 #de8200);
+        border-color: #ffcb80;
+        color: #3b2600;
+        min-height: 34px;
+        font-weight: 700;
+    }}
+
+    QPushButton#CleanAutoButton:hover,
+    QFrame#VoxelDisplayPanel QPushButton#CleanAutoButton:hover {{
+        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                                   stop: 0 #ffc96d, stop: 1 #e48f17);
+        border-color: #ffe0a6;
+        color: #2f1d00;
+    }}
+
+    QPushButton#CleanAutoButton:pressed,
+    QFrame#VoxelDisplayPanel QPushButton#CleanAutoButton:pressed {{
+        background: #c56d00;
+        border-color: #ffcc80;
+        color: #2f1d00;
     }}
 
     QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{

@@ -5,8 +5,11 @@ APP_NAME="Cell Genesis Studio"
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_ROOT="$(cd "${APP_DIR}/.." && pwd)"
 APP_VERSION="${CELL_GENESIS_APP_VERSION:-0.1.1}"
-APP_BUILD_VERSION="${CELL_GENESIS_APP_BUILD_VERSION:-5}"
-BUNDLE_DIR="${APP_DIR}/Dist/${APP_NAME}.app"
+APP_BUILD_VERSION="${CELL_GENESIS_APP_BUILD_VERSION:-6}"
+# Build into an isolated bundle when requested. This prevents Finder and
+# LaunchServices from seeing a half-written app if another development task is
+# rebuilding the normal Dist path at the same time.
+BUNDLE_DIR="${CELL_GENESIS_BUNDLE_DIR:-${APP_DIR}/Dist/${APP_NAME}.app}"
 CONTENTS_DIR="${BUNDLE_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 HELPERS_DIR="${CONTENTS_DIR}/Helpers"
@@ -326,7 +329,7 @@ library_path = os.path.abspath(sys.argv[1])
 bridge = ctypes.CDLL(library_path)
 bridge.CGSGlassBridgeVersion.argtypes = []
 bridge.CGSGlassBridgeVersion.restype = ctypes.c_int
-if bridge.CGSGlassBridgeVersion() != 6:
+if bridge.CGSGlassBridgeVersion() != 7:
     raise SystemExit("The native macOS glass bridge returned an unexpected ABI version.")
 for symbol in (
     "CGSSystemUsesDarkAppearance",

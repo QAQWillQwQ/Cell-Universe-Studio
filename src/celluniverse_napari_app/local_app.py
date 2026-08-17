@@ -1022,7 +1022,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
                 self._start_gallery_dataset_request(pending, self._gallery_request_serial)
             return
         record = prepared.record
-        initializer.open_gallery_dataset(
+        loaded = initializer.open_gallery_dataset(
             Path(record.tiff_path),
             geff_path=record.geff,
             ground_truth_points_tzyx=prepared.ground_truth_points_tzyx,
@@ -1033,6 +1033,14 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             autoplay=False,
         )
         self._close_dataset_progress_dialog()
+        if loaded:
+            # A same-sized Qt update does not always rebuild Vispy's FBO after
+            # replacing a dataset.  Give the page two event-loop turns and
+            # request the real canvas refresh instead of requiring user to
+            # resize the whole app window.
+            initializer._schedule_display_refresh()
+            initializer.raise_()
+            initializer.update()
 
     @QtCore.pyqtSlot(object, str)
     def _dataset_preparation_failed(self, record, details: str) -> None:

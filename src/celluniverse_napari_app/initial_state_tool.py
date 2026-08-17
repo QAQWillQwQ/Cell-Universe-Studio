@@ -1340,10 +1340,47 @@ def _mapping_containing_key(document: object, key: str) -> dict | None:
     return None
 
 
-def fine_topology_prototype_spec(config_path: Path) -> FineTopologyPrototypeSpec | None:
-    """Read the explicit default-off FineTopology switch from a merged YAML."""
+_RUNTIME_PROFILE_SELECTION_PATTERN = re.compile(
+    r"^\[CellLumen Standalone Runtime Profile Selector\]"
+    r".*\bselected=(?P<profile>[^\s]+)"
+    r".*\bambiguous=0\b"
+    r".*\breason=unique_exact_evidence_match\b",
+    re.MULTILINE,
+)
+
+
+def selected_runtime_profile_from_output(output: str) -> str | None:
+    """Return the last unique pixel-selected profile reported by Cell Lumen."""
+
+    matches = tuple(_RUNTIME_PROFILE_SELECTION_PATTERN.finditer(output))
+    if not matches:
+        return None
+    profile = matches[-1].group("profile").strip()
+    return profile if profile and profile != "none" else None
+
+
+def fine_topology_prototype_spec(
+    config_path: Path,
+    runtime_profile: str | None = None,
+) -> FineTopologyPrototypeSpec | None:
+    """Read an explicit default-off FineTopology switch from a merged YAML.
+
+    When Cell Lumen selected a unified runtime profile from raw pixel evidence,
+    read FineShape from that exact profile as well. This prevents the Studio
+    stage from silently using the first unrelated profile in a large YAML.
+    """
 
     document = load_merged_yaml(config_path)
+    if runtime_profile is not None:
+        profiles = document.get("profiles")
+        if not isinstance(profiles, dict) or runtime_profile not in profiles:
+            return None
+        profile = profiles[runtime_profile]
+        if not isinstance(profile, dict):
+            return None
+        document = profile.get("expanded_config")
+        if not isinstance(document, dict):
+            return None
     section = _mapping_containing_key(document, "fineTopologyPrototypeEnabled")
     if section is None or section.get("fineTopologyPrototypeEnabled") is not True:
         return None
@@ -2541,6 +2578,61 @@ class SequencePlayButton(QtWidgets.QPushButton):
             )
 
 
+class TimelineValueBubble(QtWidgets.QWidget):
+    """One movable child surface for the current timeline value.
+
+    Drawing the bubble into a translucent parent backing store left old values
+    behind on macOS.  Moving one child surface lets the window compositor
+    remove the old position atomically.
+    """
+
+    def __init__(self, parent: QtWidgets.QWidget) -> None:
+        super().__init__(parent)
+        self._text = "0"
+        self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        self.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+        self.setFixedHeight(24)
+        self.show()
+
+    def set_text(self, text: str) -> None:
+        text = str(text)
+        if text != self._text:
+            self._text = text
+            self.update()
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
+        painter.fillRect(self.rect(), QtCore.Qt.transparent)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
+        active = self.parentWidget().palette().color(QtGui.QPalette.Highlight)
+        foreground = self.parentWidget().palette().color(
+            QtGui.QPalette.HighlightedText
+        )
+        body = QtCore.QRectF(0.0, 0.0, float(self.width()), 19.0)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(active)
+        painter.drawRoundedRect(body, 8.0, 8.0)
+        center = float(self.width()) * 0.5
+        painter.drawPolygon(
+            QtGui.QPolygonF(
+                (
+                    QtCore.QPointF(center - 4.0, 18.0),
+                    QtCore.QPointF(center + 4.0, 18.0),
+                    QtCore.QPointF(center, 24.0),
+                )
+            )
+        )
+        font = QtGui.QFont(self.parentWidget().font())
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(foreground)
+        painter.drawText(body, QtCore.Qt.AlignCenter, self._text)
+
+
 class SequenceTimelineSlider(WheelSafeSlider):
     """Timeline slider with frame ticks and start, current, and end values."""
 
@@ -2557,9 +2649,14 @@ class SequenceTimelineSlider(WheelSafeSlider):
         self.setMouseTracking(True)
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self._value_bubble = TimelineValueBubble(self)
+        self.valueChanged.connect(self._position_value_bubble)
+        self.rangeChanged.connect(self._position_value_bubble)
+        QtCore.QTimer.singleShot(0, self._position_value_bubble)
 
     def set_frame_numbers(self, numbers: list[int]) -> None:
         self._frame_numbers = [int(number) for number in numbers]
+        self._position_value_bubble()
         self.update()
 
     def displayed_frame_number(self, index: int | None = None) -> int:
@@ -2589,6 +2686,34 @@ class SequenceTimelineSlider(WheelSafeSlider):
             return self.minimum()
         ratio = np.clip((float(x) - left) / (right - left), 0.0, 1.0)
         return int(round(self.minimum() + ratio * (self.maximum() - self.minimum())))
+
+    def _position_value_bubble(self, *_args) -> None:
+        if not hasattr(self, "_value_bubble"):
+            return
+        current_text = str(self.displayed_frame_number())
+        metrics = QtGui.QFontMetrics(self.font())
+        bubble_width = max(34, metrics.horizontalAdvance(current_text) + 18)
+        current_x = self._position_for_value(self.value())
+        bubble_x = int(
+            round(
+                min(
+                    max(2.0, current_x - bubble_width / 2.0),
+                    max(2.0, float(self.width() - bubble_width - 2)),
+                )
+            )
+        )
+        old_geometry = self._value_bubble.geometry()
+        new_geometry = QtCore.QRect(bubble_x, 0, bubble_width, 24)
+        self._value_bubble.set_text(current_text)
+        self._value_bubble.setGeometry(new_geometry)
+        self._value_bubble.raise_()
+        self._value_bubble.update()
+        if old_geometry != new_geometry:
+            self.update(old_geometry.united(new_geometry).adjusted(-2, -2, 2, 2))
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._position_value_bubble()
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         if event.button() != QtCore.Qt.LeftButton:
@@ -2683,27 +2808,6 @@ class SequenceTimelineSlider(WheelSafeSlider):
         painter.setPen(QtGui.QPen(background, 2.0))
         painter.setBrush(active)
         painter.drawEllipse(QtCore.QPointF(current_x, track_y), handle_radius, handle_radius)
-
-        current_text = str(self.displayed_frame_number())
-        bubble_width = max(34.0, painter.fontMetrics().horizontalAdvance(current_text) + 18.0)
-        bubble_x = min(max(2.0, current_x - bubble_width / 2.0), self.width() - bubble_width - 2.0)
-        bubble = QtCore.QRectF(bubble_x, 1.0, bubble_width, 19.0)
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(active)
-        painter.drawRoundedRect(bubble, 8.0, 8.0)
-        pointer = QtGui.QPolygonF(
-            (
-                QtCore.QPointF(current_x - 4.0, bubble.bottom() - 1.0),
-                QtCore.QPointF(current_x + 4.0, bubble.bottom() - 1.0),
-                QtCore.QPointF(current_x, track_y - 6.0),
-            )
-        )
-        painter.drawPolygon(pointer)
-        painter.setPen(self.palette().color(QtGui.QPalette.HighlightedText))
-        bubble_font = QtGui.QFont(self.font())
-        bubble_font.setBold(True)
-        painter.setFont(bubble_font)
-        painter.drawText(bubble, QtCore.Qt.AlignCenter, current_text)
 
         edge_font = QtGui.QFont(self.font())
         edge_font.setBold(True)
@@ -4804,6 +4908,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_process: QtCore.QProcess | None = None
         self._auto_detect_csv: Path | None = None
         self._auto_detect_input_path: Path | None = None
+        self._auto_detect_config_path: Path | None = None
+        self._auto_process_output_text = ""
         self._active_auto_result: PendingAutoResult | None = None
         self._pending_auto_result: PendingAutoResult | None = None
         self._fine_topology_spec: FineTopologyPrototypeSpec | None = None
@@ -7505,7 +7611,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._display_refresh_pending = True
         QtCore.QTimer.singleShot(0, self._refresh_after_display_change)
-        # Cocoa may publish its final backing scale one frame after screenChanged.
+        # Cocoa/Vispy can publish their final backing scale and FBO one or two
+        # frames later.  These are update requests only, not layer reloads.
         QtCore.QTimer.singleShot(80, self._refresh_after_display_change)
 
     def _refresh_after_display_change(self) -> None:
@@ -7530,9 +7637,33 @@ class InitialStateBuilder(QtWidgets.QWidget):
             canvas = getattr(getattr(qt_viewer, "canvas", None), "native", None)
         if isinstance(canvas, QtWidgets.QWidget):
             size = canvas.size()
-            QtWidgets.QApplication.sendEvent(canvas, QtGui.QResizeEvent(size, size))
+            # A true one-pixel pulse recreates Vispy's framebuffer.  Two
+            # synchronous resizes do not produce a visible intermediate frame
+            # but are more reliable than a same-size synthetic resize event.
+            if size.width() > 1 and size.height() > 0:
+                canvas.resize(size.width() - 1, size.height())
+                canvas.resize(size)
+            else:
+                old_size = QtCore.QSize(max(1, size.width() - 1), size.height())
+                QtWidgets.QApplication.sendEvent(
+                    canvas,
+                    QtGui.QResizeEvent(size, old_size),
+                )
             canvas.updateGeometry()
             canvas.update()
+            window_handle = canvas.windowHandle()
+            if window_handle is not None:
+                window_handle.requestUpdate()
+        if self.napari_viewer is not None:
+            qt_viewer = getattr(
+                getattr(self.napari_viewer, "window", None),
+                "qt_viewer",
+                None,
+            )
+            vispy_canvas = getattr(qt_viewer, "canvas", None)
+            update_canvas = getattr(vispy_canvas, "update", None)
+            if callable(update_canvas):
+                update_canvas()
         if qt_window is not None:
             qt_window.updateGeometry()
             qt_window.update()
@@ -7835,8 +7966,31 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._stop_sequence_playback(restore_full=False)
         self._sync_napari_volume(force=True)
         self.sync_napari()
+        self._restore_canvas_interaction_after_dataset_switch()
         self._schedule_display_refresh()
+        QtCore.QTimer.singleShot(
+            150,
+            self._restore_canvas_interaction_after_dataset_switch,
+        )
         return True
+
+    def _restore_canvas_interaction_after_dataset_switch(self) -> None:
+        """Return input and repaint ownership to Vispy after swapping layers."""
+
+        canvas = getattr(self, "_napari_rotation_canvas", None)
+        if canvas is None and self.napari_viewer is not None:
+            qt_viewer = getattr(
+                getattr(self.napari_viewer, "window", None),
+                "qt_viewer",
+                None,
+            )
+            canvas = getattr(getattr(qt_viewer, "canvas", None), "native", None)
+        if isinstance(canvas, QtWidgets.QWidget):
+            canvas.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, False)
+            canvas.setEnabled(True)
+            canvas.setFocus(QtCore.Qt.OtherFocusReason)
+            canvas.update()
+        self._give_camera_mouse_control()
 
     def _start_gallery_sequence_playback(self) -> None:
         if len(self.volume_paths) > 1 and not self._sequence_playback_active:
@@ -10021,6 +10175,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._fine_topology_spec = fine_spec
         self._fine_topology_output_dir = None
         self._auto_detect_input_path = self.volume_path
+        self._auto_detect_config_path = config_path.resolve(strict=False)
+        self._auto_process_output_text = ""
 
         # Biohub Best scores were produced by temporal Python stages around the
         # C++ candidate generator. Import the verified matching frame instead of
@@ -10458,6 +10614,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.auto_process is None:
             return
         data = bytes(self.auto_process.readAllStandardOutput()).decode("utf-8", errors="replace")
+        self._auto_process_output_text += data
         for line in data.splitlines():
             self._append_auto_log(line)
 
@@ -10485,6 +10642,37 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "Cell Lumen finished but did not create the expected CSV.",
             )
             return
+
+        # The C++ selector is the authority for unified profile selection. It
+        # uses raw pixels and an output-free pilot only. FineShape follows that
+        # same result instead of recursively taking the first profile in YAML.
+        selected_profile = selected_runtime_profile_from_output(
+            self._auto_process_output_text
+        )
+        if selected_profile is not None and self._auto_detect_config_path is not None:
+            try:
+                selected_spec = fine_topology_prototype_spec(
+                    self._auto_detect_config_path,
+                    runtime_profile=selected_profile,
+                )
+            except Exception as exc:
+                self._append_auto_log(
+                    "FineShape kept safe top-level spec because selected profile "
+                    f"{selected_profile!r} was invalid: {exc}"
+                )
+            else:
+                if selected_spec is not None:
+                    self._fine_topology_spec = selected_spec
+                    self._append_auto_log(
+                        "FineShape follows pixel-selected runtime profile: "
+                        f"{selected_profile} ({selected_spec.name})."
+                    )
+                else:
+                    self._append_auto_log(
+                        "FineShape selected profile has no explicit topology; "
+                        "kept safe top-level spec: "
+                        f"{selected_profile}."
+                    )
 
         # FineTopology is deliberately a second process. The validated C++
         # detector still owns the center, count, and ellipsoid CSV; this stage
@@ -13240,13 +13428,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if visible is None:
             visible = self.voxel_display_panel.isHidden()
         visible = bool(visible)
+        if not visible and self._voxel_native_glass_result in (1, 2):
+            # Remove the native sibling before hiding its Qt host.  Otherwise
+            # Cocoa may keep the last glass frame visible and it can cover the
+            # canvas even though Qt already considers the panel closed.
+            remove_macos_vibrancy(self.voxel_display_panel)
+            self._voxel_native_glass_result = 0
+            self._voxel_native_glass_attempts = 0
+            set_native_glass_state(self.voxel_display_panel, 0)
         self.voxel_display_panel.setVisible(visible)
         self.voxel_display_toggle_button.setChecked(visible)
         self.settings.setValue("initializer/voxel_display_panel_open", visible)
         self.settings.sync()
         self._refresh_voxel_display_toggle()
         self._schedule_voxel_panel_resize()
-        if self._voxel_native_glass_result in (1, 2):
+        if not visible:
+            self.viewer_host.update()
+        elif self._voxel_native_glass_result in (1, 2):
             if not synchronize_macos_vibrancy(self.voxel_display_panel):
                 self._voxel_native_glass_result = 0
                 self._voxel_native_glass_attempts = 0
@@ -13314,7 +13512,28 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtCore.QTimer.singleShot(120, self._install_voxel_display_native_glass)
 
     def _prepare_native_glass_control(self, control: QtWidgets.QWidget) -> None:
-        """Make one neutral Qt control a transparent native glass host."""
+        """Use native glass only for timeline transport and overlay controls.
+
+        Native AppKit siblings do not participate in a Qt scroll area's clip
+        region.  Making every Voxel button native therefore left controls on
+        the canvas after the panel was shortened, and dozens of materials were
+        rebuilt on every theme/page refresh.  Large panels already supply the
+        actual optical material, while normal Qt controls keep the same visual
+        styling without extra native windows.
+        """
+
+        native_names = {
+            "SequencePreviousButton",
+            "SequencePlayButton",
+            "SequenceNextButton",
+            "SequenceOverlayToggle",
+        }
+        if control.objectName() not in native_names:
+            control.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+            control.setProperty("nativeGlassControl", False)
+            control.setProperty("nativeGlassActive", False)
+            control.setProperty("nativeGlassResult", 0)
+            return
 
         control.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         control.setAttribute(QtCore.Qt.WA_NativeWindow, True)
@@ -13691,9 +13910,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._voxel_panel_user_height = clamped_height
         self.voxel_display_panel.setFixedHeight(clamped_height)
         self.viewer_host.position_top_left_widgets()
+        self.voxel_display_panel.update()
 
     def _finish_voxel_panel_resize(self, requested_height: int) -> None:
         self._resize_voxel_panel_from_handle(requested_height)
+        if self._voxel_native_glass_result in (1, 2):
+            synchronize_macos_vibrancy(self.voxel_display_panel)
         self.settings.setValue(
             "initializer/voxel_display_panel_height",
             int(self._voxel_panel_user_height),

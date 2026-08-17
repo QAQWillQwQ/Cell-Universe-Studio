@@ -44,6 +44,7 @@ from celluniverse_napari_app.initial_state_tool import (
     discover_fine_topology_script,
     discover_fine_topology_python,
     fine_topology_prototype_spec,
+    selected_runtime_profile_from_output,
     resolve_annotation_mask_path,
     result_cells_from_csv_for_sequence,
     unique_nearest_detection_matches,
@@ -99,6 +100,65 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.close()
         self.settings_dir.cleanup()
 
+    def test_runtime_profile_parser_accepts_only_unique_pixel_selection(self) -> None:
+        valid = (
+            "noise before selector\n"
+            "[CellLumen Standalone Runtime Profile Selector] enabled=1 "
+            "selected=CE_LATE ambiguous=0 reason=unique_exact_evidence_match "
+            "exact_matches=1 foreground_voxel_fraction=0.21\n"
+        )
+        self.assertEqual(selected_runtime_profile_from_output(valid), "CE_LATE")
+        self.assertIsNone(
+            selected_runtime_profile_from_output(
+                "[CellLumen Standalone Runtime Profile Selector] enabled=1 "
+                "selected=none ambiguous=1 reason=no_exact_evidence_match exact_matches=0\n"
+            )
+        )
+        self.assertIsNone(
+            selected_runtime_profile_from_output(
+                "[CellLumen Standalone Runtime Profile Selector] enabled=1 "
+                "selected=CE_LATE ambiguous=1 reason=multiple_exact_evidence_matches "
+                "exact_matches=2\n"
+            )
+        )
+
+    def test_fine_topology_reads_exact_pixel_selected_profile(self) -> None:
+        config = Path(self.settings_dir.name) / "unified.yaml"
+        config.write_text(
+            "fine_topology:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyPrototypeName: safe_generic\n"
+            "profiles:\n"
+            "  PAVAC:\n"
+            "    expanded_config:\n"
+            "      cell_lumen:\n"
+            "        fineTopologyPrototypeEnabled: true\n"
+            "        fineTopologyPrototypeName: pavac_shape\n"
+            "        fineTopologyV2Enabled: true\n"
+            "        fineTopologyMultiInstanceEnabled: true\n"
+            "  A549:\n"
+            "    expanded_config:\n"
+            "      cell_lumen:\n"
+            "        fineTopologyPrototypeEnabled: true\n"
+            "        fineTopologyPrototypeName: a549_shape\n"
+            "        fineTopologyV2Enabled: true\n"
+            "        fineTopologyShrinkableEllipsoidEnabled: true\n",
+            encoding="utf-8",
+        )
+
+        self.assertEqual(fine_topology_prototype_spec(config).name, "safe_generic")
+        self.assertEqual(
+            fine_topology_prototype_spec(config, runtime_profile="PAVAC").name,
+            "pavac_shape",
+        )
+        self.assertEqual(
+            fine_topology_prototype_spec(config, runtime_profile="A549").name,
+            "a549_shape",
+        )
+        self.assertIsNone(
+            fine_topology_prototype_spec(config, runtime_profile="MISSING")
+        )
+
     def test_last_auto_config_is_restored_and_used_as_dialog_folder(self) -> None:
         config_dir = Path(self.settings_dir.name) / "configs"
         config_dir.mkdir()
@@ -116,26 +176,30 @@ class InitializerLayoutControlTests(unittest.TestCase):
         finally:
             restored.close()
 
-    def test_display_change_resends_canvas_resize_without_reloading_data(self) -> None:
-        canvas = QtWidgets.QWidget()
+    def test_display_change_pulses_canvas_size_without_reloading_data(self) -> None:
+        class ResizeRecorder(QtWidgets.QWidget):
+            def __init__(self) -> None:
+                super().__init__()
+                self.resize_calls: list[tuple] = []
+
+            def resize(self, *args) -> None:
+                self.resize_calls.append(args)
+                super().resize(*args)
+
+        canvas = ResizeRecorder()
         canvas.resize(640, 480)
         canvas.setParent(self.editor.viewer_host)
+        canvas.resize_calls.clear()
         self.editor._napari_rotation_canvas = canvas
         self.editor._embedded_napari_widget = QtWidgets.QWidget(self.editor.viewer_host)
         self.editor._display_refresh_pending = True
 
-        with patch.object(self.editor, "isVisible", return_value=True), patch.object(
-            QtWidgets.QApplication, "sendEvent", wraps=QtWidgets.QApplication.sendEvent
-        ) as send_event:
+        with patch.object(self.editor, "isVisible", return_value=True):
             self.editor._refresh_after_display_change()
 
         self.assertFalse(self.editor._display_refresh_pending)
-        resize_events = [
-            call.args[1]
-            for call in send_event.call_args_list
-            if len(call.args) > 1 and isinstance(call.args[1], QtGui.QResizeEvent)
-        ]
-        self.assertTrue(resize_events)
+        self.assertGreaterEqual(len(canvas.resize_calls), 2)
+        self.assertEqual(canvas.size(), QtCore.QSize(640, 480))
 
     def test_auto_detection_progress_stays_nonmodal_and_has_cancel(self) -> None:
         with patch(
@@ -151,19 +215,19 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertIsNotNone(cancel)
         self.assertEqual(cancel.text(), "Cancel Auto Detection")
 
-    def test_voxel_panel_toggle_reuses_installed_native_glass(self) -> None:
+    def test_voxel_panel_toggle_removes_hidden_native_sibling(self) -> None:
         self.editor._voxel_native_glass_result = 2
         with patch(
             "celluniverse_napari_app.initial_state_tool.remove_macos_vibrancy"
         ) as remove, patch(
             "celluniverse_napari_app.initial_state_tool.synchronize_macos_vibrancy"
-        ) as synchronize:
+        ), patch.object(QtCore.QTimer, "singleShot") as single_shot:
             self.editor.toggle_voxel_display_panel(False)
             self.editor.toggle_voxel_display_panel(True)
 
-        remove.assert_not_called()
-        self.assertGreaterEqual(synchronize.call_count, 2)
-        self.assertEqual(self.editor._voxel_native_glass_result, 2)
+        remove.assert_called_once_with(self.editor.voxel_display_panel)
+        self.assertEqual(self.editor._voxel_native_glass_result, 0)
+        single_shot.assert_called()
 
     def test_voxel_panel_reinstalls_when_cached_native_host_is_stale(self) -> None:
         self.editor._voxel_native_glass_result = 2

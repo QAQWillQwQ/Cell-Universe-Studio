@@ -7,6 +7,23 @@
 
 static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
 
+// Glass views are decorative siblings below their Qt host.  AppKit normally
+// includes NSVisualEffectView and its children in hit testing, which can make
+// an OpenGL/Vispy canvas behind a large overlay stop receiving mouse drags.
+// Keep the material visible but never let it become an input target.
+@interface CGSPassThroughVisualEffectView : NSVisualEffectView
+@end
+
+@implementation CGSPassThroughVisualEffectView
+- (NSView *)hitTest:(NSPoint)point {
+    (void)point;
+    return nil;
+}
+- (BOOL)acceptsFirstResponder {
+    return NO;
+}
+@end
+
 @interface CGSGlassAttachment : NSObject
 @property(nonatomic, weak) NSView *host;
 @property(nonatomic, strong) NSView *effect;
@@ -88,7 +105,7 @@ static NSColor *CGSGlassTint(double red,
 
 __attribute__((visibility("default")))
 int CGSGlassBridgeVersion(void) {
-    return 6;
+    return 7;
 }
 
 __attribute__((visibility("default")))
@@ -315,7 +332,7 @@ int CGSInstallGlass(void *nativeView,
                 // within-window vibrancy sampler below it so the material
                 // always has a blurred image to refract.
                 NSVisualEffectView *blur =
-                    [[NSVisualEffectView alloc] initWithFrame:host.frame];
+                    [[CGSPassThroughVisualEffectView alloc] initWithFrame:host.frame];
                 blur.material = NSVisualEffectMaterialHUDWindow;
                 blur.appearance = requestedAppearance;
                 blur.blendingMode = NSVisualEffectBlendingModeWithinWindow;
@@ -346,7 +363,7 @@ int CGSInstallGlass(void *nativeView,
                 materialKind = 2;
             } else {
                 NSVisualEffectView *vibrancy =
-                    [[NSVisualEffectView alloc] initWithFrame:host.frame];
+                    [[CGSPassThroughVisualEffectView alloc] initWithFrame:host.frame];
                 vibrancy.material = NSVisualEffectMaterialHUDWindow;
                 vibrancy.appearance = requestedAppearance;
                 vibrancy.blendingMode = NSVisualEffectBlendingModeWithinWindow;
