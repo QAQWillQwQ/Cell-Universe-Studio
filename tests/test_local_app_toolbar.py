@@ -163,6 +163,36 @@ class LocalAppToolbarTests(unittest.TestCase):
             LIGHT_THEME.window,
         )
 
+    def test_system_theme_follows_current_macos_appearance(self) -> None:
+        system_index = self.window.theme_combo.findData("system")
+        with patch(
+            "celluniverse_napari_app.local_app.system_uses_dark_appearance",
+            return_value=False,
+        ), patch.object(self.window, "_refresh_all_glass_materials") as refresh:
+            self.window.theme_combo.setCurrentIndex(system_index)
+            self.window._apply_selected_theme(force=True)
+            self.app.processEvents()
+
+        self.assertEqual(self.window.theme_combo.currentData(), "system")
+        self.assertEqual(
+            self.app.palette().color(QtGui.QPalette.Window).name(),
+            LIGHT_THEME.window,
+        )
+        refresh.assert_called()
+
+    def test_system_appearance_change_reapplies_theme_once(self) -> None:
+        system_index = self.window.theme_combo.findData("system")
+        self.window.theme_combo.setCurrentIndex(system_index)
+        self.window._effective_theme_name = "dark"
+
+        with patch(
+            "celluniverse_napari_app.local_app.system_uses_dark_appearance",
+            return_value=False,
+        ), patch("celluniverse_napari_app.local_app.apply_theme") as apply:
+            self.window._refresh_system_appearance()
+
+        apply.assert_called_once_with(self.app, "light")
+
 
 if __name__ == "__main__":
     unittest.main()

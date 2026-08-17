@@ -99,6 +99,10 @@ def stylesheet(theme: Theme) -> str:
         glass_border_active = "rgba(255, 255, 255, 178)"
         backdrop_tint = "rgba(239, 245, 255, 82)"
         backdrop_tint_active = "rgba(239, 245, 255, 24)"
+        native_control_bg = "rgba(250, 252, 255, 38)"
+        native_control_hover = "rgba(255, 255, 255, 82)"
+        native_control_border = "rgba(52, 68, 92, 105)"
+        native_control_hover_border = "rgba(31, 53, 86, 165)"
     else:
         glass_panel = "rgba(15, 20, 34, 142)"
         glass_panel_active = "rgba(15, 20, 34, 38)"
@@ -106,6 +110,10 @@ def stylesheet(theme: Theme) -> str:
         glass_border_active = "rgba(245, 249, 255, 118)"
         backdrop_tint = "rgba(5, 9, 18, 92)"
         backdrop_tint_active = "rgba(5, 9, 18, 28)"
+        native_control_bg = "rgba(28, 35, 48, 30)"
+        native_control_hover = "rgba(72, 88, 112, 65)"
+        native_control_border = "rgba(244, 248, 255, 118)"
+        native_control_hover_border = "rgba(255, 255, 255, 170)"
     return f"""
     QMainWindow, QDialog {{
         background: {theme.window};
@@ -817,14 +825,15 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QToolButton[nativeGlassControl="true"][nativeGlassActive="true"] {{
-        background: rgba(28, 35, 48, 30);
-        border: 1px solid rgba(244, 248, 255, 118);
+        background: {native_control_bg};
+        color: {theme.text};
+        border: 1px solid {native_control_border};
         border-radius: 7px;
     }}
 
     QToolButton[nativeGlassControl="true"][nativeGlassActive="true"]:hover {{
-        background: rgba(72, 88, 112, 65);
-        border-color: rgba(255, 255, 255, 170);
+        background: {native_control_hover};
+        border-color: {native_control_hover_border};
     }}
 
     QToolButton#WorkspaceCameraButton:checked {{

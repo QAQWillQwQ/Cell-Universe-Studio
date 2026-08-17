@@ -91,6 +91,20 @@ int CGSGlassBridgeVersion(void) {
     return 5;
 }
 
+__attribute__((visibility("default")))
+int CGSSystemUsesDarkAppearance(void) {
+    if (![NSThread isMainThread]) return -1;
+    @autoreleasepool {
+        NSAppearance *appearance = NSApp.effectiveAppearance;
+        if (appearance == nil) appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[
+            NSAppearanceNameAqua,
+            NSAppearanceNameDarkAqua
+        ]];
+        return [match isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0;
+    }
+}
+
 static const char *CGSUTF8(NSString *value) {
     return value == nil ? "(nil)" : value.UTF8String;
 }

@@ -8,7 +8,11 @@ from pathlib import Path
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .file_dialog_history import choose_directory, choose_open_file, choose_save_file
-from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy
+from .native_glass import (
+    apply_macos_vibrancy,
+    remove_macos_vibrancy,
+    system_uses_dark_appearance,
+)
 from .output_storage import (
     STORAGE_REVISION_SETTING,
     StoredOutput,
@@ -718,6 +722,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._pending_gallery_record = None
         self._top_native_glass_result = 0
         self._top_native_glass_install_pending = False
+        self._effective_theme_name = ""
         self._page_glass = PageGlassController(self)
         self._build_appearance_bar()
         self.pages = QtWidgets.QStackedWidget()
@@ -737,6 +742,11 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._add_page("initializer", self._build_initializer_panel())
         self.workspace_surface = SharedWorkspaceSurface(self.pages)
         self.setCentralWidget(self.workspace_surface)
+        self._appearance_poll_timer = QtCore.QTimer(self)
+        self._appearance_poll_timer.setInterval(750)
+        self._appearance_poll_timer.timeout.connect(self._refresh_system_appearance)
+        self._appearance_poll_timer.start()
+        self._apply_selected_theme(force=True)
         self.open_page("home")
 
     def _add_page(self, key: str, widget: QtWidgets.QWidget) -> None:
@@ -868,6 +878,21 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             remove_macos_vibrancy(toolbar)
         self._top_native_glass_result = 0
         self._top_native_glass_install_pending = False
+
+    def _refresh_all_glass_materials(self) -> None:
+        """Recreate native material after macOS changes light or dark appearance."""
+
+        if not os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+            return
+        self._remove_top_navigation_glass()
+        self._page_glass.remove_all()
+        current_page = self.pages.currentWidget()
+        if current_page is not None:
+            self._page_glass.prepare_page(current_page)
+            refresh = getattr(current_page, "refresh_native_glass_materials", None)
+            if callable(refresh):
+                refresh()
+        self._schedule_top_navigation_glass()
 
     @QtCore.pyqtSlot(object)
     def _open_gallery_dataset(self, record) -> None:
@@ -1079,12 +1104,16 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         appearance_label.setObjectName("MutedLabel")
 
         self.theme_combo = QtWidgets.QComboBox()
-        self.theme_combo.setMinimumWidth(76)
+        self.theme_combo.setMinimumWidth(82)
         self.theme_combo.setMaximumWidth(90)
         self.theme_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
         self.theme_combo.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
+        self.theme_combo.addItem("System", "system")
         self.theme_combo.addItem("Dark", "dark")
         self.theme_combo.addItem("Light", "light")
+        saved_mode = str(self.settings.value("appearance/mode", "system") or "system").lower()
+        saved_index = self.theme_combo.findData(saved_mode)
+        self.theme_combo.setCurrentIndex(max(0, saved_index))
         self.theme_combo.currentIndexChanged.connect(self._theme_changed)
 
         appearance_area = QtWidgets.QWidget()
@@ -1101,11 +1130,29 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.addToolBar(QtCore.Qt.TopToolBarArea, toolbar)
 
     def _theme_changed(self) -> None:
+        mode = str(self.theme_combo.currentData() or "system")
+        self.settings.setValue("appearance/mode", mode)
+        self.settings.sync()
+        self._apply_selected_theme(force=True)
+
+    def _refresh_system_appearance(self) -> None:
+        if str(self.theme_combo.currentData() or "system") == "system":
+            self._apply_selected_theme(force=False)
+
+    def _apply_selected_theme(self, *, force: bool) -> None:
         app = QtWidgets.QApplication.instance()
         if app is None:
             return
-        theme_name = self.theme_combo.currentData() or "dark"
-        apply_theme(app, str(theme_name))
+        mode = str(self.theme_combo.currentData() or "system")
+        theme_name = mode
+        if mode == "system":
+            theme_name = "dark" if system_uses_dark_appearance(self) else "light"
+        if not force and theme_name == self._effective_theme_name:
+            return
+        self._effective_theme_name = theme_name
+        app.setProperty("cellGenesisTheme", theme_name)
+        apply_theme(app, theme_name)
+        QtCore.QTimer.singleShot(0, self._refresh_all_glass_materials)
 
 
 def run_app() -> int:

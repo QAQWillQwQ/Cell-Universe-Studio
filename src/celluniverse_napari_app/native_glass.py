@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from PyQt5 import QtWidgets
+from PyQt5 import QtGui, QtWidgets
 
 
 GLASS_DISABLE_ENV = "CELL_GENESIS_DISABLE_GLASS"
@@ -57,6 +57,8 @@ def _load_bridge(widget: QtWidgets.QWidget):
         bridge = ctypes.CDLL(os.fspath(library_path))
         bridge.CGSGlassBridgeVersion.argtypes = []
         bridge.CGSGlassBridgeVersion.restype = ctypes.c_int
+        bridge.CGSSystemUsesDarkAppearance.argtypes = []
+        bridge.CGSSystemUsesDarkAppearance.restype = ctypes.c_int
         bridge.CGSInstallGlass.argtypes = [
             ctypes.c_void_p,
             ctypes.c_double,
@@ -82,6 +84,26 @@ def _load_bridge(widget: QtWidgets.QWidget):
     _load_bridge._bridge = bridge
     _load_bridge._bridge_path = library_path
     return bridge
+
+
+def system_uses_dark_appearance(widget: QtWidgets.QWidget) -> bool:
+    """Read current macOS effective appearance without changing Qt palette."""
+
+    bridge = (
+        _load_bridge(widget)
+        if sys.platform == "darwin" and os.environ.get("CELL_GENESIS_APP_CONTENTS")
+        else None
+    )
+    if bridge is not None:
+        try:
+            result = int(bridge.CGSSystemUsesDarkAppearance())
+            if result in (0, 1):
+                return bool(result)
+        except Exception as exc:
+            _report(widget, f"appearance query failed: {type(exc).__name__}: {exc}")
+    # Non packaged and non macOS runs keep their current palette as fallback.
+    color = widget.palette().color(QtGui.QPalette.Window)
+    return color.lightness() < 128
 
 
 def apply_macos_vibrancy(

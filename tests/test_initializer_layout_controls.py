@@ -191,14 +191,14 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
         with patch.object(
             self.editor,
-            "synchronize_native_glass_after_show",
-        ) as synchronize, patch.object(
+            "refresh_native_glass_materials",
+        ) as refresh, patch.object(
             self.editor,
             "_schedule_glass_diagnostic_burst",
         ):
             self.editor._install_napari_rotation_canvas_filter()
 
-        synchronize.assert_called_once_with()
+        refresh.assert_called_once_with()
         self.assertIs(self.editor._napari_rotation_canvas, canvas)
 
     def test_sequence_navigation_buttons_have_native_glass_lenses(self) -> None:
@@ -211,6 +211,44 @@ class InitializerLayoutControlTests(unittest.TestCase):
             float(self.editor.sequence_play_button.property("nativeGlassCornerRadius")),
             27.0,
         )
+        self.assertTrue(
+            bool(self.editor.sequence_play_button.property("deferNativeGlassUntilVisible"))
+        )
+
+    def test_hidden_sequence_lenses_are_not_installed_during_startup(self) -> None:
+        button = self.editor.sequence_play_button
+        self.assertFalse(button.isVisible())
+
+        with patch(
+            "celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy"
+        ) as apply_glass:
+            self.editor._install_native_glass_control(button, allow_hidden=True)
+
+        apply_glass.assert_not_called()
+
+    def test_glass_diagnostic_burst_is_off_in_normal_app_runs(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"CELL_GENESIS_APP_CONTENTS": "/tmp/app"},
+            clear=False,
+        ), patch.object(QtCore.QTimer, "singleShot") as single_shot:
+            os.environ.pop("CELL_GENESIS_GLASS_DIAGNOSTICS", None)
+            self.editor._schedule_glass_diagnostic_burst("test")
+
+        single_shot.assert_not_called()
+
+    def test_glass_diagnostic_burst_can_be_enabled_for_debugging(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "CELL_GENESIS_APP_CONTENTS": "/tmp/app",
+                "CELL_GENESIS_GLASS_DIAGNOSTICS": "1",
+            },
+            clear=False,
+        ), patch.object(QtCore.QTimer, "singleShot") as single_shot:
+            self.editor._schedule_glass_diagnostic_burst("test")
+
+        self.assertEqual(single_shot.call_count, 5)
 
     def test_sequence_controls_install_glass_when_dataset_makes_them_visible(self) -> None:
         self.editor.volume_paths = [Path("t000.tif"), Path("t001.tif")]
@@ -220,6 +258,19 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
         self.assertFalse(self.editor.sequence_controls.isHidden())
         synchronize.assert_called_once_with()
+
+    def test_theme_refresh_recreates_visible_initializer_glass(self) -> None:
+        self.editor.show()
+        self.app.processEvents()
+
+        with patch.object(self.editor, "_remove_initializer_overlay_glass") as remove_panels, patch.object(
+            self.editor, "_remove_native_glass_controls"
+        ) as remove_controls, patch.object(QtCore.QTimer, "singleShot") as single_shot:
+            self.editor.refresh_native_glass_materials()
+
+        remove_panels.assert_called_once_with()
+        remove_controls.assert_called_once_with()
+        single_shot.assert_called_once()
 
     def test_voxel_panel_keeps_fine_shape_opacity_label_readable(self) -> None:
         label = self.editor.fine_shape_opacity_title
@@ -1186,6 +1237,76 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.editor.napari_viewer.layers[FINE_SHAPE_LAYER_NAME].visible
         )
 
+    def test_dense_v3_surface_uses_compact_direct_fallback_after_memory_guard(self) -> None:
+        class FakeLayer:
+            def __init__(self, data, name, **kwargs):
+                self.data = data
+                self.name = name
+                self.visible = True
+                self.mode = "pan_zoom"
+                self.editable = True
+                for key, value in kwargs.items():
+                    setattr(self, key, value)
+
+        class FakeLayers(dict):
+            def remove(self, layer):
+                self.pop(layer.name, None)
+
+        class FakeViewer:
+            def __init__(self):
+                self.layers = FakeLayers()
+
+            def add_labels(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+            def add_surface(self, data, **kwargs):
+                layer = FakeLayer(data, kwargs.pop("name"), **kwargs)
+                self.layers[layer.name] = layer
+                return layer
+
+        config = Path(self.settings_dir.name) / "dense_v3.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologySurfaceEnabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled: true\n",
+            encoding="utf-8",
+        )
+        labels = np.zeros((6, 16, 20), dtype=np.uint16)
+        labels[1:5, 2:9, 2:8] = 2
+        labels[1:5, 7:14, 11:18] = 9
+        mask_path = Path(self.settings_dir.name) / "instance_labels.tif"
+        tifffile.imwrite(mask_path, labels)
+        mask_path.with_name("instance_surface_sources_v3.npz").write_bytes(b"stub")
+        self.editor.volume = np.zeros(labels.shape, dtype=np.uint16)
+        self.editor.napari_viewer = FakeViewer()
+        self.editor._fine_topology_spec = fine_topology_prototype_spec(config)
+        self.editor._raise_interaction_point_layers = lambda: None
+
+        with patch(
+            "celluniverse_napari_app.initial_state_tool."
+            "build_fine_topology_instance_continuous_bound_v3_surface_mesh",
+            side_effect=ValueError(
+                "FineShape V3 continuous ownership would exceed 768 MiB; reduce Z upsample"
+            ),
+        ), patch(
+            "celluniverse_napari_app.initial_state_tool."
+            "build_fine_topology_instance_surface_mesh",
+            wraps=build_fine_topology_instance_surface_mesh,
+        ) as fallback:
+            self.editor._load_fine_topology_layer(mask_path)
+
+        self.assertEqual(fallback.call_count, 1)
+        self.assertFalse(fallback.call_args.kwargs["subvoxel_enabled"])
+        self.assertEqual(fallback.call_args.kwargs["z_upsample_factor"], 1)
+        surface = self.editor.napari_viewer.layers[FINE_SHAPE_SURFACE_LAYER_NAME]
+        self.assertEqual(set(np.unique(surface.data[2])), {2.0, 9.0})
+
     def test_per_instance_surface_mesh_keeps_touching_noncontiguous_labels_separate(self) -> None:
         labels = np.zeros((7, 12, 14), dtype=np.uint16)
         # The two cells share a complete face in the binary union. Meshing that
@@ -1872,6 +1993,15 @@ class InitializerLayoutControlTests(unittest.TestCase):
             resolve_annotation_mask_path(source, 0),
             tra_dir / "man_track000.tif",
         )
+
+    def test_drosophila_path_does_not_automatically_hide_unmatched_detections(self) -> None:
+        self.editor.annotation_match_checkbox.setChecked(True)
+
+        self.editor._configure_annotation_source_for_dataset(
+            Path("Developing Drosophila Melanogaster embryo") / "01" / "t000.tif"
+        )
+
+        self.assertFalse(self.editor.annotation_match_checkbox.isChecked())
 
     def test_annotation_source_does_not_leak_into_future_sessions(self) -> None:
         source = Path(self.settings_dir.name) / "TRA" / "man_track.txt"

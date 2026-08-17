@@ -34,6 +34,10 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._start_media()
 
     def _start_media(self) -> None:
+        # QtMultimedia can crash inside its platform backend when tests use the
+        # headless offscreen plugin. Real desktop builds never use this path.
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+            return
         if BACKGROUND_VIDEO.is_file():
             try:
                 from PyQt5 import QtMultimedia, QtMultimediaWidgets

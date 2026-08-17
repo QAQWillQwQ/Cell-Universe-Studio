@@ -267,6 +267,7 @@ if [ ! -s "${MACOS_GLASS_LIBRARY}" ]; then
 fi
 for required_symbol in \
   _CGSGlassBridgeVersion \
+  _CGSSystemUsesDarkAppearance \
   _CGSInstallGlass \
   _CGSRemoveGlass
 do
@@ -328,6 +329,7 @@ bridge.CGSGlassBridgeVersion.restype = ctypes.c_int
 if bridge.CGSGlassBridgeVersion() != 5:
     raise SystemExit("The native macOS glass bridge returned an unexpected ABI version.")
 for symbol in (
+    "CGSSystemUsesDarkAppearance",
     "CGSInstallGlass",
     "CGSRemoveGlass",
     "CGSSynchronizeGlass",

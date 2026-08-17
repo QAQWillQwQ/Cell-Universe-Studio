@@ -5599,13 +5599,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "QFrame#RecentTiffPanel[nativeGlassActive=\"true\"] { "
             "background: rgba(20, 24, 34, 10); "
             "border: 1px solid rgba(244, 248, 255, 126); }"
-            "QLabel#RecentTiffTitle { color: #f4f6fb; font-size: 24px; "
+            "QLabel#RecentTiffTitle { color: palette(windowText); font-size: 24px; "
             "font-weight: 700; background: transparent; border: 0; }"
-            "QLabel#RecentTiffHint { color: rgba(224, 231, 242, 175); "
+            "QLabel#RecentTiffHint { color: palette(windowText); "
             "font-size: 13px; background: transparent; border: 0; }"
             "QPushButton#RecentTiffButton { text-align: left; padding: 10px 16px; "
             "background: rgba(57, 65, 82, 118); border: 1px solid rgba(224, 232, 245, 92); "
-            "border-radius: 10px; color: #f7f5ff; font-weight: 600; }"
+            "border-radius: 10px; color: palette(buttonText); font-weight: 600; }"
             "QPushButton#RecentTiffButton[nativeGlassActive=\"true\"] { "
             "background: rgba(28, 35, 48, 34); border-color: rgba(244, 248, 255, 118); }"
             "QPushButton#RecentTiffButton:hover { background: rgba(112, 88, 170, 205); "
@@ -5685,10 +5685,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "QFrame#VoxelDisplayPanel[nativeGlassActive=\"true\"] { "
             "background: rgba(20, 24, 34, 10); "
             "border: 1px solid rgba(244, 248, 255, 118); } "
-            "QLabel, QCheckBox { color: rgba(247, 249, 252, 238); } "
-            "QLineEdit { color: rgba(247, 249, 252, 238); background: rgba(5, 8, 14, 118); "
+            "QLabel, QCheckBox { color: palette(windowText); } "
+            "QLineEdit { color: palette(text); background: palette(base); "
             "border: 1px solid rgba(235, 241, 249, 52); border-radius: 6px; padding: 4px 7px; } "
-            "QPushButton { color: rgba(247, 249, 252, 238); "
+            "QPushButton { color: palette(buttonText); "
             "background-color: rgba(76, 86, 103, 122); "
             "border: 1px solid rgba(235, 241, 249, 62); border-radius: 6px; "
             "padding: 3px 9px; font-weight: 500; } "
@@ -5981,8 +5981,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "QFrame#DatasetDisplayPanel[nativeGlassActive=\"true\"] { "
             "background: rgba(16, 21, 30, 8); "
             "border: 1px solid rgba(244, 248, 255, 104); } "
-            "QLabel { color: rgba(247, 249, 252, 235); background: transparent; } "
-            "QPushButton { color: rgba(247, 249, 252, 238); "
+            "QLabel { color: palette(windowText); background: transparent; } "
+            "QPushButton { color: palette(buttonText); "
             "background-color: rgba(76, 86, 103, 115); "
             "border: 1px solid rgba(235, 241, 249, 58); border-radius: 6px; "
             "padding: 3px 9px; font-weight: 600; } "
@@ -6163,9 +6163,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for step_button in (self.sequence_previous_button, self.sequence_next_button):
             step_button.setProperty("nativeGlassCornerRadius", 16.0)
             step_button.setProperty("nativeGlassTintAlpha", 0.13)
+            step_button.setProperty("deferNativeGlassUntilVisible", True)
             self._prepare_native_glass_control(step_button)
         self.sequence_play_button.setProperty("nativeGlassCornerRadius", 27.0)
         self.sequence_play_button.setProperty("nativeGlassTintAlpha", 0.16)
+        self.sequence_play_button.setProperty("deferNativeGlassUntilVisible", True)
         self._prepare_native_glass_control(self.sequence_play_button)
         navigation_layout.addWidget(self.sequence_previous_button)
         navigation_layout.addWidget(self.sequence_play_button)
@@ -6606,11 +6608,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _remove_initializer_recovery_draft(self) -> None:
         path = self._initializer_recovery_path()
+        started = time.perf_counter()
+        removed = path.is_file()
         try:
             path.unlink(missing_ok=True)
         except OSError as exc:
             self._log_napari_error("remove_initializer_recovery_draft", exc)
+            removed = False
         self._last_recovery_draft_fingerprint = ""
+        print(
+            f"[initializer-recovery] discard removed={int(removed)} "
+            f"elapsed={time.perf_counter() - started:.4f}s",
+            file=sys.stderr,
+            flush=True,
+        )
 
     def _flush_initializer_recovery_draft(self, *, force: bool = False) -> bool:
         """Atomically replace the draft only after a meaningful unsaved edit."""
@@ -9709,9 +9720,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # Never carry an editable CSV across this boundary or reload a saved path.
         if self.annotation_source_path.text().strip().lower().endswith(".csv"):
             self._unload_annotation_source()
-        drosophila = is_drosophila_embryo_path(path)
+        # Annotation matching is an optional review filter which deliberately
+        # keeps only one detection per reference label.  Never enable it from a
+        # dataset path: doing so hid valid Cell Lumen centers while the complete
+        # FineShape label volume stayed visible, making models appear to have no
+        # center.  Users may still opt in explicitly after selecting annotations.
         self.annotation_match_checkbox.blockSignals(True)
-        self.annotation_match_checkbox.setChecked(drosophila)
+        self.annotation_match_checkbox.setChecked(False)
         self.annotation_match_checkbox.blockSignals(False)
         self._update_annotation_source_status()
 
@@ -11332,23 +11347,47 @@ class InitialStateBuilder(QtWidgets.QWidget):
                                 "FineShape V3 was enabled but "
                                 "instance_surface_sources_v3.npz is missing."
                             )
-                        surface_mesh = (
-                            build_fine_topology_instance_continuous_bound_v3_surface_mesh(
+                        try:
+                            surface_mesh = (
+                                build_fine_topology_instance_continuous_bound_v3_surface_mesh(
+                                    surface_labels,
+                                    spacing,
+                                    sidecar_path,
+                                    step_size=spec.surface_step_size,
+                                    z_upsample_factor=(
+                                        spec.multi_instance_surface_z_upsample_factor
+                                    ),
+                                    interpolation_order=(
+                                        spec.multi_instance_surface_interpolation_order
+                                    ),
+                                    smoothing_microns=(
+                                        spec.multi_instance_surface_smoothing_microns
+                                    ),
+                                )
+                            )
+                        except ValueError as exc:
+                            if "continuous ownership would exceed 768 MiB" not in str(exc):
+                                raise
+                            # Very deep or wide volumes can make the global V3
+                            # ownership grid larger than its fixed safety limit.
+                            # Keep every scientific instance and build each label
+                            # in its own compact ROI instead of dropping the whole
+                            # surface layer. This is a display-only lower-detail
+                            # fallback; instance_labels.tif and center CSV stay
+                            # untouched and low-density data still uses V3.
+                            self._append_auto_log(
+                                "FineShape V3 display exceeded its memory guard; "
+                                "building all instance surfaces from compact label ROIs instead."
+                            )
+                            surface_mesh = build_fine_topology_instance_surface_mesh(
                                 surface_labels,
                                 spacing,
-                                sidecar_path,
                                 step_size=spec.surface_step_size,
-                                z_upsample_factor=(
-                                    spec.multi_instance_surface_z_upsample_factor
-                                ),
-                                interpolation_order=(
-                                    spec.multi_instance_surface_interpolation_order
-                                ),
-                                smoothing_microns=(
-                                    spec.multi_instance_surface_smoothing_microns
-                                ),
+                                subvoxel_enabled=False,
+                                z_upsample_factor=1,
+                                interpolation_order=1,
+                                smoothing_microns=0.0,
                             )
-                        )
                     else:
                         surface_mesh = build_fine_topology_instance_surface_mesh(
                             surface_labels,
@@ -13302,6 +13341,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         result, attempts = self._native_glass_controls.get(control, (0, 0))
         if result in (1, 2) or attempts >= 3:
             return
+        if bool(control.property("deferNativeGlassUntilVisible")) and not control.isVisible():
+            return
         if not control.isVisible() and not (allow_hidden and not control.isHidden()):
             return
         if not allow_hidden and not self.isVisible():
@@ -13482,10 +13523,35 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
         self._schedule_glass_diagnostic_burst("initializer-after-show")
 
-    def _schedule_glass_diagnostic_burst(self, reason: str) -> None:
-        """Trace live Cocoa/Qt hierarchy changes for several seconds."""
+    def refresh_native_glass_materials(self) -> None:
+        """Recreate visible glass after system appearance or canvas changes."""
 
-        if not os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+        self._remove_initializer_overlay_glass()
+        self._remove_native_glass_controls()
+
+        def install_visible() -> None:
+            if not self.isVisible():
+                return
+            if self.voxel_display_panel.isVisible():
+                self._install_voxel_display_native_glass()
+            if self.dataset_display_panel.isVisible():
+                self._install_dataset_display_native_glass()
+            if self.recent_tiff_panel.isVisible():
+                self._install_recent_tiff_native_glass()
+            if self.sequence_controls.isVisible():
+                self._install_sequence_native_glass()
+            self._install_native_glass_controls()
+            self.update()
+
+        QtCore.QTimer.singleShot(0, install_visible)
+
+    def _schedule_glass_diagnostic_burst(self, reason: str) -> None:
+        """Trace Cocoa hierarchy only during an explicitly requested debug run."""
+
+        diagnostics_enabled = os.environ.get(
+            "CELL_GENESIS_GLASS_DIAGNOSTICS", ""
+        ).strip().lower() in {"1", "true", "yes", "on"}
+        if not diagnostics_enabled or not os.environ.get("CELL_GENESIS_APP_CONTENTS"):
             return
         self._glass_diagnostic_generation += 1
         generation = self._glass_diagnostic_generation
@@ -15844,7 +15910,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # The Vispy native view is inserted after the overlay materials.
             # Resync now so every blur sibling moves above the new canvas and
             # remains directly below its Qt text/control host.
-            self.synchronize_native_glass_after_show()
+            self.refresh_native_glass_materials()
             self._schedule_glass_diagnostic_burst("napari-canvas-installed")
         except Exception as exc:
             self._log_napari_error("_install_napari_rotation_canvas_filter", exc)
