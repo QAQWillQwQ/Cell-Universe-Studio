@@ -70,7 +70,7 @@ LIGHT_THEME = Theme(
     button_hover="#edf3ff",
     danger="#c93535",
     log_bg="#f7f9fd",
-    canvas_bg="#05070d",
+    canvas_bg="#e8edf6",
 )
 
 
@@ -93,17 +93,41 @@ def _palette(theme: Theme) -> QtGui.QPalette:
 
 def stylesheet(theme: Theme) -> str:
     if theme.name == "light":
-        glass_panel = "rgba(246, 249, 255, 168)"
-        glass_panel_active = "rgba(246, 249, 255, 62)"
+        workspace_wash = (
+            "qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(249, 247, 255, 224), "
+            "stop:0.48 rgba(237, 246, 255, 218), "
+            "stop:1 rgba(239, 251, 247, 224))"
+        )
+        glass_panel = "rgba(238, 233, 252, 210)"
+        glass_panel_active = "rgba(235, 227, 252, 92)"
         glass_border = "rgba(72, 91, 123, 82)"
         glass_border_active = "rgba(255, 255, 255, 178)"
-        backdrop_tint = "rgba(239, 245, 255, 82)"
-        backdrop_tint_active = "rgba(239, 245, 255, 24)"
+        backdrop_tint = "rgba(246, 249, 255, 238)"
+        backdrop_tint_active = "rgba(246, 249, 255, 182)"
         native_control_bg = "rgba(250, 252, 255, 38)"
         native_control_hover = "rgba(255, 255, 255, 82)"
         native_control_border = "rgba(52, 68, 92, 105)"
         native_control_hover_border = "rgba(31, 53, 86, 165)"
+        voxel_panel = "rgba(224, 211, 248, 218)"
+        voxel_panel_active = "rgba(220, 204, 248, 92)"
+        dataset_panel = "rgba(209, 229, 251, 218)"
+        dataset_panel_active = "rgba(199, 222, 250, 86)"
+        sequence_panel = "rgba(224, 216, 247, 218)"
+        sequence_panel_active = "rgba(218, 207, 246, 88)"
+        overlay_border = "rgba(77, 91, 121, 112)"
+        overlay_border_active = "rgba(255, 255, 255, 205)"
+        overlay_button = "rgba(236, 241, 250, 185)"
+        overlay_button_active = "rgba(247, 249, 255, 72)"
+        overlay_button_hover = "rgba(255, 255, 255, 205)"
+        advanced_panel = "rgba(239, 242, 250, 138)"
     else:
+        workspace_wash = (
+            "qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(4, 6, 12, 84), "
+            "stop:0.52 rgba(8, 7, 18, 78), "
+            "stop:1 rgba(3, 10, 14, 88))"
+        )
         glass_panel = "rgba(15, 20, 34, 142)"
         glass_panel_active = "rgba(15, 20, 34, 38)"
         glass_border = "rgba(235, 242, 255, 78)"
@@ -114,10 +138,26 @@ def stylesheet(theme: Theme) -> str:
         native_control_hover = "rgba(72, 88, 112, 65)"
         native_control_border = "rgba(244, 248, 255, 118)"
         native_control_hover_border = "rgba(255, 255, 255, 170)"
+        voxel_panel = "rgba(31, 24, 48, 196)"
+        voxel_panel_active = "rgba(20, 24, 34, 28)"
+        dataset_panel = "rgba(25, 31, 52, 196)"
+        dataset_panel_active = "rgba(20, 25, 39, 26)"
+        sequence_panel = "rgba(24, 25, 48, 190)"
+        sequence_panel_active = "rgba(17, 22, 35, 25)"
+        overlay_border = "rgba(232, 239, 248, 108)"
+        overlay_border_active = "rgba(244, 248, 255, 126)"
+        overlay_button = "rgba(76, 86, 103, 122)"
+        overlay_button_active = "rgba(29, 37, 50, 34)"
+        overlay_button_hover = "rgba(93, 112, 140, 160)"
+        advanced_panel = "rgba(8, 13, 21, 88)"
     return f"""
     QMainWindow, QDialog {{
         background: {theme.window};
         color: {theme.text};
+    }}
+
+    QWidget#SharedWorkspaceSurface {{
+        background: {theme.window};
     }}
 
     QWidget {{
@@ -130,17 +170,17 @@ def stylesheet(theme: Theme) -> str:
 
     QScrollArea#ControlsScroll,
     QScrollArea[glassControlsScroll="true"] {{
-        background: transparent;
+        background: {theme.window};
         border: 0;
     }}
 
     QScrollArea#ControlsScroll > QWidget > QWidget,
     QScrollArea[glassControlsScroll="true"] > QWidget > QWidget {{
-        background: transparent;
+        background: {theme.window};
     }}
 
     QFrame#ControlPanel, QWidget#ControlPanelContents {{
-        background: transparent;
+        background: {theme.window};
     }}
 
     QFrame#ControlsHeader {{
@@ -390,7 +430,7 @@ def stylesheet(theme: Theme) -> str:
 
     QFrame#DatasetPreviewHost,
     QLabel#DatasetPreview {{
-        background: {theme.canvas_bg};
+        background: #05070b;
         border: 0;
         border-radius: 7px;
         color: {theme.muted};
@@ -455,7 +495,7 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QFrame#CreateDatasetCard:hover {{
-        background: rgba(61, 43, 88, 118);
+        background: {theme.accent_soft};
         border: 1px solid {theme.accent};
     }}
 
@@ -566,8 +606,151 @@ def stylesheet(theme: Theme) -> str:
         border: 0;
     }}
 
+    QFrame#SharedBackdropWash {{
+        background: {workspace_wash};
+        border: 0;
+    }}
+
     QFrame#SharedBackdropGlass[nativeGlassActive="true"] {{
         background: {backdrop_tint_active};
+    }}
+
+    QFrame#RecentTiffPanel {{
+        background: {glass_panel};
+        border: 1px solid {glass_border};
+        border-radius: 18px;
+    }}
+
+    QFrame#RecentTiffPanel[nativeGlassActive="true"] {{
+        background: {glass_panel_active};
+        border-color: {glass_border_active};
+    }}
+
+    QLabel#RecentTiffTitle {{
+        color: {theme.text};
+        font-size: 24px;
+        font-weight: 700;
+        background: transparent;
+        border: 0;
+    }}
+
+    QLabel#RecentTiffHint {{
+        color: {theme.muted};
+        font-size: 13px;
+        background: transparent;
+        border: 0;
+    }}
+
+    QToolButton#RecentTiffExpandButton {{
+        color: {theme.text};
+        background: {overlay_button};
+        border: 1px solid {overlay_border};
+        border-radius: 8px;
+        padding: 0;
+    }}
+
+    QPushButton#RecentTiffButton {{
+        text-align: left;
+        padding: 10px 16px;
+        background: {overlay_button};
+        border: 1px solid {overlay_border};
+        border-radius: 10px;
+        color: {theme.text};
+        font-weight: 600;
+    }}
+
+    QPushButton#RecentTiffButton[nativeGlassActive="true"] {{
+        background: {overlay_button_active};
+        border-color: {overlay_border_active};
+    }}
+
+    QPushButton#RecentTiffButton:hover {{
+        background: {overlay_button_hover};
+        border-color: {theme.accent};
+    }}
+
+    QFrame#VoxelDisplayPanel {{
+        background: {voxel_panel};
+        border: 1px solid {overlay_border};
+        border-radius: 12px;
+    }}
+
+    QFrame#VoxelDisplayPanel[nativeGlassActive="true"] {{
+        background: {voxel_panel_active};
+        border-color: {overlay_border_active};
+    }}
+
+    QFrame#DatasetDisplayPanel {{
+        background: {dataset_panel};
+        border: 1px solid {overlay_border};
+        border-radius: 11px;
+    }}
+
+    QFrame#DatasetDisplayPanel[nativeGlassActive="true"] {{
+        background: {dataset_panel_active};
+        border-color: {overlay_border_active};
+    }}
+
+    QWidget#SequenceControls {{
+        background: {sequence_panel};
+        border: 1px solid {overlay_border};
+        border-radius: 11px;
+    }}
+
+    QWidget#SequenceControls[nativeGlassActive="true"] {{
+        background: {sequence_panel_active};
+        border-color: {overlay_border_active};
+    }}
+
+    QFrame#VoxelDisplayPanel QLabel,
+    QFrame#VoxelDisplayPanel QCheckBox,
+    QFrame#DatasetDisplayPanel QLabel {{
+        color: {theme.text};
+        background: transparent;
+    }}
+
+    QFrame#VoxelDisplayPanel QLineEdit {{
+        color: {theme.text};
+        background: {theme.input_bg};
+        border: 1px solid {theme.border_strong};
+        border-radius: 6px;
+        padding: 4px 7px;
+    }}
+
+    QFrame#VoxelDisplayPanel QPushButton,
+    QFrame#DatasetDisplayPanel QPushButton {{
+        color: {theme.text};
+        background: {overlay_button};
+        border: 1px solid {overlay_border};
+        border-radius: 6px;
+        padding: 3px 9px;
+        font-weight: 500;
+    }}
+
+    QFrame#VoxelDisplayPanel QPushButton[nativeGlassActive="true"],
+    QFrame#DatasetDisplayPanel QPushButton[nativeGlassActive="true"] {{
+        background: {overlay_button_active};
+        border-color: {overlay_border_active};
+    }}
+
+    QFrame#VoxelDisplayPanel QPushButton:hover,
+    QFrame#DatasetDisplayPanel QPushButton:hover {{
+        background: {overlay_button_hover};
+        border-color: {theme.accent};
+    }}
+
+    QFrame#VoxelAdvancedSection {{
+        background: {advanced_panel};
+        border: 1px solid {overlay_border};
+        border-radius: 8px;
+    }}
+
+    QFrame#VoxelAdvancedSection QFrame#SectionHeader,
+    QFrame#VoxelAdvancedSection QWidget#SectionBody,
+    QScrollArea#VoxelDisplayScroll,
+    QScrollArea#VoxelDisplayScroll > QWidget > QWidget {{
+        background: transparent;
+        border: none;
     }}
 
     QStackedWidget#MainPageStack {{
@@ -622,6 +805,27 @@ def stylesheet(theme: Theme) -> str:
     QPushButton#CleanAutoButton:pressed {{
         background: #c56d00;
         border-color: #ffcc80;
+    }}
+
+    QPushButton#CompactStateToggle {{
+        color: rgba(255, 238, 238, 248);
+        background: rgba(181, 48, 57, 218);
+        border-color: rgba(255, 145, 151, 180);
+        border-radius: 12px;
+        padding: 2px 7px;
+        font-weight: 600;
+    }}
+
+    QPushButton#CompactStateToggle:checked {{
+        color: rgba(238, 255, 241, 250);
+        background: rgba(34, 152, 79, 225);
+        border-color: rgba(122, 240, 160, 190);
+    }}
+
+    QPushButton#CompactStateToggle:disabled {{
+        color: {theme.faint};
+        background: {theme.input_alt};
+        border-color: {theme.border};
     }}
 
     QToolButton#AutoDetectConfigMenu {{
@@ -932,6 +1136,9 @@ def stylesheet(theme: Theme) -> str:
 
 def apply_theme(app: QtWidgets.QApplication, theme_name: str) -> None:
     theme = DARK_THEME if theme_name.lower() == "dark" else LIGHT_THEME
+    # Native Cocoa material reads this resolved value too. Setting it here keeps
+    # main app, standalone workspaces, tests and manual overrides in one state.
+    app.setProperty("cellGenesisTheme", theme.name)
     app.setStyle("Fusion")
     app.setPalette(_palette(theme))
     app.setStyleSheet(stylesheet(theme))

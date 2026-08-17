@@ -66,6 +66,7 @@ def _load_bridge(widget: QtWidgets.QWidget):
             ctypes.c_double,
             ctypes.c_double,
             ctypes.c_double,
+            ctypes.c_int,
         ]
         bridge.CGSInstallGlass.restype = ctypes.c_int
         bridge.CGSRemoveGlass.argtypes = [ctypes.c_void_p]
@@ -75,7 +76,7 @@ def _load_bridge(widget: QtWidgets.QWidget):
         bridge.CGSDumpGlassDiagnostics.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         bridge.CGSDumpGlassDiagnostics.restype = None
         version = int(bridge.CGSGlassBridgeVersion())
-        if version != 5:
+        if version != 6:
             raise RuntimeError(f"unsupported bridge ABI version {version}")
     except Exception as exc:
         _report(widget, f"result=0 {type(exc).__name__}: {exc}")
@@ -136,6 +137,7 @@ def apply_macos_vibrancy(
                 float(tint_green),
                 float(tint_blue),
                 float(tint_alpha),
+                int(_app_uses_dark_theme(widget)),
             )
         )
         if result == 2:
@@ -148,6 +150,18 @@ def apply_macos_vibrancy(
     except Exception as exc:
         _report(widget, f"result=0 {type(exc).__name__}: {exc}")
         return 0
+
+
+def _app_uses_dark_theme(widget: QtWidgets.QWidget) -> bool:
+    """Use Studio theme, including manual override, for native material."""
+
+    app = QtWidgets.QApplication.instance()
+    if app is not None:
+        theme_name = str(app.property("cellGenesisTheme") or "").strip().lower()
+        if theme_name in {"dark", "light"}:
+            return theme_name == "dark"
+    color = widget.palette().color(QtGui.QPalette.Window)
+    return color.lightness() < 128
 
 
 def set_native_glass_state(widget: QtWidgets.QWidget, result: int) -> None:

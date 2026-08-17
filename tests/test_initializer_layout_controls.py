@@ -215,6 +215,35 @@ class InitializerLayoutControlTests(unittest.TestCase):
             bool(self.editor.sequence_play_button.property("deferNativeGlassUntilVisible"))
         )
 
+    def test_recent_tiff_history_is_collapsed_by_default(self) -> None:
+        self.assertTrue(self.editor.recent_tiff_details.isHidden())
+        self.assertFalse(self.editor.recent_tiff_expand_button.isChecked())
+        self.assertEqual(
+            self.editor.recent_tiff_expand_button.arrowType(),
+            QtCore.Qt.RightArrow,
+        )
+
+        self.editor.set_recent_tiff_expanded(True)
+
+        self.assertFalse(self.editor.recent_tiff_details.isHidden())
+        self.assertTrue(self.editor.recent_tiff_expand_button.isChecked())
+        self.assertEqual(
+            self.editor.recent_tiff_expand_button.arrowType(),
+            QtCore.Qt.DownArrow,
+        )
+
+    def test_initializer_glass_tints_follow_resolved_app_theme(self) -> None:
+        self.app.setProperty("cellGenesisTheme", "light")
+        self.assertEqual(
+            self.editor._overlay_glass_tint("voxel"),
+            (0.72, 0.62, 0.94, 0.34),
+        )
+        self.app.setProperty("cellGenesisTheme", "dark")
+        self.assertEqual(
+            self.editor._overlay_glass_tint("voxel"),
+            (0.22, 0.10, 0.36, 0.16),
+        )
+
     def test_hidden_sequence_lenses_are_not_installed_during_startup(self) -> None:
         button = self.editor.sequence_play_button
         self.assertFalse(button.isVisible())
@@ -367,6 +396,28 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(
             self.editor.auto_detect_button.text(),
             "Auto Detect FineShape 3D",
+        )
+
+    def test_ce_grouped_shape_wrapper_preserves_raw_centers_in_studio(self) -> None:
+        wrapper_path = (
+            Path(__file__).resolve().parents[2]
+            / "C++"
+            / "config"
+            / "C.elegans developing embryo"
+            / "cell_Luminate_BestYaml"
+            / "C_elegans_FineTopologyAdaptiveEvidenceGrouped_EXPERIMENTAL_v2.yaml"
+        )
+
+        spec = fine_topology_prototype_spec(wrapper_path)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertTrue(spec.reconciliation_enabled)
+        self.assertFalse(spec.reconciliation_diagnostic_only)
+        self.assertTrue(spec.reconciliation_apply_enabled)
+        self.assertTrue(spec.candidate_adaptive_evidence_controller_enabled)
+        self.assertAlmostEqual(
+            spec.candidate_adaptive_evidence_max_added_neighbor_overlap,
+            1.0,
         )
 
     def test_fine_topology_yaml_selects_the_opt_in_studio_mode(self) -> None:

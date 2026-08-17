@@ -5,7 +5,7 @@ APP_NAME="Cell Genesis Studio"
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_ROOT="$(cd "${APP_DIR}/.." && pwd)"
 APP_VERSION="${CELL_GENESIS_APP_VERSION:-0.1.1}"
-APP_BUILD_VERSION="${CELL_GENESIS_APP_BUILD_VERSION:-2}"
+APP_BUILD_VERSION="${CELL_GENESIS_APP_BUILD_VERSION:-5}"
 BUNDLE_DIR="${APP_DIR}/Dist/${APP_NAME}.app"
 CONTENTS_DIR="${BUNDLE_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
@@ -326,7 +326,7 @@ library_path = os.path.abspath(sys.argv[1])
 bridge = ctypes.CDLL(library_path)
 bridge.CGSGlassBridgeVersion.argtypes = []
 bridge.CGSGlassBridgeVersion.restype = ctypes.c_int
-if bridge.CGSGlassBridgeVersion() != 5:
+if bridge.CGSGlassBridgeVersion() != 6:
     raise SystemExit("The native macOS glass bridge returned an unexpected ABI version.")
 for symbol in (
     "CGSSystemUsesDarkAppearance",
@@ -657,6 +657,15 @@ fi
 
 codesign_native "${BUNDLE_DIR}"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "${BUNDLE_DIR}"
+
+# Refresh Launch Services after replacing an app at the same path. Otherwise
+# Finder can keep the old launcher metadata and report kLSNoExecutableErr even
+# though the rebuilt bundle already contains a valid Mach-O executable.
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [ -x "${LSREGISTER}" ]; then
+  "${LSREGISTER}" -f "${BUNDLE_DIR}" || \
+    echo "WARNING: Launch Services registration did not refresh." >&2
+fi
 
 echo "Created: ${BUNDLE_DIR}"
 echo "Bundled Cell Lumen backend: ${CELL_LUMEN_BACKEND}"

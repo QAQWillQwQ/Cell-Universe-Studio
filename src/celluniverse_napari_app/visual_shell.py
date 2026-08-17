@@ -18,8 +18,42 @@ BACKGROUND_VIDEO = BACKGROUND_DIR / "all_cells.mp4"
 BACKGROUND_GIF = BACKGROUND_DIR / "all_cells.gif"
 
 
+def _uses_dark_theme(widget: QtWidgets.QWidget) -> bool:
+    app = QtWidgets.QApplication.instance()
+    if app is not None:
+        name = str(app.property("cellGenesisTheme") or "").strip().lower()
+        if name in {"dark", "light"}:
+            return name == "dark"
+    return widget.palette().color(QtGui.QPalette.Window).lightness() < 128
+
+
+def _backdrop_glass_tint(widget: QtWidgets.QWidget) -> tuple[float, float, float, float]:
+    if _uses_dark_theme(widget):
+        return (0.05, 0.07, 0.13, 0.32)
+    # A bright milky base prevents the animated media's black letterbox from
+    # leaking through Light mode while the native material still refracts it.
+    return (0.94, 0.97, 1.00, 0.72)
+
+
+def _page_glass_tint(widget: QtWidgets.QWidget) -> tuple[float, float, float, float]:
+    if _uses_dark_theme(widget):
+        return (0.13, 0.13, 0.24, 0.16)
+    light_tints = {
+        "HomeCard": (0.73, 0.84, 1.00, 0.28),
+        "StorageManagerCard": (0.82, 0.74, 1.00, 0.28),
+        "CreateDatasetCard": (0.76, 0.87, 1.00, 0.26),
+        "AlgorithmControlsSurface": (0.77, 0.84, 1.00, 0.28),
+        "AlgorithmWorkspaceSurface": (0.82, 0.76, 1.00, 0.25),
+        "WebGLControlsSurface": (0.76, 0.89, 0.94, 0.28),
+        "WebGLWorkspaceSurface": (0.75, 0.84, 1.00, 0.25),
+        "VideoExportFormSurface": (0.84, 0.78, 1.00, 0.27),
+        "VideoExportOutputSurface": (0.74, 0.86, 1.00, 0.25),
+    }
+    return light_tints.get(widget.objectName(), (0.80, 0.84, 1.00, 0.26))
+
+
 class AnimatedCellBackdrop(QtWidgets.QWidget):
-    """One shared, hardware decoded background with a GIF fallback."""
+    """One shared animated background kept inside the normal Qt paint stack."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -34,33 +68,12 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._start_media()
 
     def _start_media(self) -> None:
-        # QtMultimedia can crash inside its platform backend when tests use the
-        # headless offscreen plugin. Real desktop builds never use this path.
+        # QVideoWidget becomes a separate native surface on macOS. That surface
+        # can jump above the Qt wash/glass layers and expose its black letterbox
+        # on Home and Gallery. One shared QMovie stays in the normal QWidget
+        # stack, so page backgrounds and theme changes remain deterministic.
         if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
             return
-        if BACKGROUND_VIDEO.is_file():
-            try:
-                from PyQt5 import QtMultimedia, QtMultimediaWidgets
-
-                self._video = QtMultimediaWidgets.QVideoWidget(self)
-                self._video.setAspectRatioMode(QtCore.Qt.KeepAspectRatioByExpanding)
-                self._player = QtMultimedia.QMediaPlayer(
-                    self, QtMultimedia.QMediaPlayer.VideoSurface
-                )
-                self._player.setVideoOutput(self._video)
-                self._player.setMedia(
-                    QtMultimedia.QMediaContent(
-                        QtCore.QUrl.fromLocalFile(str(BACKGROUND_VIDEO))
-                    )
-                )
-                self._player.mediaStatusChanged.connect(self._media_status_changed)
-                self._player.error.connect(self._activate_gif_fallback)
-                self._player.play()
-                self._fallback.hide()
-                return
-            except Exception:
-                self._player = None
-                self._video = None
         self._activate_gif_fallback()
 
     def _activate_gif_fallback(self, *_args) -> None:
@@ -125,6 +138,9 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         super().__init__(parent)
         self.setObjectName("SharedWorkspaceSurface")
         self.backdrop = AnimatedCellBackdrop(self)
+        self.wash = QtWidgets.QFrame(self)
+        self.wash.setObjectName("SharedBackdropWash")
+        self.wash.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
         self.glass = QtWidgets.QFrame(self)
         self.glass.setObjectName("SharedBackdropGlass")
         self.glass.setAttribute(QtCore.Qt.WA_NativeWindow, True)
@@ -142,9 +158,11 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         super().resizeEvent(event)
         rect = self.rect()
         self.backdrop.setGeometry(rect)
+        self.wash.setGeometry(rect)
         self.glass.setGeometry(rect)
         self.pages.setGeometry(rect)
         self.backdrop.lower()
+        self.wash.raise_()
         self.glass.raise_()
         self.pages.raise_()
         if self._glass_result in (1, 2) and not synchronize_macos_vibrancy(self.glass):
@@ -163,15 +181,24 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
             or not os.environ.get("CELL_GENESIS_APP_CONTENTS")
         ):
             return
+        tint = _backdrop_glass_tint(self.glass)
         self._glass_result = apply_macos_vibrancy(
             self.glass,
             corner_radius=0.0,
-            tint_red=0.10,
-            tint_green=0.12,
-            tint_blue=0.22,
-            tint_alpha=0.24,
+            tint_red=tint[0],
+            tint_green=tint[1],
+            tint_blue=tint[2],
+            tint_alpha=tint[3],
         )
         set_native_glass_state(self.glass, self._glass_result)
+
+    def refresh_glass_material(self) -> None:
+        if self._glass_result in (1, 2):
+            remove_macos_vibrancy(self.glass)
+        self._glass_result = 0
+        set_native_glass_state(self.glass, 0)
+        self.glass.update()
+        QtCore.QTimer.singleShot(0, self._install_glass)
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         if self._glass_result:
@@ -213,13 +240,14 @@ class PageGlassController(QtCore.QObject):
             if self._results[widget] not in (1, 2):
                 result = 0
                 if os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+                    tint = _page_glass_tint(widget)
                     result = apply_macos_vibrancy(
                         widget,
                         corner_radius=14.0,
-                        tint_red=0.13,
-                        tint_green=0.13,
-                        tint_blue=0.24,
-                        tint_alpha=0.12,
+                        tint_red=tint[0],
+                        tint_green=tint[1],
+                        tint_blue=tint[2],
+                        tint_alpha=tint[3],
                     )
                 self._results[widget] = result
                 set_native_glass_state(widget, result)

@@ -863,13 +863,17 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         toolbar = getattr(self, "appearance_toolbar", None)
         if toolbar is None or not self.isVisible() or not toolbar.isVisible():
             return
+        if self._effective_theme_name == "light":
+            tint = (0.94, 0.97, 1.00, 0.54)
+        else:
+            tint = (0.12, 0.10, 0.18, 0.14)
         self._top_native_glass_result = apply_macos_vibrancy(
             toolbar,
             corner_radius=0.0,
-            tint_red=0.12,
-            tint_green=0.10,
-            tint_blue=0.18,
-            tint_alpha=0.10,
+            tint_red=tint[0],
+            tint_green=tint[1],
+            tint_blue=tint[2],
+            tint_alpha=tint[3],
         )
 
     def _remove_top_navigation_glass(self) -> None:
@@ -886,6 +890,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             return
         self._remove_top_navigation_glass()
         self._page_glass.remove_all()
+        workspace_surface = getattr(self, "workspace_surface", None)
+        if workspace_surface is not None:
+            workspace_surface.refresh_glass_material()
         current_page = self.pages.currentWidget()
         if current_page is not None:
             self._page_glass.prepare_page(current_page)

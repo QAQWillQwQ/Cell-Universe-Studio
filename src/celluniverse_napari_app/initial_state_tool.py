@@ -2637,6 +2637,12 @@ class SequenceTimelineSlider(WheelSafeSlider):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
         painter = QtGui.QPainter(self)
+        # This widget paints over translucent native glass. Clear its previous
+        # backing-store pixels first or the old value bubble remains visible
+        # after the handle moves (for example both frame 0 and frame 7).
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
+        painter.fillRect(self.rect(), QtCore.Qt.transparent)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         left, right, track_y = self._track_geometry()
         active = self.palette().color(QtGui.QPalette.Highlight)
@@ -2703,13 +2709,9 @@ class SequenceTimelineSlider(WheelSafeSlider):
         edge_font.setBold(True)
         painter.setFont(edge_font)
         painter.setPen(text)
-        start_text = str(self.displayed_frame_number(self.minimum()))
         end_text = str(self.displayed_frame_number(self.maximum()))
-        painter.drawText(
-            QtCore.QRectF(left - 24.0, track_y - 8.0, 48.0, 16.0),
-            QtCore.Qt.AlignHCenter | QtCore.Qt.AlignVCenter,
-            start_text,
-        )
+        # The moving bubble already shows the current frame. Drawing minimum at
+        # the same x position left a second stale-looking "0" after dragging.
         painter.drawText(
             QtCore.QRectF(right - 24.0, track_y - 8.0, 48.0, 16.0),
             QtCore.Qt.AlignHCenter | QtCore.Qt.AlignVCenter,
@@ -5591,42 +5593,49 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.recent_tiff_panel.setAutoFillBackground(False)
         self.recent_tiff_panel.setMinimumWidth(620)
         self.recent_tiff_panel.setMaximumWidth(820)
-        self.recent_tiff_panel.setStyleSheet(
-            "QFrame#RecentTiffPanel { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-            "stop:0 rgba(43, 50, 64, 68), stop:0.5 rgba(13, 19, 29, 46), "
-            "stop:1 rgba(38, 30, 54, 62)); "
-            "border: 1px solid rgba(232, 239, 248, 108); border-radius: 18px; }"
-            "QFrame#RecentTiffPanel[nativeGlassActive=\"true\"] { "
-            "background: rgba(20, 24, 34, 10); "
-            "border: 1px solid rgba(244, 248, 255, 126); }"
-            "QLabel#RecentTiffTitle { color: palette(windowText); font-size: 24px; "
-            "font-weight: 700; background: transparent; border: 0; }"
-            "QLabel#RecentTiffHint { color: palette(windowText); "
-            "font-size: 13px; background: transparent; border: 0; }"
-            "QPushButton#RecentTiffButton { text-align: left; padding: 10px 16px; "
-            "background: rgba(57, 65, 82, 118); border: 1px solid rgba(224, 232, 245, 92); "
-            "border-radius: 10px; color: palette(buttonText); font-weight: 600; }"
-            "QPushButton#RecentTiffButton[nativeGlassActive=\"true\"] { "
-            "background: rgba(28, 35, 48, 34); border-color: rgba(244, 248, 255, 118); }"
-            "QPushButton#RecentTiffButton:hover { background: rgba(112, 88, 170, 205); "
-            "border-color: rgba(210, 194, 255, 150); }"
-            "QPushButton#RecentTiffButton:disabled { color: rgba(220, 220, 228, 100); "
-            "background: rgba(55, 58, 68, 120); border-color: rgba(150, 150, 160, 45); }"
-        )
+        # Theme owns the complete panel style. Keeping a dark local stylesheet here
+        # made System/Light switch only recolor part of the initializer.
+        self.recent_tiff_panel.setStyleSheet("")
         recent_panel_layout = QtWidgets.QVBoxLayout(self.recent_tiff_panel)
         recent_panel_layout.setContentsMargins(24, 22, 24, 24)
         recent_panel_layout.setSpacing(10)
-        recent_panel_layout.addWidget(self.workspace_status)
+        recent_header = QtWidgets.QWidget(self.recent_tiff_panel)
+        recent_header_layout = QtWidgets.QHBoxLayout(recent_header)
+        recent_header_layout.setContentsMargins(0, 0, 0, 0)
+        recent_header_layout.setSpacing(8)
+        recent_header_layout.addWidget(self.workspace_status, 1)
+        self.recent_tiff_expand_button = QtWidgets.QToolButton(recent_header)
+        self.recent_tiff_expand_button.setObjectName("RecentTiffExpandButton")
+        self.recent_tiff_expand_button.setCheckable(True)
+        self.recent_tiff_expand_button.setFixedSize(30, 30)
+        self.recent_tiff_expand_button.setToolTip("Show recent TIFF history")
+        recent_header_layout.addWidget(self.recent_tiff_expand_button)
+        recent_panel_layout.addWidget(recent_header)
+        self.recent_tiff_details = QtWidgets.QWidget(self.recent_tiff_panel)
+        recent_details_layout = QtWidgets.QVBoxLayout(self.recent_tiff_details)
+        recent_details_layout.setContentsMargins(0, 0, 0, 0)
+        recent_details_layout.setSpacing(10)
         recent_hint = QtWidgets.QLabel(
             "Open a recent TIFF frame or sequence. You can also drag TIFF data anywhere here."
         )
         recent_hint.setObjectName("RecentTiffHint")
         recent_hint.setAlignment(QtCore.Qt.AlignCenter)
         recent_hint.setWordWrap(True)
-        recent_panel_layout.addWidget(recent_hint)
+        recent_details_layout.addWidget(recent_hint)
+        recent_list_host = QtWidgets.QWidget(self.recent_tiff_details)
         self.recent_tiff_list_layout = QtWidgets.QVBoxLayout()
+        self.recent_tiff_list_layout.setContentsMargins(0, 0, 0, 0)
         self.recent_tiff_list_layout.setSpacing(8)
-        recent_panel_layout.addLayout(self.recent_tiff_list_layout)
+        recent_list_host.setLayout(self.recent_tiff_list_layout)
+        recent_details_layout.addWidget(recent_list_host)
+        recent_panel_layout.addWidget(self.recent_tiff_details)
+        recent_expanded = str(
+            self.settings.value("initializer/recent_tiff_expanded", "false")
+        ).lower() not in {"0", "false", "no"}
+        self.recent_tiff_expand_button.toggled.connect(
+            self.set_recent_tiff_expanded
+        )
+        self.set_recent_tiff_expanded(recent_expanded, persist=False)
         empty_page_layout.addWidget(self.recent_tiff_panel, 0, QtCore.Qt.AlignCenter)
         empty_page_layout.addStretch(1)
         self.viewer_host_layout.addWidget(self.workspace_empty_page, 1)
@@ -5676,53 +5685,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
         except (TypeError, ValueError):
             self._voxel_panel_user_height = None
-        self.voxel_display_panel.setStyleSheet(
-            "QFrame#VoxelDisplayPanel { "
-            "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-            "stop:0 rgba(43, 50, 64, 38), stop:0.5 rgba(13, 19, 29, 24), "
-            "stop:1 rgba(38, 30, 54, 34)); "
-            "border: 1px solid rgba(232, 239, 248, 108); border-radius: 12px; } "
-            "QFrame#VoxelDisplayPanel[nativeGlassActive=\"true\"] { "
-            "background: rgba(20, 24, 34, 10); "
-            "border: 1px solid rgba(244, 248, 255, 118); } "
-            "QLabel, QCheckBox { color: palette(windowText); } "
-            "QLineEdit { color: palette(text); background: palette(base); "
-            "border: 1px solid rgba(235, 241, 249, 52); border-radius: 6px; padding: 4px 7px; } "
-            "QPushButton { color: palette(buttonText); "
-            "background-color: rgba(76, 86, 103, 122); "
-            "border: 1px solid rgba(235, 241, 249, 62); border-radius: 6px; "
-            "padding: 3px 9px; font-weight: 500; } "
-            "QPushButton:hover { background-color: rgba(93, 112, 140, 160); }"
-            "QPushButton[nativeGlassActive=\"true\"] { "
-            "background-color: rgba(29, 37, 50, 34); "
-            "border-color: rgba(244, 248, 255, 112); } "
-            "QPushButton[nativeGlassActive=\"true\"]:hover { "
-            "background-color: rgba(67, 82, 105, 66); } "
-            "QPushButton#CompactStateToggle { color: rgba(255, 238, 238, 248); "
-            "background-color: rgba(181, 48, 57, 218); border-color: rgba(255, 145, 151, 180); "
-            "border-radius: 12px; padding: 2px 7px; font-weight: 600; } "
-            "QPushButton#CompactStateToggle:checked { color: rgba(238, 255, 241, 250); "
-            "background-color: rgba(34, 152, 79, 225); border-color: rgba(122, 240, 160, 190); } "
-            "QPushButton#CompactStateToggle:disabled { color: rgba(231, 235, 241, 125); "
-            "background-color: rgba(90, 96, 107, 145); border-color: rgba(215, 222, 233, 55); } "
-            "QPushButton#AutoDetectButton { color: white; "
-            "background-color: rgba(119, 41, 225, 205); "
-            "border-color: rgba(207, 161, 255, 175); } "
-            "QPushButton#AutoDetectButton:hover { background-color: rgba(137, 62, 238, 225); } "
-            "QPushButton#CleanAutoButton { color: rgba(25, 20, 12, 245); "
-            "background-color: rgba(255, 151, 0, 215); "
-            "border-color: rgba(255, 221, 159, 190); } "
-            "QPushButton#CleanAutoButton:hover { background-color: rgba(255, 169, 25, 232); } "
-            "QFrame#VoxelAdvancedSection { "
-            "background-color: rgba(8, 13, 21, 88); "
-            "border: 1px solid rgba(232, 239, 248, 35); border-radius: 8px; } "
-            "QFrame#VoxelAdvancedSection QFrame#SectionHeader { "
-            "background: transparent; border: none; } "
-            "QFrame#VoxelAdvancedSection QWidget#SectionBody { "
-            "background: transparent; border: none; }"
-            "QScrollArea#VoxelDisplayScroll, QScrollArea#VoxelDisplayScroll > QWidget > QWidget { "
-            "background: transparent; border: none; }"
-        )
+        self.voxel_display_panel.setStyleSheet("")
         if sys.platform != "darwin":
             voxel_panel_shadow = QtWidgets.QGraphicsDropShadowEffect(
                 self.voxel_display_panel
@@ -5972,28 +5935,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.dataset_display_panel.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
         self.dataset_display_panel.setAutoFillBackground(False)
         self.dataset_display_panel.setFixedWidth(370)
-        self.dataset_display_panel.setStyleSheet(
-            "QFrame#DatasetDisplayPanel { "
-            "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-            "stop:0 rgba(35, 43, 56, 30), stop:0.52 rgba(17, 23, 33, 18), "
-            "stop:1 rgba(29, 35, 48, 26)); "
-            "border: 1px solid rgba(232, 239, 248, 76); border-radius: 11px; } "
-            "QFrame#DatasetDisplayPanel[nativeGlassActive=\"true\"] { "
-            "background: rgba(16, 21, 30, 8); "
-            "border: 1px solid rgba(244, 248, 255, 104); } "
-            "QLabel { color: palette(windowText); background: transparent; } "
-            "QPushButton { color: palette(buttonText); "
-            "background-color: rgba(76, 86, 103, 115); "
-            "border: 1px solid rgba(235, 241, 249, 58); border-radius: 6px; "
-            "padding: 3px 9px; font-weight: 600; } "
-            "QPushButton:hover { background-color: rgba(93, 112, 140, 155); } "
-            "QPushButton:pressed { background-color: rgba(54, 68, 91, 180); }"
-            "QPushButton[nativeGlassActive=\"true\"] { "
-            "background-color: rgba(29, 37, 50, 34); "
-            "border-color: rgba(244, 248, 255, 108); } "
-            "QPushButton[nativeGlassActive=\"true\"]:hover { "
-            "background-color: rgba(67, 82, 105, 66); }"
-        )
+        self.dataset_display_panel.setStyleSheet("")
         panel_shadow = QtWidgets.QGraphicsDropShadowEffect(self.dataset_display_panel)
         panel_shadow.setBlurRadius(22.0)
         panel_shadow.setOffset(0.0, 5.0)
@@ -6130,13 +6072,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_controls.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         self.sequence_controls.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
         self.sequence_controls.setAutoFillBackground(False)
-        self.sequence_controls.setStyleSheet(
-            "QWidget#SequenceControls { "
-            "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-            "stop:0 rgba(17, 24, 35, 28), stop:0.5 rgba(11, 16, 25, 18), "
-            "stop:1 rgba(28, 34, 46, 25)); "
-            "border: 1px solid rgba(236, 242, 250, 68); border-radius: 11px; }"
-        )
+        self.sequence_controls.setStyleSheet("")
         sequence_shadow = QtWidgets.QGraphicsDropShadowEffect(self.sequence_controls)
         sequence_shadow.setBlurRadius(22.0)
         sequence_shadow.setOffset(0.0, 4.0)
@@ -7313,6 +7249,32 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 }
             )
         return entries[:RECENT_TIFF_LIMIT]
+
+    def set_recent_tiff_expanded(
+        self,
+        expanded: bool,
+        *,
+        persist: bool = True,
+    ) -> None:
+        """Show recent paths only when user asks for them."""
+
+        expanded = bool(expanded)
+        if hasattr(self, "recent_tiff_details"):
+            self.recent_tiff_details.setVisible(expanded)
+        if hasattr(self, "recent_tiff_expand_button"):
+            button = self.recent_tiff_expand_button
+            button.blockSignals(True)
+            button.setChecked(expanded)
+            button.setArrowType(
+                QtCore.Qt.DownArrow if expanded else QtCore.Qt.RightArrow
+            )
+            button.setToolTip(
+                "Hide recent TIFF history" if expanded else "Show recent TIFF history"
+            )
+            button.blockSignals(False)
+        if persist:
+            self.settings.setValue("initializer/recent_tiff_expanded", expanded)
+            self.settings.sync()
 
     def _store_recent_tiff_entries(self, entries: list[dict[str, object]]) -> None:
         self.settings.setValue(
@@ -13294,6 +13256,33 @@ class InitialStateBuilder(QtWidgets.QWidget):
         elif visible:
             QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
 
+    @staticmethod
+    def _uses_dark_theme() -> bool:
+        app = QtWidgets.QApplication.instance()
+        if app is None:
+            return True
+        configured = str(app.property("cellGenesisTheme") or "").lower()
+        if configured in {"dark", "light"}:
+            return configured == "dark"
+        return app.palette().color(QtGui.QPalette.Window).lightnessF() < 0.5
+
+    def _overlay_glass_tint(self, surface: str) -> tuple[float, float, float, float]:
+        if self._uses_dark_theme():
+            return {
+                "voxel": (0.22, 0.10, 0.36, 0.16),
+                "dataset": (0.10, 0.16, 0.25, 0.10),
+                "recent": (0.22, 0.10, 0.36, 0.16),
+                "sequence": (0.08, 0.12, 0.22, 0.08),
+                "control": (0.14, 0.17, 0.23, 0.20),
+            }.get(surface, (0.14, 0.17, 0.23, 0.20))
+        return {
+            "voxel": (0.72, 0.62, 0.94, 0.34),
+            "dataset": (0.68, 0.82, 0.98, 0.32),
+            "recent": (0.77, 0.68, 0.96, 0.34),
+            "sequence": (0.72, 0.68, 0.94, 0.30),
+            "control": (0.88, 0.92, 1.00, 0.30),
+        }.get(surface, (0.88, 0.92, 1.00, 0.30))
+
     def _install_voxel_display_native_glass(self, allow_hidden: bool = False) -> None:
         """Attach packaged macOS glass after the native overlay has a parent view."""
 
@@ -13307,7 +13296,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._voxel_native_glass_attempts >= 3:
             return
         self._voxel_native_glass_attempts += 1
-        self._voxel_native_glass_result = apply_macos_vibrancy(panel)
+        tint = self._overlay_glass_tint("voxel")
+        self._voxel_native_glass_result = apply_macos_vibrancy(
+            panel,
+            corner_radius=13.0,
+            tint_red=tint[0],
+            tint_green=tint[1],
+            tint_blue=tint[2],
+            tint_alpha=tint[3],
+        )
         set_native_glass_state(panel, self._voxel_native_glass_result)
         if (
             self._voxel_native_glass_result == 0
@@ -13355,13 +13352,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if requested_radius is not None
             else max(6.0, min(12.0, float(control.height()) * 0.28))
         )
-        tint_alpha = float(requested_alpha) if requested_alpha is not None else 0.20
+        theme_tint = self._overlay_glass_tint("control")
+        requested_tint_alpha = (
+            float(requested_alpha) if requested_alpha is not None else theme_tint[3]
+        )
+        tint_alpha = (
+            requested_tint_alpha
+            if self._uses_dark_theme()
+            else max(theme_tint[3], requested_tint_alpha)
+        )
         result = apply_macos_vibrancy(
             control,
             corner_radius=corner_radius,
-            tint_red=0.14,
-            tint_green=0.17,
-            tint_blue=0.23,
+            tint_red=theme_tint[0],
+            tint_green=theme_tint[1],
+            tint_blue=theme_tint[2],
             tint_alpha=tint_alpha,
         )
         self._native_glass_controls[control] = (result, attempts)
@@ -13423,7 +13428,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "_dataset_display_native_glass_attempts",
             self._install_dataset_display_native_glass,
             corner_radius=13.0,
-            tint=(0.10, 0.16, 0.25, 0.10),
+            tint=self._overlay_glass_tint("dataset"),
             allow_hidden=allow_hidden,
         )
 
@@ -13434,7 +13439,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "_recent_tiff_native_glass_attempts",
             self._install_recent_tiff_native_glass,
             corner_radius=18.0,
-            tint=(0.22, 0.10, 0.36, 0.16),
+            tint=self._overlay_glass_tint("recent"),
             allow_hidden=allow_hidden,
         )
 
@@ -13456,7 +13461,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "_sequence_native_glass_attempts",
             self._install_sequence_native_glass,
             corner_radius=12.0,
-            tint=(0.08, 0.12, 0.22, 0.08),
+            tint=self._overlay_glass_tint("sequence"),
             allow_hidden=allow_hidden,
         )
 

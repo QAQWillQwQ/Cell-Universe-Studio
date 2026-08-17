@@ -16,7 +16,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 import numpy as np
 import tifffile
-from qtpy import QtCore, QtTest, QtWidgets
+from qtpy import QtCore, QtGui, QtTest, QtWidgets
 
 from celluniverse_napari_app.initial_state_tool import (
     InitialStateBuilder,
@@ -451,6 +451,29 @@ class TiffSequenceEditorTests(unittest.TestCase):
             self.assertGreater(slider.value(), 50)
             self.assertFalse(slider.isSliderDown())
             self.assertEqual(released, [True])
+        finally:
+            slider.close()
+
+    def test_timeline_repaint_clears_the_old_value_bubble(self) -> None:
+        slider = SequenceTimelineSlider()
+        slider.setRange(0, 29)
+        slider.set_frame_numbers(list(range(30)))
+        slider.resize(700, 46)
+        slider.show()
+        self.app.processEvents()
+        try:
+            slider.setValue(0)
+            slider.repaint()
+            self.app.processEvents()
+            slider.setValue(7)
+            slider.repaint()
+            self.app.processEvents()
+
+            image = slider.grab().toImage().convertToFormat(QtGui.QImage.Format_ARGB32)
+            old_bubble_pixel = QtGui.QColor(image.pixel(4, 6))
+            highlight = slider.palette().color(QtGui.QPalette.Highlight)
+            self.assertNotEqual(old_bubble_pixel.rgb(), highlight.rgb())
+            self.assertEqual(slider.displayed_frame_number(), 7)
         finally:
             slider.close()
 

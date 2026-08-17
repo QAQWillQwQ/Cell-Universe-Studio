@@ -88,7 +88,7 @@ static NSColor *CGSGlassTint(double red,
 
 __attribute__((visibility("default")))
 int CGSGlassBridgeVersion(void) {
-    return 5;
+    return 6;
 }
 
 __attribute__((visibility("default")))
@@ -279,7 +279,8 @@ int CGSInstallGlass(void *nativeView,
                     double red,
                     double green,
                     double blue,
-                    double alpha) {
+                    double alpha,
+                    int darkAppearance) {
     if (nativeView == NULL || ![NSThread isMainThread]) {
         return 0;
     }
@@ -301,6 +302,9 @@ int CGSInstallGlass(void *nativeView,
             );
 
             NSColor *tint = CGSGlassTint(red, green, blue, alpha);
+            NSAppearance *requestedAppearance = [NSAppearance appearanceNamed:
+                darkAppearance ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua
+            ];
             CGFloat radius = (CGFloat)fmax(0.0, cornerRadius);
             NSView *effect = nil;
             int materialKind = 0;
@@ -313,6 +317,7 @@ int CGSInstallGlass(void *nativeView,
                 NSVisualEffectView *blur =
                     [[NSVisualEffectView alloc] initWithFrame:host.frame];
                 blur.material = NSVisualEffectMaterialHUDWindow;
+                blur.appearance = requestedAppearance;
                 blur.blendingMode = NSVisualEffectBlendingModeWithinWindow;
                 blur.state = NSVisualEffectStateActive;
                 blur.wantsLayer = YES;
@@ -323,6 +328,7 @@ int CGSInstallGlass(void *nativeView,
                 NSGlassEffectView *glass =
                     [[NSGlassEffectView alloc] initWithFrame:blur.bounds];
                 glass.style = NSGlassEffectViewStyleRegular;
+                glass.appearance = requestedAppearance;
                 glass.cornerRadius = radius;
                 glass.tintColor = tint;
                 // NSGlassEffectView is documented as a container for one
@@ -342,6 +348,7 @@ int CGSInstallGlass(void *nativeView,
                 NSVisualEffectView *vibrancy =
                     [[NSVisualEffectView alloc] initWithFrame:host.frame];
                 vibrancy.material = NSVisualEffectMaterialHUDWindow;
+                vibrancy.appearance = requestedAppearance;
                 vibrancy.blendingMode = NSVisualEffectBlendingModeWithinWindow;
                 vibrancy.state = NSVisualEffectStateActive;
                 vibrancy.wantsLayer = YES;

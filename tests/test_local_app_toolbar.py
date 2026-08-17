@@ -148,6 +148,9 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.assertEqual(opened_pages, ["video"])
 
     def test_theme_selector_still_applies_both_themes(self) -> None:
+        dark_index = self.window.theme_combo.findData("dark")
+        self.window.theme_combo.setCurrentIndex(dark_index)
+        self.app.processEvents()
         self.assertEqual(
             self.app.palette().color(QtGui.QPalette.Window).name(),
             DARK_THEME.window,
@@ -162,6 +165,7 @@ class LocalAppToolbarTests(unittest.TestCase):
             self.app.palette().color(QtGui.QPalette.Window).name(),
             LIGHT_THEME.window,
         )
+        self.assertEqual(self.app.property("cellGenesisTheme"), "light")
 
     def test_system_theme_follows_current_macos_appearance(self) -> None:
         system_index = self.window.theme_combo.findData("system")
