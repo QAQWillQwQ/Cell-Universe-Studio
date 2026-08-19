@@ -500,20 +500,44 @@ class TiffSequenceEditorTests(unittest.TestCase):
         finally:
             slider.close()
 
-    def _count_highlight_pixels(
-        self,
-        image: QtGui.QImage,
-        highlight: QtGui.QColor,
-        body: QtCore.QRect,
-    ) -> int:
-        clipped = body.intersected(image.rect())
-        if clipped.isEmpty():
-            return 0
-        return sum(
-            QtGui.QColor(image.pixel(x, y)).rgb() == highlight.rgb()
-            for y in range(clipped.top(), clipped.bottom() + 1)
-            for x in range(clipped.left(), clipped.right() + 1)
-        )
+    def _build_timeline(self, parent=None):
+        slider = SequenceTimelineSlider(parent)
+        slider.setRange(0, 99)
+        slider.set_frame_numbers(list(range(100)))
+        return slider
+
+    def _grab_after_values(self, values, *, in_effect_parent: bool):
+        """Render a timeline that walked through `values`, ending on the last.
+
+        Returns the grabbed image of whichever widget actually owns the
+        composited surface, so a leftover from an earlier value shows up as a
+        pixel difference.
+        """
+
+        if in_effect_parent:
+            host = QtWidgets.QWidget()
+            layout = QtWidgets.QVBoxLayout(host)
+            layout.setContentsMargins(0, 0, 0, 0)
+            slider = self._build_timeline(host)
+            layout.addWidget(slider)
+            shadow = QtWidgets.QGraphicsDropShadowEffect(host)
+            shadow.setBlurRadius(22.0)
+            host.setGraphicsEffect(shadow)
+            target = host
+        else:
+            slider = self._build_timeline()
+            target = slider
+        target.resize(700, 46)
+        target.show()
+        self.app.processEvents()
+        try:
+            for value in values:
+                slider.setValue(value)
+                self.app.processEvents()
+            image = target.grab().toImage()
+            return image.convertToFormat(QtGui.QImage.Format_ARGB32), slider
+        finally:
+            target.close()
 
     def test_timeline_slider_owns_the_bubble_without_a_child_overlay(self) -> None:
         """The bubble must not live on its own composited child surface.
@@ -530,37 +554,19 @@ class TiffSequenceEditorTests(unittest.TestCase):
             slider.close()
 
     def test_timeline_repaint_clears_the_old_value_bubble(self) -> None:
-        slider = SequenceTimelineSlider()
-        slider.setRange(0, 99)
-        slider.set_frame_numbers(list(range(100)))
-        slider.resize(700, 46)
-        slider.show()
-        self.app.processEvents()
-        try:
-            slider.setValue(10)
-            slider.repaint()
-            self.app.processEvents()
-            old_bubble_rect = slider.bubble_rect()
+        """Landing on 79 must look the same however the slider got there.
 
-            slider.setValue(79)
-            slider.repaint()
-            self.app.processEvents()
+        Comparing against a freshly rendered 79 catches any leftover from the
+        earlier value anywhere on the bar, which a per rectangle colour count
+        cannot do now that the knob sits across the track.
+        """
 
-            image = slider.grab().toImage().convertToFormat(QtGui.QImage.Format_ARGB32)
-            highlight = slider.palette().color(QtGui.QPalette.Highlight)
-            stale_highlight_pixels = self._count_highlight_pixels(
-                image, highlight, old_bubble_rect.adjusted(2, 2, -2, -8)
-            )
-            current_highlight_pixels = self._count_highlight_pixels(
-                image, highlight, slider.bubble_rect().adjusted(2, 2, -2, -8)
-            )
+        walked, slider = self._grab_after_values([10, 42, 79], in_effect_parent=False)
+        direct, _ = self._grab_after_values([79], in_effect_parent=False)
 
-            self.assertEqual(stale_highlight_pixels, 0)
-            self.assertGreater(current_highlight_pixels, 0)
-            self.assertEqual(slider.displayed_frame_number(), 79)
-            self.assertEqual(slider.bubble_text(), "79")
-        finally:
-            slider.close()
+        self.assertEqual(walked, direct)
+        self.assertEqual(slider.displayed_frame_number(), 79)
+        self.assertEqual(slider.bubble_text(), "79")
 
     def test_timeline_shows_one_bubble_inside_an_effect_parent(self) -> None:
         """Reproduce the packaged layout: the bar sits in an effect host.
@@ -568,45 +574,38 @@ class TiffSequenceEditorTests(unittest.TestCase):
         SequenceControls carried a QGraphicsDropShadowEffect, so Qt rendered
         the timeline into a cached offscreen pixmap and only refreshed the
         sub-rect a child marked dirty. Grabbing the slider alone hid that,
-        which is why this regression shipped. Grab the *parent* so the cached
+        which is why this regression shipped. Grab the parent so the cached
         effect surface is what gets inspected.
         """
 
-        host = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(host)
-        layout.setContentsMargins(0, 0, 0, 0)
-        slider = SequenceTimelineSlider(host)
-        slider.setRange(0, 99)
-        slider.set_frame_numbers(list(range(100)))
-        layout.addWidget(slider)
-        shadow = QtWidgets.QGraphicsDropShadowEffect(host)
-        shadow.setBlurRadius(22.0)
-        host.setGraphicsEffect(shadow)
-        host.resize(700, 46)
-        host.show()
+        walked, _ = self._grab_after_values([10, 42, 79], in_effect_parent=True)
+        direct, _ = self._grab_after_values([79], in_effect_parent=True)
+
+        self.assertEqual(walked, direct)
+
+    def test_timeline_knob_holds_the_frame_number_on_the_track(self) -> None:
+        """Knob is the iOS style glass handle, number rides inside it."""
+
+        slider = self._build_timeline()
+        slider.resize(700, 46)
+        slider.show()
         self.app.processEvents()
         try:
-            slider.setValue(10)
+            slider.setValue(42)
             self.app.processEvents()
-            old_body = slider.bubble_rect().adjusted(2, 2, -2, -8)
-            old_body.translate(slider.pos())
+            _left, _right, track_y = slider._track_geometry()
+            knob = slider.bubble_rect()
 
-            slider.setValue(79)
-            self.app.processEvents()
-
-            image = host.grab().toImage().convertToFormat(QtGui.QImage.Format_ARGB32)
-            highlight = slider.palette().color(QtGui.QPalette.Highlight)
-            current_body = slider.bubble_rect().adjusted(2, 2, -2, -8)
-            current_body.translate(slider.pos())
-
-            self.assertEqual(
-                self._count_highlight_pixels(image, highlight, old_body), 0
-            )
-            self.assertGreater(
-                self._count_highlight_pixels(image, highlight, current_body), 0
-            )
+            self.assertEqual(slider.bubble_text(), "42")
+            # Straddles the track rather than floating above it.
+            self.assertLess(knob.top(), track_y)
+            self.assertGreater(knob.bottom(), track_y)
+            self.assertAlmostEqual(knob.center().y(), track_y, delta=2)
+            # Wide enough for the number to sit inside the glass.
+            metrics = QtGui.QFontMetrics(slider.font())
+            self.assertGreater(knob.width(), metrics.horizontalAdvance("42"))
         finally:
-            host.close()
+            slider.close()
 
     def test_timeline_bubble_follows_programmatic_playback_value(self) -> None:
         slider = SequenceTimelineSlider()

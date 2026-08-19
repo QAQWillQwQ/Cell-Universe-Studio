@@ -2623,6 +2623,133 @@ class ConfigHistoryComboBox(WheelSafeComboBox):
             self.pathSelected.emit(path)
 
 
+def _widget_uses_dark_glass(widget: QtWidgets.QWidget) -> bool:
+    app = QtWidgets.QApplication.instance()
+    if app is not None:
+        configured = str(app.property("cellGenesisTheme") or "").strip().lower()
+        if configured in {"dark", "light"}:
+            return configured == "dark"
+    return widget.palette().color(QtGui.QPalette.Window).lightnessF() < 0.5
+
+
+def paint_liquid_glass(
+    painter: QtGui.QPainter,
+    body: QtCore.QRectF,
+    radius: float,
+    *,
+    dark: bool,
+    lens: "callable | None" = None,
+    tint: QtGui.QColor | None = None,
+    pressed: bool = False,
+) -> None:
+    """Paint one translucent liquid glass body over whatever sits behind it.
+
+    Qt cannot sample the Cocoa glass underneath, so refraction is faked the
+    way a real lens reads: content drawn through ``lens`` is magnified inside
+    the shape, the fill stays thin in the middle and thickens toward the top
+    and bottom edges, and a bright rim plus a specular streak sell the
+    curvature. Keeping the middle genuinely translucent is what lets the
+    video behind the bar show through instead of a flat plate.
+    """
+
+    path = QtGui.QPainterPath()
+    path.addRoundedRect(body, radius, radius)
+
+    painter.save()
+    painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+
+    # Float the glass above the bar with a short, soft shadow.
+    painter.setPen(QtCore.Qt.NoPen)
+    for spread in (3.0, 2.0, 1.0):
+        painter.setBrush(QtGui.QColor(0, 0, 0, int(16 if dark else 11)))
+        painter.drawRoundedRect(
+            body.adjusted(-spread, -spread + 2.0, spread, spread + 2.0),
+            radius + spread,
+            radius + spread,
+        )
+
+    # Whatever the lens magnifies has to be clipped to the glass itself.
+    if lens is not None:
+        painter.save()
+        painter.setClipPath(path)
+        lens(painter)
+        painter.restore()
+
+    fill = QtGui.QLinearGradient(body.topLeft(), body.bottomLeft())
+    if dark:
+        fill.setColorAt(0.0, QtGui.QColor(255, 255, 255, 54))
+        fill.setColorAt(0.38, QtGui.QColor(214, 228, 250, 16))
+        fill.setColorAt(0.62, QtGui.QColor(206, 222, 248, 14))
+        fill.setColorAt(1.0, QtGui.QColor(255, 255, 255, 42))
+    else:
+        fill.setColorAt(0.0, QtGui.QColor(255, 255, 255, 132))
+        fill.setColorAt(0.40, QtGui.QColor(255, 255, 255, 62))
+        fill.setColorAt(0.62, QtGui.QColor(248, 251, 255, 58))
+        fill.setColorAt(1.0, QtGui.QColor(255, 255, 255, 120))
+    painter.setPen(QtCore.Qt.NoPen)
+    painter.setBrush(QtGui.QBrush(fill))
+    painter.drawPath(path)
+
+    # A colour cast picked up from the surrounding UI is what makes the
+    # glass look like it is bending nearby light rather than sitting flat.
+    if tint is not None and tint.alpha() > 0:
+        glow = QtGui.QRadialGradient(
+            QtCore.QPointF(body.center().x(), body.bottom()),
+            max(body.width(), body.height()),
+        )
+        glow.setColorAt(0.0, tint)
+        faded = QtGui.QColor(tint)
+        faded.setAlpha(0)
+        glow.setColorAt(1.0, faded)
+        painter.setBrush(QtGui.QBrush(glow))
+        painter.drawPath(path)
+
+    if pressed:
+        painter.setBrush(QtGui.QColor(255, 255, 255, 40 if dark else 66))
+        painter.drawPath(path)
+
+    # Outer rim, brighter along the top where light would enter.
+    rim = QtGui.QLinearGradient(body.topLeft(), body.bottomLeft())
+    if dark:
+        rim.setColorAt(0.0, QtGui.QColor(255, 255, 255, 176))
+        rim.setColorAt(0.5, QtGui.QColor(210, 226, 248, 64))
+        rim.setColorAt(1.0, QtGui.QColor(255, 255, 255, 124))
+    else:
+        rim.setColorAt(0.0, QtGui.QColor(255, 255, 255, 236))
+        rim.setColorAt(0.5, QtGui.QColor(255, 255, 255, 132))
+        rim.setColorAt(1.0, QtGui.QColor(206, 220, 242, 196))
+    painter.setBrush(QtCore.Qt.NoBrush)
+    painter.setPen(QtGui.QPen(QtGui.QBrush(rim), 1.4))
+    painter.drawPath(path)
+
+    # Inner edge gives the glass a readable thickness.
+    inner = body.adjusted(1.6, 1.6, -1.6, -1.6)
+    if inner.width() > 2.0 and inner.height() > 2.0:
+        painter.setPen(
+            QtGui.QPen(QtGui.QColor(255, 255, 255, 40 if dark else 84), 1.0)
+        )
+        painter.drawRoundedRect(inner, max(1.0, radius - 1.6), max(1.0, radius - 1.6))
+
+    # Specular streak across the upper third.
+    highlight = body.adjusted(
+        body.width() * 0.14,
+        body.height() * 0.10,
+        -body.width() * 0.14,
+        -body.height() * 0.62,
+    )
+    if highlight.width() > 1.0 and highlight.height() > 1.0:
+        sheen = QtGui.QLinearGradient(highlight.topLeft(), highlight.bottomLeft())
+        sheen.setColorAt(0.0, QtGui.QColor(255, 255, 255, 104 if dark else 172))
+        sheen.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QBrush(sheen))
+        painter.drawRoundedRect(
+            highlight, highlight.height() / 2.0, highlight.height() / 2.0
+        )
+
+    painter.restore()
+
+
 class SequenceStepButton(QtWidgets.QPushButton):
     """Compact previous or next frame button drawn as a clear triangle."""
 
@@ -2707,26 +2834,26 @@ class SequencePlayButton(QtWidgets.QPushButton):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         bounds = QtCore.QRectF(3.0, 3.0, self.width() - 6.0, self.height() - 6.0)
-        fill = self.palette().color(QtGui.QPalette.AlternateBase)
-        border = self.palette().color(QtGui.QPalette.Highlight)
-        border.setAlpha(150)
-        if bool(self.property("nativeGlassActive")):
-            # Keep the Cocoa lens visible. An opaque Qt fill here used to hide
-            # the refraction even when the native material was installed.
-            fill = QtGui.QColor(10, 14, 24, 42)
-            border = QtGui.QColor(226, 235, 248, 108)
+        dark = _widget_uses_dark_glass(self)
+        # The accent colour bleeding into the glass is the refraction the
+        # button was missing. It brightens on hover and press so the light
+        # looks like it is actually bending around the control.
+        cast = self.palette().color(QtGui.QPalette.Highlight)
+        cast.setAlpha(56)
         if self.underMouse() and self.isEnabled():
-            fill = self.palette().color(QtGui.QPalette.Highlight)
-            fill.setAlpha(55)
-            border = self.palette().color(QtGui.QPalette.Highlight)
+            cast.setAlpha(104)
         if self.isDown():
-            fill = self.palette().color(QtGui.QPalette.Highlight)
+            cast.setAlpha(168)
         if not self.isEnabled():
-            fill.setAlpha(110)
-            border.setAlpha(90)
-        painter.setPen(QtGui.QPen(border, 1.5))
-        painter.setBrush(fill)
-        painter.drawEllipse(bounds)
+            cast.setAlpha(24)
+        paint_liquid_glass(
+            painter,
+            bounds,
+            bounds.height() / 2.0,
+            dark=dark,
+            tint=cast,
+            pressed=self.isDown(),
+        )
 
         glyph = self.palette().color(QtGui.QPalette.ButtonText)
         if self.isDown():
@@ -2834,8 +2961,12 @@ class SequenceTimelineSlider(WheelSafeSlider):
         if not hasattr(self, "_bubble_rect"):
             return
         current_text = str(self.displayed_frame_number())
-        metrics = QtGui.QFontMetrics(self.font())
-        bubble_width = max(34, metrics.horizontalAdvance(current_text) + 18)
+        knob_font = QtGui.QFont(self.font())
+        knob_font.setBold(True)
+        metrics = QtGui.QFontMetrics(knob_font)
+        bubble_width = max(46, metrics.horizontalAdvance(current_text) + 28)
+        bubble_height = 28
+        _left, _right, track_y = self._track_geometry()
         current_x = self._position_for_value(self.value())
         bubble_x = int(
             round(
@@ -2845,7 +2976,11 @@ class SequenceTimelineSlider(WheelSafeSlider):
                 )
             )
         )
-        bubble_rect = QtCore.QRect(bubble_x, 0, bubble_width, 24)
+        # The knob straddles the track the way the iOS volume handle does,
+        # so the live frame number rides inside the glass instead of
+        # floating in a separate tag above it.
+        bubble_y = int(round(track_y - bubble_height / 2.0))
+        bubble_rect = QtCore.QRect(bubble_x, bubble_y, bubble_width, bubble_height)
         if current_text == self._bubble_text and bubble_rect == self._bubble_rect:
             return
         self._bubble_text = current_text
@@ -2941,6 +3076,7 @@ class SequenceTimelineSlider(WheelSafeSlider):
         painter.setPen(QtGui.QPen(active, 3.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
         painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(current_x, track_y))
 
+        knob = QtCore.QRectF(self._bubble_rect)
         range_size = max(0, self.maximum() - self.minimum())
         tick_count = min(10, range_size)
         if tick_count > 0:
@@ -2952,21 +3088,21 @@ class SequenceTimelineSlider(WheelSafeSlider):
                 index = int(round(self.minimum() + range_size * tick / tick_count))
                 x = self._position_for_value(index)
                 painter.setPen(QtGui.QPen(muted, 1.0))
-                painter.drawLine(QtCore.QPointF(x, track_y - 6.0), QtCore.QPointF(x, track_y + 6.0))
+                painter.drawLine(QtCore.QPointF(x, track_y - 5.0), QtCore.QPointF(x, track_y + 5.0))
                 if tick in (0, tick_count) or not label_every or tick % label_every:
+                    continue
+                label_box = QtCore.QRectF(x - 24.0, track_y + 11.0, 48.0, 14.0)
+                # The knob carries the live number, so a scale label it
+                # covers is just clutter fighting the glass for the pixel.
+                if not knob.isEmpty() and knob.adjusted(-3, -3, 3, 3).intersects(label_box):
                     continue
                 label = str(self.displayed_frame_number(index))
                 painter.setPen(muted)
                 painter.drawText(
-                    QtCore.QRectF(x - 24.0, track_y + 10.0, 48.0, 16.0),
+                    label_box,
                     QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop,
                     label,
                 )
-
-        handle_radius = 5.5 if not self.isSliderDown() else 7.0
-        painter.setPen(QtGui.QPen(background, 2.0))
-        painter.setBrush(active)
-        painter.drawEllipse(QtCore.QPointF(current_x, track_y), handle_radius, handle_radius)
 
         edge_font = QtGui.QFont(self.font())
         edge_font.setBold(True)
@@ -2981,44 +3117,78 @@ class SequenceTimelineSlider(WheelSafeSlider):
             end_text,
         )
 
-        self._paint_value_bubble(painter)
+        self._paint_value_knob(painter, left, right, track_y, current_x, active, track)
 
-    def _paint_value_bubble(self, painter: QtGui.QPainter) -> None:
-        """Draw the single current-frame bubble last, in this same pass.
+    def _paint_value_knob(
+        self,
+        painter: QtGui.QPainter,
+        left: float,
+        right: float,
+        track_y: float,
+        current_x: float,
+        active: QtGui.QColor,
+        track: QtGui.QColor,
+    ) -> None:
+        """Draw the glass handle carrying the current frame number.
 
-        Because this shares the slider's one paintEvent, the bubble cannot
-        outlive the surface it was drawn on: the whole widget rect is
-        repainted every time, so the previous position is overwritten rather
-        than left behind in a separate child surface or an effect cache.
+        This shares the slider's one paintEvent, so the knob cannot outlive
+        the surface it was drawn on: the whole widget rect is repainted every
+        time, and the previous position is overwritten rather than left
+        behind in a separate child surface or a cached effect pixmap.
         """
 
         if not self._bubble_rect or self._bubble_rect.isEmpty():
             return
-        active = self.palette().color(QtGui.QPalette.Highlight)
-        foreground = self.palette().color(QtGui.QPalette.HighlightedText)
-        body = QtCore.QRectF(
-            float(self._bubble_rect.x()),
-            float(self._bubble_rect.y()),
-            float(self._bubble_rect.width()),
-            19.0,
-        )
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(active)
-        painter.drawRoundedRect(body, 8.0, 8.0)
-        center = float(self._bubble_rect.center().x())
-        painter.drawPolygon(
-            QtGui.QPolygonF(
-                (
-                    QtCore.QPointF(center - 4.0, 18.0),
-                    QtCore.QPointF(center + 4.0, 18.0),
-                    QtCore.QPointF(center, 24.0),
-                )
+        dark = _widget_uses_dark_glass(self)
+        body = QtCore.QRectF(self._bubble_rect)
+        if self.isSliderDown():
+            body = body.adjusted(-1.0, -1.0, 1.0, 1.0)
+        radius = body.height() / 2.0
+
+        def lens(lens_painter: QtGui.QPainter) -> None:
+            # A lens magnifies whatever is behind it, so the track thickens
+            # and the filled part keeps running under the glass.
+            lens_painter.setPen(
+                QtGui.QPen(track, 6.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap)
             )
+            lens_painter.drawLine(
+                QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y)
+            )
+            magnified = QtGui.QColor(active)
+            magnified.setAlpha(228)
+            lens_painter.setPen(
+                QtGui.QPen(magnified, 9.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap)
+            )
+            lens_painter.drawLine(
+                QtCore.QPointF(left, track_y), QtCore.QPointF(current_x, track_y)
+            )
+
+        cast = QtGui.QColor(active)
+        cast.setAlpha(86 if self.isSliderDown() else 58)
+        paint_liquid_glass(
+            painter,
+            body,
+            radius,
+            dark=dark,
+            lens=lens,
+            tint=cast,
+            pressed=self.isSliderDown(),
         )
-        bubble_font = QtGui.QFont(self.font())
-        bubble_font.setBold(True)
-        painter.setFont(bubble_font)
-        painter.setPen(foreground)
+
+        knob_font = QtGui.QFont(self.font())
+        knob_font.setBold(True)
+        painter.setFont(knob_font)
+        # Dark glass stays translucent, so the number needs a legible shadow
+        # rather than a solid plate behind it.
+        painter.setPen(QtGui.QColor(0, 0, 0, 120 if dark else 46))
+        painter.drawText(
+            body.adjusted(0.0, 1.0, 0.0, 1.0),
+            QtCore.Qt.AlignCenter,
+            self._bubble_text,
+        )
+        painter.setPen(
+            QtGui.QColor(255, 255, 255, 246) if dark else QtGui.QColor(23, 32, 51)
+        )
         painter.drawText(body, QtCore.Qt.AlignCenter, self._bubble_text)
 
 
@@ -13939,15 +14109,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "voxel": (0.22, 0.10, 0.36, 0.16),
                 "dataset": (0.10, 0.16, 0.25, 0.10),
                 "recent": (0.22, 0.10, 0.36, 0.16),
-                "sequence": (0.08, 0.12, 0.22, 0.08),
-                "control": (0.14, 0.17, 0.23, 0.20),
+                # The timeline and its transport keep the lightest tint in
+                # the app. A heavier one turned the Cocoa lens into a flat
+                # plate and hid the video running behind the bar.
+                "sequence": (0.08, 0.12, 0.22, 0.03),
+                "control": (0.14, 0.17, 0.23, 0.09),
             }.get(surface, (0.14, 0.17, 0.23, 0.20))
         return {
             "voxel": (0.72, 0.62, 0.94, 0.34),
             "dataset": (0.68, 0.82, 0.98, 0.32),
             "recent": (0.77, 0.68, 0.96, 0.34),
-            "sequence": (0.72, 0.68, 0.94, 0.30),
-            "control": (0.88, 0.92, 1.00, 0.30),
+            "sequence": (0.72, 0.68, 0.94, 0.12),
+            "control": (0.88, 0.92, 1.00, 0.13),
         }.get(surface, (0.88, 0.92, 1.00, 0.30))
 
     def _install_voxel_display_native_glass(self, allow_hidden: bool = False) -> None:
