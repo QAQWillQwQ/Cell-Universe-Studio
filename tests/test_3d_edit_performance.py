@@ -115,6 +115,9 @@ class EditLayerPerformanceTests(unittest.TestCase):
 
     def make_editor(self, cell_count: int) -> InitialStateBuilder:
         editor = InitialStateBuilder()
+        # Individual interaction tests deliberately create real manual edits.
+        # Cleanup must not open the production unsaved-changes confirmation.
+        editor._close_approved = True
         editor.volume = np.zeros((16, 32, 32), dtype=np.uint8)
         editor.volume_path = Path("/tmp/cell_genesis_performance_test.tif")
         editor.cells = [make_cell(index) for index in range(cell_count)]
@@ -193,6 +196,9 @@ class EditLayerPerformanceTests(unittest.TestCase):
                 all(editor.napari_viewer.layers[name].visible for name in editor._background_ring_layer_names())
             )
             self.assertEqual(writes["background"], 0)
+            for _ in range(3):
+                editor.toggle_overlay_comparison()
+            self.assertEqual(writes["background"], 0)
         finally:
             editor.close()
 
@@ -202,6 +208,7 @@ class EditLayerPerformanceTests(unittest.TestCase):
             layer_name = "selected 3D center and XYZ handles"
             self.assertIn(layer_name, editor.napari_viewer.layers)
 
+            editor.selected_shell_when_hidden_button.setChecked(False)
             editor.ellipsoid_visibility_button.setChecked(False)
             editor.toggle_ellipsoid_shells()
 

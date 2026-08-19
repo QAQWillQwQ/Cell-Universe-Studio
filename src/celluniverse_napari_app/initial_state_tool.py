@@ -147,6 +147,15 @@ DEFAULT_FINE_SHAPE_OPACITY = 0.5
 # mesh stays readable against that source volume from both XY and side views.
 DEFAULT_FINE_SHAPE_SURFACE_COLOR = "#D946EF"
 DEFAULT_CENTER_POINT_SIZE = 5
+DEFAULT_SHELL_CONTROL_COLOR = "#34D6C7"
+DEFAULT_SEGMENTATION_CONTROL_COLOR = "#22C55E"
+DEFAULT_CENTER_CONTROL_COLOR = "#F5C542"
+DISPLAY_COLOR_SETTING_KEYS = {
+    "shell": "initializer/display_default_shell_color",
+    "fine_shape": "initializer/display_default_fine_shape_color",
+    "segmentation": "initializer/display_default_segmentation_color",
+    "center": "initializer/display_default_center_color",
+}
 DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 7.0)
 BACKGROUND_RING_SEGMENTS = 24
 BACKGROUND_RINGS_PER_AXIS = 1
@@ -170,16 +179,17 @@ FINE_SHAPE_LAYER_NAME = "FineShape 3D cell topology"
 FINE_SHAPE_SURFACE_LAYER_NAME = "FineShape 3D triangle surface"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 NAPARI_CLIPBOARD_IMAGE_ACTION_ID = "napari.window.file._image_from_clipboard"
-SEQUENCE_CACHE_SIZE = 8
-SEQUENCE_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
+SEQUENCE_CACHE_SIZE = 4
+SEQUENCE_CACHE_BUDGET_BYTES = 256 * 1024 * 1024
 GALLERY_GT_CACHE_SIZE = 128
-GALLERY_GT_CACHE_BUDGET_BYTES = 2 * 1024 * 1024 * 1024
-GALLERY_GT_MIN_FREE_HEADROOM_BYTES = 384 * 1024 * 1024
+GALLERY_GT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
+GALLERY_GT_MIN_FREE_HEADROOM_BYTES = 1536 * 1024 * 1024
+GALLERY_RING_CACHE_FRAMES = 6
 SEQUENCE_PLAY_INTERVAL_MS = 200
 SEQUENCE_LOAD_DEBOUNCE_MS = 35
 SEQUENCE_PREVIEW_CACHE_SIZE = 128
-SEQUENCE_PREVIEW_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
-SEQUENCE_PREVIEW_PREFETCH_COUNT = 10
+SEQUENCE_PREVIEW_CACHE_BUDGET_BYTES = 128 * 1024 * 1024
+SEQUENCE_PREVIEW_PREFETCH_COUNT = 3
 SEQUENCE_PREVIEW_LAYER_NAME = "sequence playback preview"
 INITIALIZER_RECOVERY_VERSION = 1
 # Keep drag and rotation drawing on the fast path.  Edits become dirty right
@@ -2252,6 +2262,7 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         self._maximum = 5.0
         self._value = 1.0
         self._dragging = False
+        self._accent_color: QtGui.QColor | None = None
         self.setMinimumSize(210, 43)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
@@ -2271,6 +2282,16 @@ class DatasetGammaSlider(QtWidgets.QWidget):
 
     def value(self) -> float:
         return self._value
+
+    def setAccentColor(self, color: QtGui.QColor | str | None) -> None:
+        candidate = QtGui.QColor(color) if color is not None else QtGui.QColor()
+        self._accent_color = candidate if candidate.isValid() else None
+        self.update()
+
+    def accentColor(self) -> QtGui.QColor:
+        if self._accent_color is not None:
+            return QtGui.QColor(self._accent_color)
+        return self.palette().color(QtGui.QPalette.Highlight)
 
     def _format_value(self) -> str:
         return f"{self._value:.3f}"
@@ -2336,16 +2357,31 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         left, right, track_y = self._track_geometry()
         value_x = self._position_for_value(self._value)
         track = QtGui.QColor(151, 163, 180, 95)
-        active = self.palette().color(QtGui.QPalette.Highlight)
-        handle = active if self._dragging else QtGui.QColor(224, 231, 239, 245)
+        active = self.accentColor()
+        handle = QtGui.QColor(224, 231, 239, 220)
 
         painter.setPen(QtGui.QPen(track, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
         painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y))
         painter.setPen(QtGui.QPen(active, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
         painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(value_x, track_y))
-        painter.setPen(QtGui.QPen(QtGui.QColor(7, 12, 20, 190), 1.4))
-        painter.setBrush(handle)
-        radius = 7.5 if self._dragging else 6.5
+        radius = 8.5 if self._dragging else 6.8
+        if self._dragging:
+            glow = QtGui.QColor(active)
+            glow.setAlpha(72)
+            painter.setPen(QtGui.QPen(glow, 4.5))
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.drawEllipse(QtCore.QPointF(value_x, track_y), radius + 2.0, radius + 2.0)
+        handle_gradient = QtGui.QRadialGradient(
+            QtCore.QPointF(value_x - radius * 0.30, track_y - radius * 0.38),
+            radius * 1.55,
+        )
+        handle_gradient.setColorAt(0.0, QtGui.QColor(255, 255, 255, 245))
+        handle_gradient.setColorAt(0.48, handle)
+        refracted_edge = QtGui.QColor(active)
+        refracted_edge.setAlpha(150 if self._dragging else 92)
+        handle_gradient.setColorAt(1.0, refracted_edge)
+        painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 190), 1.2))
+        painter.setBrush(handle_gradient)
         painter.drawEllipse(QtCore.QPointF(value_x, track_y), radius, radius)
 
         label_font = QtGui.QFont(self.font())
@@ -2400,6 +2436,133 @@ class MeasuredIntegerSlider(DatasetGammaSlider):
     def _format_value(self) -> str:
         value = self._value / self._display_scale
         return f"{value:.{self._display_decimals}f}"
+
+
+class LiquidDisplayToggle(QtWidgets.QPushButton):
+    """Small glass switch with an explicit green/red state."""
+
+    def __init__(
+        self,
+        checked: bool = True,
+        parent: QtWidgets.QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("LiquidDisplayToggle")
+        self.setCheckable(True)
+        self.setChecked(bool(checked))
+        self.setFixedSize(78, 32)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        bounds = QtCore.QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
+        on = self.isChecked()
+        state_color = QtGui.QColor("#19A85B" if on else "#E13B22")
+        if not self.isEnabled():
+            # Keep the ON/OFF meaning visible even before a layer is available.
+            # Disabled controls are quieter, but OFF must still read as red.
+            state_color.setAlpha(145)
+        fill = QtGui.QColor(state_color)
+        fill.setAlpha(54 if self.isEnabled() else 25)
+        painter.setPen(QtGui.QPen(state_color, 2.0))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(bounds, bounds.height() / 2.0, bounds.height() / 2.0)
+
+        knob_radius = 11.0
+        knob_x = bounds.right() - 13.0 if on else bounds.left() + 13.0
+        knob_gradient = QtGui.QRadialGradient(
+            QtCore.QPointF(knob_x - 3.0, bounds.center().y() - 4.0),
+            knob_radius * 1.5,
+        )
+        knob_gradient.setColorAt(0.0, QtGui.QColor(255, 255, 255, 235))
+        edge = QtGui.QColor(state_color)
+        edge.setAlpha(215)
+        knob_gradient.setColorAt(1.0, edge)
+        painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 175), 1.0))
+        painter.setBrush(knob_gradient)
+        painter.drawEllipse(
+            QtCore.QPointF(knob_x, bounds.center().y()),
+            knob_radius,
+            knob_radius,
+        )
+
+        font = QtGui.QFont(self.font())
+        font.setBold(True)
+        font.setPointSizeF(max(8.5, font.pointSizeF() - 0.5))
+        painter.setFont(font)
+        painter.setPen(
+            QtGui.QColor(255, 255, 255, 235 if self.isEnabled() else 190)
+        )
+        text_rect = QtCore.QRectF(bounds)
+        if on:
+            text_rect.setRight(knob_x - knob_radius - 1.0)
+            text = "ON"
+        else:
+            text_rect.setLeft(knob_x + knob_radius + 1.0)
+            text = "OFF"
+        painter.drawText(text_rect, QtCore.Qt.AlignCenter, text)
+
+
+class DisplayColorSwatchButton(QtWidgets.QToolButton):
+    """Circular color menu used by the four compact display rows."""
+
+    def __init__(
+        self,
+        color: str,
+        parent: QtWidgets.QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._swatch_color = QtGui.QColor(color)
+        self.setObjectName("DisplayColorSwatchButton")
+        self.setFixedSize(34, 34)
+        self.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setAccessibleName("Display color")
+
+    def setSwatchColor(self, color: QtGui.QColor | str) -> None:
+        candidate = QtGui.QColor(color)
+        if candidate.isValid():
+            self._swatch_color = candidate
+            self.update()
+
+    def swatchColor(self) -> QtGui.QColor:
+        return QtGui.QColor(self._swatch_color)
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        center = QtCore.QPointF(self.width() / 2.0 - 1.5, self.height() / 2.0)
+        radius = 11.5
+        color = QtGui.QColor(self._swatch_color)
+        if not self.isEnabled():
+            color.setAlpha(85)
+        glass = QtGui.QRadialGradient(
+            QtCore.QPointF(center.x() - 3.0, center.y() - 4.0),
+            radius * 1.5,
+        )
+        highlight = QtGui.QColor(color).lighter(165)
+        highlight.setAlpha(230)
+        glass.setColorAt(0.0, highlight)
+        glass.setColorAt(0.42, color)
+        edge = QtGui.QColor(color).darker(125)
+        glass.setColorAt(1.0, edge)
+        painter.setPen(QtGui.QPen(color.darker(130), 1.5))
+        painter.setBrush(glass)
+        painter.drawEllipse(center, radius, radius)
+        arrow = QtGui.QPolygonF(
+            (
+                QtCore.QPointF(self.width() - 7.0, 14.0),
+                QtCore.QPointF(self.width() - 3.0, 14.0),
+                QtCore.QPointF(self.width() - 5.0, 17.0),
+            )
+        )
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(self.palette().color(QtGui.QPalette.Text))
+        painter.drawPolygon(arrow)
 
 
 class WheelSafeComboBox(QtWidgets.QComboBox):
@@ -2593,27 +2756,42 @@ class SequencePlayButton(QtWidgets.QPushButton):
 
 
 class TimelineValueBubble(QtWidgets.QWidget):
-    """One movable child surface for the current timeline value.
+    """A fixed, full-slider overlay containing exactly one value bubble.
 
-    Drawing the bubble into a translucent parent backing store left old values
-    behind on macOS.  Moving one child surface lets the window compositor
-    remove the old position atomically.
+    A translucent child whose *window geometry* moved with the handle could
+    leave its previous composited surface behind on macOS native glass.  This
+    overlay never moves when the value changes.  Instead, every repaint clears
+    its complete backing surface before drawing the bubble at its new internal
+    position, so an old value has no independent surface that can survive.
     """
 
     def __init__(self, parent: QtWidgets.QWidget) -> None:
         super().__init__(parent)
         self._text = "0"
+        self._bubble_rect = QtCore.QRect()
         self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         self.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-        self.setFixedHeight(24)
+        self.setAutoFillBackground(False)
         self.show()
 
-    def set_text(self, text: str) -> None:
+    def set_bubble(self, text: str, rect: QtCore.QRect) -> None:
         text = str(text)
-        if text != self._text:
-            self._text = text
-            self.update()
+        rect = QtCore.QRect(rect)
+        if text == self._text and rect == self._bubble_rect:
+            return
+        self._text = text
+        self._bubble_rect = rect
+        # Repaint the entire fixed overlay, not just the old/new bubble union.
+        # On a native translucent backing store this is what guarantees that
+        # pixels from the previous value are replaced with transparency.
+        self.update()
+
+    def bubble_rect(self) -> QtCore.QRect:
+        return QtCore.QRect(self._bubble_rect)
+
+    def bubble_center_x(self) -> int:
+        return self._bubble_rect.center().x()
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
@@ -2622,15 +2800,22 @@ class TimelineValueBubble(QtWidgets.QWidget):
         painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
         painter.fillRect(self.rect(), QtCore.Qt.transparent)
         painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
+        if self._bubble_rect.isEmpty():
+            return
         active = self.parentWidget().palette().color(QtGui.QPalette.Highlight)
         foreground = self.parentWidget().palette().color(
             QtGui.QPalette.HighlightedText
         )
-        body = QtCore.QRectF(0.0, 0.0, float(self.width()), 19.0)
+        body = QtCore.QRectF(
+            float(self._bubble_rect.x()),
+            float(self._bubble_rect.y()),
+            float(self._bubble_rect.width()),
+            19.0,
+        )
         painter.setPen(QtCore.Qt.NoPen)
         painter.setBrush(active)
         painter.drawRoundedRect(body, 8.0, 8.0)
-        center = float(self.width()) * 0.5
+        center = float(self._bubble_rect.center().x())
         painter.drawPolygon(
             QtGui.QPolygonF(
                 (
@@ -2664,6 +2849,7 @@ class SequenceTimelineSlider(WheelSafeSlider):
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self._value_bubble = TimelineValueBubble(self)
+        self._sync_value_bubble_overlay_geometry()
         self.valueChanged.connect(self._position_value_bubble)
         self.rangeChanged.connect(self._position_value_bubble)
         QtCore.QTimer.singleShot(0, self._position_value_bubble)
@@ -2701,6 +2887,12 @@ class SequenceTimelineSlider(WheelSafeSlider):
         ratio = np.clip((float(x) - left) / (right - left), 0.0, 1.0)
         return int(round(self.minimum() + ratio * (self.maximum() - self.minimum())))
 
+    def _sync_value_bubble_overlay_geometry(self) -> None:
+        if not hasattr(self, "_value_bubble"):
+            return
+        self._value_bubble.setGeometry(self.rect())
+        self._value_bubble.raise_()
+
     def _position_value_bubble(self, *_args) -> None:
         if not hasattr(self, "_value_bubble"):
             return
@@ -2716,17 +2908,13 @@ class SequenceTimelineSlider(WheelSafeSlider):
                 )
             )
         )
-        old_geometry = self._value_bubble.geometry()
-        new_geometry = QtCore.QRect(bubble_x, 0, bubble_width, 24)
-        self._value_bubble.set_text(current_text)
-        self._value_bubble.setGeometry(new_geometry)
+        bubble_rect = QtCore.QRect(bubble_x, 0, bubble_width, 24)
+        self._value_bubble.set_bubble(current_text, bubble_rect)
         self._value_bubble.raise_()
-        self._value_bubble.update()
-        if old_geometry != new_geometry:
-            self.update(old_geometry.united(new_geometry).adjusted(-2, -2, 2, 2))
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
+        self._sync_value_bubble_overlay_geometry()
         self._position_value_bubble()
 
     def sliderChange(self, change: QtWidgets.QAbstractSlider.SliderChange) -> None:
@@ -4331,17 +4519,17 @@ class TiffSequenceStore:
             available_bytes = int(psutil.virtual_memory().available)
         except (ImportError, AttributeError, OSError, RuntimeError):
             pass
-        total_limit = int(total_bytes * 0.18) if total_bytes > 0 else GALLERY_GT_CACHE_BUDGET_BYTES
+        total_limit = int(total_bytes * 0.06) if total_bytes > 0 else SEQUENCE_CACHE_BUDGET_BYTES
         available_limit = (
             min(
-                int(available_bytes * 0.70),
+                int(available_bytes * 0.25),
                 max(0, available_bytes - GALLERY_GT_MIN_FREE_HEADROOM_BYTES),
             )
             if available_bytes > 0
-            else GALLERY_GT_CACHE_BUDGET_BYTES
+            else SEQUENCE_CACHE_BUDGET_BYTES
         )
         return max(
-            SEQUENCE_CACHE_BUDGET_BYTES,
+            64 * 1024 * 1024,
             min(GALLERY_GT_CACHE_BUDGET_BYTES, total_limit, available_limit),
         )
 
@@ -4355,7 +4543,7 @@ class TiffSequenceStore:
         safe_budget = self._safe_gallery_cache_budget()
         if requested and required_bytes <= safe_budget:
             self._cache_size_limit = max(SEQUENCE_CACHE_SIZE, len(requested))
-            self._cache_budget_bytes = max(SEQUENCE_CACHE_BUDGET_BYTES, required_bytes)
+            self._cache_budget_bytes = max(64 * 1024 * 1024, required_bytes)
             return len(requested), required_bytes, safe_budget
         self._cache_size_limit = min(
             GALLERY_GT_CACHE_SIZE,
@@ -4815,9 +5003,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._on_sequence_preview_loaded
         )
         self._sequence_preview_thread_pool = QtCore.QThreadPool(self)
-        self._sequence_preview_thread_pool.setMaxThreadCount(4)
+        self._sequence_preview_thread_pool.setMaxThreadCount(2)
         self._gallery_cache_warm_thread_pool = QtCore.QThreadPool(self)
-        self._gallery_cache_warm_thread_pool.setMaxThreadCount(4)
+        self._gallery_cache_warm_thread_pool.setMaxThreadCount(2)
         self._gallery_cache_warm_pending: set[int] = set()
         self._gallery_cache_warm_total = 0
         self._gallery_cache_warm_failures = 0
@@ -4886,7 +5074,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._segmentation_gt_cache: OrderedDict[Path, np.ndarray] = OrderedDict()
         self._pending_segmentation_jump: tuple[int, int, int | None] | None = None
         self._segmentation_gt_opacity = 0.42
-        self._segmentation_gt_color_hex: str | None = None
+        self._segmentation_gt_visible = True
+        self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
+            "segmentation"
+        )
         self._gallery_result_cells: list[tuple[int, ManualCell]] = []
         self._gallery_result_source: Path | None = None
         self._gt_annotation_visible = True
@@ -4943,11 +5134,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._fine_topology_spec: FineTopologyPrototypeSpec | None = None
         self._fine_topology_output_dir: Path | None = None
         self._fine_topology_mask_path: Path | None = None
-        self._fine_shape_surface_color_hex = DEFAULT_FINE_SHAPE_SURFACE_COLOR
+        self._fine_shape_surface_color_hex = (
+            self._saved_display_default_color("fine_shape")
+            or DEFAULT_FINE_SHAPE_SURFACE_COLOR
+        )
         # None preserves the established category or lineage shell colors.
         # A user color is kept separately so changing display style never
         # rewrites biological cell metadata or saved detection CSV values.
-        self._ellipsoid_shell_color_hex: str | None = None
+        self._ellipsoid_shell_color_hex: str | None = self._saved_display_default_color(
+            "shell"
+        )
+        self._center_point_color_hex: str | None = self._saved_display_default_color(
+            "center"
+        )
         self._auto_completion_detail = ""
         self._auto_process_description = "Cell Lumen"
         self._control_panel_visible = False
@@ -4966,6 +5165,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._last_recovery_draft_fingerprint = ""
         self._recovery_write_error_fingerprint = ""
         self._initializer_dirty_pending = False
+        # Automatic detection, display controls and frame navigation all
+        # change the recovery snapshot, but none of those actions represent
+        # hand-edited cell geometry.  Replacement warnings are intentionally
+        # gated by this sticky edit bit instead of snapshot inequality alone.
+        self._manual_cell_edits_pending = False
         self._recovery_restore_in_progress = False
         self._close_approved = False
         self._recovery_prompt_visible = False
@@ -4985,6 +5189,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drag_feedback_timer.setInterval(max(1, int(round(1000.0 / DRAG_REFRESH_FPS))))
         self._drag_feedback_timer.setTimerType(QtCore.Qt.PreciseTimer)
         self._drag_feedback_timer.timeout.connect(self._flush_pending_drag_feedback)
+        self._rotation_drag_refresh_pending = False
+        self._rotation_drag_refresh_timer = QtCore.QTimer(self)
+        self._rotation_drag_refresh_timer.setSingleShot(True)
+        self._rotation_drag_refresh_timer.setInterval(
+            max(1, int(round(1000.0 / DRAG_REFRESH_FPS)))
+        )
+        self._rotation_drag_refresh_timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self._rotation_drag_refresh_timer.timeout.connect(
+            self._flush_rotation_drag_refresh
+        )
         self._rotation_feedback_timer = QtCore.QTimer(self)
         self._rotation_feedback_timer.setSingleShot(True)
         self._rotation_feedback_timer.timeout.connect(self.rotation_mode_feedback.hide)
@@ -5011,7 +5225,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._recent_tiff_availability_timer.timeout.connect(
             self._refresh_recent_tiff_panel
         )
-        self._recent_tiff_availability_timer.start()
         app = QtWidgets.QApplication.instance()
         if app is not None:
             self._recovery_application = app
@@ -5025,6 +5238,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.setAcceptDrops(True)
         self._install_drop_event_filter()
         QtCore.QTimer.singleShot(0, self._offer_initializer_recovery)
+
+    def _saved_display_default_color(self, kind: str) -> str | None:
+        key = DISPLAY_COLOR_SETTING_KEYS.get(kind)
+        if key is None:
+            return None
+        text = str(self.settings.value(key, "") or "").strip()
+        color = QtGui.QColor(text)
+        return color.name(QtGui.QColor.HexRgb).upper() if color.isValid() else None
 
     def _build_ui(self) -> None:
         main = QtWidgets.QHBoxLayout(self)
@@ -5175,6 +5396,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.ellipsoid_opacity_slider.setRange(0, 100)
         self.ellipsoid_opacity_slider.setMaximumWidth(300)
         self.ellipsoid_opacity_slider.setValue(int(round(DEFAULT_ELLIPSOID_OPACITY * 100)))
+        self.ellipsoid_opacity_slider.setAccentColor(
+            self._ellipsoid_shell_color_hex or DEFAULT_SHELL_CONTROL_COLOR
+        )
         self.ellipsoid_opacity_slider.valueChanged.connect(self.set_ellipsoid_opacity_from_slider)
         opacity_widget = QtWidgets.QWidget()
         opacity_widget.setObjectName("FullWidthControl")
@@ -5189,10 +5413,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.ellipsoid_opacity.hide()
         opacity_layout.addWidget(opacity_title)
         opacity_layout.addWidget(self.ellipsoid_opacity_slider, 1)
-        self.ellipsoid_visibility_button = QtWidgets.QPushButton("ON")
-        self.ellipsoid_visibility_button.setObjectName("CompactStateToggle")
-        self.ellipsoid_visibility_button.setCheckable(True)
-        self.ellipsoid_visibility_button.setChecked(True)
+        self.ellipsoid_visibility_button = LiquidDisplayToggle(True)
         self.ellipsoid_visibility_button.clicked.connect(self.toggle_ellipsoid_shells)
         shell_visibility_widget = QtWidgets.QWidget()
         shell_visibility_layout = QtWidgets.QHBoxLayout(shell_visibility_widget)
@@ -5210,10 +5431,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.selected_shell_when_hidden_button.toggled.connect(
             self.toggle_selected_shell_when_hidden
         )
-        self.center_visibility_button = QtWidgets.QPushButton("ON")
-        self.center_visibility_button.setObjectName("CompactStateToggle")
-        self.center_visibility_button.setCheckable(True)
-        self.center_visibility_button.setChecked(True)
+        self.center_visibility_button = LiquidDisplayToggle(True)
         self.center_visibility_button.clicked.connect(self.toggle_cell_centers)
         center_visibility_widget = QtWidgets.QWidget()
         center_visibility_layout = QtWidgets.QHBoxLayout(center_visibility_widget)
@@ -5235,6 +5453,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.center_point_size_slider.setRange(1, 10)
         self.center_point_size_slider.setMaximumWidth(300)
         self.center_point_size_slider.setValue(DEFAULT_CENTER_POINT_SIZE)
+        self.center_point_size_slider.setAccentColor(
+            self._center_point_color_hex or DEFAULT_CENTER_CONTROL_COLOR
+        )
         self.center_point_size_slider.valueChanged.connect(self.set_center_point_size_from_slider)
         center_size_widget = QtWidgets.QWidget()
         center_size_widget.setObjectName("FullWidthControl")
@@ -5285,15 +5506,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         shell_color_layout = QtWidgets.QHBoxLayout(shell_color_widget)
         shell_color_layout.setContentsMargins(0, 0, 0, 0)
         shell_color_layout.setSpacing(8)
-        self.ellipsoid_shell_color_button = QtWidgets.QPushButton()
+        self.ellipsoid_shell_color_button = DisplayColorSwatchButton(
+            self._ellipsoid_shell_color_hex or DEFAULT_SHELL_CONTROL_COLOR
+        )
         self.ellipsoid_shell_color_button.setAccessibleName("Ellipsoid shell color")
         self.ellipsoid_shell_color_button.setToolTip(
             "Choose one display color for all 3D ellipsoid outlines. Cell type and lineage "
             "colors remain the default until a custom color is chosen."
         )
-        self.ellipsoid_shell_color_button.clicked.connect(
-            self.choose_ellipsoid_shell_color
-        )
+        self._configure_display_color_menu(self.ellipsoid_shell_color_button, "shell")
         self.ellipsoid_shell_color_reset_button = QtWidgets.QPushButton("Use defaults")
         self.ellipsoid_shell_color_reset_button.setToolTip(
             "Restore each outline to its original cell type or lineage color."
@@ -5305,10 +5526,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         shell_color_layout.addWidget(self.ellipsoid_shell_color_reset_button)
         self._refresh_ellipsoid_shell_color_buttons()
         voxel_form.addRow("shell color", shell_color_widget)
-        self.fine_shape_visibility_button = QtWidgets.QPushButton("OFF")
-        self.fine_shape_visibility_button.setObjectName("CompactStateToggle")
-        self.fine_shape_visibility_button.setCheckable(True)
-        self.fine_shape_visibility_button.setChecked(False)
+        self.fine_shape_visibility_button = LiquidDisplayToggle(False)
         self.fine_shape_visibility_button.setEnabled(False)
         self.fine_shape_visibility_button.setToolTip(
             "Run a YAML with fineTopologyPrototypeEnabled: true to create this independent 3D layer."
@@ -5335,6 +5553,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.fine_shape_opacity_slider.setRange(0, 100)
         self.fine_shape_opacity_slider.setMaximumWidth(300)
         self.fine_shape_opacity_slider.setValue(int(round(DEFAULT_FINE_SHAPE_OPACITY * 100)))
+        self.fine_shape_opacity_slider.setAccentColor(
+            self._fine_shape_surface_color_hex
+        )
         self.fine_shape_opacity_slider.valueChanged.connect(
             self.set_fine_shape_opacity_from_slider
         )
@@ -5367,15 +5588,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         display_switches_layout.addWidget(fine_shape_visibility_widget)
         display_switches_layout.addStretch(1)
         voxel_form.addRow(self.voxel_display_switches_row)
-        self.fine_shape_surface_color_button = QtWidgets.QPushButton()
+        self.fine_shape_surface_color_button = DisplayColorSwatchButton(
+            self._fine_shape_surface_color_hex
+        )
         self.fine_shape_surface_color_button.setAccessibleName("FineShape mesh color")
         self.fine_shape_surface_color_button.setToolTip(
             "Choose the triangle surface and wireframe color. Bright purple is the default "
             "because it contrasts with the viridis fluorescence volume."
         )
-        self.fine_shape_surface_color_button.setEnabled(False)
-        self.fine_shape_surface_color_button.clicked.connect(
-            self.choose_fine_shape_surface_color
+        self.fine_shape_surface_color_button.setEnabled(True)
+        self._configure_display_color_menu(
+            self.fine_shape_surface_color_button,
+            "fine_shape",
         )
         self._refresh_fine_shape_surface_color_button()
         voxel_form.addRow("mesh color", self.fine_shape_surface_color_button)
@@ -5388,6 +5612,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.segmentation_gt_opacity_slider.setMaximumWidth(300)
         self.segmentation_gt_opacity_slider.setValue(
             int(round(self._segmentation_gt_opacity * 100.0))
+        )
+        self.segmentation_gt_opacity_slider.setAccentColor(
+            self._segmentation_gt_color_hex or DEFAULT_SEGMENTATION_CONTROL_COLOR
         )
         self.segmentation_gt_opacity_slider.valueChanged.connect(
             self.set_segmentation_gt_opacity
@@ -5405,12 +5632,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         segmentation_opacity_title.setFixedWidth(112)
         segmentation_opacity_layout.addWidget(segmentation_opacity_title)
         segmentation_opacity_layout.addWidget(self.segmentation_gt_opacity_slider, 1)
-        self.segmentation_gt_color_button = QtWidgets.QPushButton("Label colors")
+        self.segmentation_gt_color_button = DisplayColorSwatchButton(
+            self._segmentation_gt_color_hex or DEFAULT_SEGMENTATION_CONTROL_COLOR
+        )
         self.segmentation_gt_color_button.setToolTip(
             "Use distinct label colors or choose one display color for every segmentation region"
         )
-        self.segmentation_gt_color_button.clicked.connect(
-            self.choose_segmentation_gt_color
+        self._configure_display_color_menu(
+            self.segmentation_gt_color_button,
+            "segmentation",
         )
         self.segmentation_gt_color_reset_button = QtWidgets.QPushButton("Label colors")
         self.segmentation_gt_color_reset_button.clicked.connect(
@@ -5427,11 +5657,110 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_form.addRow("SEG color", segmentation_color_widget)
         voxel_form.addRow(center_size_widget)
 
+        self.segmentation_visibility_button = LiquidDisplayToggle(False)
+        self.segmentation_visibility_button.setEnabled(False)
+        self.segmentation_visibility_button.setToolTip(
+            "Load segmentation ground truth to enable this layer"
+        )
+        self.segmentation_visibility_button.clicked.connect(
+            self.toggle_segmentation_ground_truth
+        )
+        self.center_point_color_button = DisplayColorSwatchButton(
+            self._center_point_color_hex or DEFAULT_CENTER_CONTROL_COLOR
+        )
+        self.center_point_color_button.setAccessibleName("Center point color")
+        self._configure_display_color_menu(
+            self.center_point_color_button,
+            "center",
+        )
+
+        # The design's common controls live in one compact matrix.  Reparenting
+        # the live widgets preserves their existing layer logic while removing
+        # the old one-control-per-row form that made the panel unnecessarily
+        # tall and visually fragmented.
+        legacy_display_rows = (
+            opacity_widget,
+            self.selected_shell_when_hidden_button,
+            shell_color_widget,
+            fine_shape_opacity_widget,
+            self.voxel_display_switches_row,
+            self.fine_shape_surface_color_button,
+            segmentation_opacity_widget,
+            segmentation_color_widget,
+            center_size_widget,
+        )
+        for legacy_widget in legacy_display_rows:
+            label = voxel_form.labelForField(legacy_widget)
+            if label is not None:
+                label.hide()
+            legacy_widget.hide()
+        self.ellipsoid_shell_color_reset_button.hide()
+        self.segmentation_gt_color_reset_button.hide()
+
+        self.compact_display_controls = QtWidgets.QWidget(voxel_group.body)
+        self.compact_display_controls.setObjectName("CompactDisplayControls")
+        compact_display_layout = QtWidgets.QGridLayout(self.compact_display_controls)
+        compact_display_layout.setContentsMargins(0, 0, 0, 2)
+        compact_display_layout.setHorizontalSpacing(7)
+        compact_display_layout.setVerticalSpacing(3)
+        opacity_hint = QtWidgets.QLabel("Opacity")
+        opacity_hint.setObjectName("DisplayOpacityHint")
+        opacity_hint.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+        compact_display_layout.addWidget(opacity_hint, 0, 2)
+        display_rows = (
+            (
+                "Shell",
+                self.ellipsoid_shell_color_button,
+                self.ellipsoid_opacity_slider,
+                self.ellipsoid_visibility_button,
+            ),
+            (
+                "Fine Shape",
+                self.fine_shape_surface_color_button,
+                self.fine_shape_opacity_slider,
+                self.fine_shape_visibility_button,
+            ),
+            (
+                "Segmentation",
+                self.segmentation_gt_color_button,
+                self.segmentation_gt_opacity_slider,
+                self.segmentation_visibility_button,
+            ),
+            (
+                "Center Size",
+                self.center_point_color_button,
+                self.center_point_size_slider,
+                self.center_visibility_button,
+            ),
+        )
+        self.compact_display_row_labels: list[QtWidgets.QLabel] = []
+        for row_index, (title, swatch, slider, toggle) in enumerate(
+            display_rows,
+            start=1,
+        ):
+            label = QtWidgets.QLabel(title)
+            label.setObjectName("CompactDisplayRowLabel")
+            label.setMinimumWidth(92)
+            self.compact_display_row_labels.append(label)
+            slider.setMinimumWidth(150)
+            slider.setMaximumWidth(235)
+            compact_display_layout.addWidget(label, row_index, 0)
+            compact_display_layout.addWidget(swatch, row_index, 1)
+            compact_display_layout.addWidget(slider, row_index, 2)
+            compact_display_layout.addWidget(toggle, row_index, 3)
+            swatch.show()
+            slider.show()
+            toggle.show()
+        compact_display_layout.setColumnStretch(2, 1)
+        voxel_form.addRow(self.compact_display_controls)
+
         self.voxel_advanced_section = CollapsibleSection("Advanced", voxel_group.body)
         self.voxel_advanced_section.setObjectName("VoxelAdvancedSection")
         advanced_layout = QtWidgets.QVBoxLayout(self.voxel_advanced_section.body)
         advanced_layout.setContentsMargins(10, 6, 10, 9)
         advanced_layout.setSpacing(8)
+        advanced_layout.addWidget(self.selected_shell_when_hidden_button)
+        self.selected_shell_when_hidden_button.show()
         advanced_layout.addWidget(voxel_compact_widget)
         metadata_row = QtWidgets.QWidget(self.voxel_advanced_section.body)
         metadata_layout = QtWidgets.QHBoxLayout(metadata_row)
@@ -5807,7 +6136,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._dataset_display_native_glass_attempts = 0
         self._sequence_native_glass_result = 0
         self._sequence_native_glass_attempts = 0
-        self.voxel_display_panel.setFixedWidth(520)
+        self.voxel_display_panel.setFixedWidth(500)
         saved_voxel_panel_height = str(
             self.settings.value("initializer/voxel_display_panel_height", "") or ""
         ).strip()
@@ -5984,20 +6313,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.ellipsoid_visibility_button,
             self.center_visibility_button,
             self.fine_shape_visibility_button,
+            self.segmentation_visibility_button,
         ):
-            compact_button.setFixedWidth(58)
-            compact_button.setMinimumHeight(28)
+            compact_button.setFixedSize(78, 32)
             compact_button.setSizePolicy(
                 QtWidgets.QSizePolicy.Fixed,
                 QtWidgets.QSizePolicy.Fixed,
             )
-        self.fine_shape_surface_color_button.setMinimumWidth(132)
-        self.fine_shape_surface_color_button.setMaximumWidth(168)
-        self.fine_shape_surface_color_button.setMinimumHeight(28)
-        self.fine_shape_surface_color_button.setSizePolicy(
-            QtWidgets.QSizePolicy.Fixed,
-            QtWidgets.QSizePolicy.Fixed,
-        )
         self._sync_compact_display_toggle(
             self.ellipsoid_visibility_button,
             True,
@@ -6013,6 +6335,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             False,
             "FineShape display",
         )
+        self._sync_compact_display_toggle(
+            self.segmentation_visibility_button,
+            False,
+            "segmentation display",
+        )
+        self._refresh_segmentation_gt_color_button()
+        self._refresh_center_point_color_button()
         self.voxel_display_panel.setVisible(voxel_panel_open)
         self._sync_auto_detection_overlay()
         self.viewer_host.resized.connect(self._schedule_voxel_panel_resize)
@@ -6343,6 +6672,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
+        if not self._recent_tiff_availability_timer.isActive():
+            self._recent_tiff_availability_timer.start()
+        self._refresh_recent_tiff_panel()
         self._bind_display_change_signal()
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
         QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
@@ -6355,6 +6687,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(0, self._offer_initializer_recovery)
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
+        self._recent_tiff_availability_timer.stop()
         # QStackedWidget already hides the complete native view hierarchy.
         # Keep installed glass children alive across page navigation so the
         # next visit does not visibly rebuild every panel and button.
@@ -6576,13 +6909,33 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 Path(configured_directory).expanduser()
                 / f"initializer_unsaved_{self._workspace_id}.json"
             )
+        # A source checkout is often launched by a constrained parent process
+        # that cannot create arbitrary folders directly below macOS
+        # ``Application Support``. Keep source-run recovery beside the checkout;
+        # the packaged launcher uses its normal user Application Support folder.
+        project_root = Path(__file__).resolve().parents[2]
+        if (
+            os.environ.get("CELL_GENESIS_USE_TMP_NAPARI_DIRS") != "1"
+            and not os.environ.get("CELL_GENESIS_APP_CONTENTS")
+            and (project_root / "pyproject.toml").is_file()
+        ):
+            return (
+                project_root
+                / ".recovery"
+                / f"initializer_unsaved_{self._workspace_id}.json"
+            )
         app_data = QtCore.QStandardPaths.writableLocation(
             QtCore.QStandardPaths.AppDataLocation
         )
         if app_data:
             base = Path(app_data)
         else:
-            base = Path.home() / "Library" / "Application Support" / "Cell Genesis Studio"
+            base = Path.home() / "Library" / "Application Support"
+        # PyQt can return the generic Application Support directory when the
+        # widget is constructed before app metadata is available. Never create
+        # a bare ``Application Support/recovery`` folder.
+        if base.name.casefold() in {"application support", "appdata"}:
+            base = base / "Cell Genesis Studio"
         return base / "recovery" / f"initializer_unsaved_{self._workspace_id}.json"
 
     def _initializer_recovery_payload(self) -> dict[str, object] | None:
@@ -6655,13 +7008,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
 
     def _has_unsaved_initializer_changes(self) -> bool:
+        if not self._manual_cell_edits_pending:
+            return False
         fingerprint = self._initializer_recovery_fingerprint()
         return bool(fingerprint and fingerprint != self._initializer_saved_fingerprint)
 
     def _mark_initializer_dirty(self, *, immediate: bool = False) -> None:
-        """Record an edit without putting file I/O on the drag rendering path."""
+        """Record a real user cell edit without blocking the render path."""
         if self._recovery_restore_in_progress:
             return
+        self._manual_cell_edits_pending = True
         self._initializer_dirty_pending = True
         if immediate:
             self._recovery_autosave_timer.stop()
@@ -6672,6 +7028,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _mark_initializer_saved(self, *, clear_recovery_draft: bool = False) -> None:
         self._recovery_autosave_timer.stop()
         self._initializer_dirty_pending = False
+        self._manual_cell_edits_pending = False
         self._initializer_saved_fingerprint = self._initializer_recovery_fingerprint()
         if clear_recovery_draft and not self._recovery_restore_in_progress:
             self._remove_initializer_recovery_draft()
@@ -8228,6 +8585,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._segmentation_gt_source = None
         self._segmentation_gt_by_frame.clear()
         self._segmentation_gt_cache.clear()
+        self._segmentation_gt_visible = True
+        if hasattr(self, "segmentation_visibility_button"):
+            self.segmentation_visibility_button.setEnabled(False)
+            self._sync_compact_display_toggle(
+                self.segmentation_visibility_button,
+                False,
+                "segmentation display",
+            )
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is not None and SEGMENTATION_GT_LAYER_NAME in layers:
             self._remove_napari_layer(SEGMENTATION_GT_LAYER_NAME)
@@ -8502,6 +8867,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._clear_segmentation_ground_truth()
         self._segmentation_gt_source = source
         self._segmentation_gt_by_frame = registered
+        self._segmentation_gt_visible = True
+        if hasattr(self, "segmentation_visibility_button"):
+            self.segmentation_visibility_button.setEnabled(True)
+            self._sync_compact_display_toggle(
+                self.segmentation_visibility_button,
+                True,
+                "segmentation display",
+            )
         self._gt_annotation_visible = True
         self._set_annotation_source_path(source, persist=True)
         selected_frame, _filename_z = self._segmentation_tiff_identity(source)
@@ -8655,7 +9028,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         frame = int(self.frame_spin.value()) if hasattr(self, "frame_spin") else 0
         entries = self._segmentation_gt_by_frame.get(frame)
         raw_frame_ready = self._loaded_volume_index == self.current_volume_index
-        if entries is None or not self._gt_annotation_visible or not raw_frame_ready:
+        if (
+            entries is None
+            or not self._gt_annotation_visible
+            or not self._segmentation_gt_visible
+            or not raw_frame_ready
+        ):
             if SEGMENTATION_GT_LAYER_NAME in layers:
                 self._set_layer_attr_if_changed(
                     layers[SEGMENTATION_GT_LAYER_NAME], "visible", False
@@ -8728,29 +9106,42 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._segmentation_gt_opacity,
             )
 
-    def choose_segmentation_gt_color(self) -> None:
-        initial = QtGui.QColor(self._segmentation_gt_color_hex or "#36D7FF")
-        color = QtWidgets.QColorDialog.getColor(
-            initial,
-            self,
-            "Choose segmentation GT color",
-        )
-        if not color.isValid():
+    def toggle_segmentation_ground_truth(self) -> None:
+        if self._segmentation_gt_source is None:
+            self._segmentation_gt_visible = True
+            self._sync_compact_display_toggle(
+                self.segmentation_visibility_button,
+                False,
+                "segmentation display",
+            )
             return
-        self._segmentation_gt_color_hex = color.name(QtGui.QColor.HexRgb).upper()
-        self.segmentation_gt_color_button.setText(self._segmentation_gt_color_hex)
-        self.segmentation_gt_color_button.setStyleSheet(
-            f"background-color: {self._segmentation_gt_color_hex}; color: #10141B;"
+        self._segmentation_gt_visible = bool(
+            self.segmentation_visibility_button.isChecked()
         )
-        self.segmentation_gt_color_reset_button.setVisible(True)
+        self._sync_compact_display_toggle(
+            self.segmentation_visibility_button,
+            self._segmentation_gt_visible,
+            "segmentation display",
+        )
         self._sync_segmentation_ground_truth_layer()
 
+    def _refresh_segmentation_gt_color_button(self) -> None:
+        button = getattr(self, "segmentation_gt_color_button", None)
+        if button is None:
+            return
+        color = QtGui.QColor(self._display_control_color("segmentation"))
+        if isinstance(button, DisplayColorSwatchButton):
+            button.setSwatchColor(color)
+            if hasattr(self, "segmentation_gt_opacity_slider"):
+                self.segmentation_gt_opacity_slider.setAccentColor(color)
+            return
+        button.setText(self._segmentation_gt_color_hex or "Label colors")
+
+    def choose_segmentation_gt_color(self) -> None:
+        self._choose_custom_display_color("segmentation")
+
     def reset_segmentation_gt_color(self) -> None:
-        self._segmentation_gt_color_hex = None
-        self.segmentation_gt_color_button.setText("Label colors")
-        self.segmentation_gt_color_button.setStyleSheet("")
-        self.segmentation_gt_color_reset_button.setVisible(False)
-        self._sync_segmentation_ground_truth_layer()
+        self._reset_display_control_color("segmentation")
 
     def _clear_gallery_result_cells(self) -> None:
         if hasattr(self, "_gallery_cache_warm_thread_pool"):
@@ -8858,8 +9249,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_selected_cell_by_index = {
             time_index: 0 for time_index, frame_cells in grouped.items() if frame_cells
         }
-        self._warm_gallery_playback_cache()
         self._load_sequence_editable_cells(self.current_volume_index)
+        self._append_auto_log(
+            "GT playback uses full resolution on demand with a bounded nearby-frame cache."
+        )
         # Importing an unchanged source is the recovery baseline. Only a real
         # manual edit after this point should schedule a draft write.
         self._mark_initializer_saved(clear_recovery_draft=False)
@@ -8896,6 +9289,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         normalized_scale = tuple(float(value) for value in scale)
         cached = self._gallery_ring_cache_by_index.get(int(index))
         if cached is not None and cached[0] == normalized_scale and cached[1] == fingerprints:
+            # Plain dicts retain insertion order. Reinsert the hit so eviction
+            # below behaves as a small LRU without another heavyweight cache.
+            self._gallery_ring_cache_by_index.pop(int(index), None)
+            self._gallery_ring_cache_by_index[int(index)] = cached
             return cached[2]
         rings_by_cell = tuple(
             tuple(
@@ -8914,13 +9311,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             fingerprints,
             rings_by_cell,
         )
+        while len(self._gallery_ring_cache_by_index) > GALLERY_RING_CACHE_FRAMES:
+            oldest_index = next(iter(self._gallery_ring_cache_by_index))
+            self._gallery_ring_cache_by_index.pop(oldest_index, None)
         return rings_by_cell
 
     def _prepare_gallery_ring_cache(self) -> None:
+        """Drop stale geometry; individual frames are built only when shown."""
         self._gallery_ring_cache_by_index.clear()
-        scale = self._layer_scale()
-        for index in self._gallery_result_frame_indices:
-            self._gallery_frame_ring_paths(index, scale)
 
     def _warm_gallery_playback_cache(self) -> None:
         store = self._sequence_store
@@ -9688,7 +10086,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "manual" if self._manual_voxel_axes == {"x", "y", "z"} else "partial manual"
         )
         self.refresh_views()
-        self._mark_initializer_dirty()
 
     def choose_output_dir(self) -> None:
         path = choose_directory(
@@ -11404,7 +11801,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.cells.extend(imported)
         self._mark_background_rings_dirty()
         self._reload_list(select=start_index if imported else min(self.selected_index, len(self.cells) - 1), refresh=False)
-        self._mark_initializer_dirty()
         self._append_auto_log(
             f"Prepared {len(imported)} editable cells from {len(indexed_rows)} Cell Lumen rows "
             f"in {time.perf_counter() - started:.3f}s."
@@ -11770,7 +12166,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "Run a YAML with fineTopologyPrototypeEnabled: true to create this independent 3D layer."
             )
         if hasattr(self, "fine_shape_surface_color_button"):
-            self.fine_shape_surface_color_button.setEnabled(False)
+            # Color remains configurable before the next Fine Shape result is
+            # generated, so it can be ready when the layer appears.
+            self.fine_shape_surface_color_button.setEnabled(True)
 
     def toggle_fine_shape_visibility(self) -> None:
         layers = getattr(self.napari_viewer, "layers", None)
@@ -11843,6 +12241,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if button is None:
             return
         color = QtGui.QColor(self._fine_shape_surface_color_hex)
+        if isinstance(button, DisplayColorSwatchButton):
+            button.setSwatchColor(color)
+            if hasattr(self, "fine_shape_opacity_slider"):
+                self.fine_shape_opacity_slider.setAccentColor(color)
+            return
         # The swatch and the hex value make the control understandable without
         # opening the dialog, including when the floating display panel is used.
         button.setText(color.name(QtGui.QColor.HexRgb).upper())
@@ -11908,18 +12311,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 pass
 
     def choose_fine_shape_surface_color(self) -> None:
-        selected = QtWidgets.QColorDialog.getColor(
-            QtGui.QColor(self._fine_shape_surface_color_hex),
-            self,
-            "Choose FineShape mesh color",
-        )
-        if not selected.isValid():
-            return
-        self._fine_shape_surface_color_hex = selected.name(
-            QtGui.QColor.HexRgb
-        ).upper()
-        self._refresh_fine_shape_surface_color_button()
-        self._apply_fine_shape_surface_color_to_layer()
+        self._choose_custom_display_color("fine_shape")
 
     def _apply_fine_shape_surface_color_to_layer(self) -> None:
         layers = getattr(self.napari_viewer, "layers", None)
@@ -11950,7 +12342,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_input_path = None
         self._mark_background_rings_dirty()
         self._reload_list(select=min(self.selected_index, len(self.cells) - 1))
-        self._mark_initializer_dirty()
         self._append_auto_log(f"Cleaned {removed} auto detected cells.")
 
     def load_initial_csv(self, path: Path) -> None:
@@ -14667,10 +15058,157 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if layer_name in self.napari_viewer.layers:
                 self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "opacity", opacity)
 
+    @staticmethod
+    def _display_color_icon(color: str) -> QtGui.QIcon:
+        pixmap = QtGui.QPixmap(18, 18)
+        pixmap.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(pixmap)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 150), 1.0))
+        painter.setBrush(QtGui.QColor(color))
+        painter.drawEllipse(QtCore.QRectF(2.0, 2.0, 14.0, 14.0))
+        painter.end()
+        return QtGui.QIcon(pixmap)
+
+    def _display_control_color(self, kind: str) -> str:
+        if kind == "shell":
+            return self._ellipsoid_shell_color_hex or DEFAULT_SHELL_CONTROL_COLOR
+        if kind == "fine_shape":
+            return self._fine_shape_surface_color_hex
+        if kind == "segmentation":
+            return self._segmentation_gt_color_hex or DEFAULT_SEGMENTATION_CONTROL_COLOR
+        if kind == "center":
+            return self._center_point_color_hex or DEFAULT_CENTER_CONTROL_COLOR
+        return "#36A3FF"
+
+    def _configure_display_color_menu(
+        self,
+        button: DisplayColorSwatchButton,
+        kind: str,
+    ) -> None:
+        menu = QtWidgets.QMenu(button)
+        presets = (
+            ("Aqua", "#34D6C7"),
+            ("Purple", "#D946EF"),
+            ("Green", "#22C55E"),
+            ("Gold", "#F5C542"),
+            ("Blue", "#3B82F6"),
+            ("Red", "#EF4444"),
+            ("White", "#F8FAFC"),
+        )
+        for label, color in presets:
+            action = menu.addAction(self._display_color_icon(color), label)
+            action.setData(color)
+            action.triggered.connect(
+                lambda _checked=False, value=color, target=kind: self._set_display_control_color(
+                    target,
+                    value,
+                )
+            )
+        menu.addSeparator()
+        custom = menu.addAction("Custom color…")
+        custom.triggered.connect(
+            lambda _checked=False, target=kind: self._choose_custom_display_color(target)
+        )
+        reset_labels = {
+            "shell": "Use cell type colors",
+            "fine_shape": "Use built-in purple",
+            "segmentation": "Use label colors",
+            "center": "Use cell type colors",
+        }
+        reset = menu.addAction(reset_labels[kind])
+        reset.triggered.connect(
+            lambda _checked=False, target=kind: self._reset_display_control_color(target)
+        )
+        menu.addSeparator()
+        save_default = menu.addAction("Make current color default")
+        save_default.triggered.connect(
+            lambda _checked=False, target=kind: self._save_display_color_default(target)
+        )
+        button.setMenu(menu)
+        button.setToolTip(
+            "Choose a display color, restore the built-in colors, or save the current color as default"
+        )
+
+    def _set_display_control_color(self, kind: str, color: str) -> None:
+        selected = QtGui.QColor(color)
+        if not selected.isValid():
+            return
+        value = selected.name(QtGui.QColor.HexRgb).upper()
+        if kind == "shell":
+            self._ellipsoid_shell_color_hex = value
+            self._refresh_ellipsoid_shell_color_buttons()
+            self._apply_ellipsoid_shell_color_to_layers()
+        elif kind == "fine_shape":
+            self._fine_shape_surface_color_hex = value
+            self._refresh_fine_shape_surface_color_button()
+            self._apply_fine_shape_surface_color_to_layer()
+        elif kind == "segmentation":
+            self._segmentation_gt_color_hex = value
+            self._refresh_segmentation_gt_color_button()
+            self._sync_segmentation_ground_truth_layer()
+        elif kind == "center":
+            self._center_point_color_hex = value
+            self._refresh_center_point_color_button()
+            self._apply_center_point_style_to_layers()
+
+    def _choose_custom_display_color(self, kind: str) -> None:
+        titles = {
+            "shell": "Choose 3D ellipsoid outline color",
+            "fine_shape": "Choose Fine Shape color",
+            "segmentation": "Choose segmentation color",
+            "center": "Choose center point color",
+        }
+        selected = QtWidgets.QColorDialog.getColor(
+            QtGui.QColor(self._display_control_color(kind)),
+            self,
+            titles[kind],
+        )
+        if selected.isValid():
+            self._set_display_control_color(kind, selected.name())
+
+    def _reset_display_control_color(self, kind: str) -> None:
+        if kind == "shell":
+            self._ellipsoid_shell_color_hex = None
+            self._refresh_ellipsoid_shell_color_buttons()
+            self._apply_ellipsoid_shell_color_to_layers()
+        elif kind == "fine_shape":
+            self._fine_shape_surface_color_hex = DEFAULT_FINE_SHAPE_SURFACE_COLOR
+            self._refresh_fine_shape_surface_color_button()
+            self._apply_fine_shape_surface_color_to_layer()
+        elif kind == "segmentation":
+            self._segmentation_gt_color_hex = None
+            self._refresh_segmentation_gt_color_button()
+            self._sync_segmentation_ground_truth_layer()
+        elif kind == "center":
+            self._center_point_color_hex = None
+            self._refresh_center_point_color_button()
+            self._apply_center_point_style_to_layers()
+
+    def _save_display_color_default(self, kind: str) -> None:
+        key = DISPLAY_COLOR_SETTING_KEYS[kind]
+        values = {
+            "shell": self._ellipsoid_shell_color_hex,
+            "fine_shape": self._fine_shape_surface_color_hex,
+            "segmentation": self._segmentation_gt_color_hex,
+            "center": self._center_point_color_hex,
+        }
+        self.settings.setValue(key, values[kind] or "")
+        self.settings.sync()
+
     def _refresh_ellipsoid_shell_color_buttons(self) -> None:
         button = getattr(self, "ellipsoid_shell_color_button", None)
         reset_button = getattr(self, "ellipsoid_shell_color_reset_button", None)
         if button is None:
+            return
+        if isinstance(button, DisplayColorSwatchButton):
+            button.setSwatchColor(self._display_control_color("shell"))
+            if hasattr(self, "ellipsoid_opacity_slider"):
+                self.ellipsoid_opacity_slider.setAccentColor(
+                    self._display_control_color("shell")
+                )
+            if reset_button is not None:
+                reset_button.setEnabled(self._ellipsoid_shell_color_hex is not None)
             return
         if self._ellipsoid_shell_color_hex is None:
             button.setText("Cell type defaults")
@@ -14691,26 +15229,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             reset_button.setEnabled(True)
 
     def choose_ellipsoid_shell_color(self) -> None:
-        initial = QtGui.QColor(
-            self._ellipsoid_shell_color_hex or "#22C55E"
-        )
-        selected = QtWidgets.QColorDialog.getColor(
-            initial,
-            self,
-            "Choose 3D ellipsoid outline color",
-        )
-        if not selected.isValid():
-            return
-        self._ellipsoid_shell_color_hex = selected.name(
-            QtGui.QColor.HexRgb
-        ).upper()
-        self._refresh_ellipsoid_shell_color_buttons()
-        self._apply_ellipsoid_shell_color_to_layers()
+        self._choose_custom_display_color("shell")
 
     def reset_ellipsoid_shell_color(self) -> None:
-        self._ellipsoid_shell_color_hex = None
-        self._refresh_ellipsoid_shell_color_buttons()
-        self._apply_ellipsoid_shell_color_to_layers()
+        self._reset_display_control_color("shell")
 
     def _apply_ellipsoid_shell_color_to_layers(self) -> None:
         # Rebuild only lightweight outline paths. Detection, PCA geometry and
@@ -14864,7 +15386,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     fine_visible,
                     "FineShape display",
                 )
-            if shells_visible:
+            if shells_visible and self._background_ring_layers_are_missing():
                 self._mark_background_rings_dirty()
             self._sync_napari_cells()
             self._apply_ellipsoid_opacity_to_layers()
@@ -14896,10 +15418,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", "selected XYZ axes"]:
                     if layer_name in self.napari_viewer.layers:
                         self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", True)
-                # A hidden scene can have no background Shapes layers yet.
-                # Mark it dirty before synchronizing so Show always rebuilds
-                # every cell shell instead of only revealing the selected one.
-                self._mark_background_rings_dirty()
+                # A hidden scene may never have built its background Shapes
+                # layers. Rebuild only in that case; retained layers need a
+                # cheap visibility flip and must not rewrite geometry data.
+                if self._background_ring_layers_are_missing():
+                    self._mark_background_rings_dirty()
                 self._sync_napari_cells()
             else:
                 # Keep the selected cell's compact control layer only when the
@@ -14919,6 +15442,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "center display",
         )
         self._apply_center_point_style_to_layers()
+
+    def _refresh_center_point_color_button(self) -> None:
+        button = getattr(self, "center_point_color_button", None)
+        if isinstance(button, DisplayColorSwatchButton):
+            color = QtGui.QColor(self._display_control_color("center"))
+            button.setSwatchColor(color)
+            self.center_point_size_slider.setAccentColor(color)
 
     def set_center_point_size_from_slider(self, value: int) -> None:
         if hasattr(self, "center_point_size"):
@@ -15012,7 +15542,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._center_layer_cell_indices = [index for index, _ in center_items]
         centers = np.asarray([[cell.z, cell.y, cell.x] for cell in center_cells], dtype=np.float32)
         center_opacity = float(getattr(self, "_center_point_opacity", 0.94))
-        colors = [self._rgba_for_cell(cell, alpha=center_opacity) for cell in center_cells]
+        colors = [self._rgba_for_center(cell, alpha=center_opacity) for cell in center_cells]
         sizes = [float(self._center_point_size_value()) for _ in center_cells]
         if not center_cells:
             self._remove_napari_layer(MANUAL_CENTER_LAYER_NAME)
@@ -15370,6 +15900,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for layer in self.napari_viewer.layers
             if layer.name == "manual ellipsoid rings" or layer.name.startswith("manual ellipsoid rings ")
         ]
+
+    def _background_ring_layers_are_missing(self) -> bool:
+        """Return true only when visible non-selected shells lack a chunk layer."""
+
+        if self.napari_viewer is None:
+            return False
+        displayed_indices = self._dense_background_ring_indices()
+        selected_index = self.selected_index if self.selected_cell is not None else None
+        expected_names: set[str] = set()
+        for start in range(0, len(displayed_indices), BACKGROUND_CELLS_PER_LAYER):
+            chunk = displayed_indices[start : start + BACKGROUND_CELLS_PER_LAYER]
+            if any(cell_index != selected_index for cell_index in chunk):
+                expected_names.add(
+                    self._background_ring_layer_name(start // BACKGROUND_CELLS_PER_LAYER)
+                )
+        if not expected_names:
+            return False
+        return not expected_names.issubset(set(self._background_ring_layer_names()))
 
     def _remove_background_ring_layers(self) -> None:
         for layer_name in self._background_ring_layer_names():
@@ -15778,12 +16326,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         center_visible = self._cell_centers_visible()
         center_size = float(self._center_point_size_value()) if center_visible else 0.01
         center_color = (
-            self._rgba_for_cell(
+            self._rgba_for_center(
                 cell,
                 alpha=float(getattr(self, "_center_point_opacity", 0.94)),
             )
             if center_visible
-            else self._rgba_for_cell(cell, alpha=0.0)
+            else self._rgba_for_center(cell, alpha=0.0)
         )
         handle_size = 4.8
         return (
@@ -16450,6 +16998,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return right_xyz, up_xyz / up_norm
 
     def _clear_cell_rotation_drag_state(self) -> None:
+        if hasattr(self, "_rotation_drag_refresh_timer"):
+            self._rotation_drag_refresh_timer.stop()
+        self._rotation_drag_refresh_pending = False
         self._cell_rotation_drag_active = False
         self._cell_rotation_drag_start_pos = None
         self._cell_rotation_drag_start_matrix = None
@@ -16477,8 +17028,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._cell_rotation_drag_right_xyz = right_xyz
         self._cell_rotation_drag_up_xyz = up_xyz
         self._cell_rotation_drag_active = True
+        self._rotation_drag_refresh_pending = False
+        self._rotation_drag_refresh_timer.stop()
         self._hide_rotation_mode_feedback()
         return True
+
+    def _queue_rotation_drag_refresh(self) -> None:
+        self._rotation_drag_refresh_pending = True
+        if not self._rotation_drag_refresh_timer.isActive():
+            self._rotation_drag_refresh_timer.start()
+
+    def _flush_rotation_drag_refresh(self) -> None:
+        if not self._rotation_drag_refresh_pending or not self._cell_rotation_drag_active:
+            return
+        self._rotation_drag_refresh_pending = False
+        self._refresh_cell_rotation_drag(finalize=False)
 
     def _update_selected_cell_rotation_drag(self, current_pos: np.ndarray) -> bool:
         if (
@@ -16498,12 +17062,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._restore_rotation_locked_cell_state()
         cell = self.selected_cell
         cell.theta_x, cell.theta_y, cell.theta_z = self._rotation_matrix_to_euler(rotated)
-        self._refresh_cell_rotation_drag(finalize=False)
+        self._queue_rotation_drag_refresh()
         self._mark_initializer_dirty()
         return True
 
     def _finish_selected_cell_rotation_drag(self) -> None:
         if self._cell_rotation_drag_active:
+            self._rotation_drag_refresh_timer.stop()
+            self._rotation_drag_refresh_pending = False
             self._refresh_cell_rotation_drag(finalize=True)
             self._mark_initializer_dirty()
         self._clear_cell_rotation_drag_state()
@@ -16688,6 +17254,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return (float(red), float(green), float(blue), alpha)
         b, g, r = CATEGORY_COLORS_BGR[cell.category]
         return (r / 255.0, g / 255.0, b / 255.0, alpha)
+
+    def _rgba_for_center(
+        self,
+        cell: ManualCell,
+        *,
+        alpha: float,
+    ) -> tuple[float, float, float, float]:
+        if self._center_point_color_hex is None:
+            return self._rgba_for_cell(cell, alpha=alpha)
+        color = QtGui.QColor(self._center_point_color_hex)
+        return (color.redF(), color.greenF(), color.blueF(), alpha)
 
     def _rgba_for_ellipsoid_shell(
         self,

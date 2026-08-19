@@ -709,6 +709,37 @@ def stylesheet(theme: Theme) -> str:
         background: transparent;
     }}
 
+    QWidget#CompactDisplayControls {{
+        background: transparent;
+        border: 0;
+    }}
+
+    QLabel#CompactDisplayRowLabel {{
+        color: {theme.text};
+        font-size: 13px;
+        font-weight: 600;
+    }}
+
+    QLabel#DisplayOpacityHint {{
+        color: {theme.muted};
+        font-size: 10px;
+        font-style: italic;
+    }}
+
+    QPushButton#LiquidDisplayToggle,
+    QPushButton#LiquidDisplayToggle:hover,
+    QPushButton#LiquidDisplayToggle:checked,
+    QToolButton#DisplayColorSwatchButton,
+    QToolButton#DisplayColorSwatchButton:hover {{
+        background: transparent;
+        border: 0;
+        padding: 0;
+    }}
+
+    QToolButton#DisplayColorSwatchButton::menu-indicator {{
+        image: none;
+    }}
+
     QFrame#VoxelDisplayPanel QLineEdit {{
         color: {theme.text};
         background: {theme.input_bg};

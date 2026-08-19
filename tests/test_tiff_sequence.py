@@ -20,6 +20,7 @@ from qtpy import QtCore, QtGui, QtTest, QtWidgets
 
 from celluniverse_napari_app.initial_state_tool import (
     InitialStateBuilder,
+    ManualCell,
     SEQUENCE_PREVIEW_LAYER_NAME,
     SequencePlayButton,
     SequenceTimelineSlider,
@@ -319,6 +320,42 @@ class TiffSequenceDiscoveryTests(unittest.TestCase):
             self.assertIsNotNone(cached)
             self.assertLess(elapsed, 0.05)
 
+    def test_gallery_raw_cache_respects_low_memory_budget(self) -> None:
+        frame = np.zeros((64, 256, 512), dtype=np.uint16)
+        paths = [Path(f"frame-{index}.tif") for index in range(10)]
+        store = TiffSequenceStore(paths, frame)
+        safe_budget = 96 * 1024 * 1024
+
+        with patch.object(
+            TiffSequenceStore,
+            "_safe_gallery_cache_budget",
+            return_value=safe_budget,
+        ):
+            cached_count, required_bytes, reported_budget = (
+                store.prepare_gallery_playback_cache(range(10))
+            )
+
+        self.assertEqual(cached_count, 0)
+        self.assertGreater(required_bytes, safe_budget)
+        self.assertEqual(reported_budget, safe_budget)
+        self.assertEqual(store._cache_budget_bytes, safe_budget)
+        self.assertLessEqual(store._cache_size_limit, 6)
+
+    def test_gallery_cache_keeps_headroom_on_an_eight_gb_mac(self) -> None:
+        page_size = 4096
+        total_pages = (8 * 1024**3) // page_size
+
+        def sysconf(name: str) -> int:
+            return total_pages if name == "SC_PHYS_PAGES" else page_size
+
+        with patch("os.sysconf", side_effect=sysconf), patch(
+            "psutil.virtual_memory",
+            return_value=SimpleNamespace(available=1024**3),
+        ):
+            budget = TiffSequenceStore._safe_gallery_cache_budget()
+
+        self.assertEqual(budget, 64 * 1024 * 1024)
+
 
 @unittest.skipIf(ViewerModel is None, "Napari runtime is not available")
 class TiffSequenceEditorTests(unittest.TestCase):
@@ -334,7 +371,14 @@ class TiffSequenceEditorTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def make_editor(self) -> InitialStateBuilder:
-        editor = InitialStateBuilder()
+        settings = QtCore.QSettings(
+            str(self.root / "settings.ini"),
+            QtCore.QSettings.IniFormat,
+        )
+        editor = InitialStateBuilder(
+            settings=settings,
+            workspace_id=self.root.name,
+        )
         # Tests construct a lightweight ViewerModel explicitly when they need
         # layer/dims assertions. Avoid opening the full Qt/VisPy window.
         def lightweight_open() -> None:
@@ -398,9 +442,10 @@ class TiffSequenceEditorTests(unittest.TestCase):
         editor = self.make_editor()
         try:
             editor.load_tif(path)
-            # The compact UI displays voxel values to three decimal places.
-            self.assertAlmostEqual(editor.voxel_x.value(), 0.163)
-            self.assertAlmostEqual(editor.voxel_y.value(), 0.163)
+            # Keep the exact XML calibration. Rounding 0.1625 to three UI
+            # decimals changes physical ellipsoid geometry and layer scale.
+            self.assertAlmostEqual(editor.voxel_x.value(), 0.1625)
+            self.assertAlmostEqual(editor.voxel_y.value(), 0.1625)
             self.assertAlmostEqual(editor.voxel_z.value(), 0.65)
             self.assertIn("dataset XML", editor.voxel_status.text())
         finally:
@@ -457,24 +502,42 @@ class TiffSequenceEditorTests(unittest.TestCase):
 
     def test_timeline_repaint_clears_the_old_value_bubble(self) -> None:
         slider = SequenceTimelineSlider()
-        slider.setRange(0, 29)
-        slider.set_frame_numbers(list(range(30)))
+        slider.setRange(0, 99)
+        slider.set_frame_numbers(list(range(100)))
         slider.resize(700, 46)
         slider.show()
         self.app.processEvents()
         try:
-            slider.setValue(0)
+            slider.setValue(10)
             slider.repaint()
             self.app.processEvents()
-            slider.setValue(7)
+            overlay_geometry = slider._value_bubble.geometry()
+            old_bubble_rect = slider._value_bubble.bubble_rect()
+
+            slider.setValue(79)
             slider.repaint()
             self.app.processEvents()
 
             image = slider.grab().toImage().convertToFormat(QtGui.QImage.Format_ARGB32)
-            old_bubble_pixel = QtGui.QColor(image.pixel(4, 6))
             highlight = slider.palette().color(QtGui.QPalette.Highlight)
-            self.assertNotEqual(old_bubble_pixel.rgb(), highlight.rgb())
-            self.assertEqual(slider.displayed_frame_number(), 7)
+            old_body = old_bubble_rect.adjusted(2, 2, -2, -8)
+            current_body = slider._value_bubble.bubble_rect().adjusted(2, 2, -2, -8)
+            stale_highlight_pixels = sum(
+                QtGui.QColor(image.pixel(x, y)).rgb() == highlight.rgb()
+                for y in range(old_body.top(), old_body.bottom() + 1)
+                for x in range(old_body.left(), old_body.right() + 1)
+            )
+            current_highlight_pixels = sum(
+                QtGui.QColor(image.pixel(x, y)).rgb() == highlight.rgb()
+                for y in range(current_body.top(), current_body.bottom() + 1)
+                for x in range(current_body.left(), current_body.right() + 1)
+            )
+
+            self.assertEqual(slider._value_bubble.geometry(), overlay_geometry)
+            self.assertEqual(slider._value_bubble.geometry(), slider.rect())
+            self.assertEqual(stale_highlight_pixels, 0)
+            self.assertGreater(current_highlight_pixels, 0)
+            self.assertEqual(slider.displayed_frame_number(), 79)
         finally:
             slider.close()
 
@@ -487,14 +550,16 @@ class TiffSequenceEditorTests(unittest.TestCase):
         self.app.processEvents()
         try:
             slider.setValue(10)
-            first_x = slider._value_bubble.geometry().center().x()
+            overlay_geometry = slider._value_bubble.geometry()
+            first_x = slider._value_bubble.bubble_center_x()
             slider.blockSignals(True)
             slider.setValue(79)
             slider.blockSignals(False)
             self.app.processEvents()
 
             self.assertEqual(slider.value(), 79)
-            self.assertGreater(slider._value_bubble.geometry().center().x(), first_x)
+            self.assertEqual(slider._value_bubble.geometry(), overlay_geometry)
+            self.assertGreater(slider._value_bubble.bubble_center_x(), first_x)
             self.assertEqual(slider._value_bubble._text, "79")
         finally:
             slider.close()
@@ -611,6 +676,11 @@ class TiffSequenceEditorTests(unittest.TestCase):
             editor.load_tiff_folder(self.root)
             self.attach_viewer_and_sync_volume(editor)
             image_layer = editor._napari_volume_layer()
+            initial_contrast_limits = tuple(image_layer.contrast_limits)
+            np.testing.assert_allclose(
+                initial_contrast_limits,
+                native_contrast_limits(editor.volume),
+            )
 
             editor.set_sequence_index(2)
             self.wait_for_loaded_frame(editor, 2, 1)
@@ -621,7 +691,13 @@ class TiffSequenceEditorTests(unittest.TestCase):
             self.assertEqual(editor.sequence_slider.value(), 2)
             self.assertEqual(editor.napari_viewer.dims.current_step[0], 2)
             self.assertTrue(np.all(editor.volume == 1))
-            np.testing.assert_allclose(image_layer.contrast_limits, (1.0, 2.0))
+            # Dataset display values are fixed across frames. Per-frame auto
+            # contrast causes brightness flicker and overwrites remembered
+            # Contrast/Gamma settings.
+            np.testing.assert_allclose(
+                image_layer.contrast_limits,
+                initial_contrast_limits,
+            )
             self.assertIs(editor._napari_volume_layer(), image_layer)
         finally:
             editor.close()
@@ -819,7 +895,13 @@ class TiffSequenceEditorTests(unittest.TestCase):
                 preview_layer = editor.napari_viewer.layers[SEQUENCE_PREVIEW_LAYER_NAME]
                 self.assertIs(editor.napari_viewer.layers.selection.active, preview_layer)
                 self.assertEqual(preview_layer.data.shape, (2, 3, 4))
-                np.testing.assert_allclose(preview_layer.scale, (2.0, 2.0, 2.0))
+                # Subsampling must preserve physical world coordinates, so
+                # each spatial layer scale is multiplied by its ZYX step.
+                expected_preview_scale = (
+                    np.asarray(full_layer.scale[-3:], dtype=float)
+                    * np.asarray((2.0, 2.0, 2.0), dtype=float)
+                )
+                np.testing.assert_allclose(preview_layer.scale, expected_preview_scale)
 
                 editor.sequence_play_timer.timeout.emit()
 
@@ -855,12 +937,26 @@ class TiffSequenceEditorTests(unittest.TestCase):
             ):
                 editor.load_tiff_folder(self.root)
             self.attach_viewer_and_sync_volume(editor)
-            control_layer = editor.napari_viewer.add_points(
-                np.asarray([[1.0, 2.0, 3.0]], dtype=float),
-                name="selected 3D center and XYZ handles",
+            editor.cells = [
+                ManualCell(
+                    name="edited cell",
+                    frame=1,
+                    category="mature",
+                    x=3.0,
+                    y=2.0,
+                    z=1.0,
+                )
+            ]
+            editor.selected_index = 0
+            editor._sync_napari_cells()
+            control_layer = editor.napari_viewer.layers[
+                "selected 3D center and XYZ handles"
+            ]
+            editor.set_interaction_mode("edit")
+            self.assertIs(
+                editor.napari_viewer.layers.selection.active,
+                control_layer,
             )
-            editor._interaction_mode = "edit"
-            editor._apply_napari_interaction_mode()
 
             editor.toggle_sequence_playback()
             self.assertIs(editor.napari_viewer.layers.selection.active, control_layer)
@@ -982,7 +1078,10 @@ class TiffSequenceEditorTests(unittest.TestCase):
         editor = self.make_editor()
         try:
             editor.load_tiff_folder = Mock()
-            with patch.object(QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(self.root)):
+            with patch(
+                "celluniverse_napari_app.initial_state_tool.choose_directory",
+                return_value=str(self.root),
+            ):
                 editor.choose_tiff_folder()
             editor.load_tiff_folder.assert_called_once_with(self.root)
         finally:
@@ -993,7 +1092,10 @@ class TiffSequenceEditorTests(unittest.TestCase):
         editor = self.make_editor()
         try:
             editor.load_tif = Mock()
-            with patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(str(path), "")):
+            with patch(
+                "celluniverse_napari_app.initial_state_tool.choose_open_file",
+                return_value=str(path),
+            ):
                 editor.choose_tif()
             editor.load_tif.assert_called_once_with(path)
         finally:

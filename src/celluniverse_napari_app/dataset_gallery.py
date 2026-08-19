@@ -928,6 +928,25 @@ class PreviewGenerationTask(QtCore.QRunnable):
             )
 
 
+def _cancel_preview_task(pool: QtCore.QThreadPool, task: PreviewGenerationTask) -> bool:
+    """Cancel a preview without racing Qt's QRunnable auto deletion.
+
+    QThreadPool auto-deletes a QRunnable as soon as ``run`` returns. The GUI
+    thread can therefore still hold the Python wrapper while its C++ object is
+    already gone, or the object can disappear between ``cancel`` and
+    ``tryTake``. Both states simply mean there is no queued work left to take.
+    """
+
+    try:
+        task.cancel()
+    except RuntimeError:
+        return False
+    try:
+        return bool(pool.tryTake(task))
+    except RuntimeError:
+        return False
+
+
 class NativeGlassDatasetCard(QtWidgets.QFrame):
     """A surface whose native glass exists only while it is in the viewport."""
 
@@ -944,7 +963,17 @@ class NativeGlassDatasetCard(QtWidgets.QFrame):
         self.setAutoFillBackground(False)
 
     def set_native_glass_active(self, active: bool) -> None:
-        self._glass_requested = bool(active)
+        active = bool(active)
+        if active == self._glass_requested:
+            if not active and self._glass_result == 0 and not self._glass_pending:
+                return
+            if active and (
+                self._glass_result in (1, 2)
+                or self._glass_pending
+                or self._glass_attempts >= 2
+            ):
+                return
+        self._glass_requested = active
         if not active:
             if self._glass_result in (1, 2):
                 remove_macos_vibrancy(self)
@@ -965,7 +994,6 @@ class NativeGlassDatasetCard(QtWidgets.QFrame):
         if self._glass_attempts >= 2:
             return
         self._glass_attempts += 1
-        QtWidgets.QApplication.processEvents()
         radius, red, green, blue, alpha = self._native_glass_appearance()
         self._glass_result = apply_macos_vibrancy(
             self,
@@ -1765,8 +1793,12 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
     def hideEvent(self, event) -> None:
         self._path_watch_timer.stop()
         self._animations_running = False
-        for card in self.cards.values():
-            card.set_animation_running(False)
+        # The current widget can be a sequence-detail view whose cards are not
+        # stored in ``self.cards``. Stop every movie in the visible hierarchy
+        # so navigating to Initializer cannot leave hidden GIF decoders hot.
+        for card in self._glass_cards():
+            if hasattr(card, "set_animation_running"):
+                card.set_animation_running(False)
         self._cancel_preview_jobs()
         self._glass_refresh_timer.stop()
         self._disable_card_glass()
@@ -1777,15 +1809,13 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self._preview_jobs.clear()
         self._pending_dataset_requests.clear()
         for task in jobs:
-            task.cancel()
-            self._preview_pool.tryTake(task)
+            _cancel_preview_task(self._preview_pool, task)
 
     def _cancel_preview_job(self, dataset_id: str) -> None:
         task = self._preview_jobs.pop(dataset_id, None)
         if task is None:
             return
-        task.cancel()
-        self._preview_pool.tryTake(task)
+        _cancel_preview_task(self._preview_pool, task)
 
     @QtCore.pyqtSlot()
     def _refresh_mounted_dataset_paths(self) -> None:

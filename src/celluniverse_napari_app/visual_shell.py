@@ -62,6 +62,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._player = None
         self._video = None
         self._movie: QtGui.QMovie | None = None
+        self._running_requested = True
         self._fallback = QtWidgets.QLabel(self)
         self._fallback.setAlignment(QtCore.Qt.AlignCenter)
         self._fallback.setScaledContents(True)
@@ -89,10 +90,35 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         if BACKGROUND_GIF.is_file():
             self._movie = QtGui.QMovie(str(BACKGROUND_GIF), b"gif", self)
             self._movie.setCacheMode(QtGui.QMovie.CacheNone)
-            if self.size().isValid():
-                self._movie.setScaledSize(self.size())
             self._fallback.setMovie(self._movie)
-            self._movie.start()
+            self._synchronize_playback()
+
+    def set_running(self, running: bool) -> None:
+        """Run the backdrop only while a page that exposes it is current."""
+
+        running = bool(running)
+        if running == self._running_requested:
+            return
+        self._running_requested = running
+        self._synchronize_playback()
+
+    def _synchronize_playback(self) -> None:
+        should_run = self._running_requested and self.isVisible()
+        if self._player is not None:
+            if should_run:
+                self._player.play()
+            else:
+                self._player.pause()
+            return
+        if self._movie is None:
+            return
+        if should_run:
+            if self._movie.state() == QtGui.QMovie.NotRunning:
+                self._movie.start()
+            else:
+                self._movie.setPaused(False)
+        elif self._movie.state() != QtGui.QMovie.NotRunning:
+            self._movie.setPaused(True)
 
     def _media_status_changed(self, status) -> None:
         if self._player is None:
@@ -111,28 +137,25 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         self._fallback.setGeometry(self.rect())
-        if self._movie is not None and self.size().isValid():
-            self._movie.setScaledSize(self.size())
         if self._video is not None:
             self._video.setGeometry(self.rect())
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
-        if self._player is not None:
-            self._player.play()
-        elif self._movie is not None:
-            self._movie.start()
+        self._synchronize_playback()
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
         if self._player is not None:
             self._player.pause()
-        elif self._movie is not None:
+        elif self._movie is not None and self._movie.state() != QtGui.QMovie.NotRunning:
             self._movie.setPaused(True)
         super().hideEvent(event)
 
 
 class SharedWorkspaceSurface(QtWidgets.QWidget):
     """Background animation, one broad blur, then existing page stack."""
+
+    _ANIMATED_PAGE_TYPES = frozenset({"HomePage", "DatasetGalleryPage"})
 
     def __init__(self, pages: QtWidgets.QStackedWidget, parent=None) -> None:
         super().__init__(parent)
@@ -152,7 +175,19 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         self.pages.setObjectName("MainPageStack")
         self.pages.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         self.pages.setAutoFillBackground(False)
+        self.pages.currentChanged.connect(self._synchronize_backdrop_playback)
         self._glass_result = 0
+        self._synchronize_backdrop_playback(self.pages.currentIndex())
+
+    def _synchronize_backdrop_playback(self, index: int) -> None:
+        page = self.pages.widget(index) if index >= 0 else None
+        explicit = page.property("animatedBackdropEnabled") if page is not None else None
+        enabled = (
+            bool(explicit)
+            if explicit is not None
+            else page is not None and type(page).__name__ in self._ANIMATED_PAGE_TYPES
+        )
+        self.backdrop.set_running(enabled)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)

@@ -62,6 +62,16 @@ class StartupBrandingTests(unittest.TestCase):
         self.assertIn("-name '__pycache__'", script)
         self.assertIn("-name '*.pyc'", script)
 
+    def test_packaged_recovery_uses_a_runtime_user_data_folder(self) -> None:
+        script = (
+            Path(__file__).resolve().parents[1] / "scripts" / "build_macos_app.sh"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            'CELL_GENESIS_RECOVERY_DIR="\\${HOME}/Library/Application Support/Cell Genesis Studio/recovery"',
+            script,
+        )
+        self.assertNotIn('CELL_GENESIS_RECOVERY_DIR="${APP_DIR}/.recovery"', script)
+
     def test_macos_bundle_uses_native_launchers(self) -> None:
         root = Path(__file__).resolve().parents[1]
         script = (root / "scripts" / "build_macos_app.sh").read_text(

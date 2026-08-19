@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import os
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/cell_genesis_numba_test")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
-from PyQt5 import QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from celluniverse_napari_app.local_app import CellUniverseLocalApp
 from celluniverse_napari_app.theme import DARK_THEME, LIGHT_THEME, apply_theme
@@ -103,6 +105,33 @@ class LocalAppToolbarTests(unittest.TestCase):
             1,
         )
 
+    def test_backdrop_runs_only_on_home_and_gallery_pages(self) -> None:
+        backdrop = self.window.workspace_surface.backdrop
+        self.assertTrue(backdrop._running_requested)
+
+        self.window.open_page("initializer")
+        self.assertFalse(backdrop._running_requested)
+
+        with patch(
+            "celluniverse_napari_app.dataset_gallery.DatasetGalleryPage.start_missing_previews"
+        ):
+            self.window.open_page("gallery")
+        self.assertTrue(backdrop._running_requested)
+
+        self.window.open_page("home")
+        self.assertTrue(backdrop._running_requested)
+
+    def test_backdrop_resize_leaves_gif_at_its_source_resolution(self) -> None:
+        backdrop = self.window.workspace_surface.backdrop
+        movie = Mock()
+        backdrop._movie = movie
+        try:
+            event = QtGui.QResizeEvent(QtCore.QSize(3200, 2000), backdrop.size())
+            backdrop.resizeEvent(event)
+            movie.setScaledSize.assert_not_called()
+        finally:
+            backdrop._movie = None
+
     def test_home_function_cards_are_registered_as_glass_surfaces(self) -> None:
         home = self.window.pages.widget(self.window.page_keys["home"])
         cards = home.findChildren(QtWidgets.QFrame, "HomeCard")
@@ -127,6 +156,59 @@ class LocalAppToolbarTests(unittest.TestCase):
             self.app.processEvents()
 
         sync.assert_called_once_with()
+
+    def test_initializer_page_show_queues_canvas_refresh(self) -> None:
+        initializer = self.window._existing_initializer()
+        with patch.object(
+            self.window,
+            "_queue_initializer_display_refresh",
+        ) as queue_refresh:
+            self.window.open_page("initializer")
+            self.app.processEvents()
+
+        queue_refresh.assert_called_once_with(initializer, delays=(0, 96))
+
+    def test_visible_initializer_refresh_skips_hidden_page(self) -> None:
+        initializer = self.window._existing_initializer()
+        with patch.object(initializer, "_schedule_display_refresh") as refresh:
+            self.window._initializer_display_refresh_serial = 7
+            self.window._deliver_initializer_display_refresh(initializer, 7)
+            refresh.assert_not_called()
+
+            self.window.pages.setCurrentWidget(initializer)
+            self.app.processEvents()
+            refresh.reset_mock()
+            self.window._deliver_initializer_display_refresh(initializer, 7)
+
+        refresh.assert_called_once_with()
+
+    def test_gallery_dataset_load_queues_fresh_visible_refresh_batch(self) -> None:
+        initializer = self.window._existing_initializer()
+        prepared = SimpleNamespace(
+            record=SimpleNamespace(tiff_path=Path("/tmp/gallery-dataset"), geff=None),
+            ground_truth_points_tzyx=None,
+            ground_truth_node_ids=None,
+            ground_truth_source=None,
+            tiff_paths=(Path("/tmp/gallery-dataset/t000.tif"),),
+            first_volume=None,
+        )
+        self.window._dataset_preparation_request_serial = 4
+        self.window._gallery_request_serial = 4
+        with patch.object(
+            initializer,
+            "open_gallery_dataset",
+            return_value=True,
+        ) as load, patch.object(
+            self.window,
+            "_queue_initializer_display_refresh",
+        ) as queue_refresh, patch.object(
+            self.window,
+            "_close_dataset_progress_dialog",
+        ):
+            self.window._apply_prepared_gallery_dataset(initializer, prepared)
+
+        load.assert_called_once()
+        queue_refresh.assert_called_once_with(initializer)
 
     def test_gallery_page_is_lazy_and_reused(self) -> None:
         with patch(

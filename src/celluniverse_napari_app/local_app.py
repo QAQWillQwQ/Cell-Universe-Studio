@@ -720,6 +720,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._dataset_cancel_requested_serial = 0
         self._gallery_request_serial = 0
         self._pending_gallery_record = None
+        self._initializer_display_refresh_serial = 0
         self._top_native_glass_result = 0
         self._top_native_glass_install_pending = False
         self._effective_theme_name = ""
@@ -816,6 +817,51 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._page_glass.synchronize_page(page)
         if hasattr(page, "synchronize_native_glass_after_show"):
             page.synchronize_native_glass_after_show()
+        initializer_index = self.page_keys.get("initializer")
+        if (
+            initializer_index is not None
+            and self.pages.widget(initializer_index) is page
+        ):
+            # Run after the stacked page and its native glass have really been
+            # shown. A refresh sent before this point can be consumed while the
+            # Vispy canvas still has no visible backing surface.
+            self._queue_initializer_display_refresh(page, delays=(0, 96))
+
+    def _queue_initializer_display_refresh(
+        self,
+        page: QtWidgets.QWidget,
+        *,
+        delays: tuple[int, ...] = (0, 96, 240),
+    ) -> None:
+        """Request redraws on later event turns while ``page`` stays visible."""
+
+        self._initializer_display_refresh_serial += 1
+        serial = self._initializer_display_refresh_serial
+        for delay in delays:
+            timer = QtCore.QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(
+                lambda current=page, token=serial: self._deliver_initializer_display_refresh(
+                    current,
+                    token,
+                )
+            )
+            timer.timeout.connect(timer.deleteLater)
+            timer.start(max(0, int(delay)))
+
+    def _deliver_initializer_display_refresh(
+        self,
+        page: QtWidgets.QWidget,
+        serial: int,
+    ) -> None:
+        if serial != self._initializer_display_refresh_serial:
+            return
+        if self.pages.currentWidget() is not page or not page.isVisible():
+            return
+        refresh = getattr(page, "_schedule_display_refresh", None)
+        if callable(refresh):
+            refresh()
+        page.update()
 
     def _existing_initializer(self):
         """Return the already-open Initializer without creating a new page."""
@@ -1035,10 +1081,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._close_dataset_progress_dialog()
         if loaded:
             # A same-sized Qt update does not always rebuild Vispy's FBO after
-            # replacing a dataset.  Give the page two event-loop turns and
-            # request the real canvas refresh instead of requiring user to
-            # resize the whole app window.
-            initializer._schedule_display_refresh()
+            # replacing a dataset. Queue a new refresh batch after the visible
+            # page has had time to present the replacement layers. The serial
+            # also invalidates any pre-load refresh left by page navigation.
+            self._queue_initializer_display_refresh(initializer)
             initializer.raise_()
             initializer.update()
 
@@ -1075,6 +1121,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         toolbar.setAttribute(QtCore.Qt.WA_NativeWindow, True)
         toolbar.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
         toolbar.setAutoFillBackground(False)
+        toolbar.setFixedHeight(38)
         self.appearance_toolbar = toolbar
 
         title = QtWidgets.QLabel("Cell Genesis Studio")

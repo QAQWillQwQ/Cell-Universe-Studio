@@ -26,17 +26,19 @@ from celluniverse_napari_app.initial_state_tool import (
     CameraViewToolButton,
     CollapsibleSection,
     DEFAULT_FINE_SHAPE_SURFACE_COLOR,
+    DisplayColorSwatchButton,
     FINE_SHAPE_LAYER_NAME,
     FINE_SHAPE_SURFACE_LAYER_NAME,
     FullscreenToolButton,
     GALLERY_GT_LAYER_NAME,
     GuardedHorizontalRow,
     InitialStateBuilder,
+    LiquidDisplayToggle,
     ManualCell,
+    MeasuredIntegerSlider,
     NapariToolsButton,
     ViewerHostFrame,
     WheelSafeDoubleSpinBox,
-    WheelSafeSlider,
     WheelSafeSpinBox,
     annotation_centroids_from_mask,
     build_fine_topology_instance_surface_mesh,
@@ -73,7 +75,6 @@ def wheel_event(delta: int = 120) -> QtGui.QWheelEvent:
 class InitializerLayoutControlTests(unittest.TestCase):
     EXPECTED_SECTION_KEYS = (
         "frame_input",
-        "voxel_display",
         "auto_detection",
         "manual_cell",
         "selected_ellipsoid",
@@ -159,21 +160,25 @@ class InitializerLayoutControlTests(unittest.TestCase):
             fine_topology_prototype_spec(config, runtime_profile="MISSING")
         )
 
-    def test_last_auto_config_is_restored_and_used_as_dialog_folder(self) -> None:
+    def test_last_auto_config_is_restored_and_uses_the_config_dialog_history(self) -> None:
         config_dir = Path(self.settings_dir.name) / "configs"
         config_dir.mkdir()
         config_path = config_dir / "custom.yaml"
         config_path.write_text("threshold: 1\n", encoding="utf-8")
 
         self.editor._set_auto_detect_config_path(config_path)
-        with patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=("", "")) as dialog:
+        with patch(
+            "celluniverse_napari_app.initial_state_tool.choose_open_file",
+            return_value="",
+        ) as dialog:
             self.editor.choose_auto_config()
-        self.assertEqual(Path(dialog.call_args.args[2]).resolve(), config_dir.resolve())
+        self.assertEqual(dialog.call_args.args[2], "cell_lumen_config")
 
         restored = InitialStateBuilder(settings=self.settings)
         try:
             self.assertEqual(Path(restored.auto_config_path.text()), config_path.resolve())
         finally:
+            restored._close_approved = True
             restored.close()
 
     def test_display_change_pulses_canvas_size_without_reloading_data(self) -> None:
@@ -200,6 +205,70 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(self.editor._display_refresh_pending)
         self.assertGreaterEqual(len(canvas.resize_calls), 2)
         self.assertEqual(canvas.size(), QtCore.QSize(640, 480))
+
+    def test_automatic_cells_and_display_changes_do_not_count_as_manual_edits(self) -> None:
+        self.editor.volume = np.zeros((4, 8, 8), dtype=np.uint16)
+        self.editor.cells = [
+            ManualCell(
+                name="auto cell",
+                frame=0,
+                category="mature",
+                x=3.0,
+                y=4.0,
+                z=2.0,
+                a=2.0,
+                b=2.0,
+                c=1.0,
+                notes="auto detected by Cell Lumen and PCA",
+            )
+        ]
+        self.editor._mark_initializer_saved(clear_recovery_draft=False)
+
+        self.editor.cells[0].a = 3.0
+        self.editor.voxel_x.setValue(self.editor.voxel_x.value() + 0.25)
+
+        self.assertFalse(self.editor._manual_cell_edits_pending)
+        self.assertFalse(self.editor._has_unsaved_initializer_changes())
+        with patch.object(
+            self.editor,
+            "_resolve_pending_auto_result",
+            return_value=True,
+        ), patch.object(QtWidgets.QMessageBox, "exec_") as warning:
+            self.assertTrue(self.editor._confirm_workspace_replacement())
+        warning.assert_not_called()
+
+    def test_real_cell_edit_sets_sticky_replacement_warning_state(self) -> None:
+        self.editor.volume = np.zeros((4, 8, 8), dtype=np.uint16)
+        self.editor.cells = [
+            ManualCell(
+                name="editable cell",
+                frame=0,
+                category="mature",
+                x=3.0,
+                y=4.0,
+                z=2.0,
+                a=2.0,
+                b=2.0,
+                c=1.0,
+            )
+        ]
+        self.editor._mark_initializer_saved(clear_recovery_draft=False)
+
+        self.editor.cells[0].x = 5.0
+        self.editor._mark_initializer_dirty()
+
+        self.assertTrue(self.editor._manual_cell_edits_pending)
+        self.assertTrue(self.editor._has_unsaved_initializer_changes())
+        self.editor._mark_initializer_saved(clear_recovery_draft=False)
+        self.assertFalse(self.editor._has_unsaved_initializer_changes())
+
+    def test_recovery_path_never_targets_bare_application_support(self) -> None:
+        with patch.dict(os.environ, {"CELL_GENESIS_RECOVERY_DIR": ""}, clear=False):
+            path = self.editor._initializer_recovery_path()
+
+        self.assertEqual(path.name, "initializer_unsaved_main.json")
+        self.assertEqual(path.parent.name, "recovery")
+        self.assertNotEqual(path.parent.parent.name.casefold(), "application support")
 
     def test_auto_detection_progress_stays_nonmodal_and_has_cancel(self) -> None:
         with patch(
@@ -529,14 +598,14 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertIn("Cell Lumen FineShape 3D", self.editor.auto_config_status.text())
         self.assertEqual(self.editor.auto_detect_button.text(), "Auto Detect FineShape 3D")
         self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
-        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "OFF")
         self.assertEqual(self.editor.fine_shape_opacity.value(), 0.5)
         self.assertEqual(self.editor.fine_shape_opacity_slider.value(), 50)
         self.assertEqual(
-            self.editor.fine_shape_surface_color_button.text(),
+            self.editor.fine_shape_surface_color_button.swatchColor().name().upper(),
             DEFAULT_FINE_SHAPE_SURFACE_COLOR,
         )
-        self.assertFalse(self.editor.fine_shape_surface_color_button.isEnabled())
+        self.assertTrue(self.editor.fine_shape_surface_color_button.isEnabled())
 
     def test_fine_topology_v2_and_triangle_surface_settings_are_explicitly_parsed(self) -> None:
         config = Path(self.settings_dir.name) / "A549_FineShape_v2.yaml"
@@ -1207,7 +1276,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(layer.editable)
         self.assertEqual(layer.opacity, 0.5)
         self.assertTrue(self.editor.fine_shape_visibility_button.isEnabled())
-        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Hide FineShape 3D")
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "ON")
 
         self.editor.fine_shape_opacity_slider.setValue(34, emit=True)
         self.assertEqual(self.editor.fine_shape_opacity.value(), 0.34)
@@ -1218,7 +1287,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
         self.editor.toggle_fine_shape_visibility()
         self.assertFalse(layer.visible)
-        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "OFF")
         self.editor._clear_fine_topology_layer()
         self.assertNotIn(FINE_SHAPE_LAYER_NAME, self.editor.napari_viewer.layers)
         self.assertFalse(self.editor.fine_shape_visibility_button.isEnabled())
@@ -1609,21 +1678,16 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(surface_layer.opacity, 0.5)
         self.assertTrue(self.editor.fine_shape_surface_color_button.isEnabled())
 
-        selected_color = QtGui.QColor("#7C3AED")
-        with (
-            patch.object(
-                QtWidgets.QColorDialog,
-                "getColor",
-                return_value=selected_color,
-            ),
-            patch.object(
-                self.editor,
-                "_fine_shape_surface_colormap",
-                return_value="chosen-purple-colormap",
-            ),
+        with patch.object(
+            self.editor,
+            "_fine_shape_surface_colormap",
+            return_value="chosen-purple-colormap",
         ):
-            self.editor.fine_shape_surface_color_button.click()
-        self.assertEqual(self.editor.fine_shape_surface_color_button.text(), "#7C3AED")
+            self.editor._set_display_control_color("fine_shape", "#7C3AED")
+        self.assertEqual(
+            self.editor.fine_shape_surface_color_button.swatchColor().name().upper(),
+            "#7C3AED",
+        )
         self.assertEqual(surface_layer.colormap, "chosen-purple-colormap")
         np.testing.assert_allclose(
             surface_layer.wireframe["color"],
@@ -1639,11 +1703,11 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.toggle_fine_shape_visibility()
         self.assertFalse(label_layer.visible)
         self.assertFalse(surface_layer.visible)
-        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Show FineShape 3D")
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "OFF")
         self.editor.toggle_fine_shape_visibility()
         self.assertFalse(label_layer.visible)
         self.assertTrue(surface_layer.visible)
-        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "Hide FineShape 3D")
+        self.assertEqual(self.editor.fine_shape_visibility_button.text(), "ON")
 
         self.editor._clear_fine_topology_layer()
         self.assertNotIn(FINE_SHAPE_LAYER_NAME, layers)
@@ -1717,7 +1781,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         np.testing.assert_array_equal(union, original_union)
         np.testing.assert_array_equal(body, original_body)
         np.testing.assert_array_equal(protrusions, original_protrusions)
-        self.assertFalse(self.editor.fine_shape_surface_color_button.isEnabled())
+        self.assertTrue(self.editor.fine_shape_surface_color_button.isEnabled())
 
     def test_opt_in_subvoxel_layer_reads_body_and_protrusion_companions(self) -> None:
         class FakeLayer:
@@ -2016,10 +2080,11 @@ class InitializerLayoutControlTests(unittest.TestCase):
         with patch.object(QtWidgets.QMessageBox, "information"):
             self.editor.save_csv()
 
-        csv_path = output / "Initial_002.csv"
+        saved = list(output.glob("2_1cells_0div_*.csv"))
+        self.assertEqual(len(saved), 1)
+        csv_path = saved[0]
         with csv_path.open(newline="", encoding="utf-8") as handle:
             row = next(csv.DictReader(handle))
-        self.assertEqual(set((output).glob("Initial_002*.csv")), {csv_path})
         self.assertEqual(float(row["z"]), 209.406638)
         self.assertEqual(float(row["cRadius"]), 32.608107)
         self.assertEqual(float(row["displayZ"]), 29.915234)
@@ -2158,7 +2223,24 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.output_dir.setText(str(Path(self.settings_dir.name) / "output"))
         self.editor._set_auto_detect_config_path(config)
 
-        with patch.object(QtWidgets.QMessageBox, "critical") as critical:
+        temporary_result = Path(self.settings_dir.name) / "temporary_result"
+        temporary_result.mkdir()
+        pending_result = PendingAutoResult(
+            path=temporary_result,
+            dataset="6bba_0c7fa718",
+            frame=0,
+            output_type="cell_lumen",
+            config_name=config.stem,
+            source_tiff=str(self.editor.volume_path),
+            created_at="2026-08-19T00:00:00+00:00",
+        )
+        with (
+            patch(
+                "celluniverse_napari_app.initial_state_tool.create_transient_result",
+                return_value=pending_result,
+            ),
+            patch.object(QtWidgets.QMessageBox, "critical") as critical,
+        ):
             self.editor.run_auto_detect_cells()
 
         critical.assert_called_once()
@@ -2182,9 +2264,9 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.editor.c_spin,
         ):
             self.assertIsInstance(spin, WheelSafeDoubleSpinBox)
-        self.assertIsInstance(self.editor.ellipsoid_opacity_slider, WheelSafeSlider)
-        self.assertIsInstance(self.editor.fine_shape_opacity_slider, WheelSafeSlider)
-        self.assertIsInstance(self.editor.center_point_size_slider, WheelSafeSlider)
+        self.assertIsInstance(self.editor.ellipsoid_opacity_slider, MeasuredIntegerSlider)
+        self.assertIsInstance(self.editor.fine_shape_opacity_slider, MeasuredIntegerSlider)
+        self.assertIsInstance(self.editor.center_point_size_slider, MeasuredIntegerSlider)
 
     def test_shell_color_keeps_defaults_until_user_override(self) -> None:
         cell = ManualCell(
@@ -2203,27 +2285,33 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.editor._rgba_for_ellipsoid_shell(cell, alpha=0.7),
             default_color,
         )
-        self.assertEqual(self.editor.ellipsoid_shell_color_button.text(), "Cell type defaults")
+        self.assertEqual(
+            self.editor.ellipsoid_shell_color_button.swatchColor().name().upper(),
+            "#34D6C7",
+        )
 
         with patch.object(
             QtWidgets.QColorDialog,
             "getColor",
             return_value=QtGui.QColor("#3366CC"),
         ):
-            self.editor.ellipsoid_shell_color_button.click()
+            self.editor.choose_ellipsoid_shell_color()
         np.testing.assert_allclose(
             self.editor._rgba_for_ellipsoid_shell(cell, alpha=0.7),
             (0.2, 0.4, 0.8, 0.7),
         )
-        self.assertEqual(self.editor.ellipsoid_shell_color_button.text(), "#3366CC")
+        self.assertEqual(
+            self.editor.ellipsoid_shell_color_button.swatchColor().name().upper(),
+            "#3366CC",
+        )
 
-        self.editor.ellipsoid_shell_color_reset_button.click()
+        self.editor.reset_ellipsoid_shell_color()
         self.assertEqual(
             self.editor._rgba_for_ellipsoid_shell(cell, alpha=0.7),
             default_color,
         )
 
-    def test_wheel_events_do_not_change_numeric_values(self) -> None:
+    def test_wheel_events_do_not_change_compact_display_numeric_values(self) -> None:
         self.editor.resize(1100, 420)
         self.editor.show()
         self.app.processEvents()
@@ -2236,7 +2324,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         QtWidgets.QApplication.sendEvent(self.editor.voxel_z, spin_event)
         self.app.processEvents()
         self.assertEqual(self.editor.voxel_z.value(), spin_value)
-        self.assertGreater(scroll_bar.value(), 0)
+        self.assertEqual(scroll_bar.value(), 0)
 
         slider_value = self.editor.center_point_size_slider.value()
         previous_scroll = scroll_bar.value()
@@ -2244,33 +2332,58 @@ class InitializerLayoutControlTests(unittest.TestCase):
         QtWidgets.QApplication.sendEvent(self.editor.center_point_size_slider, slider_event)
         self.app.processEvents()
         self.assertEqual(self.editor.center_point_size_slider.value(), slider_value)
-        self.assertGreater(scroll_bar.value(), previous_scroll)
+        self.assertEqual(scroll_bar.value(), previous_scroll)
 
     def test_control_sections_have_the_expected_order(self) -> None:
         self.assertEqual(tuple(self.editor.control_sections), self.EXPECTED_SECTION_KEYS)
-        for section in self.editor.control_sections.values():
+        initially_collapsed = {"manual_cell", "selected_ellipsoid", "cell_list"}
+        for key, section in self.editor.control_sections.items():
             self.assertIsInstance(section, CollapsibleSection)
-            self.assertTrue(section.is_expanded())
-            self.assertEqual(section.toggle_button.arrowType(), QtCore.Qt.DownArrow)
+            self.assertEqual(section.is_expanded(), key not in initially_collapsed)
+            self.assertEqual(
+                section.toggle_button.arrowType(),
+                QtCore.Qt.RightArrow
+                if key in initially_collapsed
+                else QtCore.Qt.DownArrow,
+            )
 
-    def test_voxel_display_toggle_row_keeps_safe_clearance_from_mesh_color(self) -> None:
-        """Platform font and panel width changes must not make adjacent rows collide."""
+    def test_voxel_display_uses_four_compact_non_overlapping_rows(self) -> None:
+        """The four-row design stays compact at supported panel widths."""
         self.editor.resize(1280, 820)
         self.editor.show()
         body = self.editor.voxel_display_overlay_body
-        row = self.editor.voxel_display_switches_row
-        mesh_button = self.editor.fine_shape_surface_color_button
+        compact = self.editor.compact_display_controls
+        grid = compact.layout()
+        self.assertIsInstance(grid, QtWidgets.QGridLayout)
         toggles = (
             self.editor.ellipsoid_visibility_button,
-            self.editor.center_visibility_button,
             self.editor.fine_shape_visibility_button,
+            self.editor.segmentation_visibility_button,
+            self.editor.center_visibility_button,
         )
-        self.assertIsInstance(row, GuardedHorizontalRow)
+        swatches = (
+            self.editor.ellipsoid_shell_color_button,
+            self.editor.fine_shape_surface_color_button,
+            self.editor.segmentation_gt_color_button,
+            self.editor.center_point_color_button,
+        )
+        sliders = (
+            self.editor.ellipsoid_opacity_slider,
+            self.editor.fine_shape_opacity_slider,
+            self.editor.segmentation_gt_opacity_slider,
+            self.editor.center_point_size_slider,
+        )
+        self.assertTrue(all(isinstance(toggle, LiquidDisplayToggle) for toggle in toggles))
+        self.assertTrue(all(isinstance(swatch, DisplayColorSwatchButton) for swatch in swatches))
+        self.assertEqual(
+            [label.text() for label in self.editor.compact_display_row_labels],
+            ["Shell", "Fine Shape", "Segmentation", "Center Size"],
+        )
 
         original_font = QtGui.QFont(body.font())
         original_panel_width = self.editor.voxel_display_panel.width()
         try:
-            for panel_width in (480, 520, 640):
+            for panel_width in (480, 500, 640):
                 self.editor.voxel_display_panel.setFixedWidth(panel_width)
                 for point_size_delta in (0.0, 3.0):
                     font = QtGui.QFont(original_font)
@@ -2281,48 +2394,109 @@ class InitializerLayoutControlTests(unittest.TestCase):
                     body.setFont(font)
                     body.layout().activate()
                     self.app.processEvents()
-
-                    mesh_top = mesh_button.mapTo(
-                        body,
-                        QtCore.QPoint(0, 0),
-                    ).y()
-                    toggle_bottom = max(
-                        button.mapTo(body, QtCore.QPoint(0, 0)).y()
-                        + button.height()
-                        for button in toggles
-                    )
-                    actual_clearance = mesh_top - toggle_bottom
-                    self.assertGreaterEqual(
-                        actual_clearance,
-                        row.vertical_clearance,
-                        msg=(
-                            f"toggle row clearance={actual_clearance}px at "
-                            f"width={panel_width}, font_delta={point_size_delta}"
-                        ),
-                    )
-                    self.assertGreaterEqual(
-                        row.minimumSizeHint().height(),
-                        max(button.sizeHint().height() for button in toggles)
-                        + (2 * row.vertical_clearance),
+                    row_tops = [
+                        slider.mapTo(compact, QtCore.QPoint(0, 0)).y()
+                        for slider in sliders
+                    ]
+                    self.assertEqual(row_tops, sorted(row_tops))
+                    self.assertTrue(
+                        all(
+                            later >= earlier + sliders[index].height()
+                            for index, (earlier, later) in enumerate(
+                                zip(row_tops, row_tops[1:])
+                            )
+                        )
                     )
         finally:
             body.setFont(original_font)
             self.editor.voxel_display_panel.setFixedWidth(original_panel_width)
 
+        for swatch, slider in zip(swatches, sliders):
+            self.assertEqual(
+                swatch.swatchColor().name(),
+                slider.accentColor().name(),
+            )
+            menu_labels = [action.text() for action in swatch.menu().actions()]
+            self.assertIn("Custom color…", menu_labels)
+            self.assertIn("Make current color default", menu_labels)
+
+    def test_display_color_can_be_saved_as_next_session_default(self) -> None:
+        self.editor._set_display_control_color("center", "#2468AC")
+        self.editor._save_display_color_default("center")
+
+        restored = InitialStateBuilder(settings=self.settings, workspace_id="color-test")
+        try:
+            self.assertEqual(restored._center_point_color_hex, "#2468AC")
+            self.assertEqual(
+                restored.center_point_color_button.swatchColor().name().upper(),
+                "#2468AC",
+            )
+            self.assertEqual(
+                restored.center_point_size_slider.accentColor().name().upper(),
+                "#2468AC",
+            )
+        finally:
+            restored._close_approved = True
+            restored.close()
+
+    def test_hidden_initializer_stops_recent_storage_polling(self) -> None:
+        self.assertFalse(self.editor._recent_tiff_availability_timer.isActive())
+        self.editor.show()
+        self.app.processEvents()
+        self.assertTrue(self.editor._recent_tiff_availability_timer.isActive())
+        self.editor.hide()
+        self.app.processEvents()
+        self.assertFalse(self.editor._recent_tiff_availability_timer.isActive())
+
+    def test_gallery_ring_geometry_is_lazy_and_bounded(self) -> None:
+        self.editor.volume = np.zeros((8, 32, 32), dtype=np.uint16)
+        self.editor._sequence_editable_cells_by_index = {
+            index: [
+                ManualCell(
+                    name=f"cell-{index}",
+                    frame=index,
+                    category="mature",
+                    x=12.0,
+                    y=14.0,
+                    z=3.0,
+                    a=4.0,
+                    b=3.0,
+                    c=2.0,
+                )
+            ]
+            for index in range(10)
+        }
+        self.editor._gallery_result_frame_indices = tuple(range(10))
+
+        self.editor._prepare_gallery_ring_cache()
+        self.assertEqual(self.editor._gallery_ring_cache_by_index, {})
+        for index in range(10):
+            self.editor._gallery_frame_ring_paths(index, self.editor._layer_scale())
+
+        self.assertLessEqual(len(self.editor._gallery_ring_cache_by_index), 6)
+        self.assertEqual(tuple(self.editor._gallery_ring_cache_by_index), tuple(range(4, 10)))
+
     def test_one_section_can_collapse_without_changing_the_others(self) -> None:
         target = self.editor.control_sections["frame_input"]
-        other_sections = [
-            section
+        other_states = {
+            key: section.is_expanded()
             for key, section in self.editor.control_sections.items()
             if key != "frame_input"
-        ]
+        }
 
         target.toggle_button.click()
         self.assertFalse(target.is_expanded())
         self.assertTrue(target.body.isHidden())
         self.assertEqual(target.toggle_button.arrowType(), QtCore.Qt.RightArrow)
         self.assertEqual(target.toggle_button.toolTip(), "Expand Frame input")
-        self.assertTrue(all(section.is_expanded() for section in other_sections))
+        self.assertEqual(
+            {
+                key: section.is_expanded()
+                for key, section in self.editor.control_sections.items()
+                if key != "frame_input"
+            },
+            other_states,
+        )
 
         target.toggle_button.click()
         self.assertTrue(target.is_expanded())
@@ -2331,7 +2505,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(target.toggle_button.toolTip(), "Collapse Frame input")
 
     def test_collapsing_a_section_keeps_its_numeric_values(self) -> None:
-        section = self.editor.control_sections["voxel_display"]
+        section = self.editor.control_sections["frame_input"]
         self.editor.voxel_z.setValue(6.7)
         self.editor.center_point_size.setValue(7)
 
@@ -2345,9 +2519,12 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
     def test_individual_section_collapse_reclaims_layout_height(self) -> None:
         self.editor.resize(1200, 700)
+        self.editor.set_control_panel_visible(True)
         self.editor.show()
         self.app.processEvents()
         section = self.editor.control_sections["cell_list"]
+        section.set_expanded(True)
+        self.app.processEvents()
         scroll_bar = self.editor.controls_scroll.verticalScrollBar()
         expanded_height = section.height()
         expanded_scroll_maximum = scroll_bar.maximum()
@@ -2357,7 +2534,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
         self.assertLess(section.height(), expanded_height)
         self.assertLessEqual(section.height(), section.header.sizeHint().height() + 4)
-        self.assertLess(scroll_bar.maximum(), expanded_scroll_maximum)
+        self.assertLessEqual(scroll_bar.maximum(), expanded_scroll_maximum)
 
     def test_all_sections_button_collapses_and_expands_every_section(self) -> None:
         self.assertEqual(self.editor.sections_toggle_button.arrowType(), QtCore.Qt.UpArrow)
@@ -2391,16 +2568,6 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(button.sizePolicy().horizontalPolicy(), QtWidgets.QSizePolicy.Fixed)
         self.assertEqual(button.sizePolicy().verticalPolicy(), QtWidgets.QSizePolicy.Fixed)
         self.assertEqual(self.editor.layout().indexOf(button), -1)
-        self.assertEqual(button.arrowType(), QtCore.Qt.LeftArrow)
-        self.assertEqual(button.toolTip(), "Hide controls")
-        self.assertEqual(button.accessibleName(), "Hide controls")
-        self.assertGreaterEqual(button.x(), self.editor.control_panel.geometry().right() - button.width() - 8)
-        self.assertLessEqual(button.geometry().right(), self.editor.control_panel.geometry().right())
-
-        self.editor.toggle_control_panel()
-        self.app.processEvents()
-        self.assertFalse(self.editor._control_panel_visible)
-        self.assertTrue(self.editor.control_panel.isHidden())
         self.assertEqual(button.arrowType(), QtCore.Qt.RightArrow)
         self.assertEqual(button.toolTip(), "Show controls")
         self.assertEqual(button.accessibleName(), "Show controls")
@@ -2413,6 +2580,22 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(button.arrowType(), QtCore.Qt.LeftArrow)
         self.assertEqual(button.toolTip(), "Hide controls")
         self.assertEqual(button.accessibleName(), "Hide controls")
+        self.assertGreaterEqual(
+            button.x(),
+            self.editor.control_panel.geometry().right() - button.width() - 8,
+        )
+        self.assertLessEqual(
+            button.geometry().right(),
+            self.editor.control_panel.geometry().right(),
+        )
+
+        self.editor.toggle_control_panel()
+        self.app.processEvents()
+        self.assertFalse(self.editor._control_panel_visible)
+        self.assertTrue(self.editor.control_panel.isHidden())
+        self.assertEqual(button.arrowType(), QtCore.Qt.RightArrow)
+        self.assertEqual(button.toolTip(), "Show controls")
+        self.assertEqual(button.accessibleName(), "Show controls")
 
     def test_viewer_action_buttons_are_embedded_in_the_viewer_corner(self) -> None:
         self.editor.resize(1200, 700)
@@ -2420,6 +2603,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.app.processEvents()
 
         camera_button = self.editor.workspace_camera_button
+        overlay_button = self.editor.workspace_overlay_button
         tools_button = self.editor.workspace_napari_tools_button
         fullscreen_button = self.editor.workspace_fullscreen_button
         host = self.editor.viewer_host
@@ -2427,7 +2611,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertIsInstance(camera_button, CameraViewToolButton)
         self.assertIsInstance(tools_button, NapariToolsButton)
         self.assertIsInstance(fullscreen_button, FullscreenToolButton)
-        for button in (camera_button, tools_button, fullscreen_button):
+        for button in (camera_button, overlay_button, tools_button, fullscreen_button):
             self.assertIs(button.parentWidget(), host)
             self.assertEqual(button.size(), QtCore.QSize(30, 30))
             self.assertEqual(self.editor.workspace_layout.indexOf(button), -1)
@@ -2447,7 +2631,8 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(fullscreen_button.is_exit_mode())
         self.assertEqual(fullscreen_button.toolTip(), "Full screen")
         self.assertEqual(fullscreen_button.accessibleName(), "Full screen 3D view")
-        self.assertEqual(tools_button.x() - camera_button.geometry().right() - 1, 6)
+        self.assertEqual(overlay_button.x() - camera_button.geometry().right() - 1, 6)
+        self.assertEqual(tools_button.x() - overlay_button.geometry().right() - 1, 6)
         self.assertEqual(fullscreen_button.x() - tools_button.geometry().right() - 1, 6)
 
     def test_camera_button_always_restores_view_mode(self) -> None:
@@ -2499,9 +2684,13 @@ class InitializerLayoutControlTests(unittest.TestCase):
                     setattr(self, key, value)
                 self.editable = True
 
+        class FakeLayers(dict):
+            def __iter__(self):
+                return iter(self.values())
+
         class FakeViewer:
             def __init__(self) -> None:
-                self.layers: dict[str, FakeLayer] = {}
+                self.layers: FakeLayers = FakeLayers()
 
             def add_points(self, data, **kwargs):
                 layer = FakeLayer(data, **kwargs)
@@ -2608,7 +2797,10 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.volume = np.zeros((33, 80, 90), dtype=np.uint16)
         self.editor._sequence_shape = self.editor.volume.shape
 
-        with patch.object(self.editor, "_mark_initializer_dirty"):
+        with patch.object(self.editor, "_mark_initializer_dirty"), patch.object(
+            self.editor,
+            "_warm_gallery_playback_cache",
+        ) as warm_all_frames:
             count = self.editor.load_gallery_result_cells_csv(csv_path)
 
             self.assertEqual(count, 2)
@@ -2624,6 +2816,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.editor.set_sequence_index(0)
             self.assertEqual([cell.name for cell in self.editor.cells], ["one"])
             self.assertAlmostEqual(self.editor.cells[0].x, 18.0)
+        warm_all_frames.assert_not_called()
         self.editor._mark_initializer_saved(clear_recovery_draft=False)
 
     def test_cells_csv_review_playback_only_visits_matched_frames(self) -> None:

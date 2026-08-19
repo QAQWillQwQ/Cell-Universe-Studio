@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
@@ -27,10 +28,12 @@ from celluniverse_napari_app.dataset_gallery import (
     DatasetGalleryPage,
     DatasetGlassTitle,
     DatasetGroupCard,
+    NativeGlassDatasetCard,
     DatasetPreparationTask,
     DatasetRecord,
     DatasetRegistry,
     PreviewGenerationTask,
+    _cancel_preview_task,
     existing_preview_path,
     dataset_sequence_records,
     tiff_files,
@@ -203,6 +206,56 @@ class DatasetGalleryTests(unittest.TestCase):
             )
         finally:
             host.close()
+
+    def test_offscreen_glass_card_ignores_repeated_inactive_refreshes(self) -> None:
+        card = NativeGlassDatasetCard()
+        try:
+            with patch(
+                "celluniverse_napari_app.dataset_gallery.set_native_glass_state"
+            ) as set_state:
+                card.set_native_glass_active(False)
+                card.set_native_glass_active(False)
+
+            set_state.assert_not_called()
+        finally:
+            card.close()
+
+    def test_hiding_sequence_detail_stops_its_preview_movie(self) -> None:
+        page = DatasetGalleryPage(self.settings)
+        detail_card = DatasetCard(
+            DatasetRecord("detail", "Detail", str(self.root))
+        )
+        try:
+            self.assertNotIn(detail_card, page.cards.values())
+            with (
+                patch.object(page, "_glass_cards", return_value=[detail_card]),
+                patch.object(detail_card, "set_animation_running") as set_running,
+            ):
+                page.hideEvent(QtGui.QHideEvent())
+            set_running.assert_called_once_with(False)
+        finally:
+            detail_card.close()
+            page.close()
+
+    def test_glass_install_does_not_reenter_the_qt_event_loop(self) -> None:
+        card = NativeGlassDatasetCard()
+        card.show()
+        self.app.processEvents()
+        card._glass_requested = True
+        try:
+            with patch.object(
+                QtWidgets.QApplication,
+                "processEvents",
+            ) as process_events, patch(
+                "celluniverse_napari_app.dataset_gallery.apply_macos_vibrancy",
+                return_value=1,
+            ):
+                card._install_native_glass()
+
+            process_events.assert_not_called()
+            self.assertEqual(card._glass_result, 1)
+        finally:
+            card.close()
 
     def test_create_dataset_card_emits_when_clicked(self) -> None:
         card = CreateDatasetCard()
@@ -452,6 +505,27 @@ class DatasetGalleryTests(unittest.TestCase):
 
         self.assertEqual(emitted, [])
         self.assertIsNone(existing_preview_path(record))
+
+    def test_preview_cancel_ignores_qt_auto_delete_race(self) -> None:
+        class FinishingTask:
+            def __init__(self) -> None:
+                self.cancelled = False
+
+            def cancel(self) -> None:
+                self.cancelled = True
+
+        class AutoDeletedPool:
+            def tryTake(self, _task) -> bool:
+                raise RuntimeError(
+                    "wrapped C/C++ object of type PreviewGenerationTask has been deleted"
+                )
+
+        task = FinishingTask()
+
+        taken = _cancel_preview_task(AutoDeletedPool(), task)
+
+        self.assertFalse(taken)
+        self.assertTrue(task.cancelled)
 
     def test_preparation_rejects_an_incomplete_sequence_without_its_zarr(self) -> None:
         source = self.root / "frames"

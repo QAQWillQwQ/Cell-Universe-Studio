@@ -397,7 +397,9 @@ export PYTHONPATH="\${APP_DIR}/src:\${PYTHONPATH:-}"
 export PYTHONDONTWRITEBYTECODE=1
 export XDG_CACHE_HOME="/tmp/cell_genesis_studio_cache"
 export NUMBA_CACHE_DIR="/tmp/cell_genesis_studio_numba_cache"
-export CELL_GENESIS_RECOVERY_DIR="${APP_DIR}/.recovery"
+# Resolve this at launch time, not at build time. A hard-coded source checkout
+# is neither portable nor a suitable destination for packaged user data.
+export CELL_GENESIS_RECOVERY_DIR="\${HOME}/Library/Application Support/Cell Genesis Studio/recovery"
 mkdir -p "\${XDG_CACHE_HOME}" "\${NUMBA_CACHE_DIR}" "\${CELL_GENESIS_RECOVERY_DIR}"
 cd "\${APP_DIR}" || exit 1
 
