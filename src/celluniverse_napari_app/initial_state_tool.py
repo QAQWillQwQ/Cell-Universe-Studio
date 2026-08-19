@@ -2755,83 +2755,6 @@ class SequencePlayButton(QtWidgets.QPushButton):
             )
 
 
-class TimelineValueBubble(QtWidgets.QWidget):
-    """A fixed, full-slider overlay containing exactly one value bubble.
-
-    A translucent child whose *window geometry* moved with the handle could
-    leave its previous composited surface behind on macOS native glass.  This
-    overlay never moves when the value changes.  Instead, every repaint clears
-    its complete backing surface before drawing the bubble at its new internal
-    position, so an old value has no independent surface that can survive.
-    """
-
-    def __init__(self, parent: QtWidgets.QWidget) -> None:
-        super().__init__(parent)
-        self._text = "0"
-        self._bubble_rect = QtCore.QRect()
-        self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
-        self.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        self.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-        self.setAutoFillBackground(False)
-        self.show()
-
-    def set_bubble(self, text: str, rect: QtCore.QRect) -> None:
-        text = str(text)
-        rect = QtCore.QRect(rect)
-        if text == self._text and rect == self._bubble_rect:
-            return
-        self._text = text
-        self._bubble_rect = rect
-        # Repaint the entire fixed overlay, not just the old/new bubble union.
-        # On a native translucent backing store this is what guarantees that
-        # pixels from the previous value are replaced with transparency.
-        self.update()
-
-    def bubble_rect(self) -> QtCore.QRect:
-        return QtCore.QRect(self._bubble_rect)
-
-    def bubble_center_x(self) -> int:
-        return self._bubble_rect.center().x()
-
-    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        del event
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
-        painter.fillRect(self.rect(), QtCore.Qt.transparent)
-        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
-        if self._bubble_rect.isEmpty():
-            return
-        active = self.parentWidget().palette().color(QtGui.QPalette.Highlight)
-        foreground = self.parentWidget().palette().color(
-            QtGui.QPalette.HighlightedText
-        )
-        body = QtCore.QRectF(
-            float(self._bubble_rect.x()),
-            float(self._bubble_rect.y()),
-            float(self._bubble_rect.width()),
-            19.0,
-        )
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(active)
-        painter.drawRoundedRect(body, 8.0, 8.0)
-        center = float(self._bubble_rect.center().x())
-        painter.drawPolygon(
-            QtGui.QPolygonF(
-                (
-                    QtCore.QPointF(center - 4.0, 18.0),
-                    QtCore.QPointF(center + 4.0, 18.0),
-                    QtCore.QPointF(center, 24.0),
-                )
-            )
-        )
-        font = QtGui.QFont(self.parentWidget().font())
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(foreground)
-        painter.drawText(body, QtCore.Qt.AlignCenter, self._text)
-
-
 class SequenceTimelineSlider(WheelSafeSlider):
     """Timeline slider with frame ticks and start, current, and end values."""
 
@@ -2848,8 +2771,19 @@ class SequenceTimelineSlider(WheelSafeSlider):
         self.setMouseTracking(True)
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self._value_bubble = TimelineValueBubble(self)
-        self._sync_value_bubble_overlay_geometry()
+        # The current-frame bubble is drawn by this widget's own paintEvent.
+        # It deliberately has no child overlay widget of its own: a separate
+        # translucent child is a second composited surface, and this slider
+        # lives inside SequenceControls, which is both a native window
+        # (WA_NativeWindow, for the Cocoa glass sibling) and the source of a
+        # QGraphicsDropShadowEffect. Qt renders an effect's source subtree
+        # into a cached offscreen pixmap and invalidates only the sub-rect a
+        # child reports dirty, so the previously drawn bubble stayed in that
+        # cache and composited alongside the new one -- two frame labels on
+        # one bar, surviving both update() and repaint() on the child.
+        # Painting the bubble here means one widget, one surface, one bubble.
+        self._bubble_text = ""
+        self._bubble_rect = QtCore.QRect()
         self.valueChanged.connect(self._position_value_bubble)
         self.rangeChanged.connect(self._position_value_bubble)
         QtCore.QTimer.singleShot(0, self._position_value_bubble)
@@ -2887,14 +2821,17 @@ class SequenceTimelineSlider(WheelSafeSlider):
         ratio = np.clip((float(x) - left) / (right - left), 0.0, 1.0)
         return int(round(self.minimum() + ratio * (self.maximum() - self.minimum())))
 
-    def _sync_value_bubble_overlay_geometry(self) -> None:
-        if not hasattr(self, "_value_bubble"):
-            return
-        self._value_bubble.setGeometry(self.rect())
-        self._value_bubble.raise_()
+    def bubble_rect(self) -> QtCore.QRect:
+        return QtCore.QRect(self._bubble_rect)
+
+    def bubble_center_x(self) -> int:
+        return self._bubble_rect.center().x()
+
+    def bubble_text(self) -> str:
+        return self._bubble_text
 
     def _position_value_bubble(self, *_args) -> None:
-        if not hasattr(self, "_value_bubble"):
+        if not hasattr(self, "_bubble_rect"):
             return
         current_text = str(self.displayed_frame_number())
         metrics = QtGui.QFontMetrics(self.font())
@@ -2909,24 +2846,29 @@ class SequenceTimelineSlider(WheelSafeSlider):
             )
         )
         bubble_rect = QtCore.QRect(bubble_x, 0, bubble_width, 24)
-        self._value_bubble.set_bubble(current_text, bubble_rect)
-        self._value_bubble.raise_()
+        if current_text == self._bubble_text and bubble_rect == self._bubble_rect:
+            return
+        self._bubble_text = current_text
+        self._bubble_rect = bubble_rect
+        # Always invalidate the whole slider, never just the bubble's own
+        # rectangle. A partial dirty region is what let a stale bubble
+        # survive inside the parent's cached graphics-effect pixmap.
+        self.update()
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
-        self._sync_value_bubble_overlay_geometry()
         self._position_value_bubble()
 
     def sliderChange(self, change: QtWidgets.QAbstractSlider.SliderChange) -> None:
         super().sliderChange(change)
-        if not hasattr(self, "_value_bubble"):
+        if not hasattr(self, "_bubble_rect"):
             return
         if change in (
             QtWidgets.QAbstractSlider.SliderValueChange,
             QtWidgets.QAbstractSlider.SliderRangeChange,
         ):
             # Playback blocks valueChanged while it synchronizes Napari. The
-            # child bubble still must follow the slider's authoritative value.
+            # bubble still must follow the slider's authoritative value.
             self._position_value_bubble()
             self.update()
 
@@ -2952,6 +2894,8 @@ class SequenceTimelineSlider(WheelSafeSlider):
             return
         self.setSliderPosition(self._value_for_position(event.localPos().x()))
         self.setSliderDown(False)
+        self._position_value_bubble()
+        self.update()
         event.accept()
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
@@ -3036,6 +2980,46 @@ class SequenceTimelineSlider(WheelSafeSlider):
             QtCore.Qt.AlignHCenter | QtCore.Qt.AlignVCenter,
             end_text,
         )
+
+        self._paint_value_bubble(painter)
+
+    def _paint_value_bubble(self, painter: QtGui.QPainter) -> None:
+        """Draw the single current-frame bubble last, in this same pass.
+
+        Because this shares the slider's one paintEvent, the bubble cannot
+        outlive the surface it was drawn on: the whole widget rect is
+        repainted every time, so the previous position is overwritten rather
+        than left behind in a separate child surface or an effect cache.
+        """
+
+        if not self._bubble_rect or self._bubble_rect.isEmpty():
+            return
+        active = self.palette().color(QtGui.QPalette.Highlight)
+        foreground = self.palette().color(QtGui.QPalette.HighlightedText)
+        body = QtCore.QRectF(
+            float(self._bubble_rect.x()),
+            float(self._bubble_rect.y()),
+            float(self._bubble_rect.width()),
+            19.0,
+        )
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(active)
+        painter.drawRoundedRect(body, 8.0, 8.0)
+        center = float(self._bubble_rect.center().x())
+        painter.drawPolygon(
+            QtGui.QPolygonF(
+                (
+                    QtCore.QPointF(center - 4.0, 18.0),
+                    QtCore.QPointF(center + 4.0, 18.0),
+                    QtCore.QPointF(center, 24.0),
+                )
+            )
+        )
+        bubble_font = QtGui.QFont(self.font())
+        bubble_font.setBold(True)
+        painter.setFont(bubble_font)
+        painter.setPen(foreground)
+        painter.drawText(body, QtCore.Qt.AlignCenter, self._bubble_text)
 
 
 class SliceTimelineSlider(SequenceTimelineSlider):
@@ -6536,11 +6520,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_controls.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
         self.sequence_controls.setAutoFillBackground(False)
         self.sequence_controls.setStyleSheet("")
-        sequence_shadow = QtWidgets.QGraphicsDropShadowEffect(self.sequence_controls)
-        sequence_shadow.setBlurRadius(22.0)
-        sequence_shadow.setOffset(0.0, 4.0)
-        sequence_shadow.setColor(QtGui.QColor(0, 0, 0, 135))
-        self.sequence_controls.setGraphicsEffect(sequence_shadow)
+        # Deliberately no QGraphicsDropShadowEffect here. A graphics effect
+        # makes Qt render this whole subtree into a cached offscreen pixmap,
+        # and Qt only re-renders the sub-rect a child reports as dirty. On
+        # this widget -- which is also WA_NativeWindow so the Cocoa glass
+        # sibling can attach, a combination graphics effects do not support
+        # -- that cache kept the timeline's previously drawn frame bubble and
+        # composited it next to the current one, leaving two frame labels on
+        # the bar that no child-side update()/repaint() could clear. The
+        # native glass panel already provides this bar's depth and shadow.
+
         sequence_layout = QtWidgets.QGridLayout(self.sequence_controls)
         sequence_layout.setContentsMargins(2, 0, 2, 0)
         sequence_layout.setHorizontalSpacing(6)
@@ -13982,6 +13971,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             tint_green=tint[1],
             tint_blue=tint[2],
             tint_alpha=tint[3],
+            dark_theme=self._uses_dark_theme(),
         )
         set_native_glass_state(panel, self._voxel_native_glass_result)
         if (
@@ -14067,6 +14057,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             tint_green=theme_tint[1],
             tint_blue=theme_tint[2],
             tint_alpha=tint_alpha,
+            dark_theme=self._uses_dark_theme(),
         )
         self._native_glass_controls[control] = (result, attempts)
         set_native_glass_state(control, result)
@@ -14114,6 +14105,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             tint_green=tint[1],
             tint_blue=tint[2],
             tint_alpha=tint[3],
+            dark_theme=self._uses_dark_theme(),
         )
         setattr(self, result_name, result)
         set_native_glass_state(panel, result)

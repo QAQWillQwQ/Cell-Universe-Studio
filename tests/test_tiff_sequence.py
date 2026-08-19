@@ -500,6 +500,35 @@ class TiffSequenceEditorTests(unittest.TestCase):
         finally:
             slider.close()
 
+    def _count_highlight_pixels(
+        self,
+        image: QtGui.QImage,
+        highlight: QtGui.QColor,
+        body: QtCore.QRect,
+    ) -> int:
+        clipped = body.intersected(image.rect())
+        if clipped.isEmpty():
+            return 0
+        return sum(
+            QtGui.QColor(image.pixel(x, y)).rgb() == highlight.rgb()
+            for y in range(clipped.top(), clipped.bottom() + 1)
+            for x in range(clipped.left(), clipped.right() + 1)
+        )
+
+    def test_timeline_slider_owns_the_bubble_without_a_child_overlay(self) -> None:
+        """The bubble must not live on its own composited child surface.
+
+        A separate translucent child widget is a second surface that the
+        parent's cached graphics-effect pixmap can retain, which is what put
+        two frame labels on the bar at once.
+        """
+
+        slider = SequenceTimelineSlider()
+        try:
+            self.assertEqual(slider.findChildren(QtWidgets.QWidget), [])
+        finally:
+            slider.close()
+
     def test_timeline_repaint_clears_the_old_value_bubble(self) -> None:
         slider = SequenceTimelineSlider()
         slider.setRange(0, 99)
@@ -511,8 +540,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
             slider.setValue(10)
             slider.repaint()
             self.app.processEvents()
-            overlay_geometry = slider._value_bubble.geometry()
-            old_bubble_rect = slider._value_bubble.bubble_rect()
+            old_bubble_rect = slider.bubble_rect()
 
             slider.setValue(79)
             slider.repaint()
@@ -520,26 +548,65 @@ class TiffSequenceEditorTests(unittest.TestCase):
 
             image = slider.grab().toImage().convertToFormat(QtGui.QImage.Format_ARGB32)
             highlight = slider.palette().color(QtGui.QPalette.Highlight)
-            old_body = old_bubble_rect.adjusted(2, 2, -2, -8)
-            current_body = slider._value_bubble.bubble_rect().adjusted(2, 2, -2, -8)
-            stale_highlight_pixels = sum(
-                QtGui.QColor(image.pixel(x, y)).rgb() == highlight.rgb()
-                for y in range(old_body.top(), old_body.bottom() + 1)
-                for x in range(old_body.left(), old_body.right() + 1)
+            stale_highlight_pixels = self._count_highlight_pixels(
+                image, highlight, old_bubble_rect.adjusted(2, 2, -2, -8)
             )
-            current_highlight_pixels = sum(
-                QtGui.QColor(image.pixel(x, y)).rgb() == highlight.rgb()
-                for y in range(current_body.top(), current_body.bottom() + 1)
-                for x in range(current_body.left(), current_body.right() + 1)
+            current_highlight_pixels = self._count_highlight_pixels(
+                image, highlight, slider.bubble_rect().adjusted(2, 2, -2, -8)
             )
 
-            self.assertEqual(slider._value_bubble.geometry(), overlay_geometry)
-            self.assertEqual(slider._value_bubble.geometry(), slider.rect())
             self.assertEqual(stale_highlight_pixels, 0)
             self.assertGreater(current_highlight_pixels, 0)
             self.assertEqual(slider.displayed_frame_number(), 79)
+            self.assertEqual(slider.bubble_text(), "79")
         finally:
             slider.close()
+
+    def test_timeline_shows_one_bubble_inside_an_effect_parent(self) -> None:
+        """Reproduce the packaged layout: the bar sits in an effect host.
+
+        SequenceControls carried a QGraphicsDropShadowEffect, so Qt rendered
+        the timeline into a cached offscreen pixmap and only refreshed the
+        sub-rect a child marked dirty. Grabbing the slider alone hid that,
+        which is why this regression shipped. Grab the *parent* so the cached
+        effect surface is what gets inspected.
+        """
+
+        host = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(host)
+        layout.setContentsMargins(0, 0, 0, 0)
+        slider = SequenceTimelineSlider(host)
+        slider.setRange(0, 99)
+        slider.set_frame_numbers(list(range(100)))
+        layout.addWidget(slider)
+        shadow = QtWidgets.QGraphicsDropShadowEffect(host)
+        shadow.setBlurRadius(22.0)
+        host.setGraphicsEffect(shadow)
+        host.resize(700, 46)
+        host.show()
+        self.app.processEvents()
+        try:
+            slider.setValue(10)
+            self.app.processEvents()
+            old_body = slider.bubble_rect().adjusted(2, 2, -2, -8)
+            old_body.translate(slider.pos())
+
+            slider.setValue(79)
+            self.app.processEvents()
+
+            image = host.grab().toImage().convertToFormat(QtGui.QImage.Format_ARGB32)
+            highlight = slider.palette().color(QtGui.QPalette.Highlight)
+            current_body = slider.bubble_rect().adjusted(2, 2, -2, -8)
+            current_body.translate(slider.pos())
+
+            self.assertEqual(
+                self._count_highlight_pixels(image, highlight, old_body), 0
+            )
+            self.assertGreater(
+                self._count_highlight_pixels(image, highlight, current_body), 0
+            )
+        finally:
+            host.close()
 
     def test_timeline_bubble_follows_programmatic_playback_value(self) -> None:
         slider = SequenceTimelineSlider()
@@ -550,17 +617,15 @@ class TiffSequenceEditorTests(unittest.TestCase):
         self.app.processEvents()
         try:
             slider.setValue(10)
-            overlay_geometry = slider._value_bubble.geometry()
-            first_x = slider._value_bubble.bubble_center_x()
+            first_x = slider.bubble_center_x()
             slider.blockSignals(True)
             slider.setValue(79)
             slider.blockSignals(False)
             self.app.processEvents()
 
             self.assertEqual(slider.value(), 79)
-            self.assertEqual(slider._value_bubble.geometry(), overlay_geometry)
-            self.assertGreater(slider._value_bubble.bubble_center_x(), first_x)
-            self.assertEqual(slider._value_bubble._text, "79")
+            self.assertGreater(slider.bubble_center_x(), first_x)
+            self.assertEqual(slider.bubble_text(), "79")
         finally:
             slider.close()
 

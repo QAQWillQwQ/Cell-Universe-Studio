@@ -909,10 +909,11 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         toolbar = getattr(self, "appearance_toolbar", None)
         if toolbar is None or not self.isVisible() or not toolbar.isVisible():
             return
-        if self._effective_theme_name == "light":
-            tint = (0.94, 0.97, 1.00, 0.54)
-        else:
+        theme_is_dark = self._effective_theme_name != "light"
+        if theme_is_dark:
             tint = (0.12, 0.10, 0.18, 0.14)
+        else:
+            tint = (0.94, 0.97, 1.00, 0.54)
         self._top_native_glass_result = apply_macos_vibrancy(
             toolbar,
             corner_radius=0.0,
@@ -920,6 +921,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             tint_green=tint[1],
             tint_blue=tint[2],
             tint_alpha=tint[3],
+            dark_theme=theme_is_dark,
         )
 
     def _remove_top_navigation_glass(self) -> None:

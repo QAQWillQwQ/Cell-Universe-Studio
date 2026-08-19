@@ -115,8 +115,19 @@ def apply_macos_vibrancy(
     tint_green: float = 0.10,
     tint_blue: float = 0.36,
     tint_alpha: float = 0.16,
+    dark_theme: bool | None = None,
 ) -> int:
-    """Install Cocoa glass and return 2=glass, 1=blur, or 0=failure."""
+    """Install Cocoa glass and return 2=glass, 1=blur, or 0=failure.
+
+    ``dark_theme`` should be the same boolean the caller already used to pick
+    ``tint_*`` above. Left unset it falls back to ``_app_uses_dark_theme``,
+    but that fallback reads ``widget.palette()`` while callers pick tints
+    from ``app.property("cellGenesisTheme")`` (see initial_state_tool's
+    ``_uses_dark_theme``); when those two disagree mid-theme-switch the
+    native material ends up light while the tint stays dark-themed, painting
+    surfaces like the sequence timeline a pale lavender instead of dark.
+    Passing the caller's own value keeps material and tint in lockstep.
+    """
 
     if sys.platform != "darwin" or not glass_effects_enabled():
         return 0
@@ -129,6 +140,9 @@ def apply_macos_vibrancy(
         if native_view == 0:
             _report(widget, "result=0 Qt did not create a native panel view")
             return 0
+        resolved_dark_theme = (
+            _app_uses_dark_theme(widget) if dark_theme is None else bool(dark_theme)
+        )
         result = int(
             bridge.CGSInstallGlass(
                 ctypes.c_void_p(native_view),
@@ -137,7 +151,7 @@ def apply_macos_vibrancy(
                 float(tint_green),
                 float(tint_blue),
                 float(tint_alpha),
-                int(_app_uses_dark_theme(widget)),
+                int(resolved_dark_theme),
             )
         )
         if result == 2:
