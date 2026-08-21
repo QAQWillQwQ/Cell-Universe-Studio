@@ -15,6 +15,7 @@ from PyQt5 import QtCore, QtWidgets
 
 from celluniverse_napari_app.initial_state_tool import (
     InitialStateBuilder,
+    _fine_topology_gaussian_blur_xy_without_cv2,
     build_fine_topology_instance_continuous_bound_v3_surface_mesh,
     build_fine_topology_instance_surface_mesh,
     fine_topology_prototype_spec,
@@ -53,6 +54,22 @@ def _write_sidecar(
         "upper_bound_scale": np.asarray(1.0, dtype=np.float64),
     }
     payload.update(overrides)
+    if int(np.asarray(payload["format_version"])) == 2:
+        source_count = len(evidences)
+        payload.setdefault(
+            "evidence_only_flags", np.zeros(source_count, dtype=np.uint8)
+        )
+        payload.setdefault(
+            "raw_intensity_flags", np.zeros(source_count, dtype=np.uint8)
+        )
+        payload.setdefault(
+            "raw_thresholds", np.full(source_count, np.nan, dtype=np.float64)
+        )
+        payload.setdefault(
+            "raw_backgrounds", np.full(source_count, np.nan, dtype=np.float64)
+        )
+        payload.setdefault("raw_xy_sigma", np.asarray(0.0, dtype=np.float64))
+        payload.setdefault("raw_z_sigma", np.asarray(0.0, dtype=np.float64))
     np.savez_compressed(path, **payload)
 
 
@@ -75,6 +92,20 @@ class MultiInstanceContinuousBoundSurfaceTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
+
+    def test_cv2_free_xy_blur_matches_opencv_float_auto_kernel(self) -> None:
+        volume = np.zeros((1, 31, 31), dtype=np.float32)
+        volume[0, 15, 15] = 1.0
+
+        blurred = _fine_topology_gaussian_blur_xy_without_cv2(volume, 1.2)
+
+        offsets = np.arange(-5, 6, dtype=np.float64)
+        kernel = np.exp(-0.5 * np.square(offsets / 1.2))
+        kernel /= np.sum(kernel)
+        expected = np.zeros_like(volume)
+        expected[0, 10:21, 10:21] = np.outer(kernel, kernel).astype(np.float32)
+        np.testing.assert_allclose(blurred, expected, rtol=2.0e-7, atol=1.0e-9)
+        self.assertAlmostEqual(float(blurred.sum()), 1.0, places=6)
 
     @staticmethod
     def _two_source_case() -> tuple[np.ndarray, list[np.ndarray], np.ndarray, np.ndarray]:
@@ -173,6 +204,143 @@ class MultiInstanceContinuousBoundSurfaceTests(unittest.TestCase):
         self.assertEqual(set(np.unique(mesh.values)), {7.0})
         self.assertLess(mesh.vertices[:, 2].min(), 13.0 * 0.1625)
         self.assertGreater(mesh.vertices[:, 2].max(), 25.0 * 0.1625)
+
+    def test_version_two_evidence_only_source_bypasses_pca_shape_gate(self) -> None:
+        labels = np.zeros((7, 18, 36), dtype=np.uint16)
+        labels[2:5, 7:11, 3:32] = 4
+        evidence = np.zeros((5, 8, 32), dtype=bool)
+        evidence[1:4, 2:6, 1:30] = True
+        roi = np.asarray([[1, 6, 5, 13, 2, 34]])
+        # Deliberately tiny PCA radii would clip the long body back to a tile
+        # in version one. Version two keeps PCA only as an ownership score.
+        geometry = np.asarray(
+            [[18.0, 9.0, 3.0, 2.0, 2.0, 2.0, 0.0, 0.0, 0.0]]
+        )
+        sidecar = self.directory / "evidence_only_v2.npz"
+        _write_sidecar(
+            sidecar,
+            [evidence],
+            roi,
+            geometry,
+            group_label_ids=np.asarray([4]),
+            group_offsets=np.asarray([0, 1]),
+            group_source_positions=np.asarray([0]),
+            format_version=np.asarray(2, dtype=np.int64),
+            evidence_only_flags=np.asarray([1], dtype=np.uint8),
+        )
+        loaded = load_fine_topology_continuous_bound_v3_sidecar(
+            sidecar, labels.shape, (4,)
+        )
+        self.assertEqual(loaded.format_version, 2)
+        np.testing.assert_array_equal(loaded.evidence_only_flags, [True])
+        mesh = build_fine_topology_instance_continuous_bound_v3_surface_mesh(
+            labels,
+            (0.65, 0.1625, 0.1625),
+            sidecar,
+            z_upsample_factor=8,
+            interpolation_order=3,
+            smoothing_microns=0.25,
+        )
+        self.assertEqual(mesh.method, "per_instance_continuous_adaptive_evidence_v4")
+        self.assertLess(float(mesh.vertices[:, 2].min()), 5.0 * 0.1625)
+        self.assertGreater(float(mesh.vertices[:, 2].max()), 30.0 * 0.1625)
+
+    def test_version_two_raw_intensity_moves_surface_between_sparse_z_slices(self) -> None:
+        labels = np.zeros((7, 20, 34), dtype=np.uint16)
+        labels[2:5, 6:14, 4:30] = 6
+        evidence = np.zeros_like(labels, dtype=bool)
+        evidence[2:5, 6:14, 4:30] = True
+        roi = np.asarray([[0, 7, 0, 20, 0, 34]])
+        geometry = np.asarray(
+            [[17.0, 10.0, 3.0, 2.0, 2.0, 2.0, 0.0, 0.0, 0.0]]
+        )
+        sidecar = self.directory / "raw_intensity_v2.npz"
+        _write_sidecar(
+            sidecar,
+            [evidence],
+            roi,
+            geometry,
+            group_label_ids=np.asarray([6]),
+            group_offsets=np.asarray([0, 1]),
+            group_source_positions=np.asarray([0]),
+            format_version=np.asarray(2, dtype=np.int64),
+            evidence_only_flags=np.asarray([1], dtype=np.uint8),
+            raw_intensity_flags=np.asarray([1], dtype=np.uint8),
+            raw_thresholds=np.asarray([50.0], dtype=np.float64),
+            raw_backgrounds=np.asarray([0.0], dtype=np.float64),
+        )
+
+        def raw_with_profile(profile: tuple[float, ...]) -> np.ndarray:
+            raw = np.zeros(labels.shape, dtype=np.float32)
+            for z, value in enumerate(profile):
+                raw[z, 6:14, 4:30] = value
+            return raw
+
+        spacing = (0.65, 0.1625, 0.1625)
+        early_crossing = build_fine_topology_instance_continuous_bound_v3_surface_mesh(
+            labels,
+            spacing,
+            sidecar,
+            raw_intensity=raw_with_profile((0, 40, 80, 100, 80, 40, 0)),
+            z_upsample_factor=8,
+            interpolation_order=1,
+            smoothing_microns=0.0,
+        )
+        midpoint_crossing = build_fine_topology_instance_continuous_bound_v3_surface_mesh(
+            labels,
+            spacing,
+            sidecar,
+            raw_intensity=raw_with_profile((0, 49, 51, 100, 51, 49, 0)),
+            z_upsample_factor=8,
+            interpolation_order=1,
+            smoothing_microns=0.0,
+        )
+        self.assertEqual(
+            early_crossing.method, "per_instance_continuous_raw_intensity_v4"
+        )
+        self.assertGreater(
+            float(midpoint_crossing.vertices[:, 0].min()),
+            float(early_crossing.vertices[:, 0].min()) + 0.05 * spacing[0],
+        )
+        self.assertLess(
+            float(midpoint_crossing.vertices[:, 0].max()),
+            float(early_crossing.vertices[:, 0].max()) - 0.05 * spacing[0],
+        )
+
+    def test_raw_intensity_surface_keeps_weak_center_and_drops_floating_island(self) -> None:
+        labels = np.zeros((7, 22, 38), dtype=np.uint16)
+        labels[3, 10, 10] = 3
+        evidence = np.zeros_like(labels, dtype=bool)
+        evidence[3, 9:12, 9:12] = True
+        evidence[3, 17:19, 32:34] = True
+        raw = np.full(labels.shape, 49.0, dtype=np.float32)
+        raw[evidence] = 51.0
+        sidecar = self.directory / "weak_raw_center_v2.npz"
+        _write_sidecar(
+            sidecar,
+            [evidence],
+            np.asarray([[0, 7, 0, 22, 0, 38]]),
+            np.asarray([[10.0, 10.0, 3.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]]),
+            group_label_ids=np.asarray([3]),
+            group_offsets=np.asarray([0, 1]),
+            group_source_positions=np.asarray([0]),
+            format_version=np.asarray(2, dtype=np.int64),
+            evidence_only_flags=np.asarray([1], dtype=np.uint8),
+            raw_intensity_flags=np.asarray([1], dtype=np.uint8),
+            raw_thresholds=np.asarray([50.0], dtype=np.float64),
+            raw_backgrounds=np.asarray([49.0], dtype=np.float64),
+        )
+        mesh = build_fine_topology_instance_continuous_bound_v3_surface_mesh(
+            labels,
+            (0.65, 0.1625, 0.1625),
+            sidecar,
+            raw_intensity=raw,
+            z_upsample_factor=8,
+            interpolation_order=3,
+            smoothing_microns=0.35,
+        )
+        self.assertEqual(set(np.unique(mesh.values)), {3.0})
+        self.assertLess(float(mesh.vertices[:, 2].max()), 20.0 * 0.1625)
 
     def test_asymmetric_competitors_share_one_interface_without_crossing(self) -> None:
         labels, evidences, rois, geometry = self._two_source_case()

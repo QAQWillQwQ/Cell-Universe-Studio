@@ -54,6 +54,7 @@ PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/Adapt
 PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_SubvoxelSurfaceV2_v1.yaml"
 PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_ContinuousBoundV3_v1.yaml"
 PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_ContinuousBoundV3_ReconciliationApply_FRAME8_EXPERIMENTAL_v1.yaml"
+UNIFIED_CELL_LUMEN_STAGE_V2_CONFIG_SOURCE="${CPP_ROOT}/config/🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v2.yaml"
 REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
 EQUIVALENCE_TIFF="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-${CPP_ROOT}/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif}"
 EQUIVALENCE_SEED="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_SEED:-20260702}"
@@ -106,7 +107,8 @@ for required_file in \
   "${PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE}" \
   "${PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE}" \
   "${PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE}" \
-  "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}"
+  "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}" \
+  "${UNIFIED_CELL_LUMEN_STAGE_V2_CONFIG_SOURCE}"
 do
   if [ ! -f "${required_file}" ]; then
     echo "Missing required Cell Lumen source or resource: ${required_file}" >&2
@@ -217,6 +219,10 @@ cp "${PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+# Bundle the fully expanded pixel-routed YAML as one portable file. It has no
+# relative base_config dependency and remains selectable without exposing a
+# developer source-tree path inside the packaged app.
+cp "${UNIFIED_CELL_LUMEN_STAGE_V2_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
@@ -373,6 +379,7 @@ fi
     "Resources/CellLumen/config/$(basename "${PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE}")" \
     "Resources/CellLumen/config/$(basename "${PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE}")" \
     "Resources/CellLumen/config/$(basename "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}")" \
+    "Resources/CellLumen/config/$(basename "${UNIFIED_CELL_LUMEN_STAGE_V2_CONFIG_SOURCE}")" \
     "Resources/CellLumen/scripts/run_cell_lumen_true_rolling_audit.py" \
     "Resources/CellLumen/scripts/run_cell_lumen_pending_repair_audit.py" \
     "Resources/CellLumen/scripts/export_fine_shape_masks_from_cells.py" \

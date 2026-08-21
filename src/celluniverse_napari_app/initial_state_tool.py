@@ -236,6 +236,8 @@ class FineTopologyPrototypeSpec:
     reconciliation_apply_enabled: bool
     reconciliation_min_evidence_iou: float
     reconciliation_min_evidence_containment: float
+    irregular_support_sidecar_enabled: bool
+    irregular_support_halo_completion_enabled: bool
     shrinkable_ellipsoid_upper_bound_scale: float
     use_viewer_voxel_spacing: bool
     local_density_radius: int
@@ -288,6 +290,18 @@ class FineTopologyPrototypeSpec:
     # low-confidence rotated PCA proposal. It is never enabled implicitly.
     candidate_safe_geometry_fallback_enabled: bool
     candidate_safe_geometry_fallback_scale: float
+    # Some bright bodies have dim rims with negative local contrast. This
+    # separate default-off pass measures a candidate-local raw histogram and
+    # may complete only the original PCA-bounded body.
+    candidate_raw_intensity_completion_enabled: bool
+    candidate_raw_intensity_completion_xy_sigma: float
+    candidate_raw_intensity_completion_z_sigma: float
+    candidate_raw_intensity_completion_prior_scale: float
+    candidate_raw_intensity_completion_shell_scale: float
+    candidate_raw_intensity_completion_close_radius_pixels: int
+    # A final-instance axial area profile may reveal weak PCA tail slices. This
+    # GT-blind Otsu cleanup remains a separate default-off option.
+    ownership_axial_tail_trim_enabled: bool
     surface_enabled: bool
     surface_step_size: int
     surface_show_labels: bool
@@ -304,6 +318,7 @@ class FineTopologyPrototypeSpec:
     # isolation. It never rewrites the scientific label TIFF or candidate CSV.
     multi_instance_surface_subvoxel_v2_enabled: bool
     multi_instance_surface_continuous_bound_v3_enabled: bool
+    multi_instance_surface_evidence_only_enabled: bool
     multi_instance_surface_z_upsample_factor: int
     multi_instance_surface_interpolation_order: int
     multi_instance_surface_smoothing_microns: float
@@ -335,6 +350,13 @@ class FineTopologyContinuousBoundV3Sidecar:
     group_source_positions: np.ndarray
     z_scale: float
     upper_bound_scale: float
+    format_version: int
+    evidence_only_flags: np.ndarray
+    raw_intensity_flags: np.ndarray
+    raw_thresholds: np.ndarray
+    raw_backgrounds: np.ndarray
+    raw_xy_sigma: float
+    raw_z_sigma: float
 
 
 def _fine_topology_surface_spacing(spacing: Iterable[float]) -> np.ndarray:
@@ -405,6 +427,95 @@ def _fine_topology_resample_z(
                 mode="edge",
             )
     return np.asarray(refined, dtype=np.float32)
+
+
+def _fine_topology_smooth_raw_intensity(
+    raw: np.ndarray,
+    xy_sigma: float,
+    z_sigma: float,
+) -> np.ndarray:
+    """Reproduce the detector's anisotropic raw blur for a display surface."""
+
+    volume = np.asarray(raw)
+    if xy_sigma > 0.0:
+        try:
+            import cv2
+        except (ImportError, ValueError):
+            # The Napari runtime deliberately stays small and may not bundle
+            # OpenCV even though the separate FineTopology worker does.  Keep
+            # the display path usable by reproducing OpenCV's auto-sized
+            # float Gaussian kernel and BORDER_REPLICATE with scipy.  This is
+            # a numerical fallback only; it does not change the image-derived
+            # threshold saved by the detector-side worker.
+            smoothed_xy = _fine_topology_gaussian_blur_xy_without_cv2(
+                volume,
+                float(xy_sigma),
+            )
+        else:
+            smoothed_xy = np.stack([
+                cv2.GaussianBlur(
+                    raw_slice.astype(np.float32),
+                    (0, 0),
+                    float(xy_sigma),
+                    float(xy_sigma),
+                    borderType=cv2.BORDER_REPLICATE,
+                )
+                for raw_slice in volume
+            ])
+    else:
+        smoothed_xy = volume.astype(np.float32)
+    if z_sigma <= 0.0 or volume.shape[0] <= 1:
+        return smoothed_xy
+
+    radius = max(1, int(np.ceil(4.0 * float(z_sigma))))
+    offsets = np.arange(-radius, radius + 1, dtype=np.float64)
+    weights = np.exp(-0.5 * np.square(offsets / float(z_sigma)))
+    weights /= np.sum(weights)
+    padded = np.pad(
+        smoothed_xy,
+        ((radius, radius), (0, 0), (0, 0)),
+        mode="reflect" if volume.shape[0] > 1 else "edge",
+    )
+    smoothed = np.zeros_like(smoothed_xy, dtype=np.float32)
+    for offset, weight in enumerate(weights):
+        smoothed += np.float32(weight) * padded[offset:offset + volume.shape[0]]
+    return smoothed
+
+
+def _fine_topology_gaussian_blur_xy_without_cv2(
+    raw: np.ndarray,
+    sigma: float,
+) -> np.ndarray:
+    """Match OpenCV's float GaussianBlur auto kernel without importing cv2."""
+
+    from scipy.ndimage import correlate1d
+
+    volume = np.asarray(raw, dtype=np.float32)
+    sigma_value = float(sigma)
+    if not math.isfinite(sigma_value) or sigma_value <= 0.0:
+        return volume.copy()
+    # OpenCV chooses cvRound(sigma * 4 * 2 + 1) | 1 for float input when
+    # ksize=(0, 0). np.rint uses the same nearest-even tie behavior here.
+    kernel_size = max(1, int(np.rint(sigma_value * 8.0 + 1.0)) | 1)
+    radius = kernel_size // 2
+    offsets = np.arange(-radius, radius + 1, dtype=np.float64)
+    kernel = np.exp(-0.5 * np.square(offsets / sigma_value))
+    kernel /= np.sum(kernel)
+    blurred = correlate1d(
+        volume,
+        kernel,
+        axis=2,
+        mode="nearest",
+        output=np.float32,
+    )
+    blurred = correlate1d(
+        blurred,
+        kernel,
+        axis=1,
+        mode="nearest",
+        output=np.float32,
+    )
+    return np.asarray(blurred, dtype=np.float32)
 
 
 def _fine_topology_automatic_ellipsoid_field(
@@ -801,7 +912,7 @@ def load_fine_topology_continuous_bound_v3_sidecar(
 ) -> FineTopologyContinuousBoundV3Sidecar:
     """Load the fixed numeric NPZ protocol without allowing pickle payloads."""
 
-    expected_keys = {
+    base_keys = {
         "format_version",
         "rois",
         "evidence_shapes",
@@ -813,6 +924,14 @@ def load_fine_topology_continuous_bound_v3_sidecar(
         "group_source_positions",
         "z_scale",
         "upper_bound_scale",
+    }
+    version_two_keys = {
+        "evidence_only_flags",
+        "raw_intensity_flags",
+        "raw_thresholds",
+        "raw_backgrounds",
+        "raw_xy_sigma",
+        "raw_z_sigma",
     }
     # NPZ is a ZIP container. Check declared uncompressed sizes before numpy
     # materializes any member so a damaged or substituted sidecar cannot turn
@@ -842,21 +961,34 @@ def load_fine_topology_continuous_bound_v3_sidecar(
     except Exception as exc:
         raise ValueError(f"Cannot read FineShape V3 sidecar {path}: {exc}") from exc
     with archive:
-        if set(archive.files) != expected_keys:
-            missing = sorted(expected_keys - set(archive.files))
-            extra = sorted(set(archive.files) - expected_keys)
+        found_keys = set(archive.files)
+        if found_keys not in (base_keys, base_keys | version_two_keys):
+            expected = (
+                base_keys | version_two_keys
+                if found_keys & version_two_keys
+                else base_keys
+            )
+            missing = sorted(expected - found_keys)
+            extra = sorted(found_keys - expected)
             raise ValueError(
                 f"FineShape V3 sidecar keys mismatch; missing={missing}, extra={extra}."
             )
-        arrays = {name: np.asarray(archive[name]) for name in expected_keys}
+        arrays = {name: np.asarray(archive[name]) for name in found_keys}
 
     for name, array in arrays.items():
         if array.dtype.hasobject:
             raise ValueError(f"FineShape V3 sidecar array {name} must not contain objects.")
 
     version = arrays["format_version"]
-    if version.ndim != 0 or not np.issubdtype(version.dtype, np.integer) or int(version) != 1:
-        raise ValueError("FineShape V3 sidecar format_version must be integer scalar 1.")
+    if version.ndim != 0 or not np.issubdtype(version.dtype, np.integer):
+        raise ValueError("FineShape V3 sidecar format_version must be an integer scalar.")
+    format_version = int(version)
+    if format_version == 1 and arrays.keys() & version_two_keys:
+        raise ValueError("FineShape V3 version 1 must not contain version 2 fields.")
+    if format_version == 2 and not version_two_keys.issubset(arrays.keys()):
+        raise ValueError("FineShape V3 version 2 requires all adaptive evidence fields.")
+    if format_version not in (1, 2):
+        raise ValueError("FineShape V3 sidecar format_version must be 1 or 2.")
 
     shape = np.asarray(tuple(volume_shape), dtype=np.int64)
     if shape.shape != (3,) or np.any(shape < 2):
@@ -880,6 +1012,70 @@ def load_fine_topology_continuous_bound_v3_sidecar(
     geometry = np.asarray(geometry, dtype=np.float64)
     if not np.isfinite(geometry).all() or np.any(geometry[:, 3:6] <= 0.0):
         raise ValueError("FineShape V3 geometry must be finite with positive radii.")
+    if format_version == 1:
+        evidence_only_flags = np.zeros(source_count, dtype=bool)
+        raw_intensity_flags = np.zeros(source_count, dtype=bool)
+        raw_thresholds = np.full(source_count, np.nan, dtype=np.float64)
+        raw_backgrounds = np.full(source_count, np.nan, dtype=np.float64)
+        raw_xy_sigma = 0.0
+        raw_z_sigma = 0.0
+    else:
+        raw_flags = arrays["evidence_only_flags"]
+        if (
+            raw_flags.shape != (source_count,)
+            or raw_flags.dtype != np.uint8
+            or np.any((raw_flags != 0) & (raw_flags != 1))
+        ):
+            raise ValueError(
+                "FineShape V3 evidence_only_flags must be N uint8 values in {0, 1}."
+            )
+        evidence_only_flags = np.asarray(raw_flags, dtype=bool)
+        raw_surface_flags = arrays["raw_intensity_flags"]
+        if (
+            raw_surface_flags.shape != (source_count,)
+            or raw_surface_flags.dtype != np.uint8
+            or np.any((raw_surface_flags != 0) & (raw_surface_flags != 1))
+        ):
+            raise ValueError(
+                "FineShape V3 raw_intensity_flags must be N uint8 values in {0, 1}."
+            )
+        raw_intensity_flags = np.asarray(raw_surface_flags, dtype=bool)
+        if np.any(raw_intensity_flags & ~evidence_only_flags):
+            raise ValueError(
+                "FineShape V3 raw-intensity sources must also be evidence-only sources."
+            )
+        raw_thresholds = np.asarray(arrays["raw_thresholds"], dtype=np.float64)
+        raw_backgrounds = np.asarray(arrays["raw_backgrounds"], dtype=np.float64)
+        if raw_thresholds.shape != (source_count,) or raw_backgrounds.shape != (source_count,):
+            raise ValueError(
+                "FineShape V3 raw thresholds/backgrounds must contain N numeric values."
+            )
+        if (
+            np.any(~np.isfinite(raw_thresholds[raw_intensity_flags]))
+            or np.any(~np.isfinite(raw_backgrounds[raw_intensity_flags]))
+            or np.any(
+                raw_thresholds[raw_intensity_flags]
+                <= raw_backgrounds[raw_intensity_flags]
+            )
+            or np.any(~np.isnan(raw_thresholds[~raw_intensity_flags]))
+            or np.any(~np.isnan(raw_backgrounds[~raw_intensity_flags]))
+        ):
+            raise ValueError(
+                "FineShape V3 raw fields require threshold > background for enabled "
+                "sources and NaN placeholders for disabled sources."
+            )
+
+        def nonnegative_scalar(name: str) -> float:
+            value = arrays[name]
+            if value.ndim != 0 or not np.issubdtype(value.dtype, np.number):
+                raise ValueError(f"FineShape V3 {name} must be a numeric scalar.")
+            result = float(value)
+            if not math.isfinite(result) or result < 0.0:
+                raise ValueError(f"FineShape V3 {name} must be finite and nonnegative.")
+            return result
+
+        raw_xy_sigma = nonnegative_scalar("raw_xy_sigma")
+        raw_z_sigma = nonnegative_scalar("raw_z_sigma")
 
     rois = np.asarray(rois, dtype=np.int64)
     evidence_shapes = np.asarray(evidence_shapes, dtype=np.int64)
@@ -964,6 +1160,13 @@ def load_fine_topology_continuous_bound_v3_sidecar(
         group_source_positions=np.asarray(source_positions, dtype=np.int64),
         z_scale=positive_scalar("z_scale"),
         upper_bound_scale=positive_scalar("upper_bound_scale"),
+        format_version=format_version,
+        evidence_only_flags=evidence_only_flags,
+        raw_intensity_flags=raw_intensity_flags,
+        raw_thresholds=raw_thresholds,
+        raw_backgrounds=raw_backgrounds,
+        raw_xy_sigma=raw_xy_sigma,
+        raw_z_sigma=raw_z_sigma,
     )
 
 
@@ -1028,6 +1231,7 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
     spacing: Iterable[float],
     sidecar_path: Path,
     *,
+    raw_intensity: np.ndarray | None = None,
     step_size: int = 1,
     z_upsample_factor: int = 4,
     interpolation_order: int = 1,
@@ -1054,6 +1258,26 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
     sidecar = load_fine_topology_continuous_bound_v3_sidecar(
         Path(sidecar_path), labels.shape, label_ids
     )
+    smoothed_raw: np.ndarray | None = None
+    if np.any(sidecar.raw_intensity_flags):
+        if raw_intensity is None:
+            raise ValueError(
+                "FineShape V3 raw-intensity surface sources require the original volume."
+            )
+        source_raw = np.asarray(raw_intensity)
+        if (
+            source_raw.shape != labels.shape
+            or not np.issubdtype(source_raw.dtype, np.number)
+            or not np.isfinite(source_raw).all()
+        ):
+            raise ValueError(
+                "FineShape V3 original volume must be finite numeric data matching labels."
+            )
+        smoothed_raw = _fine_topology_smooth_raw_intensity(
+            source_raw,
+            sidecar.raw_xy_sigma,
+            sidecar.raw_z_sigma,
+        )
     source_to_label = np.empty(len(sidecar.rois), dtype=np.int64)
     for group_index, label_id in enumerate(sidecar.group_label_ids):
         start = int(sidecar.group_offsets[group_index])
@@ -1064,8 +1288,47 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
         """Build one compact source field and release it after its group."""
 
         evidence = _fine_topology_v3_evidence(sidecar, source)
-        evidence_field = _fine_topology_signed_distance(evidence, physical_spacing, 0.0)
-        evidence_field = _fine_topology_resample_z(evidence_field, factor, order)
+        if bool(sidecar.raw_intensity_flags[source]):
+            if smoothed_raw is None:  # guarded above; keeps type narrowing local
+                raise RuntimeError("FineShape V3 raw intensity was not prepared.")
+            roi = sidecar.rois[source]
+            local_raw = smoothed_raw[
+                int(roi[0]):int(roi[1]),
+                int(roi[2]):int(roi[3]),
+                int(roi[4]):int(roi[5]),
+            ]
+            threshold = float(sidecar.raw_thresholds[source])
+            background = float(sidecar.raw_backgrounds[source])
+            contrast_scale = max(
+                threshold - background,
+                np.finfo(np.float32).eps * max(abs(threshold), 1.0),
+            )
+            # Zero is the detector's image-derived halo threshold. The binary
+            # support is used only as a connectivity guard: positive raw
+            # islands that were not connected to this cell remain outside,
+            # while the inside/outside magnitudes still place the Marching
+            # Cubes crossing from the real core-to-halo intensity falloff.
+            raw_field = (local_raw - np.float32(threshold)) / np.float32(
+                contrast_scale
+            )
+            negative_epsilon = np.float32(-max(
+                np.finfo(np.float32).eps,
+                1.0e-4,
+            ))
+            raw_field = np.where(
+                evidence,
+                raw_field,
+                np.minimum(raw_field, negative_epsilon),
+            )
+            raw_field *= np.float32(np.min(physical_spacing))
+            evidence_field = _fine_topology_resample_z(raw_field, factor, order)
+        else:
+            evidence_field = _fine_topology_signed_distance(
+                evidence, physical_spacing, 0.0
+            )
+            evidence_field = _fine_topology_resample_z(
+                evidence_field, factor, order
+            )
         score = _fine_topology_v3_score_field(
             sidecar.geometry[source],
             sidecar.rois[source],
@@ -1074,6 +1337,11 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
             sidecar.z_scale,
             sidecar.upper_bound_scale,
         )
+        if bool(sidecar.evidence_only_flags[source]):
+            # The detector already validated this connected irregular/raw-halo
+            # support. PCA remains a deterministic overlap score only; it is
+            # no longer a shape gate that cuts a curved branch into a tile.
+            return evidence_field, score
         xy_microns = 0.5 * float(physical_spacing[1] + physical_spacing[2])
         distance_scale = (
             float(np.min(sidecar.geometry[source, 3:6]))
@@ -1120,6 +1388,30 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
         local_owner[take] = label_id
 
     del best_score
+    # A derived display is never allowed to erase an accepted detector center.
+    # Preserve one compact center anchor per source before filling ownership
+    # between slices. Using every scientific label voxel here would retain
+    # small disconnected ownership crumbs as floating display surfaces.
+    preserve_scientific_anchors = bool(
+        sidecar.format_version >= 2 and np.any(sidecar.evidence_only_flags)
+    )
+    if preserve_scientific_anchors:
+        for source, geometry in enumerate(sidecar.geometry):
+            anchor_z = min(
+                refined_volume_shape[0] - 1,
+                max(0, int(round(float(geometry[2]) * factor))),
+            )
+            anchor_y = min(
+                refined_volume_shape[1] - 1,
+                max(0, int(round(float(geometry[1])))),
+            )
+            anchor_x = min(
+                refined_volume_shape[2] - 1,
+                max(0, int(round(float(geometry[0])))),
+            )
+            continuous_owner[anchor_z, anchor_y, anchor_x] = int(
+                source_to_label[source]
+            )
 
     all_vertices: list[np.ndarray] = []
     all_faces: list[np.ndarray] = []
@@ -1196,6 +1488,58 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
             )
             group_field[competitor] = -interface_value
             group_field[interface_inside] = interface_value
+        else:
+            interface_value = float(refined_spacing.min())
+        # Keep the zero surface outside, but force the field to remain positive
+        # at each automatic center. The continuous mesh may add subvoxel detail
+        # around those anchors; it may not delete an accepted center.
+        if preserve_scientific_anchors:
+            center_anchors = np.zeros(group_shape, dtype=bool)
+            for source in members:
+                geometry = sidecar.geometry[int(source)]
+                anchor_z = min(
+                    group_shape[0] - 1,
+                    max(
+                        0,
+                        int(round(
+                            (float(geometry[2]) - float(group_roi[0])) * factor
+                        )),
+                    ),
+                )
+                anchor_y = min(
+                    group_shape[1] - 1,
+                    max(0, int(round(float(geometry[1]) - float(group_roi[2])))),
+                )
+                anchor_x = min(
+                    group_shape[2] - 1,
+                    max(0, int(round(float(geometry[0]) - float(group_roi[4])))),
+                )
+                center_anchors[anchor_z, anchor_y, anchor_x] = True
+            group_field[center_anchors] = np.maximum(
+                    group_field[center_anchors],
+                    np.float32(interface_value),
+            )
+            # Cubic Z interpolation can overshoot around isolated negative
+            # samples. Keep only positive 26-connected components that reach an
+            # accepted center, preventing tiny floating display shells while
+            # retaining curved and branched bodies connected to their source.
+            from scipy.ndimage import generate_binary_structure, label as nd_label
+
+            positive_components, component_count = nd_label(
+                group_field > 0.0,
+                structure=generate_binary_structure(3, 3),
+            )
+            if component_count > 0:
+                anchored_components = np.unique(
+                    positive_components[center_anchors]
+                )
+                anchored_components = anchored_components[anchored_components > 0]
+                if anchored_components.size:
+                    disconnected_positive = (
+                        (positive_components > 0)
+                        & ~np.isin(positive_components, anchored_components)
+                    )
+                    group_field[disconnected_positive] = finite_floor
         if not np.any(group_field > 0.0):
             raise ValueError(f"FineShape V3 label {label_id} has no positive continuous field.")
         outside_value = min(float(np.nanmin(group_field)), -float(refined_spacing.max()))
@@ -1224,7 +1568,13 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
         vertices=np.concatenate(all_vertices),
         faces=np.concatenate(all_faces),
         values=np.concatenate(all_values),
-        method="per_instance_continuous_evidence_pca_bound_v3",
+        method=(
+            "per_instance_continuous_raw_intensity_v4"
+            if np.any(sidecar.raw_intensity_flags)
+            else "per_instance_continuous_adaptive_evidence_v4"
+            if np.any(sidecar.evidence_only_flags)
+            else "per_instance_continuous_evidence_pca_bound_v3"
+        ),
         z_upsample_factor=factor,
         automatic_body_curvature_used=True,
     )
@@ -1354,7 +1704,7 @@ _RUNTIME_PROFILE_SELECTION_PATTERN = re.compile(
     r"^\[CellLumen Standalone Runtime Profile Selector\]"
     r".*\bselected=(?P<profile>[^\s]+)"
     r".*\bambiguous=0\b"
-    r".*\breason=unique_exact_evidence_match\b",
+    r".*\breason=unique_(?:exact|soft)_evidence_match\b",
     re.MULTILINE,
 )
 
@@ -1485,6 +1835,14 @@ def fine_topology_prototype_spec(
         "fineTopologyCandidateReconciliationApplyEnabled",
         False,
     )
+    irregular_support_sidecar_enabled = boolean(
+        "fineTopologyIrregularSupportSidecarEnabled",
+        False,
+    )
+    irregular_support_halo_completion_enabled = boolean(
+        "fineTopologyIrregularSupportHaloCompletionEnabled",
+        False,
+    )
     if multi_instance_enabled and not v2_enabled:
         raise ValueError(
             "fineTopologyMultiInstanceEnabled requires fineTopologyV2Enabled because "
@@ -1504,6 +1862,22 @@ def fine_topology_prototype_spec(
         raise ValueError(
             "FineTopology reconciliation apply requires reconciliation enabled and "
             "fineTopologyCandidateReconciliationDiagnosticOnly: false."
+        )
+    if irregular_support_sidecar_enabled and (
+        not multi_instance_enabled or not competitive_ownership_enabled
+    ):
+        raise ValueError(
+            "fineTopologyIrregularSupportSidecarEnabled requires both "
+            "fineTopologyMultiInstanceEnabled and "
+            "fineTopologyCompetitiveOwnershipEnabled."
+        )
+    if irregular_support_halo_completion_enabled and (
+        not multi_instance_enabled or not competitive_ownership_enabled
+    ):
+        raise ValueError(
+            "fineTopologyIrregularSupportHaloCompletionEnabled requires both "
+            "fineTopologyMultiInstanceEnabled and "
+            "fineTopologyCompetitiveOwnershipEnabled."
         )
     if center_only_enabled and not v2_enabled:
         raise ValueError(
@@ -1539,6 +1913,10 @@ def fine_topology_prototype_spec(
     )
     multi_instance_surface_continuous_bound_v3_enabled = boolean(
         "fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled",
+        False,
+    )
+    multi_instance_surface_evidence_only_enabled = boolean(
+        "fineTopologyMultiInstanceSurfaceEvidenceOnlyEnabled",
         False,
     )
     multi_instance_surface_z_upsample_factor = bounded_integer(
@@ -1635,6 +2013,44 @@ def fine_topology_prototype_spec(
         0.0,
         1.0,
     )
+    candidate_raw_intensity_completion_enabled = boolean(
+        "fineTopologyCandidateRawIntensityCompletionEnabled",
+        False,
+    )
+    candidate_raw_intensity_completion_xy_sigma = bounded_finite_number(
+        "fineTopologyCandidateRawIntensityCompletionXYSigma",
+        1.20,
+        0.0,
+        100.0,
+    )
+    candidate_raw_intensity_completion_z_sigma = bounded_finite_number(
+        "fineTopologyCandidateRawIntensityCompletionZSigma",
+        0.60,
+        0.0,
+        100.0,
+    )
+    candidate_raw_intensity_completion_prior_scale = bounded_finite_number(
+        "fineTopologyCandidateRawIntensityCompletionPriorScale",
+        1.00,
+        0.0,
+        10.0,
+    )
+    candidate_raw_intensity_completion_shell_scale = bounded_finite_number(
+        "fineTopologyCandidateRawIntensityCompletionShellScale",
+        1.35,
+        0.0,
+        10.0,
+    )
+    candidate_raw_intensity_completion_close_radius_pixels = bounded_integer(
+        "fineTopologyCandidateRawIntensityCompletionCloseRadiusPixels",
+        1,
+        0,
+        100,
+    )
+    ownership_axial_tail_trim_enabled = boolean(
+        "fineTopologyOwnershipAxialTailTrimEnabled",
+        False,
+    )
     center_body_min_axial_evidence_fraction = number(
         "fineTopologyCenterBodyMinAxialEvidenceFraction",
         0.30,
@@ -1700,6 +2116,25 @@ def fine_topology_prototype_spec(
             "fineTopologyCandidateSafeGeometryFallbackScale must be greater "
             "than zero when the fallback is enabled."
         )
+    if candidate_raw_intensity_completion_enabled and not multi_instance_enabled:
+        raise ValueError(
+            "fineTopologyCandidateRawIntensityCompletionEnabled requires "
+            "fineTopologyMultiInstanceEnabled."
+        )
+    if candidate_raw_intensity_completion_enabled and (
+        candidate_raw_intensity_completion_prior_scale <= 0.0
+        or candidate_raw_intensity_completion_shell_scale
+        <= candidate_raw_intensity_completion_prior_scale
+    ):
+        raise ValueError(
+            "fineTopologyCandidateRawIntensityCompletionShellScale must be "
+            "larger than the positive completion prior scale."
+        )
+    if ownership_axial_tail_trim_enabled and not multi_instance_enabled:
+        raise ValueError(
+            "fineTopologyOwnershipAxialTailTrimEnabled requires "
+            "fineTopologyMultiInstanceEnabled."
+        )
     if multi_instance_surface_subvoxel_v2_enabled and not multi_instance_enabled:
         raise ValueError(
             "fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled requires "
@@ -1717,6 +2152,14 @@ def fine_topology_prototype_spec(
         raise ValueError(
             "fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled requires "
             "fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled."
+        )
+    if (
+        multi_instance_surface_evidence_only_enabled
+        and not multi_instance_surface_continuous_bound_v3_enabled
+    ):
+        raise ValueError(
+            "fineTopologyMultiInstanceSurfaceEvidenceOnlyEnabled requires "
+            "fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled."
         )
     return FineTopologyPrototypeSpec(
         name=str(section.get("fineTopologyPrototypeName", "body_anchored_local_contrast")),
@@ -1753,6 +2196,10 @@ def fine_topology_prototype_spec(
         reconciliation_min_evidence_iou=reconciliation_min_evidence_iou,
         reconciliation_min_evidence_containment=(
             reconciliation_min_evidence_containment
+        ),
+        irregular_support_sidecar_enabled=irregular_support_sidecar_enabled,
+        irregular_support_halo_completion_enabled=(
+            irregular_support_halo_completion_enabled
         ),
         shrinkable_ellipsoid_upper_bound_scale=shrinkable_upper_bound_scale,
         use_viewer_voxel_spacing=boolean("fineTopologyUseViewerVoxelSpacing", False),
@@ -1840,6 +2287,25 @@ def fine_topology_prototype_spec(
         candidate_safe_geometry_fallback_scale=(
             candidate_safe_geometry_fallback_scale
         ),
+        candidate_raw_intensity_completion_enabled=(
+            candidate_raw_intensity_completion_enabled
+        ),
+        candidate_raw_intensity_completion_xy_sigma=(
+            candidate_raw_intensity_completion_xy_sigma
+        ),
+        candidate_raw_intensity_completion_z_sigma=(
+            candidate_raw_intensity_completion_z_sigma
+        ),
+        candidate_raw_intensity_completion_prior_scale=(
+            candidate_raw_intensity_completion_prior_scale
+        ),
+        candidate_raw_intensity_completion_shell_scale=(
+            candidate_raw_intensity_completion_shell_scale
+        ),
+        candidate_raw_intensity_completion_close_radius_pixels=(
+            candidate_raw_intensity_completion_close_radius_pixels
+        ),
+        ownership_axial_tail_trim_enabled=ownership_axial_tail_trim_enabled,
         surface_enabled=surface_enabled,
         surface_step_size=max(1, number("fineTopologySurfaceStepSize", 1, int)),
         surface_show_labels=boolean("fineTopologySurfaceShowLabels", False),
@@ -1885,6 +2351,9 @@ def fine_topology_prototype_spec(
         ),
         multi_instance_surface_continuous_bound_v3_enabled=(
             multi_instance_surface_continuous_bound_v3_enabled
+        ),
+        multi_instance_surface_evidence_only_enabled=(
+            multi_instance_surface_evidence_only_enabled
         ),
         multi_instance_surface_z_upsample_factor=(
             multi_instance_surface_z_upsample_factor
@@ -11456,8 +11925,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 arguments.append("--reconciliation-diagnostic-only")
             if spec.reconciliation_apply_enabled:
                 arguments.append("--reconciliation-apply")
+            if spec.irregular_support_sidecar_enabled:
+                support_sidecar = (
+                    csv_path.parent
+                    / "fine_shape_masks"
+                    / f"{input_path.stem}_irregular_support_v1.csv"
+                )
+                arguments.extend([
+                    "--irregular-support-sidecar-enabled",
+                    "--irregular-support-sidecar",
+                    str(support_sidecar),
+                ])
+            if spec.irregular_support_halo_completion_enabled:
+                arguments.append("--irregular-support-halo-completion-enabled")
             if spec.multi_instance_surface_continuous_bound_v3_enabled:
                 arguments.append("--surface-continuous-bound-v3-sidecar-enabled")
+            if spec.multi_instance_surface_evidence_only_enabled:
+                arguments.append(
+                    "--surface-continuous-bound-v3-evidence-only-enabled"
+                )
             if spec.candidate_axial_seed_fallback_enabled:
                 # Only the generic multi-instance executable understands this
                 # retry. Legacy A549 scripts and every YAML without this switch
@@ -11514,6 +12000,36 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "--candidate-safe-geometry-fallback-scale",
                     str(spec.candidate_safe_geometry_fallback_scale),
                 ])
+            if spec.candidate_raw_intensity_completion_enabled:
+                # The standalone process derives its threshold from raw pixel
+                # histograms only. Studio forwards no SEG or center GT path.
+                arguments.extend([
+                    "--candidate-raw-intensity-completion-enabled",
+                    "--candidate-raw-intensity-completion-prior-scale",
+                    str(spec.candidate_raw_intensity_completion_prior_scale),
+                    "--candidate-raw-intensity-completion-shell-scale",
+                    str(spec.candidate_raw_intensity_completion_shell_scale),
+                ])
+            if (
+                spec.candidate_raw_intensity_completion_enabled
+                or spec.irregular_support_halo_completion_enabled
+            ):
+                # Both completion paths use the same raw acquisition blur and
+                # slice closing. Forward authored values for halo-only MDA
+                # wrappers too, instead of relying on script defaults that a
+                # future refactor could silently change.
+                arguments.extend([
+                    "--candidate-raw-intensity-completion-xy-sigma",
+                    str(spec.candidate_raw_intensity_completion_xy_sigma),
+                    "--candidate-raw-intensity-completion-z-sigma",
+                    str(spec.candidate_raw_intensity_completion_z_sigma),
+                    "--candidate-raw-intensity-completion-close-radius-pixels",
+                    str(
+                        spec.candidate_raw_intensity_completion_close_radius_pixels
+                    ),
+                ])
+            if spec.ownership_axial_tail_trim_enabled:
+                arguments.append("--ownership-axial-tail-trim-enabled")
         return arguments
 
     def _start_fine_topology_process(self, csv_path: Path) -> None:
@@ -12147,6 +12663,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                                     surface_labels,
                                     spacing,
                                     sidecar_path,
+                                    raw_intensity=np.asarray(self.volume),
                                     step_size=spec.surface_step_size,
                                     z_upsample_factor=(
                                         spec.multi_instance_surface_z_upsample_factor

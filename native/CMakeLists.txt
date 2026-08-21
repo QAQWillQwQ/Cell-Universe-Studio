@@ -20,6 +20,11 @@ add_executable(celluniverse
     CellLumenMain.cpp
     LineageTreeCreatorStub.cpp
     "${CELLUNIVERSE_CPP_ROOT}/src/CellLumen.cpp"
+    "${CELLUNIVERSE_CPP_ROOT}/src/IrregularBodyReconciler.cpp"
+    "${CELLUNIVERSE_CPP_ROOT}/src/StandaloneCandidateLedger.cpp"
+    "${CELLUNIVERSE_CPP_ROOT}/src/StandaloneProfileShadowRouter.cpp"
+    "${CELLUNIVERSE_CPP_ROOT}/src/StandaloneRuntimeProfileSelector.cpp"
+    "${CELLUNIVERSE_CPP_ROOT}/src/TemporalMedianPeakRescue.cpp"
     "${CELLUNIVERSE_CPP_ROOT}/src/CsvHandler.cpp"
     "${CELLUNIVERSE_CPP_ROOT}/src/EmbryoBrightTracker.cpp"
     "${CELLUNIVERSE_CPP_ROOT}/src/Frame.cpp"

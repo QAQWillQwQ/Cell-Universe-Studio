@@ -109,6 +109,12 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "exact_matches=1 foreground_voxel_fraction=0.21\n"
         )
         self.assertEqual(selected_runtime_profile_from_output(valid), "CE_LATE")
+        soft_valid = (
+            "[CellLumen Standalone Runtime Profile Selector] enabled=1 "
+            "selected=MDA_V3 ambiguous=0 reason=unique_soft_evidence_match "
+            "exact_matches=0 soft_winning_score=0.91 soft_winning_margin=0.14\n"
+        )
+        self.assertEqual(selected_runtime_profile_from_output(soft_valid), "MDA_V3")
         self.assertIsNone(
             selected_runtime_profile_from_output(
                 "[CellLumen Standalone Runtime Profile Selector] enabled=1 "
@@ -553,6 +559,45 @@ class InitializerLayoutControlTests(unittest.TestCase):
             1.0,
         )
 
+    def test_ce_raw_intensity_completion_wrapper_is_explicit_and_gt_blind(self) -> None:
+        wrapper_path = (
+            Path(__file__).resolve().parents[2]
+            / "C++"
+            / "config"
+            / "C.elegans developing embryo"
+            / "cell_Luminate_BestYaml"
+            / "C_elegans_FineTopologyRawIntensityCompletion_EXPERIMENTAL_v3.yaml"
+        )
+
+        spec = fine_topology_prototype_spec(wrapper_path)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertTrue(spec.candidate_raw_intensity_completion_enabled)
+        self.assertAlmostEqual(spec.candidate_raw_intensity_completion_xy_sigma, 1.20)
+        self.assertAlmostEqual(spec.candidate_raw_intensity_completion_z_sigma, 0.60)
+        self.assertAlmostEqual(spec.candidate_raw_intensity_completion_prior_scale, 1.0)
+        self.assertAlmostEqual(spec.candidate_raw_intensity_completion_shell_scale, 1.35)
+        self.assertEqual(
+            spec.candidate_raw_intensity_completion_close_radius_pixels,
+            1,
+        )
+
+    def test_ce_axial_tail_trim_wrapper_is_explicit_and_gt_blind(self) -> None:
+        wrapper_path = (
+            Path(__file__).resolve().parents[2]
+            / "C++"
+            / "config"
+            / "C.elegans developing embryo"
+            / "cell_Luminate_BestYaml"
+            / "C_elegans_FineTopologyRawIntensityCompletionAxialTailTrim_EXPERIMENTAL_v4.yaml"
+        )
+
+        spec = fine_topology_prototype_spec(wrapper_path)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertTrue(spec.candidate_raw_intensity_completion_enabled)
+        self.assertTrue(spec.ownership_axial_tail_trim_enabled)
+
     def test_fine_topology_yaml_selects_the_opt_in_studio_mode(self) -> None:
         config = Path(self.settings_dir.name) / "A549_FineShape.yaml"
         config.write_text(
@@ -675,6 +720,126 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertAlmostEqual(spec.surface_protrusion_smoothing_microns, 0.16)
         self.assertTrue(spec.surface_automatic_body_curvature_enabled)
 
+    def test_irregular_support_sidecar_is_explicit_and_uses_cpp_output_path(self) -> None:
+        config = Path(self.settings_dir.name) / "MDA_support.yaml"
+        config.write_text(
+            "cell_lumen:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologyCompetitiveOwnershipEnabled: true\n"
+            "  fineTopologyIrregularSupportSidecarEnabled: true\n",
+            encoding="utf-8",
+        )
+        spec = fine_topology_prototype_spec(config)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertTrue(spec.irregular_support_sidecar_enabled)
+        self.editor._auto_detect_input_path = (
+            Path(self.settings_dir.name) / "t005.tif"
+        )
+        csv_path = Path(self.settings_dir.name) / "cells.csv"
+        arguments = self.editor._fine_topology_process_arguments(
+            Path(self.settings_dir.name) / "multi.py",
+            csv_path,
+            Path(self.settings_dir.name) / "fine_shape",
+            spec,
+        )
+        self.assertIn("--irregular-support-sidecar-enabled", arguments)
+        sidecar_option = arguments.index("--irregular-support-sidecar")
+        self.assertEqual(
+            Path(arguments[sidecar_option + 1]),
+            Path(self.settings_dir.name)
+            / "fine_shape_masks"
+            / "t005_irregular_support_v1.csv",
+        )
+
+        invalid = Path(self.settings_dir.name) / "MDA_support_invalid.yaml"
+        invalid.write_text(
+            "cell_lumen:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologyIrregularSupportSidecarEnabled: true\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "CompetitiveOwnership"):
+            fine_topology_prototype_spec(invalid)
+
+    def test_irregular_halo_and_evidence_only_surface_are_explicit(self) -> None:
+        config = Path(self.settings_dir.name) / "MDA_halo_surface.yaml"
+        config.write_text(
+            "cell_lumen:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologyCompetitiveOwnershipEnabled: true\n"
+            "  fineTopologyIrregularSupportHaloCompletionEnabled: true\n"
+            "  fineTopologyCandidateRawIntensityCompletionXYSigma: 1.4\n"
+            "  fineTopologyCandidateRawIntensityCompletionZSigma: 0.8\n"
+            "  fineTopologyCandidateRawIntensityCompletionCloseRadiusPixels: 2\n"
+            "  fineTopologySurfaceEnabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceEvidenceOnlyEnabled: true\n",
+            encoding="utf-8",
+        )
+        spec = fine_topology_prototype_spec(config)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertTrue(spec.irregular_support_halo_completion_enabled)
+        self.assertTrue(spec.multi_instance_surface_evidence_only_enabled)
+        self.editor._auto_detect_input_path = (
+            Path(self.settings_dir.name) / "t005.tif"
+        )
+        arguments = self.editor._fine_topology_process_arguments(
+            Path(self.settings_dir.name) / "multi.py",
+            Path(self.settings_dir.name) / "cells.csv",
+            Path(self.settings_dir.name) / "fine_shape",
+            spec,
+        )
+        self.assertIn("--irregular-support-halo-completion-enabled", arguments)
+        self.assertEqual(
+            arguments[
+                arguments.index("--candidate-raw-intensity-completion-xy-sigma")
+                + 1
+            ],
+            "1.4",
+        )
+        self.assertEqual(
+            arguments[
+                arguments.index("--candidate-raw-intensity-completion-z-sigma")
+                + 1
+            ],
+            "0.8",
+        )
+        self.assertEqual(
+            arguments[
+                arguments.index(
+                    "--candidate-raw-intensity-completion-close-radius-pixels"
+                )
+                + 1
+            ],
+            "2",
+        )
+        self.assertIn(
+            "--surface-continuous-bound-v3-evidence-only-enabled",
+            arguments,
+        )
+
+        invalid = Path(self.settings_dir.name) / "MDA_halo_surface_invalid.yaml"
+        invalid.write_text(
+            "cell_lumen:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologyCompetitiveOwnershipEnabled: true\n"
+            "  fineTopologyMultiInstanceSurfaceEvidenceOnlyEnabled: true\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "requires.*ContinuousBoundV3"):
+            fine_topology_prototype_spec(invalid)
+
     def test_multi_instance_fine_topology_forwards_center_body_and_reconciliation_settings(self) -> None:
         config = Path(self.settings_dir.name) / "Pavac_FineShape_multi.yaml"
         config.write_text(
@@ -710,7 +875,14 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "  fineTopologyCandidateAdaptiveEvidenceMinInteriorContrastSupport: 0.07\n"
             "  fineTopologyCandidateAdaptiveEvidenceMaxAddedNeighborOverlap: 0.29\n"
             "  fineTopologyCandidateSafeGeometryFallbackEnabled: true\n"
-            "  fineTopologyCandidateSafeGeometryFallbackScale: 0.57\n",
+            "  fineTopologyCandidateSafeGeometryFallbackScale: 0.57\n"
+            "  fineTopologyCandidateRawIntensityCompletionEnabled: true\n"
+            "  fineTopologyCandidateRawIntensityCompletionXYSigma: 1.3\n"
+            "  fineTopologyCandidateRawIntensityCompletionZSigma: 0.7\n"
+            "  fineTopologyCandidateRawIntensityCompletionPriorScale: 0.95\n"
+            "  fineTopologyCandidateRawIntensityCompletionShellScale: 1.4\n"
+            "  fineTopologyCandidateRawIntensityCompletionCloseRadiusPixels: 2\n"
+            "  fineTopologyOwnershipAxialTailTrimEnabled: true\n",
             encoding="utf-8",
         )
         spec = fine_topology_prototype_spec(config)
@@ -837,6 +1009,35 @@ class InitializerLayoutControlTests(unittest.TestCase):
             option_value("--candidate-safe-geometry-fallback-scale"),
             "0.57",
         )
+        self.assertTrue(spec.candidate_raw_intensity_completion_enabled)
+        self.assertIn(
+            "--candidate-raw-intensity-completion-enabled",
+            arguments,
+        )
+        self.assertEqual(
+            option_value("--candidate-raw-intensity-completion-xy-sigma"),
+            "1.3",
+        )
+        self.assertEqual(
+            option_value("--candidate-raw-intensity-completion-z-sigma"),
+            "0.7",
+        )
+        self.assertEqual(
+            option_value("--candidate-raw-intensity-completion-prior-scale"),
+            "0.95",
+        )
+        self.assertEqual(
+            option_value("--candidate-raw-intensity-completion-shell-scale"),
+            "1.4",
+        )
+        self.assertEqual(
+            option_value(
+                "--candidate-raw-intensity-completion-close-radius-pixels"
+            ),
+            "2",
+        )
+        self.assertTrue(spec.ownership_axial_tail_trim_enabled)
+        self.assertIn("--ownership-axial-tail-trim-enabled", arguments)
         self.assertEqual(option_value("--reconciliation-min-evidence-iou"), "0.81")
         self.assertEqual(
             option_value("--reconciliation-min-evidence-containment"),
@@ -918,6 +1119,44 @@ class InitializerLayoutControlTests(unittest.TestCase):
             ValueError,
             "fineTopologyCandidateSafeGeometryFallbackEnabled requires",
         ):
+            fine_topology_prototype_spec(config)
+
+    def test_raw_intensity_completion_is_default_off_and_requires_valid_shell(self) -> None:
+        config = Path(self.settings_dir.name) / "raw_completion.yaml"
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n",
+            encoding="utf-8",
+        )
+        spec = fine_topology_prototype_spec(config)
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertFalse(spec.candidate_raw_intensity_completion_enabled)
+        self.assertFalse(spec.ownership_axial_tail_trim_enabled)
+
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyMultiInstanceEnabled: true\n"
+            "  fineTopologyCandidateRawIntensityCompletionEnabled: true\n"
+            "  fineTopologyCandidateRawIntensityCompletionPriorScale: 1.0\n"
+            "  fineTopologyCandidateRawIntensityCompletionShellScale: 1.0\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "ShellScale"):
+            fine_topology_prototype_spec(config)
+
+        config.write_text(
+            "prob:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyV2Enabled: true\n"
+            "  fineTopologyOwnershipAxialTailTrimEnabled: true\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "AxialTailTrimEnabled requires"):
             fine_topology_prototype_spec(config)
 
     def test_candidate_local_evidence_fallback_is_default_off_and_strictly_bounded(self) -> None:
