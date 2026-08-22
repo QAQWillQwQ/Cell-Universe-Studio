@@ -59,7 +59,10 @@ class LocalAppToolbarTests(unittest.TestCase):
             gap = following.x() - (previous.x() + previous.width())
             self.assertEqual(gap, 8)
         self.assertTrue(all(button.height() <= 30 for button in buttons))
-        self.assertLessEqual(self.toolbar.height(), 38)
+        # 38 was the old cap and it is what squeezed the tabs onto the bottom
+        # border. Keep the bar compact, but never tighter than its own hint.
+        self.assertLessEqual(self.toolbar.height(), 52)
+        self.assertGreaterEqual(self.toolbar.height(), 46)
 
     def test_theme_selector_is_compact(self) -> None:
         combo = self.window.theme_combo
@@ -282,3 +285,55 @@ class LocalAppToolbarTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolbarHeightTests(unittest.TestCase):
+    """The tab row must not be squeezed against the bar's bottom border.
+
+    A fixed height of 38 was six pixels under what the bar needs, so the tabs
+    ended one pixel above the border and read as clipped by the page below.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_bar_is_at_least_as_tall_as_it_asks_to_be(self) -> None:
+        from celluniverse_napari_app.local_app import CellUniverseLocalApp
+
+        window = CellUniverseLocalApp()
+        window.resize(1200, 800)
+        window.show()
+        self.app.processEvents()
+        try:
+            toolbar = window.appearance_toolbar
+            button = window.nav_buttons["initializer"]
+            top = button.mapTo(window, QtCore.QPoint(0, 0)).y()
+            self.assertGreaterEqual(
+                toolbar.height(),
+                46,
+                "the tab row needs the taller bar to clear the bottom border",
+            )
+            self.assertGreaterEqual(
+                toolbar.geometry().bottom() - (top + button.height()),
+                4,
+                "tabs are sitting on the bottom border again",
+            )
+        finally:
+            window.close()
+            window.deleteLater()
+
+    def test_toolbar_and_page_area_do_not_overlap(self) -> None:
+        from celluniverse_napari_app.local_app import CellUniverseLocalApp
+
+        window = CellUniverseLocalApp()
+        window.resize(1200, 800)
+        window.show()
+        self.app.processEvents()
+        try:
+            toolbar = window.appearance_toolbar.geometry()
+            central = window.centralWidget().geometry()
+            self.assertLess(toolbar.bottom(), central.top())
+        finally:
+            window.close()
+            window.deleteLater()
