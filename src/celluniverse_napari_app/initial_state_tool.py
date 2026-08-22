@@ -2732,6 +2732,7 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         self._value = 1.0
         self._dragging = False
         self._accent_color: QtGui.QColor | None = None
+        self._deformation = GlassDragDeformation(self)
         self.setMinimumSize(210, 43)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
@@ -2784,6 +2785,7 @@ class DatasetGammaSlider(QtWidgets.QWidget):
             return
         self._dragging = True
         self.setFocus(QtCore.Qt.MouseFocusReason)
+        self._deformation.begin(float(event.localPos().x()))
         self._set_position(float(event.localPos().x()))
         event.accept()
 
@@ -2791,7 +2793,9 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         if not self._dragging or not (event.buttons() & QtCore.Qt.LeftButton):
             super().mouseMoveEvent(event)
             return
+        self._deformation.track(float(event.localPos().x()))
         self._set_position(float(event.localPos().x()))
+        self.update()
         event.accept()
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
@@ -2800,6 +2804,7 @@ class DatasetGammaSlider(QtWidgets.QWidget):
             return
         self._set_position(float(event.localPos().x()))
         self._dragging = False
+        self._deformation.release()
         self.update()
         self.interactionFinished.emit()
         event.accept()
@@ -2821,37 +2826,53 @@ class DatasetGammaSlider(QtWidgets.QWidget):
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        widget_painter = QtGui.QPainter(self)
+        widget_painter.setRenderHint(QtGui.QPainter.Antialiasing)
         left, right, track_y = self._track_geometry()
         value_x = self._position_for_value(self._value)
         track = QtGui.QColor(151, 163, 180, 95)
         active = self.accentColor()
-        handle = QtGui.QColor(224, 231, 239, 220)
 
+        # Same idea as the timeline: the coloured track goes onto its own
+        # layer so the handle has something real to bend. A radial gradient
+        # ball cannot react to the track colour under it, which is why these
+        # handles read as plastic beads.
+        ratio = float(self.devicePixelRatioF())
+        layer = QtGui.QImage(
+            max(1, int(round(self.width() * ratio))),
+            max(1, int(round(self.height() * ratio))),
+            QtGui.QImage.Format_ARGB32,
+        )
+        layer.setDevicePixelRatio(ratio)
+        layer.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(layer)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.setPen(QtGui.QPen(track, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
         painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y))
         painter.setPen(QtGui.QPen(active, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
         painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(value_x, track_y))
-        radius = 8.5 if self._dragging else 6.8
-        if self._dragging:
-            glow = QtGui.QColor(active)
-            glow.setAlpha(72)
-            painter.setPen(QtGui.QPen(glow, 4.5))
-            painter.setBrush(QtCore.Qt.NoBrush)
-            painter.drawEllipse(QtCore.QPointF(value_x, track_y), radius + 2.0, radius + 2.0)
-        handle_gradient = QtGui.QRadialGradient(
-            QtCore.QPointF(value_x - radius * 0.30, track_y - radius * 0.38),
-            radius * 1.55,
+        painter.end()
+
+        widget_painter.drawImage(0, 0, layer)
+        painter = widget_painter
+
+        radius = 9.5 if self._dragging else 8.0
+        body = self._deformation.apply(
+            QtCore.QRectF(
+                value_x - radius, track_y - radius, radius * 2.0, radius * 2.0
+            )
         )
-        handle_gradient.setColorAt(0.0, QtGui.QColor(255, 255, 255, 245))
-        handle_gradient.setColorAt(0.48, handle)
-        refracted_edge = QtGui.QColor(active)
-        refracted_edge.setAlpha(150 if self._dragging else 92)
-        handle_gradient.setColorAt(1.0, refracted_edge)
-        painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 190), 1.2))
-        painter.setBrush(handle_gradient)
-        painter.drawEllipse(QtCore.QPointF(value_x, track_y), radius, radius)
+        cast = QtGui.QColor(active)
+        cast.setAlpha(96 if self._dragging else 64)
+        paint_liquid_glass(
+            painter,
+            body,
+            body.height() / 2.0,
+            dark=_widget_uses_dark_glass(self),
+            backdrop=layer,
+            tint=cast,
+            pressed=self._dragging,
+        )
 
         label_font = QtGui.QFont(self.font())
         label_font.setPointSizeF(max(8.0, label_font.pointSizeF() - 1.0))
@@ -3092,6 +3113,99 @@ class ConfigHistoryComboBox(WheelSafeComboBox):
             self.pathSelected.emit(path)
 
 
+def _image_to_array(image: QtGui.QImage) -> np.ndarray:
+    """Copy one ARGB32 image into a height by width by 4 uint8 array."""
+
+    if image.format() != QtGui.QImage.Format_ARGB32:
+        image = image.convertToFormat(QtGui.QImage.Format_ARGB32)
+    height = image.height()
+    stride = image.bytesPerLine()
+    pointer = image.constBits()
+    pointer.setsize(height * stride)
+    raw = np.frombuffer(pointer, dtype=np.uint8).reshape(height, stride // 4, 4)
+    return raw[:, : image.width(), :].copy()
+
+
+def _array_to_image(array: np.ndarray) -> QtGui.QImage:
+    array = np.ascontiguousarray(array, dtype=np.uint8)
+    height, width = array.shape[:2]
+    image = QtGui.QImage(
+        array.data, width, height, width * 4, QtGui.QImage.Format_ARGB32
+    )
+    # The buffer belongs to a local array, so hand back an owning copy.
+    return image.copy()
+
+
+def refract_backdrop(
+    backdrop: QtGui.QImage,
+    body: QtCore.QRectF,
+    *,
+    edge_gain: float = 0.34,
+    centre_gain: float = 0.16,
+    dispersion: float = 0.010,
+) -> QtGui.QImage | None:
+    """Resample what sits behind the glass the way a real lens bends it.
+
+    This is the part a painted gradient can never fake. Sampling is pulled
+    toward the middle across the centre, which magnifies, and pushed well
+    past the rim in the outer ring, which compresses whatever runs underneath
+    into the bright edge band that reads as thickness. Red and blue are
+    sampled at slightly different strengths so the rim carries the faint
+    colour split real glass has.
+    """
+
+    rect = body.toAlignedRect()
+    if rect.width() < 3 or rect.height() < 3:
+        return None
+    if backdrop.isNull() or backdrop.width() < 2 or backdrop.height() < 2:
+        return None
+
+    source = _image_to_array(backdrop)
+    height, width = source.shape[:2]
+    # The backdrop is stored in device pixels while the shape is measured in
+    # logical ones, so on a Retina panel the two disagree by the scale factor.
+    # Sample in logical space and only convert at lookup time.
+    ratio = float(backdrop.devicePixelRatio()) or 1.0
+    columns = max(1, int(round(rect.width() * ratio)))
+    rows = max(1, int(round(rect.height() * ratio)))
+    grid_x, grid_y = np.meshgrid(
+        rect.left() + (np.arange(columns, dtype=np.float32) + 0.5) / ratio,
+        rect.top() + (np.arange(rows, dtype=np.float32) + 0.5) / ratio,
+    )
+    centre_x = float(body.center().x())
+    centre_y = float(body.center().y())
+    half_w = max(1.0, body.width() / 2.0)
+    half_h = max(1.0, body.height() / 2.0)
+    unit_x = (grid_x - centre_x) / half_w
+    unit_y = (grid_y - centre_y) / half_h
+    distance = np.clip(np.hypot(unit_x, unit_y), 0.0, 1.0)
+    # Flat through the middle, then bending hard only near the rim.
+    scale = (
+        1.0
+        + edge_gain * np.power(distance, 4.0)
+        - centre_gain * (1.0 - distance * distance)
+    )
+
+    def sample(bent: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        logical_x = centre_x + (grid_x - centre_x) * bent
+        logical_y = centre_y + (grid_y - centre_y) * bent
+        return (
+            np.clip(np.rint(logical_x * ratio).astype(np.int32), 0, width - 1),
+            np.clip(np.rint(logical_y * ratio).astype(np.int32), 0, height - 1),
+        )
+
+    patch = np.zeros((rows, columns, 4), dtype=np.uint8)
+    # Stored little endian, so the channels run blue, green, red, alpha.
+    for channel, spread in ((2, 1.0 + dispersion), (1, 1.0), (0, 1.0 - dispersion)):
+        sample_x, sample_y = sample(scale * spread)
+        patch[:, :, channel] = source[sample_y, sample_x, channel]
+    sample_x, sample_y = sample(scale)
+    patch[:, :, 3] = source[sample_y, sample_x, 3]
+    refracted = _array_to_image(patch)
+    refracted.setDevicePixelRatio(ratio)
+    return refracted
+
+
 def _widget_uses_dark_glass(widget: QtWidgets.QWidget) -> bool:
     app = QtWidgets.QApplication.instance()
     if app is not None:
@@ -3107,18 +3221,16 @@ def paint_liquid_glass(
     radius: float,
     *,
     dark: bool,
-    lens: "callable | None" = None,
+    backdrop: QtGui.QImage | None = None,
     tint: QtGui.QColor | None = None,
     pressed: bool = False,
 ) -> None:
-    """Paint one translucent liquid glass body over whatever sits behind it.
+    """Paint one piece of glass over whatever already sits behind it.
 
-    Qt cannot sample the Cocoa glass underneath, so refraction is faked the
-    way a real lens reads: content drawn through ``lens`` is magnified inside
-    the shape, the fill stays thin in the middle and thickens toward the top
-    and bottom edges, and a bright rim plus a specular streak sell the
-    curvature. Keeping the middle genuinely translucent is what lets the
-    video behind the bar show through instead of a flat plate.
+    When a ``backdrop`` is given the shape genuinely refracts it, so the fill
+    on top stays nearly clear. The old version leaned on a heavy white
+    gradient instead, and a gradient that looks identical whatever is behind
+    it is exactly what reads as plastic.
     """
 
     path = QtGui.QPainterPath()
@@ -3126,26 +3238,40 @@ def paint_liquid_glass(
 
     painter.save()
     painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+    painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
 
-    # Float the glass above the bar with a short, soft shadow.
+    # Float the glass with a short, soft shadow.
     painter.setPen(QtCore.Qt.NoPen)
     for spread in (3.0, 2.0, 1.0):
-        painter.setBrush(QtGui.QColor(0, 0, 0, int(16 if dark else 11)))
+        painter.setBrush(QtGui.QColor(0, 0, 0, 15 if dark else 10))
         painter.drawRoundedRect(
             body.adjusted(-spread, -spread + 2.0, spread, spread + 2.0),
             radius + spread,
             radius + spread,
         )
 
-    # Whatever the lens magnifies has to be clipped to the glass itself.
-    if lens is not None:
+    refracted = refract_backdrop(backdrop, body) if backdrop is not None else None
+    if refracted is not None:
         painter.save()
         painter.setClipPath(path)
-        lens(painter)
+        painter.drawImage(body.toAlignedRect().topLeft(), refracted)
         painter.restore()
 
+    # With real refraction underneath the body only needs a breath of white,
+    # concentrated where a curved surface would actually catch light.
     fill = QtGui.QLinearGradient(body.topLeft(), body.bottomLeft())
-    if dark:
+    if refracted is not None:
+        if dark:
+            fill.setColorAt(0.0, QtGui.QColor(255, 255, 255, 46))
+            fill.setColorAt(0.42, QtGui.QColor(220, 234, 255, 8))
+            fill.setColorAt(0.66, QtGui.QColor(214, 228, 252, 6))
+            fill.setColorAt(1.0, QtGui.QColor(255, 255, 255, 34))
+        else:
+            fill.setColorAt(0.0, QtGui.QColor(255, 255, 255, 104))
+            fill.setColorAt(0.42, QtGui.QColor(255, 255, 255, 20))
+            fill.setColorAt(0.66, QtGui.QColor(250, 252, 255, 16))
+            fill.setColorAt(1.0, QtGui.QColor(255, 255, 255, 88))
+    elif dark:
         fill.setColorAt(0.0, QtGui.QColor(255, 255, 255, 54))
         fill.setColorAt(0.38, QtGui.QColor(214, 228, 250, 16))
         fill.setColorAt(0.62, QtGui.QColor(206, 222, 248, 14))
@@ -3159,8 +3285,8 @@ def paint_liquid_glass(
     painter.setBrush(QtGui.QBrush(fill))
     painter.drawPath(path)
 
-    # A colour cast picked up from the surrounding UI is what makes the
-    # glass look like it is bending nearby light rather than sitting flat.
+    # Colour picked up from the surrounding UI, pooled along the bottom where
+    # a lens gathers the light it bends.
     if tint is not None and tint.alpha() > 0:
         glow = QtGui.QRadialGradient(
             QtCore.QPointF(body.center().x(), body.bottom()),
@@ -3174,19 +3300,19 @@ def paint_liquid_glass(
         painter.drawPath(path)
 
     if pressed:
-        painter.setBrush(QtGui.QColor(255, 255, 255, 40 if dark else 66))
+        painter.setBrush(QtGui.QColor(255, 255, 255, 30 if dark else 48))
         painter.drawPath(path)
 
-    # Outer rim, brighter along the top where light would enter.
+    # Outer rim, brightest where light would enter along the top.
     rim = QtGui.QLinearGradient(body.topLeft(), body.bottomLeft())
     if dark:
-        rim.setColorAt(0.0, QtGui.QColor(255, 255, 255, 176))
-        rim.setColorAt(0.5, QtGui.QColor(210, 226, 248, 64))
-        rim.setColorAt(1.0, QtGui.QColor(255, 255, 255, 124))
+        rim.setColorAt(0.0, QtGui.QColor(255, 255, 255, 196))
+        rim.setColorAt(0.5, QtGui.QColor(206, 224, 250, 74))
+        rim.setColorAt(1.0, QtGui.QColor(255, 255, 255, 142))
     else:
-        rim.setColorAt(0.0, QtGui.QColor(255, 255, 255, 236))
-        rim.setColorAt(0.5, QtGui.QColor(255, 255, 255, 132))
-        rim.setColorAt(1.0, QtGui.QColor(206, 220, 242, 196))
+        rim.setColorAt(0.0, QtGui.QColor(255, 255, 255, 244))
+        rim.setColorAt(0.5, QtGui.QColor(255, 255, 255, 140))
+        rim.setColorAt(1.0, QtGui.QColor(202, 216, 240, 206))
     painter.setBrush(QtCore.Qt.NoBrush)
     painter.setPen(QtGui.QPen(QtGui.QBrush(rim), 1.4))
     painter.drawPath(path)
@@ -3195,7 +3321,7 @@ def paint_liquid_glass(
     inner = body.adjusted(1.6, 1.6, -1.6, -1.6)
     if inner.width() > 2.0 and inner.height() > 2.0:
         painter.setPen(
-            QtGui.QPen(QtGui.QColor(255, 255, 255, 40 if dark else 84), 1.0)
+            QtGui.QPen(QtGui.QColor(255, 255, 255, 44 if dark else 92), 1.0)
         )
         painter.drawRoundedRect(inner, max(1.0, radius - 1.6), max(1.0, radius - 1.6))
 
@@ -3208,7 +3334,7 @@ def paint_liquid_glass(
     )
     if highlight.width() > 1.0 and highlight.height() > 1.0:
         sheen = QtGui.QLinearGradient(highlight.topLeft(), highlight.bottomLeft())
-        sheen.setColorAt(0.0, QtGui.QColor(255, 255, 255, 104 if dark else 172))
+        sheen.setColorAt(0.0, QtGui.QColor(255, 255, 255, 116 if dark else 186))
         sheen.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
         painter.setPen(QtCore.Qt.NoPen)
         painter.setBrush(QtGui.QBrush(sheen))
@@ -3216,7 +3342,82 @@ def paint_liquid_glass(
             highlight, highlight.height() / 2.0, highlight.height() / 2.0
         )
 
+    # A second, dimmer catch along the bottom is what stops a clear shape
+    # from looking like a flat cut out hole.
+    footer = body.adjusted(
+        body.width() * 0.22,
+        body.height() * 0.70,
+        -body.width() * 0.22,
+        -body.height() * 0.08,
+    )
+    if footer.width() > 1.0 and footer.height() > 1.0:
+        under = QtGui.QLinearGradient(footer.bottomLeft(), footer.topLeft())
+        under.setColorAt(0.0, QtGui.QColor(255, 255, 255, 74 if dark else 120))
+        under.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
+        painter.setBrush(QtGui.QBrush(under))
+        painter.drawRoundedRect(footer, footer.height() / 2.0, footer.height() / 2.0)
+
     painter.restore()
+
+
+class GlassDragDeformation:
+    """Track drag speed so a handle can stretch the way a real one does.
+
+    Apple's sliders let the knob lag and stretch along the direction it is
+    being pulled, then settle back once the finger stops. Keeping that state
+    in its own small object means both the timeline and the display sliders
+    can deform without either of them owning a timer of its own.
+    """
+
+    def __init__(self, owner: QtWidgets.QWidget) -> None:
+        self._owner = owner
+        self._amount = 0.0
+        self._last_x: float | None = None
+        self._timer = QtCore.QTimer(owner)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._settle)
+
+    @property
+    def amount(self) -> float:
+        return self._amount
+
+    def begin(self, x: float) -> None:
+        self._last_x = float(x)
+
+    def track(self, x: float) -> None:
+        x = float(x)
+        if self._last_x is None:
+            self._last_x = x
+            return
+        travelled = abs(x - self._last_x)
+        self._last_x = x
+        # Cap it hard. A knob that stretches too far stops reading as glass
+        # and starts reading as rubber.
+        pull = min(0.5, travelled * 0.05)
+        self._amount = max(self._amount * 0.6, pull)
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def release(self) -> None:
+        self._last_x = None
+        if self._amount > 0.0 and not self._timer.isActive():
+            self._timer.start()
+
+    def _settle(self) -> None:
+        self._amount *= 0.72
+        if self._amount < 0.01:
+            self._amount = 0.0
+            self._timer.stop()
+        self._owner.update()
+
+    def apply(self, body: QtCore.QRectF) -> QtCore.QRectF:
+        if self._amount <= 0.0:
+            return body
+        # Stretch along the pull, give back a little height so the glass
+        # keeps roughly the same area.
+        grow_x = body.width() * self._amount * 0.20
+        shrink_y = body.height() * self._amount * 0.13
+        return body.adjusted(-grow_x, shrink_y / 2.0, grow_x, -shrink_y / 2.0)
 
 
 class SequenceStepButton(QtWidgets.QPushButton):
@@ -3380,6 +3581,7 @@ class SequenceTimelineSlider(WheelSafeSlider):
         # Painting the bubble here means one widget, one surface, one bubble.
         self._bubble_text = ""
         self._bubble_rect = QtCore.QRect()
+        self._deformation = GlassDragDeformation(self)
         self.valueChanged.connect(self._position_value_bubble)
         self.rangeChanged.connect(self._position_value_bubble)
         QtCore.QTimer.singleShot(0, self._position_value_bubble)
@@ -3482,6 +3684,7 @@ class SequenceTimelineSlider(WheelSafeSlider):
             return
         self.setFocus(QtCore.Qt.MouseFocusReason)
         self.setSliderDown(True)
+        self._deformation.begin(event.localPos().x())
         self.setSliderPosition(self._value_for_position(event.localPos().x()))
         event.accept()
 
@@ -3489,7 +3692,9 @@ class SequenceTimelineSlider(WheelSafeSlider):
         if not self.isSliderDown():
             super().mouseMoveEvent(event)
             return
+        self._deformation.track(event.localPos().x())
         self.setSliderPosition(self._value_for_position(event.localPos().x()))
+        self.update()
         event.accept()
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
@@ -3498,6 +3703,7 @@ class SequenceTimelineSlider(WheelSafeSlider):
             return
         self.setSliderPosition(self._value_for_position(event.localPos().x()))
         self.setSliderDown(False)
+        self._deformation.release()
         self._position_value_bubble()
         self.update()
         event.accept()
@@ -3524,13 +3730,26 @@ class SequenceTimelineSlider(WheelSafeSlider):
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
-        painter = QtGui.QPainter(self)
+        widget_painter = QtGui.QPainter(self)
         # This widget paints over translucent native glass. Clear its previous
         # backing-store pixels first or the old value bubble remains visible
         # after the handle moves (for example both frame 0 and frame 7).
-        painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
-        painter.fillRect(self.rect(), QtCore.Qt.transparent)
-        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
+        widget_painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
+        widget_painter.fillRect(self.rect(), QtCore.Qt.transparent)
+        widget_painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
+
+        # Everything under the knob goes to its own layer first. The knob then
+        # has something real to bend, which is what separates glass from a
+        # gradient painted to look like glass.
+        ratio = float(self.devicePixelRatioF())
+        layer = QtGui.QImage(
+            max(1, int(round(self.width() * ratio))),
+            max(1, int(round(self.height() * ratio))),
+            QtGui.QImage.Format_ARGB32,
+        )
+        layer.setDevicePixelRatio(ratio)
+        layer.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(layer)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         left, right, track_y = self._track_geometry()
         active = self.palette().color(QtGui.QPalette.Highlight)
@@ -3586,17 +3805,19 @@ class SequenceTimelineSlider(WheelSafeSlider):
             end_text,
         )
 
-        self._paint_value_knob(painter, left, right, track_y, current_x, active, track)
+        painter.end()
+
+        # Bar first, then the knob refracting the bar that is now behind it.
+        widget_painter.drawImage(0, 0, layer)
+        widget_painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        self._paint_value_knob(widget_painter, layer, track_y, active)
 
     def _paint_value_knob(
         self,
         painter: QtGui.QPainter,
-        left: float,
-        right: float,
+        layer: QtGui.QImage,
         track_y: float,
-        current_x: float,
         active: QtGui.QColor,
-        track: QtGui.QColor,
     ) -> None:
         """Draw the glass handle carrying the current frame number.
 
@@ -3612,34 +3833,17 @@ class SequenceTimelineSlider(WheelSafeSlider):
         body = QtCore.QRectF(self._bubble_rect)
         if self.isSliderDown():
             body = body.adjusted(-1.0, -1.0, 1.0, 1.0)
+        body = self._deformation.apply(body)
         radius = body.height() / 2.0
 
-        def lens(lens_painter: QtGui.QPainter) -> None:
-            # A lens magnifies whatever is behind it, so the track thickens
-            # and the filled part keeps running under the glass.
-            lens_painter.setPen(
-                QtGui.QPen(track, 6.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap)
-            )
-            lens_painter.drawLine(
-                QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y)
-            )
-            magnified = QtGui.QColor(active)
-            magnified.setAlpha(228)
-            lens_painter.setPen(
-                QtGui.QPen(magnified, 9.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap)
-            )
-            lens_painter.drawLine(
-                QtCore.QPointF(left, track_y), QtCore.QPointF(current_x, track_y)
-            )
-
         cast = QtGui.QColor(active)
-        cast.setAlpha(86 if self.isSliderDown() else 58)
+        cast.setAlpha(72 if self.isSliderDown() else 46)
         paint_liquid_glass(
             painter,
             body,
             radius,
             dark=dark,
-            lens=lens,
+            backdrop=layer,
             tint=cast,
             pressed=self.isSliderDown(),
         )
