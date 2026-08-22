@@ -280,14 +280,43 @@ def stylesheet(theme: Theme) -> str:
         padding: 6px;
     }}
 
+    QMenu[appLiquidGlass="true"] {{
+        background: {glass_panel};
+        border: 1px solid {glass_border};
+        border-radius: 12px;
+        padding: 7px;
+    }}
+
+    QMenu[appLiquidGlass="true"][nativeGlassActive="true"] {{
+        background: {glass_panel_active};
+        border-color: {glass_border_active};
+    }}
+
     QMenu::item {{
         padding: 6px 20px;
         border-radius: 6px;
     }}
 
+    QMenu[appLiquidGlass="true"]::item {{
+        padding: 7px 22px;
+        border-radius: 8px;
+        background: transparent;
+    }}
+
     QMenu::item:selected {{
         background: {theme.accent_soft};
         color: {theme.text};
+    }}
+
+    QMenu[appLiquidGlass="true"]::item:selected {{
+        background: {overlay_button_hover};
+        color: {theme.text};
+    }}
+
+    QMenu[appLiquidGlass="true"]::separator {{
+        height: 1px;
+        margin: 6px 10px;
+        background: {glass_border};
     }}
 
     QLabel#AppTitle {{

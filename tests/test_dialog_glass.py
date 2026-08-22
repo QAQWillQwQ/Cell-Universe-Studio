@@ -38,3 +38,37 @@ class DialogGlassTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MenuGlassTests(unittest.TestCase):
+    """A dropdown is its own popup window, so it needs the glass too.
+
+    Without this the colour list stayed a flat opaque plate sitting on top of
+    a window that is otherwise all glass.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_menu_is_prepared_as_a_glass_surface(self) -> None:
+        manager = install_dialog_glass(self.app)
+        menu = QtWidgets.QMenu()
+        menu.addAction("Aqua")
+        try:
+            manager.eventFilter(menu, QtCore.QEvent(QtCore.QEvent.Polish))
+
+            self.assertTrue(menu.property("appLiquidGlass"))
+            self.assertTrue(menu.testAttribute(QtCore.Qt.WA_TranslucentBackground))
+            self.assertFalse(menu.autoFillBackground())
+        finally:
+            menu.deleteLater()
+
+    def test_file_dialog_is_still_left_native(self) -> None:
+        manager = install_dialog_glass(self.app)
+        dialog = QtWidgets.QFileDialog()
+        try:
+            manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Polish))
+            self.assertFalse(dialog.property("appLiquidGlass"))
+        finally:
+            dialog.deleteLater()

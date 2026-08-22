@@ -6,10 +6,15 @@ from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy, set_nativ
 
 
 class DialogGlassManager(QtCore.QObject):
-    """Give application owned popups one consistent native glass surface."""
+    """Give application owned popups one consistent native glass surface.
+
+    Covers menus as well as dialogs. A dropdown is a popup window of its own,
+    so without this it stays a flat opaque plate sitting on top of a window
+    that is otherwise all glass.
+    """
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
-        if not isinstance(watched, QtWidgets.QDialog):
+        if not isinstance(watched, (QtWidgets.QDialog, QtWidgets.QMenu)):
             return False
         # Native file panels own security scoped access and should keep the
         # platform appearance expected by macOS and App Store review.
@@ -27,34 +32,42 @@ class DialogGlassManager(QtCore.QObject):
         return False
 
     @staticmethod
-    def _prepare(dialog: QtWidgets.QDialog) -> None:
-        if dialog.property("appLiquidGlass"):
+    def _prepare(popup: QtWidgets.QWidget) -> None:
+        if popup.property("appLiquidGlass"):
             return
-        dialog.setProperty("appLiquidGlass", True)
-        dialog.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        dialog.setAutoFillBackground(False)
-        dialog.setObjectName(dialog.objectName() or "AppLiquidGlassDialog")
+        popup.setProperty("appLiquidGlass", True)
+        popup.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+        popup.setAutoFillBackground(False)
+        if isinstance(popup, QtWidgets.QMenu):
+            # Qt drops a square platform shadow behind the popup, which frames
+            # the rounded glass with a hard corner. The glass carries its own.
+            popup.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
+            popup.setWindowFlag(QtCore.Qt.NoDropShadowWindowHint, True)
+            popup.setObjectName(popup.objectName() or "AppLiquidGlassMenu")
+            return
+        popup.setObjectName(popup.objectName() or "AppLiquidGlassDialog")
 
     @staticmethod
-    def _install(dialog: QtWidgets.QDialog) -> None:
-        if int(dialog.property("nativeGlassResult") or 0) in (1, 2):
+    def _install(popup: QtWidgets.QWidget) -> None:
+        if int(popup.property("nativeGlassResult") or 0) in (1, 2):
             return
+        menu = isinstance(popup, QtWidgets.QMenu)
         result = apply_macos_vibrancy(
-            dialog,
-            corner_radius=16.0,
+            popup,
+            corner_radius=12.0 if menu else 16.0,
             tint_red=0.20,
             tint_green=0.10,
             tint_blue=0.30,
-            tint_alpha=0.10,
+            tint_alpha=0.08 if menu else 0.10,
         )
-        set_native_glass_state(dialog, result)
+        set_native_glass_state(popup, result)
 
     @staticmethod
-    def _remove(dialog: QtWidgets.QDialog) -> None:
-        if int(dialog.property("nativeGlassResult") or 0) not in (1, 2):
+    def _remove(popup: QtWidgets.QWidget) -> None:
+        if int(popup.property("nativeGlassResult") or 0) not in (1, 2):
             return
-        remove_macos_vibrancy(dialog)
-        set_native_glass_state(dialog, 0)
+        remove_macos_vibrancy(popup)
+        set_native_glass_state(popup, 0)
 
 
 def install_dialog_glass(app: QtWidgets.QApplication) -> DialogGlassManager:

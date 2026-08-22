@@ -3023,36 +3023,62 @@ class DisplayColorSwatchButton(QtWidgets.QToolButton):
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        center = QtCore.QPointF(self.width() / 2.0 - 1.5, self.height() / 2.0)
-        radius = 11.5
+        widget_painter = QtGui.QPainter(self)
+        widget_painter.setRenderHint(QtGui.QPainter.Antialiasing)
         color = QtGui.QColor(self._swatch_color)
         if not self.isEnabled():
             color.setAlpha(85)
-        glass = QtGui.QRadialGradient(
-            QtCore.QPointF(center.x() - 3.0, center.y() - 4.0),
-            radius * 1.5,
+
+        # The colour disc goes to its own layer so the glass above it has
+        # something real to bend, same as the timeline knob. The old version
+        # was a radial gradient pretending to be glass, which is why it read
+        # as a plastic bead.
+        ratio = float(self.devicePixelRatioF())
+        layer = QtGui.QImage(
+            max(1, int(round(self.width() * ratio))),
+            max(1, int(round(self.height() * ratio))),
+            QtGui.QImage.Format_ARGB32,
         )
-        highlight = QtGui.QColor(color).lighter(165)
-        highlight.setAlpha(230)
-        glass.setColorAt(0.0, highlight)
-        glass.setColorAt(0.42, color)
-        edge = QtGui.QColor(color).darker(125)
-        glass.setColorAt(1.0, edge)
-        painter.setPen(QtGui.QPen(color.darker(130), 1.5))
-        painter.setBrush(glass)
-        painter.drawEllipse(center, radius, radius)
-        arrow = QtGui.QPolygonF(
-            (
-                QtCore.QPointF(self.width() - 7.0, 14.0),
-                QtCore.QPointF(self.width() - 3.0, 14.0),
-                QtCore.QPointF(self.width() - 5.0, 17.0),
-            )
+        layer.setDevicePixelRatio(ratio)
+        layer.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(layer)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        # Centred now. The old centre was pushed 1.5px left to make room for
+        # the arrow that is gone.
+        center = QtCore.QPointF(self.width() / 2.0, self.height() / 2.0)
+        radius = 12.0
+        disc = QtGui.QRadialGradient(
+            QtCore.QPointF(center.x() - radius * 0.28, center.y() - radius * 0.32),
+            radius * 1.7,
         )
+        disc.setColorAt(0.0, QtGui.QColor(color).lighter(132))
+        disc.setColorAt(0.58, color)
+        disc.setColorAt(1.0, QtGui.QColor(color).darker(142))
         painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(self.palette().color(QtGui.QPalette.Text))
-        painter.drawPolygon(arrow)
+        painter.setBrush(disc)
+        painter.drawEllipse(center, radius, radius)
+        painter.end()
+
+        widget_painter.drawImage(0, 0, layer)
+
+        body = QtCore.QRectF(
+            center.x() - radius, center.y() - radius, radius * 2.0, radius * 2.0
+        )
+        cast = QtGui.QColor(color)
+        cast.setAlpha(104 if self.isDown() else 68)
+        paint_liquid_glass(
+            widget_painter,
+            body,
+            radius,
+            dark=_widget_uses_dark_glass(self),
+            backdrop=layer,
+            tint=cast,
+            pressed=self.isDown(),
+        )
+
+        # No dropdown marker of any kind. The ball is the control: clicking it
+        # opens the colour list, and a 4px triangle parked off its edge only
+        # ever read as a stray white speck.
 
 
 class WheelSafeComboBox(QtWidgets.QComboBox):
@@ -16227,13 +16253,41 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     @staticmethod
     def _display_color_icon(color: str) -> QtGui.QIcon:
-        pixmap = QtGui.QPixmap(18, 18)
+        """Match the swatch button, so the list reads as the same material."""
+
+        size = 20
+        layer = QtGui.QImage(size, size, QtGui.QImage.Format_ARGB32)
+        layer.fill(QtCore.Qt.transparent)
+        body = QtCore.QRectF(2.0, 2.0, size - 4.0, size - 4.0)
+        swatch = QtGui.QColor(color)
+        painter = QtGui.QPainter(layer)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        disc = QtGui.QRadialGradient(
+            QtCore.QPointF(body.center().x() - 2.4, body.center().y() - 2.8),
+            body.width(),
+        )
+        disc.setColorAt(0.0, QtGui.QColor(swatch).lighter(132))
+        disc.setColorAt(0.58, swatch)
+        disc.setColorAt(1.0, QtGui.QColor(swatch).darker(142))
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(disc)
+        painter.drawEllipse(body)
+        painter.end()
+
+        pixmap = QtGui.QPixmap(size, size)
         pixmap.fill(QtCore.Qt.transparent)
         painter = QtGui.QPainter(pixmap)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 150), 1.0))
-        painter.setBrush(QtGui.QColor(color))
-        painter.drawEllipse(QtCore.QRectF(2.0, 2.0, 14.0, 14.0))
+        painter.drawImage(0, 0, layer)
+        tint = QtGui.QColor(swatch)
+        tint.setAlpha(68)
+        paint_liquid_glass(
+            painter,
+            body,
+            body.height() / 2.0,
+            dark=True,
+            backdrop=layer,
+            tint=tint,
+        )
         painter.end()
         return QtGui.QIcon(pixmap)
 
