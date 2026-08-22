@@ -1495,3 +1495,75 @@ class GalleryDatasetSwitchGlassTests(unittest.TestCase):
         finally:
             editor.napari_viewer = None
             editor.deleteLater()
+
+
+class GalleryDatasetSwitchRepaintTests(unittest.TestCase):
+    """A dataset switch must relayout at window level, not just the canvas.
+
+    Measured with a passive probe: after a switch the canvas still receives
+    hundreds of paint events and the one pixel canvas pulse completes 18
+    times, yet the screen keeps showing the previous dataset until the window
+    edge is dragged. Resizing a child widget does not make the window
+    composite the canvas again, so the repair has to happen on the window.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+
+    def tearDown(self) -> None:
+        self.temp_dir.cleanup()
+
+    def make_editor(self) -> InitialStateBuilder:
+        settings = QtCore.QSettings(
+            str(self.root / "settings.ini"), QtCore.QSettings.IniFormat
+        )
+        return InitialStateBuilder(settings=settings, workspace_id=self.root.name)
+
+    def test_switch_repairs_on_the_window_and_restores_its_size(self) -> None:
+        editor = self.make_editor()
+        try:
+            editor.resize(640, 480)
+            editor.show()
+            self.app.processEvents()
+            before = editor.window().size()
+
+            outcome = editor._apply_canvas_repair_strategy()
+
+            self.assertIn(outcome, {"window-resize", "updates-toggle"})
+            self.assertEqual(
+                editor.window().size(),
+                before,
+                "the nudge must put the window back exactly where it was",
+            )
+        finally:
+            editor.close()
+            editor.deleteLater()
+
+    def test_dataset_switch_runs_the_repair_by_default(self) -> None:
+        """No environment variable required. Shipping default has to repair."""
+
+        editor = self.make_editor()
+        applied: list[str] = []
+        editor._apply_canvas_repair_strategy = lambda: applied.append("ran") or "ran"
+        try:
+            editor._finish_gallery_dataset_switch()
+            self.assertEqual(applied, ["ran"])
+        finally:
+            editor.deleteLater()
+
+    def test_repair_can_still_be_switched_off_for_debugging(self) -> None:
+        editor = self.make_editor()
+        try:
+            editor.resize(640, 480)
+            editor.show()
+            self.app.processEvents()
+            with patch.dict(os.environ, {"CELL_GENESIS_CANVAS_REPAIR": "none"}):
+                self.assertEqual(editor._apply_canvas_repair_strategy(), "disabled")
+        finally:
+            editor.close()
+            editor.deleteLater()

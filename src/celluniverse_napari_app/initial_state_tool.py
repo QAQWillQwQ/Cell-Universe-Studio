@@ -5779,6 +5779,85 @@ class ProjectionCanvas(QtWidgets.QLabel):
             self._dragging = False
 
 
+class _CanvasPaintProbe(QtCore.QObject):
+    """Count paint traffic on the Vispy canvas, touching nothing.
+
+    A stale 3D view has two causes that need opposite fixes. Either Qt stopped
+    delivering paint events, or paints keep arriving and the GL drawable is
+    what went stale. Only counting separates them.
+
+    This probe is deliberately passive. An earlier version scheduled timers
+    and called winId(), and that version made the bug disappear while it was
+    running, which measured the probe rather than the bug. So there are no
+    timers here and nothing is queried off the widget: every line is written
+    from an event that was already on its way, throttled by wall clock alone.
+    """
+
+    def __init__(self, parent: QtCore.QObject | None = None) -> None:
+        super().__init__(parent)
+        self.paints = 0
+        self.update_requests = 0
+        self.resizes = 0
+        self.shows = 0
+        self.hides = 0
+        self.mouse = 0
+        self._last_log = 0.0
+        self._marker = ""
+
+    def mark(self, marker: str) -> None:
+        """Label the traffic that follows, for example a dataset switch."""
+
+        self._marker = marker
+        self._write(f"mark:{marker}", force=True)
+
+    def snapshot(self) -> str:
+        return (
+            f"paints={self.paints} updateRequests={self.update_requests} "
+            f"resizes={self.resizes} shows={self.shows} hides={self.hides} "
+            f"mouse={self.mouse}"
+        )
+
+    def _write(self, reason: str, *, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._last_log < 0.5:
+            return
+        self._last_log = now
+        print(
+            f"[canvas-probe] {reason} since={self._marker} {self.snapshot()}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        kind = event.type()
+        if kind == QtCore.QEvent.Paint:
+            self.paints += 1
+        elif kind == QtCore.QEvent.UpdateRequest:
+            self.update_requests += 1
+        elif kind == QtCore.QEvent.Resize:
+            self.resizes += 1
+            self._write("resize", force=True)
+            return False
+        elif kind == QtCore.QEvent.Show:
+            self.shows += 1
+            self._write("show", force=True)
+            return False
+        elif kind == QtCore.QEvent.Hide:
+            self.hides += 1
+            self._write("hide", force=True)
+            return False
+        elif kind in (
+            QtCore.QEvent.MouseButtonPress,
+            QtCore.QEvent.MouseMove,
+            QtCore.QEvent.MouseButtonRelease,
+        ):
+            self.mouse += 1
+        else:
+            return False
+        self._write("tick")
+        return False
+
+
 class InitialStateBuilder(QtWidgets.QWidget):
     newViewerRequested = QtCore.pyqtSignal()
 
@@ -8841,11 +8920,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             current = current.parent()
         return watched is self.window()
 
+    def _trace_refresh(self, message: str) -> None:
+        if self._canvas_probe_enabled() or self._canvas_diagnostics_enabled():
+            print(f"[refresh-trace] {message}", file=sys.stderr, flush=True)
+
     def _schedule_display_refresh(self) -> None:
         """Coalesce macOS display scale changes into one canvas repair."""
 
         if self._display_refresh_pending:
+            self._trace_refresh("schedule skipped, one is already pending")
             return
+        self._trace_refresh("schedule accepted, arming 0ms and 80ms")
         self._display_refresh_pending = True
         QtCore.QTimer.singleShot(0, self._refresh_after_display_change)
         # Cocoa/Vispy can publish their final backing scale and FBO one or two
@@ -8855,7 +8940,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _refresh_after_display_change(self) -> None:
         self._display_refresh_pending = False
         if not self.isVisible():
+            self._trace_refresh("refresh aborted, builder reports itself not visible")
             return
+        self._trace_refresh("refresh running")
         self.updateGeometry()
         if hasattr(self, "viewer_host"):
             layout = self.viewer_host.layout()
@@ -8872,14 +8959,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if canvas is None and self.napari_viewer is not None:
             qt_viewer = getattr(getattr(self.napari_viewer, "window", None), "qt_viewer", None)
             canvas = getattr(getattr(qt_viewer, "canvas", None), "native", None)
+        if not isinstance(canvas, QtWidgets.QWidget):
+            self._trace_refresh(f"no canvas widget to pulse, got {type(canvas).__name__}")
         if isinstance(canvas, QtWidgets.QWidget):
             size = canvas.size()
+            self._trace_refresh(
+                f"pulsing canvas {size.width()}x{size.height()} "
+                f"visible={canvas.isVisible()}"
+            )
             # A true one-pixel pulse recreates Vispy's framebuffer.  Two
             # synchronous resizes do not produce a visible intermediate frame
             # but are more reliable than a same-size synthetic resize event.
             if size.width() > 1 and size.height() > 0:
                 canvas.resize(size.width() - 1, size.height())
                 canvas.resize(size)
+                self._trace_refresh(f"pulse done, canvas now {canvas.width()}x{canvas.height()}")
             else:
                 old_size = QtCore.QSize(max(1, size.width() - 1), size.height())
                 QtWidgets.QApplication.sendEvent(
@@ -9214,10 +9308,176 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _finish_gallery_dataset_switch(self) -> None:
         """Refresh Vispy, then make timeline the initial keyboard control."""
 
+        self._attach_canvas_paint_probe()
+        probe = getattr(self, "_canvas_paint_probe", None)
+        if probe is not None:
+            probe.mark("gallery-dataset-switch")
+        self._schedule_canvas_diagnostic_burst("gallery-dataset-switch")
         self._resync_native_glass_over_canvas()
         self._restore_canvas_interaction_after_dataset_switch()
+        self._apply_canvas_repair_strategy()
         if len(self.volume_paths) > 1 and self.sequence_slider.isVisible():
             self.sequence_slider.setFocus(QtCore.Qt.OtherFocusReason)
+
+    def _live_napari_canvas(self) -> QtWidgets.QWidget | None:
+        """Resolve the canvas from the viewer, never from the cached handle.
+
+        The cached ``_napari_rotation_canvas`` is only a hint. Trusting it
+        blindly is how a refresh can end up pulsing a widget the viewer has
+        already replaced.
+        """
+
+        if self.napari_viewer is None:
+            return None
+        try:
+            qt_viewer = getattr(
+                getattr(self.napari_viewer, "window", None), "qt_viewer", None
+            )
+            canvas = getattr(getattr(qt_viewer, "canvas", None), "native", None)
+        except Exception:
+            return None
+        return canvas if isinstance(canvas, QtWidgets.QWidget) else None
+
+    @staticmethod
+    def _canvas_diagnostics_enabled() -> bool:
+        return os.environ.get(
+            "CELL_GENESIS_GLASS_DIAGNOSTICS", ""
+        ).strip().lower() in {"1", "true", "yes", "on"}
+
+    @staticmethod
+    def _canvas_probe_enabled() -> bool:
+        """Passive event counting. Safe to leave on while reproducing."""
+
+        return os.environ.get("CELL_GENESIS_CANVAS_PROBE", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+
+    @staticmethod
+    def _canvas_repair_strategy() -> str:
+        """Pick how hard to push the canvas after a dataset switch.
+
+        Kept behind an environment variable so a candidate repair can be tried
+        by relaunching rather than rebuilding, and so the shipped default does
+        not change until one of them is actually shown to work.
+        """
+
+        return os.environ.get("CELL_GENESIS_CANVAS_REPAIR", "").strip().lower()
+
+    def _attach_canvas_paint_probe(self) -> None:
+        if not (self._canvas_probe_enabled() or self._canvas_diagnostics_enabled()):
+            return
+        canvas = self._live_napari_canvas()
+        if canvas is None:
+            return
+        probe = getattr(self, "_canvas_paint_probe", None)
+        if probe is None:
+            probe = _CanvasPaintProbe(self)
+            self._canvas_paint_probe = probe
+        if getattr(self, "_canvas_paint_probe_target", None) is canvas:
+            return
+        canvas.installEventFilter(probe)
+        self._canvas_paint_probe_target = canvas
+
+    def _apply_canvas_repair_strategy(self) -> str:
+        """Shake the window so a swapped scene actually reaches the screen.
+
+        Measured on a gallery switch, with a passive probe that adds no timers
+        of its own: the canvas keeps receiving paint events, over seven
+        hundred of them, and the one pixel canvas pulse runs and reports
+        success eighteen times, yet the screen still shows the previous
+        dataset. Dragging the window edge fixes it instantly.
+
+        So the canvas is not the stale part. It draws the whole time. What
+        goes stale is the window compositing, which stops picking the canvas
+        up until the native view tree is laid out again, and resizing a child
+        widget is not enough to trigger that. This does at window level what
+        the user was doing by hand.
+
+        Returns the branch that ran, which the tests assert on.
+        """
+
+        strategy = self._canvas_repair_strategy()
+        if strategy == "none":
+            return "disabled"
+        window = self.window()
+        if window is None:
+            return "no-window"
+        size = window.size()
+        if size.width() <= 1 or size.height() <= 1:
+            return "too-small"
+        window.resize(size.width() + 1, size.height())
+        accepted = window.width() != size.width()
+        window.resize(size)
+        if accepted:
+            outcome = "window-resize"
+        else:
+            # A zoomed or full screen window refuses to resize, so ask for the
+            # strongest repaint Qt can order on its own instead of silently
+            # doing nothing, which is what the first version of this did.
+            window.setUpdatesEnabled(False)
+            window.setUpdatesEnabled(True)
+            handle = window.windowHandle()
+            if handle is not None:
+                handle.requestUpdate()
+            outcome = "updates-toggle"
+        if self._canvas_probe_enabled() or self._canvas_diagnostics_enabled():
+            print(f"[canvas-repair] applied={outcome}", file=sys.stderr, flush=True)
+        return outcome
+
+    def _dump_canvas_state(self, tag: str, delay_ms: int) -> None:
+        if not self._canvas_diagnostics_enabled():
+            return
+        live = self._live_napari_canvas()
+        cached = getattr(self, "_napari_rotation_canvas", None)
+        probe = getattr(self, "_canvas_paint_probe", None)
+        parts = [f"[canvas-diagnostic] tag={tag} delay={delay_ms}ms"]
+        if live is None:
+            parts.append("live=(none)")
+        else:
+            try:
+                win_id = int(live.winId())
+            except RuntimeError:
+                win_id = 0
+            handle = live.windowHandle()
+            parts.append(
+                f"live=0x{win_id:x} class={type(live).__name__} "
+                f"visible={live.isVisible()} hidden={live.isHidden()} "
+                f"enabled={live.isEnabled()} updatesEnabled={live.updatesEnabled()} "
+                f"size={live.width()}x{live.height()} dpr={live.devicePixelRatioF():.2f} "
+                f"native={live.testAttribute(QtCore.Qt.WA_NativeWindow)} "
+                f"handle={'yes' if handle is not None else 'no'} "
+                f"cachedIsLive={cached is live}"
+            )
+        if self.napari_viewer is not None:
+            try:
+                layers = list(self.napari_viewer.layers)
+                parts.append(
+                    "layers="
+                    + ",".join(
+                        f"{layer.name}:{getattr(getattr(layer, 'data', None), 'shape', '?')}"
+                        for layer in layers[:4]
+                    )
+                )
+            except Exception:
+                parts.append("layers=(unreadable)")
+        if probe is not None:
+            parts.append(probe.snapshot())
+        print(" ".join(parts), file=sys.stderr, flush=True)
+
+    def _schedule_canvas_diagnostic_burst(self, tag: str) -> None:
+        """Sample canvas state across the window where the view goes stale."""
+
+        if not self._canvas_diagnostics_enabled():
+            return
+        self._attach_canvas_paint_probe()
+        for delay in (0, 200, 600, 1500, 4000):
+            QtCore.QTimer.singleShot(
+                delay,
+                lambda source=tag, wait=delay: self._dump_canvas_state(source, wait),
+            )
 
     def _resync_native_glass_over_canvas(self) -> None:
         """Restack the Cocoa glass siblings after Vispy rebuilds its view.

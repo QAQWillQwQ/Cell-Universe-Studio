@@ -849,15 +849,34 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             timer.timeout.connect(timer.deleteLater)
             timer.start(max(0, int(delay)))
 
+    @staticmethod
+    def _trace_refresh(message: str) -> None:
+        if os.environ.get("CELL_GENESIS_CANVAS_PROBE", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            print(f"[refresh-trace] {message}", file=sys.stderr, flush=True)
+
     def _deliver_initializer_display_refresh(
         self,
         page: QtWidgets.QWidget,
         serial: int,
     ) -> None:
         if serial != self._initializer_display_refresh_serial:
+            self._trace_refresh(
+                f"deliver dropped, stale serial {serial} vs "
+                f"{self._initializer_display_refresh_serial}"
+            )
             return
         if self.pages.currentWidget() is not page or not page.isVisible():
+            self._trace_refresh(
+                f"deliver dropped, current={self.pages.currentWidget() is page} "
+                f"visible={page.isVisible()}"
+            )
             return
+        self._trace_refresh(f"deliver accepted, serial {serial}")
         refresh = getattr(page, "_schedule_display_refresh", None)
         if callable(refresh):
             refresh()
