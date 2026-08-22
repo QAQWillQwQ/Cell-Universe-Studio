@@ -3238,3 +3238,82 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VoxelPanelSpacingTests(unittest.TestCase):
+    """The display rows must start at the top of the panel.
+
+    Hiding a widget inside a QFormLayout does not give its row back, so the
+    hidden legacy calibration rows kept reserving height and pushed the first
+    visible row 56px down, under an empty band.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_editor(self):
+        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id=root.name)
+        editor.resize(1200, 800)
+        editor.show()
+        self.app.processEvents()
+        editor.voxel_display_panel.show()
+        self.app.processEvents()
+        return editor
+
+    def tearDown(self) -> None:
+        temp_dir = getattr(self, "temp_dir", None)
+        if temp_dir is not None:
+            temp_dir.cleanup()
+
+    def test_no_empty_band_above_the_first_display_row(self) -> None:
+        editor = self.make_editor()
+        try:
+            body = editor.voxel_display_overlay_body
+            layout = body.layout()
+            visible = [
+                layout.itemAt(index)
+                for index in range(layout.count())
+                if layout.itemAt(index).widget() is not None
+                and not layout.itemAt(index).widget().isHidden()
+            ]
+            self.assertTrue(visible, "the compact display rows must still be there")
+            self.assertLess(
+                visible[0].geometry().top(),
+                12,
+                "hidden form rows are reserving height above the first row again",
+            )
+        finally:
+            editor.close()
+            editor.deleteLater()
+
+    def test_panel_has_no_title_row(self) -> None:
+        editor = self.make_editor()
+        try:
+            titles = [
+                label
+                for label in editor.voxel_display_panel.findChildren(QtWidgets.QLabel)
+                if label.text() == "Voxel and display"
+            ]
+            self.assertEqual(titles, [])
+        finally:
+            editor.close()
+            editor.deleteLater()
+
+    def test_taking_rows_keeps_the_calibration_widgets_alive(self) -> None:
+        """takeRow, not removeRow. The calibration code still reads these."""
+
+        editor = self.make_editor()
+        try:
+            editor.voxel_x.setValue(0.1625)
+            editor.voxel_z.setValue(0.65)
+            self.assertAlmostEqual(editor.voxel_x.value(), 0.1625, places=4)
+            self.assertAlmostEqual(editor.voxel_z.value(), 0.65, places=4)
+        finally:
+            editor.close()
+            editor.deleteLater()

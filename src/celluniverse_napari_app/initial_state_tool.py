@@ -3232,6 +3232,39 @@ def refract_backdrop(
     return refracted
 
 
+def _collapse_hidden_form_rows(form: QtWidgets.QFormLayout) -> int:
+    """Take hidden rows out of a form so they stop reserving height.
+
+    Hiding a widget inside a QFormLayout does not give its row back. The row
+    keeps its slot and its vertical spacing, so a form of hidden legacy
+    controls still pushes everything below it down. That is where the empty
+    band at the top of the Voxel panel came from, 56px of reserved nothing
+    above the first visible row.
+
+    takeRow is used rather than removeRow because the widgets are still live
+    model state, read and written by the calibration code. They keep their
+    parent, so taking the row only detaches them from the layout.
+    """
+
+    removed = 0
+    for row in range(form.rowCount() - 1, -1, -1):
+        entries = [
+            form.itemAt(row, role)
+            for role in (
+                QtWidgets.QFormLayout.LabelRole,
+                QtWidgets.QFormLayout.FieldRole,
+                QtWidgets.QFormLayout.SpanningRole,
+            )
+        ]
+        widgets = [item.widget() for item in entries if item is not None]
+        widgets = [widget for widget in widgets if widget is not None]
+        if not widgets or any(not widget.isHidden() for widget in widgets):
+            continue
+        form.takeRow(row)
+        removed += 1
+    return removed
+
+
 def _widget_uses_dark_glass(widget: QtWidgets.QWidget) -> bool:
     app = QtWidgets.QApplication.instance()
     if app is not None:
@@ -7090,13 +7123,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             voxel_panel_shadow.setColor(QtGui.QColor(0, 0, 0, 145))
             self.voxel_display_panel.setGraphicsEffect(voxel_panel_shadow)
         voxel_panel_layout = QtWidgets.QVBoxLayout(self.voxel_display_panel)
-        voxel_panel_layout.setContentsMargins(12, 9, 12, 11)
+        # No title row. The four labelled rows say what the panel is already,
+        # and the heading was only pushing the controls down the panel.
+        voxel_panel_layout.setContentsMargins(12, 8, 12, 11)
         voxel_panel_layout.setSpacing(5)
-        voxel_overlay_title = QtWidgets.QLabel("Voxel and display")
-        voxel_overlay_title.setStyleSheet(
-            "font-family: '.AppleSystemUIFont'; font-weight: 600; font-size: 14px;"
-        )
-        voxel_panel_layout.addWidget(voxel_overlay_title)
 
         self.voxel_display_scroll = QtWidgets.QScrollArea(self.voxel_display_panel)
         self.voxel_display_scroll.setObjectName("VoxelDisplayScroll")
@@ -7124,6 +7154,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # low-frequency metadata/calibration area and belongs at panel bottom.
         voxel_form.removeWidget(self.voxel_advanced_section)
         self.voxel_advanced_section.setParent(self.voxel_display_scroll_contents)
+        _collapse_hidden_form_rows(voxel_form)
         voxel_scroll_layout.addWidget(self.voxel_display_overlay_body)
         self.auto_detection_overlay_section = CollapsibleSection(
             "Auto detection",
