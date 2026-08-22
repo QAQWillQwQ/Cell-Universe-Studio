@@ -9214,9 +9214,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _finish_gallery_dataset_switch(self) -> None:
         """Refresh Vispy, then make timeline the initial keyboard control."""
 
+        self._resync_native_glass_over_canvas()
         self._restore_canvas_interaction_after_dataset_switch()
         if len(self.volume_paths) > 1 and self.sequence_slider.isVisible():
             self.sequence_slider.setFocus(QtCore.Qt.OtherFocusReason)
+
+    def _resync_native_glass_over_canvas(self) -> None:
+        """Restack the Cocoa glass siblings after Vispy rebuilds its view.
+
+        Swapping a gallery dataset makes Vispy rebuild its native view, and
+        the glass siblings keep the stacking they were given against the
+        previous one. The canvas then keeps presenting its last frame while
+        still accepting input, which is why the previous dataset stayed on
+        screen, the page felt dead, and dragging the window edge, which makes
+        Cocoa lay every native view out again, snapped it to the new dataset
+        with the queued interactions replayed.
+
+        This restack used to live only in
+        ``_install_napari_rotation_canvas_filter``, which returns early when
+        the canvas object has not changed. The first dataset opened correctly
+        because its canvas was brand new; every later switch reused the same
+        canvas, took the early return, and skipped the restack entirely.
+        """
+
+        self.refresh_native_glass_materials()
 
     def _restore_canvas_interaction_after_dataset_switch(self) -> None:
         """Return input and repaint ownership to Vispy after swapping layers."""
@@ -17667,6 +17688,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # The Vispy native view is inserted after the overlay materials.
             # Resync now so every blur sibling moves above the new canvas and
             # remains directly below its Qt text/control host.
+            # A dataset switch reuses this same canvas object and takes the
+            # early return above, so it cannot rely on this call. It restacks
+            # through _resync_native_glass_over_canvas instead.
             self.refresh_native_glass_materials()
             self._schedule_glass_diagnostic_burst("napari-canvas-installed")
         except Exception as exc:

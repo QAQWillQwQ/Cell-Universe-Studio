@@ -1409,3 +1409,89 @@ class TiffSequenceEditorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GalleryDatasetSwitchGlassTests(unittest.TestCase):
+    """Switching datasets must restack the Cocoa glass over the canvas.
+
+    Vispy rebuilds its native view when the layers are replaced, and the
+    glass siblings keep the stacking they had against the previous view. The
+    canvas then shows its last frame and ignores every drag until a window
+    resize makes Cocoa lay the native views out again.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+
+    def tearDown(self) -> None:
+        self.temp_dir.cleanup()
+
+    def make_editor(self) -> InitialStateBuilder:
+        settings = QtCore.QSettings(
+            str(self.root / "settings.ini"), QtCore.QSettings.IniFormat
+        )
+        return InitialStateBuilder(settings=settings, workspace_id=self.root.name)
+
+    def test_dataset_switch_restacks_glass_with_an_unchanged_canvas(self) -> None:
+        editor = self.make_editor()
+        restacks: list[int] = []
+        editor.refresh_native_glass_materials = lambda: restacks.append(1)
+        try:
+            # Pretend the canvas is already bound, which is exactly the state
+            # every switch after the first one starts from.
+            canvas = QtWidgets.QWidget()
+            editor._napari_rotation_canvas = canvas
+            editor._napari_rotation_canvas_bound = True
+
+            editor._finish_gallery_dataset_switch()
+
+            self.assertEqual(
+                len(restacks),
+                1,
+                "a dataset switch must restack the glass even when the Vispy "
+                "canvas object is unchanged",
+            )
+            canvas.deleteLater()
+        finally:
+            editor.deleteLater()
+
+    def test_canvas_filter_still_skips_rebinding_the_same_canvas(self) -> None:
+        """The early return that caused this is correct on its own terms.
+
+        It stops a duplicate event filter going onto one canvas. The fix
+        decouples the restack from it rather than removing it.
+        """
+
+        editor = self.make_editor()
+        restacks: list[int] = []
+        editor.refresh_native_glass_materials = lambda: restacks.append(1)
+        try:
+            canvas = QtWidgets.QWidget()
+            editor._napari_rotation_canvas = canvas
+
+            class _Canvas:
+                native = canvas
+
+            class _QtViewer:
+                canvas = _Canvas()
+
+            class _Window:
+                qt_viewer = _QtViewer()
+
+            class _Viewer:
+                window = _Window()
+
+            editor.napari_viewer = _Viewer()
+            editor._install_napari_rotation_canvas_filter()
+
+            self.assertEqual(restacks, [])
+            self.assertIs(editor._napari_rotation_canvas, canvas)
+            canvas.deleteLater()
+        finally:
+            editor.napari_viewer = None
+            editor.deleteLater()
