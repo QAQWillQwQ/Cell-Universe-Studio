@@ -149,7 +149,32 @@ class OverlayRenderingControlTests(unittest.TestCase):
         self.assertEqual(selected.blending, "translucent_no_depth")
         self.assertEqual(axes.blending, "translucent_no_depth")
 
-    def test_wireframe_alpha_uses_the_same_fine_shape_opacity(self) -> None:
+    def test_face_fill_leaves_the_wireframe_alone(self) -> None:
+        """Used to assert both followed fine_shape_opacity.
+
+        That is the behaviour being removed: it meant a face fill of zero
+        also erased the triangle cage, so the model vanished instead of
+        showing its skeleton. Edges answer to the Edges row now.
+        """
+
+        surface = FakeLayer(
+            FINE_SHAPE_SURFACE_LAYER_NAME,
+            opacity=1.0,
+            wireframe={
+                "visible": True,
+                "color": np.asarray((1.0, 0.0, 1.0, 1.0)),
+                "width": 0.6,
+            },
+        )
+        self.editor.napari_viewer.layers.add(surface)
+        self.editor.set_segmentation_gt_opacity(70)
+
+        self.editor.fine_shape_opacity.setValue(0.23)
+
+        self.assertAlmostEqual(float(surface.opacity), 0.23)
+        self.assertAlmostEqual(float(surface.wireframe["color"][3]), 0.70, places=3)
+
+    def test_edge_row_drives_the_wireframe_on_a_live_layer(self) -> None:
         surface = FakeLayer(
             FINE_SHAPE_SURFACE_LAYER_NAME,
             opacity=1.0,
@@ -161,11 +186,78 @@ class OverlayRenderingControlTests(unittest.TestCase):
         )
         self.editor.napari_viewer.layers.add(surface)
 
-        self.editor.fine_shape_opacity.setValue(0.23)
+        self.editor.set_segmentation_gt_opacity(15)
 
-        self.assertAlmostEqual(float(surface.opacity), 0.23)
-        self.assertAlmostEqual(float(surface.wireframe["color"][3]), 0.23)
+        self.assertAlmostEqual(float(surface.wireframe["color"][3]), 0.15, places=3)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MeshFaceAndEdgeSeparationTests(unittest.TestCase):
+    """Faces and edges are two things to look at, so two controls.
+
+    Both used to read fine_shape_opacity, so pulling the face fill to zero
+    erased the triangle cage as well and the model disappeared completely.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_editor(self):
+        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        return InitialStateBuilder(settings=settings, workspace_id=root.name)
+
+    def tearDown(self) -> None:
+        temp_dir = getattr(self, "temp_dir", None)
+        if temp_dir is not None:
+            temp_dir.cleanup()
+
+    def test_face_fill_does_not_touch_the_edge_cage(self) -> None:
+        editor = self.make_editor()
+        try:
+            editor.set_segmentation_gt_opacity(25)
+            editor.fine_shape_opacity.setValue(0.0)
+            self.assertAlmostEqual(
+                float(editor._fine_shape_wireframe_rgba()[3]),
+                0.25,
+                places=3,
+                msg="edges must survive a face fill of zero",
+            )
+        finally:
+            editor.deleteLater()
+
+    def test_edge_row_owns_the_edge_alpha_and_colour(self) -> None:
+        editor = self.make_editor()
+        try:
+            editor.fine_shape_opacity.setValue(0.9)
+            editor.set_segmentation_gt_opacity(60)
+            editor._segmentation_gt_color_hex = "#FF2255"
+            rgba = editor._fine_shape_wireframe_rgba()
+            self.assertAlmostEqual(float(rgba[3]), 0.60, places=3)
+            self.assertAlmostEqual(float(rgba[0]), 1.0, places=2)
+            self.assertAlmostEqual(float(rgba[2]), 0.333, places=2)
+        finally:
+            editor.deleteLater()
+
+    def test_rows_are_named_for_what_they_drive(self) -> None:
+        editor = self.make_editor()
+        try:
+            labels = {
+                label.text()
+                for label in editor.compact_display_controls.findChildren(
+                    QtWidgets.QLabel
+                )
+            }
+            self.assertIn("Faces", labels)
+            self.assertIn("Edges", labels)
+            self.assertNotIn("Fine Shape", labels)
+            self.assertNotIn("Segmentation", labels)
+        finally:
+            editor.deleteLater()

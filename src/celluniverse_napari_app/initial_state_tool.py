@@ -6233,7 +6233,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.fine_shape_opacity_slider = MeasuredIntegerSlider(
             display_scale=100.0,
             decimals=3,
-            accessible_name="FineShape opacity",
+            accessible_name="Triangle face fill",
         )
         self.fine_shape_opacity_slider.setRange(0, 100)
         self.fine_shape_opacity_slider.setMaximumWidth(300)
@@ -6249,7 +6249,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fine_shape_opacity_layout = QtWidgets.QHBoxLayout(fine_shape_opacity_widget)
         fine_shape_opacity_layout.setContentsMargins(0, 0, 0, 0)
         fine_shape_opacity_layout.setSpacing(8)
-        self.fine_shape_opacity_title = QtWidgets.QLabel("FineShape opacity")
+        self.fine_shape_opacity_title = QtWidgets.QLabel("Face fill")
         self.fine_shape_opacity_title.setObjectName("MutedLabel")
         self.fine_shape_opacity_title.setMinimumWidth(132)
         self.fine_shape_opacity_title.setSizePolicy(
@@ -6278,8 +6278,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self.fine_shape_surface_color_button.setAccessibleName("FineShape mesh color")
         self.fine_shape_surface_color_button.setToolTip(
-            "Choose the triangle surface and wireframe color. Bright purple is the default "
-            "because it contrasts with the viridis fluorescence volume."
+            "Choose the triangle face fill color. The edge cage has its own color on the "
+            "Edges row. Bright purple is the default because it contrasts with the "
+            "viridis fluorescence volume."
         )
         self.fine_shape_surface_color_button.setEnabled(True)
         self._configure_display_color_menu(
@@ -6291,7 +6292,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.segmentation_gt_opacity_slider = MeasuredIntegerSlider(
             display_scale=100.0,
             decimals=3,
-            accessible_name="Segmentation GT opacity",
+            accessible_name="Mesh edge opacity",
         )
         self.segmentation_gt_opacity_slider.setRange(0, 100)
         self.segmentation_gt_opacity_slider.setMaximumWidth(300)
@@ -6305,14 +6306,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.set_segmentation_gt_opacity
         )
         self.segmentation_gt_opacity_slider.setToolTip(
-            "Opacity of imported segmentation TIFF labels"
+            "Opacity of every outline: the FineShape triangle cage and the imported segmentation mesh"
         )
         segmentation_opacity_widget = QtWidgets.QWidget()
         segmentation_opacity_widget.setObjectName("FullWidthControl")
         segmentation_opacity_layout = QtWidgets.QHBoxLayout(segmentation_opacity_widget)
         segmentation_opacity_layout.setContentsMargins(0, 0, 0, 0)
         segmentation_opacity_layout.setSpacing(8)
-        segmentation_opacity_title = QtWidgets.QLabel("SEG opacity")
+        segmentation_opacity_title = QtWidgets.QLabel("Edge opacity")
         segmentation_opacity_title.setObjectName("MutedLabel")
         segmentation_opacity_title.setFixedWidth(112)
         segmentation_opacity_layout.addWidget(segmentation_opacity_title)
@@ -6400,13 +6401,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.ellipsoid_visibility_button,
             ),
             (
-                "Fine Shape",
+                # Says what it drives: the fill of each triangle face.
+                "Faces",
                 self.fine_shape_surface_color_button,
                 self.fine_shape_opacity_slider,
                 self.fine_shape_visibility_button,
             ),
             (
-                "Segmentation",
+                # Every outline in the scene: the FineShape triangle cage and
+                # the annotation mesh both live on this row.
+                "Edges",
                 self.segmentation_gt_color_button,
                 self.segmentation_gt_opacity_slider,
                 self.segmentation_visibility_button,
@@ -9989,11 +9993,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def set_segmentation_gt_opacity(self, value: int) -> None:
         self._segmentation_gt_opacity = float(value) / 100.0
         layers = getattr(self.napari_viewer, "layers", None)
-        if layers is not None and SEGMENTATION_GT_LAYER_NAME in layers:
+        if layers is None:
+            return
+        if SEGMENTATION_GT_LAYER_NAME in layers:
             self._set_layer_attr_if_changed(
                 layers[SEGMENTATION_GT_LAYER_NAME],
                 "opacity",
                 self._segmentation_gt_opacity,
+            )
+        # This row owns every outline in the scene, the annotation mesh and
+        # the FineShape triangle cage alike, so the skeleton can be read on
+        # its own with the faces pulled all the way down.
+        if FINE_SHAPE_SURFACE_LAYER_NAME in layers:
+            self._apply_fine_shape_wireframe_style(
+                layers[FINE_SHAPE_SURFACE_LAYER_NAME]
             )
 
     def toggle_segmentation_ground_truth(self) -> None:
@@ -13222,16 +13235,31 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return "magenta"
 
     def _fine_shape_wireframe_rgba(self) -> np.ndarray:
-        color = QtGui.QColor(self._fine_shape_surface_color_hex)
+        """Triangle edges follow the Edges row, never the Faces row.
+
+        Both used to read fine_shape_opacity, so pulling the face fill to
+        zero also erased the wire cage and the whole model vanished. The mesh
+        skeleton is its own thing to look at, so it gets its own control.
+        """
+
+        color = QtGui.QColor(self._segmentation_gt_color_hex or DEFAULT_SEGMENTATION_CONTROL_COLOR)
         return np.asarray(
             [
                 color.redF(),
                 color.greenF(),
                 color.blueF(),
-                float(self.fine_shape_opacity.value()),
+                float(self._segmentation_gt_opacity),
             ],
             dtype=np.float32,
         )
+
+    def _apply_segmentation_color_to_fine_shape_edges(self) -> None:
+        """Recolour the triangle cage when the Edges swatch changes."""
+
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None or FINE_SHAPE_SURFACE_LAYER_NAME not in layers:
+            return
+        self._apply_fine_shape_wireframe_style(layers[FINE_SHAPE_SURFACE_LAYER_NAME])
 
     def _apply_fine_shape_wireframe_style(self, layer) -> None:
         wireframe = getattr(layer, "wireframe", None)
@@ -16119,6 +16147,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._segmentation_gt_color_hex = value
             self._refresh_segmentation_gt_color_button()
             self._sync_segmentation_ground_truth_layer()
+            self._apply_segmentation_color_to_fine_shape_edges()
         elif kind == "center":
             self._center_point_color_hex = value
             self._refresh_center_point_color_button()
@@ -16152,6 +16181,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._segmentation_gt_color_hex = None
             self._refresh_segmentation_gt_color_button()
             self._sync_segmentation_ground_truth_layer()
+            self._apply_segmentation_color_to_fine_shape_edges()
         elif kind == "center":
             self._center_point_color_hex = None
             self._refresh_center_point_color_button()
