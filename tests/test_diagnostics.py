@@ -173,12 +173,12 @@ class DiagnosticModeTests(unittest.TestCase):
         editor.set_diagnostic_mode(False)
         self.assertEqual(editor.diagnostic_selection(), [])
 
-    def test_nearest_cell_uses_voxel_distance_and_a_tolerance(self) -> None:
-        editor = self.make_editor()
-        scale = editor._layer_scale()
-        on_cell_3 = (5.0 * scale[0], 20.0 * scale[1], 30.0 * scale[2])
+    def test_nearest_cell_takes_voxel_xyz_and_honours_a_reach(self) -> None:
+        """Picks are scored against each cell's own ellipsoid, in voxels."""
 
-        self.assertEqual(editor._nearest_cell_index(on_cell_3), 3)
+        editor = self.make_editor()
+
+        self.assertEqual(editor._nearest_cell_index((30.0, 20.0, 5.0)), 3)
         self.assertIsNone(editor._nearest_cell_index((9e5, 9e5, 9e5)))
         self.assertIsNone(editor._nearest_cell_index(None))
 
@@ -257,3 +257,171 @@ class LabelDialogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiagnosticPickTests(unittest.TestCase):
+    """Drive the actual click path, which the first version never did.
+
+    The original tests called toggle_diagnostic_cell directly, so they passed
+    while shift clicking in the real app selected nothing at all. These go
+    through _diagnostic_mouse_pick, the code a real click reaches.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        patcher = patch.dict(
+            os.environ, {"CELL_GENESIS_DIAGNOSTICS_DIR": self.temp_dir.name}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def make_editor(self):
+        from celluniverse_napari_app.initial_state_tool import (
+            InitialStateBuilder,
+            ManualCell,
+        )
+
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="pick")
+        editor.cells = [
+            ManualCell(
+                name=f"cell_{i}",
+                frame=1,
+                category="auto",
+                x=40.0 * i + 20.0,
+                y=30.0,
+                z=8.0,
+            )
+            for i in range(4)
+        ]
+        editor.set_diagnostic_mode(True)
+        self.addCleanup(editor.deleteLater)
+        return editor
+
+    @staticmethod
+    def event(*, modifiers=("Shift",), button=1, kind="mouse_press"):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(type=kind, modifiers=modifiers, button=button)
+
+    def test_shift_click_on_a_cell_selects_it(self) -> None:
+        editor = self.make_editor()
+        with patch.object(
+            type(editor), "_record_last_world_click", return_value=(60.0, 30.0, 8.0)
+        ):
+            editor._diagnostic_mouse_pick(None, self.event())
+        self.assertEqual(editor.diagnostic_selection(), [1])
+
+    def test_shift_click_again_removes_it(self) -> None:
+        editor = self.make_editor()
+        with patch.object(
+            type(editor), "_record_last_world_click", return_value=(60.0, 30.0, 8.0)
+        ):
+            editor._diagnostic_mouse_pick(None, self.event())
+            editor._diagnostic_mouse_pick(None, self.event())
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_several_cells_accumulate(self) -> None:
+        editor = self.make_editor()
+        for x in (20.0, 60.0, 140.0):
+            with patch.object(
+                type(editor), "_record_last_world_click", return_value=(x, 30.0, 8.0)
+            ):
+                editor._diagnostic_mouse_pick(None, self.event())
+        self.assertEqual(sorted(editor.diagnostic_selection()), [0, 1, 3])
+
+    def test_click_on_empty_space_selects_nothing(self) -> None:
+        editor = self.make_editor()
+        with patch.object(
+            type(editor), "_record_last_world_click", return_value=(9000.0, 9000.0, 9000.0)
+        ):
+            editor._diagnostic_mouse_pick(None, self.event())
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_click_without_shift_is_ignored(self) -> None:
+        editor = self.make_editor()
+        with patch.object(
+            type(editor), "_record_last_world_click", return_value=(60.0, 30.0, 8.0)
+        ):
+            editor._diagnostic_mouse_pick(None, self.event(modifiers=()))
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_click_while_mode_is_off_is_ignored(self) -> None:
+        editor = self.make_editor()
+        editor.set_diagnostic_mode(False)
+        with patch.object(
+            type(editor), "_record_last_world_click", return_value=(60.0, 30.0, 8.0)
+        ):
+            editor._diagnostic_mouse_pick(None, self.event())
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_release_and_move_events_are_ignored(self) -> None:
+        editor = self.make_editor()
+        with patch.object(
+            type(editor), "_record_last_world_click", return_value=(60.0, 30.0, 8.0)
+        ):
+            editor._diagnostic_mouse_pick(None, self.event(kind="mouse_move"))
+            editor._diagnostic_mouse_pick(None, self.event(kind="mouse_release"))
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_a_failed_pick_tells_the_user(self) -> None:
+        """Silence is what made the broken version look like a hang."""
+
+        editor = self.make_editor()
+        messages: list[str] = []
+        with patch.object(
+            type(editor),
+            "_show_rotation_mode_feedback",
+            lambda self, text, duration: messages.append(text),
+        ), patch.object(
+            type(editor), "_record_last_world_click", return_value=(9000.0, 0.0, 0.0)
+        ):
+            editor._diagnostic_mouse_pick(None, self.event())
+        self.assertTrue(any("No cell under the pointer" in m for m in messages))
+
+    def test_a_good_pick_reports_the_running_count(self) -> None:
+        editor = self.make_editor()
+        messages: list[str] = []
+        with patch.object(
+            type(editor),
+            "_show_rotation_mode_feedback",
+            lambda self, text, duration: messages.append(text),
+        ):
+            for x in (20.0, 60.0):
+                with patch.object(
+                    type(editor),
+                    "_record_last_world_click",
+                    return_value=(x, 30.0, 8.0),
+                ):
+                    editor._diagnostic_mouse_pick(None, self.event())
+        self.assertIn("2 cells selected", messages[-1])
+
+    def test_reach_follows_each_cell_shape_not_a_fixed_radius(self) -> None:
+        """A flat cell must not be picked from far above it.
+
+        Scoring by one averaged radius let a coarse Z stack widen the
+        tolerance sideways as well, so clicks started grabbing neighbours in
+        XY. Dividing by the cell's own semi axes keeps each direction honest.
+        """
+
+        editor = self.make_editor()
+        cell = editor.cells[0]
+        cell.a, cell.b, cell.c = 13.0, 13.0, 3.0
+        # Inside in XY, well outside the 3 voxel half height.
+        self.assertIsNone(editor._nearest_cell_index((cell.x, cell.y, cell.z + 12.0)))
+        # The same offset is comfortably inside a cell that is tall.
+        cell.c = 20.0
+        self.assertEqual(editor._nearest_cell_index((cell.x, cell.y, cell.z + 12.0)), 0)
+
+    def test_a_wide_neighbour_does_not_steal_clicks_in_xy(self) -> None:
+        editor = self.make_editor()
+        for cell in editor.cells:
+            cell.a, cell.b, cell.c = 8.0, 8.0, 8.0
+        # Midway between cell_0 at x=20 and cell_1 at x=60, outside both.
+        self.assertIsNone(editor._nearest_cell_index((40.0, 30.0, 8.0)))

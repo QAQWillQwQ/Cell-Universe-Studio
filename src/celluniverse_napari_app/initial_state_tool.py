@@ -8777,37 +8777,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if event.button() == QtCore.Qt.RightButton:
             self._diagnostic_context_menu(event.globalPos())
             return True
-        if event.button() != QtCore.Qt.LeftButton:
-            return False
-        if not (event.modifiers() & QtCore.Qt.ShiftModifier):
-            return False
-        position = self._napari_world_position_for_event(event)
-        index = self._nearest_cell_index(position)
-        if index is None:
-            return True
-        self.toggle_diagnostic_cell(index)
-        return True
-
-    def _napari_world_position_for_event(self, event: QtCore.QEvent):
-        """Map a Qt click on the canvas to Napari world coordinates."""
-
-        if self.napari_viewer is None:
-            return None
-        canvas_point = self._qt_mouse_event_position(event)
-        if canvas_point is None:
-            return None
-        try:
-            qt_viewer = getattr(
-                getattr(self.napari_viewer, "window", None), "qt_viewer", None
-            )
-            canvas = getattr(qt_viewer, "canvas", None)
-            for method in ("_map_canvas2world", "map_canvas2world"):
-                mapper = getattr(canvas, method, None)
-                if callable(mapper):
-                    return np.asarray(mapper(list(canvas_point)), dtype=np.float64)
-        except Exception as exc:
-            self._log_napari_error("_napari_world_position_for_event", exc)
-        return None
+        # Shift picking is handled by the Napari mouse callback, which gets a
+        # resolved ray instead of raw canvas pixels.
+        return False
 
     def _belongs_to_initializer(self, watched: QtCore.QObject) -> bool:
         current: QtCore.QObject | None = watched
@@ -14895,33 +14867,90 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_diagnostic_selection_layer()
         return selected
 
-    def _nearest_cell_index(self, world_zyx, *, tolerance_voxels: float = 26.0) -> int | None:
-        """Cell nearest a click, or None when the click was on empty space.
+    def _nearest_cell_index(self, xyz, *, reach: float = 1.9) -> int | None:
+        """Cell nearest a picked point, or None when the click missed.
 
-        Distances are compared in voxel space rather than world space so the
-        tolerance means the same thing on datasets with very different Z
-        spacing, where a world space radius would be far too generous in Z.
+        ``xyz`` is a voxel coordinate, the same thing the existing ray picker
+        returns. Distance is compared in physical units, because a voxel
+        radius means very different things in Z and XY on an anisotropic
+        stack, and the tolerance is the cell's own size rather than a fixed
+        number so it adapts to the dataset instead of being tuned by hand.
         """
 
-        if not self.cells or world_zyx is None:
+        if not self.cells or xyz is None:
             return None
         try:
-            point = np.asarray(world_zyx, dtype=np.float64)[-3:]
+            point = np.asarray(xyz, dtype=np.float64).reshape(-1)[:3]
         except (TypeError, ValueError):
             return None
         if point.shape != (3,) or not np.all(np.isfinite(point)):
             return None
-        scale = np.asarray(self._layer_scale(), dtype=np.float64)
-        scale[scale == 0.0] = 1.0
-        voxel = point / scale
         centers = np.asarray(
-            [(cell.z, cell.y, cell.x) for cell in self.cells], dtype=np.float64
+            [(cell.x, cell.y, cell.z) for cell in self.cells], dtype=np.float64
         )
-        distances = np.linalg.norm(centers - voxel[None, :], axis=1)
-        nearest = int(np.argmin(distances))
-        if float(distances[nearest]) > float(tolerance_voxels):
+        # Semi axes are already in the same voxel units as the coordinates, so
+        # dividing by them asks the only question that matters: is the click
+        # inside this cell's own ellipsoid. Scoring by a single averaged
+        # radius instead would let a stack with coarse Z spacing widen the
+        # tolerance sideways too, and start grabbing neighbours in XY.
+        radii = np.abs(
+            np.asarray(
+                [(cell.a, cell.b, cell.c) for cell in self.cells], dtype=np.float64
+            )
+        )
+        radii[radii < 1e-3] = 1e-3
+        normalized = np.linalg.norm((centers - point[None, :]) / radii, axis=1)
+        nearest = int(np.argmin(normalized))
+        if float(normalized[nearest]) > float(reach):
             return None
         return nearest
+
+    def _diagnostic_mouse_pick(self, viewer, event) -> None:
+        """Shift click on the canvas adds or drops one cell.
+
+        This runs as a Napari mouse callback rather than off a raw Qt event,
+        so the click is resolved by the same ray picker the rest of the editor
+        already relies on. The first version mapped canvas pixels by hand
+        through an API that was never verified here, and when that returned
+        nothing the click was swallowed in silence, which is why selecting
+        appeared to do nothing at all.
+        """
+
+        del viewer
+        if not self.diagnostic_mode_enabled():
+            return
+        if getattr(event, "type", None) != "mouse_press":
+            return
+        modifiers = tuple(getattr(event, "modifiers", ()) or ())
+        if not any(str(modifier).lower().endswith("shift") for modifier in modifiers):
+            return
+        if not self._is_left_mouse_button(getattr(event, "button", None)):
+            return
+        xyz = self._record_last_world_click(event)
+        index = self._nearest_cell_index(xyz)
+        if index is None:
+            self._show_rotation_mode_feedback(
+                "No cell under the pointer. Shift click closer to a center.", 1800
+            )
+            return
+        selected = self.toggle_diagnostic_cell(index)
+        count = len(self.diagnostic_selection())
+        self._show_rotation_mode_feedback(
+            f"{'Selected' if selected else 'Removed'} {self.cells[index].name}"
+            f"   ·   {count} cell{'s' if count != 1 else ''} selected",
+            2000,
+        )
+
+    def _install_diagnostic_mouse_pick(self) -> None:
+        if self.napari_viewer is None or getattr(self, "_diagnostic_pick_bound", False):
+            return
+        try:
+            callbacks = self.napari_viewer.mouse_drag_callbacks
+            if self._diagnostic_mouse_pick not in callbacks:
+                callbacks.insert(0, self._diagnostic_mouse_pick)
+            self._diagnostic_pick_bound = True
+        except Exception as exc:
+            self._log_napari_error("_install_diagnostic_mouse_pick", exc)
 
     def _sync_diagnostic_selection_layer(self) -> None:
         """Ring the selected cells so the choice is visible before labelling."""
@@ -14962,29 +14991,48 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return
             except Exception:
                 self._remove_napari_layer(DIAGNOSTIC_SELECTION_LAYER_NAME)
-        kwargs = {
+        layer = self._add_diagnostic_selection_points(points)
+        if layer is not None:
+            self._set_layer_mode(layer, "pan_zoom")
+
+    def _add_diagnostic_selection_points(self, points: np.ndarray):
+        """Ring the picked cells brightly enough to read against the volume.
+
+        Napari renamed the outline keywords from edge_* to border_*, so both
+        spellings are attempted, then a bare call as the last resort. A halo
+        that silently fails to appear would leave the user with no way to tell
+        a registered click from a missed one.
+        """
+
+        base = {
             "name": DIAGNOSTIC_SELECTION_LAYER_NAME,
             "scale": self._layer_scale(),
-            "size": max(6.0, float(self.center_point_size.value()) * 2.4),
-            "face_color": "transparent",
-            "border_color": "#FF3B6B",
-            "border_width": 0.22,
+            # Deliberately much larger than the centre dot it surrounds, so
+            # the halo reads as a selection rather than a recoloured point.
+            "size": max(14.0, float(self.center_point_size.value()) * 3.4),
+            "face_color": "#FF3B6B22",
             "blending": "translucent_no_depth",
+            "opacity": 0.95,
         }
-        try:
-            layer = self.napari_viewer.add_points(points, **kwargs)
-        except TypeError:
-            # Older Napari spells the outline edge_* rather than border_*.
-            kwargs.pop("border_color", None)
-            kwargs.pop("border_width", None)
-            kwargs["edge_color"] = "#FF3B6B"
-            kwargs["edge_width"] = 0.22
+        attempts = (
+            {**base, "border_color": "#FFE14D", "border_width": 0.34},
+            {**base, "edge_color": "#FFE14D", "edge_width": 0.34},
+            base,
+        )
+        for index, kwargs in enumerate(attempts):
             try:
-                layer = self.napari_viewer.add_points(points, **kwargs)
+                return self.napari_viewer.add_points(points, **kwargs)
             except TypeError:
-                kwargs.pop("blending", None)
-                layer = self.napari_viewer.add_points(points, **kwargs)
-        self._set_layer_mode(layer, "pan_zoom")
+                if index == len(attempts) - 1:
+                    self._log_napari_error(
+                        "_add_diagnostic_selection_points",
+                        "no accepted Points keyword set for the selection halo",
+                    )
+                    return None
+            except Exception as exc:
+                self._log_napari_error("_add_diagnostic_selection_points", exc)
+                return None
+        return None
 
     def _diagnostic_cell_summary(self, index: int) -> str:
         cell = self.cells[index]
@@ -14996,6 +15044,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         selection = self.diagnostic_selection()
         notes = list(getattr(self, "_diagnostic_notes", []))
         menu = QtWidgets.QMenu(self)
+        if not selection:
+            # A greyed out "0 selected" tells the user nothing about why. Say
+            # what to do instead, since a dead menu item reads as a bug.
+            hint = menu.addAction("Shift click a cell center to select it first")
+            hint.setEnabled(False)
+            menu.addSeparator()
         add = menu.addAction(
             f"Add label for {len(selection)} selected cell"
             f"{'s' if len(selection) != 1 else ''}…"
@@ -18274,6 +18328,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # This viewer callback is intentionally press-only. Continuous
             # drag/release handling belongs to the control Points layer's
             # generator, where it runs after Napari has moved the point.
+            self.napari_viewer.mouse_drag_callbacks.insert(0, self._diagnostic_mouse_pick)
             self.napari_viewer.mouse_drag_callbacks.insert(0, self._napari_auto_mouse_gate)
             self.napari_viewer.mouse_drag_callbacks.insert(0, self._on_selected_cell_rotation_drag)
             self._napari_auto_mouse_bound = True
