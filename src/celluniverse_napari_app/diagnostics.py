@@ -1,0 +1,176 @@
+"""Human observations about specific cells, written for a model to read.
+
+The point of this file format is to remove guessing. When someone says "these
+ones are over split", the report says exactly which centers they meant, in the
+same coordinates the run used, next to the config and the log that produced
+them. A model reading it never has to infer which cells were being discussed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass, field, asdict
+from datetime import datetime
+from pathlib import Path
+
+
+REPORT_SCHEMA_VERSION = 1
+
+# Short labels people actually reach for, offered as one click presets. Free
+# text stays available; these only save typing for the common calls.
+PRESET_OBSERVATIONS: tuple[str, ...] = (
+    "Over split, one cell detected as several",
+    "Under split, several cells merged into one",
+    "Missed completely, no detection here",
+    "False positive, detection with no cell",
+    "Center offset from the real cell",
+    "Boundary wrong on an irregular long cell",
+    "Internal bright peak split into extras",
+    "Dim cell lost in background",
+)
+
+
+def _slug(value: str, *, limit: int = 48) -> str:
+    """Filesystem safe fragment that a person can still read at a glance."""
+
+    cleaned = re.sub(r"[^0-9A-Za-z._-]+", "-", str(value)).strip("-._")
+    if not cleaned:
+        cleaned = "unknown"
+    return cleaned[:limit]
+
+
+@dataclass
+class DiagnosticCell:
+    """One cell the observation is about, kept in run coordinates."""
+
+    name: str
+    index: int
+    x: float
+    y: float
+    z: float
+    category: str = ""
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class DiagnosticNote:
+    observation: str
+    cells: list[DiagnosticCell] = field(default_factory=list)
+    created_at: str = ""
+
+    def as_dict(self) -> dict:
+        return {
+            "observation": self.observation,
+            "cell_count": len(self.cells),
+            "cells": [cell.as_dict() for cell in self.cells],
+            "created_at": self.created_at,
+        }
+
+
+@dataclass
+class DiagnosticReport:
+    """Everything a model needs to act on one frame's observations."""
+
+    dataset_name: str = ""
+    dataset_path: str = ""
+    frame_path: str = ""
+    frame_number: int = -1
+    frame_index: int = -1
+    config_path: str = ""
+    config_name: str = ""
+    voxel_size_xyz: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    total_detected_cells: int = 0
+    notes: list[DiagnosticNote] = field(default_factory=list)
+    run_log: list[str] = field(default_factory=list)
+    created_at: str = ""
+    schema_version: int = REPORT_SCHEMA_VERSION
+
+    def as_dict(self) -> dict:
+        return {
+            "schema_version": self.schema_version,
+            "created_at": self.created_at,
+            "reading_guide": (
+                "Every entry under notes is a human eye observation about the "
+                "cells listed with it. Coordinates are voxel indices in the "
+                "frame named by frame_path, x y z, matching the run that "
+                "produced them. run_log is the Cell Lumen output for that run."
+            ),
+            "dataset": {
+                "name": self.dataset_name,
+                "path": self.dataset_path,
+            },
+            "frame": {
+                "path": self.frame_path,
+                "number": self.frame_number,
+                "sequence_index": self.frame_index,
+            },
+            "config": {
+                "path": self.config_path,
+                "name": self.config_name,
+            },
+            "voxel_size_xyz": list(self.voxel_size_xyz),
+            "total_detected_cells": self.total_detected_cells,
+            "note_count": len(self.notes),
+            "notes": [note.as_dict() for note in self.notes],
+            "run_log": list(self.run_log),
+        }
+
+
+def diagnostics_root() -> Path:
+    """Where reports live. Beside the other durable app state."""
+
+    configured = os.environ.get("CELL_GENESIS_DIAGNOSTICS_DIR", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    recovery = os.environ.get("CELL_GENESIS_RECOVERY_DIR", "").strip()
+    if recovery:
+        return Path(recovery).expanduser().parent / "diagnostics"
+    project_root = Path(__file__).resolve().parents[2]
+    if (project_root / "pyproject.toml").is_file():
+        return project_root / ".diagnostics"
+    return Path.home() / "Library" / "Application Support" / "Cell Genesis Studio" / "diagnostics"
+
+
+def report_filename(dataset_name: str, config_name: str, frame_number: int) -> str:
+    """Name the file so the dataset, config and frame read straight off it."""
+
+    frame = f"f{int(frame_number):04d}" if int(frame_number) >= 0 else "fNA"
+    return f"{_slug(dataset_name)}__{_slug(config_name)}__{frame}.json"
+
+
+def report_path(dataset_name: str, config_name: str, frame_number: int) -> Path:
+    return diagnostics_root() / report_filename(dataset_name, config_name, frame_number)
+
+
+def save_report(report: DiagnosticReport) -> Path:
+    """Write one frame's report, replacing any earlier one for that frame."""
+
+    target = report_path(report.dataset_name, report.config_name, report.frame_number)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not report.created_at:
+        report.created_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    payload = json.dumps(report.as_dict(), indent=2, ensure_ascii=False)
+    # Write beside the target and swap, so an interrupted save cannot leave a
+    # half written report where a model would read it as complete.
+    scratch = target.with_suffix(".json.partial")
+    scratch.write_text(payload, encoding="utf-8")
+    os.replace(scratch, target)
+    return target
+
+
+def load_report(path: Path) -> dict | None:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def existing_reports() -> list[Path]:
+    root = diagnostics_root()
+    if not root.is_dir():
+        return []
+    return sorted(root.glob("*.json"))

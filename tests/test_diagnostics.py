@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
+os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/cell_genesis_numba_test")
+os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
+
+from PyQt5 import QtCore, QtWidgets
+
+from celluniverse_napari_app.diagnostics import (
+    DiagnosticCell,
+    DiagnosticNote,
+    DiagnosticReport,
+    load_report,
+    report_filename,
+    save_report,
+)
+
+
+class ReportFormatTests(unittest.TestCase):
+    """The file exists so a model never has to guess which cells were meant."""
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        patcher = patch.dict(
+            os.environ, {"CELL_GENESIS_DIAGNOSTICS_DIR": self.temp_dir.name}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def make_report(self, **overrides) -> DiagnosticReport:
+        values = dict(
+            dataset_name="A549 Training 02",
+            dataset_path="/vol/A549",
+            frame_path="/vol/A549/t013.tif",
+            frame_number=13,
+            frame_index=13,
+            config_path="/configs/CellLumen_Best.yaml",
+            config_name="CellLumen_Best.yaml",
+            voxel_size_xyz=(0.1625, 0.1625, 0.65),
+            total_detected_cells=30,
+            notes=[
+                DiagnosticNote(
+                    observation="Over split, one cell detected as several",
+                    cells=[DiagnosticCell("cell_7", 7, 120.5, 88.0, 14.0, "auto")],
+                    created_at="2026-08-23T21:00:00+08:00",
+                )
+            ],
+            run_log=["stage 1 ok", "stage 2 ok"],
+        )
+        values.update(overrides)
+        return DiagnosticReport(**values)
+
+    def test_filename_names_dataset_config_and_frame(self) -> None:
+        name = report_filename("A549 Training 02", "CellLumen_Best.yaml", 13)
+        self.assertEqual(name, "A549-Training-02__CellLumen_Best.yaml__f0013.json")
+
+    def test_filename_survives_awkward_dataset_names(self) -> None:
+        name = report_filename("🦠 C.elegans / embryo 1.54G", "a b.yaml", 7)
+        self.assertTrue(name.endswith("__f0007.json"))
+        self.assertNotIn("/", name.replace("__", ""))
+        self.assertNotIn(" ", name)
+
+    def test_frame_number_sorts_lexically(self) -> None:
+        """Zero padding so a plain directory listing is in frame order."""
+
+        names = [report_filename("d", "c.yaml", n) for n in (2, 13, 100)]
+        self.assertEqual(names, sorted(names))
+
+    def test_saved_report_carries_cells_config_and_log(self) -> None:
+        target = save_report(self.make_report())
+        payload = load_report(target)
+
+        self.assertEqual(payload["frame"]["number"], 13)
+        self.assertEqual(payload["config"]["name"], "CellLumen_Best.yaml")
+        self.assertEqual(payload["dataset"]["path"], "/vol/A549")
+        self.assertEqual(payload["total_detected_cells"], 30)
+        self.assertEqual(payload["run_log"], ["stage 1 ok", "stage 2 ok"])
+        note = payload["notes"][0]
+        self.assertEqual(note["cell_count"], 1)
+        self.assertEqual(note["cells"][0]["name"], "cell_7")
+        self.assertAlmostEqual(note["cells"][0]["x"], 120.5)
+        self.assertIn("voxel indices", payload["reading_guide"])
+
+    def test_saving_twice_replaces_rather_than_duplicates(self) -> None:
+        save_report(self.make_report())
+        second = self.make_report()
+        second.notes.append(
+            DiagnosticNote("Missed completely", [DiagnosticCell("cell_9", 9, 1.0, 2.0, 3.0)])
+        )
+        target = save_report(second)
+
+        self.assertEqual(len(list(Path(self.temp_dir.name).glob("*.json"))), 1)
+        self.assertEqual(load_report(target)["note_count"], 2)
+
+    def test_no_partial_file_is_left_behind(self) -> None:
+        save_report(self.make_report())
+        leftovers = list(Path(self.temp_dir.name).glob("*.partial"))
+        self.assertEqual(leftovers, [])
+
+    def test_report_is_valid_json_with_unicode_intact(self) -> None:
+        report = self.make_report(dataset_name="C.elegans 胚胎")
+        report.notes[0].observation = "内部亮峰过拆分"
+        target = save_report(report)
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(payload["notes"][0]["observation"], "内部亮峰过拆分")
+
+
+class DiagnosticModeTests(unittest.TestCase):
+    """Selecting, labelling and clearing, without a Napari window."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        patcher = patch.dict(
+            os.environ, {"CELL_GENESIS_DIAGNOSTICS_DIR": self.temp_dir.name}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def make_editor(self):
+        from celluniverse_napari_app.initial_state_tool import (
+            InitialStateBuilder,
+            ManualCell,
+        )
+
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="diag")
+        editor.cells = [
+            ManualCell(name=f"cell_{i}", frame=1, category="auto", x=10.0 * i, y=20.0, z=5.0)
+            for i in range(5)
+        ]
+        self.addCleanup(editor.deleteLater)
+        return editor
+
+    def test_mode_is_off_until_asked_for(self) -> None:
+        editor = self.make_editor()
+        self.assertFalse(editor.diagnostic_mode_enabled())
+
+    def test_toggling_cells_builds_and_trims_the_selection(self) -> None:
+        editor = self.make_editor()
+        editor.set_diagnostic_mode(True)
+
+        self.assertTrue(editor.toggle_diagnostic_cell(2))
+        self.assertTrue(editor.toggle_diagnostic_cell(4))
+        self.assertEqual(editor.diagnostic_selection(), [2, 4])
+        self.assertFalse(editor.toggle_diagnostic_cell(2))
+        self.assertEqual(editor.diagnostic_selection(), [4])
+
+    def test_out_of_range_cells_are_refused(self) -> None:
+        editor = self.make_editor()
+        self.assertFalse(editor.toggle_diagnostic_cell(99))
+        self.assertFalse(editor.toggle_diagnostic_cell(-1))
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_leaving_the_mode_drops_the_selection(self) -> None:
+        editor = self.make_editor()
+        editor.set_diagnostic_mode(True)
+        editor.toggle_diagnostic_cell(1)
+        editor.set_diagnostic_mode(False)
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_nearest_cell_uses_voxel_distance_and_a_tolerance(self) -> None:
+        editor = self.make_editor()
+        scale = editor._layer_scale()
+        on_cell_3 = (5.0 * scale[0], 20.0 * scale[1], 30.0 * scale[2])
+
+        self.assertEqual(editor._nearest_cell_index(on_cell_3), 3)
+        self.assertIsNone(editor._nearest_cell_index((9e5, 9e5, 9e5)))
+        self.assertIsNone(editor._nearest_cell_index(None))
+
+    def test_selection_survives_cells_being_replaced_by_a_shorter_list(self) -> None:
+        """A dataset switch must not leave the selection pointing off the end."""
+
+        editor = self.make_editor()
+        editor.set_diagnostic_mode(True)
+        editor.toggle_diagnostic_cell(4)
+        editor.cells = editor.cells[:2]
+        editor._sync_diagnostic_selection_layer()
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_saving_without_labels_writes_nothing(self) -> None:
+        editor = self.make_editor()
+        with patch.object(QtWidgets.QMessageBox, "information", return_value=None):
+            self.assertIsNone(editor.save_diagnostic_report())
+        self.assertEqual(list(Path(self.temp_dir.name).glob("*.json")), [])
+
+    def test_report_carries_the_run_log_and_every_label(self) -> None:
+        editor = self.make_editor()
+        editor._auto_detect_log_lines = ["cell lumen start", "cell lumen done"]
+        editor.set_diagnostic_mode(True)
+        editor.toggle_diagnostic_cell(1)
+        editor._diagnostic_notes = [
+            DiagnosticNote(
+                observation="Over split",
+                cells=[DiagnosticCell("cell_1", 1, 10.0, 20.0, 5.0, "auto")],
+            )
+        ]
+
+        with patch.object(QtWidgets.QMessageBox, "information", return_value=None):
+            target = editor.save_diagnostic_report()
+
+        self.assertIsNotNone(target)
+        payload = load_report(target)
+        self.assertEqual(payload["run_log"], ["cell lumen start", "cell lumen done"])
+        self.assertEqual(payload["notes"][0]["cells"][0]["name"], "cell_1")
+        self.assertEqual(payload["total_detected_cells"], 5)
+
+    def test_removing_the_last_label_is_safe_when_there_are_none(self) -> None:
+        editor = self.make_editor()
+        editor.remove_last_diagnostic_label()
+        self.assertEqual(getattr(editor, "_diagnostic_notes", []), [])
+
+
+class LabelDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_save_stays_disabled_until_something_is_written(self) -> None:
+        from celluniverse_napari_app.diagnostic_dialog import DiagnosticLabelDialog
+
+        dialog = DiagnosticLabelDialog(["cell_1  ·  x 1.0  y 2.0  z 3.0"])
+        try:
+            self.assertFalse(dialog._save_button.isEnabled())
+            dialog.observation.setPlainText("Over split")
+            self.assertTrue(dialog._save_button.isEnabled())
+            self.assertEqual(dialog.observation_text(), "Over split")
+        finally:
+            dialog.deleteLater()
+
+    def test_presets_append_rather_than_overwrite(self) -> None:
+        from celluniverse_napari_app.diagnostic_dialog import DiagnosticLabelDialog
+
+        dialog = DiagnosticLabelDialog([], initial_text="already typed")
+        try:
+            dialog._apply_preset("Missed completely, no detection here")
+            text = dialog.observation_text()
+            self.assertIn("already typed", text)
+            self.assertIn("Missed completely", text)
+        finally:
+            dialog.deleteLater()
+
+
+if __name__ == "__main__":
+    unittest.main()

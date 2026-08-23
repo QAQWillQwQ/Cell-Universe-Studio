@@ -47,6 +47,15 @@ from .file_dialog_history import (
     remember_path_parent,
 )
 from .lineage import lineage_parent, lineage_root
+from .diagnostic_dialog import DiagnosticLabelDialog
+from .diagnostics import (
+    DiagnosticCell,
+    DiagnosticNote,
+    DiagnosticReport,
+    load_report,
+    report_path,
+    save_report,
+)
 from .liquid_glass import (
     GlassDragDeformation,
     paint_glass_tool_button,
@@ -184,6 +193,7 @@ SEGMENTATION_GT_LAYER_NAME = "segmentation GT outlines"
 LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 FINE_SHAPE_LAYER_NAME = "FineShape 3D cell topology"
 FINE_SHAPE_SURFACE_LAYER_NAME = "FineShape 3D triangle surface"
+DIAGNOSTIC_SELECTION_LAYER_NAME = "diagnostic selection"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 NAPARI_CLIPBOARD_IMAGE_ACTION_ID = "napari.window.file._image_from_clipboard"
 SEQUENCE_CACHE_SIZE = 4
@@ -4180,6 +4190,35 @@ class NapariToolsButton(QtWidgets.QToolButton):
         painter.restore()
 
 
+class DiagnosticModeToolButton(QtWidgets.QToolButton):
+    """Overlay toggle for diagnostic mode, drawn as a magnifier with a dot."""
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        del event
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        paint_glass_tool_button(self, painter)
+        color = self.palette().color(QtGui.QPalette.ButtonText)
+        if not self.isEnabled():
+            color.setAlpha(90)
+        elif self.isChecked():
+            color = self.palette().color(QtGui.QPalette.HighlightedText)
+        else:
+            color.setAlpha(190)
+        center = QtCore.QPointF(self.width() / 2.0 - 1.5, self.height() / 2.0 - 1.5)
+        painter.setPen(QtGui.QPen(color, 1.6, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.setBrush(QtCore.Qt.NoBrush)
+        painter.drawEllipse(center, 5.6, 5.6)
+        painter.drawLine(
+            QtCore.QPointF(center.x() + 4.2, center.y() + 4.2),
+            QtCore.QPointF(center.x() + 8.4, center.y() + 8.4),
+        )
+        # The dot inside the lens is the cell being looked at.
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(center, 1.9, 1.9)
+
+
 class OverlayVisibilityButton(QtWidgets.QToolButton):
     """Draw a compact icon for comparing the image with its cell overlays."""
 
@@ -5802,6 +5841,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._recent_tiff_native_glass_result = 0
         self._recent_tiff_native_glass_attempts = 0
         self._auto_detect_log_lines: list[str] = []
+        self._diagnostic_mode = False
+        self._diagnostic_selection: list[int] = []
+        self._diagnostic_notes: list[DiagnosticNote] = []
         self._auto_detect_log_path: Path | None = None
         self._auto_detect_after_sequence_restore = False
         self._cell_lumen_runtime: CellLumenRuntime = discover_cell_lumen_runtime()
@@ -7049,6 +7091,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_overlay_button.setToolTip("Switch observation mode")
         self.workspace_overlay_button.setAccessibleName("Switch cell observation mode")
         self.workspace_overlay_button.clicked.connect(self.toggle_overlay_comparison)
+        self.diagnostic_mode_button = DiagnosticModeToolButton(self.viewer_host)
+        self.diagnostic_mode_button.setObjectName("WorkspaceDiagnosticButton")
+        self.diagnostic_mode_button.setFixedSize(30, 30)
+        self.diagnostic_mode_button.setCheckable(True)
+        self.diagnostic_mode_button.setChecked(False)
+        self.diagnostic_mode_button.setToolTip(
+            "Diagnostic mode. Shift click cells, right click to label what you see."
+        )
+        self.diagnostic_mode_button.setAccessibleName("Diagnostic mode")
+        self.diagnostic_mode_button.clicked.connect(self.set_diagnostic_mode)
         self.workspace_napari_tools_button = NapariToolsButton(self.viewer_host)
         self.workspace_napari_tools_button.setObjectName("WorkspaceNapariToolsButton")
         self.workspace_napari_tools_button.setFixedSize(30, 30)
@@ -7167,6 +7219,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.dimension_mode_button,
             self.workspace_camera_button,
             self.workspace_overlay_button,
+            self.diagnostic_mode_button,
             self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
             self.workspace_new_viewer_button,
@@ -7188,6 +7241,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host.set_corner_widgets(
             self.workspace_camera_button,
             self.workspace_overlay_button,
+            self.diagnostic_mode_button,
             self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
             self.workspace_new_viewer_button,
@@ -8661,6 +8715,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         }
         if event.type() in screen_change_types and self._belongs_to_initializer(watched):
             self._schedule_display_refresh()
+        if self._handle_diagnostic_canvas_event(watched, event):
+            return True
         if self._prepare_napari_wheel_zoom(watched, event):
             return True
         if self._handle_rotation_canvas_event(watched, event):
@@ -8692,6 +8748,66 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._load_tiff_mime_with_error_dialog(event.mimeData())
                 return True
         return super().eventFilter(watched, event)
+
+    def _handle_diagnostic_canvas_event(
+        self,
+        watched: QtCore.QObject,
+        event: QtCore.QEvent,
+    ) -> bool:
+        """Shift click picks cells, right click opens the label menu.
+
+        Only while diagnostic mode is on, so ordinary viewing and editing keep
+        every gesture they had. Shift is the modifier because plain drag is
+        already the camera and this must not fight it.
+        """
+
+        if not self.diagnostic_mode_enabled():
+            return False
+        if watched is not getattr(self, "_napari_rotation_canvas", None):
+            return False
+        kind = event.type()
+        if kind not in (
+            QtCore.QEvent.MouseButtonPress,
+            QtCore.QEvent.ContextMenu,
+        ):
+            return False
+        if kind == QtCore.QEvent.ContextMenu:
+            self._diagnostic_context_menu(event.globalPos())
+            return True
+        if event.button() == QtCore.Qt.RightButton:
+            self._diagnostic_context_menu(event.globalPos())
+            return True
+        if event.button() != QtCore.Qt.LeftButton:
+            return False
+        if not (event.modifiers() & QtCore.Qt.ShiftModifier):
+            return False
+        position = self._napari_world_position_for_event(event)
+        index = self._nearest_cell_index(position)
+        if index is None:
+            return True
+        self.toggle_diagnostic_cell(index)
+        return True
+
+    def _napari_world_position_for_event(self, event: QtCore.QEvent):
+        """Map a Qt click on the canvas to Napari world coordinates."""
+
+        if self.napari_viewer is None:
+            return None
+        canvas_point = self._qt_mouse_event_position(event)
+        if canvas_point is None:
+            return None
+        try:
+            qt_viewer = getattr(
+                getattr(self.napari_viewer, "window", None), "qt_viewer", None
+            )
+            canvas = getattr(qt_viewer, "canvas", None)
+            for method in ("_map_canvas2world", "map_canvas2world"):
+                mapper = getattr(canvas, method, None)
+                if callable(mapper):
+                    return np.asarray(mapper(list(canvas_point)), dtype=np.float64)
+        except Exception as exc:
+            self._log_napari_error("_napari_world_position_for_event", exc)
+        return None
 
     def _belongs_to_initializer(self, watched: QtCore.QObject) -> bool:
         current: QtCore.QObject | None = watched
@@ -14718,6 +14834,310 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell.x = float(np.clip(cell.x, 0, x - 1))
         cell.y = float(np.clip(cell.y, 0, y - 1))
         cell.z = float(np.clip(cell.z, 0, z - 1))
+
+    # ------------------------------------------------------------------
+    # Diagnostic mode: attach human eye observations to specific cells.
+    #
+    # The value here is precision of reference. Saying "these ones are over
+    # split" is only useful to a model if the file says exactly which centers
+    # were meant, in the coordinates the run used, next to the config and log
+    # that produced them. Everything below exists to keep that link exact.
+    # ------------------------------------------------------------------
+
+    def diagnostic_mode_enabled(self) -> bool:
+        return bool(getattr(self, "_diagnostic_mode", False))
+
+    def set_diagnostic_mode(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == getattr(self, "_diagnostic_mode", False):
+            return
+        self._diagnostic_mode = enabled
+        button = getattr(self, "diagnostic_mode_button", None)
+        if button is not None:
+            signals_were_blocked = button.blockSignals(True)
+            try:
+                button.setChecked(enabled)
+            finally:
+                button.blockSignals(signals_were_blocked)
+            button.update()
+        if not enabled:
+            self.clear_diagnostic_selection()
+        self._sync_diagnostic_selection_layer()
+        self._show_rotation_mode_feedback(
+            "Diagnostic mode on. Shift click cells, then right click to label."
+            if enabled
+            else "Diagnostic mode off",
+            2600,
+        )
+
+    def diagnostic_selection(self) -> list[int]:
+        return list(getattr(self, "_diagnostic_selection", []))
+
+    def clear_diagnostic_selection(self) -> None:
+        if getattr(self, "_diagnostic_selection", None):
+            self._diagnostic_selection = []
+            self._sync_diagnostic_selection_layer()
+
+    def toggle_diagnostic_cell(self, index: int) -> bool:
+        """Add or drop one cell. Returns True when it ended up selected."""
+
+        if not (0 <= int(index) < len(self.cells)):
+            return False
+        index = int(index)
+        selection = list(getattr(self, "_diagnostic_selection", []))
+        if index in selection:
+            selection.remove(index)
+            selected = False
+        else:
+            selection.append(index)
+            selected = True
+        self._diagnostic_selection = selection
+        self._sync_diagnostic_selection_layer()
+        return selected
+
+    def _nearest_cell_index(self, world_zyx, *, tolerance_voxels: float = 26.0) -> int | None:
+        """Cell nearest a click, or None when the click was on empty space.
+
+        Distances are compared in voxel space rather than world space so the
+        tolerance means the same thing on datasets with very different Z
+        spacing, where a world space radius would be far too generous in Z.
+        """
+
+        if not self.cells or world_zyx is None:
+            return None
+        try:
+            point = np.asarray(world_zyx, dtype=np.float64)[-3:]
+        except (TypeError, ValueError):
+            return None
+        if point.shape != (3,) or not np.all(np.isfinite(point)):
+            return None
+        scale = np.asarray(self._layer_scale(), dtype=np.float64)
+        scale[scale == 0.0] = 1.0
+        voxel = point / scale
+        centers = np.asarray(
+            [(cell.z, cell.y, cell.x) for cell in self.cells], dtype=np.float64
+        )
+        distances = np.linalg.norm(centers - voxel[None, :], axis=1)
+        nearest = int(np.argmin(distances))
+        if float(distances[nearest]) > float(tolerance_voxels):
+            return None
+        return nearest
+
+    def _sync_diagnostic_selection_layer(self) -> None:
+        """Ring the selected cells so the choice is visible before labelling."""
+
+        # Prune before anything can bail out. A dataset switch leaves fewer
+        # cells behind, and a selection still pointing past the end would blow
+        # up the moment someone tried to label it.
+        selection = [
+            index
+            for index in getattr(self, "_diagnostic_selection", [])
+            if 0 <= index < len(self.cells)
+        ]
+        self._diagnostic_selection = selection
+        if self.napari_viewer is None:
+            return
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        if not selection:
+            if DIAGNOSTIC_SELECTION_LAYER_NAME in layers:
+                self._set_layer_attr_if_changed(
+                    layers[DIAGNOSTIC_SELECTION_LAYER_NAME], "visible", False
+                )
+            return
+        points = np.asarray(
+            [
+                (self.cells[index].z, self.cells[index].y, self.cells[index].x)
+                for index in selection
+            ],
+            dtype=np.float32,
+        )
+        if DIAGNOSTIC_SELECTION_LAYER_NAME in layers:
+            layer = layers[DIAGNOSTIC_SELECTION_LAYER_NAME]
+            try:
+                layer.data = points
+                self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
+                self._set_layer_attr_if_changed(layer, "visible", True)
+                return
+            except Exception:
+                self._remove_napari_layer(DIAGNOSTIC_SELECTION_LAYER_NAME)
+        kwargs = {
+            "name": DIAGNOSTIC_SELECTION_LAYER_NAME,
+            "scale": self._layer_scale(),
+            "size": max(6.0, float(self.center_point_size.value()) * 2.4),
+            "face_color": "transparent",
+            "border_color": "#FF3B6B",
+            "border_width": 0.22,
+            "blending": "translucent_no_depth",
+        }
+        try:
+            layer = self.napari_viewer.add_points(points, **kwargs)
+        except TypeError:
+            # Older Napari spells the outline edge_* rather than border_*.
+            kwargs.pop("border_color", None)
+            kwargs.pop("border_width", None)
+            kwargs["edge_color"] = "#FF3B6B"
+            kwargs["edge_width"] = 0.22
+            try:
+                layer = self.napari_viewer.add_points(points, **kwargs)
+            except TypeError:
+                kwargs.pop("blending", None)
+                layer = self.napari_viewer.add_points(points, **kwargs)
+        self._set_layer_mode(layer, "pan_zoom")
+
+    def _diagnostic_cell_summary(self, index: int) -> str:
+        cell = self.cells[index]
+        return f"{cell.name}  ·  x {cell.x:.1f}  y {cell.y:.1f}  z {cell.z:.1f}"
+
+    def _diagnostic_context_menu(self, global_position: QtCore.QPoint) -> None:
+        """Right click menu on the canvas while diagnostic mode is on."""
+
+        selection = self.diagnostic_selection()
+        notes = list(getattr(self, "_diagnostic_notes", []))
+        menu = QtWidgets.QMenu(self)
+        add = menu.addAction(
+            f"Add label for {len(selection)} selected cell"
+            f"{'s' if len(selection) != 1 else ''}…"
+        )
+        add.setEnabled(bool(selection))
+        add.triggered.connect(self.add_diagnostic_label)
+        clear = menu.addAction("Clear selection")
+        clear.setEnabled(bool(selection))
+        clear.triggered.connect(self.clear_diagnostic_selection)
+        menu.addSeparator()
+        undo = menu.addAction(
+            f"Remove last label ({notes[-1].observation.splitlines()[0][:34]}…)"
+            if notes
+            else "Remove last label"
+        )
+        undo.setEnabled(bool(notes))
+        undo.triggered.connect(self.remove_last_diagnostic_label)
+        save = menu.addAction(f"Save report ({len(notes)} label{'s' if len(notes) != 1 else ''})")
+        save.setEnabled(bool(notes))
+        save.triggered.connect(self.save_diagnostic_report)
+        reveal = menu.addAction("Reveal report folder")
+        reveal.triggered.connect(self.reveal_diagnostic_reports)
+        menu.exec_(global_position)
+
+    def add_diagnostic_label(self) -> None:
+        selection = self.diagnostic_selection()
+        if not selection:
+            return
+        dialog = DiagnosticLabelDialog(
+            [self._diagnostic_cell_summary(index) for index in selection],
+            self,
+        )
+        if dialog.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        observation = dialog.observation_text()
+        if not observation:
+            return
+        note = DiagnosticNote(
+            observation=observation,
+            cells=[
+                DiagnosticCell(
+                    name=self.cells[index].name,
+                    index=index,
+                    x=float(self.cells[index].x),
+                    y=float(self.cells[index].y),
+                    z=float(self.cells[index].z),
+                    category=str(self.cells[index].category or ""),
+                )
+                for index in selection
+            ],
+            created_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+        )
+        notes = list(getattr(self, "_diagnostic_notes", []))
+        notes.append(note)
+        self._diagnostic_notes = notes
+        # Clearing after labelling is what makes several observations on one
+        # frame quick: select, label, select the next group, label again.
+        self.clear_diagnostic_selection()
+        self._show_rotation_mode_feedback(
+            f"Label added. {len(notes)} on this frame.", 2400
+        )
+
+    def remove_last_diagnostic_label(self) -> None:
+        notes = list(getattr(self, "_diagnostic_notes", []))
+        if not notes:
+            return
+        notes.pop()
+        self._diagnostic_notes = notes
+        self._show_rotation_mode_feedback(
+            f"Label removed. {len(notes)} left on this frame.", 2200
+        )
+
+    def _build_diagnostic_report(self) -> DiagnosticReport:
+        dataset_path = self.volume_source_path or self.volume_path
+        dataset_name = dataset_path.name if dataset_path is not None else "unknown dataset"
+        config_text = ""
+        combo = getattr(self, "auto_config_path", None)
+        if combo is not None:
+            config_text = str(combo.text() or "")
+        config_name = Path(config_text).name if config_text else "no config"
+        frame_path = self.volume_path
+        frame_number = (
+            _frame_number_from_path(frame_path, self.current_volume_index)
+            if frame_path is not None
+            else -1
+        )
+        return DiagnosticReport(
+            dataset_name=dataset_name,
+            dataset_path=str(dataset_path) if dataset_path is not None else "",
+            frame_path=str(frame_path) if frame_path is not None else "",
+            frame_number=int(frame_number),
+            frame_index=int(self.current_volume_index),
+            config_path=config_text,
+            config_name=config_name,
+            voxel_size_xyz=(
+                float(self.voxel_x.value()),
+                float(self.voxel_y.value()),
+                float(self.voxel_z.value()),
+            ),
+            total_detected_cells=len(self.cells),
+            notes=list(getattr(self, "_diagnostic_notes", [])),
+            run_log=list(getattr(self, "_auto_detect_log_lines", [])),
+        )
+
+    def save_diagnostic_report(self) -> Path | None:
+        notes = list(getattr(self, "_diagnostic_notes", []))
+        if not notes:
+            QtWidgets.QMessageBox.information(
+                self,
+                "Nothing to save",
+                "Add at least one label before saving a diagnostic report.",
+            )
+            return None
+        report = self._build_diagnostic_report()
+        try:
+            target = save_report(report)
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Cannot save report",
+                f"The diagnostic report could not be written.\n\n{exc}",
+            )
+            return None
+        self._append_auto_log(
+            f"Diagnostic report saved with {len(notes)} label(s): {target}"
+        )
+        QtWidgets.QMessageBox.information(
+            self,
+            "Diagnostic report saved",
+            f"{len(notes)} label(s) for frame {report.frame_number}.\n\n{target}",
+        )
+        return target
+
+    def reveal_diagnostic_reports(self) -> None:
+        from .diagnostics import diagnostics_root
+
+        root = diagnostics_root()
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(root)))
 
     def _layer_scale(self) -> tuple[float, float, float]:
         return (self.voxel_z.value(), self.voxel_y.value(), self.voxel_x.value())
