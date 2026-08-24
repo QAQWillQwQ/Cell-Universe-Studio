@@ -721,11 +721,14 @@ class GlassNavButton(QtWidgets.QPushButton):
 
     def sizeHint(self) -> QtCore.QSize:
         metrics = QtGui.QFontMetrics(self._label_font())
-        return QtCore.QSize(metrics.horizontalAdvance(self.text()) + 26, 30)
+        return QtCore.QSize(metrics.horizontalAdvance(self.text()) + 28, 30)
 
     def _label_font(self) -> QtGui.QFont:
         font = QtGui.QFont(self.font())
-        font.setPointSizeF(max(9.0, font.pointSizeF()))
+        # Pixel size, not point size, so the tabs match the rest of the app's
+        # 13px text exactly instead of landing wherever the widget default
+        # happened to be.
+        font.setPixelSize(13)
         font.setWeight(QtGui.QFont.DemiBold if self.isChecked() else QtGui.QFont.Normal)
         return font
 
@@ -740,7 +743,9 @@ class GlassNavButton(QtWidgets.QPushButton):
         body = QtCore.QRectF(self.rect()).adjusted(1.0, 3.0, -1.0, -3.0)
         radius = body.height() / 2.0
 
-        # The label goes underneath so the glass has something to refract.
+        # Only the colour wash goes under the glass. The label used to go in
+        # there too, so the lens bent the letters themselves and the text came
+        # out soft and warped. Glass belongs behind type, never over it.
         ratio = float(self.devicePixelRatioF())
         layer = QtGui.QImage(
             max(1, int(round(self.width() * ratio))),
@@ -762,9 +767,6 @@ class GlassNavButton(QtWidgets.QPushButton):
             painter.setPen(QtCore.Qt.NoPen)
             painter.setBrush(QtGui.QBrush(wash))
             painter.drawRoundedRect(body, radius, radius)
-        painter.setFont(self._label_font())
-        painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
-        painter.drawText(QtCore.QRectF(self.rect()), QtCore.Qt.AlignCenter, self.text())
         painter.end()
 
         widget_painter.drawImage(0, 0, layer)
@@ -780,6 +782,22 @@ class GlassNavButton(QtWidgets.QPushButton):
                 tint=cast,
                 pressed=self.isDown(),
             )
+
+        # Text last, straight onto the widget, so it stays exactly as sharp as
+        # ordinary Qt text.
+        widget_painter.setRenderHint(QtGui.QPainter.TextAntialiasing, True)
+        widget_painter.setFont(self._label_font())
+        label_color = self.palette().color(QtGui.QPalette.WindowText)
+        if not self.isEnabled():
+            label_color.setAlpha(110)
+        elif active:
+            # The wash under an active tab darkens the plate, so the label
+            # needs the contrast colour that pairs with it.
+            label_color = self.palette().color(QtGui.QPalette.HighlightedText)
+        widget_painter.setPen(label_color)
+        widget_painter.drawText(
+            QtCore.QRectF(self.rect()), QtCore.Qt.AlignCenter, self.text()
+        )
 
 
 class GlassTitleLabel(QtWidgets.QLabel):

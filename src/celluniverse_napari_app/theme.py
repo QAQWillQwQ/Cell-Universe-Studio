@@ -566,7 +566,9 @@ def stylesheet(theme: Theme) -> str:
         min-height: 18px;
         padding: 4px 9px;
         border-radius: 6px;
-        font-size: 12px;
+        /* Matches the app's base text. The tab paints its own label, so this
+           is what its font metrics start from. */
+        font-size: 13px;
     }}
 
     QTabWidget::pane {{
