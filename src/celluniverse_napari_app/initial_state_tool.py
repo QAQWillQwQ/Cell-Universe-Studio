@@ -8777,9 +8777,101 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if event.button() == QtCore.Qt.RightButton:
             self._diagnostic_context_menu(event.globalPos())
             return True
-        # Shift picking is handled by the Napari mouse callback, which gets a
-        # resolved ray instead of raw canvas pixels.
-        return False
+        if event.button() != QtCore.Qt.LeftButton:
+            return False
+        # Qt's own modifier state, not Napari's. The live workspace drives the
+        # canvas through this filter, and a Napari callback registered for the
+        # headless path never ran here at all, which is why shift clicking
+        # produced no selection and no log line either.
+        if not (event.modifiers() & QtCore.Qt.ShiftModifier):
+            return False
+        self._diagnostic_pick_at_cursor()
+        return True
+
+    def _diagnostic_pick_at_cursor(self) -> None:
+        """Pick whatever the pointer is over and toggle it in the selection."""
+
+        index, reason = self._diagnostic_cell_under_cursor()
+        # Always traced. Two earlier attempts at this feature failed silently
+        # and left nothing in any log to tell a missed click from a dead path.
+        print(
+            f"[diagnostic-pick] index={index} reason={reason} "
+            f"cells={len(self.cells)}",
+            file=sys.stderr,
+            flush=True,
+        )
+        if index is None:
+            self._show_rotation_mode_feedback(
+                f"No cell under the pointer ({reason})", 2000
+            )
+            return
+        selected = self.toggle_diagnostic_cell(index)
+        count = len(self.diagnostic_selection())
+        self._show_rotation_mode_feedback(
+            f"{'Selected' if selected else 'Removed'} {self.cells[index].name}"
+            f"   ·   {count} cell{'s' if count != 1 else ''} selected",
+            2200,
+        )
+
+    def _diagnostic_cell_under_cursor(self) -> tuple[int | None, str]:
+        """Resolve the pointer to a cell, reporting why when it cannot.
+
+        Returns the reason as well as the index so a miss is never silent.
+        Silence is exactly what made the first two attempts at this feature
+        impossible to tell apart from a hang.
+        """
+
+        viewer = self.napari_viewer
+        if viewer is None:
+            return None, "no viewer"
+        if not self.cells:
+            return None, "no cells detected yet"
+        position = getattr(getattr(viewer, "cursor", None), "position", None)
+        if position is None:
+            return None, "napari reported no cursor position"
+        try:
+            world = np.asarray(position, dtype=np.float64).reshape(-1)[-3:]
+        except (TypeError, ValueError):
+            return None, "cursor position was unreadable"
+        if world.shape != (3,) or not np.all(np.isfinite(world)):
+            return None, "cursor position was not finite"
+
+        scale = np.asarray(self._layer_scale(), dtype=np.float64)
+        scale[scale == 0.0] = 1.0
+        centers_zyx = np.asarray(
+            [(cell.z, cell.y, cell.x) for cell in self.cells], dtype=np.float64
+        )
+        centers_world = centers_zyx * scale[None, :]
+
+        direction = getattr(getattr(viewer, "camera", None), "view_direction", None)
+        offsets_world = centers_world - world[None, :]
+        ndisplay = int(getattr(getattr(viewer, "dims", None), "ndisplay", 3) or 3)
+        if direction is not None and ndisplay == 3:
+            ray = np.asarray(direction, dtype=np.float64).reshape(-1)[-3:]
+            norm = float(np.linalg.norm(ray))
+            if norm > 0.0 and np.all(np.isfinite(ray)):
+                ray = ray / norm
+                # In 3D the cursor sits somewhere along the view ray, not on
+                # the cell, so compare against the ray rather than the point.
+                along = offsets_world @ ray
+                offsets_world = offsets_world - along[:, None] * ray[None, :]
+
+        # Back to voxels, then scored against each cell's own semi axes so the
+        # tolerance means the same thing whatever the dataset spacing is.
+        offsets_voxel = offsets_world / scale[None, :]
+        offsets_xyz = offsets_voxel[:, ::-1]
+        radii = np.abs(
+            np.asarray(
+                [(cell.a, cell.b, cell.c) for cell in self.cells], dtype=np.float64
+            )
+        )
+        radii[radii < 1e-3] = 1e-3
+        normalized = np.linalg.norm(offsets_xyz / radii, axis=1)
+        nearest = int(np.argmin(normalized))
+        score = float(normalized[nearest])
+        if score > 2.4:
+            return None, f"nearest {self.cells[nearest].name} was {score:.1f} radii away"
+        return nearest, f"{score:.2f} radii"
 
     def _belongs_to_initializer(self, watched: QtCore.QObject) -> bool:
         current: QtCore.QObject | None = watched

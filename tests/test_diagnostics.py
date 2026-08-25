@@ -12,7 +12,7 @@ os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/cell_genesis_numba_test")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from celluniverse_napari_app.diagnostics import (
     DiagnosticCell,
@@ -425,3 +425,138 @@ class DiagnosticPickTests(unittest.TestCase):
             cell.a, cell.b, cell.c = 8.0, 8.0, 8.0
         # Midway between cell_0 at x=20 and cell_1 at x=60, outside both.
         self.assertIsNone(editor._nearest_cell_index((40.0, 30.0, 8.0)))
+
+
+class QtCanvasPickTests(unittest.TestCase):
+    """Drive the Qt filter path, which is what the live workspace uses.
+
+    The previous attempt registered a Napari mouse callback. Those only run
+    on the headless path, so in the real app the handler never fired at all
+    and shift clicking selected nothing while leaving no trace anywhere.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        patcher = patch.dict(
+            os.environ, {"CELL_GENESIS_DIAGNOSTICS_DIR": self.temp_dir.name}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def make_editor(self, *, ndisplay=3, cursor=(35.0, 30.0, 60.0), direction=None):
+        from types import SimpleNamespace
+
+        from celluniverse_napari_app.initial_state_tool import (
+            InitialStateBuilder,
+            ManualCell,
+        )
+
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="qtpick")
+        editor.cells = [
+            ManualCell(
+                name=f"cell_{i}",
+                frame=1,
+                category="auto",
+                x=60.0 * i + 20.0,
+                y=30.0,
+                z=5.0,
+                a=8.0,
+                b=8.0,
+                c=4.0,
+            )
+            for i in range(4)
+        ]
+        editor.napari_viewer = SimpleNamespace(
+            cursor=SimpleNamespace(position=cursor),
+            camera=SimpleNamespace(view_direction=direction),
+            dims=SimpleNamespace(ndisplay=ndisplay),
+        )
+        editor.set_diagnostic_mode(True)
+        self.addCleanup(editor.deleteLater)
+        return editor
+
+    def press(self, editor, *, shift=True, button=QtCore.Qt.LeftButton):
+        """A real Qt press on the canvas the filter watches."""
+
+        canvas = QtWidgets.QWidget()
+        editor._napari_rotation_canvas = canvas
+        event = QtGui.QMouseEvent(
+            QtCore.QEvent.MouseButtonPress,
+            QtCore.QPointF(10.0, 10.0),
+            button,
+            button,
+            QtCore.Qt.ShiftModifier if shift else QtCore.Qt.NoModifier,
+        )
+        handled = editor._handle_diagnostic_canvas_event(canvas, event)
+        canvas.deleteLater()
+        return handled
+
+    def test_shift_press_on_the_canvas_selects_a_cell(self) -> None:
+        # Cursor world position sits on cell_0: voxel (20,30,5) with z scale 7.
+        editor = self.make_editor(ndisplay=2, cursor=(35.0, 30.0, 20.0))
+        self.assertTrue(self.press(editor))
+        self.assertEqual(editor.diagnostic_selection(), [0])
+
+    def test_pressing_the_same_cell_again_removes_it(self) -> None:
+        editor = self.make_editor(ndisplay=2, cursor=(35.0, 30.0, 20.0))
+        self.press(editor)
+        self.press(editor)
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_press_without_shift_is_not_consumed(self) -> None:
+        editor = self.make_editor(ndisplay=2, cursor=(35.0, 30.0, 20.0))
+        self.assertFalse(self.press(editor, shift=False))
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_press_while_mode_is_off_is_not_consumed(self) -> None:
+        editor = self.make_editor(ndisplay=2, cursor=(35.0, 30.0, 20.0))
+        editor.set_diagnostic_mode(False)
+        self.assertFalse(self.press(editor))
+
+    def test_empty_space_reports_a_reason_rather_than_going_quiet(self) -> None:
+        editor = self.make_editor(ndisplay=2, cursor=(35.0, 30.0, 9000.0))
+        index, reason = editor._diagnostic_cell_under_cursor()
+        self.assertIsNone(index)
+        self.assertIn("radii away", reason)
+
+    def test_missing_cursor_position_is_explained(self) -> None:
+        editor = self.make_editor(ndisplay=2, cursor=None)
+        index, reason = editor._diagnostic_cell_under_cursor()
+        self.assertIsNone(index)
+        self.assertIn("cursor", reason)
+
+    def test_no_cells_yet_is_explained(self) -> None:
+        editor = self.make_editor(ndisplay=2)
+        editor.cells = []
+        index, reason = editor._diagnostic_cell_under_cursor()
+        self.assertIsNone(index)
+        self.assertIn("no cells", reason)
+
+    def test_3d_uses_the_view_ray_not_the_cursor_depth(self) -> None:
+        """In 3D the cursor is somewhere along the ray, never on the cell."""
+
+        # Looking down +z in world. Cursor is far from the cell in depth but
+        # lined up with it across the ray, so the cell must still be picked.
+        editor = self.make_editor(
+            ndisplay=3,
+            cursor=(-500.0, 30.0, 20.0),
+            direction=(1.0, 0.0, 0.0),
+        )
+        index, reason = editor._diagnostic_cell_under_cursor()
+        self.assertEqual(index, 0, reason)
+
+    def test_3d_still_rejects_a_ray_that_misses_everything(self) -> None:
+        editor = self.make_editor(
+            ndisplay=3,
+            cursor=(-500.0, 9000.0, 9000.0),
+            direction=(1.0, 0.0, 0.0),
+        )
+        index, _reason = editor._diagnostic_cell_under_cursor()
+        self.assertIsNone(index)
