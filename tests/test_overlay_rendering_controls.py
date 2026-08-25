@@ -261,3 +261,116 @@ class MeshFaceAndEdgeSeparationTests(unittest.TestCase):
             self.assertNotIn("Segmentation", labels)
         finally:
             editor.deleteLater()
+
+
+class EdgesSwitchTests(unittest.TestCase):
+    """The Edges switch must work whenever there is an outline to control.
+
+    It used to snap itself back off and return whenever no segmentation
+    ground truth was loaded, and the widget was disabled outright, so after a
+    detection run the switch looked dead even though the triangle cage was
+    right there on screen.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_editor(self, *, with_cage: bool):
+        from celluniverse_napari_app.initial_state_tool import (
+            FINE_SHAPE_SURFACE_LAYER_NAME,
+            InitialStateBuilder,
+        )
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="edges")
+        editor.napari_viewer = FakeViewer()
+        if with_cage:
+            editor.napari_viewer.layers.add(
+                FakeLayer(
+                    FINE_SHAPE_SURFACE_LAYER_NAME,
+                    opacity=1.0,
+                    wireframe={
+                        "visible": True,
+                        "color": np.asarray((1.0, 0.0, 1.0, 1.0)),
+                        "width": 0.6,
+                    },
+                )
+            )
+        self.addCleanup(editor.deleteLater)
+        return editor
+
+    def test_switch_is_enabled_once_a_triangle_cage_exists(self) -> None:
+        editor = self.make_editor(with_cage=True)
+        editor._refresh_edges_row_enabled()
+        self.assertTrue(editor.segmentation_visibility_button.isEnabled())
+
+    def test_switch_stays_disabled_with_nothing_to_control(self) -> None:
+        editor = self.make_editor(with_cage=False)
+        editor._refresh_edges_row_enabled()
+        self.assertFalse(editor.segmentation_visibility_button.isEnabled())
+
+    def test_turning_edges_off_clears_the_wireframe(self) -> None:
+        from celluniverse_napari_app.initial_state_tool import (
+            FINE_SHAPE_SURFACE_LAYER_NAME,
+        )
+
+        editor = self.make_editor(with_cage=True)
+        editor._refresh_edges_row_enabled()
+        editor.set_segmentation_gt_opacity(80)
+        surface = editor.napari_viewer.layers[FINE_SHAPE_SURFACE_LAYER_NAME]
+
+        editor.segmentation_visibility_button.setChecked(False)
+        editor.toggle_segmentation_ground_truth()
+
+        self.assertFalse(surface.wireframe["visible"])
+        self.assertAlmostEqual(float(surface.wireframe["color"][3]), 0.0, places=3)
+
+    def test_turning_edges_back_on_restores_the_wireframe(self) -> None:
+        from celluniverse_napari_app.initial_state_tool import (
+            FINE_SHAPE_SURFACE_LAYER_NAME,
+        )
+
+        editor = self.make_editor(with_cage=True)
+        editor._refresh_edges_row_enabled()
+        editor.set_segmentation_gt_opacity(80)
+        surface = editor.napari_viewer.layers[FINE_SHAPE_SURFACE_LAYER_NAME]
+
+        editor.segmentation_visibility_button.setChecked(False)
+        editor.toggle_segmentation_ground_truth()
+        editor.segmentation_visibility_button.setChecked(True)
+        editor.toggle_segmentation_ground_truth()
+
+        self.assertTrue(surface.wireframe["visible"])
+        self.assertAlmostEqual(float(surface.wireframe["color"][3]), 0.80, places=3)
+
+    def test_toggling_without_ground_truth_no_longer_snaps_back_off(self) -> None:
+        """The exact regression: no GT loaded, switch refused to stay on."""
+
+        editor = self.make_editor(with_cage=True)
+        editor._refresh_edges_row_enabled()
+        self.assertIsNone(editor._segmentation_gt_source)
+
+        editor.segmentation_visibility_button.setChecked(True)
+        editor.toggle_segmentation_ground_truth()
+
+        self.assertTrue(editor.segmentation_visibility_button.isChecked())
+        self.assertTrue(editor._mesh_edges_visible)
+
+    def test_faces_stay_independent_of_the_edges_switch(self) -> None:
+        from celluniverse_napari_app.initial_state_tool import (
+            FINE_SHAPE_SURFACE_LAYER_NAME,
+        )
+
+        editor = self.make_editor(with_cage=True)
+        editor._refresh_edges_row_enabled()
+        surface = editor.napari_viewer.layers[FINE_SHAPE_SURFACE_LAYER_NAME]
+        editor.fine_shape_opacity.setValue(0.65)
+
+        editor.segmentation_visibility_button.setChecked(False)
+        editor.toggle_segmentation_ground_truth()
+
+        self.assertAlmostEqual(float(surface.opacity), 0.65)

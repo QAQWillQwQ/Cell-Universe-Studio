@@ -319,6 +319,17 @@ class FineTopologyPrototypeSpec:
     # A final-instance axial area profile may reveal weak PCA tail slices. This
     # GT-blind Otsu cleanup remains a separate default-off option.
     ownership_axial_tail_trim_enabled: bool
+    # The triangle rule sits above a crowded embryo's real membrane, so matched
+    # cells came out about fourteen percent too small. These default-off
+    # options let the completion use each candidate's own core to halo half
+    # maximum instead, and round the artificial flat cap on the two end slices.
+    candidate_raw_intensity_completion_half_max_enabled: bool
+    candidate_raw_intensity_completion_half_max_fraction: float
+    candidate_raw_intensity_completion_core_percentile: float
+    candidate_raw_intensity_completion_background_percentile: float
+    ownership_axial_taper_enabled: bool
+    ownership_axial_taper_all_slices: bool
+    candidate_adaptive_evidence_core_quality_gate_enabled: bool
     surface_enabled: bool
     surface_step_size: int
     surface_show_labels: bool
@@ -2068,6 +2079,40 @@ def fine_topology_prototype_spec(
         "fineTopologyOwnershipAxialTailTrimEnabled",
         False,
     )
+    candidate_raw_intensity_completion_half_max_enabled = boolean(
+        "fineTopologyCandidateRawIntensityCompletionHalfMaxEnabled",
+        False,
+    )
+    candidate_raw_intensity_completion_half_max_fraction = bounded_finite_number(
+        "fineTopologyCandidateRawIntensityCompletionHalfMaxFraction",
+        0.5,
+        0.01,
+        0.99,
+    )
+    candidate_raw_intensity_completion_core_percentile = bounded_finite_number(
+        "fineTopologyCandidateRawIntensityCompletionCorePercentile",
+        50.0,
+        0.0,
+        100.0,
+    )
+    candidate_raw_intensity_completion_background_percentile = bounded_finite_number(
+        "fineTopologyCandidateRawIntensityCompletionBackgroundPercentile",
+        25.0,
+        0.0,
+        100.0,
+    )
+    ownership_axial_taper_enabled = boolean(
+        "fineTopologyOwnershipAxialTaperEnabled",
+        False,
+    )
+    ownership_axial_taper_all_slices = boolean(
+        "fineTopologyOwnershipAxialTaperAllSlices",
+        False,
+    )
+    candidate_adaptive_evidence_core_quality_gate_enabled = boolean(
+        "fineTopologyCandidateAdaptiveEvidenceCoreQualityGateEnabled",
+        False,
+    )
     center_body_min_axial_evidence_fraction = number(
         "fineTopologyCenterBodyMinAxialEvidenceFraction",
         0.30,
@@ -2323,6 +2368,23 @@ def fine_topology_prototype_spec(
             candidate_raw_intensity_completion_close_radius_pixels
         ),
         ownership_axial_tail_trim_enabled=ownership_axial_tail_trim_enabled,
+        candidate_raw_intensity_completion_half_max_enabled=(
+            candidate_raw_intensity_completion_half_max_enabled
+        ),
+        candidate_raw_intensity_completion_half_max_fraction=(
+            candidate_raw_intensity_completion_half_max_fraction
+        ),
+        candidate_raw_intensity_completion_core_percentile=(
+            candidate_raw_intensity_completion_core_percentile
+        ),
+        candidate_raw_intensity_completion_background_percentile=(
+            candidate_raw_intensity_completion_background_percentile
+        ),
+        ownership_axial_taper_enabled=ownership_axial_taper_enabled,
+        ownership_axial_taper_all_slices=ownership_axial_taper_all_slices,
+        candidate_adaptive_evidence_core_quality_gate_enabled=(
+            candidate_adaptive_evidence_core_quality_gate_enabled
+        ),
         surface_enabled=surface_enabled,
         surface_step_size=max(1, number("fineTopologySurfaceStepSize", 1, int)),
         surface_show_labels=boolean("fineTopologySurfaceShowLabels", False),
@@ -5799,6 +5861,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._pending_segmentation_jump: tuple[int, int, int | None] | None = None
         self._segmentation_gt_opacity = 0.42
         self._segmentation_gt_visible = True
+        self._mesh_edges_visible = True
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
             "segmentation"
         )
@@ -10190,23 +10253,46 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
 
     def toggle_segmentation_ground_truth(self) -> None:
-        if self._segmentation_gt_source is None:
-            self._segmentation_gt_visible = True
-            self._sync_compact_display_toggle(
-                self.segmentation_visibility_button,
-                False,
-                "segmentation display",
-            )
-            return
-        self._segmentation_gt_visible = bool(
-            self.segmentation_visibility_button.isChecked()
-        )
+        """The Edges row owns every outline: GT mesh and triangle cage alike.
+
+        This used to snap itself back off and return whenever no segmentation
+        ground truth was loaded, which is why the switch looked dead after a
+        detection run and yet worked once a GT was open. The triangle cage
+        exists on its own, so the row answers for whatever is actually there.
+        """
+
+        checked = bool(self.segmentation_visibility_button.isChecked())
+        self._segmentation_gt_visible = checked
+        self._mesh_edges_visible = checked
         self._sync_compact_display_toggle(
             self.segmentation_visibility_button,
-            self._segmentation_gt_visible,
-            "segmentation display",
+            checked,
+            "mesh edge display",
         )
-        self._sync_segmentation_ground_truth_layer()
+        if self._segmentation_gt_source is not None:
+            self._sync_segmentation_ground_truth_layer()
+        self._apply_segmentation_color_to_fine_shape_edges()
+
+    def _refresh_edges_row_enabled(self) -> None:
+        """Enable the Edges row when there is any outline for it to drive."""
+
+        button = getattr(self, "segmentation_visibility_button", None)
+        if button is None:
+            return
+        layers = getattr(self.napari_viewer, "layers", None)
+        has_cage = layers is not None and FINE_SHAPE_SURFACE_LAYER_NAME in layers
+        has_ground_truth = self._segmentation_gt_source is not None
+        enabled = bool(has_cage or has_ground_truth)
+        button.setEnabled(enabled)
+        if enabled:
+            button.setToolTip("Show the triangle cage and any segmentation outlines")
+        else:
+            button.setToolTip(
+                "Run a detection or load segmentation ground truth to enable outlines"
+            )
+        slider = getattr(self, "segmentation_gt_opacity_slider", None)
+        if slider is not None:
+            slider.setEnabled(enabled)
 
     def _refresh_segmentation_gt_color_button(self) -> None:
         button = getattr(self, "segmentation_gt_color_button", None)
@@ -12483,8 +12569,28 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         spec.candidate_raw_intensity_completion_close_radius_pixels
                     ),
                 ])
+                if spec.candidate_raw_intensity_completion_half_max_enabled:
+                    arguments.extend([
+                        "--candidate-raw-intensity-completion-half-max-enabled",
+                        "--candidate-raw-intensity-completion-half-max-fraction",
+                        str(spec.candidate_raw_intensity_completion_half_max_fraction),
+                        "--candidate-raw-intensity-completion-core-percentile",
+                        str(spec.candidate_raw_intensity_completion_core_percentile),
+                        "--candidate-raw-intensity-completion-background-percentile",
+                        str(
+                            spec.candidate_raw_intensity_completion_background_percentile
+                        ),
+                    ])
             if spec.ownership_axial_tail_trim_enabled:
                 arguments.append("--ownership-axial-tail-trim-enabled")
+            if spec.ownership_axial_taper_enabled:
+                arguments.append("--ownership-axial-taper-enabled")
+                if spec.ownership_axial_taper_all_slices:
+                    arguments.append("--ownership-axial-taper-all-slices")
+            if spec.candidate_adaptive_evidence_core_quality_gate_enabled:
+                arguments.append(
+                    "--candidate-adaptive-evidence-core-quality-gate-enabled"
+                )
         return arguments
 
     def _start_fine_topology_process(self, csv_path: Path) -> None:
@@ -13237,6 +13343,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._set_layer_mode(surface_layer, "pan_zoom")
                 self._set_layer_attr_if_changed(surface_layer, "visible", True)
                 self.fine_shape_surface_color_button.setEnabled(True)
+                self._apply_fine_shape_wireframe_style(surface_layer)
+                self._refresh_edges_row_enabled()
+                self._sync_compact_display_toggle(
+                    self.segmentation_visibility_button,
+                    bool(getattr(self, "_mesh_edges_visible", True)),
+                    "mesh edge display",
+                )
                 surface_loaded = True
                 self._append_auto_log(
                     "FineShape triangle surface: "
@@ -13286,6 +13399,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if layer_name in layers:
                     self._remove_napari_layer(layer_name)
         self._fine_topology_mask_path = None
+        self._refresh_edges_row_enabled()
         if hasattr(self, "fine_shape_visibility_button"):
             self.fine_shape_visibility_button.setEnabled(False)
             self._sync_compact_display_toggle(
@@ -13423,13 +13537,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """
 
         color = QtGui.QColor(self._segmentation_gt_color_hex or DEFAULT_SEGMENTATION_CONTROL_COLOR)
+        alpha = (
+            float(self._segmentation_gt_opacity)
+            if getattr(self, "_mesh_edges_visible", True)
+            else 0.0
+        )
         return np.asarray(
-            [
-                color.redF(),
-                color.greenF(),
-                color.blueF(),
-                float(self._segmentation_gt_opacity),
-            ],
+            [color.redF(), color.greenF(), color.blueF(), alpha],
             dtype=np.float32,
         )
 
@@ -13442,10 +13556,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._apply_fine_shape_wireframe_style(layers[FINE_SHAPE_SURFACE_LAYER_NAME])
 
     def _apply_fine_shape_wireframe_style(self, layer) -> None:
+        visible = bool(getattr(self, "_mesh_edges_visible", True))
         wireframe = getattr(layer, "wireframe", None)
         if isinstance(wireframe, dict):
             updated_wireframe = dict(wireframe)
             updated_wireframe["color"] = self._fine_shape_wireframe_rgba()
+            updated_wireframe["visible"] = visible
             try:
                 layer.wireframe = updated_wireframe
             except (AttributeError, TypeError, ValueError):
@@ -13453,6 +13569,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         elif wireframe is not None:
             try:
                 wireframe.color = self._fine_shape_wireframe_rgba()
+                wireframe.visible = visible
             except (AttributeError, TypeError, ValueError):
                 pass
 
