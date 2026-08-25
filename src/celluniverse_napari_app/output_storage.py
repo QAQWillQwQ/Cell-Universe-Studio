@@ -310,7 +310,63 @@ def scan_outputs(settings: QtCore.QSettings | None = None) -> list[StoredOutput]
                 records.append(_stored_output(path, location="Legacy"))
             except OSError:
                 continue
+    records.extend(scan_diagnostic_reports())
     return sorted(records, key=lambda record: record.modified, reverse=True)
+
+
+def scan_diagnostic_reports() -> list[StoredOutput]:
+    """List saved diagnostic reports as ordinary generated files.
+
+    They belong in the same table as everything else the app writes. The
+    dataset, frame and config are read out of each report rather than parsed
+    from its name, so the row says what the file actually claims.
+    """
+
+    from .diagnostics import diagnostics_root
+
+    root = diagnostics_root()
+    if not root.is_dir():
+        return []
+    records: list[StoredOutput] = []
+    for path in sorted(root.glob("*.json")):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        dataset = "unknown"
+        frame = ""
+        config_name = ""
+        note_count = 0
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            payload = {}
+        if isinstance(payload, dict):
+            dataset = str(payload.get("dataset", {}).get("name", dataset) or dataset)
+            frame_number = payload.get("frame", {}).get("number", "")
+            frame = "" if frame_number in ("", None, -1) else str(frame_number)
+            config_name = str(payload.get("config", {}).get("name", "") or "")
+            try:
+                note_count = int(payload.get("note_count", 0))
+            except (TypeError, ValueError):
+                note_count = 0
+        label = "diagnostic"
+        if note_count:
+            label = f"diagnostic · {note_count} label{'s' if note_count != 1 else ''}"
+        records.append(
+            StoredOutput(
+                path=path,
+                name=path.stem,
+                dataset=dataset,
+                frame=frame,
+                output_type=label,
+                config_name=config_name,
+                size_bytes=int(stat.st_size),
+                modified=float(stat.st_mtime),
+                location="Diagnostics",
+            )
+        )
+    return records
 
 
 def delete_stored_output(record: StoredOutput) -> None:

@@ -560,3 +560,88 @@ class QtCanvasPickTests(unittest.TestCase):
         )
         index, _reason = editor._diagnostic_cell_under_cursor()
         self.assertIsNone(index)
+
+
+class ReportsInGeneratedFilesTests(unittest.TestCase):
+    """Saved reports belong in the Home page table like any other output."""
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        patcher = patch.dict(
+            os.environ, {"CELL_GENESIS_DIAGNOSTICS_DIR": self.temp_dir.name}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def save_one(self, *, frame=23, notes=2, dataset="CleanData pos0 2.45G"):
+        report = DiagnosticReport(
+            dataset_name=dataset,
+            dataset_path="/vol/clean",
+            frame_path=f"/vol/clean/t{frame:04d}.tif",
+            frame_number=frame,
+            frame_index=frame,
+            config_path="/c/CellLumen_Best.yaml",
+            config_name="CellLumen_Best.yaml",
+            total_detected_cells=30,
+            notes=[
+                DiagnosticNote(f"observation {index}", [DiagnosticCell("c", index, 1.0, 2.0, 3.0)])
+                for index in range(notes)
+            ],
+        )
+        return save_report(report)
+
+    def test_a_saved_report_shows_up_as_a_generated_file(self) -> None:
+        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+
+        target = self.save_one()
+        records = scan_diagnostic_reports()
+
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(record.path, target)
+        self.assertEqual(record.dataset, "CleanData pos0 2.45G")
+        self.assertEqual(record.frame, "23")
+        self.assertEqual(record.config_name, "CellLumen_Best.yaml")
+        self.assertEqual(record.location, "Diagnostics")
+        self.assertIn("2 labels", record.output_type)
+        self.assertGreater(record.size_bytes, 0)
+
+    def test_one_label_is_not_pluralised(self) -> None:
+        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+
+        self.save_one(notes=1)
+        self.assertIn("1 label", scan_diagnostic_reports()[0].output_type)
+
+    def test_reports_for_several_frames_are_listed_separately(self) -> None:
+        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+
+        self.save_one(frame=7)
+        self.save_one(frame=23)
+        frames = sorted(record.frame for record in scan_diagnostic_reports())
+        self.assertEqual(frames, ["23", "7"])
+
+    def test_an_unreadable_report_is_listed_rather_than_dropped(self) -> None:
+        """A corrupt file must still be visible so it can be deleted."""
+
+        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+
+        Path(self.temp_dir.name, "broken.json").write_text("{not json", encoding="utf-8")
+        records = scan_diagnostic_reports()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].output_type, "diagnostic")
+
+    def test_no_reports_yet_is_not_an_error(self) -> None:
+        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+
+        self.assertEqual(scan_diagnostic_reports(), [])
+
+    def test_deleting_a_report_removes_the_file(self) -> None:
+        from celluniverse_napari_app.output_storage import (
+            delete_stored_output,
+            scan_diagnostic_reports,
+        )
+
+        target = self.save_one()
+        delete_stored_output(scan_diagnostic_reports()[0])
+        self.assertFalse(target.exists())

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -518,6 +519,14 @@ class HomePage(QtWidgets.QWidget):
         if not records:
             return
         path = records[0].path
+        # Reveal and highlight the file itself. Opening the parent folder left
+        # the user to find one report among many by name.
+        if sys.platform == "darwin" and path.is_file():
+            try:
+                subprocess.Popen(["/usr/bin/open", "-R", str(path)])
+                return
+            except OSError:
+                pass
         target = path if path.is_dir() else path.parent
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(target)))
 
