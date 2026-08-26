@@ -13,10 +13,12 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from . import paths
+
 from .file_dialog_history import choose_directory, choose_open_file
 
-PROJECT_ROOT = Path("/Users/wangyiding/CellUniverse")
-DEFAULT_INTRACKTIVE_ROOT = PROJECT_ROOT / "inTRACKtive"
+PROJECT_ROOT = paths.project_root()
+DEFAULT_INTRACKTIVE_ROOT = paths.intracktive_root()
 DEFAULT_VIEWER_PORT = 5177
 DEFAULT_DATA_PORT = 8027
 DEFAULT_REMOTE_ZARR = "https://public.czbiohub.org/royerlab/zoo/Zebrafish/tracks_zebrafish_bundle.zarr/"

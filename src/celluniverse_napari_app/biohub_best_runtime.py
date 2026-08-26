@@ -9,11 +9,15 @@ from typing import Mapping
 
 import yaml
 
+from . import paths
+
 
 BEST_RESULTS_ENV = "CELL_GENESIS_BIOHUB_BEST_RESULTS_DIR"
-DEFAULT_BEST_RESULTS_DIR = Path(
-    "/Volumes/T9/🦠Cell Universe/🟣Output/⚡️CellLumen_AllRun🧪/"
-    "🟣Biohub_Kaggle_Data/Best"
+DEFAULT_BEST_RESULTS_DIR = (
+    paths.output_root()
+    / "⚡️CellLumen_AllRun🧪"
+    / "🟣Biohub_Kaggle_Data"
+    / "Best"
 )
 
 _BEST_CONFIG_PATTERN = re.compile(

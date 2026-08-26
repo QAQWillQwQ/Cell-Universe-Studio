@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
+from . import paths
 from .colors import ERROR_COLOR, GT_COLOR, frame_color_plan
 from .file_dialog_history import choose_directory, choose_open_file
 from .geometry import cell_center_zyx, make_all_rings
@@ -17,7 +18,7 @@ from .initial_state_tool import COLORMAP_OPTIONS, native_contrast_limits
 from .io import load_tif, read_cells, read_gt, resolve_frame_tif
 
 
-PROJECT_ROOT = Path("/Users/wangyiding/CellUniverse")
+PROJECT_ROOT = paths.project_root()
 DEFAULT_REAL_TIF_DIR = PROJECT_ROOT / "C++/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01"
 DEFAULT_GT_CSV = (
     PROJECT_ROOT

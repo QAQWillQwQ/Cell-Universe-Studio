@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from . import paths
 from .biohub_best_runtime import (
     BiohubBestError,
     BiohubSampleMismatchError,
@@ -218,9 +219,13 @@ AUTO_CONFIG_HISTORY_SETTINGS_KEY = "initial_state/recent_auto_configs"
 RECENT_TIFF_SETTINGS_KEY = "initial_state/recent_tiff_sources"
 RECENT_TIFF_LIMIT = 8
 DROSOPHILA_ANNOTATION_SETTINGS_KEY = "initial_state/drosophila_annotation_source"
-DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = Path(
-    "/Volumes/T9/🦠Cell Universe/💿Data/In_Use/"
-    "Developing Drosophila Melanogaster embryo 7.08G/01_GT/TRA/man_track.txt"
+DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = (
+    paths.data_root()
+    / "In_Use"
+    / "Developing Drosophila Melanogaster embryo 7.08G"
+    / "01_GT"
+    / "TRA"
+    / "man_track.txt"
 )
 
 
@@ -11295,7 +11300,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for parent in (default_path.parent, *default_path.parents):
             if parent.name.casefold() == "config":
                 return parent
-        fallback = Path("/Users/wangyiding/CellUniverse/C++/config")
+        fallback = paths.cpp_root() / "config"
         return fallback if fallback.is_dir() else default_path.parent
 
     def _set_annotation_source_path(self, path: Path, *, persist: bool = True) -> None:

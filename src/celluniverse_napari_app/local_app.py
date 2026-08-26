@@ -30,20 +30,25 @@ from .workspace_process import (
     following_workspace_number,
     reserve_workspace,
 )
+from . import paths
 from .visual_shell import PageGlassController, SharedWorkspaceSurface
 
 
-PROJECT_ROOT = Path("/Users/wangyiding/CellUniverse")
+PROJECT_ROOT = paths.project_root()
 NEXT_WORKSPACE_NUMBER_KEY = "multi_window/next_workspace_number"
 SHOWCASE_SCRIPT = PROJECT_ROOT / "C++/scripts/build_embryo_showcase_mp4.py"
-DEFAULT_TIF_DIR = Path("/Volumes/T9/🦠Cell Universe/🟣Output/Visualization/ALL_1~171_VISUAL_TIF")
-DEFAULT_LINEAGE_CSV = Path(
-    "/Volumes/T9/🦠Cell Universe/🟣Output/✅C.elegans_developing embryo_CorrectOutput 11.76G/"
-    "Yiding_Embryo_1~171_FinalLineageTree.csv"
+DEFAULT_TIF_DIR = paths.output_root() / "Visualization" / "ALL_1~171_VISUAL_TIF"
+DEFAULT_LINEAGE_CSV = (
+    paths.output_root()
+    / "✅C.elegans_developing embryo_CorrectOutput 11.76G"
+    / "Yiding_Embryo_1~171_FinalLineageTree.csv"
 )
 DEFAULT_GT_CSV = PROJECT_ROOT / "C++/config/embryo/ground_truth/embryo_FixedGroundTruth.csv"
-DEFAULT_VIDEO_OUTPUT = Path(
-    "/Volumes/T9/🦠Cell Universe/🟣Output/Visualization/demo_videos/embryo_showcase_app_export.mp4"
+DEFAULT_VIDEO_OUTPUT = (
+    paths.output_root()
+    / "Visualization"
+    / "demo_videos"
+    / "embryo_showcase_app_export.mp4"
 )
 
 

@@ -6,6 +6,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Mapping
 
+from . import paths
+
 
 DEFAULT_CONFIG_NAME = "C_elegans_DensityAuto_Best.yaml"
 BIOPHYSICS_CONFIG_NAME = "C.elegans_BioPhysicsRule.yaml"
@@ -74,7 +76,7 @@ def _runtime_from_app_contents(contents: Path) -> CellLumenRuntime:
     contents = _normalized_path(contents)
     config_dir = contents / "Resources" / "CellLumen" / "config"
     return CellLumenRuntime(
-        binary=contents / "Helpers" / "celluniverse",
+        binary=contents / "Helpers" / paths.executable_name("celluniverse"),
         default_config=config_dir / DEFAULT_CONFIG_NAME,
         fallback_config=config_dir / FALLBACK_CONFIG_NAME,
         initial_prior=config_dir / DEFAULT_INITIAL_PRIOR_NAME,
@@ -95,7 +97,7 @@ def _find_app_contents(*paths: Path) -> Path | None:
 
 def _runtime_from_development_tree(module_path: Path) -> CellLumenRuntime:
     studio_root = _normalized_path(module_path).parents[2]
-    cpp_root = studio_root.parent / "C++"
+    cpp_root = paths.resolve_cpp_root(studio_root)
     config_root = cpp_root / "config" / "C.elegans developing embryo"
     config_dir = config_root / "cell_Luminate_BestYaml"
     # Configuration housekeeping moved this frozen fallback out of BestYaml.
@@ -114,7 +116,7 @@ def _runtime_from_development_tree(module_path: Path) -> CellLumenRuntime:
         / "00_core_start_points"
     )
     return CellLumenRuntime(
-        binary=cpp_root / "build" / "celluniverse",
+        binary=cpp_root / "build" / paths.executable_name("celluniverse"),
         default_config=config_dir / DEFAULT_CONFIG_NAME,
         fallback_config=fallback_config,
         initial_prior=initial_dir / DEFAULT_INITIAL_PRIOR_NAME,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from . import paths
 from .models import OverlayOptions
 from .movie_pipeline import make_mp4
 from .overlays import bake_overlay_tif
@@ -10,8 +11,8 @@ from .render import parse_shape, render_synth_tif
 from .viewer import open_review_viewer
 
 
-DEFAULT_FIXED_GT = Path(
-    "/Users/wangyiding/CellUniverse/C++/config/embryo/ground_truth/embryo_FixedGroundTruth.csv"
+DEFAULT_FIXED_GT = (
+    paths.cpp_root() / "config" / "embryo" / "ground_truth" / "embryo_FixedGroundTruth.csv"
 )
 
 
@@ -60,7 +61,12 @@ def build_parser() -> argparse.ArgumentParser:
     movie.add_argument(
         "--manifest",
         type=Path,
-        default=Path("/Volumes/T9/🦠Cell Universe/🟣Output/Visualization/_audit_20260602/review_manifest_fixed_gt_0_174_20260602.csv"),
+        default=(
+            paths.output_root()
+            / "Visualization"
+            / "_audit_20260602"
+            / "review_manifest_fixed_gt_0_174_20260602.csv"
+        ),
     )
     movie.add_argument("--gt", type=Path, default=DEFAULT_FIXED_GT)
     movie.add_argument("--output", type=Path, required=True)

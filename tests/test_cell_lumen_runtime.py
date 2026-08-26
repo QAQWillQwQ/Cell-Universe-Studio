@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from celluniverse_napari_app.paths import executable_name
 from celluniverse_napari_app.native_runtime import (
     DEFAULT_CONFIG_NAME,
     DEFAULT_INITIAL_PRIOR_NAME,
@@ -21,7 +22,10 @@ class CellLumenRuntimeTests(unittest.TestCase):
             module_path = workspace / "Cell_Genesis_Studio" / "src" / "celluniverse_napari_app" / "native_runtime.py"
             runtime = discover_cell_lumen_runtime({}, module_path=module_path, argv0=workspace / "python")
 
-            self.assertEqual(runtime.binary, (workspace / "C++" / "build" / "celluniverse").resolve())
+            self.assertEqual(
+                runtime.binary,
+                (workspace / "C++" / "build" / executable_name("celluniverse")).resolve(),
+            )
             self.assertEqual(runtime.default_config.name, DEFAULT_CONFIG_NAME)
             self.assertEqual(runtime.fallback_config.name, FALLBACK_CONFIG_NAME)
             self.assertEqual(runtime.initial_prior.name, DEFAULT_INITIAL_PRIOR_NAME)
@@ -39,7 +43,10 @@ class CellLumenRuntimeTests(unittest.TestCase):
                 argv0=Path("/tmp/python"),
             )
 
-            self.assertEqual(runtime.binary, (contents / "Helpers" / "celluniverse").resolve())
+            self.assertEqual(
+                runtime.binary,
+                (contents / "Helpers" / executable_name("celluniverse")).resolve(),
+            )
             self.assertEqual(
                 runtime.default_config,
                 (contents / "Resources" / "CellLumen" / "config" / DEFAULT_CONFIG_NAME).resolve(),

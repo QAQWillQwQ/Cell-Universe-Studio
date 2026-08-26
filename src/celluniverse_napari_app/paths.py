@@ -1,0 +1,189 @@
+"""Resolve the project locations that differ between development machines.
+
+The macOS development tree keeps working exactly as before. Every resolver
+here ends at the original hardcoded default, so an unconfigured macOS
+checkout produces the same paths it produced when those literals lived in
+``local_app``, ``algorithm_monitor``, ``webgl_tracks`` and ``dataset_gallery``.
+A candidate is only accepted when it exists on disk, which keeps the macOS
+layout winning on the first probe instead of drifting to a Windows guess.
+
+Order for every resolver:
+
+1. an explicit ``CELL_GENESIS_*`` environment variable,
+2. a layout probe relative to this checkout,
+3. the original macOS literal.
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+import sys
+from pathlib import Path
+from typing import Mapping
+
+
+ENV_PROJECT_ROOT = "CELL_GENESIS_PROJECT_ROOT"
+ENV_CPP_ROOT = "CELL_GENESIS_CPP_ROOT"
+ENV_DATA_ROOT = "CELL_GENESIS_DATA_ROOT"
+ENV_OUTPUT_ROOT = "CELL_GENESIS_OUTPUT_ROOT"
+ENV_INTRACKTIVE_ROOT = "CELL_GENESIS_INTRACKTIVE_ROOT"
+
+# The original macOS development layout. These stay as the last resort so the
+# Mac laptop resolves identically with no environment configured.
+LEGACY_PROJECT_ROOT = Path("/Users/wangyiding/CellUniverse")
+LEGACY_DATA_ROOT = Path("/Volumes/T9/\U0001f9a0Cell Universe/\U0001f4bfData")
+LEGACY_OUTPUT_ROOT = Path("/Volumes/T9/\U0001f9a0Cell Universe/\U0001f7e3Output")
+
+# ``paths`` lives at <studio>/src/celluniverse_napari_app/paths.py.
+STUDIO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _from_environment(name: str) -> Path | None:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return None
+    return Path(value).expanduser().resolve(strict=False)
+
+
+def _first_existing(candidates) -> Path | None:
+    """Return the first candidate that exists, spelled exactly as built.
+
+    The candidate is deliberately not resolved. Resolving would rewrite a
+    symlinked checkout into its target, so a macOS tree whose ``C++`` or
+    ``inTRACKtive`` entry is a symlink would start reporting a different path
+    string than the literals this module replaced.
+    """
+
+    for candidate in candidates:
+        try:
+            if candidate.is_dir():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _candidate_cpp_roots(studio_root: Path):
+    """Yield plausible CellUniverse ``C++`` trees, macOS layout first."""
+
+    parent = studio_root.parent
+    # The macOS layout: ~/CellUniverse/{Cell_Genesis_Studio,C++}
+    yield parent / "C++"
+    # A vendored copy inside this checkout.
+    yield studio_root / "C++"
+    # A separately cloned algorithm repository beside the studio checkout, such
+    # as D:/Cell-Lumen-Universe_Cell-Tracking-in-3D/C++ next to
+    # D:/Cell_Genesis_Studio. Windows users clone the two repositories as peers
+    # rather than nesting one inside the other.
+    try:
+        siblings = sorted(entry for entry in parent.iterdir() if entry.is_dir())
+    except OSError:
+        return
+    for sibling in siblings:
+        if sibling == studio_root:
+            continue
+        yield sibling / "C++"
+
+
+def resolve_cpp_root(
+    studio_root: Path,
+    environ: Mapping[str, str] | None = None,
+) -> Path:
+    """Resolve the ``C++`` tree for one studio checkout.
+
+    Discovery is anchored on the caller's ``studio_root`` rather than on this
+    module's location so that ``native_runtime`` keeps honouring the synthetic
+    checkout paths its tests hand it. When nothing exists the macOS sibling
+    layout is still returned, which is what the previous code always built.
+    """
+
+    env = os.environ if environ is None else environ
+    value = env.get(ENV_CPP_ROOT, "").strip()
+    if value:
+        return Path(value).expanduser().resolve(strict=False)
+    found = _first_existing(_candidate_cpp_roots(studio_root))
+    if found is not None:
+        return found
+    return studio_root.parent / "C++"
+
+
+@functools.lru_cache(maxsize=None)
+def _located_cpp_root() -> Path | None:
+    """Return a configured or discovered ``C++`` tree, or None when absent."""
+
+    override = _from_environment(ENV_CPP_ROOT)
+    if override is not None:
+        return override
+    return _first_existing(_candidate_cpp_roots(STUDIO_ROOT))
+
+
+@functools.lru_cache(maxsize=None)
+def cpp_root() -> Path:
+    """Locate the read only CellUniverse C++ source and config tree."""
+
+    located = _located_cpp_root()
+    if located is not None:
+        return located
+    return project_root() / "C++"
+
+
+@functools.lru_cache(maxsize=None)
+def project_root() -> Path:
+    """Locate the CellUniverse work tree that contains ``C++`` and helpers.
+
+    The work tree is the parent of the ``C++`` checkout. On macOS that is
+    ``~/CellUniverse``; on a Windows machine that clones the algorithm
+    repository as a peer it is that repository's own root. Deriving it from
+    the located ``C++`` tree keeps both layouts consistent without asking for
+    a second environment variable.
+    """
+
+    override = _from_environment(ENV_PROJECT_ROOT)
+    if override is not None:
+        return override
+    located = _located_cpp_root()
+    if located is not None:
+        return located.parent
+    return LEGACY_PROJECT_ROOT
+
+
+@functools.lru_cache(maxsize=None)
+def data_root() -> Path:
+    """Locate the dataset gallery library root."""
+
+    override = _from_environment(ENV_DATA_ROOT)
+    if override is not None:
+        return override
+    return LEGACY_DATA_ROOT
+
+
+@functools.lru_cache(maxsize=None)
+def output_root() -> Path:
+    """Locate the external results drive that holds run outputs."""
+
+    override = _from_environment(ENV_OUTPUT_ROOT)
+    if override is not None:
+        return override
+    return LEGACY_OUTPUT_ROOT
+
+
+@functools.lru_cache(maxsize=None)
+def intracktive_root() -> Path:
+    """Locate the local inTRACKtive frontend checkout."""
+
+    override = _from_environment(ENV_INTRACKTIVE_ROOT)
+    if override is not None:
+        return override
+    found = _first_existing(
+        (STUDIO_ROOT.parent / "inTRACKtive", STUDIO_ROOT / "inTRACKtive")
+    )
+    if found is not None:
+        return found
+    return LEGACY_PROJECT_ROOT / "inTRACKtive"
+
+
+def executable_name(stem: str) -> str:
+    """Return a platform correct executable filename for a bare stem."""
+
+    return f"{stem}.exe" if sys.platform == "win32" else stem

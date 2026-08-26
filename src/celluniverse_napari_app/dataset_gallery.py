@@ -11,6 +11,7 @@ import uuid
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from . import paths
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -29,7 +30,7 @@ LAST_LOCAL_DATASET_KEY = "dataset_gallery/last_local_dataset_directory"
 PREVIEW_CACHE_VERSION = 3
 SMOOTH_PREVIEW_ROOT = Path(__file__).resolve().parent / "resources/cell_background/gallery"
 
-DATA_ROOT = Path("/Volumes/T9/🦠Cell Universe/💿Data")
+DATA_ROOT = paths.data_root()
 ZEBRAFISH_ROOT = (
     DATA_ROOT / "Zebrafish Embryo_Biohub - Cell Tracking During Development"
 )
