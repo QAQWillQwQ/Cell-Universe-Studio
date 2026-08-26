@@ -889,9 +889,21 @@ class GlassTitleLabel(QtWidgets.QLabel):
 
 
 class CellUniverseLocalApp(QtWidgets.QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, workspace_number: int | None = None) -> None:
         super().__init__()
-        self.setWindowTitle("Cell Genesis Studio")
+        # Extra windows are the same application, not a stripped down editor.
+        # They used to be a bare InitialStateBuilder with no navigation, so
+        # reaching another dataset meant dragging a TIFF in by hand.
+        self.workspace_number = None if workspace_number is None else int(workspace_number)
+        self._workspace_id = (
+            "main" if self.workspace_number is None else f"window_{self.workspace_number}"
+        )
+        self._process_exit_started = False
+        self.setWindowTitle(
+            "Cell Genesis Studio"
+            if self.workspace_number is None
+            else f"Cell Genesis Studio · Window {self.workspace_number}"
+        )
         self.resize(1680, 1040)
         self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
         self.settings.setValue(NEXT_WORKSPACE_NUMBER_KEY, 2)
@@ -939,7 +951,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def _build_initializer_panel(self) -> QtWidgets.QWidget:
         from .initial_state_tool import InitialStateBuilder
 
-        builder = InitialStateBuilder(settings=self.settings, workspace_id="main")
+        builder = InitialStateBuilder(
+            settings=self.settings,
+            workspace_id=self._workspace_id,
+        )
         builder.newViewerRequested.connect(self._open_new_initializer_window)
         return builder
 
@@ -1086,6 +1101,17 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._remove_top_navigation_glass()
         self._page_glass.remove_all()
         super().closeEvent(event)
+        if self.workspace_number is not None and not self._process_exit_started:
+            # Each extra window is its own process, so the last thing it does
+            # is stop that process rather than leaving it idling headless.
+            self._process_exit_started = True
+            print(
+                f"[workspace {self.workspace_number}] close approved; stopping the window",
+                flush=True,
+            )
+            app = QtWidgets.QApplication.instance()
+            if app is not None:
+                QtCore.QTimer.singleShot(0, lambda: app.exit(0))
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

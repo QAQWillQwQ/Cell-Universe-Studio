@@ -337,3 +337,54 @@ class ToolbarHeightTests(unittest.TestCase):
         finally:
             window.close()
             window.deleteLater()
+
+
+class ExtraWindowTests(unittest.TestCase):
+    """An extra 3D window is the whole app, not a bare editor.
+
+    It used to be a StandaloneInitializerWindow holding only the builder, so
+    it had no navigation and the only way to reach another dataset was to
+    drag a TIFF onto it.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_window(self, number=None):
+        from celluniverse_napari_app.local_app import CellUniverseLocalApp
+
+        window = CellUniverseLocalApp(workspace_number=number)
+        self.addCleanup(window.deleteLater)
+        return window
+
+    def test_extra_window_has_every_page_tab(self) -> None:
+        window = self.make_window(3)
+        self.assertEqual(
+            set(window.nav_buttons),
+            {"home", "gallery", "initializer", "monitor", "webgl_tracks", "video"},
+        )
+
+    def test_extra_window_can_reach_the_gallery(self) -> None:
+        window = self.make_window(3)
+        self.assertIsNotNone(window.open_page("gallery"))
+
+    def test_extra_window_keeps_its_own_draft_identity(self) -> None:
+        """Two windows editing the same dataset must not share a recovery file."""
+
+        window = self.make_window(3)
+        self.assertEqual(window._workspace_id, "window_3")
+        self.assertEqual(self.make_window()._workspace_id, "main")
+
+    def test_extra_window_is_titled_by_its_number(self) -> None:
+        self.assertEqual(
+            self.make_window(4).windowTitle(), "Cell Genesis Studio · Window 4"
+        )
+        self.assertEqual(self.make_window().windowTitle(), "Cell Genesis Studio")
+
+    def test_only_home_and_initializer_are_built_up_front(self) -> None:
+        """The heavy pages stay lazy, which is what keeps an extra window cheap."""
+
+        window = self.make_window(3)
+        self.assertEqual(set(window.page_keys), {"home", "initializer"})
+        self.assertIn("webgl_tracks", window.page_factories)
