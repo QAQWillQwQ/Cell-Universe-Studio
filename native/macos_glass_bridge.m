@@ -345,7 +345,9 @@ int CGSInstallGlass(void *nativeView,
                     // material and defeat the whole effect.
                     window.opaque = NO;
                     window.backgroundColor = NSColor.clearColor;
-                    window.titlebarAppearsTransparent = YES;
+                    // The titlebar keeps its own standard material. Making it
+                    // transparent as well left the title text with nothing
+                    // behind it and it became hard to read.
                 }
             }
 

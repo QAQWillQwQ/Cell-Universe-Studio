@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
+
 from PyQt5 import QtCore, QtWidgets
 
+from .liquid_glass import widget_uses_dark_glass
 from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy, set_native_glass_state
 
 
@@ -48,21 +51,42 @@ class DialogGlassManager(QtCore.QObject):
         popup.setObjectName(popup.objectName() or "AppLiquidGlassDialog")
 
     @staticmethod
+    def _popup_tint_alpha(default: float) -> float:
+        """How milky the glass reads. Tunable by eye without a rebuild.
+
+        There is no public blur radius or thickness on NSGlassEffectView, so
+        the tint is the only real lever for how substantial the material
+        looks. The system HUDs carry a clear grey cast, and that cast is also
+        what keeps their text legible over an arbitrary desktop. Too little
+        and the glass looks thin and the label fights the backdrop, too much
+        and it goes back to being a plate.
+        """
+
+        raw = os.environ.get("CELL_GENESIS_POPUP_TINT", "").strip()
+        if not raw:
+            return default
+        try:
+            return min(1.0, max(0.0, float(raw)))
+        except ValueError:
+            return default
+
+    @staticmethod
     def _install(popup: QtWidgets.QWidget) -> None:
         if int(popup.property("nativeGlassResult") or 0) in (1, 2):
             return
         menu = isinstance(popup, QtWidgets.QMenu)
-        # Clear is the thinner of the two public glass styles and is what the
-        # system volume and brightness HUDs read like. The tint is kept very
-        # low as well: anything heavier turns the material into a plate and
-        # the blurred backdrop stops showing through.
+        dark = widget_uses_dark_glass(popup)
+        # Neutral grey the way the system HUDs are tinted, not the purple the
+        # in window panels use. A coloured cast reads as a filter laid over
+        # the desktop rather than as glass sitting in front of it.
+        tint = (0.10, 0.11, 0.13) if dark else (0.88, 0.90, 0.94)
         result = apply_macos_vibrancy(
             popup,
             corner_radius=12.0 if menu else 16.0,
-            tint_red=0.20,
-            tint_green=0.10,
-            tint_blue=0.30,
-            tint_alpha=0.03 if menu else 0.04,
+            tint_red=tint[0],
+            tint_green=tint[1],
+            tint_blue=tint[2],
+            tint_alpha=DialogGlassManager._popup_tint_alpha(0.14 if menu else 0.17),
             clear_style=True,
             behind_window=True,
         )
