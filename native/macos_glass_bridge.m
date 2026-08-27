@@ -366,6 +366,15 @@ int CGSInstallGlass(void *nativeView,
                 blur.layer.cornerRadius = radius;
                 blur.layer.masksToBounds = YES;
                 blur.layer.backgroundColor = tint.CGColor;
+                if (behindWindow) {
+                    // A popup sits under the system titlebar, and rounding the
+                    // material's top corners pulled them inward and exposed the
+                    // square titlebar behind, which read as a notch at each
+                    // side. Meet the titlebar flush and round only the bottom,
+                    // where the window itself is rounded.
+                    blur.layer.maskedCorners =
+                        kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+                }
 
                 NSGlassEffectView *glass =
                     [[NSGlassEffectView alloc] initWithFrame:blur.bounds];
@@ -375,7 +384,11 @@ int CGSInstallGlass(void *nativeView,
                 glass.style = clearStyle ? NSGlassEffectViewStyleClear
                                          : NSGlassEffectViewStyleRegular;
                 glass.appearance = requestedAppearance;
-                glass.cornerRadius = radius;
+                // The glass paints its own rounded shape, so a popup asks for
+                // square corners and takes its bottom rounding from the blur
+                // layer's mask above. Otherwise it would round all four again
+                // and put the notch straight back.
+                glass.cornerRadius = behindWindow ? 0.0 : radius;
                 glass.tintColor = tint;
                 // NSGlassEffectView is documented as a container for one
                 // content view. Supplying a transparent content plane keeps
@@ -400,6 +413,10 @@ int CGSInstallGlass(void *nativeView,
                 vibrancy.wantsLayer = YES;
                 vibrancy.layer.cornerRadius = radius;
                 vibrancy.layer.masksToBounds = YES;
+                if (behindWindow) {
+                    vibrancy.layer.maskedCorners =
+                        kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+                }
                 vibrancy.layer.backgroundColor = tint.CGColor;
                 effect = vibrancy;
                 materialKind = 1;
