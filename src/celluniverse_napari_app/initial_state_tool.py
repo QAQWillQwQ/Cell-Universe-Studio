@@ -1449,6 +1449,7 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
     all_vertices: list[np.ndarray] = []
     all_faces: list[np.ndarray] = []
     all_values: list[np.ndarray] = []
+    degenerate_label_ids: list[int] = []
     vertex_offset = 0
     for group_index, label_id_value in enumerate(sidecar.group_label_ids):
         label_id = int(label_id_value)
@@ -1574,7 +1575,17 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
                     )
                     group_field[disconnected_positive] = finite_floor
         if not np.any(group_field > 0.0):
-            raise ValueError(f"FineShape V3 label {label_id} has no positive continuous field.")
+            # A crowded late frame can leave one instance whose continuous
+            # field is entirely non-positive, for example after the positive
+            # component filter above drops everything that never reached an
+            # accepted center. Raising here used to abort the whole frame, so a
+            # single degenerate instance out of several hundred returned zero
+            # triangles and the viewer fell back to drawing only Cell Lumen
+            # shells. Skipping just that instance keeps every other measured
+            # body renderable; the case where no instance at all survives is
+            # still a real failure and is reported after the loop.
+            degenerate_label_ids.append(label_id)
+            continue
         outside_value = min(float(np.nanmin(group_field)), -float(refined_spacing.max()))
         padded = np.pad(group_field, 1, mode="constant", constant_values=outside_value)
         vertices, faces, _normals, _values = marching_cubes(
@@ -1596,6 +1607,21 @@ def build_fine_topology_instance_continuous_bound_v3_surface_mesh(
         all_faces.append(faces)
         all_values.append(values)
         vertex_offset += len(vertices)
+
+    if degenerate_label_ids and not all_vertices:
+        raise ValueError(
+            "FineShape V3 produced no positive continuous field for any label: "
+            + ", ".join(str(value) for value in degenerate_label_ids)
+        )
+    if degenerate_label_ids:
+        print(
+            "FineShape V3 surface skipped "
+            f"{len(degenerate_label_ids)} instance(s) without a positive "
+            f"continuous field: "
+            + ", ".join(str(value) for value in degenerate_label_ids[:16])
+            + ("..." if len(degenerate_label_ids) > 16 else ""),
+            flush=True,
+        )
 
     return FineTopologySurfaceMesh(
         vertices=np.concatenate(all_vertices),

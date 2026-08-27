@@ -105,7 +105,7 @@ static NSColor *CGSGlassTint(double red,
 
 __attribute__((visibility("default")))
 int CGSGlassBridgeVersion(void) {
-    return 8;
+    return 9;
 }
 
 __attribute__((visibility("default")))
@@ -298,7 +298,8 @@ int CGSInstallGlass(void *nativeView,
                     double blue,
                     double alpha,
                     int darkAppearance,
-                    int clearStyle) {
+                    int clearStyle,
+                    int behindWindow) {
     if (nativeView == NULL || ![NSThread isMainThread]) {
         return 0;
     }
@@ -327,6 +328,27 @@ int CGSInstallGlass(void *nativeView,
             NSView *effect = nil;
             int materialKind = 0;
 
+            // Within window blending only blurs what sits behind the material
+            // inside its own window. That is right for a panel floating over
+            // the 3D canvas, and useless for a popup, whose own window has
+            // nothing behind it: the material has no image to refract and
+            // renders as a flat plate. Popups ask for behind window instead,
+            // which is what the system volume and brightness HUDs use.
+            NSVisualEffectBlendingMode blending =
+                behindWindow ? NSVisualEffectBlendingModeBehindWindow
+                             : NSVisualEffectBlendingModeWithinWindow;
+            if (behindWindow) {
+                NSWindow *window = host.window;
+                if (window != nil) {
+                    // A decorated NSWindow is opaque and paints its own
+                    // background, which would sit between the desktop and the
+                    // material and defeat the whole effect.
+                    window.opaque = NO;
+                    window.backgroundColor = NSColor.clearColor;
+                    window.titlebarAppearsTransparent = YES;
+                }
+            }
+
             if (@available(macOS 26.0, *)) {
                 // NSGlassEffectView can report success but remain optically
                 // clear above Qt/Vispy OpenGL content. Keep a real
@@ -336,7 +358,7 @@ int CGSInstallGlass(void *nativeView,
                     [[CGSPassThroughVisualEffectView alloc] initWithFrame:host.frame];
                 blur.material = NSVisualEffectMaterialHUDWindow;
                 blur.appearance = requestedAppearance;
-                blur.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+                blur.blendingMode = blending;
                 blur.state = NSVisualEffectStateActive;
                 blur.wantsLayer = YES;
                 blur.layer.cornerRadius = radius;
@@ -371,7 +393,7 @@ int CGSInstallGlass(void *nativeView,
                     [[CGSPassThroughVisualEffectView alloc] initWithFrame:host.frame];
                 vibrancy.material = NSVisualEffectMaterialHUDWindow;
                 vibrancy.appearance = requestedAppearance;
-                vibrancy.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+                vibrancy.blendingMode = blending;
                 vibrancy.state = NSVisualEffectStateActive;
                 vibrancy.wantsLayer = YES;
                 vibrancy.layer.cornerRadius = radius;

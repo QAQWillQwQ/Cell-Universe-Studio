@@ -64,6 +64,7 @@ class DialogGlassManager(QtCore.QObject):
             tint_blue=0.30,
             tint_alpha=0.03 if menu else 0.04,
             clear_style=True,
+            behind_window=True,
         )
         set_native_glass_state(popup, result)
 
