@@ -105,7 +105,7 @@ static NSColor *CGSGlassTint(double red,
 
 __attribute__((visibility("default")))
 int CGSGlassBridgeVersion(void) {
-    return 7;
+    return 8;
 }
 
 __attribute__((visibility("default")))
@@ -297,7 +297,8 @@ int CGSInstallGlass(void *nativeView,
                     double green,
                     double blue,
                     double alpha,
-                    int darkAppearance) {
+                    int darkAppearance,
+                    int clearStyle) {
     if (nativeView == NULL || ![NSThread isMainThread]) {
         return 0;
     }
@@ -344,7 +345,11 @@ int CGSInstallGlass(void *nativeView,
 
                 NSGlassEffectView *glass =
                     [[NSGlassEffectView alloc] initWithFrame:blur.bounds];
-                glass.style = NSGlassEffectViewStyleRegular;
+                // Clear is the thinner of the two public styles and is what
+                // the system HUDs read like. Regular sits closer to an opaque
+                // plate, which is why the app's popups looked barely glassy.
+                glass.style = clearStyle ? NSGlassEffectViewStyleClear
+                                         : NSGlassEffectViewStyleRegular;
                 glass.appearance = requestedAppearance;
                 glass.cornerRadius = radius;
                 glass.tintColor = tint;

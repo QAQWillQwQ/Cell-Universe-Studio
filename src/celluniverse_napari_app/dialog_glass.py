@@ -52,13 +52,18 @@ class DialogGlassManager(QtCore.QObject):
         if int(popup.property("nativeGlassResult") or 0) in (1, 2):
             return
         menu = isinstance(popup, QtWidgets.QMenu)
+        # Clear is the thinner of the two public glass styles and is what the
+        # system volume and brightness HUDs read like. The tint is kept very
+        # low as well: anything heavier turns the material into a plate and
+        # the blurred backdrop stops showing through.
         result = apply_macos_vibrancy(
             popup,
             corner_radius=12.0 if menu else 16.0,
             tint_red=0.20,
             tint_green=0.10,
             tint_blue=0.30,
-            tint_alpha=0.08 if menu else 0.10,
+            tint_alpha=0.03 if menu else 0.04,
+            clear_style=True,
         )
         set_native_glass_state(popup, result)
 

@@ -67,6 +67,7 @@ def _load_bridge(widget: QtWidgets.QWidget):
             ctypes.c_double,
             ctypes.c_double,
             ctypes.c_int,
+            ctypes.c_int,
         ]
         bridge.CGSInstallGlass.restype = ctypes.c_int
         bridge.CGSRemoveGlass.argtypes = [ctypes.c_void_p]
@@ -76,7 +77,7 @@ def _load_bridge(widget: QtWidgets.QWidget):
         bridge.CGSDumpGlassDiagnostics.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         bridge.CGSDumpGlassDiagnostics.restype = None
         version = int(bridge.CGSGlassBridgeVersion())
-        if version != 7:
+        if version != 8:
             raise RuntimeError(f"unsupported bridge ABI version {version}")
     except Exception as exc:
         _report(widget, f"result=0 {type(exc).__name__}: {exc}")
@@ -116,6 +117,7 @@ def apply_macos_vibrancy(
     tint_blue: float = 0.36,
     tint_alpha: float = 0.16,
     dark_theme: bool | None = None,
+    clear_style: bool = False,
 ) -> int:
     """Install Cocoa glass and return 2=glass, 1=blur, or 0=failure.
 
@@ -152,6 +154,7 @@ def apply_macos_vibrancy(
                 float(tint_blue),
                 float(tint_alpha),
                 int(resolved_dark_theme),
+                int(bool(clear_style)),
             )
         )
         if result == 2:

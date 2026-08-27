@@ -1157,7 +1157,11 @@ def stylesheet(theme: Theme) -> str:
 
     QDialog[appLiquidGlass="true"][nativeGlassActive="true"],
     QMessageBox[appLiquidGlass="true"][nativeGlassActive="true"] {{
-        background: rgba(20, 13, 38, 20);
+        /* Nothing at all from Qt once the Cocoa material is up. Even an eight
+           percent fill sits between the glass and the eye and is enough to
+           flatten the refraction the material is doing underneath. */
+        background: transparent;
+        border-color: rgba(255, 255, 255, 90);
     }}
 
     QMessageBox[appLiquidGlass="true"] QLabel {{

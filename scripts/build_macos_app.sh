@@ -335,7 +335,7 @@ library_path = os.path.abspath(sys.argv[1])
 bridge = ctypes.CDLL(library_path)
 bridge.CGSGlassBridgeVersion.argtypes = []
 bridge.CGSGlassBridgeVersion.restype = ctypes.c_int
-if bridge.CGSGlassBridgeVersion() != 7:
+if bridge.CGSGlassBridgeVersion() != 8:
     raise SystemExit("The native macOS glass bridge returned an unexpected ABI version.")
 for symbol in (
     "CGSSystemUsesDarkAppearance",
