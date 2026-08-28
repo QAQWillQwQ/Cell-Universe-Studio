@@ -12844,12 +12844,44 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if imported > 0:
                 render_started = time.perf_counter()
                 self.open_napari_adjuster()
-                self._update_busy_dialog("Finalizing editable ellipsoid shells, centers, and reference squares...")
-                self._refresh_background_ring_layer()
-                self._sync_center_point_layer(self._layer_scale())
-                self._sync_annotation_center_layer(self._layer_scale())
-                self._raise_interaction_point_layers()
-                self.set_interaction_mode("edit")
+                # Each of these was silent, and on a late frame with hundreds
+                # of cells and tens of thousands of annotation points the last
+                # thing the user saw was one Finalizing line while the app sat
+                # there for many seconds. Name every step and say how big it
+                # is, so the wait always has something moving behind it.
+                scale = self._layer_scale()
+                annotation_total = len(self._annotation_centers_zyx)
+                steps = (
+                    (
+                        f"Drawing ellipsoid shells for {imported} cells...",
+                        self._refresh_background_ring_layer,
+                    ),
+                    (
+                        f"Placing {imported} editable cell centers...",
+                        lambda: self._sync_center_point_layer(scale),
+                    ),
+                    (
+                        f"Placing {annotation_total} reference annotation points..."
+                        if annotation_total
+                        else "No reference annotations to place...",
+                        lambda: self._sync_annotation_center_layer(scale),
+                    ),
+                    (
+                        "Ordering interaction layers...",
+                        self._raise_interaction_point_layers,
+                    ),
+                    (
+                        "Switching to edit mode...",
+                        lambda: self.set_interaction_mode("edit"),
+                    ),
+                )
+                for step_index, (message, action) in enumerate(steps, start=1):
+                    self._update_busy_dialog(f"[{step_index}/{len(steps)}] {message}")
+                    step_started = time.perf_counter()
+                    action()
+                    self._append_auto_log(
+                        f"  {message} done in {time.perf_counter() - step_started:.2f}s"
+                    )
                 self._append_auto_log(
                     f"Napari editable layers finished in {time.perf_counter() - render_started:.3f}s."
                 )
