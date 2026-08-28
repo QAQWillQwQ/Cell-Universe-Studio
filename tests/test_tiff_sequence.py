@@ -1567,3 +1567,90 @@ class GalleryDatasetSwitchRepaintTests(unittest.TestCase):
         finally:
             editor.close()
             editor.deleteLater()
+
+class SliceIndexMappingTests(unittest.TestCase):
+    """Raw TIFF slice index is not Napari's step index on an anisotropic stack.
+
+    C. elegans has voxel_z 7 and 35 slices. Passing the raw index straight
+    through made the slider cover world 0..34, about the first five slices, so
+    every cell in the middle of the stack was unreachable and only the end of
+    the slider showed anything.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_editor(self, *, voxel_z=7.0):
+        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="zmap")
+        editor.voxel_z.setValue(voxel_z)
+        self.addCleanup(editor.deleteLater)
+        return editor
+
+    @staticmethod
+    def dims(step, *, start=0.0, stop=245.0, ndim=3):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            range=[(start, stop, step)] * ndim,
+            current_step=(0,) * ndim,
+        )
+
+    def test_world_step_of_one_scales_the_raw_index(self) -> None:
+        """The failing case: a layer with z step 1 next to a 7x volume."""
+
+        editor = self.make_editor()
+        dims = self.dims(1.0)
+        self.assertEqual(editor._napari_z_step_for_slice(dims, 0, 0), 0)
+        self.assertEqual(editor._napari_z_step_for_slice(dims, 0, 17), 119)
+        self.assertEqual(editor._napari_z_step_for_slice(dims, 0, 34), 238)
+
+    def test_matching_step_leaves_the_index_alone(self) -> None:
+        editor = self.make_editor()
+        dims = self.dims(7.0)
+        self.assertEqual(editor._napari_z_step_for_slice(dims, 0, 17), 17)
+        self.assertEqual(editor._napari_z_step_for_slice(dims, 0, 34), 34)
+
+    def test_isotropic_data_is_unaffected(self) -> None:
+        editor = self.make_editor(voxel_z=1.0)
+        dims = self.dims(1.0)
+        self.assertEqual(editor._napari_z_step_for_slice(dims, 0, 21), 21)
+
+    def test_round_trip_returns_the_same_slice(self) -> None:
+        editor = self.make_editor()
+        for step in (1.0, 7.0, 0.5):
+            dims = self.dims(step)
+            for raw in (0, 1, 17, 34):
+                mapped = editor._napari_z_step_for_slice(dims, 0, raw)
+                self.assertEqual(
+                    editor._napari_slice_for_z_step(dims, 0, mapped),
+                    raw,
+                    f"step={step} raw={raw}",
+                )
+
+    def test_middle_of_the_stack_is_reachable(self) -> None:
+        """The whole point: slice 17 of 35 must be addressable."""
+
+        editor = self.make_editor()
+        dims = self.dims(1.0)
+        reachable = {
+            editor._napari_slice_for_z_step(
+                dims, 0, editor._napari_z_step_for_slice(dims, 0, raw)
+            )
+            for raw in range(35)
+        }
+        self.assertEqual(reachable, set(range(35)))
+
+    def test_unusable_range_falls_back_to_the_raw_index(self) -> None:
+        from types import SimpleNamespace
+
+        editor = self.make_editor()
+        broken = SimpleNamespace(range=None, current_step=(0, 0, 0))
+        self.assertEqual(editor._napari_z_step_for_slice(broken, 0, 12), 12)
+        self.assertEqual(editor._napari_slice_for_z_step(broken, 0, 12), 12)

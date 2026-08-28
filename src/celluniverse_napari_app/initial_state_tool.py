@@ -9843,7 +9843,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
             current_step = tuple(getattr(dims, "current_step", ()))
             if len(current_step) >= 3:
-                dims.set_current_step(len(current_step) - 3, int(z_index))
+                z_axis = len(current_step) - 3
+                dims.set_current_step(
+                    z_axis, self._napari_z_step_for_slice(dims, z_axis, int(z_index))
+                )
         self._pending_segmentation_jump = None
         return True
 
@@ -16416,11 +16419,46 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # Z voxel size can look like hundreds of slices. The editor must use
         # the untouched TIFF array depth instead.
         maximum = max(0, int(self.volume.shape[-3]) - 1)
-        value = min(max(0, int(round(float(current_step[z_axis])))), maximum)
+        raw_slice = self._napari_slice_for_z_step(
+            dims, z_axis, float(current_step[z_axis])
+        )
+        value = min(max(0, raw_slice), maximum)
         self.slice_slider.blockSignals(True)
         self.slice_slider.setRange(0, maximum)
         self.slice_slider.setValue(value)
         self.slice_slider.blockSignals(False)
+
+    def _napari_z_step_for_slice(self, dims, z_axis: int, slice_index: int) -> int:
+        """Convert a raw TIFF slice index into Napari's step index.
+
+        Napari counts steps in world units, so on an anisotropic stack a raw
+        slice index is not a step index. C. elegans has voxel_z 7, which made
+        the 35 position slider cover world 0..34, roughly the first five raw
+        slices, so the cells in the middle of the stack were unreachable and
+        only the very end of the slider showed anything.
+        """
+
+        voxel_z = float(self.voxel_z.value()) or 1.0
+        world = float(slice_index) * voxel_z
+        try:
+            start, _stop, step = tuple(dims.range[z_axis])[:3]
+            step = float(step) or 1.0
+            return int(round((world - float(start)) / step))
+        except (AttributeError, IndexError, TypeError, ValueError):
+            # Without a usable range the raw index is the best guess, which is
+            # also exactly what every caller used to do unconditionally.
+            return int(slice_index)
+
+    def _napari_slice_for_z_step(self, dims, z_axis: int, step_index: int) -> int:
+        """Inverse of _napari_z_step_for_slice, for reading the slider back."""
+
+        voxel_z = float(self.voxel_z.value()) or 1.0
+        try:
+            start, _stop, step = tuple(dims.range[z_axis])[:3]
+            world = float(start) + float(step_index) * (float(step) or 1.0)
+            return int(round(world / voxel_z))
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return int(step_index)
 
     def _on_slice_slider_changed(self, value: int) -> None:
         if self.napari_viewer is None:
@@ -16429,7 +16467,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         current_step = tuple(getattr(dims, "current_step", ()))
         if len(current_step) < 3:
             return
-        dims.set_current_step(len(current_step) - 3, int(value))
+        z_axis = len(current_step) - 3
+        dims.set_current_step(
+            z_axis, self._napari_z_step_for_slice(dims, z_axis, int(value))
+        )
 
     def _hide_napari_dimension_controls(self) -> bool:
         """Compatibility helper used when the embedded viewer is in 3D."""
