@@ -5893,6 +5893,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._segmentation_gt_opacity = 0.42
         self._segmentation_gt_visible = True
         self._mesh_edges_visible = True
+        self._fine_shape_contour_width = 2
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
             "segmentation"
         )
@@ -13185,6 +13186,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer.editable = False
         self._set_layer_mode(layer, "pan_zoom")
         self._set_layer_attr_if_changed(layer, "visible", True)
+        self._sync_fine_shape_slice_style()
 
         surface_loaded = False
         if spec is not None and spec.surface_enabled:
@@ -13410,6 +13412,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._set_layer_attr_if_changed(surface_layer, "visible", True)
                 self.fine_shape_surface_color_button.setEnabled(True)
                 self._apply_fine_shape_wireframe_style(surface_layer)
+                self._sync_fine_shape_slice_style()
                 self._refresh_edges_row_enabled()
                 self._sync_compact_display_toggle(
                     self.segmentation_visibility_button,
@@ -16395,8 +16398,51 @@ class InitialStateBuilder(QtWidgets.QWidget):
             connect(self._update_napari_dimension_controls)
             self._napari_ndisplay_event_viewer = self.napari_viewer
 
+    def _sync_fine_shape_slice_style(self) -> None:
+        """Give 2D a real per slice boundary for every cell.
+
+        The triangle surface is a hollow mesh, so slicing it leaves only the
+        fragments where triangles happen to cross the plane, which is the
+        scattered red debris rather than an outline. The instance mask is a
+        Labels layer though, and Labels can draw a contour instead of a fill,
+        which traces every cell exactly where it meets this Z plane. So 2D
+        shows the traced mask and hides the mesh shards, and 3D goes back to
+        the solid mask plus the mesh.
+        """
+
+        if self.napari_viewer is None:
+            return
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        ndisplay = int(getattr(getattr(self.napari_viewer, "dims", None), "ndisplay", 3) or 3)
+        slicing = ndisplay == 2
+
+        if FINE_SHAPE_LAYER_NAME in layers:
+            layer = layers[FINE_SHAPE_LAYER_NAME]
+            try:
+                layer.contour = int(self._fine_shape_contour_width) if slicing else 0
+            except (AttributeError, TypeError, ValueError):
+                # Older Napari Labels layers have no contour. The filled mask
+                # still slices correctly, it just cannot be reduced to an
+                # outline, so leave it as it is rather than failing the switch.
+                pass
+
+        if FINE_SHAPE_SURFACE_LAYER_NAME in layers:
+            # Only hide it for slicing. Whether it is shown in 3D stays the
+            # Faces row's decision, so never force it back on here.
+            if slicing:
+                self._set_layer_attr_if_changed(
+                    layers[FINE_SHAPE_SURFACE_LAYER_NAME], "visible", False
+                )
+            elif bool(self.fine_shape_visibility_button.isChecked()):
+                self._set_layer_attr_if_changed(
+                    layers[FINE_SHAPE_SURFACE_LAYER_NAME], "visible", True
+                )
+
     def _update_napari_dimension_controls(self, event=None) -> bool:
         """Use Studio's compact Z slice bar instead of duplicate native axes."""
+        self._sync_fine_shape_slice_style()
         dims_widget = self._napari_dimension_widget()
         if dims_widget is None:
             return False

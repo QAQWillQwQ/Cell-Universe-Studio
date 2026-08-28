@@ -374,3 +374,95 @@ class EdgesSwitchTests(unittest.TestCase):
         editor.toggle_segmentation_ground_truth()
 
         self.assertAlmostEqual(float(surface.opacity), 0.65)
+
+
+class FineShapeSliceStyleTests(unittest.TestCase):
+    """2D needs a traced boundary, not the shards of a hollow mesh.
+
+    Slicing a triangle surface only keeps the fragments where triangles cross
+    the plane, which is scattered debris rather than an outline. The instance
+    mask is a Labels layer and Labels can draw a contour, so that is what 2D
+    shows instead.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_editor(self, *, ndisplay):
+        from types import SimpleNamespace
+
+        from celluniverse_napari_app.initial_state_tool import (
+            FINE_SHAPE_LAYER_NAME,
+            FINE_SHAPE_SURFACE_LAYER_NAME,
+            InitialStateBuilder,
+        )
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="slice")
+        editor.napari_viewer = FakeViewer()
+        editor.napari_viewer.dims = SimpleNamespace(ndisplay=ndisplay)
+        editor.napari_viewer.layers.add(FakeLayer(FINE_SHAPE_LAYER_NAME, contour=0))
+        editor.napari_viewer.layers.add(FakeLayer(FINE_SHAPE_SURFACE_LAYER_NAME))
+        self.addCleanup(editor.deleteLater)
+        return editor
+
+    def layers(self, editor):
+        from celluniverse_napari_app.initial_state_tool import (
+            FINE_SHAPE_LAYER_NAME,
+            FINE_SHAPE_SURFACE_LAYER_NAME,
+        )
+
+        return (
+            editor.napari_viewer.layers[FINE_SHAPE_LAYER_NAME],
+            editor.napari_viewer.layers[FINE_SHAPE_SURFACE_LAYER_NAME],
+        )
+
+    def test_2d_traces_the_mask_and_hides_the_mesh(self) -> None:
+        editor = self.make_editor(ndisplay=2)
+        editor._sync_fine_shape_slice_style()
+        mask, surface = self.layers(editor)
+        self.assertGreater(mask.contour, 0)
+        self.assertFalse(surface.visible)
+
+    def test_3d_fills_the_mask_and_brings_the_mesh_back(self) -> None:
+        editor = self.make_editor(ndisplay=3)
+        editor.fine_shape_visibility_button.setChecked(True)
+        editor._sync_fine_shape_slice_style()
+        mask, surface = self.layers(editor)
+        self.assertEqual(mask.contour, 0)
+        self.assertTrue(surface.visible)
+
+    def test_3d_does_not_override_the_faces_switch(self) -> None:
+        """Hiding faces is the user's call, the mode switch must not undo it."""
+
+        editor = self.make_editor(ndisplay=3)
+        editor.fine_shape_visibility_button.setChecked(False)
+        mask, surface = self.layers(editor)
+        surface.visible = False
+        editor._sync_fine_shape_slice_style()
+        self.assertFalse(surface.visible)
+
+    def test_a_labels_layer_without_contour_is_left_alone(self) -> None:
+        """Older Napari has no contour, the switch must still work."""
+
+        from celluniverse_napari_app.initial_state_tool import FINE_SHAPE_LAYER_NAME
+
+        editor = self.make_editor(ndisplay=2)
+
+        class NoContour(FakeLayer):
+            @property
+            def contour(self):
+                raise AttributeError("contour")
+
+            @contour.setter
+            def contour(self, value):
+                raise AttributeError("contour")
+
+        editor.napari_viewer.layers.add(NoContour(FINE_SHAPE_LAYER_NAME))
+        editor._sync_fine_shape_slice_style()
+        _mask, surface = self.layers(editor)
+        self.assertFalse(surface.visible)
