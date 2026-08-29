@@ -5893,6 +5893,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._segmentation_gt_opacity = 0.42
         self._segmentation_gt_visible = True
         self._mesh_edges_visible = True
+        # The Faces row used to own the whole triangle layer, so turning it
+        # off hid the wireframe as well and the viewer looked like the 3D
+        # model had failed to build. Faces and Edges are tracked separately
+        # now: the layer stays on screen while either one is on.
+        self._mesh_faces_visible = True
         self._fine_shape_contour_width = 2
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
             "segmentation"
@@ -10306,6 +10311,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if self._segmentation_gt_source is not None:
             self._sync_segmentation_ground_truth_layer()
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is not None and FINE_SHAPE_SURFACE_LAYER_NAME in layers:
+            # Turning Edges on must be able to reveal the cage even when the
+            # Faces row is off, which is the state that looked like a failed
+            # 3D model before.
+            self._set_layer_attr_if_changed(
+                layers[FINE_SHAPE_SURFACE_LAYER_NAME],
+                "visible",
+                checked or bool(getattr(self, "_mesh_faces_visible", True)),
+            )
+            self._apply_fine_shape_opacity_to_layer()
         self._apply_segmentation_color_to_fine_shape_edges()
 
     def _refresh_edges_row_enabled(self) -> None:
@@ -13441,7 +13457,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"FineShape triangle surface could not be created; keeping labels: {exc}"
                 )
 
-        if surface_loaded and spec is not None and not spec.surface_show_labels:
+        if (
+            surface_loaded
+            and spec is not None
+            and not spec.surface_show_labels
+            and not self._slicing_in_2d()
+        ):
             self._set_layer_attr_if_changed(layer, "visible", False)
         fine_shape_visible = any(
             bool(self.napari_viewer.layers[layer_name].visible)
@@ -13498,9 +13519,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for layer_name in (FINE_SHAPE_SURFACE_LAYER_NAME, FINE_SHAPE_LAYER_NAME)
             if layer_name in layers
         ]
-        currently_visible = any(bool(layers[layer_name].visible) for layer_name in active_names)
+        # The triangle layer can now stay visible for the Edges row, so its
+        # layer flag no longer tells whether Faces is on. Track that separately
+        # and still turn Faces on when something else hid every layer.
+        any_layer_visible = any(bool(layers[layer_name].visible) for layer_name in active_names)
+        currently_visible = (
+            bool(getattr(self, "_mesh_faces_visible", True)) and any_layer_visible
+        )
         visible = not currently_visible
         spec = self._fine_topology_spec
+        self._mesh_faces_visible = visible
+        edges_visible = bool(getattr(self, "_mesh_edges_visible", True))
         for layer_name in active_names:
             layer_visible = visible
             if (
@@ -13508,9 +13537,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 and surface_exists
                 and spec is not None
                 and not spec.surface_show_labels
+                and not self._slicing_in_2d()
             ):
+                # Never apply this in 2D. The mesh cannot draw a boundary on a
+                # slice, so hiding the mask there leaves nothing on screen.
                 layer_visible = False
+            if layer_name == FINE_SHAPE_SURFACE_LAYER_NAME and edges_visible:
+                # Napari draws nothing for a hidden layer, wireframe included.
+                # Keep the triangle layer on screen so the Edges row can still
+                # show the cage; the face fill is removed through opacity below.
+                layer_visible = True
             self._set_layer_attr_if_changed(layers[layer_name], "visible", layer_visible)
+        self._apply_fine_shape_opacity_to_layer()
         self._sync_compact_display_toggle(
             self.fine_shape_visibility_button,
             visible,
@@ -13535,12 +13573,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is None:
             return
+        faces_visible = bool(getattr(self, "_mesh_faces_visible", True))
         for layer_name in (FINE_SHAPE_LAYER_NAME, FINE_SHAPE_SURFACE_LAYER_NAME):
             if layer_name in layers:
+                # Faces off means no triangle fill, not a hidden layer. Zero
+                # opacity leaves the wireframe cage as the only thing drawn.
+                opacity = self.fine_shape_opacity.value()
+                if layer_name == FINE_SHAPE_SURFACE_LAYER_NAME and not faces_visible:
+                    opacity = 0.0
                 self._set_layer_attr_if_changed(
                     layers[layer_name],
                     "opacity",
-                    self.fine_shape_opacity.value(),
+                    opacity,
                 )
         if FINE_SHAPE_SURFACE_LAYER_NAME in layers:
             # Napari Surface opacity affects triangle fill but its wireframe is
@@ -16398,6 +16442,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             connect(self._update_napari_dimension_controls)
             self._napari_ndisplay_event_viewer = self.napari_viewer
 
+    def _slicing_in_2d(self) -> bool:
+        """True while Napari is showing a single Z plane."""
+
+        dims = getattr(self.napari_viewer, "dims", None)
+        return int(getattr(dims, "ndisplay", 3) or 3) == 2
+
     def _sync_fine_shape_slice_style(self) -> None:
         """Give 2D a real per slice boundary for every cell.
 
@@ -16418,6 +16468,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ndisplay = int(getattr(getattr(self.napari_viewer, "dims", None), "ndisplay", 3) or 3)
         slicing = ndisplay == 2
 
+        # Faces and Edges are two independent requests for the same shape, so
+        # either one keeps the outline on screen. Routing both through the
+        # Faces button alone meant that turning Faces off hid the 3D triangle
+        # cage on every dims event, which looked exactly like a 3D model that
+        # had failed to build.
+        faces_on = bool(self.fine_shape_visibility_button.isChecked())
+        edges_on = bool(getattr(self, "_mesh_edges_visible", True))
+        wanted = faces_on or edges_on
         if FINE_SHAPE_LAYER_NAME in layers:
             layer = layers[FINE_SHAPE_LAYER_NAME]
             try:
@@ -16427,18 +16485,36 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 # still slices correctly, it just cannot be reduced to an
                 # outline, so leave it as it is rather than failing the switch.
                 pass
+            if slicing:
+                # A YAML with surface_show_labels off keeps this layer hidden
+                # so the mesh is the only thing drawn. That is right in 3D and
+                # wrong in 2D, where a hollow mesh cannot draw a boundary at
+                # all, so hiding both left the slice completely empty. In 2D
+                # the traced mask is the only thing that can show an outline.
+                self._set_layer_attr_if_changed(layer, "visible", wanted)
+            else:
+                spec = self._fine_topology_spec
+                hide_for_surface = bool(
+                    FINE_SHAPE_SURFACE_LAYER_NAME in layers
+                    and spec is not None
+                    and not spec.surface_show_labels
+                )
+                self._set_layer_attr_if_changed(
+                    layer, "visible", wanted and not hide_for_surface
+                )
 
         if FINE_SHAPE_SURFACE_LAYER_NAME in layers:
-            # Only hide it for slicing. Whether it is shown in 3D stays the
-            # Faces row's decision, so never force it back on here.
-            if slicing:
-                self._set_layer_attr_if_changed(
-                    layers[FINE_SHAPE_SURFACE_LAYER_NAME], "visible", False
-                )
-            elif bool(self.fine_shape_visibility_button.isChecked()):
-                self._set_layer_attr_if_changed(
-                    layers[FINE_SHAPE_SURFACE_LAYER_NAME], "visible", True
-                )
+            # Mesh shards are still noise while slicing, so 2D keeps hiding the
+            # cage and relies on the traced mask above. In 3D the cage follows
+            # Faces or Edges, and the face fill itself is removed through
+            # opacity when only Edges asked for it.
+            self._set_layer_attr_if_changed(
+                layers[FINE_SHAPE_SURFACE_LAYER_NAME],
+                "visible",
+                False if slicing else wanted,
+            )
+            if not slicing:
+                self._apply_fine_shape_opacity_to_layer()
 
     def _update_napari_dimension_controls(self, event=None) -> bool:
         """Use Studio's compact Z slice bar instead of duplicate native axes."""
@@ -17213,6 +17289,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         and surface_exists
                         and spec is not None
                         and not spec.surface_show_labels
+                        and not self._slicing_in_2d()
                     ):
                         layer_visible = False
                     self._set_layer_attr_if_changed(fine_layer, "visible", layer_visible)

@@ -423,9 +423,52 @@ class FineShapeSliceStyleTests(unittest.TestCase):
 
     def test_2d_traces_the_mask_and_hides_the_mesh(self) -> None:
         editor = self.make_editor(ndisplay=2)
+        editor.fine_shape_visibility_button.setChecked(True)
         editor._sync_fine_shape_slice_style()
         mask, surface = self.layers(editor)
         self.assertGreater(mask.contour, 0)
+        self.assertTrue(mask.visible)
+        self.assertFalse(surface.visible)
+
+    def test_2d_shows_the_mask_even_when_the_yaml_hides_it_in_3d(self) -> None:
+        """The regression: a surface_show_labels off YAML emptied the slice.
+
+        That rule keeps the mask hidden so the mesh is the only thing drawn,
+        which is right in 3D. In 2D the mesh is only shards, so hiding both
+        left nothing on screen at all.
+        """
+
+        from types import SimpleNamespace
+
+        editor = self.make_editor(ndisplay=2)
+        editor.fine_shape_visibility_button.setChecked(True)
+        editor._fine_topology_spec = SimpleNamespace(surface_show_labels=False)
+        editor._sync_fine_shape_slice_style()
+        mask, surface = self.layers(editor)
+        self.assertTrue(mask.visible, "2D must keep the traced mask")
+        self.assertFalse(surface.visible)
+
+    def test_3d_still_honours_surface_show_labels(self) -> None:
+        from types import SimpleNamespace
+
+        editor = self.make_editor(ndisplay=3)
+        editor.fine_shape_visibility_button.setChecked(True)
+        editor._fine_topology_spec = SimpleNamespace(surface_show_labels=False)
+        editor._sync_fine_shape_slice_style()
+        mask, surface = self.layers(editor)
+        self.assertFalse(mask.visible, "3D lets the mesh be the only visual")
+        self.assertTrue(surface.visible)
+
+    def test_faces_off_hides_both_in_2d(self) -> None:
+        editor = self.make_editor(ndisplay=2)
+        editor.fine_shape_visibility_button.setChecked(False)
+        # Edges is a second, independent request for the same outline, so it is
+        # switched off here to keep this test about the Faces row alone. The
+        # Edges-on case is covered in test_fine_shape_faces_edges_independence.
+        editor._mesh_edges_visible = False
+        editor._sync_fine_shape_slice_style()
+        mask, surface = self.layers(editor)
+        self.assertFalse(mask.visible)
         self.assertFalse(surface.visible)
 
     def test_3d_fills_the_mask_and_brings_the_mesh_back(self) -> None:
@@ -441,6 +484,7 @@ class FineShapeSliceStyleTests(unittest.TestCase):
 
         editor = self.make_editor(ndisplay=3)
         editor.fine_shape_visibility_button.setChecked(False)
+        editor._mesh_edges_visible = False
         mask, surface = self.layers(editor)
         surface.visible = False
         editor._sync_fine_shape_slice_style()
