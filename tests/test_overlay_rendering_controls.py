@@ -510,3 +510,74 @@ class FineShapeSliceStyleTests(unittest.TestCase):
         editor._sync_fine_shape_slice_style()
         _mask, surface = self.layers(editor)
         self.assertFalse(surface.visible)
+
+
+class OutlineControlTests(unittest.TestCase):
+    """2D gets its own outline opacity and thickness, and only in 2D."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_editor(self, *, ndisplay=2):
+        from types import SimpleNamespace
+
+        from celluniverse_napari_app.initial_state_tool import (
+            FINE_SHAPE_LAYER_NAME,
+            FINE_SHAPE_SURFACE_LAYER_NAME,
+            InitialStateBuilder,
+        )
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="outline")
+        editor.napari_viewer = FakeViewer()
+        editor.napari_viewer.dims = SimpleNamespace(ndisplay=ndisplay)
+        editor.napari_viewer.layers.add(FakeLayer(FINE_SHAPE_LAYER_NAME, contour=0))
+        editor.napari_viewer.layers.add(FakeLayer(FINE_SHAPE_SURFACE_LAYER_NAME))
+        editor.fine_shape_visibility_button.setChecked(True)
+        self.addCleanup(editor.deleteLater)
+        return editor
+
+    def mask(self, editor):
+        from celluniverse_napari_app.initial_state_tool import FINE_SHAPE_LAYER_NAME
+
+        return editor.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
+
+    def test_outline_defaults_to_one_pixel(self) -> None:
+        editor = self.make_editor()
+        editor._sync_fine_shape_slice_style()
+        self.assertEqual(self.mask(editor).contour, 1)
+
+    def test_width_slider_sets_the_contour(self) -> None:
+        editor = self.make_editor()
+        editor.set_outline_width(3)
+        self.assertEqual(self.mask(editor).contour, 3)
+        editor.set_outline_width(0)
+        self.assertEqual(self.mask(editor).contour, 1, "width never drops below 1")
+
+    def test_opacity_slider_drives_the_outline(self) -> None:
+        editor = self.make_editor()
+        editor.set_outline_opacity(40)
+        self.assertAlmostEqual(float(self.mask(editor).opacity), 0.40, places=3)
+        editor.set_outline_opacity(0)
+        self.assertAlmostEqual(float(self.mask(editor).opacity), 0.0, places=3)
+
+    def test_3d_uses_the_faces_opacity_not_the_outline_one(self) -> None:
+        editor = self.make_editor(ndisplay=3)
+        editor.set_outline_opacity(20)
+        editor.fine_shape_opacity.setValue(0.75)
+        editor._sync_fine_shape_slice_style()
+        self.assertAlmostEqual(float(self.mask(editor).opacity), 0.75, places=3)
+
+    def test_outline_rows_are_hidden_outside_2d(self) -> None:
+        editor = self.make_editor(ndisplay=3)
+        editor._sync_slice_only_controls()
+        self.assertTrue(editor.slice_only_widgets)
+        self.assertTrue(all(not w.isVisible() for w in editor.slice_only_widgets))
+
+    def test_outline_rows_exist_for_2d(self) -> None:
+        editor = self.make_editor(ndisplay=2)
+        self.assertEqual(len(editor.slice_only_widgets), 4)

@@ -335,6 +335,10 @@ class FineTopologyPrototypeSpec:
     ownership_axial_taper_enabled: bool
     ownership_axial_taper_all_slices: bool
     candidate_adaptive_evidence_core_quality_gate_enabled: bool
+    # A watershed can cut one irregular cell into several centers. This
+    # default off switch puts every candidate sharing one connected bright
+    # body into a single instance, with no shape assumption.
+    reconciliation_connected_body_enabled: bool
     surface_enabled: bool
     surface_step_size: int
     surface_show_labels: bool
@@ -2144,6 +2148,10 @@ def fine_topology_prototype_spec(
         "fineTopologyCandidateAdaptiveEvidenceCoreQualityGateEnabled",
         False,
     )
+    reconciliation_connected_body_enabled = boolean(
+        "fineTopologyCandidateReconciliationConnectedBodyEnabled",
+        False,
+    )
     center_body_min_axial_evidence_fraction = number(
         "fineTopologyCenterBodyMinAxialEvidenceFraction",
         0.30,
@@ -2416,6 +2424,7 @@ def fine_topology_prototype_spec(
         candidate_adaptive_evidence_core_quality_gate_enabled=(
             candidate_adaptive_evidence_core_quality_gate_enabled
         ),
+        reconciliation_connected_body_enabled=reconciliation_connected_body_enabled,
         surface_enabled=surface_enabled,
         surface_step_size=max(1, number("fineTopologySurfaceStepSize", 1, int)),
         surface_show_labels=boolean("fineTopologySurfaceShowLabels", False),
@@ -5898,7 +5907,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # model had failed to build. Faces and Edges are tracked separately
         # now: the layer stays on screen while either one is on.
         self._mesh_faces_visible = True
-        self._fine_shape_contour_width = 2
+        # 1px by default. 2 was thick enough to cover the boundary detail
+        # the outline exists to let you check.
+        self._fine_shape_contour_width = 1
+        self._fine_shape_contour_opacity = 1.0
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
             "segmentation"
         )
@@ -6564,7 +6576,50 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.center_visibility_button,
             ),
         )
+        # Outline controls only mean something while a Z plane is on screen,
+        # so they live in the same grid and are shown by the mode switch.
+        self.outline_opacity_slider = MeasuredIntegerSlider(
+            display_scale=100.0,
+            decimals=2,
+            accessible_name="Outline opacity",
+        )
+        self.outline_opacity_slider.setRange(0, 100)
+        self.outline_opacity_slider.setMaximumWidth(300)
+        self.outline_opacity_slider.setValue(
+            int(round(self._fine_shape_contour_opacity * 100.0))
+        )
+        self.outline_opacity_slider.setAccentColor(
+            self._segmentation_gt_color_hex or DEFAULT_SEGMENTATION_CONTROL_COLOR
+        )
+        self.outline_opacity_slider.valueChanged.connect(self.set_outline_opacity)
+        self.outline_opacity_slider.setToolTip(
+            "How solid the 2D cell outlines are drawn"
+        )
+        self.outline_width_slider = MeasuredIntegerSlider(
+            display_scale=1.0,
+            decimals=0,
+            accessible_name="Outline width",
+        )
+        self.outline_width_slider.setRange(1, 5)
+        self.outline_width_slider.setMaximumWidth(300)
+        self.outline_width_slider.setValue(int(self._fine_shape_contour_width))
+        self.outline_width_slider.setAccentColor(
+            self._segmentation_gt_color_hex or DEFAULT_SEGMENTATION_CONTROL_COLOR
+        )
+        self.outline_width_slider.valueChanged.connect(self.set_outline_width)
+        self.outline_width_slider.setToolTip("Outline thickness in pixels")
+
+        slice_rows = (
+            (
+                "Outline",
+                self.outline_opacity_slider,
+                self.segmentation_gt_color_button,
+            ),
+            ("Outline px", self.outline_width_slider, None),
+        )
+
         self.compact_display_row_labels: list[QtWidgets.QLabel] = []
+        self.slice_only_widgets: list[QtWidgets.QWidget] = []
         for row_index, (title, swatch, slider, toggle) in enumerate(
             display_rows,
             start=1,
@@ -6582,8 +6637,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             swatch.show()
             slider.show()
             toggle.show()
+        for offset, (title, slider, swatch) in enumerate(slice_rows):
+            row_index = len(display_rows) + 1 + offset
+            label = QtWidgets.QLabel(title)
+            label.setObjectName("CompactDisplayRowLabel")
+            label.setMinimumWidth(92)
+            slider.setMinimumWidth(150)
+            slider.setMaximumWidth(235)
+            compact_display_layout.addWidget(label, row_index, 0)
+            compact_display_layout.addWidget(slider, row_index, 2)
+            self.slice_only_widgets.extend((label, slider))
+            if swatch is None:
+                continue
         compact_display_layout.setColumnStretch(2, 1)
         voxel_form.addRow(self.compact_display_controls)
+        self._sync_slice_only_controls()
 
         self.voxel_advanced_section = CollapsibleSection("Advanced", voxel_group.body)
         self.voxel_advanced_section.setObjectName("VoxelAdvancedSection")
@@ -12642,6 +12710,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 arguments.append(
                     "--candidate-adaptive-evidence-core-quality-gate-enabled"
                 )
+            if spec.reconciliation_connected_body_enabled:
+                arguments.append("--reconciliation-connected-body-enabled")
         return arguments
 
     def _start_fine_topology_process(self, csv_path: Path) -> None:
@@ -16442,6 +16512,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
             connect(self._update_napari_dimension_controls)
             self._napari_ndisplay_event_viewer = self.napari_viewer
 
+    def set_outline_width(self, value: int) -> None:
+        """Outline thickness in pixels, 1 to 5."""
+
+        self._fine_shape_contour_width = max(1, int(value))
+        self._sync_fine_shape_slice_style()
+
+    def set_outline_opacity(self, value: int) -> None:
+        """How solid the traced outline is drawn."""
+
+        self._fine_shape_contour_opacity = float(np.clip(float(value) / 100.0, 0.0, 1.0))
+        self._sync_fine_shape_slice_style()
+
+    def _sync_slice_only_controls(self) -> None:
+        """Show the outline rows only while a Z plane is on screen."""
+
+        slicing = self._slicing_in_2d()
+        for widget in getattr(self, "slice_only_widgets", ()):
+            widget.setVisible(slicing)
+
     def _slicing_in_2d(self) -> bool:
         """True while Napari is showing a single Z plane."""
 
@@ -16480,6 +16569,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             layer = layers[FINE_SHAPE_LAYER_NAME]
             try:
                 layer.contour = int(self._fine_shape_contour_width) if slicing else 0
+                if slicing:
+                    self._set_layer_attr_if_changed(
+                        layer, "opacity", float(self._fine_shape_contour_opacity)
+                    )
+                else:
+                    self._set_layer_attr_if_changed(
+                        layer, "opacity", float(self.fine_shape_opacity.value())
+                    )
             except (AttributeError, TypeError, ValueError):
                 # Older Napari Labels layers have no contour. The filled mask
                 # still slices correctly, it just cannot be reduced to an
@@ -16519,6 +16616,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _update_napari_dimension_controls(self, event=None) -> bool:
         """Use Studio's compact Z slice bar instead of duplicate native axes."""
         self._sync_fine_shape_slice_style()
+        self._sync_slice_only_controls()
+        # Same stale canvas as a gallery switch: dims changed, the Z slider
+        # appeared, and the canvas kept presenting the previous 3D frame. The
+        # window level relayout is the repair that was already proven for it.
+        self._apply_canvas_repair_strategy()
         dims_widget = self._napari_dimension_widget()
         if dims_widget is None:
             return False
