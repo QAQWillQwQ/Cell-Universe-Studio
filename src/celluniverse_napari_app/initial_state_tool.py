@@ -51,6 +51,7 @@ from .lineage import lineage_parent, lineage_root
 from .diagnostic_dialog import DiagnosticLabelDialog
 from .diagnostics import (
     DiagnosticCell,
+    note_color,
     DiagnosticNote,
     DiagnosticReport,
     load_report,
@@ -195,6 +196,7 @@ LEGACY_FINALIZED_CENTER_LAYER_NAME = "finalized cell centers"
 FINE_SHAPE_LAYER_NAME = "FineShape 3D cell topology"
 FINE_SHAPE_SURFACE_LAYER_NAME = "FineShape 3D triangle surface"
 DIAGNOSTIC_SELECTION_LAYER_NAME = "diagnostic selection"
+DIAGNOSTIC_LABELLED_LAYER_NAME = "diagnostic labelled cells"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 NAPARI_CLIPBOARD_IMAGE_ACTION_ID = "napari.window.file._image_from_clipboard"
 SEQUENCE_CACHE_SIZE = 4
@@ -15426,6 +15428,132 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return None
         return None
 
+    def _sync_diagnostic_labelled_layer(self) -> None:
+        """Ring every already labelled cell, in its own label's colour.
+
+        Without this the only way to remember which cells were covered was to
+        remember, so the same cell would get described twice under different
+        labels. The ring stays up for the whole session and each label owns a
+        colour that also names it in the manager list.
+        """
+
+        if self.napari_viewer is None:
+            return
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        points: list[tuple[float, float, float]] = []
+        colors: list[str] = []
+        for note_index, note in enumerate(getattr(self, "_diagnostic_notes", [])):
+            colour = note_color(note_index)
+            for cell in note.cells:
+                points.append((float(cell.z), float(cell.y), float(cell.x)))
+                colors.append(colour)
+        if not points:
+            if DIAGNOSTIC_LABELLED_LAYER_NAME in layers:
+                self._set_layer_attr_if_changed(
+                    layers[DIAGNOSTIC_LABELLED_LAYER_NAME], "visible", False
+                )
+            return
+        data = np.asarray(points, dtype=np.float32)
+        if DIAGNOSTIC_LABELLED_LAYER_NAME in layers:
+            layer = layers[DIAGNOSTIC_LABELLED_LAYER_NAME]
+            try:
+                layer.data = data
+                for attribute in ("border_color", "edge_color"):
+                    if hasattr(layer, attribute):
+                        setattr(layer, attribute, list(colors))
+                        break
+                self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
+                self._set_layer_attr_if_changed(layer, "visible", True)
+                return
+            except Exception:
+                self._remove_napari_layer(DIAGNOSTIC_LABELLED_LAYER_NAME)
+        base = {
+            "name": DIAGNOSTIC_LABELLED_LAYER_NAME,
+            "scale": self._layer_scale(),
+            "size": max(11.0, float(self.center_point_size.value()) * 2.7),
+            "face_color": "transparent",
+            "blending": "translucent_no_depth",
+            "opacity": 0.95,
+        }
+        attempts = (
+            {**base, "border_color": list(colors), "border_width": 0.28},
+            {**base, "edge_color": list(colors), "edge_width": 0.28},
+            base,
+        )
+        for index, kwargs in enumerate(attempts):
+            try:
+                layer = self.napari_viewer.add_points(data, **kwargs)
+                self._set_layer_mode(layer, "pan_zoom")
+                return
+            except TypeError:
+                if index == len(attempts) - 1:
+                    self._log_napari_error(
+                        "_sync_diagnostic_labelled_layer",
+                        "no accepted Points keyword set for labelled rings",
+                    )
+            except Exception as exc:
+                self._log_napari_error("_sync_diagnostic_labelled_layer", exc)
+                return
+
+    def manage_diagnostic_labels(self) -> None:
+        """Open the panel that edits labels written earlier in this session."""
+
+        from .diagnostic_dialog import DiagnosticLabelManager
+
+        notes = list(getattr(self, "_diagnostic_notes", []))
+        if not notes:
+            QtWidgets.QMessageBox.information(
+                self,
+                "No labels yet",
+                "Shift click some cells and add a label first.",
+            )
+            return
+        dialog = DiagnosticLabelManager(
+            notes,
+            selection_summary=[
+                self._diagnostic_cell_summary(index)
+                for index in self.diagnostic_selection()
+            ],
+            parent=self,
+        )
+        dialog.attachRequested.connect(self._attach_selection_to_note)
+        if dialog.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        self._diagnostic_notes = dialog.result_notes()
+        self._sync_diagnostic_labelled_layer()
+        self._show_rotation_mode_feedback(
+            f"{len(self._diagnostic_notes)} label"
+            f"{'s' if len(self._diagnostic_notes) != 1 else ''} on this frame",
+            2200,
+        )
+
+    def _attach_selection_to_note(self, note_index: int) -> None:
+        """Add the current canvas selection to a label already written."""
+
+        notes = list(getattr(self, "_diagnostic_notes", []))
+        if not 0 <= int(note_index) < len(notes):
+            return
+        note = notes[int(note_index)]
+        known = {cell.name for cell in note.cells}
+        for index in self.diagnostic_selection():
+            cell = self.cells[index]
+            if cell.name in known:
+                continue
+            note.cells.append(
+                DiagnosticCell(
+                    name=cell.name,
+                    index=index,
+                    x=float(cell.x),
+                    y=float(cell.y),
+                    z=float(cell.z),
+                    category=str(cell.category or ""),
+                )
+            )
+        self.clear_diagnostic_selection()
+        self._sync_diagnostic_labelled_layer()
+
     def _diagnostic_cell_summary(self, index: int) -> str:
         cell = self.cells[index]
         return f"{cell.name}  ·  x {cell.x:.1f}  y {cell.y:.1f}  z {cell.z:.1f}"
@@ -15448,6 +15576,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         add.setEnabled(bool(selection))
         add.triggered.connect(self.add_diagnostic_label)
+        manage = menu.addAction(f"Manage {len(notes)} label{'s' if len(notes) != 1 else ''}…")
+        manage.setEnabled(bool(notes))
+        manage.triggered.connect(self.manage_diagnostic_labels)
         clear = menu.addAction("Clear selection")
         clear.setEnabled(bool(selection))
         clear.triggered.connect(self.clear_diagnostic_selection)
@@ -15497,6 +15628,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         notes = list(getattr(self, "_diagnostic_notes", []))
         notes.append(note)
         self._diagnostic_notes = notes
+        self._sync_diagnostic_labelled_layer()
         # Clearing after labelling is what makes several observations on one
         # frame quick: select, label, select the next group, label again.
         self.clear_diagnostic_selection()
@@ -15510,6 +15642,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         notes.pop()
         self._diagnostic_notes = notes
+        self._sync_diagnostic_labelled_layer()
         self._show_rotation_mode_feedback(
             f"Label removed. {len(notes)} left on this frame.", 2200
         )

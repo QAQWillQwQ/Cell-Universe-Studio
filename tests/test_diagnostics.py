@@ -645,3 +645,106 @@ class ReportsInGeneratedFilesTests(unittest.TestCase):
         target = self.save_one()
         delete_stored_output(scan_diagnostic_reports()[0])
         self.assertFalse(target.exists())
+
+
+class LabelManagerTests(unittest.TestCase):
+    """Edits happen on a copy, so cancelling really cancels."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def notes(self):
+        return [
+            DiagnosticNote(
+                "Over split",
+                [
+                    DiagnosticCell("cell_1", 1, 1.0, 2.0, 3.0),
+                    DiagnosticCell("cell_2", 2, 4.0, 5.0, 6.0),
+                ],
+            ),
+            DiagnosticNote("Missed completely", [DiagnosticCell("cell_9", 9, 7.0, 8.0, 9.0)]),
+        ]
+
+    def manager(self, **kwargs):
+        from celluniverse_napari_app.diagnostic_dialog import DiagnosticLabelManager
+
+        dialog = DiagnosticLabelManager(self.notes(), parent=None, **kwargs)
+        self.addCleanup(dialog.deleteLater)
+        return dialog
+
+    def test_editing_text_never_touches_the_originals(self) -> None:
+        source = self.notes()
+        from celluniverse_napari_app.diagnostic_dialog import DiagnosticLabelManager
+
+        dialog = DiagnosticLabelManager(source, parent=None)
+        try:
+            dialog.note_list.setCurrentRow(0)
+            dialog.observation.setPlainText("rewritten")
+            self.assertEqual(dialog.result_notes()[0].observation, "rewritten")
+            self.assertEqual(source[0].observation, "Over split")
+        finally:
+            dialog.deleteLater()
+
+    def test_every_label_is_listed_with_its_cell_count(self) -> None:
+        dialog = self.manager()
+        self.assertEqual(dialog.note_list.count(), 2)
+        self.assertIn("2 cells", dialog.note_list.item(0).text())
+        self.assertIn("1 cell", dialog.note_list.item(1).text())
+
+    def test_selecting_a_label_lists_its_cells(self) -> None:
+        dialog = self.manager()
+        dialog.note_list.setCurrentRow(0)
+        self.assertEqual(dialog.cell_list.count(), 2)
+        self.assertIn("cell_1", dialog.cell_list.item(0).text())
+
+    def test_removing_a_cell_leaves_the_rest(self) -> None:
+        dialog = self.manager()
+        dialog.note_list.setCurrentRow(0)
+        dialog.cell_list.item(0).setSelected(True)
+        dialog._remove_cells()
+        remaining = [cell.name for cell in dialog.result_notes()[0].cells]
+        self.assertEqual(remaining, ["cell_2"])
+
+    def test_deleting_a_label_drops_only_that_one(self) -> None:
+        dialog = self.manager()
+        dialog.note_list.setCurrentRow(0)
+        dialog._delete_note()
+        self.assertEqual(len(dialog.result_notes()), 1)
+        self.assertEqual(dialog.result_notes()[0].observation, "Missed completely")
+
+    def test_attach_button_is_off_without_a_canvas_selection(self) -> None:
+        dialog = self.manager()
+        dialog.note_list.setCurrentRow(0)
+        self.assertFalse(dialog.attach_button.isEnabled())
+
+    def test_attach_emits_the_row_for_the_editor_to_apply(self) -> None:
+        dialog = self.manager(selection_summary=["cell_7  ·  x 1  y 2  z 3"])
+        seen: list[int] = []
+        dialog.attachRequested.connect(seen.append)
+        dialog.note_list.setCurrentRow(1)
+        dialog._attach_selection()
+        self.assertEqual(seen, [1])
+
+    def test_deleting_every_label_is_safe(self) -> None:
+        dialog = self.manager()
+        dialog.note_list.setCurrentRow(0)
+        dialog._delete_note()
+        dialog._delete_note()
+        self.assertEqual(dialog.result_notes(), [])
+        self.assertFalse(dialog.observation.isEnabled())
+
+
+class NoteColorTests(unittest.TestCase):
+    def test_colors_are_stable_and_cycle(self) -> None:
+        from celluniverse_napari_app.diagnostics import NOTE_COLORS, note_color
+
+        self.assertEqual(note_color(0), note_color(0))
+        self.assertNotEqual(note_color(0), note_color(1))
+        self.assertEqual(note_color(len(NOTE_COLORS)), note_color(0))
+
+    def test_every_color_is_a_hex_string(self) -> None:
+        from celluniverse_napari_app.diagnostics import NOTE_COLORS
+
+        for value in NOTE_COLORS:
+            self.assertRegex(value, r"^#[0-9A-Fa-f]{6}$")

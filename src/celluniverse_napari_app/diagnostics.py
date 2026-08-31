@@ -174,3 +174,24 @@ def existing_reports() -> list[Path]:
     if not root.is_dir():
         return []
     return sorted(root.glob("*.json"))
+
+
+# One colour per label, reused by the canvas halos and the manager list so a
+# ring on screen and a row in the panel are obviously the same label. Picked to
+# stay apart from the green centres, the red GT dots and the viridis volume.
+NOTE_COLORS: tuple[str, ...] = (
+    "#FFD400",
+    "#00E5FF",
+    "#FF6DDA",
+    "#7CFF5B",
+    "#FF8A3D",
+    "#B69BFF",
+    "#00FFA3",
+    "#FF4F6D",
+)
+
+
+def note_color(index: int) -> str:
+    """Stable colour for the label at this position."""
+
+    return NOTE_COLORS[int(index) % len(NOTE_COLORS)]
