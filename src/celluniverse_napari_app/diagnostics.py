@@ -85,6 +85,12 @@ class DiagnosticReport:
     voxel_size_xyz: tuple[float, float, float] = (1.0, 1.0, 1.0)
     total_detected_cells: int = 0
     notes: list[DiagnosticNote] = field(default_factory=list)
+    # Every detection on the frame, not just the labelled ones, so a reader
+    # can see what the run produced around the cells being discussed.
+    detections: list[dict] = field(default_factory=list)
+    # Where the heavy outputs live. The 3D mask is tens of megabytes and has
+    # no business inside a JSON a model has to read, so it is referenced.
+    artifacts: dict = field(default_factory=dict)
     run_log: list[str] = field(default_factory=list)
     created_at: str = ""
     schema_version: int = REPORT_SCHEMA_VERSION
@@ -97,7 +103,10 @@ class DiagnosticReport:
                 "Every entry under notes is a human eye observation about the "
                 "cells listed with it. Coordinates are voxel indices in the "
                 "frame named by frame_path, x y z, matching the run that "
-                "produced them. run_log is the Cell Lumen output for that run."
+                "produced them. detections lists every cell the run found on "
+                "this frame with its ellipsoid geometry, artifacts points at "
+                "the heavy outputs such as the 3D instance mask, and run_log "
+                "is the Cell Lumen output for that run."
             ),
             "dataset": {
                 "name": self.dataset_name,
@@ -116,6 +125,8 @@ class DiagnosticReport:
             "total_detected_cells": self.total_detected_cells,
             "note_count": len(self.notes),
             "notes": [note.as_dict() for note in self.notes],
+            "detections": list(self.detections),
+            "artifacts": dict(self.artifacts),
             "run_log": list(self.run_log),
         }
 

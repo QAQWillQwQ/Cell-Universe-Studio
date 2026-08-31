@@ -428,6 +428,8 @@ class HomePage(QtWidgets.QWidget):
         self.storage_table.setMinimumHeight(170)
         self.storage_table.setSortingEnabled(True)
         self.storage_table.itemSelectionChanged.connect(self._sync_storage_actions)
+        self.storage_table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.storage_table.customContextMenuRequested.connect(self._storage_context_menu)
         self.storage_table.itemDoubleClicked.connect(
             lambda _item, _column: self.reveal_selected_output()
         )
@@ -518,6 +520,42 @@ class HomePage(QtWidgets.QWidget):
         root = output_root(self.settings)
         root.mkdir(parents=True, exist_ok=True)
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(root)))
+
+    def _storage_context_menu(self, position) -> None:
+        """Right click a selection of results to open them together.
+
+        A diagnostic report and the fine shape result it was written against
+        are two halves of one frame, so opening several at once is the normal
+        case. Both kinds record the TIFF they came from, which is what lets
+        this jump straight to the right frame.
+        """
+
+        records = self._selected_storage_records()
+        menu = QtWidgets.QMenu(self.storage_table)
+        if not records:
+            hint = menu.addAction("Select one or more results first")
+            hint.setEnabled(False)
+            menu.exec_(self.storage_table.viewport().mapToGlobal(position))
+            return
+        count = len(records)
+        visualise = menu.addAction(
+            f"Import {count} file{'s' if count != 1 else ''} to visualize"
+        )
+        visualise.triggered.connect(lambda: self._import_records_to_viewer(records))
+        menu.addSeparator()
+        menu.addAction("Show in Finder").triggered.connect(self.reveal_selected_output)
+        menu.addAction("Delete selected").triggered.connect(self.delete_selected_outputs)
+        menu.exec_(self.storage_table.viewport().mapToGlobal(position))
+
+    def _import_records_to_viewer(self, records) -> None:
+        page = self.open_page("initializer")
+        importer = getattr(page, "import_generated_files", None)
+        if not callable(importer):
+            QtWidgets.QMessageBox.warning(
+                self, "Cannot import", "The Cell Initializer is unavailable."
+            )
+            return
+        importer([record.path for record in records])
 
     def reveal_selected_output(self) -> None:
         records = self._selected_storage_records()

@@ -12932,6 +12932,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             else:
                 self._append_auto_log(import_message)
             self._set_busy_stage(3, import_message)
+            self._last_auto_import_csv_path = csv_path
             imported = self._import_auto_detect_csv(csv_path)
             self._update_busy_dialog(f"Prepared {imported} editable cells. Opening the 3D viewer...")
             if imported > 0:
@@ -15638,6 +15639,133 @@ class InitialStateBuilder(QtWidgets.QWidget):
         match = re.search(r"(\d+)\s*$", text)
         return match.group(1) if match is not None else text
 
+    def import_generated_files(self, paths) -> bool:
+        """Open one or more saved outputs and draw them together.
+
+        A diagnostic report and the fine shape result it was written against
+        are two halves of the same frame, so importing them at once is the
+        normal case rather than a special one. Both kinds carry the TIFF they
+        came from, which is what makes the jump automatic.
+        """
+
+        from .diagnostics import load_report
+
+        reports: list[tuple[Path, dict]] = []
+        masks: list[Path] = []
+        tiff: Path | None = None
+        frame_index = -1
+        problems: list[str] = []
+
+        for raw in paths:
+            path = Path(raw)
+            if path.is_dir():
+                manifest = load_report(path / "result.json")
+                if manifest is None:
+                    problems.append(f"{path.name}: no readable result.json")
+                    continue
+                source = str(manifest.get("source_tiff", "") or "")
+                if source and tiff is None:
+                    tiff = Path(source)
+                try:
+                    frame_index = max(frame_index, int(manifest.get("frame", -1)))
+                except (TypeError, ValueError):
+                    pass
+                found = sorted(path.rglob("instance_labels.tif"))
+                if found:
+                    masks.append(found[0])
+                else:
+                    problems.append(f"{path.name}: no instance_labels.tif inside")
+                continue
+
+            payload = load_report(path)
+            if payload is None:
+                problems.append(f"{path.name}: not a readable report")
+                continue
+            reports.append((path, payload))
+            frame = payload.get("frame", {}) if isinstance(payload, dict) else {}
+            if tiff is None and frame.get("path"):
+                tiff = Path(str(frame["path"]))
+            try:
+                frame_index = max(frame_index, int(frame.get("sequence_index", -1)))
+            except (TypeError, ValueError):
+                pass
+            mask = (payload.get("artifacts", {}) or {}).get("fine_shape_mask")
+            if mask:
+                masks.append(Path(str(mask)))
+
+        if tiff is None:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Nothing to open",
+                "None of the selected files record which TIFF they came from."
+                + ("\n\n" + "\n".join(problems) if problems else ""),
+            )
+            return False
+        if not tiff.exists():
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Source data is unavailable",
+                f"The frame these files came from is not reachable.\n\n{tiff}",
+            )
+            return False
+
+        loaded = self._open_imported_source(tiff, frame_index)
+        if not loaded:
+            return False
+
+        for path, payload in reports:
+            self._diagnostic_notes = notes_from_payload(payload)
+            self._diagnostic_report_path = path
+        for mask in masks:
+            if not mask.exists():
+                problems.append(f"{mask.name}: mask file is gone")
+                continue
+            try:
+                self._load_fine_topology_layer(mask)
+            except Exception as exc:
+                problems.append(f"{mask.name}: {exc}")
+
+        if reports:
+            self.set_diagnostic_mode(True)
+        self._sync_diagnostic_labelled_layer()
+        self._sync_diagnostic_number_layer()
+
+        summary = [
+            f"Opened {tiff.name}",
+            f"{len(reports)} diagnostic report(s), {len(masks)} 3D model(s).",
+        ]
+        if problems:
+            summary.append("")
+            summary.extend(problems)
+        QtWidgets.QMessageBox.information(self, "Imported", "\n".join(summary))
+        return True
+
+    def _open_imported_source(self, tiff: Path, frame_index: int) -> bool:
+        """Load the frame the imported files belong to."""
+
+        try:
+            already_open = (
+                self.volume_path is not None
+                and Path(self.volume_path).resolve() == tiff.resolve()
+            )
+        except OSError:
+            already_open = False
+        if not already_open:
+            try:
+                if not self.load_tiff_folder(tiff.parent, reset_voxel_calibration=True):
+                    return False
+            except Exception as exc:
+                self._show_tiff_load_error(tiff, exc)
+                return False
+        if 0 <= frame_index < len(self.volume_paths):
+            self.set_sequence_index(frame_index)
+        else:
+            for index, path in enumerate(self.volume_paths):
+                if path.name == tiff.name:
+                    self.set_sequence_index(index)
+                    break
+        return True
+
     def import_diagnostic_report(self) -> bool:
         """Reopen a saved report so its labels can be reviewed and edited."""
 
@@ -15827,8 +15955,46 @@ class InitialStateBuilder(QtWidgets.QWidget):
             ),
             total_detected_cells=len(self.cells),
             notes=list(getattr(self, "_diagnostic_notes", [])),
+            detections=[
+                {
+                    "name": cell.name,
+                    "index": index,
+                    "x": float(cell.x),
+                    "y": float(cell.y),
+                    "z": float(cell.z),
+                    "a": float(cell.a),
+                    "b": float(cell.b),
+                    "c": float(cell.c),
+                    "theta_x": float(cell.theta_x),
+                    "theta_y": float(cell.theta_y),
+                    "theta_z": float(cell.theta_z),
+                    "category": str(cell.category or ""),
+                }
+                for index, cell in enumerate(self.cells)
+            ],
+            artifacts=self._diagnostic_artifacts(),
             run_log=list(getattr(self, "_auto_detect_log_lines", [])),
         )
+
+    def _diagnostic_artifacts(self) -> dict:
+        """Point at the heavy outputs rather than inlining them.
+
+        The instance mask alone is tens of megabytes. Referencing it keeps the
+        report something a model can actually read while still saying exactly
+        which 3D model the observations were made against.
+        """
+
+        artifacts: dict[str, str] = {}
+        mask = getattr(self, "_fine_topology_mask_path", None)
+        if mask is not None:
+            artifacts["fine_shape_mask"] = str(mask)
+        spec = getattr(self, "_fine_topology_spec", None)
+        if spec is not None:
+            artifacts["fine_shape_prototype"] = str(getattr(spec, "name", ""))
+        source = getattr(self, "_last_auto_import_csv_path", None)
+        if source is not None:
+            artifacts["cells_csv"] = str(source)
+        return artifacts
 
     def save_diagnostic_report(self) -> Path | None:
         notes = list(getattr(self, "_diagnostic_notes", []))

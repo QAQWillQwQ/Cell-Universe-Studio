@@ -982,3 +982,119 @@ class NumberAndColourTests(unittest.TestCase):
 
         for index in range(len(NOTE_COLORS) * 2):
             self.assertNotEqual(note_color(index), note_color(index + 1))
+
+
+class MultiFileImportTests(unittest.TestCase):
+    """A report and the fine shape result it belongs to open together."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+        self.addCleanup(self.temp_dir.cleanup)
+        patcher = patch.dict(
+            os.environ, {"CELL_GENESIS_DIAGNOSTICS_DIR": str(self.root / "diag")}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_editor(self):
+        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+
+        settings = QtCore.QSettings(str(self.root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="multi")
+        self.addCleanup(editor.deleteLater)
+        return editor
+
+    def write_managed_result(self, *, source_tiff: Path, frame: int = 4) -> Path:
+        folder = self.root / "managed_result"
+        (folder / "fine_shape" / "run").mkdir(parents=True, exist_ok=True)
+        (folder / "result.json").write_text(
+            json.dumps(
+                {
+                    "dataset": "MDA231",
+                    "frame": frame,
+                    "output_type": "fine_shape",
+                    "source_tiff": str(source_tiff),
+                }
+            ),
+            encoding="utf-8",
+        )
+        (folder / "fine_shape" / "run" / "instance_labels.tif").write_bytes(b"not a real tif")
+        return folder
+
+    def test_a_missing_source_tiff_is_reported_not_ignored(self) -> None:
+        editor = self.make_editor()
+        folder = self.write_managed_result(source_tiff=self.root / "gone" / "t004.tif")
+
+        with patch.object(QtWidgets.QMessageBox, "warning", return_value=None) as warned:
+            self.assertFalse(editor.import_generated_files([folder]))
+        self.assertTrue(warned.called)
+
+    def test_files_with_no_source_at_all_say_so(self) -> None:
+        editor = self.make_editor()
+        stray = self.root / "stray.json"
+        stray.write_text(json.dumps({"notes": []}), encoding="utf-8")
+
+        with patch.object(QtWidgets.QMessageBox, "warning", return_value=None) as warned:
+            self.assertFalse(editor.import_generated_files([stray]))
+        self.assertTrue(warned.called)
+
+    def test_a_report_and_a_result_are_read_as_one_frame(self) -> None:
+        """Both kinds carry the TIFF, so selecting both is the normal case."""
+
+        editor = self.make_editor()
+        tiff = self.root / "seq" / "t004.tif"
+        tiff.parent.mkdir(parents=True, exist_ok=True)
+        tiff.write_bytes(b"placeholder")
+        folder = self.write_managed_result(source_tiff=tiff)
+        report = save_report(
+            DiagnosticReport(
+                dataset_name="MDA231",
+                frame_path=str(tiff),
+                frame_number=4,
+                frame_index=4,
+                config_name="v3.yaml",
+                notes=[DiagnosticNote("Over split", [DiagnosticCell("c", 0, 1.0, 2.0, 3.0)])],
+            )
+        )
+
+        opened: list = []
+        with patch.object(
+            type(editor), "_open_imported_source", lambda self, t, i: opened.append((t, i)) or True
+        ), patch.object(
+            type(editor), "_load_fine_topology_layer", lambda self, m: None
+        ), patch.object(
+            QtWidgets.QMessageBox, "information", return_value=None
+        ):
+            self.assertTrue(editor.import_generated_files([report, folder]))
+
+        self.assertEqual(len(opened), 1, "one frame opened, not one per file")
+        self.assertEqual(opened[0][1], 4)
+        self.assertEqual(len(editor._diagnostic_notes), 1)
+        self.assertEqual(editor._diagnostic_report_path, report)
+
+    def test_report_saves_every_detection_and_points_at_the_mask(self) -> None:
+        from celluniverse_napari_app.initial_state_tool import ManualCell
+
+        editor = self.make_editor()
+        editor.cells = [
+            ManualCell(name="c0", frame=4, category="auto", x=1.0, y=2.0, z=3.0, a=9.0),
+            ManualCell(name="c1", frame=4, category="auto", x=4.0, y=5.0, z=6.0),
+        ]
+        editor._fine_topology_mask_path = Path("/vol/masks/instance_labels.tif")
+        editor._diagnostic_notes = [DiagnosticNote("Over split", [])]
+
+        report = editor._build_diagnostic_report()
+
+        self.assertEqual(len(report.detections), 2, "every detection, not just labelled")
+        self.assertEqual(report.detections[0]["name"], "c0")
+        self.assertAlmostEqual(report.detections[0]["a"], 9.0)
+        self.assertEqual(
+            report.artifacts["fine_shape_mask"], "/vol/masks/instance_labels.tif"
+        )
+        self.assertIn("detections", report.as_dict())
+        self.assertIn("artifacts", report.as_dict()["reading_guide"] and report.as_dict())
