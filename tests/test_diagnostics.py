@@ -1098,3 +1098,106 @@ class MultiFileImportTests(unittest.TestCase):
         )
         self.assertIn("detections", report.as_dict())
         self.assertIn("artifacts", report.as_dict()["reading_guide"] and report.as_dict())
+
+
+class DiagnosticDisplayRowTests(unittest.TestCase):
+    """Centers and numbers get their own controls in diagnostic mode.
+
+    The spheres were a fixed size and fully opaque, so they buried the very
+    numbers they sit beside and nothing could be done about it.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def make_editor(self):
+        from types import SimpleNamespace
+
+        from celluniverse_napari_app.initial_state_tool import (
+            DIAGNOSTIC_LABELLED_LAYER_NAME,
+            InitialStateBuilder,
+            ManualCell,
+        )
+
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="rows")
+        editor.cells = [
+            ManualCell(name=f"t_cell_{i:03d}", frame=1, category="mature", x=1.0 * i, y=2.0, z=3.0)
+            for i in range(3)
+        ]
+
+        class Layer:
+            def __init__(self):
+                self.opacity = 1.0
+                self.visible = True
+                self.size = 0.0
+
+        class Layers(dict):
+            pass
+
+        layers = Layers()
+        layers[DIAGNOSTIC_LABELLED_LAYER_NAME] = Layer()
+        viewer = SimpleNamespace(layers=layers, dims=SimpleNamespace(ndisplay=3))
+        editor.napari_viewer = viewer
+        self.addCleanup(editor.deleteLater)
+        return editor, layers[DIAGNOSTIC_LABELLED_LAYER_NAME]
+
+    def test_rows_appear_only_in_diagnostic_mode(self) -> None:
+        editor, _layer = self.make_editor()
+        self.assertTrue(editor.diagnostic_only_widgets)
+        editor._sync_diagnostic_only_controls()
+        self.assertTrue(all(not w.isVisible() for w in editor.diagnostic_only_widgets))
+
+    def test_center_opacity_slider_reaches_the_markers(self) -> None:
+        editor, layer = self.make_editor()
+        editor.set_diagnostic_center_opacity(35)
+        self.assertAlmostEqual(float(layer.opacity), 0.35, places=3)
+
+    def test_turning_centers_off_hides_them(self) -> None:
+        editor, layer = self.make_editor()
+        editor.diagnostic_center_visibility_button.setChecked(False)
+        editor.toggle_diagnostic_centers()
+        self.assertFalse(layer.visible)
+
+    def test_center_size_row_drives_every_marker(self) -> None:
+        """One slider owns all the center types while diagnosing."""
+
+        editor, layer = self.make_editor()
+        editor.center_point_size.setValue(4)
+        small = editor._diagnostic_center_marker_size()
+        editor.center_point_size.setValue(12)
+        large = editor._diagnostic_center_marker_size()
+        self.assertGreater(large, small)
+
+        editor._apply_diagnostic_center_style()
+        self.assertAlmostEqual(float(layer.size), large, places=3)
+
+    def test_number_size_slider_changes_the_text(self) -> None:
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        captured: dict = {}
+
+        def add_points(data, **kwargs):
+            captured.update(kwargs)
+            raise TypeError("captured")
+
+        editor.napari_viewer.add_points = add_points
+        editor.set_diagnostic_number_size(17)
+        self.assertEqual(captured["text"]["size"], 17)
+
+    def test_numbers_can_be_switched_off_on_their_own(self) -> None:
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        editor.diagnostic_number_visibility_button.setChecked(False)
+        editor.toggle_diagnostic_numbers()
+
+        called: list = []
+        editor.napari_viewer.add_points = lambda *a, **k: called.append(1)
+        editor._sync_diagnostic_number_layer()
+        self.assertEqual(called, [], "numbers off must not build the layer")

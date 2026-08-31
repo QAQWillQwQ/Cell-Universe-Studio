@@ -5916,6 +5916,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # the outline exists to let you check.
         self._fine_shape_contour_width = 1
         self._fine_shape_contour_opacity = 1.0
+        self._diagnostic_center_opacity = 0.9
+        self._diagnostic_number_size = 9
+        self._diagnostic_centers_visible = True
+        self._diagnostic_numbers_visible = True
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
             "segmentation"
         )
@@ -6624,8 +6628,71 @@ class InitialStateBuilder(QtWidgets.QWidget):
             ("Outline px", self.outline_width_slider, None),
         )
 
+        # Diagnostic only rows, built exactly like the others so the panel
+        # reads as one thing. The spheres were fixed size and fully opaque,
+        # which buried the very numbers they sit next to.
+        self.diagnostic_center_color_button = DisplayColorSwatchButton(
+            self._center_point_color_hex or DEFAULT_CENTER_CONTROL_COLOR
+        )
+        self.diagnostic_center_color_button.setAccessibleName("Diagnostic center color")
+        self.diagnostic_center_opacity_slider = MeasuredIntegerSlider(
+            display_scale=100.0,
+            decimals=2,
+            accessible_name="Diagnostic center opacity",
+        )
+        self.diagnostic_center_opacity_slider.setRange(0, 100)
+        self.diagnostic_center_opacity_slider.setMaximumWidth(300)
+        self.diagnostic_center_opacity_slider.setValue(
+            int(round(self._diagnostic_center_opacity * 100.0))
+        )
+        self.diagnostic_center_opacity_slider.valueChanged.connect(
+            self.set_diagnostic_center_opacity
+        )
+        self.diagnostic_center_opacity_slider.setToolTip(
+            "How solid every center marker is drawn"
+        )
+        self.diagnostic_center_visibility_button = LiquidDisplayToggle(True)
+        self.diagnostic_center_visibility_button.clicked.connect(
+            self.toggle_diagnostic_centers
+        )
+
+        self.diagnostic_number_color_button = DisplayColorSwatchButton("#FFFFFF")
+        self.diagnostic_number_color_button.setAccessibleName("Cell number color")
+        self.diagnostic_number_size_slider = MeasuredIntegerSlider(
+            display_scale=1.0,
+            decimals=0,
+            accessible_name="Cell number size",
+        )
+        self.diagnostic_number_size_slider.setRange(4, 24)
+        self.diagnostic_number_size_slider.setMaximumWidth(300)
+        self.diagnostic_number_size_slider.setValue(int(self._diagnostic_number_size))
+        self.diagnostic_number_size_slider.valueChanged.connect(
+            self.set_diagnostic_number_size
+        )
+        self.diagnostic_number_size_slider.setToolTip("Cell number text size")
+        self.diagnostic_number_visibility_button = LiquidDisplayToggle(True)
+        self.diagnostic_number_visibility_button.clicked.connect(
+            self.toggle_diagnostic_numbers
+        )
+
+        diagnostic_rows = (
+            (
+                "Centers",
+                self.diagnostic_center_color_button,
+                self.diagnostic_center_opacity_slider,
+                self.diagnostic_center_visibility_button,
+            ),
+            (
+                "Numbers",
+                self.diagnostic_number_color_button,
+                self.diagnostic_number_size_slider,
+                self.diagnostic_number_visibility_button,
+            ),
+        )
+
         self.compact_display_row_labels: list[QtWidgets.QLabel] = []
         self.slice_only_widgets: list[QtWidgets.QWidget] = []
+        self.diagnostic_only_widgets: list[QtWidgets.QWidget] = []
         for row_index, (title, swatch, slider, toggle) in enumerate(
             display_rows,
             start=1,
@@ -6655,9 +6722,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.slice_only_widgets.extend((label, slider))
             if swatch is None:
                 continue
+        for offset, (title, swatch, slider, toggle) in enumerate(diagnostic_rows):
+            row_index = len(display_rows) + len(slice_rows) + 1 + offset
+            label = QtWidgets.QLabel(title)
+            label.setObjectName("CompactDisplayRowLabel")
+            label.setMinimumWidth(92)
+            slider.setMinimumWidth(150)
+            slider.setMaximumWidth(235)
+            compact_display_layout.addWidget(label, row_index, 0)
+            compact_display_layout.addWidget(swatch, row_index, 1)
+            compact_display_layout.addWidget(slider, row_index, 2)
+            compact_display_layout.addWidget(toggle, row_index, 3)
+            self.diagnostic_only_widgets.extend((label, swatch, slider, toggle))
         compact_display_layout.setColumnStretch(2, 1)
         voxel_form.addRow(self.compact_display_controls)
         self._sync_slice_only_controls()
+        self._sync_diagnostic_only_controls()
 
         self.voxel_advanced_section = CollapsibleSection("Advanced", voxel_group.body)
         self.voxel_advanced_section.setObjectName("VoxelAdvancedSection")
@@ -15235,6 +15315,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.clear_diagnostic_selection()
         self._sync_diagnostic_selection_layer()
         self._sync_diagnostic_number_layer()
+        self._sync_diagnostic_only_controls()
+        self._apply_diagnostic_center_style()
         self._show_rotation_mode_feedback(
             "Diagnostic mode on. Shift click cells, then right click to label."
             if enabled
@@ -15409,7 +15491,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "scale": self._layer_scale(),
             # Deliberately much larger than the centre dot it surrounds, so
             # the halo reads as a selection rather than a recoloured point.
-            "size": max(14.0, float(self.center_point_size.value()) * 3.4),
+            "size": self._diagnostic_center_marker_size() * 1.5,
             "face_color": "#FF3B6B22",
             "blending": "translucent_no_depth",
             "opacity": 0.95,
@@ -15477,10 +15559,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         base = {
             "name": DIAGNOSTIC_LABELLED_LAYER_NAME,
             "scale": self._layer_scale(),
-            "size": max(9.0, float(self.center_point_size.value()) * 2.1),
+            "size": self._diagnostic_center_marker_size(),
             "face_color": list(colors),
             "blending": "translucent_no_depth",
-            "opacity": 1.0,
+            "opacity": float(self._diagnostic_center_opacity),
         }
         attempts = (
             {**base, "border_color": "#101018", "border_width": 0.22},
@@ -15588,7 +15670,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 seen.add(cell.name)
                 entries.append((float(cell.z), float(cell.y), float(cell.x), cell.name))
 
-        showing = self.diagnostic_mode_enabled() and bool(entries)
+        showing = (
+            self.diagnostic_mode_enabled()
+            and bool(entries)
+            and bool(getattr(self, "_diagnostic_numbers_visible", True))
+        )
         if not showing:
             if DIAGNOSTIC_NUMBER_LAYER_NAME in layers:
                 self._set_layer_attr_if_changed(
@@ -15599,8 +15685,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         labels = [self._short_cell_number(entry[3]) for entry in entries]
         text = {
             "string": "{label}",
-            "size": 9,
-            "color": "#FFFFFF",
+            "size": int(getattr(self, "_diagnostic_number_size", 9)),
+            "color": self.diagnostic_number_color_button.swatchColor().name(),
             "anchor": "upper_left",
             "translation": [0.0, -4.0, 4.0],
         }
@@ -16978,6 +17064,86 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self._fine_shape_contour_opacity = float(np.clip(float(value) / 100.0, 0.0, 1.0))
         self._sync_fine_shape_slice_style()
+
+    def _sync_diagnostic_only_controls(self) -> None:
+        """The two extra rows exist only while diagnostic mode is on."""
+
+        on = self.diagnostic_mode_enabled()
+        for widget in getattr(self, "diagnostic_only_widgets", ()):
+            widget.setVisible(on)
+
+    def set_diagnostic_center_opacity(self, value: int) -> None:
+        self._diagnostic_center_opacity = float(np.clip(float(value) / 100.0, 0.0, 1.0))
+        self._apply_diagnostic_center_style()
+
+    def toggle_diagnostic_centers(self) -> None:
+        self._diagnostic_centers_visible = bool(
+            self.diagnostic_center_visibility_button.isChecked()
+        )
+        self._sync_compact_display_toggle(
+            self.diagnostic_center_visibility_button,
+            self._diagnostic_centers_visible,
+            "center display",
+        )
+        self._apply_diagnostic_center_style()
+
+    def set_diagnostic_number_size(self, value: int) -> None:
+        self._diagnostic_number_size = max(4, int(value))
+        self._sync_diagnostic_number_layer()
+
+    def toggle_diagnostic_numbers(self) -> None:
+        self._diagnostic_numbers_visible = bool(
+            self.diagnostic_number_visibility_button.isChecked()
+        )
+        self._sync_compact_display_toggle(
+            self.diagnostic_number_visibility_button,
+            self._diagnostic_numbers_visible,
+            "cell number display",
+        )
+        self._sync_diagnostic_number_layer()
+
+    def _diagnostic_center_marker_size(self) -> float:
+        """Every center marker takes its size from the Center Size row.
+
+        In diagnostic mode that row owns all of them, the labelled spheres,
+        the annotation centers and the detections alike, so one slider settles
+        how much of the image the markers cover.
+        """
+
+        return max(3.0, float(self.center_point_size.value()) * 1.35)
+
+    def _apply_diagnostic_center_style(self) -> None:
+        """Push opacity and visibility onto every center style layer."""
+
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        opacity = float(self._diagnostic_center_opacity)
+        visible = bool(self._diagnostic_centers_visible)
+        size = self._diagnostic_center_marker_size()
+        for name in (
+            DIAGNOSTIC_LABELLED_LAYER_NAME,
+            DIAGNOSTIC_SELECTION_LAYER_NAME,
+            MANUAL_CENTER_LAYER_NAME,
+            ANNOTATION_CENTER_LAYER_NAME,
+            GALLERY_GT_LAYER_NAME,
+            GALLERY_CELLS_CENTER_LAYER_NAME,
+        ):
+            if name not in layers:
+                continue
+            layer = layers[name]
+            self._set_layer_attr_if_changed(layer, "opacity", opacity)
+            if not visible:
+                self._set_layer_attr_if_changed(layer, "visible", False)
+            elif name in (
+                DIAGNOSTIC_LABELLED_LAYER_NAME,
+                DIAGNOSTIC_SELECTION_LAYER_NAME,
+            ):
+                self._set_layer_attr_if_changed(layer, "visible", True)
+            try:
+                layer.size = size
+            except (AttributeError, TypeError, ValueError):
+                pass
 
     def _sync_slice_only_controls(self) -> None:
         """Show the outline rows only while a Z plane is on screen."""
