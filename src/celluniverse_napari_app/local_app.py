@@ -530,7 +530,13 @@ class HomePage(QtWidgets.QWidget):
         this jump straight to the right frame.
         """
 
-        records = self._selected_storage_records()
+        try:
+            records = self._selected_storage_records()
+        except Exception:
+            import traceback
+
+            traceback.print_exc()
+            return
         menu = QtWidgets.QMenu(self.storage_table)
         if not records:
             hint = menu.addAction("Select one or more results first")
@@ -548,14 +554,32 @@ class HomePage(QtWidgets.QWidget):
         menu.exec_(self.storage_table.viewport().mapToGlobal(position))
 
     def _import_records_to_viewer(self, records) -> None:
-        page = self.open_page("initializer")
-        importer = getattr(page, "import_generated_files", None)
-        if not callable(importer):
-            QtWidgets.QMessageBox.warning(
-                self, "Cannot import", "The Cell Initializer is unavailable."
+        """Hand the chosen results to the Cell Initializer.
+
+        Wrapped end to end because this runs as a Qt slot, and on macOS an
+        unhandled exception in a slot takes the whole process down rather than
+        surfacing. It did exactly that when this called open_page instead of
+        _open_page: the app just vanished with no dialog at all.
+        """
+
+        try:
+            page = self._open_page("initializer")
+            importer = getattr(page, "import_generated_files", None)
+            if not callable(importer):
+                QtWidgets.QMessageBox.warning(
+                    self, "Cannot import", "The Cell Initializer is unavailable."
+                )
+                return
+            importer([record.path for record in records])
+        except Exception as exc:
+            import traceback
+
+            traceback.print_exc()
+            QtWidgets.QMessageBox.critical(
+                self,
+                "Import failed",
+                f"The selected results could not be opened.\n\n{exc}",
             )
-            return
-        importer([record.path for record in records])
 
     def reveal_selected_output(self) -> None:
         records = self._selected_storage_records()

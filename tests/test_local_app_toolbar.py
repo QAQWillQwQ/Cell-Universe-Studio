@@ -388,3 +388,75 @@ class ExtraWindowTests(unittest.TestCase):
         window = self.make_window(3)
         self.assertEqual(set(window.page_keys), {"home", "initializer"})
         self.assertIn("webgl_tracks", window.page_factories)
+
+
+class HomePageImportTests(unittest.TestCase):
+    """The context menu runs as a Qt slot, so it must never raise.
+
+    It called open_page when HomePage stores _open_page, and on macOS an
+    unhandled exception in a slot takes the process down instead of showing a
+    dialog, so the app just vanished. These go through the real HomePage.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_home(self, opened):
+        from celluniverse_napari_app.local_app import HomePage
+
+        settings = QtCore.QSettings("CellGenesisStudioTest", "HomePageImportTests")
+        page = HomePage(lambda key: opened.append(key) or self.fake_initializer, settings)
+        self.addCleanup(page.deleteLater)
+        return page
+
+    @property
+    def fake_initializer(self):
+        imported: list = []
+        self._imported = imported
+
+        class FakeInitializer:
+            def import_generated_files(self, paths):
+                imported.append(list(paths))
+                return True
+
+        return FakeInitializer()
+
+    def test_importing_reaches_the_initializer(self) -> None:
+        from types import SimpleNamespace
+
+        opened: list = []
+        page = self.make_home(opened)
+        records = [
+            SimpleNamespace(path=Path("/tmp/a.json")),
+            SimpleNamespace(path=Path("/tmp/b")),
+        ]
+
+        page._import_records_to_viewer(records)
+
+        self.assertEqual(opened, ["initializer"])
+        self.assertEqual(self._imported, [[Path("/tmp/a.json"), Path("/tmp/b")]])
+
+    def test_a_failing_import_reports_instead_of_crashing(self) -> None:
+        from types import SimpleNamespace
+
+        opened: list = []
+        page = self.make_home(opened)
+
+        def boom(key):
+            raise RuntimeError("page is gone")
+
+        page._open_page = boom
+        with patch.object(QtWidgets.QMessageBox, "critical", return_value=None) as shown:
+            page._import_records_to_viewer([SimpleNamespace(path=Path("/tmp/a.json"))])
+        self.assertTrue(shown.called, "a failure must surface, never take the app down")
+
+    def test_the_menu_handler_survives_a_broken_selection(self) -> None:
+        opened: list = []
+        page = self.make_home(opened)
+
+        def boom():
+            raise RuntimeError("selection is gone")
+
+        page._selected_storage_records = boom
+        page._storage_context_menu(QtCore.QPoint(0, 0))
