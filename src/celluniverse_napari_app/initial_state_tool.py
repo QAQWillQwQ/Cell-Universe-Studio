@@ -15465,26 +15465,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
             layer = layers[DIAGNOSTIC_LABELLED_LAYER_NAME]
             try:
                 layer.data = data
-                for attribute in ("border_color", "edge_color"):
-                    if hasattr(layer, attribute):
-                        setattr(layer, attribute, list(colors))
-                        break
+                layer.face_color = list(colors)
                 self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
                 self._set_layer_attr_if_changed(layer, "visible", True)
                 return
             except Exception:
                 self._remove_napari_layer(DIAGNOSTIC_LABELLED_LAYER_NAME)
+        # Solid spheres, not rings. A hollow outline over a bright cell is
+        # mostly cell, and the label colour barely registers.
         base = {
             "name": DIAGNOSTIC_LABELLED_LAYER_NAME,
             "scale": self._layer_scale(),
-            "size": max(11.0, float(self.center_point_size.value()) * 2.7),
-            "face_color": "transparent",
+            "size": max(9.0, float(self.center_point_size.value()) * 2.1),
+            "face_color": list(colors),
             "blending": "translucent_no_depth",
-            "opacity": 0.95,
+            "opacity": 1.0,
         }
         attempts = (
-            {**base, "border_color": list(colors), "border_width": 0.28},
-            {**base, "edge_color": list(colors), "edge_width": 0.28},
+            {**base, "border_color": "#101018", "border_width": 0.22},
+            {**base, "edge_color": "#101018", "edge_width": 0.22},
             base,
         )
         for index, kwargs in enumerate(attempts):
@@ -15528,6 +15527,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._diagnostic_notes = dialog.result_notes()
         self._sync_diagnostic_labelled_layer()
+        self._sync_diagnostic_number_layer()
         self._show_rotation_mode_feedback(
             f"{len(self._diagnostic_notes)} label"
             f"{'s' if len(self._diagnostic_notes) != 1 else ''} on this frame",
@@ -15572,17 +15572,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is None:
             return
-        showing = self.diagnostic_mode_enabled() and bool(self.cells)
+        # Live detections when there are any, plus every cell any label refers
+        # to. An imported report often arrives with no detection open at all,
+        # and those are precisely the cells whose numbers need reading.
+        entries: list[tuple[float, float, float, str]] = []
+        seen: set[str] = set()
+        for cell in self.cells:
+            entries.append((float(cell.z), float(cell.y), float(cell.x), cell.name))
+            seen.add(cell.name)
+        for note in getattr(self, "_diagnostic_notes", []):
+            for cell in note.cells:
+                if cell.name in seen:
+                    continue
+                seen.add(cell.name)
+                entries.append((float(cell.z), float(cell.y), float(cell.x), cell.name))
+
+        showing = self.diagnostic_mode_enabled() and bool(entries)
         if not showing:
             if DIAGNOSTIC_NUMBER_LAYER_NAME in layers:
                 self._set_layer_attr_if_changed(
                     layers[DIAGNOSTIC_NUMBER_LAYER_NAME], "visible", False
                 )
             return
-        points = np.asarray(
-            [(cell.z, cell.y, cell.x) for cell in self.cells], dtype=np.float32
-        )
-        labels = [self._short_cell_number(cell.name) for cell in self.cells]
+        points = np.asarray([entry[:3] for entry in entries], dtype=np.float32)
+        labels = [self._short_cell_number(entry[3]) for entry in entries]
         text = {
             "string": "{label}",
             "size": 9,
@@ -15766,6 +15779,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         notes.append(note)
         self._diagnostic_notes = notes
         self._sync_diagnostic_labelled_layer()
+        self._sync_diagnostic_number_layer()
         # Clearing after labelling is what makes several observations on one
         # frame quick: select, label, select the next group, label again.
         self.clear_diagnostic_selection()

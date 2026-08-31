@@ -858,3 +858,127 @@ class ImportAndOverwriteTests(unittest.TestCase):
         self.assertEqual(short("t004_cell_029"), "029")
         self.assertEqual(short("cell_060"), "060")
         self.assertEqual(short("weird name"), "weird name")
+
+
+class NumberAndColourTests(unittest.TestCase):
+    """Numbers must appear for imported labels, and colours must beat viridis."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def make_editor(self, *, with_cells: bool):
+        from types import SimpleNamespace
+
+        from celluniverse_napari_app.initial_state_tool import (
+            InitialStateBuilder,
+            ManualCell,
+        )
+
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="numbers")
+        editor.cells = (
+            [
+                ManualCell(
+                    name=f"t004_cell_{i:03d}",
+                    frame=4,
+                    category="auto",
+                    x=10.0 * i,
+                    y=20.0,
+                    z=5.0,
+                )
+                for i in range(3)
+            ]
+            if with_cells
+            else []
+        )
+        captured: dict = {}
+
+        class Recorder:
+            layers: dict = {}
+
+            def add_points(self, data, **kwargs):
+                captured["data"] = data
+                captured["kwargs"] = kwargs
+                raise TypeError("stop after capturing")
+
+        viewer = Recorder()
+        viewer.layers = {}
+        viewer.dims = SimpleNamespace(ndisplay=3)
+        editor.napari_viewer = viewer
+        self.addCleanup(editor.deleteLater)
+        return editor, captured
+
+    def test_numbers_appear_for_an_imported_report_with_no_detections(self) -> None:
+        """The exact regression: importing without a live run showed no numbers."""
+
+        editor, captured = self.make_editor(with_cells=False)
+        editor._diagnostic_notes = [
+            DiagnosticNote(
+                "Over split",
+                [
+                    DiagnosticCell("t004_cell_060", 60, 353.0, 263.0, 8.0),
+                    DiagnosticCell("t004_cell_045", 45, 300.0, 250.0, 8.0),
+                ],
+            )
+        ]
+        editor._diagnostic_mode = True
+        editor._sync_diagnostic_number_layer()
+
+        self.assertIn("kwargs", captured, "the number layer was never built")
+        self.assertEqual(captured["kwargs"]["features"]["label"], ["060", "045"])
+
+    def test_live_cells_and_label_cells_are_merged_without_duplicates(self) -> None:
+        editor, captured = self.make_editor(with_cells=True)
+        editor._diagnostic_notes = [
+            DiagnosticNote(
+                "Over split",
+                [
+                    DiagnosticCell("t004_cell_001", 1, 10.0, 20.0, 5.0),
+                    DiagnosticCell("t004_cell_099", 99, 999.0, 20.0, 5.0),
+                ],
+            )
+        ]
+        editor._diagnostic_mode = True
+        editor._sync_diagnostic_number_layer()
+
+        labels = captured["kwargs"]["features"]["label"]
+        self.assertEqual(labels, ["000", "001", "002", "099"])
+        self.assertEqual(len(labels), len(set(labels)), "no cell numbered twice")
+
+    def test_labelled_cells_are_filled_not_hollow(self) -> None:
+        editor, captured = self.make_editor(with_cells=False)
+        editor._diagnostic_notes = [
+            DiagnosticNote("Over split", [DiagnosticCell("c", 0, 1.0, 2.0, 3.0)])
+        ]
+        editor._sync_diagnostic_labelled_layer()
+
+        face = captured["kwargs"]["face_color"]
+        self.assertNotEqual(face, "transparent")
+        self.assertEqual(face, ["#FF2D95"])
+
+    def test_palette_avoids_every_viridis_hue(self) -> None:
+        """Viridis is purple, blue, teal, green, yellow. Stay out of all of it."""
+
+        from celluniverse_napari_app.diagnostics import NOTE_COLORS
+
+        for value in NOTE_COLORS:
+            colour = QtGui.QColor(value)
+            hue = colour.hue()
+            if colour.saturation() < 30:
+                continue  # white is deliberate, it beats the dark end
+            self.assertFalse(
+                60 <= hue <= 290,
+                f"{value} sits inside the viridis range at hue {hue}",
+            )
+
+    def test_neighbouring_labels_never_share_a_colour(self) -> None:
+        from celluniverse_napari_app.diagnostics import NOTE_COLORS, note_color
+
+        for index in range(len(NOTE_COLORS) * 2):
+            self.assertNotEqual(note_color(index), note_color(index + 1))

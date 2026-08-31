@@ -179,15 +179,23 @@ def existing_reports() -> list[Path]:
 # One colour per label, reused by the canvas halos and the manager list so a
 # ring on screen and a row in the panel are obviously the same label. Picked to
 # stay apart from the green centres, the red GT dots and the viridis volume.
+# Viridis runs dark purple, blue, teal, green, yellow. It contains no
+# magenta and no orange at all, so those hues are the ones that stay legible
+# anywhere on the volume. A yellow ring on a yellow cell was invisible, which
+# is exactly what this palette exists to avoid. White is in for contrast
+# against the dark end, and adjacent entries are kept far apart in hue so two
+# labels next to each other never read as the same colour.
+# Six rather than eight. The violets that would have filled the list out sit
+# at hue 290, right on the edge of the viridis dark purple, so they are left
+# out and the list cycles instead. Neighbours alternate warm and cool so two
+# labels beside each other never read as one.
 NOTE_COLORS: tuple[str, ...] = (
-    "#FFD400",
-    "#00E5FF",
-    "#FF6DDA",
-    "#7CFF5B",
-    "#FF8A3D",
-    "#B69BFF",
-    "#00FFA3",
-    "#FF4F6D",
+    "#FF2D95",
+    "#FF6A00",
+    "#FFFFFF",
+    "#FF0059",
+    "#FF9E40",
+    "#FF5C8A",
 )
 
 
