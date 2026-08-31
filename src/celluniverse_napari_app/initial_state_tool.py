@@ -5917,7 +5917,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._fine_shape_contour_width = 1
         self._fine_shape_contour_opacity = 1.0
         self._diagnostic_center_opacity = 0.9
-        self._diagnostic_number_size = 9
+        self._diagnostic_number_opacity = 1.0
         self._diagnostic_centers_visible = True
         self._diagnostic_numbers_visible = True
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
@@ -6658,18 +6658,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self.diagnostic_number_color_button = DisplayColorSwatchButton("#FFFFFF")
         self.diagnostic_number_color_button.setAccessibleName("Cell number color")
+        # Opacity, not size. Size follows the Center Size row so the numbers
+        # stay in proportion with the markers they belong to, and this slider
+        # does the thing it was actually reached for.
         self.diagnostic_number_size_slider = MeasuredIntegerSlider(
-            display_scale=1.0,
-            decimals=0,
-            accessible_name="Cell number size",
+            display_scale=100.0,
+            decimals=2,
+            accessible_name="Cell number opacity",
         )
-        self.diagnostic_number_size_slider.setRange(4, 24)
+        self.diagnostic_number_size_slider.setRange(0, 100)
         self.diagnostic_number_size_slider.setMaximumWidth(300)
-        self.diagnostic_number_size_slider.setValue(int(self._diagnostic_number_size))
-        self.diagnostic_number_size_slider.valueChanged.connect(
-            self.set_diagnostic_number_size
+        self.diagnostic_number_size_slider.setValue(
+            int(round(self._diagnostic_number_opacity * 100.0))
         )
-        self.diagnostic_number_size_slider.setToolTip("Cell number text size")
+        self.diagnostic_number_size_slider.valueChanged.connect(
+            self.set_diagnostic_number_opacity
+        )
+        self.diagnostic_number_size_slider.setToolTip(
+            "How solid the cell numbers are drawn"
+        )
         self.diagnostic_number_visibility_button = LiquidDisplayToggle(True)
         self.diagnostic_number_visibility_button.clicked.connect(
             self.toggle_diagnostic_numbers
@@ -15642,6 +15649,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.clear_diagnostic_selection()
         self._sync_diagnostic_labelled_layer()
 
+    def _raise_diagnostic_number_layer(self) -> None:
+        """Keep the numbers last in the layer list, which is topmost.
+
+        Napari draws in list order, so a number layer sitting below the mesh
+        is painted over by it no matter what blending says. Being last is what
+        actually makes it unoccludable.
+        """
+
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None or DIAGNOSTIC_NUMBER_LAYER_NAME not in layers:
+            return
+        try:
+            layer = layers[DIAGNOSTIC_NUMBER_LAYER_NAME]
+            current = list(layers).index(layer)
+            last = len(layers) - 1
+            if current != last:
+                layers.move(current, last)
+        except (AttributeError, TypeError, ValueError):
+            pass
+
     def _sync_diagnostic_number_layer(self) -> None:
         """Write each cell's number beside it while diagnostic mode is on.
 
@@ -15683,20 +15710,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         points = np.asarray([entry[:3] for entry in entries], dtype=np.float32)
         labels = [self._short_cell_number(entry[3]) for entry in entries]
+        # Anchored on the centre itself rather than offset, and drawn with no
+        # depth test so the mesh cannot bury it. The offset version sat inside
+        # the model and was hidden by exactly the cell it was naming.
         text = {
             "string": "{label}",
-            "size": int(getattr(self, "_diagnostic_number_size", 9)),
+            "size": self._diagnostic_number_text_size(),
             "color": self.diagnostic_number_color_button.swatchColor().name(),
-            "anchor": "upper_left",
-            "translation": [0.0, -4.0, 4.0],
+            "anchor": "center",
         }
         if DIAGNOSTIC_NUMBER_LAYER_NAME in layers:
             layer = layers[DIAGNOSTIC_NUMBER_LAYER_NAME]
             try:
                 layer.data = points
                 layer.features = {"label": labels}
+                layer.text = text
                 self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
+                self._set_layer_attr_if_changed(
+                    layer, "opacity", float(self._diagnostic_number_opacity)
+                )
                 self._set_layer_attr_if_changed(layer, "visible", True)
+                self._raise_diagnostic_number_layer()
                 return
             except Exception:
                 self._remove_napari_layer(DIAGNOSTIC_NUMBER_LAYER_NAME)
@@ -15708,13 +15742,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "features": {"label": labels},
             "text": text,
             "blending": "translucent_no_depth",
+            "opacity": float(self._diagnostic_number_opacity),
         }
         try:
             layer = self.napari_viewer.add_points(points, **kwargs)
             self._set_layer_mode(layer, "pan_zoom")
-        except (TypeError, ValueError) as exc:
-            # Older Napari spells this properties/text differently. Numbers are
-            # a reading aid, so losing them must never break diagnostic mode.
+            self._raise_diagnostic_number_layer()
+        except Exception as exc:
+            # Older Napari spells properties/text differently, and a viewer
+            # can be a stand in without add_points at all. Numbers are a
+            # reading aid, so losing them must never break diagnostic mode or
+            # take down whatever called into it.
             self._log_napari_error("_sync_diagnostic_number_layer", exc)
 
     @staticmethod
@@ -17087,9 +17125,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self._apply_diagnostic_center_style()
 
-    def set_diagnostic_number_size(self, value: int) -> None:
-        self._diagnostic_number_size = max(4, int(value))
+    def set_diagnostic_number_opacity(self, value: int) -> None:
+        self._diagnostic_number_opacity = float(
+            np.clip(float(value) / 100.0, 0.0, 1.0)
+        )
         self._sync_diagnostic_number_layer()
+
+    def _diagnostic_number_text_size(self) -> int:
+        """Numbers ride the Center Size row so they stay in proportion."""
+
+        return int(max(6, round(float(self.center_point_size.value()) * 1.6)))
 
     def toggle_diagnostic_numbers(self) -> None:
         self._diagnostic_numbers_visible = bool(
@@ -18103,6 +18148,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is None:
             return
         scale = self._layer_scale()
+        # Diagnostic markers and numbers scale off this row too. Without these
+        # two calls the slider moved and nothing on a diagnostic frame changed.
+        self._apply_diagnostic_center_style()
+        self._sync_diagnostic_number_layer()
         self._sync_center_point_layer(scale)
         self._sync_gallery_ground_truth_layer()
         layer_name = "selected 3D center and XYZ handles"

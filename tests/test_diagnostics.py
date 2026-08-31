@@ -1178,9 +1178,7 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
         editor._apply_diagnostic_center_style()
         self.assertAlmostEqual(float(layer.size), large, places=3)
 
-    def test_number_size_slider_changes_the_text(self) -> None:
-        editor, _layer = self.make_editor()
-        editor._diagnostic_mode = True
+    def capture_number_layer(self, editor) -> dict:
         captured: dict = {}
 
         def add_points(data, **kwargs):
@@ -1188,8 +1186,60 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
             raise TypeError("captured")
 
         editor.napari_viewer.add_points = add_points
-        editor.set_diagnostic_number_size(17)
-        self.assertEqual(captured["text"]["size"], 17)
+        editor._sync_diagnostic_number_layer()
+        return captured
+
+    def test_number_slider_changes_opacity_not_size(self) -> None:
+        """It was wired to size, so reaching for opacity did nothing."""
+
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        editor.set_diagnostic_number_opacity(30)
+        self.assertAlmostEqual(
+            float(self.capture_number_layer(editor)["opacity"]), 0.30, places=3
+        )
+
+    def test_number_size_follows_the_center_size_row(self) -> None:
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        editor.napari_viewer.add_points = lambda *a, **k: None
+        editor.center_point_size.setValue(4)
+        small = self.capture_number_layer(editor)["text"]["size"]
+        editor.napari_viewer.add_points = lambda *a, **k: None
+        editor.center_point_size.setValue(14)
+        large = self.capture_number_layer(editor)["text"]["size"]
+        self.assertGreater(large, small)
+
+    def test_a_viewer_without_add_points_does_not_escape(self) -> None:
+        """A stand in viewer must not take down whatever called in."""
+
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        editor._sync_diagnostic_number_layer()
+
+    def test_numbers_sit_on_the_center_and_ignore_depth(self) -> None:
+        """Offset text sat inside the model and was hidden by it."""
+
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        captured = self.capture_number_layer(editor)
+        self.assertEqual(captured["text"]["anchor"], "center")
+        self.assertNotIn("translation", captured["text"])
+        self.assertEqual(captured["blending"], "translucent_no_depth")
+
+    def test_center_size_row_refreshes_the_diagnostic_layers(self) -> None:
+        """Dragging it used to leave a diagnostic frame untouched."""
+
+        editor, layer = self.make_editor()
+        editor._diagnostic_mode = True
+        touched: list = []
+        editor._apply_diagnostic_center_style = lambda: touched.append("centers")
+        editor._sync_diagnostic_number_layer = lambda: touched.append("numbers")
+
+        editor._apply_center_point_style_to_layers()
+
+        self.assertIn("centers", touched)
+        self.assertIn("numbers", touched)
 
     def test_numbers_can_be_switched_off_on_their_own(self) -> None:
         editor, _layer = self.make_editor()
