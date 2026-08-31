@@ -748,3 +748,113 @@ class NoteColorTests(unittest.TestCase):
 
         for value in NOTE_COLORS:
             self.assertRegex(value, r"^#[0-9A-Fa-f]{6}$")
+
+
+class ImportAndOverwriteTests(unittest.TestCase):
+    """A saved report can be reopened, edited and written back over itself."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        patcher = patch.dict(
+            os.environ, {"CELL_GENESIS_DIAGNOSTICS_DIR": self.temp_dir.name}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def make_editor(self):
+        from celluniverse_napari_app.initial_state_tool import (
+            InitialStateBuilder,
+            ManualCell,
+        )
+
+        root = Path(self.temp_dir.name)
+        settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
+        editor = InitialStateBuilder(settings=settings, workspace_id="import")
+        editor.cells = [
+            ManualCell(
+                name=f"t004_cell_{i:03d}",
+                frame=4,
+                category="auto",
+                x=10.0 * i,
+                y=20.0,
+                z=5.0,
+            )
+            for i in range(5)
+        ]
+        self.addCleanup(editor.deleteLater)
+        return editor
+
+    def saved_report(self, **overrides):
+        values = dict(
+            dataset_name="C.elegans",
+            dataset_path="/vol/ce",
+            frame_path="/vol/ce/t004.tif",
+            frame_number=4,
+            frame_index=4,
+            config_path="/c/v3.yaml",
+            config_name="v3.yaml",
+            total_detected_cells=5,
+            notes=[
+                DiagnosticNote(
+                    "Over split",
+                    [DiagnosticCell("t004_cell_002", 2, 20.0, 20.0, 5.0, "auto")],
+                )
+            ],
+        )
+        values.update(overrides)
+        return save_report(DiagnosticReport(**values))
+
+    def test_notes_survive_a_round_trip_through_the_file(self) -> None:
+        from celluniverse_napari_app.diagnostics import notes_from_payload
+
+        target = self.saved_report()
+        notes = notes_from_payload(load_report(target))
+
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0].observation, "Over split")
+        self.assertEqual(notes[0].cells[0].name, "t004_cell_002")
+        self.assertAlmostEqual(notes[0].cells[0].x, 20.0)
+
+    def test_a_malformed_report_yields_no_notes_rather_than_raising(self) -> None:
+        from celluniverse_napari_app.diagnostics import notes_from_payload
+
+        self.assertEqual(notes_from_payload({"notes": [None, "junk", {}]})[0].cells, [])
+        self.assertEqual(notes_from_payload({}), [])
+        self.assertEqual(notes_from_payload(None), [])
+
+    def test_editing_an_import_writes_back_over_the_same_file(self) -> None:
+        target = self.saved_report()
+        editor = self.make_editor()
+        editor._diagnostic_notes = [DiagnosticNote("rewritten", [])]
+        editor._diagnostic_report_path = target
+
+        with patch.object(QtWidgets.QMessageBox, "information", return_value=None):
+            written = editor.save_diagnostic_report()
+
+        self.assertEqual(written, target)
+        self.assertEqual(len(list(Path(self.temp_dir.name).glob("*.json"))), 1)
+        self.assertEqual(load_report(target)["notes"][0]["observation"], "rewritten")
+
+    def test_without_an_import_saving_uses_the_generated_name(self) -> None:
+        editor = self.make_editor()
+        editor._diagnostic_notes = [DiagnosticNote("fresh", [])]
+        self.assertIsNone(editor._diagnostic_report_path)
+
+        with patch.object(QtWidgets.QMessageBox, "information", return_value=None):
+            written = editor.save_diagnostic_report()
+
+        self.assertIsNotNone(written)
+        self.assertTrue(written.name.endswith(".json"))
+
+    def test_cell_numbers_read_the_way_a_model_refers_to_them(self) -> None:
+        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+
+        short = InitialStateBuilder._short_cell_number
+        self.assertEqual(short("t004_cell_029"), "029")
+        self.assertEqual(short("cell_060"), "060")
+        self.assertEqual(short("weird name"), "weird name")

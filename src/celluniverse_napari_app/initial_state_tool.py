@@ -52,6 +52,8 @@ from .diagnostic_dialog import DiagnosticLabelDialog
 from .diagnostics import (
     DiagnosticCell,
     note_color,
+    notes_from_payload,
+    save_report_to,
     DiagnosticNote,
     DiagnosticReport,
     load_report,
@@ -197,6 +199,7 @@ FINE_SHAPE_LAYER_NAME = "FineShape 3D cell topology"
 FINE_SHAPE_SURFACE_LAYER_NAME = "FineShape 3D triangle surface"
 DIAGNOSTIC_SELECTION_LAYER_NAME = "diagnostic selection"
 DIAGNOSTIC_LABELLED_LAYER_NAME = "diagnostic labelled cells"
+DIAGNOSTIC_NUMBER_LAYER_NAME = "diagnostic cell numbers"
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 NAPARI_CLIPBOARD_IMAGE_ACTION_ID = "napari.window.file._image_from_clipboard"
 SEQUENCE_CACHE_SIZE = 4
@@ -5958,6 +5961,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._diagnostic_mode = False
         self._diagnostic_selection: list[int] = []
         self._diagnostic_notes: list[DiagnosticNote] = []
+        self._diagnostic_report_path: Path | None = None
         self._auto_detect_log_path: Path | None = None
         self._auto_detect_after_sequence_restore = False
         self._cell_lumen_runtime: CellLumenRuntime = discover_cell_lumen_runtime()
@@ -15229,6 +15233,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not enabled:
             self.clear_diagnostic_selection()
         self._sync_diagnostic_selection_layer()
+        self._sync_diagnostic_number_layer()
         self._show_rotation_mode_feedback(
             "Diagnostic mode on. Shift click cells, then right click to label."
             if enabled
@@ -15554,6 +15559,135 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.clear_diagnostic_selection()
         self._sync_diagnostic_labelled_layer()
 
+    def _sync_diagnostic_number_layer(self) -> None:
+        """Write each cell's number beside it while diagnostic mode is on.
+
+        A model can only say "cell_060" and expect that to mean something if
+        the number is readable in the scene. Only while the mode is on, since
+        hundreds of text labels are noise the rest of the time.
+        """
+
+        if self.napari_viewer is None:
+            return
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        showing = self.diagnostic_mode_enabled() and bool(self.cells)
+        if not showing:
+            if DIAGNOSTIC_NUMBER_LAYER_NAME in layers:
+                self._set_layer_attr_if_changed(
+                    layers[DIAGNOSTIC_NUMBER_LAYER_NAME], "visible", False
+                )
+            return
+        points = np.asarray(
+            [(cell.z, cell.y, cell.x) for cell in self.cells], dtype=np.float32
+        )
+        labels = [self._short_cell_number(cell.name) for cell in self.cells]
+        text = {
+            "string": "{label}",
+            "size": 9,
+            "color": "#FFFFFF",
+            "anchor": "upper_left",
+            "translation": [0.0, -4.0, 4.0],
+        }
+        if DIAGNOSTIC_NUMBER_LAYER_NAME in layers:
+            layer = layers[DIAGNOSTIC_NUMBER_LAYER_NAME]
+            try:
+                layer.data = points
+                layer.features = {"label": labels}
+                self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
+                self._set_layer_attr_if_changed(layer, "visible", True)
+                return
+            except Exception:
+                self._remove_napari_layer(DIAGNOSTIC_NUMBER_LAYER_NAME)
+        kwargs = {
+            "name": DIAGNOSTIC_NUMBER_LAYER_NAME,
+            "scale": self._layer_scale(),
+            "size": 1.0,
+            "face_color": "transparent",
+            "features": {"label": labels},
+            "text": text,
+            "blending": "translucent_no_depth",
+        }
+        try:
+            layer = self.napari_viewer.add_points(points, **kwargs)
+            self._set_layer_mode(layer, "pan_zoom")
+        except (TypeError, ValueError) as exc:
+            # Older Napari spells this properties/text differently. Numbers are
+            # a reading aid, so losing them must never break diagnostic mode.
+            self._log_napari_error("_sync_diagnostic_number_layer", exc)
+
+    @staticmethod
+    def _short_cell_number(name: str) -> str:
+        """t004_cell_029 reads as 029, which is what a model refers to."""
+
+        text = str(name)
+        match = re.search(r"(\d+)\s*$", text)
+        return match.group(1) if match is not None else text
+
+    def import_diagnostic_report(self) -> bool:
+        """Reopen a saved report so its labels can be reviewed and edited."""
+
+        from .diagnostics import diagnostics_root, load_report
+
+        start = diagnostics_root()
+        try:
+            start.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        chosen = choose_open_file(
+            self,
+            "Open diagnostic report",
+            "diagnostic_report",
+            str(start),
+            "Diagnostic reports (*.json);;All files (*)",
+        )
+        if not chosen:
+            return False
+        path = Path(chosen)
+        payload = load_report(path)
+        if payload is None:
+            QtWidgets.QMessageBox.warning(
+                self, "Cannot read report", f"That file is not a readable report.\n\n{path}"
+            )
+            return False
+        notes = notes_from_payload(payload)
+        self._diagnostic_notes = notes
+        self._diagnostic_report_path = path
+        self.clear_diagnostic_selection()
+
+        frame = payload.get("frame", {}) if isinstance(payload, dict) else {}
+        wanted_index = frame.get("sequence_index", -1)
+        jumped = False
+        try:
+            wanted_index = int(wanted_index)
+        except (TypeError, ValueError):
+            wanted_index = -1
+        if 0 <= wanted_index < len(self.volume_paths) and wanted_index != self.current_volume_index:
+            self.set_sequence_index(wanted_index)
+            jumped = True
+
+        self.set_diagnostic_mode(True)
+        self._sync_diagnostic_labelled_layer()
+        self._sync_diagnostic_number_layer()
+        dataset = payload.get("dataset", {}).get("name", "") if isinstance(payload, dict) else ""
+        matched = sum(
+            1
+            for note in notes
+            for cell in note.cells
+            if any(existing.name == cell.name for existing in self.cells)
+        )
+        total = sum(len(note.cells) for note in notes)
+        QtWidgets.QMessageBox.information(
+            self,
+            "Report imported",
+            f"{len(notes)} label(s) from {dataset or path.stem}.\n"
+            f"{matched} of {total} cells match the detections open right now."
+            + (f"\n\nJumped to frame index {wanted_index}." if jumped else "")
+            + ("\n\nSaving will overwrite this file." if notes else ""),
+        )
+        return True
+
     def _diagnostic_cell_summary(self, index: int) -> str:
         cell = self.cells[index]
         return f"{cell.name}  ·  x {cell.x:.1f}  y {cell.y:.1f}  z {cell.z:.1f}"
@@ -15593,6 +15727,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         save = menu.addAction(f"Save report ({len(notes)} label{'s' if len(notes) != 1 else ''})")
         save.setEnabled(bool(notes))
         save.triggered.connect(self.save_diagnostic_report)
+        menu.addSeparator()
+        import_action = menu.addAction("Import a saved report…")
+        import_action.triggered.connect(self.import_diagnostic_report)
         reveal = menu.addAction("Reveal report folder")
         reveal.triggered.connect(self.reveal_diagnostic_reports)
         menu.exec_(global_position)
@@ -15689,8 +15826,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
             return None
         report = self._build_diagnostic_report()
+        source = getattr(self, "_diagnostic_report_path", None)
         try:
-            target = save_report(report)
+            target = (
+                save_report_to(report, source)
+                if source is not None
+                else save_report(report)
+            )
         except OSError as exc:
             QtWidgets.QMessageBox.warning(
                 self,

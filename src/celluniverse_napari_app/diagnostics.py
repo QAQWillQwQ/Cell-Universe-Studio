@@ -195,3 +195,57 @@ def note_color(index: int) -> str:
     """Stable colour for the label at this position."""
 
     return NOTE_COLORS[int(index) % len(NOTE_COLORS)]
+
+
+def notes_from_payload(payload: dict) -> list[DiagnosticNote]:
+    """Rebuild labels from a saved report so they can be edited again."""
+
+    notes: list[DiagnosticNote] = []
+    if not isinstance(payload, dict):
+        return notes
+    for raw_note in payload.get("notes", []) or []:
+        if not isinstance(raw_note, dict):
+            continue
+        cells: list[DiagnosticCell] = []
+        for raw_cell in raw_note.get("cells", []) or []:
+            if not isinstance(raw_cell, dict):
+                continue
+            try:
+                cells.append(
+                    DiagnosticCell(
+                        name=str(raw_cell.get("name", "")),
+                        index=int(raw_cell.get("index", -1)),
+                        x=float(raw_cell.get("x", 0.0)),
+                        y=float(raw_cell.get("y", 0.0)),
+                        z=float(raw_cell.get("z", 0.0)),
+                        category=str(raw_cell.get("category", "") or ""),
+                    )
+                )
+            except (TypeError, ValueError):
+                continue
+        notes.append(
+            DiagnosticNote(
+                observation=str(raw_note.get("observation", "") or ""),
+                cells=cells,
+                created_at=str(raw_note.get("created_at", "") or ""),
+            )
+        )
+    return notes
+
+
+def save_report_to(report: DiagnosticReport, target: Path) -> Path:
+    """Write a report back over the exact file it was imported from.
+
+    Editing an imported report has to land on that file, not on whatever name
+    the current dataset and config would generate, otherwise the edit quietly
+    becomes a second report and the original stays stale.
+    """
+
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    report.created_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    payload = json.dumps(report.as_dict(), indent=2, ensure_ascii=False)
+    scratch = target.with_suffix(".json.partial")
+    scratch.write_text(payload, encoding="utf-8")
+    os.replace(scratch, target)
+    return target
