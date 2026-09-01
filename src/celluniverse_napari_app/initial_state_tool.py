@@ -15328,6 +15328,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_diagnostic_number_layer()
         self._sync_diagnostic_only_controls()
         self._apply_diagnostic_center_style()
+        self._install_diagnostic_zoom_follow()
         self._show_rotation_mode_feedback(
             "Diagnostic mode on. Shift click cells, then right click to label."
             if enabled
@@ -17136,9 +17137,49 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_diagnostic_number_layer()
 
     def _diagnostic_number_text_size(self) -> int:
-        """Numbers ride the Center Size row so they stay in proportion."""
+        """Font size in screen points, derived from the marker on screen.
 
-        return int(max(6, round(float(self.center_point_size.value()) * 1.6)))
+        Napari measures text in screen points while Points sizes are in data
+        units, so feeding a data value straight in was mixing two coordinate
+        systems: the marker grew with the camera and the text did not, which
+        is why the numbers looked huge from far away and shrank into the cell
+        on zoom in. Converting through the camera zoom keeps the number the
+        same size relative to the dot it belongs to at every zoom level.
+        """
+
+        marker = float(self._diagnostic_center_marker_size())
+        zoom = 1.0
+        camera = getattr(self.napari_viewer, "camera", None)
+        try:
+            candidate = float(getattr(camera, "zoom", 1.0) or 1.0)
+            if candidate > 0.0 and math.isfinite(candidate):
+                zoom = candidate
+        except (TypeError, ValueError):
+            zoom = 1.0
+        # Roughly two thirds of the dot, so the digits sit inside it rather
+        # than spilling over the neighbouring cells.
+        return int(min(64, max(7, round(marker * zoom * 0.62))))
+
+    def _install_diagnostic_zoom_follow(self) -> None:
+        """Recompute the number size whenever the camera zoom changes."""
+
+        if self.napari_viewer is None or getattr(self, "_diagnostic_zoom_bound", False):
+            return
+        try:
+            events = getattr(getattr(self.napari_viewer, "camera", None), "events", None)
+            zoom_event = getattr(events, "zoom", None)
+            connect = getattr(zoom_event, "connect", None)
+            if callable(connect):
+                connect(self._on_diagnostic_zoom_changed)
+                self._diagnostic_zoom_bound = True
+        except Exception as exc:
+            self._log_napari_error("_install_diagnostic_zoom_follow", exc)
+
+    def _on_diagnostic_zoom_changed(self, event=None) -> None:
+        del event
+        if not self.diagnostic_mode_enabled():
+            return
+        self._sync_diagnostic_number_layer()
 
     def toggle_diagnostic_numbers(self) -> None:
         self._diagnostic_numbers_visible = bool(
@@ -18152,8 +18193,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is None:
             return
         scale = self._layer_scale()
-        # Diagnostic markers and numbers scale off this row too. Without these
-        # two calls the slider moved and nothing on a diagnostic frame changed.
+        # Marker sizes come from this row. The numbers follow the marker only
+        # so they keep sitting inside it, they are not a second thing this row
+        # sets directly.
         self._apply_diagnostic_center_style()
         self._sync_diagnostic_number_layer()
         self._sync_center_point_layer(scale)

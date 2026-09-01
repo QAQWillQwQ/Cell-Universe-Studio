@@ -1224,16 +1224,41 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
             float(self.capture_number_layer(editor)["opacity"]), 0.30, places=3
         )
 
-    def test_number_size_follows_the_center_size_row(self) -> None:
+    def test_number_size_tracks_the_camera_zoom(self) -> None:
+        """The regression: text is screen points, marker size is data units.
+
+        Feeding a data value straight into text.size mixed two coordinate
+        systems, so the marker grew with the camera and the number did not,
+        which is why numbers looked huge far out and vanished into the cell
+        on zoom in.
+        """
+
+        from types import SimpleNamespace
+
         editor, _layer = self.make_editor()
         editor._diagnostic_mode = True
-        editor.napari_viewer.add_points = lambda *a, **k: None
-        editor.center_point_size.setValue(4)
-        small = self.capture_number_layer(editor)["text"]["size"]
-        editor.napari_viewer.add_points = lambda *a, **k: None
-        editor.center_point_size.setValue(14)
-        large = self.capture_number_layer(editor)["text"]["size"]
-        self.assertGreater(large, small)
+        editor.napari_viewer.camera = SimpleNamespace(zoom=1.0)
+        far = editor._diagnostic_number_text_size()
+        editor.napari_viewer.camera = SimpleNamespace(zoom=4.0)
+        near = editor._diagnostic_number_text_size()
+        self.assertGreater(near, far, "zooming in must grow the number with the dot")
+
+    def test_number_size_is_sane_without_a_camera(self) -> None:
+        editor, _layer = self.make_editor()
+        editor.napari_viewer.camera = None
+        size = editor._diagnostic_number_text_size()
+        self.assertGreaterEqual(size, 7)
+        self.assertLessEqual(size, 64)
+
+    def test_a_broken_zoom_value_does_not_break_the_size(self) -> None:
+        from types import SimpleNamespace
+
+        editor, _layer = self.make_editor()
+        for bad in (0.0, -3.0, float("inf"), float("nan"), "wat", None):
+            editor.napari_viewer.camera = SimpleNamespace(zoom=bad)
+            size = editor._diagnostic_number_text_size()
+            self.assertGreaterEqual(size, 7, f"zoom={bad!r}")
+            self.assertLessEqual(size, 64, f"zoom={bad!r}")
 
     def test_a_viewer_without_add_points_does_not_escape(self) -> None:
         """A stand in viewer must not take down whatever called in."""
