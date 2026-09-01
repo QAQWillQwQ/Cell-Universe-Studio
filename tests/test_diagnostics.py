@@ -526,6 +526,31 @@ class QtCanvasPickTests(unittest.TestCase):
         self.assertIsNone(index)
         self.assertIn("radii away", reason)
 
+    def test_a_hit_is_consumed_so_the_camera_stays_put(self) -> None:
+        editor = self.make_editor(ndisplay=2, cursor=(35.0, 30.0, 20.0))
+        self.assertTrue(self.press(editor), "selecting must not also move the view")
+
+    def test_a_miss_falls_through_so_shift_drag_can_pan(self) -> None:
+        """Swallowing every shift press made panning impossible."""
+
+        editor = self.make_editor(ndisplay=2, cursor=(35.0, 30.0, 9000.0))
+        self.assertFalse(
+            self.press(editor),
+            "an empty space shift drag has to reach Napari to pan",
+        )
+        self.assertEqual(editor.diagnostic_selection(), [])
+
+    def test_a_miss_says_nothing_since_it_is_a_pan(self) -> None:
+        editor = self.make_editor(ndisplay=2, cursor=(35.0, 30.0, 9000.0))
+        messages: list[str] = []
+        with patch.object(
+            type(editor),
+            "_show_rotation_mode_feedback",
+            lambda self, text, duration: messages.append(text),
+        ):
+            self.press(editor)
+        self.assertEqual(messages, [])
+
     def test_missing_cursor_position_is_explained(self) -> None:
         editor = self.make_editor(ndisplay=2, cursor=None)
         index, reason = editor._diagnostic_cell_under_cursor()

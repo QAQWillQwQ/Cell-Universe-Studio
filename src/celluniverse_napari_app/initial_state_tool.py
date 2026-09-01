@@ -9046,11 +9046,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # produced no selection and no log line either.
         if not (event.modifiers() & QtCore.Qt.ShiftModifier):
             return False
-        self._diagnostic_pick_at_cursor()
-        return True
+        # Consume only a press that actually lands on a cell. A shift drag on
+        # empty space has to reach Napari, where it pans without rotating,
+        # which is the only way to move around a frame while diagnosing.
+        # Swallowing every shift press made panning impossible.
+        return self._diagnostic_pick_at_cursor()
 
-    def _diagnostic_pick_at_cursor(self) -> None:
-        """Pick whatever the pointer is over and toggle it in the selection."""
+    def _diagnostic_pick_at_cursor(self) -> bool:
+        """Toggle the cell under the pointer. False when nothing was hit."""
 
         index, reason = self._diagnostic_cell_under_cursor()
         # Always traced. Two earlier attempts at this feature failed silently
@@ -9062,10 +9065,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             flush=True,
         )
         if index is None:
-            self._show_rotation_mode_feedback(
-                f"No cell under the pointer ({reason})", 2000
-            )
-            return
+            # No message here. A miss is now the start of a pan, and telling
+            # the user there was no cell under the pointer every time they
+            # move the view would be wrong feedback for what they just did.
+            return False
         selected = self.toggle_diagnostic_cell(index)
         count = len(self.diagnostic_selection())
         self._show_rotation_mode_feedback(
@@ -9073,6 +9076,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             f"   ·   {count} cell{'s' if count != 1 else ''} selected",
             2200,
         )
+        return True
 
     def _diagnostic_cell_under_cursor(self) -> tuple[int | None, str]:
         """Resolve the pointer to a cell, reporting why when it cannot.
