@@ -15946,20 +15946,29 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "scale": self._layer_scale(),
             "size": 1.0,
             "face_color": "transparent",
+            "border_width": 0.0,
+            "border_color": "transparent",
             "features": {"label": labels},
             "blending": "translucent_no_depth",
             "opacity": float(self._diagnostic_number_opacity),
         }
+        # Napari renamed border_* from edge_*, so the plain spelling has to
+        # stay reachable or a rename takes the numbers out entirely.
+        base_variants = (
+            base,
+            {k: v for k, v in base.items() if not k.startswith("border_")},
+        )
+        attempts = [(b, tx) for b in base_variants for tx in text_variants]
         try:
             layer = None
-            for index, variant in enumerate(text_variants):
+            for index, (base_kwargs, variant) in enumerate(attempts):
                 try:
                     layer = self.napari_viewer.add_points(
-                        points, **base, text=variant
+                        points, **base_kwargs, text=variant
                     )
                     break
                 except Exception:
-                    if index == len(text_variants) - 1:
+                    if index == len(attempts) - 1:
                         raise
             self._set_layer_mode(layer, "pan_zoom")
             self._raise_diagnostic_number_layer()
@@ -17451,12 +17460,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 layer.size = size
             except (AttributeError, TypeError, ValueError):
                 pass
-            # The mesh spheres replace these two while the mode is on, so
-            # the flat dots are hidden rather than drawn underneath.
-            if name in (MANUAL_CENTER_LAYER_NAME, GALLERY_CELLS_CENTER_LAYER_NAME):
-                self._set_layer_attr_if_changed(
-                    layer, "visible", visible and not self.diagnostic_mode_enabled()
-                )
+            if self._diagnostic_replaces_flat_dots(name):
+                self._set_layer_attr_if_changed(layer, "visible", False)
 
     def _sync_slice_only_controls(self) -> None:
         """Show the outline rows only while a Z plane is on screen."""
@@ -18673,9 +18678,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _set_layer_mode(self, layer, mode: str) -> None:
         self._set_layer_attr_if_changed(layer, "mode", mode)
 
+    def _diagnostic_replaces_flat_dots(self, layer_name: str) -> bool:
+        """The mesh spheres stand in for these two while the mode is on."""
+
+        return (
+            layer_name in (MANUAL_CENTER_LAYER_NAME, GALLERY_CELLS_CENTER_LAYER_NAME)
+            and self.diagnostic_mode_enabled()
+        )
+
     def _style_high_priority_point_layer(self, layer) -> None:
         layer_name = getattr(layer, "name", "")
-        if layer_name == MANUAL_CENTER_LAYER_NAME:
+        if self._diagnostic_replaces_flat_dots(layer_name):
+            # This is the small ring that kept turning up inside the sphere.
+            # Hiding the layer elsewhere was not enough: this function runs
+            # from several redraw paths afterwards and set it visible again,
+            # and forced opacity back to 1.0 while it was there.
+            visible = False
+        elif layer_name == MANUAL_CENTER_LAYER_NAME:
             visible = self._cell_centers_visible()
         elif layer_name == GALLERY_GT_LAYER_NAME:
             visible = bool(self._gt_annotation_visible)

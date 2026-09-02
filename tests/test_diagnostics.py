@@ -1316,15 +1316,39 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
         self.assertAlmostEqual(spread[0] * 7.0, spread[2], places=3)
 
     def test_the_flat_dots_step_aside_for_the_mesh(self) -> None:
-        editor, layer = self.make_editor()
-        editor._diagnostic_mode = True
-        editor._apply_diagnostic_center_style()
-        from celluniverse_napari_app.initial_state_tool import MANUAL_CENTER_LAYER_NAME
+        """The small ring that kept showing up inside the sphere.
 
-        if MANUAL_CENTER_LAYER_NAME in editor.napari_viewer.layers:
-            self.assertFalse(
-                editor.napari_viewer.layers[MANUAL_CENTER_LAYER_NAME].visible
-            )
+        Hiding the layer in _apply_diagnostic_center_style was not enough.
+        _style_high_priority_point_layer runs from several redraw paths after
+        it and set visible back to True, and forced opacity to 1.0 on the way
+        past, so the dot returned every redraw. The gate belongs in the one
+        function that writes visible for these layers.
+        """
+
+        from types import SimpleNamespace
+
+        from celluniverse_napari_app.initial_state_tool import (
+            GALLERY_CELLS_CENTER_LAYER_NAME,
+            MANUAL_CENTER_LAYER_NAME,
+        )
+
+        editor, _layer = self.make_editor()
+        for name in (MANUAL_CENTER_LAYER_NAME, GALLERY_CELLS_CENTER_LAYER_NAME):
+            for diagnostic, expected in ((True, False), (False, True)):
+                editor._diagnostic_mode = diagnostic
+                dot = SimpleNamespace(name=name, visible=not expected, opacity=0.0,
+                                      blending="")
+                editor._style_high_priority_point_layer(dot)
+                self.assertEqual(
+                    dot.visible, expected, f"{name} diagnostic={diagnostic}"
+                )
+
+    def test_the_number_layer_draws_no_dot_of_its_own(self) -> None:
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        captured = self.capture_number_layer(editor)
+        self.assertEqual(captured["border_width"], 0.0)
+        self.assertEqual(captured["border_color"], "transparent")
 
     def test_spheres_survive_a_viewer_with_no_add_surface(self) -> None:
         editor, _layer = self.make_editor()
