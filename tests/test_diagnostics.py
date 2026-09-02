@@ -1236,48 +1236,69 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
             float(self.capture_number_layer(editor)["opacity"]), 0.30, places=3
         )
 
-    def test_the_number_ignores_the_camera_because_the_sphere_does(self) -> None:
-        """The whole regression, and why turning scaling on made it worse.
+    def test_the_number_holds_one_size_against_the_cells(self) -> None:
+        """Half the fix. The other half is the sphere, tested below.
 
-        Napari builds its Points markers with scaling='visual', and vispy
-        documents that mode as scaling the marker by the Visual's transform
-        only, not the scene or camera: changing the view does not change the
-        marker size. The circle is therefore a fixed number of screen pixels
-        at any zoom. Text scaling on made napari divide the font by
-        scale_factor, 1 / camera.zoom, so the digits tracked the camera while
-        the circle stood still, and the pair only lined up at one
-        magnification. Both have to be measured in screen pixels.
+        scaling makes napari divide the font by scale_factor, which
+        _vispy/canvas.py sets to 1 / camera.zoom, so the digits keep one size
+        in world space instead of one size in pixels.
         """
-
-        from napari._vispy.visuals.points import PointsVisual
 
         editor, _layer = self.make_editor()
         editor._diagnostic_mode = True
         text = self.capture_number_layer(editor)["text"]
-        self.assertFalse(text["scaling"])
+        self.assertTrue(text["scaling"])
 
         from napari.layers.utils.text_manager import TextManager
 
         manager = TextManager(**text)
-        # Same font at any zoom, which is what the camera independent marker
-        # forces. scale_factor is 1 / camera.zoom.
-        self.assertEqual(
-            manager._get_scaled_size(1 / 40.0), manager._get_scaled_size(1 / 1.0)
+        self.assertAlmostEqual(
+            manager._get_scaled_size(1 / 4.0),
+            manager._get_scaled_size(1 / 1.0) * 4.0,
+            places=5,
         )
 
-    def test_napari_still_draws_markers_camera_independently(self) -> None:
-        """If napari ever stops doing this, the calibration above is wrong.
+    def test_the_sphere_is_switched_to_scene_scaling(self) -> None:
+        """The half that was missing every previous round.
 
-        The ratio between sphere and number is only fixed arithmetic while
-        the marker ignores the camera. This is the assumption, asserted.
+        Napari builds Points markers with scaling='visual', and vispy
+        documents that mode as scaling by the Visual's transform alone: "a
+        camera changing the view will not affect the size of the marker". So
+        the sphere held one pixel size while the cell grew, and no amount of
+        work on the text could make the two agree. Vispy's 'scene' mode runs
+        the camera too, which is what puts both in world space.
         """
+
+        from types import SimpleNamespace
+
+        editor, _layer = self.make_editor()
+        markers = SimpleNamespace(scaling="visual")
+        selection = SimpleNamespace(scaling="visual")
+        node = SimpleNamespace(points_markers=markers, selection_markers=selection)
+        editor._vispy_layer_for = lambda layer: SimpleNamespace(node=node)
+
+        editor._set_marker_scene_scaling(object(), True)
+        self.assertEqual(markers.scaling, "scene")
+        self.assertEqual(selection.scaling, "scene")
+
+        # Outside diagnostic mode the rest of the app keeps the dots it was
+        # built against.
+        editor._set_marker_scene_scaling(object(), False)
+        self.assertEqual(markers.scaling, "visual")
+
+    def test_scene_scaling_survives_a_viewer_that_has_no_vispy_side(self) -> None:
+        editor, _layer = self.make_editor()
+        editor._set_marker_scene_scaling(object(), True)
+
+    def test_vispy_still_offers_the_scene_mode(self) -> None:
+        """The whole fix rests on this mode existing and meaning this."""
 
         import inspect
 
-        from napari._vispy.visuals.points import PointsVisual
+        from vispy.visuals.markers import MarkersVisual
 
-        source = inspect.getsource(PointsVisual)
-        self.assertIn("'visual' if value else 'fixed'", source)
+        source = inspect.getsource(MarkersVisual)
+        self.assertIn('"scene": "scene"', source)
 
     def test_text_carries_its_own_blending(self) -> None:
         """VispyPointsLayer reads layer.text.blending, never the layer's.
@@ -1328,11 +1349,12 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
     def test_the_default_sphere_encloses_the_default_number(self) -> None:
         """Out of the box the circle has to frame the digits, not clip them.
 
-        Both are screen pixels. The marker draws about its size across.
-        Napari's Text divides the font by dpi_ratio, dpi / 96, and vispy
-        renders points at dpi / 72, so an em is near 1.33 number sizes. A
-        digit pair is about one em wide and 0.72 em tall, a diagonal of 1.64,
-        so the ratio has to clear that. 2.0 is it with a margin.
+        Both are world units now, and the camera multiplies both, so it
+        cancels out of the ratio. Napari's Text divides the font by dpi_ratio,
+        dpi / 96, and vispy renders points at dpi / 72, so an em is near 1.33
+        number sizes. A digit pair is about one em wide and 0.72 em tall, a
+        diagonal of 1.232 em, so the sphere has to clear 1.64 number sizes.
+        2.0 is that with a margin.
         """
 
         editor, _layer = self.make_editor()
@@ -1344,7 +1366,7 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
 
         editor, _layer = self.make_editor()
         editor.center_point_size.setValue(editor.center_point_size.maximum())
-        biggest_number = 48.0
+        biggest_number = 24.0
         self.assertGreaterEqual(
             editor._diagnostic_center_marker_size() / biggest_number, 1.9
         )

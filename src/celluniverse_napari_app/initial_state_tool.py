@@ -5919,7 +5919,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._diagnostic_center_opacity = 0.5
         self._diagnostic_number_opacity = 1.0
         # World units, not screen points. See _diagnostic_number_text_size.
-        self._diagnostic_number_size = 11.0
+        self._diagnostic_number_size = 4.0
         self._diagnostic_centers_visible = True
         self._diagnostic_numbers_visible = True
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
@@ -6690,8 +6690,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             decimals=0,
             accessible_name="Cell number size",
         )
-        # 2 rendered near 3 pixels, which is not a number, it is a smudge.
-        self.diagnostic_number_scale_slider.setRange(4, 48)
+        # World units now, so the useful band is much lower than it was
+        # when this counted screen pixels.
+        self.diagnostic_number_scale_slider.setRange(1, 24)
         self.diagnostic_number_scale_slider.setMaximumWidth(300)
         self.diagnostic_number_scale_slider.setValue(
             int(round(self._diagnostic_number_size))
@@ -15748,22 +15749,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # Anchored on the centre itself rather than offset, and drawn with no
         # depth test so the mesh cannot bury it. The offset version sat inside
         # the model and was hidden by exactly the cell it was naming.
-        # scaling stays False, and it has to, because the sphere it sits in
-        # ignores the camera. Napari builds its Points markers with
-        # scaling='visual' (_vispy/visuals/points.py), and vispy documents
-        # that mode as "the marker is scaled only using the transform of the
-        # Visual and not the rest of the scene/camera ... a camera changing
-        # the view will not affect the size of the marker". So the circle is
-        # a fixed number of screen pixels at every zoom.
+        # Both of these live in world units, which takes two changes that
+        # have to land together. This is the text half: scaling makes napari
+        # divide the font by scale_factor, which _vispy/canvas.py sets to
+        # 1 / camera.zoom, so the digits hold one size against the cells at
+        # any magnification. The sphere half is _set_marker_scene_scaling,
+        # because napari builds its markers camera independently and a lone
+        # change here just makes the two drift apart in the other direction.
         #
-        # Turning text scaling on made napari divide the font by
-        # scale_factor, which _vispy/canvas.py sets to 1 / camera.zoom, so
-        # the digits followed the camera while the circle did not. That is
-        # the number swelling on zoom in and shrinking on zoom out, fitting
-        # the ring at exactly one magnification. Both have to sit in the same
-        # units, and the marker picks the units: screen.
-        #
-        # blending does belong here. VispyPointsLayer reads
+        # blending belongs here too. VispyPointsLayer reads
         # layer.text.blending for the text node, never the layer's own
         # blending, so translucent_no_depth on the layer left the digits with
         # the default depth tested translucent and the mesh buried the middle
@@ -15773,7 +15767,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "size": self._diagnostic_number_text_size(),
             "color": self.diagnostic_number_color_button.swatchColor().name(),
             "anchor": "center",
-            "scaling": False,
+            "scaling": True,
             "blending": "translucent_no_depth",
         }
         # A Napari without the scaling or blending text fields would reject
@@ -17228,7 +17222,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_diagnostic_number_layer()
 
     def set_diagnostic_number_size(self, value: int) -> None:
-        self._diagnostic_number_size = float(np.clip(float(value), 4.0, 48.0))
+        self._diagnostic_number_size = float(np.clip(float(value), 1.0, 24.0))
         self._sync_diagnostic_number_layer()
 
     def _diagnostic_number_text_size(self) -> float:
@@ -17240,7 +17234,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         one sizes the digits.
         """
 
-        return float(np.clip(float(self._diagnostic_number_size), 4.0, 48.0))
+        return float(np.clip(float(self._diagnostic_number_size), 1.0, 24.0))
 
     def toggle_diagnostic_numbers(self) -> None:
         self._diagnostic_numbers_visible = bool(
@@ -17261,16 +17255,55 @@ class InitialStateBuilder(QtWidgets.QWidget):
         how much of the image the markers cover.
         """
 
-        # Both measurements are screen pixels now, so the ratio is fixed
-        # arithmetic rather than a guess. The marker draws about its size in
-        # pixels. Napari's Text divides the font by dpi_ratio, dpi / 96, and
-        # vispy renders points at dpi / 72, so a glyph em lands near
-        # 96 / 72 = 1.33 times the number size. A digit pair is about one em
-        # across and 0.72 em tall, giving a diagonal of 1.64 number sizes,
-        # and 2.0 is that with a margin. 4.4 is the multiplier that puts the
-        # shipped defaults on 2.0 without touching DEFAULT_CENTER_POINT_SIZE,
-        # which the non diagnostic dots share: 5 x 4.4 = 22 around 11.
-        return max(3.0, float(self.center_point_size.value()) * 4.4)
+        # World units, since both the sphere and the number are scaled by
+        # the camera now. The ratio between them is unchanged by that: the
+        # camera multiplies both, so it cancels. Napari's Text divides the
+        # font by dpi_ratio, dpi / 96, and vispy renders points at dpi / 72,
+        # so an em is near 96 / 72 = 1.33 number sizes. A digit pair is about
+        # one em across and 0.72 em tall, a diagonal of 1.232 em, so the
+        # sphere has to clear 1.232 x 1.33 = 1.64 number sizes and 2.0 is
+        # that with a margin. 1.6 is the multiplier that lands the shipped
+        # defaults on 2.0 without touching DEFAULT_CENTER_POINT_SIZE, which
+        # the non diagnostic dots share: 5 x 1.6 = 8 around 4.
+        return max(1.0, float(self.center_point_size.value()) * 1.6)
+
+    def _vispy_layer_for(self, layer):
+        """The vispy side of a Napari layer, or None when it is not built."""
+
+        try:
+            canvas = self.napari_viewer.window._qt_viewer.canvas
+            return canvas.layer_to_visual.get(layer)
+        except Exception:
+            return None
+
+    def _set_marker_scene_scaling(self, layer, scene: bool) -> None:
+        """Make the spheres obey the camera, which Napari does not do.
+
+        Napari builds Points markers with scaling='visual'
+        (_vispy/visuals/points.py), and vispy documents that mode as scaling
+        by the Visual's transform alone, "a camera changing the view will not
+        affect the size of the marker". So a sphere is a fixed number of
+        screen pixels: zoom in and it covers less and less of the cell it is
+        marking, which is the shrinking the numbers were blamed for.
+
+        Vispy has a third mode, 'scene', which runs the whole transform chain
+        including the camera and keeps the marker one size in scene space.
+        Napari's own scaling property only spells 'visual' and 'fixed', so
+        the sub visuals are set directly. Nothing in Napari writes scaling
+        again after PointsVisual.__init__, so this sticks.
+        """
+
+        node = getattr(self._vispy_layer_for(layer), "node", None)
+        markers = getattr(node, "points_markers", None)
+        if markers is None:
+            return
+        mode = "scene" if scene else "visual"
+        try:
+            for sub_visual in (markers, getattr(node, "selection_markers", None)):
+                if sub_visual is not None and sub_visual.scaling != mode:
+                    sub_visual.scaling = mode
+        except Exception as exc:
+            self._log_napari_error("_set_marker_scene_scaling", exc)
 
     def _apply_diagnostic_center_style(self) -> None:
         """Push opacity and visibility onto every center style layer."""
@@ -17304,6 +17337,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 layer.size = size
             except (AttributeError, TypeError, ValueError):
                 pass
+            # Only in diagnostic mode. Outside it there are no numbers to
+            # stay in step with, and screen sized dots are the behaviour the
+            # rest of the app was built and checked against.
+            self._set_marker_scene_scaling(layer, self.diagnostic_mode_enabled())
 
     def _sync_slice_only_controls(self) -> None:
         """Show the outline rows only while a Z plane is on screen."""
@@ -18263,13 +18300,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is None:
             return
         scale = self._layer_scale()
-        # Marker sizes come from this row. The numbers follow the marker only
-        # so they keep sitting inside it, they are not a second thing this row
-        # sets directly.
-        self._apply_diagnostic_center_style()
-        self._sync_diagnostic_number_layer()
         self._sync_center_point_layer(scale)
         self._sync_gallery_ground_truth_layer()
+        # After the rebuilds, never before. A replaced layer gets a brand new
+        # vispy visual back on Napari's own defaults, so scene scaling and the
+        # diagnostic sizes have to be pushed onto the layer that exists now.
+        self._apply_diagnostic_center_style()
+        self._sync_diagnostic_number_layer()
         layer_name = "selected 3D center and XYZ handles"
         if layer_name in self.napari_viewer.layers:
             control_points, colors, sizes = self._selected_control_points()
@@ -18323,6 +18360,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._raise_interaction_point_layers()
         finally:
             self._syncing_napari = False
+        # Same reason as in _apply_center_point_style_to_layers: this is the
+        # path a detection run comes down, and it rebuilds the center layers.
+        self._apply_diagnostic_center_style()
 
     def _sync_center_point_layer(self, scale: tuple[float, float, float]) -> None:
         if self.napari_viewer is None:
