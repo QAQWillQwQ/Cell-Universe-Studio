@@ -5916,8 +5916,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # the outline exists to let you check.
         self._fine_shape_contour_width = 1
         self._fine_shape_contour_opacity = 1.0
-        self._diagnostic_center_opacity = 0.9
+        self._diagnostic_center_opacity = 0.5
         self._diagnostic_number_opacity = 1.0
+        # World units, not screen points. See _diagnostic_number_text_size.
+        self._diagnostic_number_size = 8.0
         self._diagnostic_centers_visible = True
         self._diagnostic_numbers_visible = True
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
@@ -6658,9 +6660,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self.diagnostic_number_color_button = DisplayColorSwatchButton("#FFFFFF")
         self.diagnostic_number_color_button.setAccessibleName("Cell number color")
-        # Opacity, not size. Size follows the Center Size row so the numbers
-        # stay in proportion with the markers they belong to, and this slider
-        # does the thing it was actually reached for.
+        # Opacity only. Size has its own row below, because tying it to
+        # Center Size meant one slider silently drove two unrelated things.
         self.diagnostic_number_size_slider = MeasuredIntegerSlider(
             display_scale=100.0,
             decimals=2,
@@ -6682,6 +6683,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.toggle_diagnostic_numbers
         )
 
+        # Number size is a world measurement now, so this reads in the same
+        # units as Center Size and the two can be matched by eye.
+        self.diagnostic_number_scale_slider = MeasuredIntegerSlider(
+            display_scale=1.0,
+            decimals=0,
+            accessible_name="Cell number size",
+        )
+        self.diagnostic_number_scale_slider.setRange(2, 40)
+        self.diagnostic_number_scale_slider.setMaximumWidth(300)
+        self.diagnostic_number_scale_slider.setValue(
+            int(round(self._diagnostic_number_size))
+        )
+        self.diagnostic_number_scale_slider.valueChanged.connect(
+            self.set_diagnostic_number_size
+        )
+        self.diagnostic_number_scale_slider.setToolTip(
+            "How big the cell numbers are drawn, independent of Center Size"
+        )
+
         diagnostic_rows = (
             (
                 "Centers",
@@ -6694,6 +6714,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.diagnostic_number_color_button,
                 self.diagnostic_number_size_slider,
                 self.diagnostic_number_visibility_button,
+            ),
+            (
+                "Number Size",
+                None,
+                self.diagnostic_number_scale_slider,
+                None,
             ),
         )
 
@@ -6737,10 +6763,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             slider.setMinimumWidth(150)
             slider.setMaximumWidth(235)
             compact_display_layout.addWidget(label, row_index, 0)
-            compact_display_layout.addWidget(swatch, row_index, 1)
+            if swatch is not None:
+                compact_display_layout.addWidget(swatch, row_index, 1)
             compact_display_layout.addWidget(slider, row_index, 2)
-            compact_display_layout.addWidget(toggle, row_index, 3)
-            self.diagnostic_only_widgets.extend((label, swatch, slider, toggle))
+            if toggle is not None:
+                compact_display_layout.addWidget(toggle, row_index, 3)
+            self.diagnostic_only_widgets.extend(
+                w for w in (label, swatch, slider, toggle) if w is not None
+            )
         compact_display_layout.setColumnStretch(2, 1)
         voxel_form.addRow(self.compact_display_controls)
         self._sync_slice_only_controls()
@@ -15328,7 +15358,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_diagnostic_number_layer()
         self._sync_diagnostic_only_controls()
         self._apply_diagnostic_center_style()
-        self._install_diagnostic_zoom_follow()
         self._show_rotation_mode_feedback(
             "Diagnostic mode on. Shift click cells, then right click to label."
             if enabled
@@ -15718,18 +15747,40 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # Anchored on the centre itself rather than offset, and drawn with no
         # depth test so the mesh cannot bury it. The offset version sat inside
         # the model and was hidden by exactly the cell it was naming.
+        # scaling=True is the whole fix for the size drift. Napari's
+        # TextManager defaults it to False, and _get_scaled_size then returns
+        # the raw size as a screen point count, so the digits kept one pixel
+        # height while the cell grew under them: far out the number swamped
+        # the cell, zoomed in it shrank into the model. With scaling on,
+        # font_size becomes size / scale_factor and scale_factor is
+        # 1 / camera.zoom, so the number holds one world size at every zoom.
+        #
+        # blending has to be set here too. VispyPointsLayer reads
+        # layer.text.blending for the text node, never the layer's own
+        # blending, so translucent_no_depth on the layer left the digits with
+        # the default depth tested translucent and the mesh buried the middle
+        # one. That is the missing digit in the middle of every number.
         text = {
             "string": "{label}",
             "size": self._diagnostic_number_text_size(),
             "color": self.diagnostic_number_color_button.swatchColor().name(),
             "anchor": "center",
+            "scaling": True,
+            "blending": "translucent_no_depth",
         }
+        # A Napari without the scaling or blending text fields would reject
+        # the dict outright and leave the frame with no numbers at all, so the
+        # plain spelling stays available behind it.
+        text_variants = (
+            text,
+            {k: v for k, v in text.items() if k not in ("scaling", "blending")},
+        )
         if DIAGNOSTIC_NUMBER_LAYER_NAME in layers:
             layer = layers[DIAGNOSTIC_NUMBER_LAYER_NAME]
             try:
                 layer.data = points
                 layer.features = {"label": labels}
-                layer.text = text
+                self._first_accepted_text(layer, text_variants)
                 self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
                 self._set_layer_attr_if_changed(
                     layer, "opacity", float(self._diagnostic_number_opacity)
@@ -15739,18 +15790,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return
             except Exception:
                 self._remove_napari_layer(DIAGNOSTIC_NUMBER_LAYER_NAME)
-        kwargs = {
+        base = {
             "name": DIAGNOSTIC_NUMBER_LAYER_NAME,
             "scale": self._layer_scale(),
             "size": 1.0,
             "face_color": "transparent",
             "features": {"label": labels},
-            "text": text,
             "blending": "translucent_no_depth",
             "opacity": float(self._diagnostic_number_opacity),
         }
         try:
-            layer = self.napari_viewer.add_points(points, **kwargs)
+            layer = None
+            for index, variant in enumerate(text_variants):
+                try:
+                    layer = self.napari_viewer.add_points(
+                        points, **base, text=variant
+                    )
+                    break
+                except Exception:
+                    if index == len(text_variants) - 1:
+                        raise
             self._set_layer_mode(layer, "pan_zoom")
             self._raise_diagnostic_number_layer()
         except Exception as exc:
@@ -15761,12 +15820,36 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._log_napari_error("_sync_diagnostic_number_layer", exc)
 
     @staticmethod
+    def _first_accepted_text(layer, variants):
+        """Richest text spec this Napari will take."""
+
+        for index, variant in enumerate(variants):
+            try:
+                layer.text = variant
+                return variant
+            except Exception:
+                if index == len(variants) - 1:
+                    raise
+        return variants[-1]
+
+    @staticmethod
     def _short_cell_number(name: str) -> str:
-        """t004_cell_029 reads as 029, which is what a model refers to."""
+        """t004_cell_029 reads as 29, which is what a model refers to.
+
+        The padding zero is dropped because it costs a glyph of width inside
+        the sphere and carries nothing. Two digits are kept so the numbers
+        stay a consistent width, and anything past 99 is left alone.
+        """
 
         text = str(name)
         match = re.search(r"(\d+)\s*$", text)
-        return match.group(1) if match is not None else text
+        if match is None:
+            return text
+        digits = match.group(1)
+        trimmed = digits.lstrip("0")
+        if not trimmed:
+            return "0"
+        return trimmed.rjust(2, "0") if len(trimmed) < len(digits) else digits
 
     def import_generated_files(self, paths) -> bool:
         """Open one or more saved outputs and draw them together.
@@ -17136,50 +17219,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self._sync_diagnostic_number_layer()
 
-    def _diagnostic_number_text_size(self) -> int:
-        """Font size in screen points, derived from the marker on screen.
+    def set_diagnostic_number_size(self, value: int) -> None:
+        self._diagnostic_number_size = float(np.clip(float(value), 2.0, 40.0))
+        self._sync_diagnostic_number_layer()
 
-        Napari measures text in screen points while Points sizes are in data
-        units, so feeding a data value straight in was mixing two coordinate
-        systems: the marker grew with the camera and the text did not, which
-        is why the numbers looked huge from far away and shrank into the cell
-        on zoom in. Converting through the camera zoom keeps the number the
-        same size relative to the dot it belongs to at every zoom level.
+    def _diagnostic_number_text_size(self) -> float:
+        """Number size in world units, off its own row.
+
+        Only meaningful together with scaling=True on the text, which is what
+        turns this from a screen point count into a world measurement. Nothing
+        here reads Center Size any more: that row sizes the spheres and this
+        one sizes the digits.
         """
 
-        marker = float(self._diagnostic_center_marker_size())
-        zoom = 1.0
-        camera = getattr(self.napari_viewer, "camera", None)
-        try:
-            candidate = float(getattr(camera, "zoom", 1.0) or 1.0)
-            if candidate > 0.0 and math.isfinite(candidate):
-                zoom = candidate
-        except (TypeError, ValueError):
-            zoom = 1.0
-        # Roughly two thirds of the dot, so the digits sit inside it rather
-        # than spilling over the neighbouring cells.
-        return int(min(64, max(7, round(marker * zoom * 0.62))))
-
-    def _install_diagnostic_zoom_follow(self) -> None:
-        """Recompute the number size whenever the camera zoom changes."""
-
-        if self.napari_viewer is None or getattr(self, "_diagnostic_zoom_bound", False):
-            return
-        try:
-            events = getattr(getattr(self.napari_viewer, "camera", None), "events", None)
-            zoom_event = getattr(events, "zoom", None)
-            connect = getattr(zoom_event, "connect", None)
-            if callable(connect):
-                connect(self._on_diagnostic_zoom_changed)
-                self._diagnostic_zoom_bound = True
-        except Exception as exc:
-            self._log_napari_error("_install_diagnostic_zoom_follow", exc)
-
-    def _on_diagnostic_zoom_changed(self, event=None) -> None:
-        del event
-        if not self.diagnostic_mode_enabled():
-            return
-        self._sync_diagnostic_number_layer()
+        return float(np.clip(float(self._diagnostic_number_size), 2.0, 40.0))
 
     def toggle_diagnostic_numbers(self) -> None:
         self._diagnostic_numbers_visible = bool(

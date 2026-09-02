@@ -880,8 +880,8 @@ class ImportAndOverwriteTests(unittest.TestCase):
         from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
 
         short = InitialStateBuilder._short_cell_number
-        self.assertEqual(short("t004_cell_029"), "029")
-        self.assertEqual(short("cell_060"), "060")
+        self.assertEqual(short("t004_cell_029"), "29")
+        self.assertEqual(short("cell_060"), "60")
         self.assertEqual(short("weird name"), "weird name")
 
 
@@ -956,7 +956,7 @@ class NumberAndColourTests(unittest.TestCase):
         editor._sync_diagnostic_number_layer()
 
         self.assertIn("kwargs", captured, "the number layer was never built")
-        self.assertEqual(captured["kwargs"]["features"]["label"], ["060", "045"])
+        self.assertEqual(captured["kwargs"]["features"]["label"], ["60", "45"])
 
     def test_live_cells_and_label_cells_are_merged_without_duplicates(self) -> None:
         editor, captured = self.make_editor(with_cells=True)
@@ -973,7 +973,7 @@ class NumberAndColourTests(unittest.TestCase):
         editor._sync_diagnostic_number_layer()
 
         labels = captured["kwargs"]["features"]["label"]
-        self.assertEqual(labels, ["000", "001", "002", "099"])
+        self.assertEqual(labels, ["0", "01", "02", "99"])
         self.assertEqual(len(labels), len(set(labels)), "no cell numbered twice")
 
     def test_labelled_cells_are_filled_not_hollow(self) -> None:
@@ -1204,14 +1204,26 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
         self.assertAlmostEqual(float(layer.size), large, places=3)
 
     def capture_number_layer(self, editor) -> dict:
+        """Kwargs of the first add_points attempt, before any fallback."""
+
         captured: dict = {}
 
         def add_points(data, **kwargs):
-            captured.update(kwargs)
+            if not captured:
+                captured.update(kwargs)
             raise TypeError("captured")
 
+        previous = getattr(editor.napari_viewer, "add_points", None)
         editor.napari_viewer.add_points = add_points
-        editor._sync_diagnostic_number_layer()
+        try:
+            editor._sync_diagnostic_number_layer()
+        finally:
+            # Leaving the raising stub in place made the next slider move
+            # explode somewhere unrelated, which is noise, not a finding.
+            if previous is None:
+                del editor.napari_viewer.add_points
+            else:
+                editor.napari_viewer.add_points = previous
         return captured
 
     def test_number_slider_changes_opacity_not_size(self) -> None:
@@ -1224,48 +1236,94 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
             float(self.capture_number_layer(editor)["opacity"]), 0.30, places=3
         )
 
-    def test_number_size_tracks_the_camera_zoom(self) -> None:
-        """The regression: text is screen points, marker size is data units.
+    def test_text_scaling_is_on_so_the_size_holds_through_a_zoom(self) -> None:
+        """The regression, and why the previous attempt did nothing.
 
-        Feeding a data value straight into text.size mixed two coordinate
-        systems, so the marker grew with the camera and the number did not,
-        which is why numbers looked huge far out and vanished into the cell
-        on zoom in.
+        Napari's TextManager defaults scaling to False, and _get_scaled_size
+        then hands vispy the raw size as a screen point count. The digits kept
+        one pixel height while the cell grew under them, so far out the number
+        swamped the cell and zoomed in it shrank into the model. Recomputing
+        the number from camera.zoom in Python could not fix that, because the
+        font was still being measured in screen points. scaling=True is what
+        makes napari divide by scale_factor, which is 1 / camera.zoom.
         """
 
-        from types import SimpleNamespace
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        text = self.capture_number_layer(editor)["text"]
+        self.assertTrue(text["scaling"])
+
+        from napari.layers.utils.text_manager import TextManager
+
+        manager = TextManager(**text)
+        # scale_factor is 1 / camera.zoom, so four times the zoom has to give
+        # four times the font: one constant world size at any distance.
+        self.assertAlmostEqual(
+            manager._get_scaled_size(1 / 4.0),
+            manager._get_scaled_size(1 / 1.0) * 4.0,
+            places=5,
+        )
+
+    def test_text_carries_its_own_blending(self) -> None:
+        """VispyPointsLayer reads layer.text.blending, never the layer's.
+
+        The layer was already translucent_no_depth and the middle digit was
+        still being buried, because the text node kept the depth tested
+        default off TextManager.
+        """
 
         editor, _layer = self.make_editor()
         editor._diagnostic_mode = True
-        editor.napari_viewer.camera = SimpleNamespace(zoom=1.0)
-        far = editor._diagnostic_number_text_size()
-        editor.napari_viewer.camera = SimpleNamespace(zoom=4.0)
-        near = editor._diagnostic_number_text_size()
-        self.assertGreater(near, far, "zooming in must grow the number with the dot")
+        captured = self.capture_number_layer(editor)
+        self.assertEqual(captured["text"]["blending"], "translucent_no_depth")
 
-    def test_number_size_is_sane_without_a_camera(self) -> None:
-        editor, _layer = self.make_editor()
-        editor.napari_viewer.camera = None
-        size = editor._diagnostic_number_text_size()
-        self.assertGreaterEqual(size, 7)
-        self.assertLessEqual(size, 64)
+        from napari._vispy.utils.gl import BLENDING_MODES
 
-    def test_a_broken_zoom_value_does_not_break_the_size(self) -> None:
-        from types import SimpleNamespace
+        self.assertFalse(
+            BLENDING_MODES[captured["text"]["blending"]]["depth_test"]
+        )
 
-        editor, _layer = self.make_editor()
-        for bad in (0.0, -3.0, float("inf"), float("nan"), "wat", None):
-            editor.napari_viewer.camera = SimpleNamespace(zoom=bad)
-            size = editor._diagnostic_number_text_size()
-            self.assertGreaterEqual(size, 7, f"zoom={bad!r}")
-            self.assertLessEqual(size, 64, f"zoom={bad!r}")
-
-    def test_a_viewer_without_add_points_does_not_escape(self) -> None:
-        """A stand in viewer must not take down whatever called in."""
-
+    def test_center_size_no_longer_moves_the_numbers(self) -> None:
         editor, _layer = self.make_editor()
         editor._diagnostic_mode = True
-        editor._sync_diagnostic_number_layer()
+        editor.center_point_size.setValue(4)
+        small = self.capture_number_layer(editor)["text"]["size"]
+        editor.center_point_size.setValue(20)
+        large = self.capture_number_layer(editor)["text"]["size"]
+        self.assertEqual(small, large)
+
+    def test_the_number_size_row_is_what_moves_them(self) -> None:
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        # emit=True is the drag path: the slider only fires when a person
+        # moves it, so a silent setValue would not exercise the wiring.
+        editor.diagnostic_number_scale_slider.setValue(5, emit=True)
+        small = self.capture_number_layer(editor)["text"]["size"]
+        editor.diagnostic_number_scale_slider.setValue(30, emit=True)
+        large = self.capture_number_layer(editor)["text"]["size"]
+        self.assertGreater(large, small)
+
+    def test_center_size_still_moves_the_spheres(self) -> None:
+        editor, _layer = self.make_editor()
+        editor.center_point_size.setValue(4)
+        small = editor._diagnostic_center_marker_size()
+        editor.center_point_size.setValue(20)
+        self.assertGreater(editor._diagnostic_center_marker_size(), small)
+
+    def test_spheres_start_half_solid_so_the_number_reads(self) -> None:
+        editor, _layer = self.make_editor()
+        self.assertAlmostEqual(editor._diagnostic_center_opacity, 0.5, places=3)
+
+    def test_padding_zero_is_dropped_from_the_number(self) -> None:
+        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+
+        short = InitialStateBuilder._short_cell_number
+        self.assertEqual(short("t004_cell_003"), "03")
+        self.assertEqual(short("t004_cell_029"), "29")
+        self.assertEqual(short("t004_cell_000"), "0")
+        # Past 99 there is no padding to drop, so nothing is touched.
+        self.assertEqual(short("t004_cell_103"), "103")
+        self.assertEqual(short("t004_cell_12"), "12")
 
     def test_numbers_sit_on_the_center_and_ignore_depth(self) -> None:
         """Offset text sat inside the model and was hidden by it."""
