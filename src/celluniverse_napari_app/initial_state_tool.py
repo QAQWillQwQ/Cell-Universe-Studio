@@ -4354,15 +4354,36 @@ class DiagnosticModeToolButton(QtWidgets.QToolButton):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
         paint_glass_tool_button(self, painter)
+        # On used to be HighlightedText against ButtonText at alpha 190, a
+        # difference you had to already know about to see. On now fills the
+        # plate with the same green the display toggles use and inverts the
+        # glass, so the state reads from across the window.
+        on = self.isChecked() and self.isEnabled()
+        if on:
+            # Same body as the glass plate underneath, so the green fills it
+            # rather than sitting on it as a circle with the plate's corners
+            # showing around the outside.
+            plate = QtCore.QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+            corner = min(11.0, plate.height() / 2.0)
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(25, 168, 91, 248))
+            painter.drawRoundedRect(plate, corner, corner)
+            painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 205), 1.2))
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.drawRoundedRect(plate, corner, corner)
+
         color = self.palette().color(QtGui.QPalette.ButtonText)
         if not self.isEnabled():
             color.setAlpha(90)
-        elif self.isChecked():
-            color = self.palette().color(QtGui.QPalette.HighlightedText)
+        elif on:
+            # Dark glass over the green, so the lens reads as cut out of it.
+            color = QtGui.QColor(12, 30, 20, 255)
         else:
             color.setAlpha(190)
         center = QtCore.QPointF(self.width() / 2.0 - 1.5, self.height() / 2.0 - 1.5)
-        painter.setPen(QtGui.QPen(color, 1.6, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.setPen(
+            QtGui.QPen(color, 2.1 if on else 1.6, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap)
+        )
         painter.setBrush(QtCore.Qt.NoBrush)
         painter.drawEllipse(center, 5.6, 5.6)
         painter.drawLine(

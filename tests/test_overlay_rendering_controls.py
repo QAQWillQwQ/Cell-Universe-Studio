@@ -581,3 +581,39 @@ class OutlineControlTests(unittest.TestCase):
     def test_outline_rows_exist_for_2d(self) -> None:
         editor = self.make_editor(ndisplay=2)
         self.assertEqual(len(editor.slice_only_widgets), 4)
+
+
+class DiagnosticButtonStateTests(unittest.TestCase):
+    """On and off have to be tellable apart without reading a tooltip."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def render(self, checked: bool):
+        from celluniverse_napari_app.initial_state_tool import DiagnosticModeToolButton
+
+        host = QtWidgets.QWidget()
+        host.resize(30, 30)
+        button = DiagnosticModeToolButton(host)
+        button.setFixedSize(30, 30)
+        button.setCheckable(True)
+        button.setChecked(checked)
+        return button.grab().toImage()
+
+    def test_the_two_states_actually_look_different(self) -> None:
+        """They used to differ only by ButtonText versus HighlightedText."""
+
+        off, on = self.render(False), self.render(True)
+        self.assertEqual(off.size(), on.size())
+        total = off.width() * off.height()
+        differing = sum(
+            1
+            for y in range(off.height())
+            for x in range(off.width())
+            if off.pixel(x, y) != on.pixel(x, y)
+        )
+        # A colour swap on the glyph alone moved a few percent of the plate.
+        self.assertGreater(
+            differing / total, 0.35, "on and off still look nearly the same"
+        )
