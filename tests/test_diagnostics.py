@@ -1310,6 +1310,30 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
         editor.center_point_size.setValue(20)
         self.assertGreater(editor._diagnostic_center_marker_size(), small)
 
+    def test_the_default_sphere_encloses_the_default_number(self) -> None:
+        """Out of the box the circle has to frame the digits, not clip them.
+
+        At marker 13.5 around a number of 2, a ratio of 6.75, the digit pair
+        was already spilling past the sphere. A pair is roughly one em wide
+        and 0.72 em tall, so the enclosing diagonal is about 1.23 em and the
+        ratio has to clear 7. This pins the shipped defaults above that with
+        a margin so nothing overlaps on first open.
+        """
+
+        editor, _layer = self.make_editor()
+        ratio = editor._diagnostic_center_marker_size() / editor._diagnostic_number_size
+        self.assertGreaterEqual(ratio, 8.5)
+
+    def test_center_size_reaches_far_enough_to_wrap_a_big_number(self) -> None:
+        """10 was the ceiling and could not wrap even the smallest number."""
+
+        editor, _layer = self.make_editor()
+        editor.center_point_size.setValue(editor.center_point_size.maximum())
+        biggest_number = 40.0
+        self.assertGreaterEqual(
+            editor._diagnostic_center_marker_size() / biggest_number, 5.0
+        )
+
     def test_spheres_start_half_solid_so_the_number_reads(self) -> None:
         editor, _layer = self.make_editor()
         self.assertAlmostEqual(editor._diagnostic_center_opacity, 0.5, places=3)

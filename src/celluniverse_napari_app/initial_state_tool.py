@@ -5919,7 +5919,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._diagnostic_center_opacity = 0.5
         self._diagnostic_number_opacity = 1.0
         # World units, not screen points. See _diagnostic_number_text_size.
-        self._diagnostic_number_size = 8.0
+        self._diagnostic_number_size = 3.0
         self._diagnostic_centers_visible = True
         self._diagnostic_numbers_visible = True
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
@@ -6291,7 +6291,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         center_visibility_layout.addWidget(QtWidgets.QLabel("Centers"))
         center_visibility_layout.addWidget(self.center_visibility_button)
         self.center_point_size = WheelSafeSpinBox()
-        self.center_point_size.setRange(1, 10)
+        self.center_point_size.setRange(1, 40)
         self.center_point_size.setValue(DEFAULT_CENTER_POINT_SIZE)
         self.center_point_size.setMinimumWidth(96)
         self.center_point_size.setMaximumWidth(120)
@@ -15606,8 +15606,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "opacity": float(self._diagnostic_center_opacity),
         }
         attempts = (
-            {**base, "border_color": "#101018", "border_width": 0.22},
-            {**base, "edge_color": "#101018", "edge_width": 0.22},
+            {**base, "border_color": "#101018", "border_width": 0.08},
+            {**base, "edge_color": "#101018", "edge_width": 0.08},
             base,
         )
         for index, kwargs in enumerate(attempts):
@@ -17253,7 +17253,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         how much of the image the markers cover.
         """
 
-        return max(3.0, float(self.center_point_size.value()) * 1.35)
+        # 5.4, not 1.35. Text and marker sizes are both world measurements
+        # but they do not convert to pixels at the same rate: at marker 13.5
+        # against number 2, a ratio of 6.75, two digits were already wider
+        # than the sphere. A digit pair is about one em across and 0.72 em
+        # tall, so the circle has to clear 1.23 em on the diagonal, which puts
+        # the enclosing ratio near 7, and 9 is that with a margin. The
+        # multiplier is what makes the shipped defaults land on 9 without
+        # touching DEFAULT_CENTER_POINT_SIZE, which the non diagnostic dots
+        # share: 5 x 5.4 = 27 around a number of 3.
+        return max(3.0, float(self.center_point_size.value()) * 5.4)
 
     def _apply_diagnostic_center_style(self) -> None:
         """Push opacity and visibility onto every center style layer."""
@@ -18432,7 +18441,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "size": point_sizes,
             "face_color": self._napari_color_argument(colors),
             "border_color": np.asarray((0.0, 0.0, 0.0, border_alpha), dtype=float),
-            "border_width": 0.18,
+            # A ring for contrast, not a band. 0.18 of the radius ate the
+            # room the number needs and read as a thick black donut.
+            "border_width": 0.07,
             "scale": scale,
             "out_of_slice_display": True,
         }
