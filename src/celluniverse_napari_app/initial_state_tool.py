@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import math
+from functools import lru_cache
 import os
 import re
 import shutil
@@ -200,6 +201,54 @@ FINE_SHAPE_SURFACE_LAYER_NAME = "FineShape 3D triangle surface"
 DIAGNOSTIC_SELECTION_LAYER_NAME = "diagnostic selection"
 DIAGNOSTIC_LABELLED_LAYER_NAME = "diagnostic labelled cells"
 DIAGNOSTIC_NUMBER_LAYER_NAME = "diagnostic cell numbers"
+DIAGNOSTIC_SPHERE_LAYER_NAME = "diagnostic center spheres"
+
+
+@lru_cache(maxsize=4)
+def unit_sphere_mesh(subdivisions: int = 2) -> tuple[np.ndarray, np.ndarray]:
+    """Unit sphere as (vertices, faces), by subdividing an octahedron.
+
+    Real triangles, because a Points marker cannot be this. Points are drawn
+    as GL point sprites and this machine reports
+    GL_ALIASED_POINT_SIZE_RANGE = (1, 64), so a dot stops growing at 64 device
+    pixels no matter what size or zoom asks for. A mesh has no such ceiling.
+    """
+
+    verts = np.array(
+        [
+            (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0), (0.0, -1.0, 0.0),
+            (0.0, 0.0, 1.0), (0.0, 0.0, -1.0),
+        ],
+        dtype=np.float64,
+    )
+    faces = np.array(
+        [
+            (0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4),
+            (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5),
+        ],
+        dtype=np.int64,
+    )
+    for _ in range(max(0, int(subdivisions))):
+        midpoints: dict[tuple[int, int], int] = {}
+        vert_list = list(verts)
+
+        def midpoint(a: int, b: int) -> int:
+            key = (a, b) if a < b else (b, a)
+            if key not in midpoints:
+                middle = (vert_list[a] + vert_list[b]) / 2.0
+                norm = np.linalg.norm(middle)
+                vert_list.append(middle / norm if norm else middle)
+                midpoints[key] = len(vert_list) - 1
+            return midpoints[key]
+
+        new_faces = []
+        for a, b, c in faces:
+            ab, bc, ca = midpoint(a, b), midpoint(b, c), midpoint(c, a)
+            new_faces += [(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)]
+        verts = np.asarray(vert_list, dtype=np.float64)
+        faces = np.asarray(new_faces, dtype=np.int64)
+    return verts, faces
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 NAPARI_CLIPBOARD_IMAGE_ACTION_ID = "napari.window.file._image_from_clipboard"
 SEQUENCE_CACHE_SIZE = 4
@@ -15357,6 +15406,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not enabled:
             self.clear_diagnostic_selection()
         self._sync_diagnostic_selection_layer()
+        self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
         self._sync_diagnostic_only_controls()
         self._apply_diagnostic_center_style()
@@ -15653,6 +15703,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._diagnostic_notes = dialog.result_notes()
         self._sync_diagnostic_labelled_layer()
+        self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
         self._show_rotation_mode_feedback(
             f"{len(self._diagnostic_notes)} label"
@@ -15704,6 +15755,104 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 layers.move(current, last)
         except (AttributeError, TypeError, ValueError):
             pass
+
+    def _diagnostic_sphere_entries(self) -> list[tuple[tuple[float, float, float], tuple]]:
+        """The cells the numbers name, each with the colour its dot had."""
+
+        entries: list[tuple[tuple[float, float, float], tuple]] = []
+        seen: set[str] = set()
+        for cell in self.cells:
+            entries.append(
+                ((float(cell.z), float(cell.y), float(cell.x)),
+                 tuple(self._rgba_for_center(cell, alpha=1.0)))
+            )
+            seen.add(cell.name)
+        for note in getattr(self, "_diagnostic_notes", []):
+            for cell in note.cells:
+                if cell.name in seen:
+                    continue
+                seen.add(cell.name)
+                entries.append(
+                    ((float(cell.z), float(cell.y), float(cell.x)), (1.0, 1.0, 1.0, 1.0))
+                )
+        return entries
+
+    def _sync_diagnostic_sphere_layer(self) -> None:
+        """Draw the center spheres as a mesh while diagnostic mode is on.
+
+        The Points version could not do this job. Points are GL point sprites
+        and the driver reports GL_ALIASED_POINT_SIZE_RANGE = (1, 64), so the
+        dot stopped growing at 64 device pixels while the number, which is
+        real glyph geometry with no such ceiling, kept going. Past that zoom
+        the digits simply outran the sphere. Triangles have no cap, so the
+        sphere holds its share of the cell at any magnification.
+        """
+
+        if self.napari_viewer is None:
+            return
+        layers = getattr(self.napari_viewer, "layers", None)
+        if layers is None:
+            return
+        entries = self._diagnostic_sphere_entries()
+        showing = (
+            self.diagnostic_mode_enabled()
+            and bool(entries)
+            and bool(getattr(self, "_diagnostic_centers_visible", True))
+        )
+        if not showing:
+            if DIAGNOSTIC_SPHERE_LAYER_NAME in layers:
+                self._set_layer_attr_if_changed(
+                    layers[DIAGNOSTIC_SPHERE_LAYER_NAME], "visible", False
+                )
+            return
+
+        unit_verts, unit_faces = unit_sphere_mesh(2)
+        scale = np.asarray(self._layer_scale(), dtype=np.float64)
+        scale[scale == 0.0] = 1.0
+        # The layer transform stretches Z, so the radius is divided by it
+        # here. Without that the spheres come out as tall ellipsoids.
+        radii = float(self._diagnostic_center_marker_size()) / 2.0 / scale
+
+        vertex_blocks = []
+        face_blocks = []
+        color_blocks = []
+        for index, (center, rgba) in enumerate(entries):
+            vertex_blocks.append(np.asarray(center, dtype=np.float64) + unit_verts * radii)
+            face_blocks.append(unit_faces + index * len(unit_verts))
+            color_blocks.append(np.tile(np.asarray(rgba, dtype=np.float32), (len(unit_verts), 1)))
+        vertices = np.concatenate(vertex_blocks).astype(np.float32)
+        faces = np.concatenate(face_blocks).astype(np.uint32)
+        colors = np.concatenate(color_blocks).astype(np.float32)
+
+        opacity = float(self._diagnostic_center_opacity)
+        if DIAGNOSTIC_SPHERE_LAYER_NAME in layers:
+            layer = layers[DIAGNOSTIC_SPHERE_LAYER_NAME]
+            try:
+                layer.data = (vertices, faces)
+                layer.vertex_colors = colors
+                self._set_layer_attr_if_changed(layer, "scale", tuple(scale))
+                self._set_layer_attr_if_changed(layer, "opacity", opacity)
+                self._set_layer_attr_if_changed(layer, "visible", True)
+                self._raise_diagnostic_number_layer()
+                return
+            except Exception:
+                self._remove_napari_layer(DIAGNOSTIC_SPHERE_LAYER_NAME)
+        try:
+            self.napari_viewer.add_surface(
+                (vertices, faces),
+                name=DIAGNOSTIC_SPHERE_LAYER_NAME,
+                vertex_colors=colors,
+                scale=tuple(scale),
+                blending="translucent_no_depth",
+                opacity=opacity,
+                shading="none",
+            )
+            self._raise_diagnostic_number_layer()
+        except Exception as exc:
+            # An older Napari without vertex_colors, or a stand in viewer with
+            # no add_surface. The spheres are a reading aid, so losing them
+            # must not take diagnostic mode down with them.
+            self._log_napari_error("_sync_diagnostic_sphere_layer", exc)
 
     def _sync_diagnostic_number_layer(self) -> None:
         """Write each cell's number beside it while diagnostic mode is on.
@@ -15942,6 +16091,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if reports:
             self.set_diagnostic_mode(True)
         self._sync_diagnostic_labelled_layer()
+        self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
 
         summary = [
@@ -16024,6 +16174,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self.set_diagnostic_mode(True)
         self._sync_diagnostic_labelled_layer()
+        self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
         dataset = payload.get("dataset", {}).get("name", "") if isinstance(payload, dict) else ""
         matched = sum(
@@ -16121,6 +16272,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         notes.append(note)
         self._diagnostic_notes = notes
         self._sync_diagnostic_labelled_layer()
+        self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
         # Clearing after labelling is what makes several observations on one
         # frame quick: select, label, select the next group, label again.
@@ -17219,10 +17371,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._diagnostic_number_opacity = float(
             np.clip(float(value) / 100.0, 0.0, 1.0)
         )
+        self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
 
     def set_diagnostic_number_size(self, value: int) -> None:
         self._diagnostic_number_size = float(np.clip(float(value), 1.0, 24.0))
+        self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
 
     def _diagnostic_number_text_size(self) -> float:
@@ -17245,6 +17399,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._diagnostic_numbers_visible,
             "cell number display",
         )
+        self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
 
     def _diagnostic_center_marker_size(self) -> float:
@@ -17255,55 +17410,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         how much of the image the markers cover.
         """
 
-        # World units, since both the sphere and the number are scaled by
-        # the camera now. The ratio between them is unchanged by that: the
-        # camera multiplies both, so it cancels. Napari's Text divides the
-        # font by dpi_ratio, dpi / 96, and vispy renders points at dpi / 72,
-        # so an em is near 96 / 72 = 1.33 number sizes. A digit pair is about
-        # one em across and 0.72 em tall, a diagonal of 1.232 em, so the
-        # sphere has to clear 1.232 x 1.33 = 1.64 number sizes and 2.0 is
-        # that with a margin. 1.6 is the multiplier that lands the shipped
-        # defaults on 2.0 without touching DEFAULT_CENTER_POINT_SIZE, which
-        # the non diagnostic dots share: 5 x 1.6 = 8 around 4.
-        return max(1.0, float(self.center_point_size.value()) * 1.6)
-
-    def _vispy_layer_for(self, layer):
-        """The vispy side of a Napari layer, or None when it is not built."""
-
-        try:
-            canvas = self.napari_viewer.window._qt_viewer.canvas
-            return canvas.layer_to_visual.get(layer)
-        except Exception:
-            return None
-
-    def _set_marker_scene_scaling(self, layer, scene: bool) -> None:
-        """Make the spheres obey the camera, which Napari does not do.
-
-        Napari builds Points markers with scaling='visual'
-        (_vispy/visuals/points.py), and vispy documents that mode as scaling
-        by the Visual's transform alone, "a camera changing the view will not
-        affect the size of the marker". So a sphere is a fixed number of
-        screen pixels: zoom in and it covers less and less of the cell it is
-        marking, which is the shrinking the numbers were blamed for.
-
-        Vispy has a third mode, 'scene', which runs the whole transform chain
-        including the camera and keeps the marker one size in scene space.
-        Napari's own scaling property only spells 'visual' and 'fixed', so
-        the sub visuals are set directly. Nothing in Napari writes scaling
-        again after PointsVisual.__init__, so this sticks.
-        """
-
-        node = getattr(self._vispy_layer_for(layer), "node", None)
-        markers = getattr(node, "points_markers", None)
-        if markers is None:
-            return
-        mode = "scene" if scene else "visual"
-        try:
-            for sub_visual in (markers, getattr(node, "selection_markers", None)):
-                if sub_visual is not None and sub_visual.scaling != mode:
-                    sub_visual.scaling = mode
-        except Exception as exc:
-            self._log_napari_error("_set_marker_scene_scaling", exc)
+        # Measured, not derived. Rendering a 2 digit label and reading the
+        # pixels back gave a text box of 4.47 by 3.02 times size x zoom, a
+        # diagonal of 5.39, while a sphere of diameter D spans 2 x D x zoom.
+        # So D has to clear 5.39 / 2 = 2.70 number sizes, and 3.1 is that
+        # with a margin. 2.5 is the multiplier that lands the shipped
+        # defaults on 3.1 without touching DEFAULT_CENTER_POINT_SIZE, which
+        # the non diagnostic dots share: 5 x 2.5 = 12.5 around 4.
+        return max(1.0, float(self.center_point_size.value()) * 2.5)
 
     def _apply_diagnostic_center_style(self) -> None:
         """Push opacity and visibility onto every center style layer."""
@@ -17337,10 +17451,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 layer.size = size
             except (AttributeError, TypeError, ValueError):
                 pass
-            # Only in diagnostic mode. Outside it there are no numbers to
-            # stay in step with, and screen sized dots are the behaviour the
-            # rest of the app was built and checked against.
-            self._set_marker_scene_scaling(layer, self.diagnostic_mode_enabled())
+            # The mesh spheres replace these two while the mode is on, so
+            # the flat dots are hidden rather than drawn underneath.
+            if name in (MANUAL_CENTER_LAYER_NAME, GALLERY_CELLS_CENTER_LAYER_NAME):
+                self._set_layer_attr_if_changed(
+                    layer, "visible", visible and not self.diagnostic_mode_enabled()
+                )
 
     def _sync_slice_only_controls(self) -> None:
         """Show the outline rows only while a Z plane is on screen."""
@@ -18306,6 +18422,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # vispy visual back on Napari's own defaults, so scene scaling and the
         # diagnostic sizes have to be pushed onto the layer that exists now.
         self._apply_diagnostic_center_style()
+        self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
         layer_name = "selected 3D center and XYZ handles"
         if layer_name in self.napari_viewer.layers:

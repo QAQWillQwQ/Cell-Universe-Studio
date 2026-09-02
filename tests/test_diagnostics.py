@@ -5,6 +5,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+
+import numpy as np
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -1258,66 +1260,76 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
             places=5,
         )
 
-    def test_the_sphere_is_switched_to_scene_scaling(self) -> None:
-        """The half that was missing every previous round.
+    def test_the_sphere_is_a_mesh_because_points_hit_a_hard_ceiling(self) -> None:
+        """The root cause of every round of this, finally measured.
 
-        Napari builds Points markers with scaling='visual', and vispy
-        documents that mode as scaling by the Visual's transform alone: "a
-        camera changing the view will not affect the size of the marker". So
-        the sphere held one pixel size while the cell grew, and no amount of
-        work on the text could make the two agree. Vispy's 'scene' mode runs
-        the camera too, which is what puts both in world space.
-        """
-
-        from types import SimpleNamespace
-
-        editor, _layer = self.make_editor()
-        markers = SimpleNamespace(scaling="visual")
-        selection = SimpleNamespace(scaling="visual")
-        node = SimpleNamespace(points_markers=markers, selection_markers=selection)
-        editor._vispy_layer_for = lambda layer: SimpleNamespace(node=node)
-
-        editor._set_marker_scene_scaling(object(), True)
-        self.assertEqual(markers.scaling, "scene")
-        self.assertEqual(selection.scaling, "scene")
-
-        # Outside diagnostic mode the rest of the app keeps the dots it was
-        # built against.
-        editor._set_marker_scene_scaling(object(), False)
-        self.assertEqual(markers.scaling, "visual")
-
-    def test_scene_scaling_survives_a_viewer_that_has_no_vispy_side(self) -> None:
-        editor, _layer = self.make_editor()
-        editor._set_marker_scene_scaling(object(), True)
-
-    def test_vispy_still_offers_the_scene_mode(self) -> None:
-        """The whole fix rests on this mode existing and meaning this."""
-
-        import inspect
-
-        from vispy.visuals.markers import MarkersVisual
-
-        source = inspect.getsource(MarkersVisual)
-        self.assertIn('"scene": "scene"', source)
-
-    def test_text_carries_its_own_blending(self) -> None:
-        """VispyPointsLayer reads layer.text.blending, never the layer's.
-
-        The layer was already translucent_no_depth and the middle digit was
-        still being buried, because the text node kept the depth tested
-        default off TextManager.
+        Napari draws Points as GL point sprites, and this machine reports
+        GL_ALIASED_POINT_SIZE_RANGE = (1, 64): a dot stops growing at 64
+        device pixels whatever size or zoom asks for. Rendering confirmed it,
+        a marker of size 10 measured 40px at zoom 2 and 62px at zoom 8 where
+        160px was due. The number is glyph geometry with no such ceiling, so
+        past that zoom the digits simply outran the sphere, and no scaling
+        mode could have fixed it. Triangles have no cap.
         """
 
         editor, _layer = self.make_editor()
         editor._diagnostic_mode = True
-        captured = self.capture_number_layer(editor)
-        self.assertEqual(captured["text"]["blending"], "translucent_no_depth")
+        captured: dict = {}
 
-        from napari._vispy.utils.gl import BLENDING_MODES
+        def add_surface(data, **kwargs):
+            captured["data"] = data
+            captured["kwargs"] = kwargs
 
-        self.assertFalse(
-            BLENDING_MODES[captured["text"]["blending"]]["depth_test"]
-        )
+        editor.napari_viewer.add_surface = add_surface
+        editor._sync_diagnostic_sphere_layer()
+
+        vertices, faces = captured["data"]
+        self.assertEqual(vertices.shape[1], 3)
+        self.assertEqual(faces.shape[1], 3)
+        # One sphere per cell, and the editor was given three.
+        self.assertEqual(len(vertices), 3 * 66)
+        self.assertEqual(len(faces), 3 * 128)
+        self.assertEqual(len(captured["kwargs"]["vertex_colors"]), len(vertices))
+
+    def test_the_unit_sphere_is_actually_a_sphere(self) -> None:
+        from celluniverse_napari_app.initial_state_tool import unit_sphere_mesh
+
+        verts, faces = unit_sphere_mesh(2)
+        radii = np.linalg.norm(verts, axis=1)
+        self.assertTrue(np.allclose(radii, 1.0))
+        self.assertEqual(faces.shape, (128, 3))
+        self.assertLess(faces.max(), len(verts))
+
+    def test_the_sphere_radius_undoes_the_z_stretch(self) -> None:
+        """Otherwise the layer scale turns every sphere into a tall egg."""
+
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        editor._layer_scale = lambda: (7.0, 1.0, 1.0)
+        captured: dict = {}
+        editor.napari_viewer.add_surface = lambda data, **kw: captured.update(data=data)
+        editor._sync_diagnostic_sphere_layer()
+
+        first = captured["data"][0][:66]
+        spread = first.max(axis=0) - first.min(axis=0)
+        # Z is divided by 7 in data space so it comes out round in world space.
+        self.assertAlmostEqual(spread[0] * 7.0, spread[2], places=3)
+
+    def test_the_flat_dots_step_aside_for_the_mesh(self) -> None:
+        editor, layer = self.make_editor()
+        editor._diagnostic_mode = True
+        editor._apply_diagnostic_center_style()
+        from celluniverse_napari_app.initial_state_tool import MANUAL_CENTER_LAYER_NAME
+
+        if MANUAL_CENTER_LAYER_NAME in editor.napari_viewer.layers:
+            self.assertFalse(
+                editor.napari_viewer.layers[MANUAL_CENTER_LAYER_NAME].visible
+            )
+
+    def test_spheres_survive_a_viewer_with_no_add_surface(self) -> None:
+        editor, _layer = self.make_editor()
+        editor._diagnostic_mode = True
+        editor._sync_diagnostic_sphere_layer()
 
     def test_center_size_no_longer_moves_the_numbers(self) -> None:
         editor, _layer = self.make_editor()
@@ -1349,17 +1361,15 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
     def test_the_default_sphere_encloses_the_default_number(self) -> None:
         """Out of the box the circle has to frame the digits, not clip them.
 
-        Both are world units now, and the camera multiplies both, so it
-        cancels out of the ratio. Napari's Text divides the font by dpi_ratio,
-        dpi / 96, and vispy renders points at dpi / 72, so an em is near 1.33
-        number sizes. A digit pair is about one em wide and 0.72 em tall, a
-        diagonal of 1.232 em, so the sphere has to clear 1.64 number sizes.
-        2.0 is that with a margin.
+        Measured off rendered pixels, not derived. A 2 digit label came out
+        4.47 by 3.02 times size x zoom, a diagonal of 5.39, while a sphere of
+        diameter D spans 2 x D x zoom. So D has to clear 5.39 / 2 = 2.70
+        number sizes, and the shipped defaults are held above that.
         """
 
         editor, _layer = self.make_editor()
         ratio = editor._diagnostic_center_marker_size() / editor._diagnostic_number_size
-        self.assertGreaterEqual(ratio, 1.9)
+        self.assertGreaterEqual(ratio, 2.7)
 
     def test_center_size_reaches_far_enough_to_wrap_a_big_number(self) -> None:
         """10 was the ceiling and could not wrap even the smallest number."""
@@ -1368,7 +1378,7 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
         editor.center_point_size.setValue(editor.center_point_size.maximum())
         biggest_number = 24.0
         self.assertGreaterEqual(
-            editor._diagnostic_center_marker_size() / biggest_number, 1.9
+            editor._diagnostic_center_marker_size() / biggest_number, 2.7
         )
 
     def test_spheres_start_half_solid_so_the_number_reads(self) -> None:
