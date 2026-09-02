@@ -5919,7 +5919,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._diagnostic_center_opacity = 0.5
         self._diagnostic_number_opacity = 1.0
         # World units, not screen points. See _diagnostic_number_text_size.
-        self._diagnostic_number_size = 3.0
+        self._diagnostic_number_size = 11.0
         self._diagnostic_centers_visible = True
         self._diagnostic_numbers_visible = True
         self._segmentation_gt_color_hex: str | None = self._saved_display_default_color(
@@ -6690,7 +6690,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             decimals=0,
             accessible_name="Cell number size",
         )
-        self.diagnostic_number_scale_slider.setRange(2, 40)
+        # 2 rendered near 3 pixels, which is not a number, it is a smudge.
+        self.diagnostic_number_scale_slider.setRange(4, 48)
         self.diagnostic_number_scale_slider.setMaximumWidth(300)
         self.diagnostic_number_scale_slider.setValue(
             int(round(self._diagnostic_number_size))
@@ -15747,15 +15748,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # Anchored on the centre itself rather than offset, and drawn with no
         # depth test so the mesh cannot bury it. The offset version sat inside
         # the model and was hidden by exactly the cell it was naming.
-        # scaling=True is the whole fix for the size drift. Napari's
-        # TextManager defaults it to False, and _get_scaled_size then returns
-        # the raw size as a screen point count, so the digits kept one pixel
-        # height while the cell grew under them: far out the number swamped
-        # the cell, zoomed in it shrank into the model. With scaling on,
-        # font_size becomes size / scale_factor and scale_factor is
-        # 1 / camera.zoom, so the number holds one world size at every zoom.
+        # scaling stays False, and it has to, because the sphere it sits in
+        # ignores the camera. Napari builds its Points markers with
+        # scaling='visual' (_vispy/visuals/points.py), and vispy documents
+        # that mode as "the marker is scaled only using the transform of the
+        # Visual and not the rest of the scene/camera ... a camera changing
+        # the view will not affect the size of the marker". So the circle is
+        # a fixed number of screen pixels at every zoom.
         #
-        # blending has to be set here too. VispyPointsLayer reads
+        # Turning text scaling on made napari divide the font by
+        # scale_factor, which _vispy/canvas.py sets to 1 / camera.zoom, so
+        # the digits followed the camera while the circle did not. That is
+        # the number swelling on zoom in and shrinking on zoom out, fitting
+        # the ring at exactly one magnification. Both have to sit in the same
+        # units, and the marker picks the units: screen.
+        #
+        # blending does belong here. VispyPointsLayer reads
         # layer.text.blending for the text node, never the layer's own
         # blending, so translucent_no_depth on the layer left the digits with
         # the default depth tested translucent and the mesh buried the middle
@@ -15765,7 +15773,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "size": self._diagnostic_number_text_size(),
             "color": self.diagnostic_number_color_button.swatchColor().name(),
             "anchor": "center",
-            "scaling": True,
+            "scaling": False,
             "blending": "translucent_no_depth",
         }
         # A Napari without the scaling or blending text fields would reject
@@ -17220,7 +17228,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_diagnostic_number_layer()
 
     def set_diagnostic_number_size(self, value: int) -> None:
-        self._diagnostic_number_size = float(np.clip(float(value), 2.0, 40.0))
+        self._diagnostic_number_size = float(np.clip(float(value), 4.0, 48.0))
         self._sync_diagnostic_number_layer()
 
     def _diagnostic_number_text_size(self) -> float:
@@ -17232,7 +17240,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         one sizes the digits.
         """
 
-        return float(np.clip(float(self._diagnostic_number_size), 2.0, 40.0))
+        return float(np.clip(float(self._diagnostic_number_size), 4.0, 48.0))
 
     def toggle_diagnostic_numbers(self) -> None:
         self._diagnostic_numbers_visible = bool(
@@ -17253,16 +17261,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         how much of the image the markers cover.
         """
 
-        # 5.4, not 1.35. Text and marker sizes are both world measurements
-        # but they do not convert to pixels at the same rate: at marker 13.5
-        # against number 2, a ratio of 6.75, two digits were already wider
-        # than the sphere. A digit pair is about one em across and 0.72 em
-        # tall, so the circle has to clear 1.23 em on the diagonal, which puts
-        # the enclosing ratio near 7, and 9 is that with a margin. The
-        # multiplier is what makes the shipped defaults land on 9 without
-        # touching DEFAULT_CENTER_POINT_SIZE, which the non diagnostic dots
-        # share: 5 x 5.4 = 27 around a number of 3.
-        return max(3.0, float(self.center_point_size.value()) * 5.4)
+        # Both measurements are screen pixels now, so the ratio is fixed
+        # arithmetic rather than a guess. The marker draws about its size in
+        # pixels. Napari's Text divides the font by dpi_ratio, dpi / 96, and
+        # vispy renders points at dpi / 72, so a glyph em lands near
+        # 96 / 72 = 1.33 times the number size. A digit pair is about one em
+        # across and 0.72 em tall, giving a diagonal of 1.64 number sizes,
+        # and 2.0 is that with a margin. 4.4 is the multiplier that puts the
+        # shipped defaults on 2.0 without touching DEFAULT_CENTER_POINT_SIZE,
+        # which the non diagnostic dots share: 5 x 4.4 = 22 around 11.
+        return max(3.0, float(self.center_point_size.value()) * 4.4)
 
     def _apply_diagnostic_center_style(self) -> None:
         """Push opacity and visibility onto every center style layer."""

@@ -1236,33 +1236,48 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
             float(self.capture_number_layer(editor)["opacity"]), 0.30, places=3
         )
 
-    def test_text_scaling_is_on_so_the_size_holds_through_a_zoom(self) -> None:
-        """The regression, and why the previous attempt did nothing.
+    def test_the_number_ignores_the_camera_because_the_sphere_does(self) -> None:
+        """The whole regression, and why turning scaling on made it worse.
 
-        Napari's TextManager defaults scaling to False, and _get_scaled_size
-        then hands vispy the raw size as a screen point count. The digits kept
-        one pixel height while the cell grew under them, so far out the number
-        swamped the cell and zoomed in it shrank into the model. Recomputing
-        the number from camera.zoom in Python could not fix that, because the
-        font was still being measured in screen points. scaling=True is what
-        makes napari divide by scale_factor, which is 1 / camera.zoom.
+        Napari builds its Points markers with scaling='visual', and vispy
+        documents that mode as scaling the marker by the Visual's transform
+        only, not the scene or camera: changing the view does not change the
+        marker size. The circle is therefore a fixed number of screen pixels
+        at any zoom. Text scaling on made napari divide the font by
+        scale_factor, 1 / camera.zoom, so the digits tracked the camera while
+        the circle stood still, and the pair only lined up at one
+        magnification. Both have to be measured in screen pixels.
         """
+
+        from napari._vispy.visuals.points import PointsVisual
 
         editor, _layer = self.make_editor()
         editor._diagnostic_mode = True
         text = self.capture_number_layer(editor)["text"]
-        self.assertTrue(text["scaling"])
+        self.assertFalse(text["scaling"])
 
         from napari.layers.utils.text_manager import TextManager
 
         manager = TextManager(**text)
-        # scale_factor is 1 / camera.zoom, so four times the zoom has to give
-        # four times the font: one constant world size at any distance.
-        self.assertAlmostEqual(
-            manager._get_scaled_size(1 / 4.0),
-            manager._get_scaled_size(1 / 1.0) * 4.0,
-            places=5,
+        # Same font at any zoom, which is what the camera independent marker
+        # forces. scale_factor is 1 / camera.zoom.
+        self.assertEqual(
+            manager._get_scaled_size(1 / 40.0), manager._get_scaled_size(1 / 1.0)
         )
+
+    def test_napari_still_draws_markers_camera_independently(self) -> None:
+        """If napari ever stops doing this, the calibration above is wrong.
+
+        The ratio between sphere and number is only fixed arithmetic while
+        the marker ignores the camera. This is the assumption, asserted.
+        """
+
+        import inspect
+
+        from napari._vispy.visuals.points import PointsVisual
+
+        source = inspect.getsource(PointsVisual)
+        self.assertIn("'visual' if value else 'fixed'", source)
 
     def test_text_carries_its_own_blending(self) -> None:
         """VispyPointsLayer reads layer.text.blending, never the layer's.
@@ -1313,25 +1328,25 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
     def test_the_default_sphere_encloses_the_default_number(self) -> None:
         """Out of the box the circle has to frame the digits, not clip them.
 
-        At marker 13.5 around a number of 2, a ratio of 6.75, the digit pair
-        was already spilling past the sphere. A pair is roughly one em wide
-        and 0.72 em tall, so the enclosing diagonal is about 1.23 em and the
-        ratio has to clear 7. This pins the shipped defaults above that with
-        a margin so nothing overlaps on first open.
+        Both are screen pixels. The marker draws about its size across.
+        Napari's Text divides the font by dpi_ratio, dpi / 96, and vispy
+        renders points at dpi / 72, so an em is near 1.33 number sizes. A
+        digit pair is about one em wide and 0.72 em tall, a diagonal of 1.64,
+        so the ratio has to clear that. 2.0 is it with a margin.
         """
 
         editor, _layer = self.make_editor()
         ratio = editor._diagnostic_center_marker_size() / editor._diagnostic_number_size
-        self.assertGreaterEqual(ratio, 8.5)
+        self.assertGreaterEqual(ratio, 1.9)
 
     def test_center_size_reaches_far_enough_to_wrap_a_big_number(self) -> None:
         """10 was the ceiling and could not wrap even the smallest number."""
 
         editor, _layer = self.make_editor()
         editor.center_point_size.setValue(editor.center_point_size.maximum())
-        biggest_number = 40.0
+        biggest_number = 48.0
         self.assertGreaterEqual(
-            editor._diagnostic_center_marker_size() / biggest_number, 5.0
+            editor._diagnostic_center_marker_size() / biggest_number, 1.9
         )
 
     def test_spheres_start_half_solid_so_the_number_reads(self) -> None:
