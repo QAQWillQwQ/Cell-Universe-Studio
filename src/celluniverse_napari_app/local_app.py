@@ -25,6 +25,7 @@ from .output_storage import (
     set_output_root,
 )
 from .theme import apply_theme
+from .ui_activity import ui_activity_monitor
 from .workspace_process import (
     cancel_workspace_reservation,
     following_workspace_number,
@@ -1008,7 +1009,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._appearance_poll_timer = QtCore.QTimer(self)
         self._appearance_poll_timer.setInterval(750)
         self._appearance_poll_timer.timeout.connect(self._refresh_system_appearance)
-        self._appearance_poll_timer.start()
+        self._activity_monitor = ui_activity_monitor()
+        self._activity_monitor.activityChanged.connect(self._synchronize_appearance_polling)
         self._apply_selected_theme(force=True)
         self.open_page("home")
 
@@ -1182,6 +1184,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._synchronize_appearance_polling()
         self._schedule_top_navigation_glass()
         current_page = self.pages.currentWidget()
         if current_page is not None:
@@ -1190,8 +1193,14 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             )
 
     def hideEvent(self, event) -> None:
+        self._appearance_poll_timer.stop()
         self._remove_top_navigation_glass()
         super().hideEvent(event)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.WindowStateChange:
+            self._synchronize_appearance_polling()
 
     def _schedule_top_navigation_glass(self) -> None:
         if self._top_native_glass_result or self._top_native_glass_install_pending:
@@ -1495,6 +1504,23 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.settings.setValue("appearance/mode", mode)
         self.settings.sync()
         self._apply_selected_theme(force=True)
+        self._synchronize_appearance_polling()
+
+    def _synchronize_appearance_polling(self, *_args) -> None:
+        timer = getattr(self, "_appearance_poll_timer", None)
+        if timer is None:
+            return
+        should_poll = (
+            self._activity_monitor.active
+            and self.isVisible()
+            and not self.isMinimized()
+            and str(self.theme_combo.currentData() or "system") == "system"
+        )
+        if not should_poll:
+            timer.stop()
+        elif not timer.isActive():
+            self._refresh_system_appearance()
+            timer.start()
 
     def _refresh_system_appearance(self) -> None:
         if str(self.theme_combo.currentData() or "system") == "system":

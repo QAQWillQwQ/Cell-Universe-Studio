@@ -11,6 +11,7 @@ from .native_glass import (
     set_native_glass_state,
     synchronize_macos_vibrancy,
 )
+from .ui_activity import ui_activity_monitor
 
 
 BACKGROUND_DIR = Path(__file__).resolve().parent / "resources" / "cell_background"
@@ -63,6 +64,8 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._video = None
         self._movie: QtGui.QMovie | None = None
         self._running_requested = True
+        self._activity_monitor = ui_activity_monitor()
+        self._activity_monitor.activityChanged.connect(self._synchronize_playback)
         self._fallback = QtWidgets.QLabel(self)
         self._fallback.setAlignment(QtCore.Qt.AlignCenter)
         self._fallback.setScaledContents(True)
@@ -103,7 +106,12 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._synchronize_playback()
 
     def _synchronize_playback(self) -> None:
-        should_run = self._running_requested and self.isVisible()
+        should_run = (
+            self._running_requested
+            and self.isVisible()
+            and self._activity_monitor.active
+            and not self.window().isMinimized()
+        )
         if self._player is not None:
             if should_run:
                 self._player.play()

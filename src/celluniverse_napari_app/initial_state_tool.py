@@ -77,6 +77,7 @@ from .native_glass import (
     synchronize_macos_vibrancy,
 )
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
+from .ui_activity import ui_activity_monitor
 from .output_storage import (
     MANUAL_FOLDER_NAME,
     PendingAutoResult,
@@ -5499,6 +5500,7 @@ class TiffSequenceStore:
         self._cache_bytes = 0
         self._cache_size_limit = SEQUENCE_CACHE_SIZE
         self._cache_budget_bytes = SEQUENCE_CACHE_BUDGET_BYTES
+        self._idle_keep_index: int | None = None
         self._loads_in_progress: dict[int, threading.Event] = {}
         self._preview_lock = threading.RLock()
         self._preview_cache: OrderedDict[int, np.ndarray] = OrderedDict()
@@ -5602,6 +5604,10 @@ class TiffSequenceStore:
             return volume
 
     def _put_locked(self, index: int, volume: np.ndarray) -> None:
+        # A decode already in flight may finish after entering idle mode.
+        # Return it to its caller, but do not refill the evicted read cache.
+        if self._idle_keep_index is not None and index != self._idle_keep_index:
+            return
         previous = self._cache.pop(index, None)
         if previous is not None:
             self._cache_bytes -= int(previous.nbytes)
@@ -5613,6 +5619,23 @@ class TiffSequenceStore:
         ):
             _, removed = self._cache.popitem(last=False)
             self._cache_bytes -= int(removed.nbytes)
+
+    def set_idle(self, idle: bool, current_index: int) -> None:
+        """Release spare decoded frames, never the editor's current volume.
+
+        These are read caches, not annotations or edits. Normal cache limits
+        resume on interaction/playback; source resolution stays unchanged.
+        """
+        with self._lock, self._preview_lock:
+            self._idle_keep_index = int(current_index) if idle else None
+            if not idle:
+                return
+            for cache in (self._cache, self._preview_cache):
+                for index in tuple(cache):
+                    if index != self._idle_keep_index:
+                        del cache[index]
+            self._cache_bytes = sum(int(v.nbytes) for v in self._cache.values())
+            self._preview_cache_bytes = sum(int(v.nbytes) for v in self._preview_cache.values())
 
     def peek_preview(self, index: int) -> np.ndarray | None:
         if not self.preview_enabled:
@@ -5664,6 +5687,8 @@ class TiffSequenceStore:
             self._put_preview_locked(index, preview)
 
     def _put_preview_locked(self, index: int, volume: np.ndarray) -> None:
+        if self._idle_keep_index is not None and index != self._idle_keep_index:
+            return
         previous = self._preview_cache.pop(index, None)
         if previous is not None:
             self._preview_cache_bytes -= int(previous.nbytes)
@@ -6329,6 +6354,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._recent_tiff_availability_timer.timeout.connect(
             self._refresh_recent_tiff_panel
         )
+        self._ui_activity = ui_activity_monitor()
+        self._ui_activity.activityChanged.connect(self._sync_idle_resources)
         app = QtWidgets.QApplication.instance()
         if app is not None:
             self._recovery_application = app
@@ -7964,8 +7991,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
-        if not self._recent_tiff_availability_timer.isActive():
-            self._recent_tiff_availability_timer.start()
+        self._sync_idle_resources()
         self._refresh_recent_tiff_panel()
         self._bind_display_change_signal()
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
@@ -7984,6 +8010,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # Keep installed glass children alive across page navigation so the
         # next visit does not visibly rebuild every panel and button.
         super().hideEvent(event)
+        self._sync_idle_resources()
+
+    def _sync_idle_resources(self, *_args) -> None:
+        active = self.isVisible() and self._ui_activity.active
+        if active:
+            if not self._recent_tiff_availability_timer.isActive():
+                self._recent_tiff_availability_timer.start()
+                self._refresh_recent_tiff_panel()
+        else:
+            self._recent_tiff_availability_timer.stop()
+        store = self._sequence_store
+        # User-requested scientific playback is work, even without input.
+        # Do not interrupt it or the independent auto-detection process.
+        idle = not active and not self._sequence_playback_active
+        if store is not None:
+            store.set_idle(idle, self.current_volume_index)
+        if idle:
+            # Only derived rings are discarded; editable cells remain intact.
+            self._gallery_ring_cache_by_index.clear()
 
     def _bind_display_change_signal(self) -> None:
         top_window = self.window()
@@ -10212,6 +10257,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.volume_paths[self.current_volume_index]
         )
         self._prefetch_sequence_previews(self.current_volume_index)
+        self._sync_idle_resources()
         # A recovery copy may belong to the workspace just replaced.  Never
         # delete it merely because the user opened another TIFF sequence.
         self._mark_initializer_saved(clear_recovery_draft=False)
@@ -11409,6 +11455,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ):
             self._load_sequence_editable_cells(target)
 
+        self._sync_idle_resources()
         store = self._sequence_store
         if (
             self._sequence_playback_active
@@ -11635,6 +11682,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_preview_thread_pool.clear()
         self._pending_sequence_preview_loads.clear()
         self._sequence_playback_active = True
+        self._sync_idle_resources()
         self.sequence_play_button.setText("Pause")
         store = self._sequence_store
         if store is not None and store.preview_enabled:
@@ -11683,6 +11731,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _stop_sequence_playback(self, *, restore_full: bool = True) -> None:
         self.sequence_play_timer.stop()
         self._sequence_playback_active = False
+        self._sync_idle_resources()
         self._sequence_preview_session += 1
         self._sequence_preview_waiting_index = None
         self._sequence_preview_thread_pool.clear()

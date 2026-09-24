@@ -23,6 +23,7 @@ from .native_glass import (
     remove_macos_vibrancy,
     set_native_glass_state,
 )
+from .ui_activity import ui_activity_monitor
 
 
 DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
@@ -1365,6 +1366,8 @@ class DatasetCard(NativeGlassDatasetCard):
         self._update_movie_size()
         if start:
             self.movie.start()
+        else:
+            self.movie.jumpToFrame(0)
         self.title_label.raise_()
 
     def set_preview_error(self) -> None:
@@ -1375,9 +1378,12 @@ class DatasetCard(NativeGlassDatasetCard):
         if self.movie is None:
             return
         if running:
-            self.movie.start()
-        else:
-            self.movie.stop()
+            if self.movie.state() == QtGui.QMovie.Paused:
+                self.movie.setPaused(False)
+            elif self.movie.state() == QtGui.QMovie.NotRunning:
+                self.movie.start()
+        elif self.movie.state() == QtGui.QMovie.Running:
+            self.movie.setPaused(True)
 
 
 class DatasetGroupCard(NativeGlassDatasetCard):
@@ -1486,6 +1492,8 @@ class DatasetGroupCard(NativeGlassDatasetCard):
         self.resizeEvent(QtGui.QResizeEvent(self.size(), self.size()))
         if start:
             movie.start()
+        else:
+            movie.jumpToFrame(0)
         self.title_label.raise_()
 
     def clear_preview(self, sequence: DatasetRecord) -> None:
@@ -1505,7 +1513,13 @@ class DatasetGroupCard(NativeGlassDatasetCard):
 
     def set_animation_running(self, running: bool) -> None:
         for movie in self.movies.values():
-            movie.start() if running else movie.stop()
+            if running:
+                if movie.state() == QtGui.QMovie.Paused:
+                    movie.setPaused(False)
+                elif movie.state() == QtGui.QMovie.NotRunning:
+                    movie.start()
+            elif movie.state() == QtGui.QMovie.Running:
+                movie.setPaused(True)
 
 
 class CreateDatasetCard(QtWidgets.QFrame):
@@ -1583,6 +1597,8 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self.verticalScrollBar().valueChanged.connect(self._schedule_card_glass_refresh)
         self.viewport().installEventFilter(self)
         self._build_ui()
+        self._activity_monitor = ui_activity_monitor()
+        self._activity_monitor.activityChanged.connect(self._sync_activity)
 
     def eventFilter(self, watched, event):
         if watched is self.viewport() and event.type() in (
@@ -1612,6 +1628,36 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
     def _disable_card_glass(self, root=None) -> None:
         for card in self._glass_cards(root):
             card.set_native_glass_active(False)
+
+    def _pause_card_animations(self, root=None) -> None:
+        roots = [root] if root is not None else [self.widget(), self.gallery_content]
+        seen: set[int] = set()
+        for content in roots:
+            for card in self._glass_cards(content):
+                if id(card) not in seen and hasattr(card, "set_animation_running"):
+                    card.set_animation_running(False)
+                    seen.add(id(card))
+
+    @QtCore.pyqtSlot(bool)
+    def _sync_activity(self, *_args) -> None:
+        running = self.isVisible() and self._activity_monitor.active
+        self._animations_running = running
+        if running:
+            self._path_watch_timer.start()
+            QtCore.QTimer.singleShot(0, self._refresh_mounted_dataset_paths)
+            QtCore.QTimer.singleShot(0, self.start_missing_previews)
+            if self._storage_rebuild_scheduled:
+                QtCore.QTimer.singleShot(0, self._rebuild_after_storage_return)
+            self._refresh_visible_card_glass()
+        else:
+            self._path_watch_timer.stop()
+            self._glass_refresh_timer.stop()
+            self._pause_card_animations()
+            # Only decorative previews are cancelled. Dataset preparation after
+            # an explicit Open request is owned by the main window, not this pool.
+            for dataset_id in list(self._preview_jobs):
+                if dataset_id not in self._pending_dataset_requests:
+                    self._cancel_preview_job(dataset_id)
 
     def _new_content(self, title_text: str) -> tuple[QtWidgets.QWidget, QtWidgets.QVBoxLayout]:
         content = QtWidgets.QWidget()
@@ -1695,8 +1741,10 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
                 self._start_preview(sequence, card)
         layout.addLayout(grid, 1)
         old = self.takeWidget()
-        if old is not self.gallery_content and old is not None:
+        if old is not None:
+            self._pause_card_animations(old)
             self._disable_card_glass(old)
+        if old is not self.gallery_content and old is not None:
             old.deleteLater()
         self._detail_content = content
         self.setWidget(content)
@@ -1705,6 +1753,8 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
     def _show_gallery_root(self) -> None:
         self._cancel_preview_jobs()
         old = self.takeWidget()
+        if old is not None:
+            self._pause_card_animations(old)
         if old is not None and old is not self.gallery_content:
             self._disable_card_glass(old)
             old.deleteLater()
@@ -1713,6 +1763,8 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         self._schedule_card_glass_refresh()
         self._restore_gallery_targets()
         QtCore.QTimer.singleShot(0, self.start_missing_previews)
+        if self._storage_rebuild_scheduled:
+            QtCore.QTimer.singleShot(0, self._rebuild_after_storage_return)
 
     def _restore_gallery_targets(self) -> None:
         self._preview_targets.clear()
@@ -1785,10 +1837,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        self._animations_running = True
-        self._path_watch_timer.start()
-        QtCore.QTimer.singleShot(0, self._refresh_mounted_dataset_paths)
-        QtCore.QTimer.singleShot(0, self.start_missing_previews)
+        self._sync_activity()
         self._schedule_card_glass_refresh()
 
     def hideEvent(self, event) -> None:
@@ -1797,9 +1846,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         # The current widget can be a sequence-detail view whose cards are not
         # stored in ``self.cards``. Stop every movie in the visible hierarchy
         # so navigating to Initializer cannot leave hidden GIF decoders hot.
-        for card in self._glass_cards():
-            if hasattr(card, "set_animation_running"):
-                card.set_animation_running(False)
+        self._pause_card_animations()
         self._cancel_preview_jobs()
         self._glass_refresh_timer.stop()
         self._disable_card_glass()
@@ -1820,7 +1867,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
 
     @QtCore.pyqtSlot()
     def _refresh_mounted_dataset_paths(self) -> None:
-        if not self.isVisible():
+        if not self.isVisible() or not self._animations_running:
             return
         storage_returned = False
         for dataset_id, (target, record) in list(self._preview_targets.items()):
@@ -1857,14 +1904,20 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         QtCore.QTimer.singleShot(0, self._rebuild_after_storage_return)
 
     def _rebuild_after_storage_return(self) -> None:
-        self._storage_rebuild_scheduled = False
-        if not self.isVisible() or self.widget() is not self.gallery_content:
+        if (
+            not self.isVisible()
+            or not self._animations_running
+            or self.widget() is not self.gallery_content
+        ):
             return
+        if not self._storage_rebuild_scheduled:
+            return
+        self._storage_rebuild_scheduled = False
         self._rebuild_gallery_cards()
 
     @QtCore.pyqtSlot()
     def start_missing_previews(self) -> None:
-        if self.widget() is not self.gallery_content:
+        if not self.isVisible() or not self._animations_running:
             return
         for dataset_id, (target, record) in list(self._preview_targets.items()):
             if dataset_id in self._preview_jobs:
@@ -1897,6 +1950,8 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             self._start_preview(record, target)
 
     def _start_preview(self, record: DatasetRecord, target) -> None:
+        if not self.isVisible() or not self._animations_running:
+            return
         task = PreviewGenerationTask(record)
         task.signals.finished.connect(self._preview_finished)
         task.signals.missing.connect(self._preview_missing)

@@ -4,6 +4,7 @@ import csv
 import math
 import re
 import traceback
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +33,13 @@ SYNTH_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} synth frame"
 PRED_RING_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} prediction outlines"
 PRED_CENTER_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} prediction centers"
 GT_CENTER_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} GT centers"
+
+# Discovery runs twice per poll (all output vs. non-trash predictions). Keep only
+# frame numbers, not CSV rows, and share a bounded cache across both callers.
+_FRAME_DISCOVERY_CACHE_LIMIT = 16
+_frame_discovery_cache: OrderedDict[
+    Path, tuple[tuple[int, int, int, int], tuple[int, ...], tuple[int, ...]]
+] = OrderedDict()
 
 
 @dataclass(frozen=True)
@@ -73,6 +81,45 @@ def _frame_from_cells_file(value: str) -> int | None:
         return None
 
 
+def _cells_file_signature(path: Path) -> tuple[int, int, int, int]:
+    stat = path.stat()
+    return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+
+
+def _discover_cells_frames(cells_csv: Path) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Read a stable CSV once; never retain a failed or changing snapshot."""
+    path = cells_csv.resolve()
+    try:
+        signature = _cells_file_signature(path)
+        cached = _frame_discovery_cache.get(path)
+        if cached is not None and cached[0] == signature:
+            _frame_discovery_cache.move_to_end(path)
+            return cached[1], cached[2]
+        _frame_discovery_cache.pop(path, None)
+        output_frames: set[int] = set()
+        prediction_frames: set[int] = set()
+        with path.open(newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle, strict=True)
+            if not reader.fieldnames or "file" not in reader.fieldnames:
+                return (), ()
+            for row in reader:
+                frame = _frame_from_cells_file(row.get("file") or "")
+                if frame is None:
+                    continue
+                output_frames.add(frame)
+                if (row.get("isTrash") or "0").strip().lower() not in {"1", "true", "yes"}:
+                    prediction_frames.add(frame)
+        result = (tuple(sorted(output_frames)), tuple(sorted(prediction_frames)))
+        if _cells_file_signature(path) == signature:
+            _frame_discovery_cache[path] = (signature, *result)
+            while len(_frame_discovery_cache) > _FRAME_DISCOVERY_CACHE_LIMIT:
+                _frame_discovery_cache.popitem(last=False)
+        return result
+    except (OSError, ValueError, csv.Error):
+        _frame_discovery_cache.pop(path, None)
+        return (), ()
+
+
 def discover_output_frames(run_dir: Path) -> list[int]:
     frames: set[int] = set()
     candidate_dir = run_dir / "candidate_graph"
@@ -89,35 +136,12 @@ def discover_output_frames(run_dir: Path) -> list[int]:
             if frame is not None:
                 frames.add(frame)
 
-    cells_csv = run_dir / "cells.csv"
-    if cells_csv.is_file():
-        try:
-            with cells_csv.open(newline="", encoding="utf-8-sig") as handle:
-                for row in csv.DictReader(handle):
-                    frame = _frame_from_cells_file(row.get("file", ""))
-                    if frame is not None:
-                        frames.add(frame)
-        except Exception:
-            pass
+    frames.update(_discover_cells_frames(run_dir / "cells.csv")[0])
     return sorted(frames)
 
 
 def discover_prediction_frames(run_dir: Path) -> list[int]:
-    frames: set[int] = set()
-    cells_csv = run_dir / "cells.csv"
-    if not cells_csv.is_file():
-        return []
-    try:
-        with cells_csv.open(newline="", encoding="utf-8-sig") as handle:
-            for row in csv.DictReader(handle):
-                if row.get("isTrash", "0").strip().lower() in {"1", "true", "yes"}:
-                    continue
-                frame = _frame_from_cells_file(row.get("file", ""))
-                if frame is not None:
-                    frames.add(frame)
-    except Exception:
-        return []
-    return sorted(frames)
+    return list(_discover_cells_frames(run_dir / "cells.csv")[1])
 
 
 def resolve_real_frame_tif(real_dir: Path, frame: int) -> Path | None:
@@ -176,6 +200,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._rendered_frames: set[int] = set()
         self._current_frame: int | None = None
         self._rendering = False
+        self._monitoring_requested = False
         self._updating_slider = False
         self._build_ui()
 
@@ -187,6 +212,39 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.slider_debounce_timer.setSingleShot(True)
         self.slider_debounce_timer.setInterval(260)
         self.slider_debounce_timer.timeout.connect(self.render_slider_frame)
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.applicationStateChanged.connect(self._sync_monitor_activity)
+
+    def _monitor_can_refresh(self) -> bool:
+        app = QtWidgets.QApplication.instance()
+        return bool(
+            self.isVisible()
+            and not self.window().isMinimized()
+            and app is not None
+            and app.applicationState() == QtCore.Qt.ApplicationActive
+        )
+
+    def _sync_monitor_activity(self, *_args: object) -> None:
+        if not hasattr(self, "scan_timer"):
+            return
+        if self._monitoring_requested and self._monitor_can_refresh():
+            if not self.scan_timer.isActive():
+                self.scan_timer.start()
+                # Catch up directly to the newest output after returning to this
+                # page. Pausing visualization never stops the algorithm itself.
+                self.scan_once()
+        else:
+            self.scan_timer.stop()
+            self.slider_debounce_timer.stop()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_monitor_activity()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._sync_monitor_activity()
 
     def _build_ui(self) -> None:
         main = QtWidgets.QHBoxLayout(self)
@@ -400,11 +458,12 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._rendered_frames.clear()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
-        self.scan_timer.start()
+        self._monitoring_requested = True
         self._append_log(f"[Monitor] Watching output folder: {run_dir}")
-        self.scan_once()
+        self._sync_monitor_activity()
 
     def stop_monitoring(self) -> None:
+        self._monitoring_requested = False
         self.scan_timer.stop()
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
@@ -412,7 +471,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._append_log("[Monitor] Stopped.")
 
     def scan_once(self) -> None:
-        if self._rendering:
+        if self._rendering or not self._monitor_can_refresh():
             return
         run_dir = self._run_dir()
         if not run_dir.is_dir():
@@ -482,22 +541,31 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.slider_debounce_timer.start()
 
     def render_slider_frame(self) -> None:
+        if not self._monitor_can_refresh():
+            return
         frame = self._nearest_available_frame(int(self.frame_slider.value()))
         if frame is not None:
             self.render_frame(frame, reason="timeline")
 
     def render_frame(self, frame: int, *, reason: str) -> None:
-        if self._rendering:
+        scan_driven = reason in {"latest output", "cached backlog"}
+        if self._rendering or (scan_driven and not self._monitor_can_refresh()):
             return
         self._rendering = True
         try:
-            self._ensure_viewer()
             self._append_log(f"Frame {frame}: render requested from {reason}.")
+            if scan_driven and not self._monitor_can_refresh():
+                return
+            self._ensure_viewer()
             real_tif = resolve_real_frame_tif(self._real_dir(), frame)
             synth_tif = resolve_frame_tif(self._run_dir(), frame, "synth")
             if real_tif is None:
                 self._append_log(f"Frame {frame}: real TIFF not found in {self._real_dir()}.")
             data = self._load_or_build_visual_data(frame)
+            # Log updates process Qt events. The user may have switched pages
+            # while geometry was loading; do not upload hidden TIFFs/layers.
+            if scan_driven and not self._monitor_can_refresh():
+                return
             if data.cells_count == 0:
                 self._append_log(
                     f"Frame {frame}: cells.csv has no prediction cells for this frame, so prediction outlines cannot be drawn yet."
