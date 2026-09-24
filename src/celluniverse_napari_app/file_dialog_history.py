@@ -86,6 +86,24 @@ def choose_open_file(
     return selected
 
 
+def choose_open_files(
+    parent: QtWidgets.QWidget,
+    title: str,
+    category: str,
+    fallback: str | Path | None = None,
+    name_filter: str = "All files (*)",
+) -> list[str]:
+    dialog = QtWidgets.QFileDialog(
+        parent, title, str(remembered_directory(category, fallback)), name_filter
+    )
+    dialog.setFileMode(QtWidgets.QFileDialog.ExistingFiles)
+    dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptOpen)
+    accepted = dialog.exec_() == QtWidgets.QDialog.Accepted
+    selected = dialog.selectedFiles() if accepted else []
+    _remember_dialog_location(dialog, category, selected[0] if selected else None)
+    return selected
+
+
 def choose_directory(
     parent: QtWidgets.QWidget,
     title: str,

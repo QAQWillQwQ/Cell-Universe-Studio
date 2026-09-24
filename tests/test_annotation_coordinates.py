@@ -111,6 +111,14 @@ class AnnotationCoordinateTests(unittest.TestCase):
                    voxel_size_x="1", voxel_size_y="1", voxel_size_z="7")
         self.assertEqual(self.load(row, 4.0).z, 12.0)
 
+    def test_frame_and_cell_name_aliases_are_saved(self):
+        row = dict(frame="4", label_id="old", centroid_x="1", centroid_y="2", z_raw="3")
+        cell = self.load(row)
+        cell.frame, cell.name = 5, "new"
+        updated = self.rewrite(cell, row)
+        self.assertEqual(float(updated["frame"]), 5)
+        self.assertEqual(updated["label_id"], "new")
+
     def test_empty_raw_field_falls_back_to_physical_z(self):
         row = dict(file="t004.tif", x="1", y="2", z="84", displayZ="",
                    majorRadius="12", minorRadius="14")
@@ -145,7 +153,7 @@ class AnnotationCoordinateTests(unittest.TestCase):
             editor.voxel_x.setValue(.1625)
             editor.voxel_y.setValue(.1625)
             editor.voxel_z.setValue(.65)
-            with patch("celluniverse_napari_app.initial_state_tool.choose_open_file", return_value=str(self.path)), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            with patch("celluniverse_napari_app.initial_state_tool.choose_open_files", return_value=[str(self.path)]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
                 editor.choose_annotation_source()
             warning.assert_not_called()
             self.assertEqual(len(editor.cells), 1)

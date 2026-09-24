@@ -46,6 +46,7 @@ from .geometry import (
 from .file_dialog_history import (
     choose_directory,
     choose_open_file,
+    choose_open_files,
     remember_path_parent,
 )
 from .lineage import lineage_parent, lineage_root
@@ -5155,12 +5156,33 @@ def result_cells_from_csv_for_sequence(
             file_value = (
                 str(row.get(columns["file"], "")).strip() if "file" in columns else ""
             )
+            file_value = file_value.replace("\\", "/")
             time_index = name_to_index.get(Path(file_value).name.casefold())
             if time_index is None and file_value:
                 frame_number = infer_tiff_frame_number(Path(file_value))
                 candidates = frame_to_indices.get(int(frame_number), []) if frame_number is not None else []
                 if len(candidates) == 1:
                     time_index = candidates[0]
+                elif len(candidates) > 1:
+                    # t001.tif may refer to SPIMA_t001.tif alongside an
+                    # auxiliary SPIMA_t001_left_half.tif. Prefer the complete
+                    # frame stem, never an arbitrary crop/channel candidate.
+                    stem = Path(file_value).stem.casefold()
+                    suffix_matches = [index for index in candidates if
+                        volume_paths[index].stem.casefold().endswith("_" + stem)]
+                    canonical = [index for index in candidates if re.search(
+                        rf"(?:^|[^a-z0-9])(?:frame|timepoint|time|tp|t)[\s_.-]*0*{frame_number}$",
+                        volume_paths[index].stem, re.IGNORECASE)]
+                    generic_frame_name = re.fullmatch(r"(?:frame|timepoint|time|tp|t)[\s_.-]*\d+", stem)
+                    preferred = suffix_matches or (canonical if generic_frame_name else [])
+                    if len(preferred) == 1:
+                        time_index = preferred[0]
+                    else:
+                        raise ValueError(
+                            f"Ambiguous TIFF match for CSV row {row_number}: {file_value}. "
+                            "Use the exact TIFF filename in the file column. Candidates: "
+                            + ", ".join(volume_paths[index].name for index in candidates)
+                        )
             if time_index is None and "frame" in columns:
                 # A file column is not always there. A frame number is enough
                 # to place the row, either against the numbers read off the
@@ -5173,6 +5195,13 @@ def result_cells_from_csv_for_sequence(
                     candidates = frame_to_indices.get(frame_number, [])
                     if len(candidates) == 1:
                         time_index = candidates[0]
+                    elif len(candidates) > 1:
+                        canonical = [index for index in candidates if re.search(
+                            rf"(?:^|[^a-z0-9])(?:frame|timepoint|time|tp|t)[\s_.-]*0*{frame_number}$",
+                            volume_paths[index].stem, re.IGNORECASE)]
+                        if len(canonical) != 1:
+                            raise ValueError(f"Ambiguous frame {frame_number} on CSV row {row_number}; specify an exact TIFF filename.")
+                        time_index = canonical[0]
                     elif not frame_to_indices and 0 <= frame_number < len(volume_paths):
                         time_index = frame_number
             if time_index is None:
@@ -5285,7 +5314,11 @@ def result_cells_from_csv_for_sequence(
                 )
             )
     if not results:
-        raise ValueError("No cells.csv rows matched the currently opened TIFF sequence.")
+        raise ValueError(
+            f"No annotation rows in {path.name} matched the opened TIFF sequence. "
+            "Check the file/frame columns against TIFF names such as: "
+            + ", ".join(item.name for item in volume_paths[:5])
+        )
     return results
 
 
@@ -6144,6 +6177,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self._gallery_result_cells: list[tuple[int, ManualCell]] = []
         self._gallery_result_source: Path | None = None
+        self._gallery_csv_sources: dict[Path, tuple[list[str], list[dict[str, str]]]] = {}
+        self._gallery_row_sources: dict[int, tuple[Path, int]] = {}
+        self._gallery_source_restore_conflict = False
         self._gt_annotation_visible = True
         self._gallery_result_frame_indices: tuple[int, ...] = ()
         self._gallery_result_csv_fieldnames: list[str] = []
@@ -8240,6 +8276,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if self._gallery_result_source is not None
                 else ""
             ),
+            "gallery_result_sources": [str(path) for path in self._gallery_csv_sources],
+            "gallery_source_fingerprints": self._gallery_source_fingerprints(),
             "sequence_cells_by_index": {
                 str(index): [asdict(cell) for cell in frame_cells]
                 for index, frame_cells in self._sequence_editable_cells_by_index.items()
@@ -8562,7 +8600,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 and gallery_source.is_file()
                 and self.volume_paths
             ):
-                self.load_gallery_result_cells_csv(gallery_source)
+                saved_sources = payload.get("gallery_result_sources", [])
+                self.load_gallery_result_cells_csv(
+                    [Path(str(path)) for path in saved_sources] if saved_sources else gallery_source
+                )
+                saved_fingerprints = payload.get("gallery_source_fingerprints")
+                self._gallery_source_restore_conflict = bool(
+                    saved_fingerprints and saved_fingerprints != self._gallery_source_fingerprints()
+                )
                 if isinstance(recovered_sequence, dict):
                     for raw_index, frame_rows in recovered_sequence.items():
                         if not isinstance(frame_rows, list):
@@ -10823,6 +10868,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_play_button.setText("Play")
         self._gallery_result_cells = []
         self._gallery_result_source = None
+        self._gallery_csv_sources = {}
+        self._gallery_row_sources = {}
+        self._gallery_source_restore_conflict = False
         self._gallery_result_frame_indices = ()
         self._gallery_result_csv_fieldnames = []
         self._gallery_result_csv_rows = []
@@ -10848,26 +10896,55 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if layer_name in layers:
                 self._remove_napari_layer(layer_name)
 
-    def load_gallery_result_cells_csv(self, source: Path | str) -> int:
-        path = Path(source).expanduser().resolve(strict=False)
-        cells = result_cells_from_csv_for_sequence(
-            path,
-            self.volume_paths,
-            self.z_display_scale(),
-        )
-        self._clear_gallery_result_cells()
-        self._gallery_result_cells = cells
-        self._gallery_result_source = path
+    def _gallery_source_fingerprints(self) -> dict[str, str]:
+        return {str(path): hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode("utf-8")).hexdigest()
+                for path, snapshot in self._gallery_csv_sources.items()}
+
+    def load_gallery_result_cells_csv(
+        self, source: Path | str | list[Path], *, append: bool = False
+    ) -> int:
+        sources = source if isinstance(source, list) else [source]
+        paths = list(dict.fromkeys(Path(item).expanduser().resolve(strict=False) for item in sources))
+        # Validate the entire selection before touching any already loaded GT.
+        # Re-selecting a source is a no-op, preserving its unsaved edits.
+        pending = []
+        for path in paths:
+            if append and path in self._gallery_csv_sources:
+                continue
+            parsed = result_cells_from_csv_for_sequence(path, self.volume_paths, self.z_display_scale())
+            with path.open(newline="", encoding="utf-8-sig") as handle:
+                reader = csv.DictReader(handle)
+                fields = list(reader.fieldnames or ())
+                rows = [dict(row) for row in reader]
+            pending.append((path, parsed, fields, rows))
+        if not pending:
+            return 0
+        retaining = append and self._gallery_result_source is not None
+        was_dirty = retaining and self._manual_cell_edits_pending
+        if retaining:
+            self._store_sequence_editable_cells()
+        else:
+            self._clear_gallery_result_cells()
+        grouped = self._sequence_editable_cells_by_index
+        cells = []
+        for path, parsed, fields, rows in pending:
+            offset = len(self._gallery_result_csv_rows)
+            self._gallery_csv_sources[path] = (fields, rows)
+            self._gallery_result_csv_fieldnames = list(dict.fromkeys(self._gallery_result_csv_fieldnames + fields))
+            self._gallery_result_csv_rows.extend(rows)
+            self._gallery_row_sources.update({offset + i: (path, i) for i in range(len(rows))})
+            for index, cell in parsed:
+                cell.source_csv_row += offset
+                cell.source_template_csv_row = cell.source_csv_row
+                cells.append((index, cell))
+            if self._gallery_result_source is None:
+                self._gallery_result_source = path
+        added_count = len(cells)
         self._gt_annotation_visible = True
-        self._gallery_result_frame_indices = tuple(sorted({index for index, _cell in cells}))
-        with path.open(newline="", encoding="utf-8-sig") as handle:
-            reader = csv.DictReader(handle)
-            self._gallery_result_csv_fieldnames = list(reader.fieldnames or ())
-            self._gallery_result_csv_rows = [dict(row) for row in reader]
         columns = resolve_csv_columns(self._gallery_result_csv_fieldnames)
         raw_z_values = [cell.z for _index, cell in cells]
         coordinate_message = (
-            f"[annotation-coordinates] source={path.name} cells={len(cells)} "
+            f"[annotation-coordinates] sources={len(self._gallery_csv_sources)} added_cells={len(cells)} "
             f"explicit_raw_z={columns.get('z_raw', 'none')} "
             f"raw_z_range={min(raw_z_values):.6f}..{max(raw_z_values):.6f}"
         )
@@ -10877,7 +10954,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             coordinate_message += f" tiff_z=0..{depth - 1} outside_z={outside}"
         self._append_auto_log(coordinate_message)
         print(coordinate_message, flush=True)
-        grouped: dict[int, list[ManualCell]] = {}
         for time_index, cell in cells:
             frame_cells = grouped.setdefault(time_index, [])
             cell.order = len(frame_cells) + 1
@@ -10901,6 +10977,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
                 self._gallery_source_row_frame_index[cell.source_csv_row] = time_index
         self._sequence_editable_cells_by_index = grouped
+        cells = [(index, cell) for index, frame_cells in grouped.items() for cell in frame_cells]
+        self._gallery_result_cells = cells
+        self._gallery_result_frame_indices = tuple(sorted(index for index, frame_cells in grouped.items() if frame_cells))
         self._gallery_lineage_editable, self._gallery_lineage_reason = (
             self._detect_gallery_lineage_capability()
         )
@@ -10928,7 +11007,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 divisions[time_index] = divisions.get(time_index, 0) + 1
         self._gallery_result_divisions_by_index = divisions
         self._sequence_selected_cell_by_index = {
-            time_index: 0 for time_index, frame_cells in grouped.items() if frame_cells
+            time_index: self._sequence_selected_cell_by_index.get(time_index, 0)
+            for time_index, frame_cells in grouped.items() if frame_cells
         }
         self._load_sequence_editable_cells(self.current_volume_index)
         self._append_auto_log(
@@ -10936,7 +11016,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         # Importing an unchanged source is the recovery baseline. Only a real
         # manual edit after this point should schedule a draft write.
-        self._mark_initializer_saved(clear_recovery_draft=False)
+        if not was_dirty:
+            self._mark_initializer_saved(clear_recovery_draft=False)
         self.annotation_match_checkbox.blockSignals(True)
         self.annotation_match_checkbox.setChecked(False)
         self.annotation_match_checkbox.blockSignals(False)
@@ -10944,7 +11025,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._refresh_lineage_repair_ui()
         self._update_annotation_source_status()
         self._refresh_gt_visibility_button()
-        return len(cells)
+        self.sync_napari()
+        return added_count
 
     @staticmethod
     def _gallery_ring_fingerprint(cell: ManualCell) -> tuple[float, ...]:
@@ -11928,15 +12010,37 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if not start_dir.is_dir():
             start_dir = DROSOPHILA_DEFAULT_ANNOTATION_SOURCE.parent
-        path = choose_open_file(
+        paths = choose_open_files(
             self,
             "Choose reference annotations",
             "reference_annotations",
             start_dir,
             "Cell results or annotations (*.csv *.txt *.tif *.tiff);;All files (*)",
         )
-        if path:
-            chosen_path = Path(path)
+        if paths and all(Path(path).suffix.lower() == ".csv" for path in paths):
+            try:
+                count = self.load_gallery_result_cells_csv([Path(path) for path in paths], append=True)
+                self._clear_segmentation_ground_truth()
+                if len(self._gallery_gt_points_tzyx):
+                    self._clear_gallery_ground_truth()
+                self._set_annotation_source_path(self._gallery_result_source, persist=True)
+                self._update_annotation_source_status()
+                QtWidgets.QMessageBox.information(
+                    self, "GT annotations loaded",
+                    f"Added {count} cells. {len(self._gallery_csv_sources)} CSV files and "
+                    f"{len(self._gallery_result_frame_indices)} annotated frames are loaded together.\n\n"
+                    "Previous annotations and edits are kept. Move the timeline to see each frame's GT. "
+                    "Selecting an already loaded CSV does not duplicate or replace it.",
+                )
+            except Exception as exc:
+                self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
+                QtWidgets.QMessageBox.warning(self, "Cannot load GT annotations", str(exc))
+            return
+        if len(paths) > 1:
+            QtWidgets.QMessageBox.warning(self, "Choose annotation files", "Select multiple CSV files together, or one segmentation/reference file.")
+            return
+        if paths:
+            chosen_path = Path(paths[0])
             segmentation_frame, _segmentation_z = self._segmentation_tiff_identity(
                 chosen_path
             )
@@ -11990,7 +12094,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_annotation_source_path(Path(text), persist=True)
             if Path(text).suffix.lower() == ".csv" and self.volume_paths:
                 try:
-                    self.load_gallery_result_cells_csv(Path(text))
+                    self.load_gallery_result_cells_csv(Path(text), append=True)
+                    self._set_annotation_source_path(self._gallery_result_source, persist=True)
                 except Exception as exc:
                     self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
                     QtWidgets.QMessageBox.warning(self, "Cannot load cells.csv", str(exc))
@@ -12048,7 +12153,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     }
                 )
                 self.annotation_source_status.setText(
-                    f"cells.csv editable import · {len(self._gallery_result_cells)} cells · "
+                    f"GT editable import · {len(self._gallery_csv_sources)} CSV files · {len(self._gallery_result_cells)} cells · "
                     f"{len(self._gallery_result_frame_indices)} TIFF frames · "
                     f"{family_count} lineage families · Cell Initializer controls"
                 )
@@ -20537,8 +20642,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if active:
             source = self._gallery_result_source
             assert source is not None
-            self.multi_frame_save_source_label.setText(f"Source: {source.name}")
-            self.multi_frame_save_source_label.setToolTip(str(source))
+            sources = list(self._gallery_csv_sources) or [source]
+            self.multi_frame_save_source_label.setText(f"Sources: {len(sources)} CSV files" if len(sources) > 1 else f"Source: {source.name}")
+            self.multi_frame_save_source_label.setToolTip("\n".join(map(str, sources)))
         self._refresh_lineage_repair_ui()
         self._refresh_multi_frame_save_mode_ui()
 
@@ -20696,6 +20802,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         writer.writeheader()
         writer.writerows(rows)
         encoded = buffer.getvalue().encode("utf-8")
+        InitialStateBuilder._atomic_write_bytes(path, encoded)
+
+    @staticmethod
+    def _atomic_write_bytes(path: Path, encoded: bytes) -> None:
         save_file = QtCore.QSaveFile(str(path))
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -20713,6 +20823,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             raise
 
     def _read_current_gallery_source(self) -> tuple[list[str], list[dict[str, str]]]:
+        if len(self._gallery_csv_sources) > 1:
+            fields, rows = [], []
+            for path, (expected_fields, expected_rows) in self._gallery_csv_sources.items():
+                with path.open(newline="", encoding="utf-8-sig") as handle:
+                    reader = csv.DictReader(handle)
+                    current_fields, current_rows = list(reader.fieldnames or ()), list(reader)
+                if current_fields != expected_fields or current_rows != expected_rows:
+                    raise ValueError(f"Source CSV changed outside Studio: {path}. Reload it before saving.")
+                fields = list(dict.fromkeys(fields + current_fields))
+                rows.extend(current_rows)
+            return fields, rows
         source = self._gallery_result_source
         if source is None or not source.is_file():
             raise FileNotFoundError("The imported multi frame CSV is no longer available.")
@@ -20783,8 +20904,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "",
         )
         if frame_file:
-            set_value(("file", "filename", "image", "frame_file"), frame_file)
-        set_value(("name",), cell.name)
+            set_value(CSV_COLUMN_ALIASES["file"], frame_file)
+        set_value(CSV_COLUMN_ALIASES["frame"], cell.frame)
+        set_value(CSV_COLUMN_ALIASES["name"], cell.name)
         set_value(
             ("node_id", "nodeId", "cell_id", "cellId", "track_id", "trackId", "id"),
             cell.source_node_id or cell.name,
@@ -20864,6 +20986,106 @@ class InitialStateBuilder(QtWidgets.QWidget):
             result.append("cellAge")
         return result
 
+    def _overwrite_gallery_sources(self, modified: list[ManualCell]) -> tuple[int, int, int, Path | None]:
+        """Route edits by source provenance, validating all files before writing.
+
+        Global row IDs are internal only. Independent files may both have row
+        zero or the same cell name; neither is permission to overwrite another
+        source. Failed multi-file writes restore the exact original bytes.
+        """
+        if self._gallery_source_restore_conflict:
+            raise ValueError("A source CSV changed since this recovery draft was created. Source overwrite is blocked to protect its rows.")
+        changes = {cell.source_csv_row: cell for cell in modified if cell.source_csv_row >= 0}
+        deleted = set(self._gallery_deleted_source_rows)
+        existing = {cell.source_csv_row: cell for cells in self._sequence_editable_cells_by_index.values()
+                    for cell in cells if cell.source_csv_row >= 0}
+        additions: dict[Path, list[ManualCell]] = {}
+        for cell in modified:
+            if cell.source_csv_row >= 0:
+                continue
+            reference = self._gallery_row_sources.get(cell.source_template_csv_row)
+            if reference is None:
+                destinations = {self._gallery_row_sources[row][0]
+                    for row, index in self._gallery_source_row_frame_index.items()
+                    if row in self._gallery_row_sources and _frame_number_from_path(self.volume_paths[index], index) == cell.frame}
+                if len(destinations) != 1:
+                    raise ValueError(f"Cannot choose a source CSV for new cell {cell.name}; create it in a frame with one imported source.")
+                destination = next(iter(destinations))
+            else:
+                destination = reference[0]
+            additions.setdefault(destination, []).append(cell)
+        if self._gallery_lineage_editable:
+            self._assign_gallery_lineage_ages()
+        plans = {}
+        originals = {}
+        for path, (fields, rows) in self._gallery_csv_sources.items():
+            originals[path] = path.read_bytes()
+            reader = csv.DictReader(io.StringIO(originals[path].decode("utf-8-sig"), newline=""))
+            current_fields, current_rows = list(reader.fieldnames or ()), list(reader)
+            if current_fields != fields or current_rows != rows:
+                raise ValueError(f"Source CSV changed outside Studio: {path}. No files were saved.")
+            output_fields = self._ensure_gallery_lineage_fieldnames(fields) if self._gallery_lineage_editable else list(fields)
+            local_to_global = {local: global_id for global_id, (owner, local) in self._gallery_row_sources.items() if owner == path}
+            records = []
+            for local, row in enumerate(rows):
+                global_id = local_to_global[local]
+                if global_id in deleted:
+                    continue
+                cell = existing.get(global_id)
+                updated = self._updated_gallery_source_row(changes[global_id], row, output_fields) if global_id in changes else dict(row)
+                if self._gallery_lineage_editable and cell is not None:
+                    updated = self._updated_gallery_lineage_fields(cell, updated, output_fields)
+                records.append((updated, cell))
+            for cell in additions.get(path, []):
+                template = self._gallery_row_sources.get(cell.source_template_csv_row)
+                base = dict(rows[template[1]]) if template and template[0] == path else {field: "" for field in output_fields}
+                if "isTrash" in base:
+                    base["isTrash"] = "0"
+                records.append((self._updated_gallery_source_row(cell, base, output_fields), cell))
+            plans[path] = (output_fields, records)
+        committed = []
+        try:
+            for path, (fields, records) in plans.items():
+                rows = [row for row, _cell in records]
+                if (fields, rows) != self._gallery_csv_sources[path]:
+                    self._atomic_write_csv_rows(path, fields, rows)
+                    committed.append(path)
+        except Exception as exc:
+            rollback_errors = []
+            for path in reversed(committed):
+                try:
+                    self._atomic_write_bytes(path, originals[path])
+                except Exception as rollback_exc:
+                    rollback_errors.append(f"{path}: {rollback_exc}")
+            if rollback_errors:
+                raise OSError("Save failed; could not restore these sources: " + "; ".join(rollback_errors)) from exc
+            raise
+        self._gallery_result_csv_rows = []
+        self._gallery_result_csv_fieldnames = []
+        self._gallery_row_sources = {}
+        self._gallery_result_original_geometry = {}
+        self._gallery_result_original_identity = {}
+        self._gallery_source_row_frame_index = {}
+        frame_by_cell = {id(cell): index for index, cells in self._sequence_editable_cells_by_index.items() for cell in cells}
+        for path, (fields, records) in plans.items():
+            self._gallery_csv_sources[path] = (fields, [dict(row) for row, _cell in records])
+            self._gallery_result_csv_fieldnames = list(dict.fromkeys(self._gallery_result_csv_fieldnames + fields))
+            for local, (row, cell) in enumerate(records):
+                global_id = len(self._gallery_result_csv_rows)
+                self._gallery_result_csv_rows.append(dict(row))
+                self._gallery_row_sources[global_id] = (path, local)
+                if cell is not None:
+                    cell.source_csv_row = cell.source_template_csv_row = global_id
+                    self._gallery_result_original_geometry[global_id] = self._gallery_cell_geometry(cell)
+                    self._gallery_result_original_identity[global_id] = self._gallery_cell_identity(cell)
+                    self._gallery_source_row_frame_index[global_id] = frame_by_cell[id(cell)]
+        self._gallery_result_cells = [(index, cell) for index, cells in self._sequence_editable_cells_by_index.items() for cell in cells]
+        self._gallery_deleted_source_rows.clear()
+        self._lineage_repair_undo_stack.clear()
+        self._lineage_columns_need_save = False
+        self._refresh_lineage_repair_ui()
+        return len(changes), sum(map(len, additions.values())), len(deleted), None
+
     def _overwrite_multi_frame_source(
         self,
         modified: list[ManualCell],
@@ -20874,6 +21096,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         deleted_rows = set(self._gallery_deleted_source_rows)
         if not modified and not deleted_rows and not self._lineage_columns_need_save:
             return 0, 0, 0, None
+        if self._gallery_csv_sources:
+            return self._overwrite_gallery_sources(modified)
         fieldnames, rows = self._read_current_gallery_source()
         if self._gallery_lineage_editable:
             fieldnames = self._ensure_gallery_lineage_fieldnames(fieldnames)
@@ -21061,8 +21285,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"This will write {len(modified)} changed or new cell row(s), remove "
                     f"{deleted_count} row(s), across "
                     f"{len(modified_by_index)} frame(s) inside:\n"
-                    f"{self._gallery_result_source}\n\n"
-                    "The imported CSV itself will be updated. Untouched geometry rows remain unchanged."
+                    + "\n".join(map(str, self._gallery_csv_sources or [self._gallery_result_source])) + "\n\n"
+                    "Each changed row is written to its own source CSV. Untouched geometry rows remain unchanged."
                     f"{lineage_note}\nContinue?"
                 ),
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
