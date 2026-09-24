@@ -1185,6 +1185,7 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
 
 class DatasetCard(NativeGlassDatasetCard):
     activated = QtCore.pyqtSignal(object)
+    synchronizedRequested = QtCore.pyqtSignal(object, int)
     choosePathRequested = QtCore.pyqtSignal(str)
 
     def __init__(
@@ -1292,8 +1293,17 @@ class DatasetCard(NativeGlassDatasetCard):
         pin = menu.addAction("Place at top")
         remove = menu.addAction("Delete local dataset card")
         remove.setEnabled(self.record.dataset_id.startswith("local_"))
+        menu.addSeparator()
+        synchronized = {
+            menu.addAction(f"Open in {count} synchronized views"): count
+            for count in (2, 4)
+        }
+        for entry in synchronized:
+            entry.setEnabled(self.path_available is not False)
         action = menu.exec_(event.globalPos())
-        if action is pin:
+        if action in synchronized:
+            self.synchronizedRequested.emit(self.record, synchronized[action])
+        elif action is pin:
             page = self.window().findChild(DatasetGalleryPage)
             if page is not None:
                 page.pin_dataset(self.record.dataset_id)
@@ -1390,6 +1400,7 @@ class DatasetGroupCard(NativeGlassDatasetCard):
     """Gallery card that previews several independent sequences side by side."""
 
     activated = QtCore.pyqtSignal(object)
+    synchronizedRequested = QtCore.pyqtSignal(object, int)
 
     def __init__(
         self,
@@ -1468,7 +1479,15 @@ class DatasetGroupCard(NativeGlassDatasetCard):
         pin = menu.addAction("Place at top")
         remove = menu.addAction("Delete local dataset card")
         remove.setEnabled(self.record.dataset_id.startswith("local_"))
+        menu.addSeparator()
+        synchronized = {
+            menu.addAction(f"Open in {count} synchronized views"): count
+            for count in (2, 4)
+        }
         action = menu.exec_(event.globalPos())
+        if action in synchronized:
+            self.synchronizedRequested.emit(self.record, synchronized[action])
+            return
         page = self.window().findChild(DatasetGalleryPage)
         if page is not None and action is pin:
             page.pin_dataset(self.record.dataset_id)
@@ -1569,6 +1588,7 @@ class CreateDatasetCard(QtWidgets.QFrame):
 
 class DatasetGalleryPage(QtWidgets.QScrollArea):
     datasetRequested = QtCore.pyqtSignal(object)
+    synchronizedDatasetRequested = QtCore.pyqtSignal(object, int)
 
     def __init__(self, settings=None, parent=None) -> None:
         super().__init__(parent)
@@ -1702,6 +1722,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             card.activated.connect(self._validate_and_request_dataset)
             card.choosePathRequested.connect(self.choose_dataset_path)
             self._preview_targets[record.dataset_id] = (card, record)
+        card.synchronizedRequested.connect(self._request_synchronized_dataset)
         index = len(self.cards)
         self.cards[record.dataset_id] = card
         self.grid.addWidget(card, index // 2, index % 2)
@@ -1711,7 +1732,16 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         index = len(self.cards)
         self.grid.addWidget(self.create_card, index // 2, index % 2)
 
-    def _show_sequence_choices(self, record: DatasetRecord) -> None:
+    def _request_synchronized_dataset(self, record: DatasetRecord, pane_count: int) -> None:
+        if pane_count not in (2, 4):
+            return
+        sequences = dataset_sequence_records(record)
+        if len(sequences) > 1:
+            self._show_sequence_choices(record, pane_count=pane_count)
+        else:
+            self.synchronizedDatasetRequested.emit(sequences[0] if sequences else record, pane_count)
+
+    def _show_sequence_choices(self, record: DatasetRecord, *, pane_count: int | None = None) -> None:
         self._cancel_preview_jobs()
         self._preview_targets.clear()
         sequences = dataset_sequence_records(record)
@@ -1720,7 +1750,10 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         back = QtWidgets.QPushButton("←  Back to Dataset Gallery")
         back.setObjectName("DatasetGalleryBackButton")
         back.clicked.connect(self._show_gallery_root)
-        hint = QtWidgets.QLabel("Choose a dataset sequence")
+        hint = QtWidgets.QLabel(
+            f"Choose a dataset sequence for {pane_count} synchronized views"
+            if pane_count in (2, 4) else "Choose a dataset sequence"
+        )
         hint.setObjectName("DatasetSequenceHint")
         top.addWidget(back, 0)
         top.addStretch(1)
@@ -1728,9 +1761,25 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         layout.insertLayout(0, top)
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(20)
+        selection_mode = {"pane_count": pane_count}
+
+        def request_sequence(selected, explicit_count=None):
+            count = explicit_count if explicit_count in (2, 4) else selection_mode["pane_count"]
+            # Consume the originating context-menu choice once. Returning to
+            # this picker after opening/cancelling must leave normal clicks normal.
+            selection_mode["pane_count"] = None
+            hint.setText("Choose a dataset sequence")
+            if count in (2, 4):
+                self.synchronizedDatasetRequested.emit(selected, count)
+            else:
+                self._validate_and_request_dataset(selected)
+
         for index, sequence in enumerate(sequences):
             card = DatasetCard(sequence)
-            card.activated.connect(self._validate_and_request_dataset)
+            card.activated.connect(request_sequence)
+            # This is already an explicit leaf choice; rediscovering numeric
+            # siblings here would loop back into the same group picker.
+            card.synchronizedRequested.connect(request_sequence)
             card.title_label.setText(sequence.title)
             self._preview_targets[sequence.dataset_id] = (card, sequence)
             grid.addWidget(card, index // 2, index % 2)

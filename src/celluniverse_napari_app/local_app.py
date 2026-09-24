@@ -983,6 +983,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._dataset_cancel_requested_serial = 0
         self._gallery_request_serial = 0
         self._pending_gallery_record = None
+        self._pending_gallery_pane_count: int | None = None
         self._initializer_display_refresh_serial = 0
         self._top_native_glass_result = 0
         self._top_native_glass_install_pending = False
@@ -1041,6 +1042,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
         page = DatasetGalleryPage(settings=self.settings)
         page.datasetRequested.connect(self._open_gallery_dataset)
+        page.synchronizedDatasetRequested.connect(self._open_synchronized_gallery_dataset)
         return page
 
     def _build_algorithm_monitor_panel(self) -> QtWidgets.QWidget:
@@ -1255,6 +1257,14 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(object)
     def _open_gallery_dataset(self, record) -> None:
+        self._queue_gallery_dataset_request(record, pane_count=None)
+
+    @QtCore.pyqtSlot(object, int)
+    def _open_synchronized_gallery_dataset(self, record, pane_count: int) -> None:
+        if pane_count in (2, 4):
+            self._queue_gallery_dataset_request(record, pane_count=pane_count)
+
+    def _queue_gallery_dataset_request(self, record, *, pane_count: int | None) -> None:
         # A card click owns one complete, immutable open request.  In
         # particular, never let a delayed callback from the previously opened
         # card reuse its TIFF path or calibration after the user clicks a new
@@ -1262,6 +1272,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._gallery_request_serial += 1
         request_serial = self._gallery_request_serial
         self._pending_gallery_record = record
+        self._pending_gallery_pane_count = pane_count
         if self._dataset_preparation_task is not None:
             return
         self._start_gallery_dataset_request(record, request_serial)
@@ -1307,12 +1318,15 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     @QtCore.pyqtSlot()
     def _cancel_dataset_preparation(self) -> None:
         task = self._dataset_preparation_task
-        if task is None:
+        if task is None and self._pending_gallery_record is None:
             return
-        self._dataset_cancel_requested_serial = self._dataset_preparation_request_serial
+        if task is not None:
+            self._dataset_cancel_requested_serial = self._dataset_preparation_request_serial
         self._gallery_request_serial += 1
         self._pending_gallery_record = None
-        task.cancel()
+        self._pending_gallery_pane_count = None
+        if task is not None:
+            task.cancel()
         self._close_dataset_progress_dialog()
 
     @QtCore.pyqtSlot(object)
@@ -1352,6 +1366,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         record = prepared.record
         initializer = self.open_page("initializer")
         if initializer is None:
+            self._pending_gallery_record = None
+            self._pending_gallery_pane_count = None
             self._close_dataset_progress_dialog()
             return
         dialog = self._dataset_progress_dialog
@@ -1363,15 +1379,19 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         # step that swaps Napari layers.
         QtCore.QTimer.singleShot(
             0,
-            lambda: self._apply_prepared_gallery_dataset(initializer, prepared),
+            lambda serial=completed_serial, count=self._pending_gallery_pane_count: self._apply_prepared_gallery_dataset(
+                initializer, prepared, request_serial=serial, pane_count=count
+            ),
         )
 
-    def _apply_prepared_gallery_dataset(self, initializer, prepared) -> None:
-        if self._dataset_preparation_request_serial != self._gallery_request_serial:
-            self._close_dataset_progress_dialog()
-            pending = self._pending_gallery_record
-            if pending is not None:
-                self._start_gallery_dataset_request(pending, self._gallery_request_serial)
+    def _apply_prepared_gallery_dataset(
+        self, initializer, prepared, *, request_serial: int | None = None,
+        pane_count: int | None = None,
+    ) -> None:
+        serial = self._dataset_preparation_request_serial if request_serial is None else request_serial
+        if serial != self._gallery_request_serial:
+            # A queued callback must not close a newer request's dialog, restart
+            # its worker, or load an older dataset using the newer serial.
             return
         record = prepared.record
         loaded = initializer.open_gallery_dataset(
@@ -1384,6 +1404,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             prepared_first_volume=prepared.first_volume,
             autoplay=False,
         )
+        if serial != self._gallery_request_serial:
+            return
+        self._pending_gallery_record = None
+        self._pending_gallery_pane_count = None
         self._close_dataset_progress_dialog()
         if loaded:
             # A same-sized Qt update does not always rebuild Vispy's FBO after
@@ -1393,6 +1417,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             self._queue_initializer_display_refresh(initializer)
             initializer.raise_()
             initializer.update()
+            if pane_count in (2, 4):
+                initializer.open_synced_review(pane_count)
 
     @QtCore.pyqtSlot(object, str)
     def _dataset_preparation_failed(self, record, details: str) -> None:
@@ -1407,6 +1433,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
                     self._gallery_request_serial,
                 )
             return
+        self._pending_gallery_record = None
+        self._pending_gallery_pane_count = None
         QtWidgets.QMessageBox.critical(
             self,
             "Cannot open dataset",
@@ -1415,9 +1443,13 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
     def _close_dataset_progress_dialog(self) -> None:
         if self._dataset_progress_dialog is not None:
-            self._dataset_progress_dialog.close()
-            self._dataset_progress_dialog.deleteLater()
+            dialog = self._dataset_progress_dialog
             self._dataset_progress_dialog = None
+            # QProgressDialog.close() emits canceled too. Finishing an old
+            # worker must not cancel the newer pending dataset request.
+            dialog.blockSignals(True)
+            dialog.close()
+            dialog.deleteLater()
 
     def _build_appearance_bar(self) -> None:
         toolbar = QtWidgets.QToolBar("Appearance")

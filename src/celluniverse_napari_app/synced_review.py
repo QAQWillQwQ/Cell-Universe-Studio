@@ -1,0 +1,756 @@
+"""Event-driven, shared-data 3D panes for reviewing consecutive GT frames.
+
+Only the owning editor mutates annotations or saves CSVs. These viewers share
+its decoded TIFF arrays but keep independent layers, selections and cameras.
+"""
+
+from __future__ import annotations
+
+import colorsys
+import re
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+
+import numpy as np
+from qtpy import QtCore, QtGui, QtWidgets
+
+from .geometry import make_cell_rings
+from .liquid_glass import paint_liquid_glass
+
+
+CAMERA_FIELDS = ("center", "angles", "zoom", "perspective", "orientation")
+
+
+def canonical_review_indices(paths) -> list[int]:
+    """Skip an auxiliary crop only when its exact full TIFF stem exists.
+
+    Do not collapse unrelated A/B files just because both mention frame 1.
+    The original sequence indices are retained for image and CSV ownership.
+    """
+    from .initial_state_tool import infer_tiff_frame_number
+
+    stems = {Path(path).stem.casefold(): index for index, path in enumerate(paths)}
+    result = []
+    crop_suffix = re.compile(r"(?:[_. -](?:left|right|top|bottom)[_. -]half|[_. -]crop(?:[_. -].*)?)$")
+    for index, path in enumerate(paths):
+        stem = Path(path).stem.casefold()
+        base = crop_suffix.sub("", stem)
+        full_index = stems.get(base) if base != stem else None
+        if (full_index is not None
+                and infer_tiff_frame_number(Path(paths[full_index])) == infer_tiff_frame_number(Path(path))):
+            continue
+        result.append(index)
+    return result
+
+
+class CameraSynchronizer:
+    """Bidirectional camera mirroring without feedback or an idle timer."""
+
+    def __init__(self, viewers) -> None:
+        self.viewers = list(viewers)
+        self._blocked = 0
+        self._connections = []
+        for viewer in self.viewers:
+            for field in CAMERA_FIELDS:
+                emitter = getattr(viewer.camera.events, field, None)
+                if emitter is None:
+                    continue
+                callback = lambda event, source=viewer: self.copy_from(source)
+                emitter.connect(callback)
+                self._connections.append((emitter, callback))
+
+    @contextmanager
+    def paused(self):
+        self._blocked += 1
+        try:
+            yield
+        finally:
+            self._blocked -= 1
+
+    @staticmethod
+    def state(viewer) -> dict:
+        return {key: getattr(viewer.camera, key) for key in CAMERA_FIELDS if hasattr(viewer.camera, key)}
+
+    @staticmethod
+    def restore(viewer, state: dict) -> None:
+        for field, value in state.items():
+            setattr(viewer.camera, field, value)
+
+    def copy_from(self, source) -> None:
+        if self._blocked:
+            return
+        state = self.state(source)
+        with self.paused():
+            for viewer in self.viewers:
+                if viewer is not source:
+                    self.restore(viewer, state)
+
+    def close(self) -> None:
+        for emitter, callback in self._connections:
+            emitter.disconnect(callback)
+        self._connections.clear()
+        self.viewers.clear()
+
+
+class FrameRangeSlider(QtWidgets.QSlider):
+    """One wide glass handle represents the entire consecutive-frame range."""
+
+    def __init__(self, frame_numbers: list[int], pane_count: int, parent=None) -> None:
+        super().__init__(QtCore.Qt.Horizontal, parent)
+        self.frame_numbers = frame_numbers
+        self.pane_count = pane_count
+        self.setRange(0, max(0, len(frame_numbers) - pane_count))
+        self.setMinimumHeight(48)
+        self.setMinimumWidth(220)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.valueChanged.connect(self.update)
+        self.setAccessibleName("Shared frame range")
+
+    def range_text(self) -> str:
+        if not self.frame_numbers:
+            return "No frames"
+        first = min(self.value(), len(self.frame_numbers) - 1)
+        last = min(first + self.pane_count - 1, len(self.frame_numbers) - 1)
+        return f"{self.frame_numbers[first]}–{self.frame_numbers[last]}"
+
+    def _handle_width(self) -> float:
+        return min(max(104.0, self.width() * self.pane_count / max(self.pane_count, len(self.frame_numbers))),
+                   max(104.0, self.width() - 24.0))
+
+    def _center_for_value(self) -> float:
+        half = self._handle_width() / 2
+        return 12 + half + (self.width() - 24 - 2 * half) * self.value() / max(1, self.maximum())
+
+    def _seek(self, x: float) -> None:
+        half = self._handle_width() / 2
+        span = self.width() - 24 - 2 * half
+        fraction = np.clip((x - 12 - half) / max(1, span), 0, 1)
+        self.setValue(int(round(float(fraction) * self.maximum())))
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == QtCore.Qt.LeftButton:
+            self.setFocus()
+            self.setSliderDown(True)
+            self._seek(event.pos().x())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.isSliderDown():
+            self._seek(event.pos().x())
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == QtCore.Qt.LeftButton:
+            self.setSliderDown(False)
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event) -> None:
+        if self.hasFocus():
+            self.setValue(self.value() + (-1 if event.angleDelta().y() > 0 else 1))
+            event.accept()
+        else:
+            event.ignore()
+
+    def paintEvent(self, event) -> None:
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        y = self.height() / 2
+        painter.setPen(QtGui.QPen(QtGui.QColor(180, 185, 209, 90), 3))
+        painter.drawLine(QtCore.QPointF(12, y), QtCore.QPointF(self.width() - 12, y))
+        body = QtCore.QRectF(self._center_for_value() - self._handle_width() / 2, y - 17,
+                            self._handle_width(), 34)
+        paint_liquid_glass(painter, body, 9, dark=True,
+                           tint=QtGui.QColor(132, 157, 222, 52), pressed=self.isSliderDown())
+        painter.setPen(QtGui.QColor("white"))
+        font = painter.font()
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(body, QtCore.Qt.AlignCenter, f"Frames {self.range_text()}")
+        painter.end()
+
+
+def _create_viewer():
+    # Import lazily: ordinary editing does not pay for another Qt renderer.
+    from napari._qt.qt_viewer import QtViewer
+    from napari.components import ViewerModel
+
+    model = ViewerModel(ndisplay=3)
+    widget = QtViewer(model)
+    widget.dims.hide()  # All panes use the one range slider below the grid.
+    # Review is deliberately read-only apart from the explicit Link action.
+    # Instance bindings take priority over napari's global default keymap.
+    for shortcut in ("Control-N", "Meta-N", "Delete", "Backspace"):
+        model.bind_key(shortcut, lambda viewer: None, overwrite=True)
+    return model, widget
+
+
+def _cell_color(cell, index: int) -> tuple[float, float, float, float]:
+    value = getattr(cell, "lineage_color_rgb", None)
+    if value is not None and len(value) == 3 and np.all(np.isfinite(value)):
+        return (*np.clip(value, 0, 1), 1.0)
+    return (*colorsys.hsv_to_rgb((index * 0.61803398875) % 1, 0.85, 1.0), 1.0)
+
+
+class ReviewPane(QtWidgets.QWidget):
+    cellPicked = QtCore.Signal(int, int)
+    expandRequested = QtCore.Signal(object)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.frame_index: int | None = None
+        self.cells = []
+        self.image = None
+        self.centers = None
+        self._annotation_layers = []
+        self._geometry_key = None
+        self._selection_layer = None
+        self.viewer, self.viewer_widget = _create_viewer()
+        self.viewer.mouse_drag_callbacks.append(self._shift_click)
+        self.setMinimumSize(180, 140)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(0)
+        header = QtWidgets.QHBoxLayout()
+        self.label = QtWidgets.QLabel("Loading…")
+        self.label.setTextFormat(QtCore.Qt.PlainText)
+        self.label.setMinimumWidth(0)
+        header.addWidget(self.label, 1)
+        self.expand = QtWidgets.QToolButton()
+        self.expand.setText("⛶")
+        self.expand.setToolTip("Expand this pane / restore grid (Esc)")
+        self.expand.setAccessibleName("Expand this pane")
+        self.expand.setCheckable(True)
+        self.expand.clicked.connect(lambda: self.expandRequested.emit(self))
+        header.addWidget(self.expand)
+        layout.addLayout(header)
+        layout.addWidget(self.viewer_widget, 1)
+
+    def clear(self, frame_index: int | None, text: str) -> None:
+        self.frame_index = frame_index
+        self.cells = []
+        self.centers = None
+        self.image = None
+        self._annotation_layers.clear()
+        self._geometry_key = None
+        self._selection_layer = None
+        self.viewer.layers.clear()
+        self.label.setText(text)
+
+    def set_volume(self, data: np.ndarray, scale, contrast, gamma) -> None:
+        kwargs = dict(name="TIFF", scale=scale, colormap="viridis", rendering="mip",
+                      gamma=float(gamma or 1), blending="translucent")
+        if contrast is not None:
+            kwargs["contrast_limits"] = contrast
+        if self.image is None:
+            self.image = self.viewer.add_image(data, **kwargs)
+        else:
+            self.image.data = data
+        self.viewer.dims.ndisplay = 3
+
+    def set_cells(self, cells, scale, selected=()) -> None:
+        colors = [_cell_color(cell, index) for index, cell in enumerate(cells)]
+        linked = [bool(getattr(cell, "manual_lineage_linked", False)) for cell in cells]
+        geometry_key = (tuple(scale), tuple(
+            (cell.name, cell.x, cell.y, cell.z, cell.a, cell.b, cell.c,
+             cell.theta_x, cell.theta_y, cell.theta_z, color, marked)
+            for cell, color, marked in zip(cells, colors, linked)
+        ))
+        # Shift-click feedback must not rebuild every ellipsoid in four
+        # panes. Rebuild geometry only after data, calibration or lineage edits.
+        if geometry_key == self._geometry_key:
+            self.cells = list(cells)
+            self._set_selection(selected)
+            return
+        for layer in self._annotation_layers:
+            if layer in self.viewer.layers:
+                self.viewer.layers.remove(layer)
+        self._annotation_layers = []
+        self._selection_layer = None
+        self._geometry_key = None
+        self.cells = list(cells)
+        self.centers = None
+        if not cells:
+            self._geometry_key = geometry_key
+            return
+        paths, path_colors = [], []
+        for cell, color in zip(cells, colors):
+            rings = make_cell_rings(cell, segments=40, rings_per_axis=1, layer_scale_zyx=scale)
+            paths.extend(rings)
+            path_colors.extend([color] * len(rings))
+        rings = self.viewer.add_shapes(paths, shape_type="path", name="GT ellipsoids",
+                                      scale=scale, edge_color=path_colors, edge_width=0.8,
+                                      face_color="transparent", opacity=0.6,
+                                      blending="translucent_no_depth")
+        rings.editable = False
+        rings.mode = "pan_zoom"
+        self._annotation_layers.append(rings)
+        positions = np.asarray([(cell.z, cell.y, cell.x) for cell in cells], dtype=np.float32)
+        self.centers = self.viewer.add_points(
+            positions, name="GT centers", scale=scale, size=5,
+            face_color=colors, border_color=["white" if flag else "black" for flag in linked],
+            border_width=0.18, properties={"name": [c.name for c in cells], "linked": linked},
+            blending="translucent_no_depth",
+        )
+        self.centers.editable = False
+        self.centers.mode = "pan_zoom"
+        self._annotation_layers.append(self.centers)
+        self._geometry_key = geometry_key
+        self._set_selection(selected)
+
+    def _set_selection(self, selected) -> None:
+        if self.centers is None:
+            return
+        if selected:
+            positions = self.centers.data[list(selected)]
+            if self._selection_layer is None:
+                halo = self.viewer.add_points(positions, name="Selection",
+                                              scale=self.centers.scale, size=8, face_color="transparent",
+                                              border_color="#ffe25a", border_width=0.25,
+                                              blending="translucent_no_depth")
+                halo.editable = False
+                halo.mode = "pan_zoom"
+                self._annotation_layers.append(halo)
+                self._selection_layer = halo
+            else:
+                self._selection_layer.data = positions
+                self._selection_layer.visible = True
+        elif self._selection_layer is not None:
+            self._selection_layer.visible = False
+        # A points layer in edit mode would consume Shift drag. Camera owns
+        # all gestures; selection is a click-only observer on the viewer.
+        self.viewer.layers.selection.active = self.image
+
+    def _shift_click(self, viewer, event):
+        if (not any("shift" in str(m).lower() for m in getattr(event, "modifiers", ()))
+                or getattr(event, "button", 1) != 1 or self.centers is None):
+            return
+        try:
+            picked = self.centers._get_value_(position=event.position, world=True,
+                                              view_direction=event.view_direction,
+                                              dims_displayed=event.dims_displayed)
+            picked = int(picked) if picked is not None else None
+        except (AttributeError, TypeError, ValueError):
+            return
+        if picked is None or not 0 <= picked < len(self.cells):
+            return
+        frame_index = self.frame_index
+        start = np.asarray(event.pos, dtype=float)
+        dragged = False
+        yield
+        while event.type == "mouse_move":
+            dragged |= float(np.linalg.norm(np.asarray(event.pos, dtype=float) - start)) >= 5.0
+            yield
+        dragged |= float(np.linalg.norm(np.asarray(event.pos, dtype=float) - start)) >= 5.0
+        if not dragged and frame_index == self.frame_index and frame_index is not None:
+            self.cellPicked.emit(frame_index, picked)
+
+    def close_renderer(self) -> None:
+        from napari.utils.events import disconnect_events
+
+        self.viewer.mouse_drag_callbacks.remove(self._shift_click)
+        # Mirror napari.Viewer.close: QtViewer.close alone does not stop the
+        # model's slice executor. Only small in-memory 3D arrays are sliced.
+        self.viewer._layer_slicer.shutdown()
+        disconnect_events(self.viewer.dims.events, self.viewer)
+        self.viewer.layers.clear()
+        self._annotation_layers.clear()
+        self._geometry_key = None
+        self._selection_layer = None
+        self.image = self.centers = None
+        self.viewer_widget.close()
+
+
+class _LoadSignals(QtCore.QObject):
+    finished = QtCore.Signal(int, int, object, str)
+
+
+class _SplitHandle(QtWidgets.QSplitterHandle):
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor(215, 224, 244))
+        for offset in (-12, -6, 0, 6, 12):
+            center = QtCore.QPointF(self.width() / 2, self.height() / 2)
+            if self.orientation() == QtCore.Qt.Horizontal:
+                center.setY(center.y() + offset)
+            else:
+                center.setX(center.x() + offset)
+            painter.drawEllipse(center, 1.0, 1.0)
+        painter.end()
+
+
+class _ReviewSplitter(QtWidgets.QSplitter):
+    def createHandle(self):
+        return _SplitHandle(self.orientation(), self)
+
+
+class SynchronizedReviewWindow(QtWidgets.QWidget):
+    """Two or four adjacent frames with shared camera and explicit lineage links."""
+
+    def __init__(self, editor, pane_count: int, parent=None) -> None:
+        if pane_count not in (2, 4):
+            raise ValueError("Choose two or four synchronized panes.")
+        super().__init__(parent, QtCore.Qt.Window)
+        from .initial_state_tool import infer_tiff_frame_number
+
+        self.editor = editor
+        self.pane_count = pane_count
+        self.paths = tuple(editor.volume_paths)
+        self.store = editor._sequence_store
+        if not self.paths or self.store is None:
+            raise ValueError("Open a TIFF sequence before starting synchronized review.")
+        parsed_frames = [infer_tiff_frame_number(Path(path)) for path in self.paths]
+        self._frame_numbers_by_index = [number if number is not None else index + 1
+                                        for index, number in enumerate(parsed_frames)]
+        self.sequence_indices = canonical_review_indices(self.paths)
+        self.frame_numbers = [self._frame_numbers_by_index[index] for index in self.sequence_indices]
+        self._generation = 0
+        self._closed = False
+        self._jobs: list[Future] = []
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="synced-tiff")
+        self._signals = _LoadSignals(self)
+        self._signals.finished.connect(self._loaded)
+        self._expanded: ReviewPane | None = None
+        self._split_sizes = []
+        self._resizing_columns = False
+        self._camera_ready = False
+        self.mother: tuple[int, int] | None = None
+        self.children: list[tuple[int, int]] = []
+        self.setWindowTitle("Cell Genesis Studio · Synchronized lineage review")
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        self.resize(1300, 800)
+        self.setStyleSheet("SynchronizedReviewWindow {background: #171823; color: white;}"
+                           "QLabel {color: #eef0ff; padding: 4px;}"
+                           "QToolButton, QPushButton {padding: 6px; color: white; background: #34364b; border-radius: 5px;}"
+                           "QPushButton:disabled {color: #888999;}"
+                           "QSplitter::handle {background: #62677d;}"
+                           "QSplitter::handle:hover {background: #a0afd8;}")
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setSpacing(4)
+        toolbar = QtWidgets.QHBoxLayout()
+        hint = QtWidgets.QLabel("Shift-click mother, then 1 or 2 children in the next frame. Shift-drag pans all cameras.")
+        hint.setWordWrap(True)
+        toolbar.addWidget(hint, 1)
+        self.link_button = QtWidgets.QPushButton("Link selected cells")
+        self.link_button.clicked.connect(self.link_selected)
+        self.link_button.setEnabled(False)
+        toolbar.addWidget(self.link_button)
+        cancel = QtWidgets.QPushButton("Clear selection")
+        cancel.clicked.connect(self.clear_selection)
+        toolbar.addWidget(cancel)
+        undo = QtWidgets.QPushButton("Undo link")
+        undo.clicked.connect(self.undo_link)
+        toolbar.addWidget(undo)
+        save = QtWidgets.QPushButton("Save…")
+        save.clicked.connect(self.save)
+        toolbar.addWidget(save)
+        close = QtWidgets.QPushButton("Return to editor")
+        close.clicked.connect(self.close)
+        toolbar.addWidget(close)
+        layout.addLayout(toolbar)
+        self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
+        self.grid.setChildrenCollapsible(False)
+        self.grid.setHandleWidth(7)
+        self.rows = []
+        self.panes = []
+        for row_number in range(pane_count // 2):
+            row = _ReviewSplitter(QtCore.Qt.Horizontal, self.grid)
+            row.setChildrenCollapsible(False)
+            row.setHandleWidth(7)
+            self.rows.append(row)
+            row.splitterMoved.connect(lambda position, index, source=row: self._align_columns(source))
+            for _ in range(2):
+                pane = ReviewPane(row)
+                pane.cellPicked.connect(self.select_cell)
+                pane.expandRequested.connect(self.toggle_pane)
+                row.addWidget(pane)
+                self.panes.append(pane)
+            row.setSizes([640, 640])
+            self.grid.addWidget(row)
+        self.grid.setSizes([400] * len(self.rows))
+        layout.addWidget(self.grid, 1)
+        self.status = QtWidgets.QLabel("Family color is inherited; a white center outline marks an established link.")
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(QtCore.Qt.PlainText)
+        layout.addWidget(self.status)
+        self.timeline = FrameRangeSlider(self.frame_numbers, pane_count, self)
+        layout.addWidget(self.timeline)
+        self.camera_sync = CameraSynchronizer([pane.viewer for pane in self.panes])
+        source_viewer = getattr(editor, "napari_viewer", None)
+        if source_viewer is not None:
+            self.camera_sync.copy_from(source_viewer)
+            self._camera_ready = True
+        current_position = max((position for position, index in enumerate(self.sequence_indices)
+                                if index <= editor.current_volume_index), default=0)
+        self.timeline.setValue(min(current_position, self.timeline.maximum()))
+        self.timeline.valueChanged.connect(self.show_range)
+        self._escape = QtWidgets.QShortcut(QtGui.QKeySequence("Escape"), self)
+        self._escape.activated.connect(self.escape)
+        # Qt resolves QAction shortcuts before napari sees its model keymap.
+        # Claim this shortcut at ShortcutOverride, scoped to this top-level
+        # review only; other editor windows and native dialogs stay untouched.
+        QtWidgets.QApplication.instance().installEventFilter(self)
+        self.show_range(self.timeline.value())
+
+    def eventFilter(self, watched, event) -> bool:
+        if (not self._closed
+                and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
+                and isinstance(watched, QtWidgets.QWidget)
+                and watched.window() is self
+                and event.key() == QtCore.Qt.Key_N
+                and event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)):
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
+
+    def open_fullscreen(self) -> None:
+        # Position before asking macOS for full screen so it uses the editor's
+        # display, not whichever monitor last owned a new top-level window.
+        screen = self.editor.screen() if hasattr(self.editor, "screen") else self.screen()
+        if screen is not None:
+            self.setGeometry(screen.availableGeometry())
+        self.showFullScreen()
+        self.raise_()
+        self.activateWindow()
+
+    def _editor_matches(self) -> bool:
+        valid = self.store is self.editor._sequence_store and tuple(self.editor.volume_paths) == self.paths
+        if not valid:
+            self.status.setText("The editor dataset changed. Close this review and reopen it for the new dataset.")
+            self.link_button.setEnabled(False)
+        return valid
+
+    def _align_columns(self, source) -> None:
+        if self._resizing_columns or self._expanded is not None:
+            return
+        self._resizing_columns = True
+        try:
+            for row in self.rows:
+                if row is not source:
+                    row.setSizes(source.sizes())
+        finally:
+            self._resizing_columns = False
+
+    def toggle_pane(self, pane: ReviewPane) -> None:
+        if self._expanded is pane:
+            self.restore_grid()
+            return
+        if self._expanded is not None:
+            self.restore_grid()
+        self._split_sizes = [self.grid.sizes(), *(row.sizes() for row in self.rows)]
+        self._expanded = pane
+        for row in self.rows:
+            row.setVisible(pane in [row.widget(index) for index in range(row.count())])
+        for other in self.panes:
+            other.setVisible(other is pane)
+            other.expand.setChecked(other is pane)
+
+    def restore_grid(self) -> None:
+        self._expanded = None
+        for row in self.rows:
+            row.show()
+        for pane in self.panes:
+            pane.show()
+            pane.expand.setChecked(False)
+        if self._split_sizes:
+            self.grid.setSizes(self._split_sizes[0])
+            for row, sizes in zip(self.rows, self._split_sizes[1:]):
+                row.setSizes(sizes)
+
+    def escape(self) -> None:
+        if self._expanded is not None:
+            self.restore_grid()
+        elif self.isFullScreen():
+            self.showNormal()
+
+    def show_range(self, start: int) -> None:
+        if self._closed or not self._editor_matches():
+            return
+        start = min(max(0, start), self.timeline.maximum())
+        if self.timeline.value() != start:
+            self.timeline.setValue(start)
+            return
+        self._generation += 1
+        generation = self._generation
+        for job in self._jobs:
+            job.cancel()
+        self._jobs.clear()
+        existing = {pane.frame_index: pane.image.data for pane in self.panes if pane.image is not None}
+        self.clear_selection(refresh=False)
+        with self.camera_sync.paused():
+            for offset, pane in enumerate(self.panes):
+                position = start + offset
+                camera = self.camera_sync.state(pane.viewer)
+                if position >= len(self.sequence_indices):
+                    pane.clear(None, "No frame available")
+                    self.camera_sync.restore(pane.viewer, camera)
+                    continue
+                index = self.sequence_indices[position]
+                pane.clear(index, f"Frame {self._frame_numbers_by_index[index]} · Loading…")
+                self.camera_sync.restore(pane.viewer, camera)
+                cached = existing.get(index)
+                if cached is None:
+                    cached = self.store.peek(index)
+                if cached is not None:
+                    self._loaded(generation, index, cached, "")
+                    continue
+                job = self._executor.submit(self.store.load, index)
+                signals = self._signals
+
+                def completed(future, frame=index, token=generation, bridge=signals):
+                    if future.cancelled():
+                        return
+                    try:
+                        data, error = future.result(), ""
+                    except Exception as exc:
+                        data, error = None, str(exc)
+                    try:
+                        bridge.finished.emit(token, frame, data, error)
+                    except RuntimeError:
+                        pass  # The window closed while the disk read finished.
+
+                job.add_done_callback(completed)
+                self._jobs.append(job)
+
+    @QtCore.Slot(int, int, object, str)
+    def _loaded(self, generation: int, index: int, data, error: str) -> None:
+        if self._closed or generation != self._generation or not self._editor_matches():
+            return
+        pane = next((pane for pane in self.panes if pane.frame_index == index), None)
+        if pane is None:
+            return
+        if error:
+            pane.label.setText(f"Frame {self._frame_numbers_by_index[index]} · Could not load TIFF")
+            self.status.setText(f"{self.paths[index].name}: {error}")
+            return
+        camera = self.camera_sync.state(pane.viewer)
+        try:
+            with self.camera_sync.paused():
+                pane.set_volume(data, self.editor._layer_scale(),
+                                getattr(self.editor, "_volume_contrast_limits", None),
+                                getattr(self.editor, "_volume_gamma", 1.0))
+                self._refresh_pane(pane)
+                if self._camera_ready:
+                    self.camera_sync.restore(pane.viewer, camera)
+                else:
+                    pane.viewer.reset_view()
+                    self._camera_ready = True
+            # Even when called from show_range's paused block, the first
+            # successful frame must seed every camera exactly once.
+            state = self.camera_sync.state(pane.viewer)
+            with self.camera_sync.paused():
+                for other in self.panes:
+                    self.camera_sync.restore(other.viewer, state)
+        except Exception as exc:
+            pane.label.setText(f"Frame {self._frame_numbers_by_index[index]} · Display error")
+            self.status.setText(f"Could not display {self.paths[index].name}: {exc}")
+
+    def _refresh_pane(self, pane) -> None:
+        if pane.frame_index is None or pane.image is None:
+            return
+        cells = self.editor._sequence_editable_cells_by_index.get(pane.frame_index, [])
+        selected = [cell for frame, cell in ([self.mother] if self.mother else []) + self.children
+                    if frame == pane.frame_index]
+        pane.set_cells(cells, self.editor._layer_scale(), selected)
+        linked = sum(bool(getattr(cell, "manual_lineage_linked", False)) for cell in cells)
+        pane.label.setText(f"Frame {self._frame_numbers_by_index[pane.frame_index]} · {len(cells)} cells · {linked} linked")
+        pane.label.setToolTip(str(self.paths[pane.frame_index]))
+
+    def refresh_cells(self) -> None:
+        if not self._closed and self._editor_matches():
+            with self.camera_sync.paused():
+                for pane in self.panes:
+                    self._refresh_pane(pane)
+
+    def clear_selection(self, checked=False, *, refresh=True) -> None:
+        self.mother = None
+        self.children = []
+        self.link_button.setEnabled(False)
+        self.status.setText("Shift-click a mother center, then 1 or 2 child centers in the next frame. White outline = linked.")
+        if refresh:
+            self.refresh_cells()
+
+    def select_cell(self, frame: int, index: int) -> None:
+        if not self._editor_matches():
+            return
+        cells = self.editor._sequence_editable_cells_by_index.get(frame, [])
+        if not 0 <= index < len(cells):
+            return
+        if self.mother is None or frame == self.mother[0]:
+            self.mother = (frame, index)
+            self.children = []
+        elif (self.mother[0] in self.sequence_indices and frame in self.sequence_indices
+              and self.sequence_indices.index(frame) == self.sequence_indices.index(self.mother[0]) + 1):
+            item = (frame, index)
+            if item in self.children:
+                self.children.remove(item)
+            elif len(self.children) < 2:
+                self.children.append(item)
+            else:
+                self.status.setText("A division has two children. Shift-click a selected child to remove it first.")
+                return
+        else:
+            self.status.setText("Choose children in the immediately following TIFF frame, or clear the selection to start again.")
+            return
+        self.link_button.setEnabled(bool(self.children))
+        mother_frame, mother_index = self.mother
+        mother = self.editor._sequence_editable_cells_by_index[mother_frame][mother_index]
+        action = "continuation" if len(self.children) == 1 else "division" if self.children else "choose children"
+        self.status.setText(f"Mother: {mother.name} (frame {self._frame_numbers_by_index[mother_frame]}) · "
+                            f"{len(self.children)} child selections · {action}. Click Link selected cells to apply.")
+        self.refresh_cells()
+
+    def link_selected(self) -> None:
+        if not self.mother or not self.children or not self._editor_matches():
+            return
+        mother_frame, mother_index = self.mother
+        try:
+            result = self.editor.synced_review_link(mother_frame, mother_index, self.children[0][0],
+                                                    [index for _, index in self.children])
+            if result is False:
+                return
+        except (ValueError, RuntimeError) as exc:
+            QtWidgets.QMessageBox.warning(self, "Lineage link", str(exc))
+            return
+        self.clear_selection()
+        self.status.setText("Lineage link applied. Family colors updated; save to write the CSV files.")
+
+    def undo_link(self) -> None:
+        if self._editor_matches():
+            self.editor.undo_synced_review_link()
+            self.clear_selection()
+
+    def save(self) -> None:
+        if self._editor_matches():
+            if self.mother or self.children:
+                QtWidgets.QMessageBox.information(self, "Selection not linked",
+                    "The selected cells have not been linked yet. Click Link selected cells first, "
+                    "or Clear selection to save existing annotations.")
+                return
+            self.editor.save_synced_review_csv()
+
+    def closeEvent(self, event) -> None:
+        if not self._closed:
+            self._closed = True
+            application = QtWidgets.QApplication.instance()
+            if application is not None:
+                application.removeEventFilter(self)
+            self._generation += 1
+            for job in self._jobs:
+                job.cancel()
+            self._jobs.clear()
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self.camera_sync.close()
+            for pane in self.panes:
+                pane.close_renderer()
+        event.accept()

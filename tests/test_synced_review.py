@@ -1,0 +1,376 @@
+from __future__ import annotations
+
+import os
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/cell_genesis_numba_test")
+os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
+os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
+
+import numpy as np
+from qtpy import QtCore, QtGui, QtTest, QtWidgets
+
+from celluniverse_napari_app.initial_state_tool import ManualCell
+from napari.components import ViewerModel
+from celluniverse_napari_app.synced_review import (
+    CAMERA_FIELDS, CameraSynchronizer, FrameRangeSlider, ReviewPane, SynchronizedReviewWindow,
+    canonical_review_indices,
+)
+
+
+class MemoryStore:
+    def __init__(self, size):
+        self.arrays = [np.full((5, 9, 11), i, dtype=np.uint8) for i in range(size)]
+        self.read_threads = []
+        self.cached = True
+
+    def peek(self, index):
+        return self.arrays[index] if self.cached else None
+
+    def load(self, index):
+        self.read_threads.append(threading.get_ident())
+        return self.arrays[index]
+
+
+def editor_fixture(count=6):
+    cells = {index: [ManualCell(f"cell{j}", index + 1, "mature", 3 + j, 4, 2,
+                               a=2, b=1, c=1, lineage_color_rgb=(1, 0.2 * j, 0.1))
+                     for j in range(3)] for index in range(count)}
+    calls = []
+    return SimpleNamespace(
+        volume_paths=[Path(f"SPIMA_t{index + 1:03d}.tif") for index in range(count)],
+        _sequence_store=MemoryStore(count), _sequence_editable_cells_by_index=cells,
+        _layer_scale=lambda: (0.65, 0.1625, 0.1625), current_volume_index=0,
+        _volume_contrast_limits=(0, 20), _volume_gamma=0.6, napari_viewer=None,
+        synced_review_link=lambda *args: calls.append(("link", args)),
+        undo_synced_review_link=lambda: calls.append(("undo",)),
+        save_synced_review_csv=lambda: calls.append(("save",)), calls=calls,
+    )
+
+
+def stub_renderer():
+    # Real napari layer/camera models, but no OpenGL surface in headless tests.
+    return ViewerModel(ndisplay=3), QtWidgets.QWidget()
+
+
+class CameraSyncTests(unittest.TestCase):
+    def test_every_camera_direction_and_property_is_bidirectional(self):
+        viewers = [ViewerModel(ndisplay=3) for _ in range(4)]
+        sync = CameraSynchronizer(viewers)
+        try:
+            for index, source in enumerate(viewers):
+                source.camera.center = (index + 4, index + 8, index + 12)
+                source.camera.angles = (index * 8, 45 + index, 20 - index)
+                source.camera.zoom = index + 2.5
+                source.camera.perspective = index + 12
+                for destination in viewers:
+                    for field in CAMERA_FIELDS:
+                        self.assertEqual(getattr(source.camera, field), getattr(destination.camera, field))
+        finally:
+            sync.close()
+
+    def test_no_feedback_and_disconnect_stops_sync(self):
+        viewers = [ViewerModel(ndisplay=3) for _ in range(2)]
+        sync = CameraSynchronizer(viewers)
+        seen = []
+        callbacks = []
+        for index, viewer in enumerate(viewers):
+            callback = lambda event, index=index: seen.append(index)
+            viewer.camera.events.center.connect(callback)
+            callbacks.append(callback)
+        viewers[1].camera.center = (3, 4, 5)
+        self.assertEqual(sorted(seen), [0, 1])
+        sync.close()
+        viewers[1].camera.center = (9, 8, 7)
+        self.assertEqual(viewers[0].camera.center, (3, 4, 5))
+
+
+class SyncedReviewTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.factory = patch("celluniverse_napari_app.synced_review._create_viewer", stub_renderer)
+        self.factory.start()
+        self.windows = []
+
+    def tearDown(self):
+        for window in self.windows:
+            window.close()
+        self.app.processEvents()
+        self.factory.stop()
+
+    def window(self, count=2, frames=6):
+        editor = editor_fixture(frames)
+        window = SynchronizedReviewWindow(editor, count)
+        self.windows.append(window)
+        return window, editor
+
+    def test_two_panes_share_arrays_scale_and_actual_napari_geometry(self):
+        window, editor = self.window()
+        self.assertEqual(len(window.rows), 1)
+        self.assertEqual([pane.frame_index for pane in window.panes], [0, 1])
+        for index, pane in enumerate(window.panes):
+            self.assertIs(pane.image.data, editor._sequence_store.arrays[index])
+            np.testing.assert_allclose(pane.image.scale, editor._layer_scale())
+            np.testing.assert_allclose(pane.centers.scale, editor._layer_scale())
+            np.testing.assert_allclose(pane.centers.data[0], (2, 4, 3))
+            self.assertEqual(pane.image.gamma, 0.6)
+            self.assertEqual(pane.viewer.dims.ndisplay, 3)
+            self.assertFalse(pane.centers.editable)
+            self.assertEqual(len(pane.viewer.layers["GT ellipsoids"].data), 9)
+        self.assertEqual(editor.calls, [])
+
+    def test_four_panes_range_never_wraps_end_and_uses_one_slider(self):
+        window, _ = self.window(count=4, frames=12)
+        window.timeline.setValue(6)
+        self.assertEqual(window.timeline.range_text(), "7–10")
+        self.assertEqual([pane.frame_index for pane in window.panes], [6, 7, 8, 9])
+        window.timeline.setValue(99)
+        self.assertEqual(window.timeline.range_text(), "9–12")
+        self.assertEqual([pane.frame_index for pane in window.panes], [8, 9, 10, 11])
+        self.assertEqual(len(window.findChildren(FrameRangeSlider)), 1)
+        self.assertEqual(len(window.rows), 2)
+
+    def test_short_sequence_empty_panes_and_zero_frame_name(self):
+        window, editor = self.window(count=4, frames=2)
+        self.assertEqual(window.timeline.range_text(), "1–2")
+        self.assertEqual([p.frame_index for p in window.panes], [0, 1, None, None])
+        self.assertIsNone(window.panes[-1].image)
+        other = editor_fixture(1)
+        other.volume_paths = [Path("SPIMA_t000.tif")]
+        zero = SynchronizedReviewWindow(other, 2)
+        self.windows.append(zero)
+        self.assertEqual(zero.timeline.range_text(), "0–0")
+
+    def test_crop_duplicate_keeps_source_indices_and_never_guesses_unrelated_views(self):
+        paths = [Path(name) for name in ("SPIMA_t001.tif", "SPIMA_t001_left_half.tif",
+                                        "SPIMA_t002.tif", "SPIMA_t004.tif")]
+        self.assertEqual(canonical_review_indices(paths), [0, 2, 3])
+        alternatives = [Path("A_t001.tif"), Path("B_t001.tif"), Path("A_t002_crop.tif")]
+        self.assertEqual(canonical_review_indices(alternatives), [0, 1, 2])
+        editor = editor_fixture(4)
+        editor.volume_paths = paths
+        window = SynchronizedReviewWindow(editor, 2)
+        self.windows.append(window)
+        self.assertEqual([p.frame_index for p in window.panes], [0, 2])
+        self.assertEqual(window.timeline.range_text(), "1–2")
+        self.assertIs(window.panes[1].image.data, editor._sequence_store.arrays[2])
+        window.select_cell(0, 0)
+        window.select_cell(2, 1)
+        window.link_selected()
+        self.assertEqual(editor.calls, [("link", (0, 0, 2, [1]))])
+        window.timeline.setValue(1)
+        self.assertEqual([p.frame_index for p in window.panes], [2, 3])
+        self.assertEqual(window.timeline.range_text(), "2–4")
+
+    def test_camera_survives_range_change_in_all_panes(self):
+        window, _ = self.window(count=4)
+        source = window.panes[2].viewer
+        source.camera.center = (1.23, 2.34, 3.45)
+        source.camera.angles = (77, 88, 22)
+        source.camera.zoom = 2.75
+        state = window.camera_sync.state(source)
+        window.timeline.setValue(2)
+        for pane in window.panes:
+            self.assertEqual(window.camera_sync.state(pane.viewer), state)
+
+    def test_splitter_alignment_and_pane_expand_escape_restore(self):
+        window, _ = self.window(count=4)
+        window.show()
+        self.app.processEvents()
+        window.rows[0].setSizes([300, 700])
+        window._align_columns(window.rows[0])
+        self.assertEqual(window.rows[0].sizes(), window.rows[1].sizes())
+        window.toggle_pane(window.panes[2])
+        self.assertIs(window._expanded, window.panes[2])
+        self.assertTrue(window.panes[0].isHidden())
+        self.assertFalse(window.panes[2].isHidden())
+        window.escape()
+        self.assertIsNone(window._expanded)
+        self.assertTrue(all(not pane.isHidden() for pane in window.panes))
+
+    def test_shift_selection_division_requires_explicit_link_and_can_undo(self):
+        window, editor = self.window()
+        original_rings = [pane.viewer.layers["GT ellipsoids"] for pane in window.panes]
+        window.select_cell(0, 0)
+        window.select_cell(1, 1)
+        window.select_cell(1, 2)
+        self.assertTrue(window.link_button.isEnabled())
+        self.assertEqual(editor.calls, [])
+        self.assertEqual(len(window.panes[0].viewer.layers["Selection"].data), 1)
+        self.assertEqual(len(window.panes[1].viewer.layers["Selection"].data), 2)
+        for pane, rings in zip(window.panes, original_rings):
+            self.assertIs(pane.viewer.layers["GT ellipsoids"], rings)
+        window.link_selected()
+        self.assertEqual(editor.calls, [("link", (0, 0, 1, [1, 2]))])
+        self.assertIsNone(window.mother)
+        window.undo_link()
+        self.assertEqual(editor.calls[-1], ("undo",))
+
+    def test_linked_cells_show_status_and_refresh_color_without_reloading_tiff(self):
+        window, editor = self.window()
+        pane = window.panes[0]
+        data = pane.image.data
+        editor._sequence_editable_cells_by_index[0][1].manual_lineage_linked = True
+        editor._sequence_editable_cells_by_index[0][1].lineage_color_rgb = (0.1, 0.8, 0.5)
+        window.refresh_cells()
+        self.assertIs(pane.image.data, data)
+        self.assertIn("1 linked", pane.label.text())
+        self.assertTrue(pane.centers.properties["linked"][1])
+        np.testing.assert_allclose(pane.centers.face_color[1], (0.1, 0.8, 0.5, 1))
+
+    def test_selection_rejects_wrong_frame_or_third_child_and_toggles(self):
+        window, _ = self.window(count=4)
+        window.select_cell(0, 0)
+        window.select_cell(2, 0)
+        self.assertEqual(window.children, [])
+        window.select_cell(1, 0)
+        window.select_cell(1, 1)
+        window.select_cell(1, 2)
+        self.assertEqual(window.children, [(1, 0), (1, 1)])
+        window.select_cell(1, 0)
+        self.assertEqual(window.children, [(1, 1)])
+        window.timeline.setValue(1)
+        self.assertIsNone(window.mother)
+
+    def test_shift_drag_remains_pan_and_plain_click_does_not_link(self):
+        window, _ = self.window()
+        pane = window.panes[0]
+        events = []
+        pane.cellPicked.connect(lambda frame, cell: events.append((frame, cell)))
+        def event(modifiers=("Shift",)):
+            return SimpleNamespace(modifiers=modifiers, button=1, position=(1, 1, 1),
+                                   view_direction=(1, 0, 0), dims_displayed=(0, 1, 2),
+                                   pos=(10, 10), type="mouse_press")
+        with patch.object(type(pane.centers), "_get_value_", return_value=0):
+            press = event()
+            callback = pane._shift_click(pane.viewer, press)
+            next(callback)
+            press.type, press.pos = "mouse_move", (40, 20)
+            next(callback)
+            press.type = "mouse_release"
+            with self.assertRaises(StopIteration):
+                next(callback)
+            self.assertEqual(events, [])
+            press = event()
+            callback = pane._shift_click(pane.viewer, press)
+            next(callback)
+            press.type = "mouse_release"
+            with self.assertRaises(StopIteration):
+                next(callback)
+            self.assertEqual(events, [(0, 0)])
+            callback = pane._shift_click(pane.viewer, event(()))
+            with self.assertRaises(StopIteration):
+                next(callback)
+
+    def test_stale_load_and_dataset_switch_cannot_mutate_editor(self):
+        window, editor = self.window()
+        original = window.panes[0].image.data
+        window._loaded(window._generation - 1, 0, np.zeros((3, 3, 3)), "")
+        self.assertIs(window.panes[0].image.data, original)
+        window.select_cell(0, 0)
+        window.select_cell(1, 1)
+        editor.volume_paths = [Path("other.tif")]
+        window.link_selected()
+        window.save()
+        self.assertEqual(editor.calls, [])
+
+    def test_uncached_reads_happen_off_gui_thread_and_close_disconnects(self):
+        editor = editor_fixture(2)
+        editor._sequence_store.cached = False
+        window = SynchronizedReviewWindow(editor, 2)
+        self.windows.append(window)
+        deadline = time.monotonic() + 5
+        while any(p.image is None for p in window.panes) and time.monotonic() < deadline:
+            self.app.processEvents()
+            QtTest.QTest.qWait(10)
+        self.assertTrue(all(p.image is not None for p in window.panes))
+        self.assertTrue(editor._sequence_store.read_threads)
+        self.assertTrue(all(t != threading.get_ident() for t in editor._sequence_store.read_threads))
+        window.close()
+        self.assertTrue(window._closed)
+        self.assertEqual(window.camera_sync._connections, [])
+        self.assertTrue(all(len(p.viewer.layers) == 0 for p in window.panes))
+
+    def test_save_delegates_and_pending_selection_does_not_silently_save(self):
+        window, editor = self.window()
+        window.save()
+        self.assertEqual(editor.calls, [("save",)])
+        window.select_cell(0, 0)
+        with patch.object(QtWidgets.QMessageBox, "information") as warning:
+            window.save()
+        warning.assert_called_once()
+        self.assertEqual(editor.calls, [("save",)])
+
+    def test_slider_glass_paints_and_click_seeks_whole_range(self):
+        slider = FrameRangeSlider(list(range(1, 21)), 4)
+        slider.resize(600, 48)
+        image = QtGui.QPixmap(slider.size())
+        slider.render(image)
+        self.assertFalse(image.isNull())
+        QtTest.QTest.mouseClick(slider, QtCore.Qt.LeftButton, pos=QtCore.QPoint(599, 24))
+        self.assertEqual(slider.value(), 16)
+        self.assertEqual(slider.range_text(), "17–20")
+        slider.close()
+
+    def test_qt_shortcut_dispatch_cannot_create_clipboard_image_in_review_only(self):
+        window, _ = self.window()
+        review_child = window.panes[0].viewer_widget
+        review_child.setFocusPolicy(QtCore.Qt.StrongFocus)
+        review_calls, outside_calls = [], []
+        review_action = QtWidgets.QAction(self.app)
+        review_action.setShortcuts([QtGui.QKeySequence("Ctrl+N"), QtGui.QKeySequence("Meta+N")])
+        review_action.triggered.connect(lambda: review_calls.append("clipboard image"))
+        review_child.addAction(review_action)
+        outside = QtWidgets.QWidget()
+        outside.setFocusPolicy(QtCore.Qt.StrongFocus)
+        outside_action = QtWidgets.QAction(self.app)
+        outside_action.setShortcuts([QtGui.QKeySequence("Ctrl+N"), QtGui.QKeySequence("Meta+N")])
+        outside_action.triggered.connect(lambda: outside_calls.append("new"))
+        outside.addAction(outside_action)
+        try:
+            window.show()
+            window.activateWindow()
+            review_child.setFocus()
+            self.app.processEvents()
+            # Establish that this is real Qt shortcut dispatch, not a test
+            # that passes just because the offscreen window never had focus.
+            self.app.removeEventFilter(window)
+            QtTest.QTest.keyClick(review_child, QtCore.Qt.Key_N, QtCore.Qt.ControlModifier)
+            self.assertEqual(review_calls, ["clipboard image"])
+            self.app.installEventFilter(window)
+            QtTest.QTest.keyClick(review_child, QtCore.Qt.Key_N, QtCore.Qt.ControlModifier)
+            QtTest.QTest.keyClick(review_child, QtCore.Qt.Key_N, QtCore.Qt.MetaModifier)
+            self.assertEqual(review_calls, ["clipboard image"])
+            override = QtGui.QKeyEvent(QtCore.QEvent.ShortcutOverride, QtCore.Qt.Key_N,
+                                      QtCore.Qt.ControlModifier)
+            self.assertTrue(window.eventFilter(review_child, override))
+            self.assertTrue(override.isAccepted())
+            outside.show()
+            outside.activateWindow()
+            outside.setFocus()
+            self.app.processEvents()
+            QtTest.QTest.keyClick(outside, QtCore.Qt.Key_N, QtCore.Qt.ControlModifier)
+            self.assertEqual(outside_calls, ["new"])
+            outside_override = QtGui.QKeyEvent(QtCore.QEvent.ShortcutOverride, QtCore.Qt.Key_N,
+                                              QtCore.Qt.ControlModifier)
+            self.assertFalse(window.eventFilter(outside, outside_override))
+        finally:
+            review_child.removeAction(review_action)
+            outside.removeAction(outside_action)
+            review_action.deleteLater()
+            outside_action.deleteLater()
+            outside.close()
+            outside.deleteLater()
+
+
+if __name__ == "__main__":
+    unittest.main()

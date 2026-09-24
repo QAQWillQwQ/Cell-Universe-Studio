@@ -1,0 +1,266 @@
+from __future__ import annotations
+
+import csv
+from dataclasses import asdict
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
+
+import numpy as np
+from qtpy import QtCore, QtWidgets
+
+from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.manual_lineage import initialize_roots
+
+
+class SyncedLineageSaveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name).resolve()
+        self.env = patch.dict(os.environ, {"CELL_GENESIS_RECOVERY_DIR": str(self.root / "recovery")})
+        self.env.start()
+        self.editor = InitialStateBuilder(settings=QtCore.QSettings(str(self.root / "settings.ini"), QtCore.QSettings.IniFormat))
+        self.editor.volume_paths = [self.root / f"SPIMA_t{i:03d}.tif" for i in range(1, 5)]
+        self.editor.volume = np.zeros((50, 16, 16), dtype=np.uint8)
+        self.editor._sequence_shape = self.editor.volume.shape
+        self.editor.volume_source_path = self.root / "pos0"
+        for spin, value in ((self.editor.voxel_x, 1), (self.editor.voxel_y, 1), (self.editor.voxel_z, 7)):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+
+    def tearDown(self):
+        self.editor._close_approved = True
+        self.editor.close()
+        self.editor.deleteLater()
+        self.app.processEvents()
+        self.env.stop()
+        self.temp.cleanup()
+
+    def write(self, filename, rows):
+        path = self.root / filename
+        fields = list(dict.fromkeys(key for row in rows for key in row))
+        self.editor._atomic_write_csv_rows(path, fields, rows)
+        return path
+
+    @staticmethod
+    def read(path):
+        with path.open(newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle)
+            return list(reader.fieldnames or ()), list(reader)
+
+    @staticmethod
+    def row(frame, serial=1, **extra):
+        name = f"SPIMA_t{frame:03d}_cell_{serial:03d}"
+        return dict(file=f"t{frame:03d}.tif", name=name, x=str(3 + serial), y="5", z="28",
+                    aRadius="3", bRadius="2", cRadius="14", displayZ="4", displayCRadius="2",
+                    theta_x="0.1", theta_y="0.2", theta_z="0.3",
+                    voxel_size_x="1", voxel_size_y="1", voxel_size_z="7", **extra)
+
+    def imported_pair(self, *, mother_name=None, aliases=False):
+        mother = self.row(1, note="mother extra value")
+        if mother_name is not None:
+            mother["name"] = mother_name
+        daughters = [self.row(2, i, note=f"daughter extra {i}") for i in (1, 2)]
+        if aliases:
+            for row in [mother, *daughters]:
+                row.update(cellName=row["name"], node_id=row["name"], parent_name="", root_track_id="", family="")
+        self.one = self.write("one.csv", [mother])
+        self.two = self.write("two.csv", daughters)
+        self.editor.load_gallery_result_cells_csv([self.one, self.two])
+        initialize_roots(self.editor._sequence_editable_cells_by_index)
+        self.editor._manual_lineage_mode = self.editor._gallery_lineage_editable = True
+        self.editor._lineage_columns_need_save = True
+        self.editor._refresh_synced_lineage_state()
+        self.editor._mark_initializer_dirty()
+        return [self.one, self.two]
+
+    def save_no(self):
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.No), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            self.editor.save_synced_review_csv()
+        error.assert_not_called()
+        warning.assert_not_called()
+
+    def test_no_saves_binary_names_aliases_link_flags_and_family_color(self):
+        paths = self.imported_pair(aliases=True)
+        before_geometry = [self.editor._gallery_cell_geometry(cell) for _i, cell in self.editor._gallery_result_cells]
+        mother = self.editor._sequence_editable_cells_by_index[0][0]
+        self.assertTrue(mother.name.endswith("_001_1"))
+        self.editor.synced_review_link(0, 0, 1, [0, 1])
+        expected_names = [mother.name, mother.name + "0", mother.name + "1"]
+        self.save_no()
+        saved = [row for path in paths for row in self.read(path)[1]]
+        self.assertEqual([row["name"] for row in saved], expected_names)
+        for row, name in zip(saved, expected_names):
+            self.assertEqual(row["cellName"], name)
+            self.assertEqual(row["node_id"], name)
+            self.assertEqual(row["nodeId"], name)
+            self.assertEqual(row["manualLineageLinked"], "1")
+            self.assertEqual(row["lineageRoot"], mother.name)
+            self.assertEqual(row["root_track_id"], mother.name)
+            self.assertEqual(row["family"], mother.name)
+        self.assertEqual([row["parentId"] for row in saved], ["", mother.name, mother.name])
+        self.assertEqual([row["parent_name"] for row in saved], ["", mother.name, mother.name])
+        self.assertEqual(len({row["lineageColor"] for row in saved}), 1)
+        self.assertEqual(saved[0]["note"], "mother extra value")
+        restored = [cell for path in paths for _i, cell in result_cells_from_csv_for_sequence(path, self.editor.volume_paths, 7)]
+        self.assertTrue(all(cell.manual_lineage_linked for cell in restored))
+        self.assertEqual([cell.name for cell in restored], expected_names)
+        for cell, geometry in zip(restored, before_geometry):
+            np.testing.assert_allclose(self.editor._gallery_cell_geometry(cell), geometry, rtol=0, atol=1e-7)
+            self.assertEqual(cell.lineage_root_id, mother.name)
+            np.testing.assert_allclose(cell.lineage_color_rgb, mother.lineage_color_rgb, atol=1 / 255)
+        self.assertFalse(self.editor._manual_cell_edits_pending)
+
+    def test_unchanged_mother_geometry_and_name_still_persist_link_marker(self):
+        self.imported_pair(mother_name="Founder_A")
+        self.save_no()
+        mother = self.editor._sequence_editable_cells_by_index[0][0]
+        before = asdict(mother)
+        self.editor.synced_review_link(0, 0, 1, [0, 1])
+        self.assertEqual(mother.name, before["name"])
+        self.assertEqual(mother.source_parent_id, before["source_parent_id"])
+        self.assertEqual(self.editor._gallery_cell_geometry(mother), tuple(before[key] for key in ("x", "y", "z", "a", "b", "c", "theta_x", "theta_y", "theta_z")))
+        self.assertIn(mother, self.editor._modified_gallery_cells())
+        self.save_no()
+        self.assertEqual(self.read(self.one)[1][0]["manualLineageLinked"], "1")
+
+    def test_yes_merge_adopts_new_source_and_future_save_leaves_originals_alone(self):
+        paths = self.imported_pair()
+        originals = [path.read_bytes() for path in paths]
+        self.editor.synced_review_link(0, 0, 1, [0, 1])
+        target = self.root / "f1~2_pos0.csv"
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes), patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)) as chooser, patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error:
+            self.editor.save_synced_review_csv()
+        error.assert_not_called()
+        self.assertIn("f1~2_pos0.csv", str(chooser.call_args))
+        self.assertEqual([path.read_bytes() for path in paths], originals)
+        self.assertEqual(list(self.editor._gallery_csv_sources), [target])
+        self.assertEqual(self.editor._gallery_result_source, target)
+        self.assertTrue(self.editor._manual_lineage_mode)
+        self.assertEqual(len(self.read(target)[1]), 3)
+        self.editor.cells[0].z = 8
+        self.editor._mark_initializer_dirty()
+        self.save_no()
+        self.assertEqual([path.read_bytes() for path in paths], originals)
+        self.assertEqual(float(self.read(target)[1][0]["displayZ"]), 8)
+
+    def test_mixed_schema_merge_preserves_geometry_extra_columns_and_unmatched_rows(self):
+        raw = dict(file="t001.tif", name="Raw_A", x="2", y="3", z="4", aRadius="6", bRadius="5", cRadius="2", theta_x="0.11", theta_y="0.22", theta_z="0.33", rawNote="raw only")
+        unmatched_raw = dict(filename="t008.tif", cellName="Unmatched_Raw", x="1", y="2", z="7", aRadius="4", bRadius="3", cRadius="1", theta_x="0.15", theta_y="0.25", theta_z="0.35", rawNote="unmatched raw exact")
+        review = self.row(2, reviewNote="review only")
+        physical = dict(file="t003.tif", name="Physical_A", x="4", y="5", z="42", majorRadius="9", bRadius="8", minorRadius="14", theta_x="0.12", theta_y="0.23", theta_z="0.34", voxel_size_x="1", voxel_size_y="1", voxel_size_z="7", physicalNote="physical only")
+        bbox = dict(filename="t004.tif", label_id="BBox_A", centroid_x="8", centroid_y="9", z_raw="10", bbox_x_min="2", bbox_x_max="14", bbox_y_min="4", bbox_y_max="14", bbox_z_min="8", bbox_z_max="12", bboxNote="bbox only")
+        unmatched = dict(bbox, filename="t009.tif", label_id="Unmatched_A", bboxNote="unmatched exact")
+        paths = [self.write("raw.csv", [raw, unmatched_raw]), self.write("review.csv", [review]), self.write("physical.csv", [physical]), self.write("bbox.csv", [bbox, unmatched])]
+        originals = [path.read_bytes() for path in paths]
+        self.editor.load_gallery_result_cells_csv(paths)
+        expected = [self.editor._gallery_cell_geometry(cell) for _i, cell in self.editor._gallery_result_cells]
+        initialize_roots(self.editor._sequence_editable_cells_by_index)
+        self.editor._manual_lineage_mode = self.editor._gallery_lineage_editable = True
+        self.editor._refresh_synced_lineage_state()
+        target = self.root / "all.csv"
+        self.editor.export_merged_lineage_csv(target, adopt=False)
+        fields, rows = self.read(target)
+        self.assertEqual(len(rows), 6)
+        self.assertTrue({"rawNote", "reviewNote", "physicalNote", "bboxNote"}.issubset(fields))
+        preserved = next(row for row in rows if row.get("label_id") == "Unmatched_A")
+        for key, value in unmatched.items():
+            self.assertEqual(preserved[key], value)
+        preserved_raw = next(row for row in rows if row.get("cellName") == "Unmatched_Raw")
+        for key, value in unmatched_raw.items():
+            self.assertEqual(preserved_raw[key], value)
+        self.assertEqual(preserved_raw["file"], "")
+        self.assertEqual(preserved_raw["name"], "")
+        self.assertEqual([path.read_bytes() for path in paths], originals)
+        restored = result_cells_from_csv_for_sequence(target, self.editor.volume_paths, 7)
+        self.assertEqual(len(restored), 4)
+        for (_index, cell), geometry in zip(restored, expected):
+            np.testing.assert_allclose(self.editor._gallery_cell_geometry(cell), geometry, rtol=0, atol=1e-7)
+        expanded = result_cells_from_csv_for_sequence(target, self.editor.volume_paths + [self.root / "SPIMA_t008.tif", self.root / "SPIMA_t009.tif"], 7)
+        self.assertEqual(len(expanded), 6)
+        restored_raw = next(cell for index, cell in expanded if index == 4)
+        self.assertEqual(restored_raw.name, "Unmatched_Raw")
+        np.testing.assert_allclose(self.editor._gallery_cell_geometry(restored_raw), (1, 2, 7, 4, 3, 1, .15, .25, .35), rtol=0, atol=1e-9)
+        restored_unmatched = next(cell for index, cell in expanded if index == 5)
+        self.assertEqual((restored_unmatched.x, restored_unmatched.y, restored_unmatched.z, restored_unmatched.a, restored_unmatched.b, restored_unmatched.c), (8, 9, 10, 6, 5, 2))
+
+    def test_merge_after_deleting_every_imported_cell_can_adopt_empty_file(self):
+        paths = self.imported_pair()
+        originals = [path.read_bytes() for path in paths]
+        self.editor._gallery_deleted_source_rows = set(self.editor._gallery_source_row_frame_index)
+        self.editor._sequence_editable_cells_by_index = {0: [], 1: []}
+        self.editor.cells = []
+        self.editor._mark_initializer_dirty()
+        target = self.root / "all_deleted.csv"
+        self.editor.export_merged_lineage_csv(target)
+        self.assertEqual(self.read(target)[1], [])
+        self.assertEqual(list(self.editor._gallery_csv_sources), [target])
+        self.assertEqual(self.editor._gallery_result_source, target)
+        self.assertEqual(self.editor._gallery_result_cells, [])
+        self.assertEqual([path.read_bytes() for path in paths], originals)
+        self.assertFalse(self.editor._manual_cell_edits_pending)
+
+    def test_cancel_question_or_save_path_never_writes(self):
+        paths = self.imported_pair()
+        originals = [path.read_bytes() for path in paths]
+        for answer in (QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Yes):
+            with self.subTest(answer=answer), patch.object(QtWidgets.QMessageBox, "question", return_value=answer), patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=""), patch.object(self.editor, "_atomic_write_csv_rows") as write:
+                self.editor.save_synced_review_csv()
+            write.assert_not_called()
+        self.assertEqual([path.read_bytes() for path in paths], originals)
+        self.assertEqual(list(self.editor._gallery_csv_sources), paths)
+        self.assertTrue(self.editor._manual_cell_edits_pending)
+
+    def test_external_changes_block_merge_and_all_source_writes(self):
+        paths = self.imported_pair()
+        self.editor.synced_review_link(0, 0, 1, [0, 1])
+        fields, rows = self.read(self.two)
+        rows[0]["note"] = "external modification"
+        self.editor._atomic_write_csv_rows(self.two, fields, rows)
+        originals = [path.read_bytes() for path in paths]
+        target = self.root / "blocked.csv"
+        with self.assertRaisesRegex(ValueError, "changed outside"):
+            self.editor.export_merged_lineage_csv(target)
+        with self.assertRaisesRegex(ValueError, "changed outside"):
+            self.editor._overwrite_multi_frame_source(self.editor._modified_gallery_cells())
+        self.assertFalse(target.exists())
+        self.assertEqual([path.read_bytes() for path in paths], originals)
+
+    def test_merged_target_cannot_be_an_original_source(self):
+        self.imported_pair()
+        original = self.one.read_bytes()
+        with self.assertRaisesRegex(ValueError, "new file"):
+            self.editor.export_merged_lineage_csv(self.one)
+        self.assertEqual(self.one.read_bytes(), original)
+
+    def test_recovery_preserves_manual_lineage_and_can_save_after_restore(self):
+        self.imported_pair()
+        self.editor.synced_review_link(0, 0, 1, [0, 1])
+        expected = [asdict(cell) for _i, cell in self.editor._gallery_result_cells]
+        payload = self.editor._initializer_recovery_payload()
+        with patch.object(QtWidgets.QMessageBox, "warning"), patch.object(QtWidgets.QMessageBox, "information"):
+            self.editor._restore_initializer_recovery(payload)
+        restored = [cell for cells in self.editor._sequence_editable_cells_by_index.values() for cell in cells]
+        self.assertTrue(self.editor._manual_lineage_mode)
+        self.assertTrue(self.editor._gallery_lineage_editable)
+        self.assertTrue(self.editor._lineage_columns_need_save)
+        for cell, before in zip(restored, expected):
+            for key in ("name", "source_node_id", "source_parent_id", "lineage_root_id", "manual_lineage_linked"):
+                self.assertEqual(getattr(cell, key), before[key])
+            np.testing.assert_allclose(cell.lineage_color_rgb, before["lineage_color_rgb"])
+        self.save_no()
+        self.assertTrue(all(row["manualLineageLinked"] == "1" for path in (self.one, self.two) for row in self.read(path)[1]))
+
+
+if __name__ == "__main__":
+    unittest.main()
