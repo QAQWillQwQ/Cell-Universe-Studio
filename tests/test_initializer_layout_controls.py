@@ -443,7 +443,8 @@ class InitializerLayoutControlTests(unittest.TestCase):
     def test_voxel_panel_keeps_fine_shape_opacity_label_readable(self) -> None:
         label = self.editor.fine_shape_opacity_title
 
-        self.assertEqual(label.text(), "FineShape opacity")
+        # The row was renamed when face fill and wireframe were split apart.
+        self.assertEqual(label.text(), "Face fill")
         self.assertGreaterEqual(label.minimumWidth(), 132)
 
     def test_voxel_panel_places_advanced_after_auto_detection(self) -> None:
@@ -1907,9 +1908,12 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(hasattr(surface_layer, "scale"))
         self.assertEqual(surface_layer.colormap, "test-purple-colormap")
         self.assertEqual(surface_layer.wireframe["visible"], True)
+        # The cage takes its colour and opacity from the Edges row now, not
+        # from the face fill it used to share, so this is the Edges swatch at
+        # the Edges opacity rather than the FineShape one.
         np.testing.assert_allclose(
             surface_layer.wireframe["color"],
-            np.asarray((0.8509804, 0.2745098, 0.9372549, 0.5)),
+            np.asarray((0.13333334, 0.77254903, 0.36862746, 0.42)),
             atol=1e-6,
         )
         self.assertFalse(label_layer.visible)
@@ -1928,20 +1932,40 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "#7C3AED",
         )
         self.assertEqual(surface_layer.colormap, "chosen-purple-colormap")
+        # Faces fills the mesh and Edges draws the cage, so recolouring the
+        # fill must leave the wireframe alone. It used to drag it along.
         np.testing.assert_allclose(
             surface_layer.wireframe["color"],
-            np.asarray((124 / 255, 58 / 255, 237 / 255, 0.5)),
+            np.asarray((0.13333334, 0.77254903, 0.36862746, 0.42)),
             atol=1e-6,
         )
 
         self.editor.fine_shape_opacity_slider.setValue(27, emit=True)
         self.assertEqual(label_layer.opacity, 0.27)
         self.assertEqual(surface_layer.opacity, 0.27)
-        self.assertAlmostEqual(float(surface_layer.wireframe["color"][3]), 0.27)
+        self.assertAlmostEqual(
+            float(surface_layer.wireframe["color"][3]),
+            0.42,
+            msg="face fill opacity must not move the wireframe",
+        )
+
+        # The Edges row is what does move it.
+        self.editor._set_display_control_color("segmentation", "#FF8800")
+        np.testing.assert_allclose(
+            surface_layer.wireframe["color"][:3],
+            np.asarray((1.0, 136 / 255, 0.0)),
+            atol=1e-6,
+        )
+        self.editor.segmentation_gt_opacity_slider.setValue(80, emit=True)
+        self.assertAlmostEqual(float(surface_layer.wireframe["color"][3]), 0.80)
 
         self.editor.toggle_fine_shape_visibility()
         self.assertFalse(label_layer.visible)
-        self.assertFalse(surface_layer.visible)
+        # Faces off no longer hides the surface. The Edges row draws its cage
+        # from this same layer, so it stays on with the fill switched off and
+        # only _mesh_faces_visible says which of the two is showing.
+        self.assertFalse(self.editor._mesh_faces_visible)
+        self.assertTrue(surface_layer.visible)
         self.assertEqual(self.editor.fine_shape_visibility_button.text(), "OFF")
         self.editor.toggle_fine_shape_visibility()
         self.assertFalse(label_layer.visible)
@@ -2616,7 +2640,9 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertTrue(all(isinstance(swatch, DisplayColorSwatchButton) for swatch in swatches))
         self.assertEqual(
             [label.text() for label in self.editor.compact_display_row_labels],
-            ["Shell", "Fine Shape", "Segmentation", "Center Size"],
+            # Faces fills the mesh, Edges draws the triangle cage. The old
+            # Fine Shape / Segmentation names described neither.
+            ["Shell", "Faces", "Edges", "Center Size"],
         )
 
         original_font = QtGui.QFont(body.font())
@@ -2870,9 +2896,31 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(fullscreen_button.is_exit_mode())
         self.assertEqual(fullscreen_button.toolTip(), "Full screen")
         self.assertEqual(fullscreen_button.accessibleName(), "Full screen 3D view")
-        self.assertEqual(overlay_button.x() - camera_button.geometry().right() - 1, 6)
-        self.assertEqual(tools_button.x() - overlay_button.geometry().right() - 1, 6)
-        self.assertEqual(fullscreen_button.x() - tools_button.geometry().right() - 1, 6)
+        # Even spacing along the row, read off the row itself rather than
+        # from a hardcoded order. Naming the buttons meant every new one, the
+        # diagnostic toggle included, broke this on arrival.
+        row = sorted(
+            (
+                button
+                for button in host.findChildren(QtWidgets.QToolButton)
+                if button.parentWidget() is host
+                and button.isVisible()
+                and button.size() == QtCore.QSize(30, 30)
+                and button.y() == camera_button.y()
+                # The corner cluster only. A dimension toggle lives far away
+                # on the other side of the same row.
+                and button.x() >= camera_button.x()
+            ),
+            key=lambda button: button.x(),
+        )
+        self.assertIn(camera_button, row)
+        self.assertIn(self.editor.diagnostic_mode_button, row)
+        for left, right in zip(row, row[1:]):
+            self.assertEqual(
+                right.x() - left.geometry().right() - 1,
+                6,
+                f"{left.objectName()} to {right.objectName()}",
+            )
 
     def test_camera_button_always_restores_view_mode(self) -> None:
         self.editor.set_interaction_mode("edit")
@@ -3317,3 +3365,94 @@ class VoxelPanelSpacingTests(unittest.TestCase):
         finally:
             editor.close()
             editor.deleteLater()
+
+
+class GroundTruthColumnGeneralityTests(unittest.TestCase):
+    """Annotation files must not have to use one house spelling.
+
+    Three ground truth files in one project folder named the same three things
+    three different ways, and the reader insisted on file, x, y, z, so it could
+    not open any of them.
+    """
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.volumes = [Path(f"t{i:03d}.tif") for i in range(6)]
+
+    def write(self, header: str, *rows: str) -> Path:
+        path = Path(self.temp_dir.name) / "gt.csv"
+        path.write_text("\n".join((header, *rows)) + "\n", encoding="utf-8")
+        return path
+
+    def test_folded_names_resolve_to_roles(self) -> None:
+        from celluniverse_napari_app.initial_state_tool import resolve_csv_columns
+
+        columns = resolve_csv_columns(
+            ["source_file", "gt_label", "X", "centroid_y", "z_raw_slice", "bbox_x_min"]
+        )
+        self.assertEqual(columns["file"], "source_file")
+        self.assertEqual(columns["name"], "gt_label")
+        self.assertEqual(columns["x"], "X")
+        self.assertEqual(columns["y"], "centroid_y")
+        self.assertEqual(columns["z"], "z_raw_slice")
+        self.assertEqual(columns["bbox_x_min"], "bbox_x_min")
+
+    def test_bbox_columns_are_not_mistaken_for_coordinates(self) -> None:
+        from celluniverse_napari_app.initial_state_tool import resolve_csv_columns
+
+        columns = resolve_csv_columns(["file", "bbox_x_min", "bbox_x_max", "x", "y", "z"])
+        self.assertEqual(columns["x"], "x")
+
+    def test_a_centroid_only_ground_truth_loads(self) -> None:
+        """The exact file that was refused: z_raw, no radii at all."""
+
+        path = self.write(
+            "file,frame,label_id,x,y,z_raw,z_interp,bbox_x_min,bbox_x_max,"
+            "bbox_y_min,bbox_y_max,bbox_z_min,bbox_z_max",
+            "t000.tif,0,1,189.0,251.0,17.0,119.0,187,191,249,253,16,18",
+        )
+        cells = result_cells_from_csv_for_sequence(path, self.volumes, 7.0)
+        self.assertEqual(len(cells), 1)
+        index, cell = cells[0]
+        self.assertEqual(index, 0)
+        self.assertEqual(cell.name, "1")
+        self.assertAlmostEqual(cell.z, 17.0)
+        # No ellipsoid in the file, so the bounding box supplies the extent.
+        self.assertAlmostEqual(cell.a, 2.0)
+        self.assertAlmostEqual(cell.c, 1.0)
+
+    def test_a_prescaled_z_is_divided_back_out(self) -> None:
+        path = self.write("frame,fixed_x,fixed_y,fixed_z_interp", "2,10.0,20.0,84.0")
+        _index, cell = result_cells_from_csv_for_sequence(path, self.volumes, 7.0)[0]
+        self.assertAlmostEqual(cell.z, 12.0)
+
+    def test_a_frame_column_places_rows_without_any_file_column(self) -> None:
+        path = self.write("frame,x,y,z", "3,1.0,2.0,4.0")
+        self.assertEqual(result_cells_from_csv_for_sequence(path, self.volumes, 7.0)[0][0], 3)
+
+    def test_a_full_ellipsoid_lineage_file_keeps_its_shapes(self) -> None:
+        """The native physical output, which must not regress.
+
+        minorRadius marks the file as physical, so z and the radii are
+        divided back out of the display scale and the per cell shape survives
+        instead of being flattened to a marker.
+        """
+
+        path = self.write(
+            "file,name,x,y,z,majorRadius,bRadius,minorRadius,theta_x,theta_y,theta_z",
+            "t001.tif,Cell type 1_1,192.048,225.175,112.331,47.4967,50,45,"
+            "0.356275,1.18587,0.705235",
+        )
+        _index, cell = result_cells_from_csv_for_sequence(path, self.volumes, 7.0)[0]
+        self.assertEqual(cell.name, "Cell type 1_1")
+        self.assertAlmostEqual(cell.z, 112.331 / 7.0, places=3)
+        self.assertAlmostEqual(cell.c, 45.0 / 7.0, places=3)
+        self.assertGreater(cell.a, cell.c, "a flattened ellipsoid means the shape was lost")
+        self.assertNotAlmostEqual(cell.theta_y, 0.0)
+
+    def test_missing_coordinates_say_what_the_file_actually_has(self) -> None:
+        path = self.write("file,alpha,beta", "t000.tif,1,2")
+        with self.assertRaises(ValueError) as caught:
+            result_cells_from_csv_for_sequence(path, self.volumes, 7.0)
+        self.assertIn("alpha", str(caught.exception))

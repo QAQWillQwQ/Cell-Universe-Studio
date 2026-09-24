@@ -189,6 +189,9 @@ DRAG_RING_SEGMENTS = 16
 DRAG_RINGS_PER_AXIS = 1
 DRAG_REFRESH_FPS = 60.0
 SELECTED_AXIS_WIDTH = 0.16
+# Centroid only annotations carry no shape, so they get a small marker
+# sphere rather than being refused for having no ellipsoid.
+DEFAULT_ANNOTATION_MARKER_RADIUS = 2.0
 MANUAL_CENTER_LAYER_NAME = "manual cell centers"
 ANNOTATION_CENTER_LAYER_NAME = "reference annotation centers"
 GALLERY_GT_LAYER_NAME = "ground truth cell centers"
@@ -5023,6 +5026,80 @@ def lineage_metadata_for_csv_rows(
     return metadata
 
 
+def normalize_csv_field(name: str) -> str:
+    """Fold a header to letters and digits so spelling stops mattering."""
+
+    return re.sub(r"[^a-z0-9]+", "", str(name).strip().lower())
+
+
+# Roles, each with the spellings seen in the wild, most specific first. Three
+# ground truth files sitting in one folder used three different names for the
+# same three things, so nothing here may be a single hardcoded column.
+CSV_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
+    "file": ("file", "filename", "sourcefile", "sourceimage", "image", "imagefile", "tif", "tiff", "imagepath", "path"),
+    "frame": ("frame", "frameindex", "framenumber", "timepoint", "timeindex", "time", "t"),
+    "name": ("name", "cellname", "cellid", "labelid", "gtlabel", "trackid", "label", "track", "cell", "id"),
+    "x": ("x", "displayx", "fixedx", "centroidx", "centerx", "xcenter", "posx", "xpos", "cx"),
+    "y": ("y", "displayy", "fixedy", "centroidy", "centery", "ycenter", "posy", "ypos", "cy"),
+    # Bare z is format dependent; explicit raw columns must take precedence.
+    "z": ("z", "displayz", "zraw", "zrawslice", "zslice", "sliceindex", "centroidz", "centerz", "zcenter", "posz", "zpos", "cz"),
+    "z_raw": ("displayz", "rawz", "voxelz", "zraw", "zrawslice", "zslice", "sliceindex"),
+    # Already multiplied by the display scale, so these get divided back out.
+    "z_scaled": ("zinterp", "fixedzinterp", "zscaledforcelluniverse", "zscaled", "zdisplay", "zphysical"),
+    "a": ("majorradius", "aradius", "radiusa", "semiaxisa", "axisa", "ra"),
+    "b": ("bradius", "middleradius", "radiusb", "semiaxisb", "axisb", "rb"),
+    "c": ("minorradius", "cradius", "radiusc", "semiaxisc", "axisc", "rc"),
+    "display_c": ("displaycradius",),
+    "theta_x": ("thetax", "anglex", "rotationx", "rotx"),
+    "theta_y": ("thetay", "angley", "rotationy", "roty"),
+    "theta_z": ("thetaz", "anglez", "rotationz", "rotz"),
+    "bbox_x_min": ("bboxxmin", "xmin", "minx"),
+    "bbox_x_max": ("bboxxmax", "xmax", "maxx"),
+    "bbox_y_min": ("bboxymin", "ymin", "miny"),
+    "bbox_y_max": ("bboxymax", "ymax", "maxy"),
+    "bbox_z_min": ("bboxzmin", "zmin", "minz"),
+    "bbox_z_max": ("bboxzmax", "zmax", "maxz"),
+}
+
+
+def resolve_csv_columns(fieldnames) -> dict[str, str]:
+    """Map each role to the column that fills it, by folded name.
+
+    Returns only the roles the file actually has, so callers decide what is
+    required rather than every reader insisting on one house spelling.
+    """
+
+    lookup: dict[str, str] = {}
+    for field in fieldnames or ():
+        folded = normalize_csv_field(field)
+        # First column wins a name, so a duplicate header cannot shadow it.
+        lookup.setdefault(folded, field)
+    resolved: dict[str, str] = {}
+    for role, aliases in CSV_COLUMN_ALIASES.items():
+        for alias in aliases:
+            if alias in lookup:
+                resolved[role] = lookup[alias]
+                break
+    return resolved
+
+
+def _csv_row_z_scale(row: dict[str, str], fallback: float) -> float:
+    """Use a file's calibration when decoding/rewriting its scaled columns.
+
+    Raw slice coordinates do not depend on today's display settings. Older
+    Pavac review files used 0.163 XY spacing, whereas current TIFFs use 0.1625.
+    Replacing the saved scale would silently change the annotation on save.
+    """
+    values = {normalize_csv_field(key): value for key, value in row.items()}
+    try:
+        x, y, z = (float(values[f"voxelsize{axis}"]) for axis in "xyz")
+        if all(math.isfinite(value) and value > 0 for value in (x, y, z)):
+            return z / (0.5 * (x + y))
+    except (KeyError, TypeError, ValueError):
+        pass
+    return max(1.0e-6, float(fallback))
+
+
 def result_cells_from_csv_for_sequence(
     source: Path | str,
     volume_paths: list[Path],
@@ -5046,33 +5123,73 @@ def result_cells_from_csv_for_sequence(
     results: list[tuple[int, ManualCell]] = []
     with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
-        fields = set(reader.fieldnames or ())
-        if not {"file", "x", "y", "z"}.issubset(fields):
-            raise ValueError("cells.csv must contain file, x, y, and z columns.")
-        if not (
-            {"majorRadius", "minorRadius"}.issubset(fields)
-            or {"aRadius", "bRadius", "cRadius"}.issubset(fields)
-        ):
+        columns = resolve_csv_columns(reader.fieldnames)
+        found = ", ".join(reader.fieldnames or ()) or "none"
+        if "x" not in columns or "y" not in columns:
             raise ValueError(
-                "cells.csv must contain majorRadius/minorRadius or aRadius/bRadius/cRadius."
+                "This file needs a column for x and one for y. Names like "
+                "centroid_x or pos_x are understood too.\n\nColumns found: "
+                f"{found}"
             )
+        if not {"z", "z_raw", "z_scaled"}.intersection(columns):
+            raise ValueError(
+                "This file needs a column for z. z_raw, z_slice, z_interp and "
+                "z_scaled_for_celluniverse are all understood.\n\nColumns "
+                f"found: {found}"
+            )
+        if "file" not in columns and "frame" not in columns:
+            raise ValueError(
+                "This file needs either a file column naming each TIFF or a "
+                f"frame column numbering them.\n\nColumns found: {found}"
+            )
+        # Radii stay optional. A ground truth is often centroids only, and
+        # refusing to draw one because it carries no ellipsoid was the reason
+        # this reader could not open its own project's annotations.
+        has_radii = {"a", "c"} <= columns.keys()
+        has_bbox = {"bbox_x_min", "bbox_x_max"} <= columns.keys()
 
         rows = list(reader)
         lineage_metadata = lineage_metadata_for_csv_rows(rows)
         for source_row, (row, lineage_data) in enumerate(zip(rows, lineage_metadata)):
             row_number = source_row + 2
-            file_value = str(row.get("file", "")).strip()
+            file_value = (
+                str(row.get(columns["file"], "")).strip() if "file" in columns else ""
+            )
             time_index = name_to_index.get(Path(file_value).name.casefold())
-            if time_index is None:
+            if time_index is None and file_value:
                 frame_number = infer_tiff_frame_number(Path(file_value))
                 candidates = frame_to_indices.get(int(frame_number), []) if frame_number is not None else []
                 if len(candidates) == 1:
                     time_index = candidates[0]
+            if time_index is None and "frame" in columns:
+                # A file column is not always there. A frame number is enough
+                # to place the row, either against the numbers read off the
+                # TIFF names or, failing that, as a plain sequence position.
+                try:
+                    frame_number = int(float(row.get(columns["frame"], "")))
+                except (TypeError, ValueError):
+                    frame_number = None
+                if frame_number is not None:
+                    candidates = frame_to_indices.get(frame_number, [])
+                    if len(candidates) == 1:
+                        time_index = candidates[0]
+                    elif not frame_to_indices and 0 <= frame_number < len(volume_paths):
+                        time_index = frame_number
             if time_index is None:
                 continue
 
-            def number(*keys: str, default: float = 0.0) -> float:
-                for key in keys:
+            # A header can be present but blank on an individual row. Resolve
+            # populated aliases per row so an empty displayZ never masks rawZ
+            # or a valid scaled fallback. Keep schema columns for unit rules.
+            row_columns = resolve_csv_columns(
+                key for key, value in row.items() if str(value or "").strip()
+            )
+
+            def number(*roles: str, default: float = 0.0) -> float:
+                for role in roles:
+                    key = row_columns.get(role)
+                    if key is None:
+                        continue
                     value = row.get(key)
                     if value not in (None, ""):
                         try:
@@ -5086,19 +5203,42 @@ def result_cells_from_csv_for_sequence(
 
             x = number("x")
             y = number("y")
-            physical_output = row.get("minorRadius") not in (None, "")
-            if row.get("displayZ") not in (None, ""):
-                z = number("displayZ")
+            minor_key = row_columns.get("c")
+            physical_output = (
+                minor_key is not None
+                and normalize_csv_field(minor_key) == "minorradius"
+                and row.get(minor_key) not in (None, "")
+            )
+            row_scale = _csv_row_z_scale(row, scale)
+            if "z_raw" in row_columns:
+                # displayZ is a raw slice index in our review CSV, even when
+                # z appears first in the header and contains the scaled value.
+                z = number("z_raw")
+            elif "z" in row_columns:
+                review_output = "display_c" in columns or any(
+                    normalize_csv_field(key) == "displayz" for key in row
+                )
+                z = number("z") / row_scale if physical_output or review_output else number("z")
             else:
-                z = number("z") / scale if physical_output else number("z")
-            theta_x = number("theta_x", "thetaX")
-            theta_y = number("theta_y", "thetaY")
-            theta_z = number("theta_z", "thetaZ")
-            a = number("majorRadius", "aRadius", default=1.0)
-            b = number("bRadius", "middleRadius", default=a)
-            c = number("minorRadius", "cRadius", default=1.0)
-            if row.get("displayCRadius") not in (None, ""):
-                c = number("displayCRadius", default=c)
+                # Only a pre scaled column, so the display scale comes back out.
+                z = number("z_scaled") / row_scale
+            theta_x = number("theta_x")
+            theta_y = number("theta_y")
+            theta_z = number("theta_z")
+            if has_radii:
+                a = number("a", default=1.0)
+                b = number("b", default=a)
+                c = number("c", default=1.0)
+            elif has_bbox:
+                # No ellipsoid in the file, so the bounding box is the only
+                # extent it states. Half of it, floored so nothing collapses.
+                a = max(0.5, (number("bbox_x_max") - number("bbox_x_min")) / 2.0)
+                b = max(0.5, (number("bbox_y_max") - number("bbox_y_min")) / 2.0)
+                c = max(0.5, (number("bbox_z_max") - number("bbox_z_min")) / 2.0)
+            else:
+                a = b = c = DEFAULT_ANNOTATION_MARKER_RADIUS
+            if "display_c" in row_columns:
+                c = number("display_c", default=c)
             elif physical_output:
                 a, b, c, theta_x, theta_y, theta_z = physical_ellipsoid_to_raw_coordinates(
                     a,
@@ -5107,15 +5247,22 @@ def result_cells_from_csv_for_sequence(
                     theta_x,
                     theta_y,
                     theta_z,
-                    scale,
+                    row_scale,
                 )
+            elif has_radii and "display_c" in columns:
+                c /= row_scale
             if min(a, b, c) <= 0.0:
                 raise ValueError(f"Invalid ellipsoid radius on cells.csv row {row_number}.")
             results.append(
                 (
                     int(time_index),
                     ManualCell(
-                        name=str(row.get("name", "")).strip() or f"row_{row_number}",
+                        name=(
+                            str(row.get(columns["name"], "")).strip()
+                            if "name" in columns
+                            else ""
+                        )
+                        or f"row_{row_number}",
                         frame=_frame_number_from_path(volume_paths[time_index], time_index),
                         category="mature",
                         x=x,
@@ -9084,6 +9231,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return True
         if self._handle_rotation_canvas_event(watched, event):
             return True
+        if (
+            event.type() == QtCore.QEvent.ShortcutOverride
+            and self._is_new_cell_shortcut(event)
+            and self.isVisible()
+            and self._belongs_to_initializer(watched)
+            and QtWidgets.QApplication.activeModalWidget() is None
+        ):
+            # QAction shortcuts are resolved before KeyPress. Accept the
+            # override without editing; the following KeyPress creates exactly
+            # one cell, even if Napari rebuilds its clipboard menu action.
+            event.accept()
+            return True
         if event.type() == QtCore.QEvent.KeyPress:
             key = event.key()
             ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
@@ -9096,7 +9255,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if key == QtCore.Qt.Key_B and ctrl_like and not self._workspace_fullscreen:
                 self.toggle_control_panel()
                 return True
-        if event.type() == QtCore.QEvent.KeyPress and self._handle_edit_key(event):
+        if (
+            event.type() == QtCore.QEvent.KeyPress
+            and self.isVisible()
+            and self._belongs_to_initializer(watched)
+            and QtWidgets.QApplication.activeModalWidget() is None
+            and self._handle_edit_key(event)
+        ):
+            event.accept()
             return True
         if event.type() in (QtCore.QEvent.DragEnter, QtCore.QEvent.DragMove, QtCore.QEvent.Drop):
             if not self._accepts_global_drop_for(watched):
@@ -9359,6 +9525,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             current = current.parent()
         return False
 
+    @staticmethod
+    def _is_new_cell_shortcut(event: QtGui.QKeyEvent) -> bool:
+        modifiers = event.modifiers()
+        return bool(
+            event.key() == QtCore.Qt.Key_N
+            and modifiers & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
+            and not modifiers & (QtCore.Qt.AltModifier | QtCore.Qt.ShiftModifier)
+        )
+
     def _handle_edit_key(self, event: QtGui.QKeyEvent) -> bool:
         key = event.key()
         ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
@@ -9387,11 +9562,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._restore_rotation_locked_cell_state()
                 self._cell_to_controls()
                 return True
-        if key == QtCore.Qt.Key_N and ctrl_like:
+        if self._is_new_cell_shortcut(event):
+            if event.isAutoRepeat():
+                return True
+            self._disable_napari_clipboard_image_shortcut()
+            self._remove_orphaned_clipboard_image_layers()
             image_layer_ids = self._napari_image_layer_ids()
             center = self._candidate_center(self._last_world_click_position)
             self._add_cell_or_pair_impl("mature", center=center)
             self._schedule_clipboard_image_cleanup(image_layer_ids)
+            print("[initializer-shortcut] new editable cell via Ctrl/Command+N", file=sys.stderr, flush=True)
             return True
 
         focus = QtWidgets.QApplication.focusWidget()
@@ -9971,6 +10151,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.y_spin.setValue(y / 2)
             self.z_spin.setValue(z / 2)
         self._configure_sequence_controls()
+        self._remove_orphaned_clipboard_image_layers()
         self._remove_napari_preview_layer()
         self._remove_napari_volume_layer()
         self._sequence_dataset_loading = True
@@ -10683,6 +10864,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             reader = csv.DictReader(handle)
             self._gallery_result_csv_fieldnames = list(reader.fieldnames or ())
             self._gallery_result_csv_rows = [dict(row) for row in reader]
+        columns = resolve_csv_columns(self._gallery_result_csv_fieldnames)
+        raw_z_values = [cell.z for _index, cell in cells]
+        coordinate_message = (
+            f"[annotation-coordinates] source={path.name} cells={len(cells)} "
+            f"explicit_raw_z={columns.get('z_raw', 'none')} "
+            f"raw_z_range={min(raw_z_values):.6f}..{max(raw_z_values):.6f}"
+        )
+        if self.volume is not None:
+            depth = self.volume.shape[0]
+            outside = sum(z < 0 or z > depth - 1 for z in raw_z_values)
+            coordinate_message += f" tiff_z=0..{depth - 1} outside_z={outside}"
+        self._append_auto_log(coordinate_message)
+        print(coordinate_message, flush=True)
         grouped: dict[int, list[ManualCell]] = {}
         for time_index, cell in cells:
             frame_cells = grouped.setdefault(time_index, [])
@@ -16500,6 +16694,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # mature cell, so disable only the conflicting native shortcut before
         # the embedded canvas can receive user input.
         self._disable_napari_clipboard_image_shortcut()
+        self._remove_orphaned_clipboard_image_layers()
         qt_window = self._napari_qt_main_window_widget()
         if qt_window is None:
             qt_window = self._napari_qt_viewer_widget()
@@ -19559,6 +19754,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
 
     def _remove_new_clipboard_image_layers(self, image_layer_ids: set[int]) -> None:
+        self._remove_orphaned_clipboard_image_layers(known_image_ids=image_layer_ids)
+
+    def _remove_orphaned_clipboard_image_layers(
+        self, *, known_image_ids: set[int] | None = None
+    ) -> None:
+        """Remove screenshot planes left by older Ctrl+N handling.
+
+        Studio loads 3D TIFF volumes. An unbacked 2D Image (including an RGB
+        screenshot, whose spatial ndim is two) cannot be one of those volumes.
+        Preserve file/plugin-backed images and every 3D layer; never remove a
+        user's source file or infer clipboard origin from a mutable layer name.
+        """
         if self.napari_viewer is None:
             return
         protected_names = {
@@ -19570,17 +19777,29 @@ class InitialStateBuilder(QtWidgets.QWidget):
             layers = list(self.napari_viewer.layers)
         except RuntimeError:
             return
+        removed = 0
         for layer in layers:
-            if id(layer) in image_layer_ids:
+            if known_image_ids is not None and id(layer) in known_image_ids:
                 continue
             if getattr(layer, "_type_string", "") != "image":
                 continue
             if getattr(layer, "name", "") in protected_names:
                 continue
+            if getattr(layer, "ndim", None) != 2:
+                continue
+            source = getattr(layer, "source", None)
+            if any(
+                getattr(source, field, None) is not None
+                for field in ("path", "reader_plugin", "sample", "widget", "parent")
+            ):
+                continue
             try:
                 self.napari_viewer.layers.remove(layer)
+                removed += 1
             except (RuntimeError, ValueError):
                 continue
+        if removed:
+            print(f"[initializer-shortcut] removed orphaned clipboard planes={removed}", file=sys.stderr, flush=True)
 
     def _log_napari_error(self, context: str, error: object) -> None:
         message = str(error)
@@ -19735,6 +19954,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _disable_napari_clipboard_image_shortcut(self) -> None:
         """Keep Ctrl/Command+N reserved for Studio's new-cell command."""
         for widget in (
+            # app-model parents its shared menu actions to QApplication, not
+            # the window. Searching only the embedded widget misses the real
+            # QAction while mock/window-owned actions appear to work.
+            QtWidgets.QApplication.instance(),
             self._napari_qt_main_window_widget(),
             self._napari_qt_viewer_widget(),
             self._embedded_napari_widget,
@@ -19748,7 +19971,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for action in actions:
                 try:
                     if action.objectName() == NAPARI_CLIPBOARD_IMAGE_ACTION_ID:
-                        action.setShortcut(QtGui.QKeySequence())
+                        action.setShortcuts([])
                 except RuntimeError:
                     continue
 
@@ -20548,8 +20771,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if field is not None:
                     updated[field] = text
 
-        z_scale = self.z_display_scale()
+        z_scale = _csv_row_z_scale(row, self.z_display_scale())
         physical_output = _normalized_csv_key("minorRadius") in field_by_key
+        review_output = "displayz" in field_by_key or "displaycradius" in field_by_key
         frame_file = next(
             (
                 path.name
@@ -20598,15 +20822,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             ),
             cell.lineage_root_id,
         )
-        set_value(("x",), cell.x)
-        set_value(("y",), cell.y)
-        set_value(("z",), cell.z * z_scale if physical_output else cell.z)
-        set_value(("displayZ",), cell.z)
+        set_value(CSV_COLUMN_ALIASES["x"], cell.x)
+        set_value(CSV_COLUMN_ALIASES["y"], cell.y)
+        set_value(CSV_COLUMN_ALIASES["z"], cell.z * z_scale if physical_output or review_output else cell.z)
+        set_value(CSV_COLUMN_ALIASES["z_raw"], cell.z)
+        set_value(CSV_COLUMN_ALIASES["z_scaled"], cell.z * z_scale)
         set_value(("majorRadius",), cell.a)
         set_value(("minorRadius",), cell.c * z_scale)
         set_value(("aRadius",), cell.a)
         set_value(("bRadius", "middleRadius"), cell.b)
-        set_value(("cRadius",), cell.c)
+        set_value(("cRadius",), cell.c * z_scale if "displaycradius" in field_by_key else cell.c)
         set_value(("displayCRadius",), cell.c)
         set_value(("theta_x", "thetaX"), cell.theta_x)
         set_value(("theta_y", "thetaY"), cell.theta_y)
