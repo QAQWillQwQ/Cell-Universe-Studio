@@ -202,6 +202,7 @@ def _cell_color(cell, index: int) -> tuple[float, float, float, float]:
 class ReviewPane(QtWidgets.QWidget):
     cellPicked = QtCore.Signal(int, int)
     expandRequested = QtCore.Signal(object)
+    editRequested = QtCore.Signal(int, int)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -223,6 +224,11 @@ class ReviewPane(QtWidgets.QWidget):
         self.label.setTextFormat(QtCore.Qt.PlainText)
         self.label.setMinimumWidth(0)
         header.addWidget(self.label, 1)
+        edit = QtWidgets.QToolButton()
+        edit.setText("Edit frame")
+        edit.setToolTip("Use the editor's 3D handles to move, resize or create cells in this frame")
+        edit.clicked.connect(lambda: self.editRequested.emit(self.frame_index, 0) if self.frame_index is not None else None)
+        header.addWidget(edit)
         self.expand = QtWidgets.QToolButton()
         self.expand.setText("⛶")
         self.expand.setToolTip("Expand this pane / restore grid (Esc)")
@@ -329,8 +335,7 @@ class ReviewPane(QtWidgets.QWidget):
         self.viewer.layers.selection.active = self.image
 
     def _shift_click(self, viewer, event):
-        if (not any("shift" in str(m).lower() for m in getattr(event, "modifiers", ()))
-                or getattr(event, "button", 1) != 1 or self.centers is None):
+        if (getattr(event, "button", 1) != 1 or self.centers is None):
             return
         try:
             picked = self.centers._get_value_(position=event.position, world=True,
@@ -425,6 +430,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._camera_ready = False
         self.mother: tuple[int, int] | None = None
         self.children: list[tuple[int, int]] = []
+        self._selection_history = []
         self.setWindowTitle("Cell Genesis Studio · Synchronized lineage review")
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1300, 800)
@@ -438,7 +444,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(4)
         toolbar = QtWidgets.QHBoxLayout()
-        hint = QtWidgets.QLabel("Shift-click mother, then 1 or 2 children in the next frame. Shift-drag pans all cameras.")
+        hint = QtWidgets.QLabel("Click mother, then 1 or 2 children in the next frame. Ctrl/⌘+Z undoes a pick or edit; Shift-drag pans.")
         hint.setWordWrap(True)
         toolbar.addWidget(hint, 1)
         self.link_button = QtWidgets.QPushButton("Link selected cells")
@@ -448,9 +454,17 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         cancel = QtWidgets.QPushButton("Clear selection")
         cancel.clicked.connect(self.clear_selection)
         toolbar.addWidget(cancel)
-        undo = QtWidgets.QPushButton("Undo link")
+        undo = QtWidgets.QPushButton("Undo")
         undo.clicked.connect(self.undo_link)
         toolbar.addWidget(undo)
+        earlier = QtWidgets.QPushButton("Move division earlier")
+        earlier.setToolTip("Select the merged cell and its two already known next-frame daughters")
+        earlier.clicked.connect(self.repair_earlier_division)
+        toolbar.addWidget(earlier)
+        detach = QtWidgets.QPushButton("Detach branch")
+        detach.setToolTip("Remove a wrong incoming connection from the selected frame onward; later descendants stay together")
+        detach.clicked.connect(self.detach_selected)
+        toolbar.addWidget(detach)
         save = QtWidgets.QPushButton("Save…")
         save.clicked.connect(self.save)
         toolbar.addWidget(save)
@@ -472,6 +486,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             for _ in range(2):
                 pane = ReviewPane(row)
                 pane.cellPicked.connect(self.select_cell)
+                pane.editRequested.connect(self.edit_frame)
                 pane.expandRequested.connect(self.toggle_pane)
                 row.addWidget(pane)
                 self.panes.append(pane)
@@ -507,9 +522,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
                 and isinstance(watched, QtWidgets.QWidget)
                 and watched.window() is self
-                and event.key() == QtCore.Qt.Key_N
+                and event.key() in (QtCore.Qt.Key_N, QtCore.Qt.Key_S, QtCore.Qt.Key_Z)
                 and event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)):
             event.accept()
+            if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
+                if event.key() == QtCore.Qt.Key_S:
+                    self.save()
+                elif event.key() == QtCore.Qt.Key_Z:
+                    self.undo_link()
             return True
         return super().eventFilter(watched, event)
 
@@ -675,8 +695,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
     def clear_selection(self, checked=False, *, refresh=True) -> None:
         self.mother = None
         self.children = []
+        self._selection_history = []
         self.link_button.setEnabled(False)
-        self.status.setText("Shift-click a mother center, then 1 or 2 child centers in the next frame. White outline = linked.")
+        self.status.setText("Click a mother center, then 1 or 2 child centers in the next frame. Click a selected point again to cancel. White outline = linked.")
         if refresh:
             self.refresh_cells()
 
@@ -686,8 +707,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         cells = self.editor._sequence_editable_cells_by_index.get(frame, [])
         if not 0 <= index < len(cells):
             return
+        before = (self.mother, list(self.children))
         if self.mother is None or frame == self.mother[0]:
-            self.mother = (frame, index)
+            self.mother = None if self.mother == (frame, index) else (frame, index)
             self.children = []
         elif (self.mother[0] in self.sequence_indices and frame in self.sequence_indices
               and self.sequence_indices.index(frame) == self.sequence_indices.index(self.mother[0]) + 1):
@@ -697,12 +719,18 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             elif len(self.children) < 2:
                 self.children.append(item)
             else:
-                self.status.setText("A division has two children. Shift-click a selected child to remove it first.")
+                self.status.setText("A division has two children. Click a selected child to remove it first.")
                 return
         else:
             self.status.setText("Choose children in the immediately following TIFF frame, or clear the selection to start again.")
             return
         self.link_button.setEnabled(bool(self.children))
+        self._selection_history.append(before)
+        self._selection_history = self._selection_history[-30:]
+        if self.mother is None:
+            self.status.setText("Selection cancelled. Click a mother center to start again.")
+            self.refresh_cells()
+            return
         mother_frame, mother_index = self.mother
         mother = self.editor._sequence_editable_cells_by_index[mother_frame][mother_index]
         action = "continuation" if len(self.children) == 1 else "division" if self.children else "choose children"
@@ -727,8 +755,51 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
     def undo_link(self) -> None:
         if self._editor_matches():
+            if self._selection_history:
+                self.mother, self.children = self._selection_history.pop()
+                self.link_button.setEnabled(bool(self.children))
+                self.status.setText("Last selection undone.")
+                self.refresh_cells()
+                return
             self.editor.undo_synced_review_link()
             self.clear_selection()
+
+    def edit_frame(self, frame, index=0) -> None:
+        if self._editor_matches():
+            picked = [i for f, i in ([self.mother] if self.mother else []) + self.children if f == frame]
+            self.editor.edit_synced_review_frame(frame, picked[-1] if picked else index)
+
+    def repair_earlier_division(self) -> None:
+        if not self._editor_matches() or self.mother is None or len(self.children) != 2:
+            self.status.setText("Select the merged cell and its two already recorded daughters in the next TIFF frame.")
+            return
+        answer = QtWidgets.QMessageBox.question(self, "Move division one frame earlier?",
+            "Replace only the selected merged observation with two daughters?\n\nTheir next-frame IDs and later branches stay unchanged. The two new ellipsoids are geometry estimates: use Edit frame to adjust them against this TIFF. No cells will be generated in later frames.",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        try:
+            result = self.editor.synced_review_earlier_division(*self.mother, self.children[0][0], [i for _, i in self.children])
+        except (ValueError, RuntimeError) as exc:
+            QtWidgets.QMessageBox.warning(self, "Cannot repair division", str(exc))
+            return
+        self.clear_selection()
+        self.status.setText(result.message)
+
+    def detach_selected(self) -> None:
+        if not self._editor_matches() or self.mother is None:
+            return
+        if QtWidgets.QMessageBox.question(self, "Detach selected branch?",
+            "Detach this cell from this frame onward? Earlier frames stay unchanged. Later descendants keep their internal relationships. Reconnect the branch with Link selected cells, or undo with Ctrl/⌘+Z.",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Yes:
+            return
+        try:
+            result = self.editor.synced_review_detach(*self.mother)
+        except (ValueError, RuntimeError) as exc:
+            QtWidgets.QMessageBox.warning(self, "Cannot detach branch", str(exc))
+            return
+        self.clear_selection()
+        self.status.setText(result.message)
 
     def save(self) -> None:
         if self._editor_matches():

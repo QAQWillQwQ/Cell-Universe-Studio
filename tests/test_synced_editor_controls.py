@@ -135,7 +135,7 @@ class SyncedEditorTests(unittest.TestCase):
         self.editor.cells = []
         target = self.root / "empty.csv"
         self.editor._manual_lineage_mode = True
-        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)):
+        with patch.object(QtWidgets.QMessageBox, "question", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)):
             self.editor.save_synced_review_csv()
             error.assert_not_called()
         self.assertTrue(target.exists())

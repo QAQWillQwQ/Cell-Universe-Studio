@@ -4,7 +4,7 @@ import copy
 from dataclasses import dataclass
 import unittest
 
-from celluniverse_napari_app.manual_lineage import initialize_roots, link_cells
+from celluniverse_napari_app.manual_lineage import initialize_roots, link_cells, validate_lineage
 
 
 @dataclass
@@ -244,6 +244,45 @@ class ManualLineageTests(unittest.TestCase):
         cells = {0: [Cell("A")], 1: [Cell("B")], 2: [Cell("B1", source_parent_id="B")]}
         link_cells(cells, 0, 0, 1, [0])
         self.assertEqual(cells[2][0].name, "A1")
+
+    def test_reparent_updates_every_descendant_through_frame_171_without_touching_other_family(self):
+        cells = {0: [Cell("A"), Cell("Q")]}
+        leaves = {"B": ""}
+        for frame in range(1, 171):
+            if frame % 20 == 0:
+                mother = sorted(leaves)[0]
+                del leaves[mother]
+                leaves.update({mother + "0": mother, mother + "1": mother})
+            cells[frame] = [Cell(node, source_parent_id=parent, frame=frame + 1,
+                                 source_csv_row=frame * 100 + i, x=frame + i)
+                            for i, (node, parent) in enumerate(leaves.items())] + [Cell("Q", frame=frame + 1)]
+        initialize_roots(cells)
+        before = copy.deepcopy(cells)
+        link_cells(cells, 0, 0, 1, [0])
+        validate_lineage(cells)
+        for frame in range(1, 171):
+            for original, updated in zip(before[frame], cells[frame]):
+                if original.name == "Q":
+                    self.assertEqual(updated, original)
+                    continue
+                self.assertEqual(updated.name, "A" + original.name[1:])
+                self.assertEqual(updated.source_node_id, updated.name)
+                self.assertEqual(updated.source_parent_id, "A" + original.source_parent_id[1:] if original.source_parent_id else "")
+                self.assertEqual(updated.lineage_root_id, "A")
+                self.assertEqual(updated.lineage_color_rgb, cells[0][0].lineage_color_rgb)
+                self.assertEqual((updated.x, updated.y, updated.z, updated.source_csv_row, updated.notes),
+                                 (original.x, original.y, original.z, original.source_csv_row, original.notes))
+
+    def test_split_checks_even_a_conflicting_parent_170_frames_later(self):
+        cells = {0: [Cell("A")], 1: [Cell("B"), Cell("C")], 170: [Cell("A")]}
+        self.assertUnchangedOnError(cells, 0, 0, 1, [0, 1])
+
+    def test_full_tree_validation_accepts_partial_explicit_ids_but_rejects_temporal_overlap(self):
+        validate_lineage({10: [Cell("opaque-child", source_parent_id="outside-loaded-range")]})
+        with self.assertRaisesRegex(ValueError, "still exists"):
+            validate_lineage({0: [Cell("A")], 1: [Cell("A0", source_parent_id="A")], 170: [Cell("A")]})
+        with self.assertRaisesRegex(ValueError, "more than two"):
+            validate_lineage({0: [Cell("A")], 1: [Cell(name, source_parent_id="A") for name in ("x", "y", "z")]})
 
 
 if __name__ == "__main__":

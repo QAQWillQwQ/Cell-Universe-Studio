@@ -87,6 +87,33 @@ def _root(node: str, parents: dict[str, str]) -> str:
     return node
 
 
+def validate_lineage(cells_by_frame: dict[int, list[ManualCell]], *, nodes=None) -> None:
+    """Validate complete track histories, not just the two displayed frames.
+
+    Partial imports may legitimately reference a mother outside the loaded
+    interval. Explicit nonbinary IDs are also valid; only newly assigned names
+    use the C++ zero/one convention. A known mother may never persist after one
+    of its daughters is born, even if that conflicting row is 100 frames later.
+    """
+    _check_nodes(cells_by_frame)
+    parents = _parents(cells_by_frame)
+    frames: dict[str, list[int]] = {}
+    children: dict[str, set[str]] = {}
+    for frame, _, cell in _locations(cells_by_frame):
+        if str(cell.source_parent_id or "").strip() == _node(cell):
+            raise ValueError(f"Track {_node(cell)!r} cannot be its own parent.")
+        frames.setdefault(_node(cell), []).append(frame)
+    for child, parent in parents.items():
+        children.setdefault(parent, set()).add(child)
+        if nodes is not None and child not in nodes and parent not in nodes:
+            continue
+        if parent in frames and min(frames[child]) <= max(frames[parent]):
+            raise ValueError(f"Track {parent!r} still exists at or after daughter {child!r} is born. Resolve the conflicting later observations before saving or linking.")
+    for parent, daughters in children.items():
+        if len(daughters) > 2 and (nodes is None or parent in nodes or daughters.intersection(nodes)):
+            raise ValueError(f"Track {parent!r} has more than two recorded daughters across the loaded sequence.")
+
+
 def _commit(
     original: dict[int, list[ManualCell]], proposed: dict[int, list[ManualCell]],
 ) -> tuple[tuple[int, int], ...]:
@@ -302,6 +329,7 @@ def link_cells(
     if outgoing and not exact:
         raise ValueError(f"Mother {mother_id!r} already has a different continuation or division. Undo that link first.")
     if exact:
+        validate_lineage(proposed, nodes={mother_id, *target_ids})
         mother.manual_lineage_linked = True
         for child in children:
             child.manual_lineage_linked = True
@@ -345,9 +373,112 @@ def link_cells(
         cell.lineage_color_rgb = mother.lineage_color_rgb
         cell.manual_lineage_linked = True
     mother.manual_lineage_linked = True
-    _check_nodes(proposed)
-    _parents(proposed)
+    validate_lineage(proposed, nodes={mother_id, *mapping.values()})
     changed = _commit(cells_by_frame, proposed)
     action = "Division" if len(children) == 2 else "Continuation"
     message = f"{action}: {mother_id} → {', '.join(target_ids)}; {len(affected)} observation(s) updated."
     return LineageEditResult(bool(changed), changed, mother_id, target_ids, message)
+
+
+def detach_branch(cells_by_frame, frame: int, index: int) -> LineageEditResult:
+    """Explicitly detach a track from this observation onward, never earlier.
+
+    A private temporary namespace keeps old C++ branches unambiguous until the
+    user reconnects them. Descendants remain attached to this detached track.
+    """
+    if frame not in cells_by_frame or not 0 <= index < len(cells_by_frame[frame]):
+        raise ValueError("Select the cell whose incoming lineage needs repair.")
+    proposed = copy.deepcopy(cells_by_frame)
+    _initialize(proposed)
+    old = _node(proposed[frame][index])
+    suffixes = _subtree_suffixes(old, _parents(proposed))
+    occupied = {_node(cell) for _, _, cell in _locations(proposed)}
+    serial = 1
+    while True:
+        new = f"Detached_f{frame + 1}_{serial}_1"
+        mapping = {node: new + suffix for node, suffix in suffixes.items()}
+        if not occupied.intersection(mapping.values()):
+            break
+        serial += 1
+    used_colors = {tuple(round(v * 255) for v in cell.lineage_color_rgb)
+                   for _, _, cell in _locations(proposed)}
+    color_index = len(occupied)
+    while True:
+        color = colorsys.hsv_to_rgb((0.08 + color_index * 0.61803398875) % 1.0, 0.82, 1.0)
+        if tuple(round(v * 255) for v in color) not in used_colors:
+            break
+        color_index += 1
+    for current, cell_index, cell in _locations(proposed):
+        node = _node(cell)
+        if current < frame or node not in mapping:
+            # Initialization is for validation, not permission to modify the
+            # metadata or colors of earlier/unrelated observations.
+            proposed[current][cell_index] = copy.deepcopy(cells_by_frame[current][cell_index])
+            continue
+        cell.name = cell.source_node_id = mapping[node]
+        cell.source_parent_id = "" if node == old else mapping.get(cell.source_parent_id, cell.source_parent_id)
+        cell.lineage_root_id = new
+        cell.lineage_color_rgb = color
+        cell.manual_lineage_linked = False if node == old else True
+    validate_lineage(proposed, nodes={old, *mapping.values()})
+    changed = _commit(cells_by_frame, proposed)
+    return LineageEditResult(bool(changed), changed, old, (new,),
+                             f"Detached {old} from this frame onward. Earlier observations and descendant structure are kept.")
+
+
+def move_division_earlier(cells_by_frame, merged_frame: int, merged_index: int,
+                          next_frame: int, child_indices: list[int]) -> LineageEditResult:
+    """Repair a one-frame-late split using the two already known daughters.
+
+    Only the merged observation is replaced. No artificial cells are propagated
+    through later frames, and existing daughter IDs/subtrees never get rebased.
+    Geometry is an editable estimate from the following frame, not a detection.
+    """
+    if next_frame != merged_frame + 1 or merged_frame - 1 not in cells_by_frame:
+        raise ValueError("This repair needs annotated preceding, merged and immediately following TIFF frames.")
+    if (merged_frame not in cells_by_frame or next_frame not in cells_by_frame
+            or not 0 <= merged_index < len(cells_by_frame[merged_frame])
+            or len(child_indices) != 2 or len(set(child_indices)) != 2
+            or any(not 0 <= i < len(cells_by_frame[next_frame]) for i in child_indices)):
+        raise ValueError("Select the merged cell and its two daughters in the next frame.")
+    proposed = copy.deepcopy(cells_by_frame)
+    _initialize(proposed)
+    merged = proposed[merged_frame][merged_index]
+    parent_id = _node(merged)
+    previous = [c for c in proposed[merged_frame - 1] if _node(c) == parent_id]
+    daughters = [proposed[next_frame][i] for i in child_indices]
+    if len(previous) != 1:
+        raise ValueError("The merged cell must continue a unique mother in the preceding frame.")
+    if (len({_node(c) for c in daughters}) != 2
+            or any(str(c.source_parent_id or "") != parent_id for c in daughters)):
+        raise ValueError("The two selected next-frame cells must already be recorded as daughters of the merged track.")
+    if any(_node(c) == parent_id for c in proposed[next_frame]):
+        raise ValueError("The parent also persists in the next frame. Resolve that conflicting observation first.")
+    daughter_ids = {_node(c) for c in daughters}
+    if any(_node(c) in daughter_ids for f, _, c in _locations(proposed) if f <= merged_frame):
+        raise ValueError("A selected daughter already exists at or before the merged frame; no cells were changed.")
+    daughters.sort(key=_node)
+    center = {axis: sum(getattr(c, axis) for c in daughters) / 2 for axis in ("x", "y", "z")}
+    replacements = []
+    for branch, daughter in enumerate(daughters):
+        cell = copy.deepcopy(daughter)
+        cell.frame = merged.frame
+        for axis in ("x", "y", "z"):
+            setattr(cell, axis, getattr(merged, axis) + 0.5 * (getattr(daughter, axis) - center[axis]))
+        cell.source_csv_row = merged.source_csv_row if branch == 0 else -1
+        cell.source_template_csv_row = (merged.source_csv_row if merged.source_csv_row >= 0
+                                        else getattr(merged, "source_template_csv_row", -1))
+        cell.notes = "Estimated earlier daughter; verify geometry manually. " + str(getattr(merged, "notes", ""))
+        cell.manual_lineage_linked = True
+        replacements.append(cell)
+    proposed[merged_frame][merged_index] = replacements[0]
+    proposed[merged_frame].append(replacements[1])
+    validate_lineage(proposed, nodes={parent_id, *daughter_ids})
+    # No other observation needs mutation: existing identities and calibration
+    # stay authoritative. Preserve the old object's identity for editor views.
+    target = cells_by_frame[merged_frame][merged_index]
+    target.__dict__.update(copy.deepcopy(replacements[0].__dict__))
+    cells_by_frame[merged_frame].append(replacements[1])
+    changed = ((merged_frame, merged_index), (merged_frame, len(cells_by_frame[merged_frame]) - 1))
+    return LineageEditResult(True, changed, parent_id, tuple(_node(c) for c in replacements),
+                             "Division moved one frame earlier. Two estimated ellipsoids need manual geometry review; later branches are unchanged.")

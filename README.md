@@ -17,6 +17,47 @@ Current validation policy:
 - Keep `/Users/wangyiding/CellUniverse/C++/config/embryo/ground_truth/embryo_FixedGroundTruth_changes.csv` as the delayed split correction record.
 - Do not mark frame 173 as verified until the suspected delayed split case is visually checked.
 
+## Editing imported lineage CSVs
+
+Choose annotations can load multiple CSVs without removing earlier imports. Each
+TIFF frame shows its own editable cells, including when a dataset already loaded
+an automatic reference overlay. Unannotated frames show no leftover shells.
+
+- Click `+` once for 2 or 4 synchronized views; double-click still opens an
+  independent window. In review, click a mother center and one or two centers in
+  the next TIFF frame, then `Link selected cells`. Shift is not required.
+- Click a selected center again, or use Ctrl/Command+Z, to undo a mistaken
+  selection. After applying a link, undo restores the previous lineage.
+- For a split detected one frame late, select the merged cell and its two known
+  daughters in the following frame, then `Move division earlier`. This replaces
+  only the merged observation; preceding and later branches keep their IDs.
+  The new ellipsoids are estimates, not verified segmentation.
+- Use a pane's `Edit frame` button to adjust geometry with the existing 3D
+  handles or create/delete cells. Return through `+ → Return to synchronized
+  review`. Ctrl/Command+Z also undoes geometry edits in imported CSVs.
+- `Detach branch` explicitly disconnects an incorrect incoming relationship from
+  that frame onward so the branch can be linked again. Descendants stay together.
+  Only adjacent TIFF frames can be linked; missing frames are never skipped.
+- Save or Ctrl/Command+S offers a new CSV or overwrite of imported files. A new
+  CSV can use the suggested path or a custom folder/name. Ctrl+C still copies;
+  paste creates a cell only in the current frame, not automatic future tracks.
+
+For one-frame-late repair, the preceding mother and the next two daughters must
+already be annotated. Other ambiguous lineage conflicts are reported for manual
+resolution, not silently overwritten. Save a new file when keeping an audit copy
+of the original algorithm output is important.
+
+Moving an existing split earlier reuses its daughter IDs (`A0`, `A1`), so later
+names (`A00`, `A01`, etc.) stay valid. Changing a mother instead rebases the entire
+affected descendant tree, including observations far beyond the visible panes.
+Both save routes validate the loaded sequence for duplicate IDs, conflicting
+parents, cycles, extra daughters, and a parent persisting after daughter birth.
+Removing the last known mother while retaining its children blocks saving.
+If a renamed branch also has CSV rows without matching loaded TIFFs, saving is
+blocked until the full sequence is opened, rather than retaining stale names.
+These checks protect structural consistency; biological identity and estimated
+segmentation still need visual review.
+
 Example commands:
 
 Open the local PyQt app for manual initial cell setup and video export:

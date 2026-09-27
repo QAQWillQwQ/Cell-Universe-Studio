@@ -51,6 +51,9 @@ def editor_fixture(count=6):
         synced_review_link=lambda *args: calls.append(("link", args)),
         undo_synced_review_link=lambda: calls.append(("undo",)),
         save_synced_review_csv=lambda: calls.append(("save",)), calls=calls,
+        edit_synced_review_frame=lambda *args: calls.append(("edit", args)),
+        synced_review_earlier_division=lambda *args: (calls.append(("earlier", args)), SimpleNamespace(message="Repaired"))[1],
+        synced_review_detach=lambda *args: (calls.append(("detach", args)), SimpleNamespace(message="Detached"))[1],
     )
 
 
@@ -197,7 +200,7 @@ class SyncedReviewTests(unittest.TestCase):
         self.assertIsNone(window._expanded)
         self.assertTrue(all(not pane.isHidden() for pane in window.panes))
 
-    def test_shift_selection_division_requires_explicit_link_and_can_undo(self):
+    def test_selection_division_requires_explicit_link_and_can_undo(self):
         window, editor = self.window()
         original_rings = [pane.viewer.layers["GT ellipsoids"] for pane in window.panes]
         window.select_cell(0, 0)
@@ -214,6 +217,46 @@ class SyncedReviewTests(unittest.TestCase):
         self.assertIsNone(window.mother)
         window.undo_link()
         self.assertEqual(editor.calls[-1], ("undo",))
+
+    def test_undo_first_cancels_wrong_click_and_then_reaches_committed_edits(self):
+        window, editor = self.window()
+        window.select_cell(0, 0)
+        window.select_cell(1, 1)
+        window.undo_link()
+        self.assertEqual(window.mother, (0, 0))
+        self.assertEqual(window.children, [])
+        self.assertEqual(editor.calls, [])
+        window.undo_link()
+        self.assertIsNone(window.mother)
+        window.undo_link()
+        self.assertEqual(editor.calls, [("undo",)])
+
+    def test_repair_confirmation_and_selected_frame_edit(self):
+        window, editor = self.window()
+        window.select_cell(0, 0)
+        window.select_cell(1, 1)
+        window.select_cell(1, 2)
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Cancel):
+            window.repair_earlier_division()
+        self.assertEqual(editor.calls, [])
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes):
+            window.repair_earlier_division()
+        self.assertEqual(editor.calls, [("earlier", (0, 0, 1, [1, 2]))])
+        self.assertIsNone(window.mother)
+        window.select_cell(0, 2)
+        window.edit_frame(0)
+        self.assertEqual(editor.calls[-1], ("edit", (0, 2)))
+
+    def test_save_and_undo_shortcuts_in_review(self):
+        window, editor = self.window()
+        window.show()
+        child = window.panes[0].viewer_widget
+        self.app.processEvents()
+        for modifier in (QtCore.Qt.ControlModifier, QtCore.Qt.MetaModifier):
+            for key, call in ((QtCore.Qt.Key_S, "save"), (QtCore.Qt.Key_Z, "undo")):
+                event = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, key, modifier)
+                self.assertTrue(window.eventFilter(child, event))
+                self.assertEqual(editor.calls[-1], (call,))
 
     def test_linked_cells_show_status_and_refresh_color_without_reloading_tiff(self):
         window, editor = self.window()
@@ -267,9 +310,13 @@ class SyncedReviewTests(unittest.TestCase):
             with self.assertRaises(StopIteration):
                 next(callback)
             self.assertEqual(events, [(0, 0)])
-            callback = pane._shift_click(pane.viewer, event(()))
+            press = event(())
+            callback = pane._shift_click(pane.viewer, press)
+            next(callback)
+            press.type = "mouse_release"
             with self.assertRaises(StopIteration):
                 next(callback)
+            self.assertEqual(events, [(0, 0), (0, 0)])
 
     def test_stale_load_and_dataset_switch_cannot_mutate_editor(self):
         window, editor = self.window()

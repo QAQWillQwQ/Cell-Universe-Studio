@@ -7357,7 +7357,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.lineage_repair_status = QtWidgets.QLabel("Lineage repair unavailable")
         self.lineage_repair_status.setObjectName("MutedLabel")
         self.lineage_repair_status.setWordWrap(True)
-        self.lineage_repair_undo_button = QtWidgets.QPushButton("Undo lineage repair")
+        self.lineage_repair_undo_button = QtWidgets.QPushButton("Undo edit")
+        self.lineage_repair_undo_button.setToolTip("Undo the last geometry or lineage edit (Ctrl/Command+Z)")
         self.lineage_repair_undo_button.setMaximumWidth(156)
         self.lineage_repair_undo_button.setEnabled(False)
         self.lineage_repair_undo_button.clicked.connect(self.undo_last_lineage_repair)
@@ -7752,6 +7753,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         view_menu = QtWidgets.QMenu(self.workspace_new_viewer_button)
         view_menu.addAction("2 synchronized views", lambda: self.open_synced_review(2))
         view_menu.addAction("4 synchronized views", lambda: self.open_synced_review(4))
+        self.resume_review_action = view_menu.addAction("Return to synchronized review", self.resume_synced_review)
+        view_menu.aboutToShow.connect(lambda: self.resume_review_action.setEnabled(self._synced_review_window is not None))
         view_menu.addSeparator()
         view_menu.addAction("Separate independent window", self.newViewerRequested.emit)
         self.workspace_new_viewer_button.setMenu(view_menu)
@@ -9399,7 +9402,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return True
         if (
             event.type() == QtCore.QEvent.ShortcutOverride
-            and self._is_new_cell_shortcut(event)
+            and (self._is_new_cell_shortcut(event) or (
+                event.key() in (QtCore.Qt.Key_S, QtCore.Qt.Key_Z)
+                and event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
+                and (event.key() == QtCore.Qt.Key_S or not isinstance(QtWidgets.QApplication.focusWidget(),
+                    (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)))
+            ))
             and self.isVisible()
             and self._belongs_to_initializer(watched)
             and QtWidgets.QApplication.activeModalWidget() is None
@@ -9703,6 +9711,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _handle_edit_key(self, event: QtGui.QKeyEvent) -> bool:
         key = event.key()
         ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
+        if ctrl_like and key == QtCore.Qt.Key_S:
+            if not event.isAutoRepeat():
+                self.save_multi_frame_gt() if self._gallery_result_source is not None else self.save_csv()
+            return True
+        if ctrl_like and key == QtCore.Qt.Key_Z and not isinstance(QtWidgets.QApplication.focusWidget(), (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)):
+            if not event.isAutoRepeat():
+                self.undo_synced_review_link()
+            return True
         if self._cell_rotation_mode:
             # Rotation Mode is a hard rigid-body lock. Consume every keyboard
             # path that could create, paste, move, resize, finish, or delete the
@@ -10238,8 +10254,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.update_napari_edit_layers()
         self._refresh_lineage_repair_ui()
 
-    def synced_review_link(self, mother_frame: int, mother_index: int, child_frame: int, child_indices: list[int]):
-        from .manual_lineage import link_cells
+    def _adjacent_review_sequence(self, mother_frame: int, child_frame: int):
         from .synced_review import canonical_review_indices
 
         order = canonical_review_indices(self.volume_paths)
@@ -10250,11 +10265,35 @@ class InitialStateBuilder(QtWidgets.QWidget):
         child_number = infer_tiff_frame_number(self.volume_paths[child_frame])
         if mother_number is not None and child_number is not None and child_number != mother_number + 1:
             raise ValueError("Only adjacent TIFF frames can be linked; missing or duplicate frame numbers cannot be skipped.")
+        self._store_sequence_editable_cells()
+        sequence = {positions[index]: cells for index, cells in self._sequence_editable_cells_by_index.items() if index in positions}
+        return order, positions, sequence
+
+    def synced_review_link(self, mother_frame: int, mother_index: int, child_frame: int, child_indices: list[int]):
+        from .manual_lineage import link_cells
+        order, positions, sequence = self._adjacent_review_sequence(mother_frame, child_frame)
+        return self._apply_review_lineage_edit(lambda: link_cells(sequence, positions[mother_frame], mother_index, positions[child_frame], child_indices), order)
+
+    def synced_review_earlier_division(self, merged_frame, merged_index, child_frame, child_indices):
+        from .manual_lineage import move_division_earlier
+        order, positions, sequence = self._adjacent_review_sequence(merged_frame, child_frame)
+        previous = positions[merged_frame] - 1
+        if previous < 0:
+            raise ValueError("Load the preceding mother frame before moving this division earlier.")
+        self._adjacent_review_sequence(order[previous], merged_frame)
+        return self._apply_review_lineage_edit(lambda: move_division_earlier(sequence, positions[merged_frame], merged_index, positions[child_frame], child_indices), order)
+
+    def synced_review_detach(self, frame, index):
+        from .manual_lineage import detach_branch
+        self._store_sequence_editable_cells()
+        return self._apply_review_lineage_edit(lambda: detach_branch(self._sequence_editable_cells_by_index, frame, index))
+
+    def _apply_review_lineage_edit(self, operation, order=None):
         self._push_lineage_repair_undo()
         try:
-            sequence = {positions[index]: cells for index, cells in self._sequence_editable_cells_by_index.items() if index in positions}
-            result = link_cells(sequence, positions[mother_frame], mother_index, positions[child_frame], child_indices)
-            result = replace(result, changed_cells=tuple((order[index], cell) for index, cell in result.changed_cells))
+            result = operation()
+            if order is not None:
+                result = replace(result, changed_cells=tuple((order[index], cell) for index, cell in result.changed_cells))
         except Exception:
             self._lineage_repair_undo_stack.pop()
             raise
@@ -10273,6 +10312,33 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.undo_last_lineage_repair()
         self._lineage_columns_need_save = True
         self._refresh_synced_lineage_state()
+
+    def edit_synced_review_frame(self, frame: int, index: int = 0) -> None:
+        review = self._synced_review_window
+        if review is not None:
+            pane = next((p for p in review.panes if p.frame_index == frame), None)
+            if pane is not None and self.napari_viewer is not None:
+                from .synced_review import CameraSynchronizer
+                CameraSynchronizer.restore(self.napari_viewer, CameraSynchronizer.state(pane.viewer))
+            review.hide()
+        self.set_sequence_index(frame)
+        if 0 <= index < len(self.cells):
+            self._select_existing_cell(index)
+        self.set_interaction_mode("edit")
+        self.window().show()
+        self.window().raise_()
+        self.window().activateWindow()
+        self._show_rotation_mode_feedback("Edit this frame; use + → Return to synchronized review when ready", 4000)
+
+    def resume_synced_review(self) -> None:
+        review = self._synced_review_window
+        if review is None:
+            return
+        self._store_sequence_editable_cells()
+        review.clear_selection()
+        if self.napari_viewer is not None:
+            review.camera_sync.copy_from(self.napari_viewer)
+        review.open_fullscreen()
 
     def load_tiff_paths(
         self,
@@ -10423,7 +10489,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._remember_recent_tiff_source()
         return True
 
-    def _clear_gallery_ground_truth(self) -> None:
+    def _clear_gallery_ground_truth(self, *, clear_editable: bool = True) -> None:
         old_source = self._gallery_gt_source
         self._gallery_gt_points_tzyx = np.empty((0, 4), dtype=np.float32)
         self._gallery_gt_node_ids = np.empty((0,), dtype=np.uint64)
@@ -10441,7 +10507,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.annotation_source_path.setToolTip("")
         self._update_annotation_source_status()
         self._refresh_gt_visibility_button()
-        self._clear_gallery_result_cells()
+        if clear_editable:
+            self._clear_gallery_result_cells()
 
     def _clear_segmentation_ground_truth(self) -> None:
         old_source = self._segmentation_gt_source
@@ -12230,7 +12297,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 count = self.load_gallery_result_cells_csv([Path(path) for path in paths], append=True)
                 self._clear_segmentation_ground_truth()
                 if len(self._gallery_gt_points_tzyx):
-                    self._clear_gallery_ground_truth()
+                    # Clearing the old GEFF/reference overlay must not erase
+                    # the editable CSV that was just successfully imported.
+                    self._clear_gallery_ground_truth(clear_editable=False)
                 self._set_annotation_source_path(self._gallery_result_source, persist=True)
                 self._update_annotation_source_status()
                 QtWidgets.QMessageBox.information(
@@ -14736,6 +14805,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._creating_candidate = False
 
     def _add_cell_or_pair_impl(self, category: str | None = None, *, center: tuple[float, float, float] | None = None) -> None:
+        self._push_geometry_undo()
         if self.napari_viewer is None:
             self.open_napari_adjuster()
         category = category or self.category_combo.currentData()
@@ -14774,6 +14844,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 pair_role="right",
                 order=len(self.cells) + 2,
             )
+            self._prepare_new_imported_cell(left)
+            self._prepare_new_imported_cell(right)
             self.cells.extend([left, right])
             self._mark_background_rings_dirty()
             self._reload_list(select=len(self.cells) - 2)
@@ -14792,11 +14864,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 order=len(self.cells) + 1,
             )
             self._cell_counter += 1
+            self._prepare_new_imported_cell(cell)
             self.cells.append(cell)
             self._mark_background_rings_dirty()
             self._reload_list(select=len(self.cells) - 1)
         self.set_interaction_mode("edit")
         self._mark_initializer_dirty()
+
+    def _prepare_new_imported_cell(self, cell: ManualCell) -> None:
+        if self._gallery_result_source is None:
+            return
+        occupied = {str(c.source_node_id or c.name) for cells in self._sequence_editable_cells_by_index.values() for c in cells}
+        occupied.update(str(c.source_node_id or c.name) for c in self.cells)
+        while f"Manual_f{cell.frame}_{self._cell_counter}_1" in occupied:
+            self._cell_counter += 1
+        cell.name = cell.source_node_id = f"Manual_f{cell.frame}_{self._cell_counter}_1"
+        self._cell_counter += 1
+        cell.source_template_csv_row = next((c.source_csv_row for c in self.cells if c.source_csv_row >= 0), -1)
 
     def copy_selected_cell(self) -> bool:
         """Keep an editable cell template for keyboard paste without shared pair state."""
@@ -14855,10 +14939,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if len(self._lineage_repair_undo_stack) > 12:
             del self._lineage_repair_undo_stack[0]
 
+    def _push_geometry_undo(self) -> None:
+        if self._gallery_result_source is None:
+            return
+        # A drag only changes one frame: do not duplicate 171 frames in RAM.
+        self._lineage_repair_undo_stack.append({
+            "frame_only": self.current_volume_index, "cells": copy.deepcopy(self.cells),
+            "selected": self.selected_index, "deleted": set(self._gallery_deleted_source_rows),
+        })
+        if len(self._lineage_repair_undo_stack) > 12:
+            del self._lineage_repair_undo_stack[0]
+
     def undo_last_lineage_repair(self) -> None:
         if not self._lineage_repair_undo_stack:
             return
         snapshot = self._lineage_repair_undo_stack.pop()
+        if "frame_only" in snapshot:
+            frame = snapshot["frame_only"]
+            self._sequence_editable_cells_by_index[frame] = copy.deepcopy(snapshot["cells"])
+            self._sequence_selected_cell_by_index[frame] = snapshot["selected"]
+            self._gallery_deleted_source_rows = set(snapshot["deleted"])
+            self._load_sequence_editable_cells(self.current_volume_index)
+            self._mark_initializer_dirty()
+            self._refresh_synced_lineage_state()
+            return
         self._sequence_editable_cells_by_index = copy.deepcopy(snapshot["cells"])
         self._sequence_selected_cell_by_index = dict(snapshot["selected"])
         self._gallery_deleted_source_rows = set(snapshot["deleted"])
@@ -15096,8 +15200,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._show_rotation_mode_feedback("Click a 3D position before pasting", 1300)
             return False
         x, y, z = self._candidate_center(self._last_world_click_position)
-        if self._gallery_result_source is not None:
-            return self._repair_missing_division_from_copy(source, (x, y, z))
+        self._push_geometry_undo()
         prefix = "M" if source.category == "mature" else "P" if source.category == "pre_split" else "C"
         pasted = ManualCell(
             name=f"{prefix}{self._cell_counter:03d}",
@@ -15115,6 +15218,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             notes=source.notes,
             order=len(self.cells) + 1,
         )
+        if self._gallery_result_source is not None:
+            # Plain paste is local geometry, not permission to invent future
+            # daughter tracks. Match it explicitly in the review workspace.
+            self._prepare_new_imported_cell(pasted)
         self._cell_counter += 1
         self.cells.append(pasted)
         self._mark_background_rings_dirty()
@@ -15486,6 +15593,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if repair_result is None or repair_result is True:
                 return
         deleted_name = deleted_cell.name
+        self._push_geometry_undo()
         if self._gallery_result_source is not None and deleted_cell.source_csv_row >= 0:
             self._gallery_deleted_source_rows.add(deleted_cell.source_csv_row)
         del self.cells[self.selected_index]
@@ -15692,6 +15800,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._restore_rotation_locked_cell_state()
             self._cell_to_controls()
             return
+        self._push_geometry_undo()
         cell.x = self.x_spin.value()
         cell.y = self.y_spin.value()
         cell.z = self.z_spin.value()
@@ -15713,6 +15822,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         z_scale = self.z_display_scale()
         if phase == "press" or self._drag_mode is None or self._drag_mode[0] != plane:
+            self._push_geometry_undo()
             self._drag_mode = (plane, self._pick_drag_mode(cell, plane, u, v, z_scale))
 
         mode = self._drag_mode[1]
@@ -15882,6 +15992,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._restore_rotation_locked_cell_state()
             self._cell_to_controls()
             return
+        self._push_geometry_undo()
         cell.x += dx
         cell.y += dy
         cell.z += dz
@@ -15899,6 +16010,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._restore_rotation_locked_cell_state()
             self._cell_to_controls()
             return
+        self._push_geometry_undo()
         cell.a = max(1.0, cell.a + delta)
         cell.b = max(1.0, cell.b + delta)
         cell.c = max(1.0, cell.c + delta * 0.5)
@@ -19975,6 +20087,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._log_napari_error("_attach_control_layer_drag_callback", exc)
 
     def _start_control_drag(self, point_index: int) -> None:
+        self._push_geometry_undo()
         self._dragging_control_point = point_index
         self._drag_update_enabled = True
         self._pending_drag_moved_index = None
@@ -20571,6 +20684,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if axes is None:
             return False
         right_xyz, up_xyz = axes
+        self._push_geometry_undo()
         self._cell_rotation_drag_start_pos = np.asarray(start_pos, dtype=float).reshape(-1)[:2].copy()
         self._cell_rotation_drag_start_matrix = rotation_matrix(self.selected_cell).copy()
         self._cell_rotation_drag_right_xyz = right_xyz
@@ -20914,7 +21028,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if self._lineage_repair_messages:
                 text = self._lineage_repair_messages[-1]
             else:
-                text = "Lineage ready. Copy cell, click missing daughter position, then paste."
+                text = "Lineage ready. Edit geometry here; use synchronized review to repair and reconnect branches."
         else:
             text = f"Lineage repair disabled. {self._gallery_lineage_reason}."
         self.lineage_repair_status.setText(text)
@@ -20927,11 +21041,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         mode = "overwrite"
         descriptions = {
             "overwrite": (
-                "Write all edited frames directly back into the imported CSV file."
+                "Save all edited frames. Choose a new CSV or overwrite the imported file(s). Ctrl/Command+S also saves."
             ),
         }
         button_text = {
-            "overwrite": "Save to imported CSV",
+            "overwrite": "Save edited frames…",
         }
         self.multi_frame_save_description.setText(descriptions[mode])
         self.multi_frame_save_button.setText(button_text[mode])
@@ -21235,6 +21349,40 @@ class InitialStateBuilder(QtWidgets.QWidget):
             result.append("cellAge")
         return result
 
+    def _validate_gallery_lineage_before_save(self) -> None:
+        if not (self._manual_lineage_mode or self._gallery_lineage_editable):
+            return
+        from .manual_lineage import validate_lineage
+        self._store_sequence_editable_cells()
+        validate_lineage(self._sequence_editable_cells_by_index)
+        nodes = {c.source_node_id or c.name for cells in self._sequence_editable_cells_by_index.values() for c in cells}
+        original_nodes = {identity[1] or identity[0] for identity in self._gallery_result_original_identity.values()}
+        for cells in self._sequence_editable_cells_by_index.values():
+            for cell in cells:
+                if cell.source_parent_id in original_nodes and cell.source_parent_id not in nodes:
+                    raise ValueError(f"Track {cell.name!r} still refers to removed mother {cell.source_parent_id!r}. Reconnect or detach its branch before saving. No files were written.")
+        # Rows without a matching TIFF are retained on export, but cannot be
+        # left with stale descendant names after a partial-sequence repair.
+        unmatched = set(self._gallery_row_sources) - set(self._gallery_source_row_frame_index)
+        if unmatched:
+            current = {c.source_csv_row: c for cells in self._sequence_editable_cells_by_index.values() for c in cells if c.source_csv_row >= 0}
+            changed_nodes = set()
+            for row, identity in self._gallery_result_original_identity.items():
+                cell = current.get(row)
+                if cell is None or (cell.source_node_id or cell.name, cell.source_parent_id) != (identity[1] or identity[0], identity[2]):
+                    changed_nodes.add(identity[1] or identity[0])
+            if changed_nodes:
+                metadata = lineage_metadata_for_csv_rows(self._gallery_result_csv_rows)
+                parents = {node: parent for node, parent, _, _ in metadata if parent}
+                for row in unmatched:
+                    node = metadata[row][0]
+                    seen = set()
+                    while node and node not in seen:
+                        if node in changed_nodes:
+                            raise ValueError("This repair also affects CSV rows whose TIFF frames are not loaded. Open the full TIFF sequence before saving so every later descendant can be updated. No files were written.")
+                        seen.add(node)
+                        node = parents.get(node, "")
+
     def _overwrite_gallery_sources(self, modified: list[ManualCell]) -> tuple[int, int, int, Path | None]:
         """Route edits by source provenance, validating all files before writing.
 
@@ -21244,6 +21392,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """
         if self._gallery_source_restore_conflict:
             raise ValueError("A source CSV changed since this recovery draft was created. Source overwrite is blocked to protect its rows.")
+        self._validate_gallery_lineage_before_save()
         changes = {cell.source_csv_row: cell for cell in modified if cell.source_csv_row >= 0}
         deleted = set(self._gallery_deleted_source_rows)
         existing = {cell.source_csv_row: cell for cells in self._sequence_editable_cells_by_index.values()
@@ -21257,6 +21406,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 destinations = {self._gallery_row_sources[row][0]
                     for row, index in self._gallery_source_row_frame_index.items()
                     if row in self._gallery_row_sources and _frame_number_from_path(self.volume_paths[index], index) == cell.frame}
+                if not destinations and len(self._gallery_csv_sources) == 1:
+                    destinations = set(self._gallery_csv_sources)
                 if len(destinations) != 1:
                     raise ValueError(f"Cannot choose a source CSV for new cell {cell.name}; create it in a frame with one imported source.")
                 destination = next(iter(destinations))
@@ -21523,6 +21674,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._gallery_source_restore_conflict:
             raise ValueError("A source changed since recovery. Reload it before merging.")
         self._store_sequence_editable_cells()
+        self._validate_gallery_lineage_before_save()
         self._assign_gallery_lineage_ages()
         fields: list[str] = []
         for source, (expected_fields, expected_rows) in self._gallery_csv_sources.items():
@@ -21611,10 +21763,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return
         match = re.search(r"pos\d+", str(self.volume_source_path or self.volume_path or ""), re.IGNORECASE)
         dataset = match.group().lower() if match else "dataset"
-        default = next(iter(self._gallery_csv_sources)).parent / f"f{min(loaded_frames)}~{max(loaded_frames)}_{dataset}.csv"
+        source = next(iter(self._gallery_csv_sources))
+        default = source.with_name(source.stem + "_corrected.csv") if len(self._gallery_csv_sources) == 1 else source.parent / f"f{min(loaded_frames)}~{max(loaded_frames)}_{dataset}.csv"
+        stem, suffix = default.stem, 2
+        while default.exists():
+            default = default.with_name(f"{stem}_{suffix}.csv")
+            suffix += 1
         answer = QtWidgets.QMessageBox.question(
             self._synced_review_window or self, "Save multi-frame lineage",
-            f"Merge all imported GT files into one new CSV?\nSuggested name: {default.name}\n\nYes: save one new merged file, keeping originals unchanged.\nNo: update each original CSV with its own cells.\nCancel: keep editing without saving.",
+            f"Save all frame edits and lineage to a NEW CSV?\nSuggested name: {default.name}\n\nYes: save a new file (merge multiple sources), keeping originals unchanged.\nNo: overwrite the imported file(s).\nCancel: keep editing without saving.",
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No | QtWidgets.QMessageBox.Cancel,
             QtWidgets.QMessageBox.Yes,
         )
@@ -21623,7 +21780,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if answer == QtWidgets.QMessageBox.No:
             self.save_multi_frame_gt(_confirmed=True)
             return
-        selected = choose_save_file(self._synced_review_window or self, "Save merged lineage CSV", "merged_lineage", default, "CSV files (*.csv)")
+        location = QtWidgets.QMessageBox.question(
+            self._synced_review_window or self, "New CSV location",
+            f"Use the default folder and filename?\n{default}\n\nYes: use this path.\nNo: choose a folder and filename yourself.",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No | QtWidgets.QMessageBox.Cancel,
+            QtWidgets.QMessageBox.Yes,
+        )
+        if location == QtWidgets.QMessageBox.Cancel:
+            return
+        selected = str(default) if location == QtWidgets.QMessageBox.Yes else choose_save_file(self._synced_review_window or self, "Save merged lineage CSV", "merged_lineage", default, "CSV files (*.csv)")
         if not selected:
             return
         try:
@@ -21643,7 +21808,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtWidgets.QMessageBox.information(self._synced_review_window or self, "Lineage saved", f"Saved {target}\nOriginal CSV files were not changed.")
 
     def save_multi_frame_gt(self, *, _confirmed: bool = False) -> None:
-        if self._manual_lineage_mode and not _confirmed:
+        if self._gallery_result_source is not None and not _confirmed:
             self.save_synced_review_csv()
             return
         if self._gallery_result_source is None:
@@ -21702,6 +21867,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._append_auto_log("Multi frame GT save completed. " + " ".join(result_lines))
 
     def save_csv(self) -> None:
+        if self._gallery_result_source is not None:
+            self.save_multi_frame_gt()
+            return
         if not self.cells:
             QtWidgets.QMessageBox.information(self, "No cells", "No manual cells to save.")
             return

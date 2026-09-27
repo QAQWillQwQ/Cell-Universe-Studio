@@ -139,7 +139,7 @@ class SyncedLineageSaveTests(unittest.TestCase):
         originals = [path.read_bytes() for path in paths]
         self.editor.synced_review_link(0, 0, 1, [0, 1])
         target = self.root / "f1~2_pos0.csv"
-        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes), patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)) as chooser, patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error:
+        with patch.object(QtWidgets.QMessageBox, "question", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]), patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)) as chooser, patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error:
             self.editor.save_synced_review_csv()
         error.assert_not_called()
         self.assertIn("f1~2_pos0.csv", str(chooser.call_args))
@@ -214,7 +214,7 @@ class SyncedLineageSaveTests(unittest.TestCase):
         paths = self.imported_pair()
         originals = [path.read_bytes() for path in paths]
         for answer in (QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Yes):
-            with self.subTest(answer=answer), patch.object(QtWidgets.QMessageBox, "question", return_value=answer), patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=""), patch.object(self.editor, "_atomic_write_csv_rows") as write:
+            with self.subTest(answer=answer), patch.object(QtWidgets.QMessageBox, "question", side_effect=[answer, QtWidgets.QMessageBox.No]), patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=""), patch.object(self.editor, "_atomic_write_csv_rows") as write:
                 self.editor.save_synced_review_csv()
             write.assert_not_called()
         self.assertEqual([path.read_bytes() for path in paths], originals)
