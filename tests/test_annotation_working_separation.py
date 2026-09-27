@@ -207,6 +207,53 @@ class AnnotationWorkingTests(unittest.TestCase):
         self.assertIs(e.cells[0], auto)
         self.assertEqual(e.cells[0].x, 14.5)
 
+    def test_open_dataset_without_cell_edits_never_writes_recovery(self):
+        e = self.editor
+        e.volume = __import__('numpy').zeros((4, 8, 8), dtype='uint16')
+        e._mark_initializer_dirty(immediate=True)
+        self.assertFalse(e._initializer_recovery_path().exists())
+        self.assertFalse(e._manual_cell_edits_pending)
+
+    def test_real_unsaved_cell_has_explicit_recovery_summary(self):
+        _gt, auto = self.import_both()
+        e = self.editor
+        e._working_saved_fingerprints[0] = e._working_frame_fingerprint(e.cells)
+        auto.x += 1
+        e._mark_initializer_dirty(immediate=True)
+        payload = __import__('json').loads(e._initializer_recovery_path().read_text())
+        self.assertEqual(payload['version'], 2)
+        self.assertEqual(payload['recovery_changes'], {
+            # import_both deliberately changes one GT cell too.
+            'editable_cells': 2, 'deleted_cells': 0, 'edited_frames': 1,
+        })
+
+    def test_legacy_zero_cell_draft_is_silently_discarded(self):
+        e = self.editor
+        draft = e._initializer_recovery_path()
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_text(__import__('json').dumps({
+            'version': 1, 'saved_at': 'old', 'cells': [],
+            'working_cells_by_index': {'0': [], '5': []},
+            'working_saved_fingerprints': {},
+            'gallery_deleted_source_rows': [],
+        }))
+        e.show()
+        e._recovery_prompt_handled = False
+        with patch.object(QtWidgets.QMessageBox, 'exec_') as prompt:
+            e._offer_initializer_recovery()
+        prompt.assert_not_called()
+        self.assertFalse(draft.exists())
+
+    def test_prompt_uses_total_unsaved_changes_not_current_empty_frame(self):
+        summary = self.editor._recovery_change_summary({
+            'version': 2, 'cells': [],
+            'recovery_changes': {
+                'editable_cells': 3, 'deleted_cells': 1, 'edited_frames': 2,
+            },
+        })
+        self.assertEqual(summary['editable_cells'], 3)
+        self.assertEqual(summary['deleted_cells'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

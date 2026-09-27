@@ -270,7 +270,7 @@ SEQUENCE_PREVIEW_CACHE_SIZE = 128
 SEQUENCE_PREVIEW_CACHE_BUDGET_BYTES = 128 * 1024 * 1024
 SEQUENCE_PREVIEW_PREFETCH_COUNT = 3
 SEQUENCE_PREVIEW_LAYER_NAME = "sequence playback preview"
-INITIALIZER_RECOVERY_VERSION = 1
+INITIALIZER_RECOVERY_VERSION = 2
 # Keep drag and rotation drawing on the fast path.  Edits become dirty right
 # away, then the small recovery JSON is written once interaction has been idle
 # briefly instead of being written for every mouse-move event.
@@ -8372,9 +8372,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _initializer_recovery_payload(self) -> dict[str, object] | None:
         """Create a compact snapshot without ever copying TIFF voxel data."""
-        if not self.cells and self.volume is None:
-            return None
         self._store_sequence_editable_cells()
+        dirty_working_frames = {
+            int(index): frame_cells
+            for index, frame_cells in self._working_cells_by_index.items()
+            if self._working_frame_fingerprint(frame_cells)
+            != self._working_saved_fingerprints.get(int(index), "[]")
+        }
+        modified_gt_by_frame = (
+            self._modified_gallery_cells_by_index()
+            if self._gallery_result_source is not None
+            else {}
+        )
+        deleted_gt_rows = len(self._gallery_deleted_source_rows)
+        changed_cell_count = sum(map(len, dirty_working_frames.values())) + sum(
+            map(len, modified_gt_by_frame.values())
+        )
+        changed_frame_count = len(
+            set(dirty_working_frames).union(modified_gt_by_frame)
+        )
+        if not changed_cell_count and not deleted_gt_rows:
+            return None
         display = {
             "colormap": self.colormap_combo.currentText(),
             "shell_opacity": float(self.ellipsoid_opacity.value()),
@@ -8436,6 +8454,56 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "gallery_deleted_source_rows": sorted(self._gallery_deleted_source_rows),
             "lineage_repair_messages": list(self._lineage_repair_messages),
             "manual_lineage_mode": self._manual_lineage_mode,
+            "recovery_changes": {
+                "editable_cells": changed_cell_count,
+                "deleted_cells": deleted_gt_rows,
+                "edited_frames": changed_frame_count,
+            },
+        }
+
+    @staticmethod
+    def _recovery_change_summary(payload: object) -> dict[str, int] | None:
+        """Return actionable unsaved work, or None for an empty stale draft."""
+        if not isinstance(payload, dict):
+            return None
+        changes = payload.get("recovery_changes")
+        if isinstance(changes, dict):
+            try:
+                summary = {
+                    "editable_cells": max(0, int(changes.get("editable_cells", 0))),
+                    "deleted_cells": max(0, int(changes.get("deleted_cells", 0))),
+                    "edited_frames": max(0, int(changes.get("edited_frames", 0))),
+                }
+            except (TypeError, ValueError):
+                return None
+            return summary if summary["editable_cells"] or summary["deleted_cells"] else None
+
+        # Version 1 stored every visited frame, including empty frames and
+        # already-saved Auto Detect results. Only a current cell list or a
+        # working frame that differs from its saved fingerprint is recoverable.
+        current = payload.get("cells")
+        current_count = len(current) if isinstance(current, list) else 0
+        deleted = payload.get("gallery_deleted_source_rows")
+        deleted_count = len(deleted) if isinstance(deleted, list) else 0
+        dirty_working_count = 0
+        dirty_frames = 0
+        working = payload.get("working_cells_by_index")
+        saved = payload.get("working_saved_fingerprints")
+        if isinstance(working, dict) and isinstance(saved, dict):
+            for raw_index, rows in working.items():
+                if not isinstance(rows, list) or not rows:
+                    continue
+                fingerprint = json.dumps(rows, sort_keys=True)
+                if fingerprint != saved.get(str(raw_index), saved.get(raw_index, "[]")):
+                    dirty_working_count += len(rows)
+                    dirty_frames += 1
+        editable = max(current_count, dirty_working_count)
+        if not editable and not deleted_count:
+            return None
+        return {
+            "editable_cells": editable,
+            "deleted_cells": deleted_count,
+            "edited_frames": max(dirty_frames, 1 if editable or deleted_count else 0),
         }
 
     def _initializer_recovery_fingerprint(self) -> str:
@@ -8500,9 +8568,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return False
         if not self._has_unsaved_initializer_changes():
             self._initializer_dirty_pending = False
+            if self._manual_cell_edits_pending and self._initializer_recovery_payload() is None:
+                self._manual_cell_edits_pending = False
             return False
         payload = self._initializer_recovery_payload()
         if payload is None:
+            self._initializer_dirty_pending = False
+            self._manual_cell_edits_pending = False
             return False
         fingerprint = json.dumps(
             payload,
@@ -8625,10 +8697,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             payload = json.loads(path.read_text(encoding="utf-8"))
             if (
                 not isinstance(payload, dict)
-                or int(payload.get("version", -1)) != INITIALIZER_RECOVERY_VERSION
+                or int(payload.get("version", -1)) not in (1, INITIALIZER_RECOVERY_VERSION)
                 or not isinstance(payload.get("cells"), list)
             ):
                 raise ValueError("The recovery file has no readable cell data.")
+            summary = self._recovery_change_summary(payload)
+            if summary is None:
+                self._remove_initializer_recovery_draft()
+                self._recovery_prompt_handled = True
+                return
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
             self._log_napari_error("read_initializer_recovery_draft", exc)
             return
@@ -8641,9 +8718,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             dialog.setIcon(QtWidgets.QMessageBox.Question)
             dialog.setWindowTitle("Recover unsaved Initializer work")
             dialog.setText("An unsaved Initializer recovery copy was found.")
+            change_text = f"{summary['editable_cells']} unsaved editable cell(s)"
+            if summary["deleted_cells"]:
+                change_text += f" and {summary['deleted_cells']} unsaved deletion(s)"
             dialog.setInformativeText(
-                f"Saved {saved_at}. It contains {len(payload['cells'])} editable cell(s), "
-                "their 3D geometry, calibration, and TIFF location."
+                f"Saved {saved_at}. It contains {change_text} across "
+                f"{summary['edited_frames']} edited frame(s), with their 3D geometry and TIFF location."
             )
             restore_button = dialog.addButton("Restore work", QtWidgets.QMessageBox.AcceptRole)
             discard_button = dialog.addButton("Discard recovery copy", QtWidgets.QMessageBox.DestructiveRole)
@@ -8659,7 +8739,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def show_recovery_drafts(self) -> None:
         folder = self._initializer_recovery_path().parent
         files = sorted(folder.glob("initializer_unsaved_*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
-        if not files:
+        valid_files: list[tuple[Path, dict[str, object]]] = []
+        for path in files:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                if self._recovery_change_summary(payload) is None:
+                    path.unlink(missing_ok=True)
+                    continue
+                valid_files.append((path, payload))
+            except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                continue
+        if not valid_files:
             QtWidgets.QMessageBox.information(self, "Recovery drafts", "No recovery drafts are available.")
             return
         dialog = QtWidgets.QDialog(self)
@@ -8667,9 +8757,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.resize(620, 360)
         layout = QtWidgets.QVBoxLayout(dialog)
         listing = QtWidgets.QListWidget(dialog)
-        for path in files:
+        for path, payload in valid_files:
             try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
                 source = Path(str(payload.get("source_path", ""))).stem or "Untitled dataset"
                 frame = payload.get("frame_index", payload.get("frame", "?"))
                 saved = str(payload.get("saved_at", ""))[:19].replace("T", " ")
