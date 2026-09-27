@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -6262,6 +6263,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_row_sources: dict[int, tuple[Path, int]] = {}
         self._gallery_source_restore_conflict = False
         self._gt_annotation_visible = True
+        self._editing_source: str | None = None
+        self._working_cells_by_index: dict[int, list[ManualCell]] = {}
+        self._working_selected_by_index: dict[int, int] = {}
+        self._working_undo_stack: list[dict[str, object]] = []
+        self._working_saved_fingerprints: dict[int, str] = {}
         self._gallery_result_frame_indices: tuple[int, ...] = ()
         self._gallery_result_csv_fieldnames: list[str] = []
         self._gallery_result_csv_rows: list[dict[str, str]] = []
@@ -7189,7 +7195,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QSizePolicy.Fixed,
         )
         self.close_annotation_source_button.setToolTip(
-            "Unload imported GT centers and ellipsoid shells from this dataset"
+            "Hide imported GT without changing Auto Detect or manual cells"
         )
         self.close_annotation_source_button.clicked.connect(self.close_annotation_source)
         annotation_source_row.addWidget(self.annotation_source_path, 1)
@@ -7212,6 +7218,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         auto_layout.addWidget(self.auto_config_status)
         auto_layout.addWidget(self.annotation_match_checkbox)
         auto_layout.addLayout(annotation_source_row)
+        self.clear_annotations_button = QtWidgets.QPushButton("Clear annotations")
+        self.clear_annotations_button.clicked.connect(self.clear_annotations)
+        self.editing_source_combo = QtWidgets.QComboBox()
+        self.editing_source_combo.addItem("Edit Auto Detect / manual cells", "working")
+        self.editing_source_combo.addItem("Edit imported GT", "annotations")
+        self.editing_source_combo.currentIndexChanged.connect(self._editing_source_changed)
+        source_controls = QtWidgets.QHBoxLayout()
+        source_controls.addWidget(self.editing_source_combo, 1)
+        source_controls.addWidget(self.clear_annotations_button)
+        auto_layout.addLayout(source_controls)
         auto_layout.addWidget(self.annotation_source_status)
         auto_layout.addLayout(auto_button_row)
         self.auto_detection_overlay_body = auto_group.body
@@ -7335,7 +7351,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         multi_save_layout = QtWidgets.QVBoxLayout(self.multi_frame_save_widget)
         multi_save_layout.setContentsMargins(8, 7, 8, 7)
         multi_save_layout.setSpacing(6)
-        multi_title = QtWidgets.QLabel("Multi frame GT save")
+        multi_title = QtWidgets.QLabel("Imported GT save")
         multi_title.setStyleSheet("font-weight: 650;")
         self.multi_frame_save_source_label = QtWidgets.QLabel("")
         self.multi_frame_save_source_label.setObjectName("MutedLabel")
@@ -7624,6 +7640,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         overlay_auto_layout.addWidget(self.overlay_auto_config_status)
         overlay_auto_layout.addWidget(self.overlay_annotation_match_checkbox)
         overlay_auto_layout.addLayout(overlay_annotation_row)
+        self.overlay_editing_source_combo = QtWidgets.QComboBox()
+        self.overlay_editing_source_combo.addItem("Edit Auto Detect / manual cells", "working")
+        self.overlay_editing_source_combo.addItem("Edit imported GT", "annotations")
+        self.overlay_editing_source_combo.currentIndexChanged.connect(
+            lambda _index: self._switch_editing_source(self.overlay_editing_source_combo.currentData())
+        )
+        self.overlay_clear_annotations_button = QtWidgets.QPushButton("Clear annotations")
+        self.overlay_clear_annotations_button.clicked.connect(self.clear_annotations)
+        overlay_source_controls = QtWidgets.QHBoxLayout()
+        overlay_source_controls.addWidget(self.overlay_editing_source_combo, 1)
+        overlay_source_controls.addWidget(self.overlay_clear_annotations_button)
+        overlay_auto_layout.addLayout(overlay_source_controls)
         overlay_auto_layout.addWidget(self.overlay_annotation_status)
         overlay_auto_layout.addLayout(overlay_action_row)
         self.auto_detection_overlay_section.expandedChanged.connect(
@@ -8346,9 +8374,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """Create a compact snapshot without ever copying TIFF voxel data."""
         if not self.cells and self.volume is None:
             return None
-        if self._gallery_result_source is not None:
-            self._sequence_editable_cells_by_index[self.current_volume_index] = self.cells
-            self._sequence_selected_cell_by_index[self.current_volume_index] = self.selected_index
+        self._store_sequence_editable_cells()
         display = {
             "colormap": self.colormap_combo.currentText(),
             "shell_opacity": float(self.ellipsoid_opacity.value()),
@@ -8383,6 +8409,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 else None
             ),
             "cells": [asdict(cell) for cell in self.cells],
+            "editing_source": "annotations" if self._editing_annotations() else "working",
+            "working_cells_by_index": {
+                str(index): [asdict(cell) for cell in cells]
+                for index, cells in self._working_cells_by_index.items()
+            },
+            "working_saved_fingerprints": dict(self._working_saved_fingerprints),
+            "gallery_source_snapshots": {
+                str(path): snapshot for path, snapshot in self._gallery_csv_sources.items()
+            },
             "gallery_result_source": (
                 str(self._gallery_result_source)
                 if self._gallery_result_source is not None
@@ -8675,6 +8710,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _restore_initializer_recovery(self, payload: dict[str, object]) -> None:
         """Restore geometry first, and reload the former TIFF sequence when available."""
+        if "editing_source" not in payload:
+            payload = copy.deepcopy(payload)
+            def legacy_working(row):
+                return (row.get("source_csv_row", -1) < 0
+                        and row.get("source_template_csv_row", -1) < 0
+                        and str(row.get("notes", "")).startswith(AUTO_DETECT_NOTE))
+            working = {}
+            for index, rows in payload.get("sequence_cells_by_index", {}).items():
+                detected = [row for row in rows if legacy_working(row)]
+                if detected:
+                    working[index] = detected
+                    payload["sequence_cells_by_index"][index] = [row for row in rows if not legacy_working(row)]
+            current = [row for row in payload.get("cells", []) if legacy_working(row)]
+            if current:
+                working[str(payload.get("current_volume_index", 0))] = current
+                payload["cells"] = current
+                payload["editing_source"] = "working"
+            payload["working_cells_by_index"] = working
         self._recovery_restore_in_progress = True
         unavailable_source = False
         try:
@@ -8709,14 +8762,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
             recovered_sequence = payload.get("sequence_cells_by_index", {})
             recovered_selection = payload.get("sequence_selected_by_index", {})
+            snapshots = payload.get("gallery_source_snapshots", {})
             if (
                 gallery_source is not None
-                and gallery_source.is_file()
+                and (gallery_source.is_file() or str(gallery_source) in snapshots)
                 and self.volume_paths
             ):
                 saved_sources = payload.get("gallery_result_sources", [])
                 self.load_gallery_result_cells_csv(
-                    [Path(str(path)) for path in saved_sources] if saved_sources else gallery_source
+                    [Path(str(path)) for path in saved_sources] if saved_sources else gallery_source,
+                    _recovery_snapshots=snapshots,
                 )
                 saved_fingerprints = payload.get("gallery_source_fingerprints")
                 self._gallery_source_restore_conflict = bool(
@@ -8812,8 +8867,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     int(display.get("center_size", self._center_point_size_value()))
                 )
 
-            if self._gallery_result_source is None:
+            working = payload.get("working_cells_by_index", {})
+            self._working_cells_by_index = {
+                int(index): [self._manual_cell_from_recovery_row(row) for row in cells]
+                for index, cells in working.items()
+            }
+            self._working_saved_fingerprints = {
+                int(index): str(value) for index, value in payload.get("working_saved_fingerprints", {}).items()
+            }
+            self._editing_source = payload.get("editing_source")
+            if self._gallery_result_source is None or self._editing_source == "working":
+                self._editing_source = "working"
                 self.cells = restored_cells
+                self._working_cells_by_index[self.current_volume_index] = self.cells
+            self._refresh_editing_source_controls()
+            self._refresh_multi_frame_save_visibility()
             self._cell_counter = (
                 len([cell for cell in self.cells if cell.category != "split"]) + 1
             )
@@ -9713,7 +9781,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
         if ctrl_like and key == QtCore.Qt.Key_S:
             if not event.isAutoRepeat():
-                self.save_multi_frame_gt() if self._gallery_result_source is not None else self.save_csv()
+                self.save_csv()
             return True
         if ctrl_like and key == QtCore.Qt.Key_Z and not isinstance(QtWidgets.QApplication.focusWidget(), (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)):
             if not event.isAutoRepeat():
@@ -10219,6 +10287,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         from .synced_review import SynchronizedReviewWindow
 
         self._stop_sequence_playback()
+        if self._gallery_result_source is not None:
+            self._switch_editing_source("annotations")
         self._store_sequence_editable_cells()
         if self._gallery_result_source is not None:
             self._push_lineage_repair_undo()
@@ -10310,10 +10380,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def undo_synced_review_link(self) -> None:
         self.undo_last_lineage_repair()
-        self._lineage_columns_need_save = True
-        self._refresh_synced_lineage_state()
+        if self._editing_annotations():
+            self._lineage_columns_need_save = True
+            self._refresh_synced_lineage_state()
 
     def edit_synced_review_frame(self, frame: int, index: int = 0) -> None:
+        if self._gallery_result_source is not None:
+            self._switch_editing_source("annotations")
         review = self._synced_review_window
         if review is not None:
             pane = next((p for p in review.panes if p.frame_index == frame), None)
@@ -10402,6 +10475,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._stop_control_drag()
         self._stop_sequence_playback(restore_full=False)
         self._sequence_load_generation += 1
+        self._working_cells_by_index.clear()
+        self._working_selected_by_index.clear()
+        self._working_undo_stack.clear()
+        self._working_saved_fingerprints.clear()
+        self._editing_source = None
+        self._refresh_editing_source_controls()
         self._sequence_preview_session += 1
         self._sequence_frame_request_timer.stop()
         self._sequence_thread_pool.clear()
@@ -11173,7 +11252,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 for path, snapshot in self._gallery_csv_sources.items()}
 
     def load_gallery_result_cells_csv(
-        self, source: Path | str | list[Path], *, append: bool = False, allow_empty: bool = False
+        self, source: Path | str | list[Path], *, append: bool = False, allow_empty: bool = False,
+        _recovery_snapshots: dict | None = None,
     ) -> int:
         sources = source if isinstance(source, list) else [source]
         paths = list(dict.fromkeys(Path(item).expanduser().resolve(strict=False) for item in sources))
@@ -11183,19 +11263,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for path in paths:
             if append and path in self._gallery_csv_sources:
                 continue
-            parsed = result_cells_from_csv_for_sequence(path, self.volume_paths, self.z_display_scale(), allow_empty=allow_empty)
-            with path.open(newline="", encoding="utf-8-sig") as handle:
-                reader = csv.DictReader(handle)
-                fields = list(reader.fieldnames or ())
-                rows = [dict(row) for row in reader]
+            if not path.is_file() and _recovery_snapshots and str(path) in _recovery_snapshots:
+                fields, rows = _recovery_snapshots[str(path)]
+                # Use the normal parser with the original basename. Only a
+                # temporary copy is materialized; never recreate a renamed GT.
+                with tempfile.TemporaryDirectory(prefix="studio-gt-recovery-") as folder:
+                    snapshot_path = Path(folder) / path.name
+                    self._atomic_write_csv_rows(snapshot_path, fields, rows)
+                    parsed = result_cells_from_csv_for_sequence(snapshot_path, self.volume_paths, self.z_display_scale(), allow_empty=allow_empty)
+            else:
+                parsed = result_cells_from_csv_for_sequence(path, self.volume_paths, self.z_display_scale(), allow_empty=allow_empty)
+                with path.open(newline="", encoding="utf-8-sig") as handle:
+                    reader = csv.DictReader(handle)
+                    fields = list(reader.fieldnames or ())
+                    rows = [dict(row) for row in reader]
             pending.append((path, parsed, fields, rows))
         if not pending:
             return 0
         retaining = append and self._gallery_result_source is not None
-        was_dirty = retaining and self._manual_cell_edits_pending
-        if retaining:
-            self._store_sequence_editable_cells()
-        else:
+        was_dirty = self._manual_cell_edits_pending
+        self._store_sequence_editable_cells()
+        if not retaining:
             self._clear_gallery_result_cells()
         grouped = self._sequence_editable_cells_by_index
         cells = []
@@ -11280,6 +11368,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             time_index: self._sequence_selected_cell_by_index.get(time_index, 0)
             for time_index, frame_cells in grouped.items() if frame_cells
         }
+        self._editing_source = "annotations"
+        self._refresh_editing_source_controls()
         self._load_sequence_editable_cells(self.current_volume_index)
         self._append_auto_log(
             "GT playback uses full resolution on demand with a bounded nearby-frame cache."
@@ -11405,19 +11495,49 @@ class InitialStateBuilder(QtWidgets.QWidget):
             f"about {required_bytes / (1024 ** 2):.0f} MB without downsampling."
         )
 
-    def _store_sequence_editable_cells(self) -> None:
-        if self._gallery_result_source is None:
+    def _editing_annotations(self) -> bool:
+        return self._gallery_result_source is not None and self._editing_source != "working"
+
+    def _editing_source_changed(self, _index: int = -1) -> None:
+        self._switch_editing_source(self.editing_source_combo.currentData())
+
+    def _switch_editing_source(self, source: str) -> None:
+        if source == "annotations" and self._gallery_result_source is None:
+            self._refresh_editing_source_controls()
             return
-        self._sequence_editable_cells_by_index[self.current_volume_index] = self.cells
-        self._sequence_selected_cell_by_index[self.current_volume_index] = self.selected_index
+        self._store_sequence_editable_cells()
+        self._editing_source = source
+        self._load_sequence_editable_cells(self.current_volume_index)
+        self._refresh_multi_frame_save_visibility()
+        self._refresh_editing_source_controls()
+        if self.napari_viewer is not None:
+            self._sync_napari_cells()
+
+    def _refresh_editing_source_controls(self) -> None:
+        source = "annotations" if self._editing_annotations() else "working"
+        for name in ("editing_source_combo", "overlay_editing_source_combo"):
+            combo = getattr(self, name, None)
+            if combo is not None:
+                combo.blockSignals(True)
+                combo.setCurrentIndex(combo.findData(source))
+                combo.model().item(1).setEnabled(self._gallery_result_source is not None)
+                combo.blockSignals(False)
+
+    def _store_sequence_editable_cells(self) -> None:
+        if self._editing_annotations():
+            self._sequence_editable_cells_by_index[self.current_volume_index] = self.cells
+            self._sequence_selected_cell_by_index[self.current_volume_index] = self.selected_index
+        else:
+            self._working_cells_by_index[self.current_volume_index] = self.cells
+            self._working_selected_by_index[self.current_volume_index] = self.selected_index
 
     def _load_sequence_editable_cells(self, index: int) -> None:
-        if self._gallery_result_source is None:
-            return
         self._stop_control_drag()
         self._set_cell_rotation_mode(False, show_feedback=False)
-        self.cells = self._sequence_editable_cells_by_index.setdefault(int(index), [])
-        selected = self._sequence_selected_cell_by_index.get(int(index), 0 if self.cells else -1)
+        grouped = self._sequence_editable_cells_by_index if self._editing_annotations() else self._working_cells_by_index
+        selection = self._sequence_selected_cell_by_index if self._editing_annotations() else self._working_selected_by_index
+        self.cells = grouped.setdefault(int(index), [])
+        selected = selection.get(int(index), 0 if self.cells else -1)
         # Keep the same Napari Shapes layer alive while playing. Replacing its
         # small data array is much cheaper than deleting and recreating a GPU
         # backed layer for every frame.
@@ -12183,11 +12303,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """Discard the old GT only when its CSV is replaced or dataset changes."""
 
         self._stop_sequence_playback(restore_full=False)
+        self._store_sequence_editable_cells()
         self._clear_gallery_result_cells()
+        self._clear_gallery_ground_truth(clear_editable=False)
         self._clear_segmentation_ground_truth()
-        self.cells.clear()
-        self.selected_index = -1
-        self.cell_list.clear()
+        self._editing_source = "working"
+        self._load_sequence_editable_cells(self.current_volume_index)
         self._mark_background_rings_dirty()
         self._annotation_source = None
         self.annotation_source_path.clear()
@@ -12201,7 +12322,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.settings.sync()
         self._update_annotation_source_status()
         self._refresh_gt_visibility_button()
+        self._refresh_editing_source_controls()
+        self._refresh_multi_frame_save_visibility()
         self.sync_napari()
+        if self._synced_review_window is not None:
+            self._synced_review_window.refresh_cells()
+
+    def clear_annotations(self) -> None:
+        answer = QtWidgets.QMessageBox.question(
+            self, "Clear imported annotations",
+            "Unload imported annotations and their unsaved GT edits?\n"
+            "Auto Detect and manual cells are kept. No CSV files are deleted.",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
+            QtWidgets.QMessageBox.Cancel,
+        )
+        if answer == QtWidgets.QMessageBox.Yes:
+            self._unload_annotation_source()
+            self._mark_initializer_dirty()
 
     def close_annotation_source(self) -> None:
         """Toggle GT drawing without unloading its CSV data or unsaved edits."""
@@ -12218,7 +12355,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_background_rings_dirty()
         self._sync_gallery_ground_truth_layer()
         self._sync_segmentation_ground_truth_layer()
-        self._sync_napari_cells()
+        if self.napari_viewer is not None:
+            self._sync_napari_cells()
 
     def _refresh_gt_visibility_button(self) -> None:
         if not hasattr(self, "close_annotation_source_button"):
@@ -12230,9 +12368,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         visible = has_gt and self._gt_annotation_visible
         self.close_annotation_source_button.setEnabled(has_gt)
+        for name in ("clear_annotations_button", "overlay_clear_annotations_button"):
+            if hasattr(self, name):
+                getattr(self, name).setEnabled(has_gt)
         self.close_annotation_source_button.setText("Close GT" if visible else "Show GT")
         action = "Hide imported GT drawing" if visible else "Show imported GT drawing"
         self.close_annotation_source_button.setToolTip(action)
+        self._refresh_editing_source_controls()
         if hasattr(self, "overlay_gt_visibility_button"):
             self.overlay_gt_visibility_button.setEnabled(has_gt)
             self.overlay_gt_visibility_button.setText("Close GT" if visible else "Show GT")
@@ -13792,7 +13934,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _import_auto_detect_csv(self, path: Path) -> int:
         frame = self.frame_spin.value()
         imported: list[ManualCell] = []
-        existing_names = {cell.name for cell in self.cells if not self._is_auto_detected_cell(cell)}
+        working = self._working_cells_by_index.get(self.current_volume_index, []) if self._editing_annotations() else self.cells
+        existing_names = {cell.name for cell in working if not self._is_auto_detected_cell(cell)}
         started = time.perf_counter()
         self._update_busy_dialog("Parsing the complete Cell Lumen CSV...")
         with path.open("r", newline="", encoding="utf-8-sig") as handle:
@@ -13959,11 +14102,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"Created {selected_index}/{len(selected_rows)} editable ellipsoids..."
                 )
 
+        # Only commit the workspace switch after the whole result parsed.
+        # Imported GT lives in its own per-frame map, even at the same frame.
+        self._switch_editing_source("working")
         self.cells = [cell for cell in self.cells if not self._is_auto_detected_cell(cell)]
         start_index = len(self.cells)
         for offset, cell in enumerate(imported):
             cell.order = start_index + offset + 1
         self.cells.extend(imported)
+        self._store_sequence_editable_cells()
         self._mark_background_rings_dirty()
         self._reload_list(select=start_index if imported else min(self.selected_index, len(self.cells) - 1), refresh=False)
         self._append_auto_log(
@@ -14551,9 +14698,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.auto_process is not None and self.auto_process.state() != QtCore.QProcess.NotRunning:
             QtWidgets.QMessageBox.information(self, "Auto detection running", "Wait for Cell Lumen to finish before cleaning results.")
             return
-        before = len(self.cells)
-        self.cells = [cell for cell in self.cells if not self._is_auto_detected_cell(cell)]
-        removed = before - len(self.cells)
+        self._store_sequence_editable_cells()
+        working = self._working_cells_by_index.get(self.current_volume_index, [])
+        remaining = [cell for cell in working if not self._is_auto_detected_cell(cell)]
+        removed = len(working) - len(remaining)
+        self._working_cells_by_index[self.current_volume_index] = remaining
+        if not self._editing_annotations():
+            self.cells = remaining
         self._annotation_labels = np.empty((0,), dtype=np.int64)
         self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
         self._annotation_mask_path = None
@@ -14565,6 +14716,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_background_rings_dirty()
         self._reload_list(select=min(self.selected_index, len(self.cells) - 1))
         self._append_auto_log(f"Cleaned {removed} auto detected cells.")
+        if removed:
+            self._mark_initializer_dirty()
 
     def load_initial_csv(self, path: Path) -> None:
         loaded: list[ManualCell] = []
@@ -14780,14 +14933,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             replacement_name="Importing an Initial CSV"
         ):
             return
+        was_dirty = self._manual_cell_edits_pending
+        self._switch_editing_source("working")
         self.cells = loaded
+        self._store_sequence_editable_cells()
+        self._working_saved_fingerprints[self.current_volume_index] = self._working_frame_fingerprint(self.cells)
         self._cell_counter = len([cell for cell in loaded if cell.category != "split"]) + 1
         self._pair_counter = max(1, len([cell for cell in loaded if cell.category == "split"]) // 2 + 1)
         self._mark_background_rings_dirty()
         self._reload_list(select=0 if self.cells else -1)
         # An imported CSV becomes the new clean editing baseline, while any
         # separately preserved crash recovery copy remains available.
-        self._mark_initializer_saved(clear_recovery_draft=False)
+        if not was_dirty:
+            self._mark_initializer_saved(clear_recovery_draft=False)
 
     def add_cell_or_pair(self) -> None:
         if self.volume is None:
@@ -14872,6 +15030,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_initializer_dirty()
 
     def _prepare_new_imported_cell(self, cell: ManualCell) -> None:
+        if not self._editing_annotations():
+            return
         if self._gallery_result_source is None:
             return
         occupied = {str(c.source_node_id or c.name) for cells in self._sequence_editable_cells_by_index.values() for c in cells}
@@ -14940,7 +15100,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             del self._lineage_repair_undo_stack[0]
 
     def _push_geometry_undo(self) -> None:
-        if self._gallery_result_source is None:
+        if not self._editing_annotations():
+            self._working_undo_stack.append({"frame": self.current_volume_index,
+                "cells": copy.deepcopy(self.cells), "selected": self.selected_index})
+            del self._working_undo_stack[:-12]
             return
         # A drag only changes one frame: do not duplicate 171 frames in RAM.
         self._lineage_repair_undo_stack.append({
@@ -14951,6 +15114,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             del self._lineage_repair_undo_stack[0]
 
     def undo_last_lineage_repair(self) -> None:
+        if not self._editing_annotations():
+            if self._working_undo_stack:
+                snapshot = self._working_undo_stack.pop()
+                frame = snapshot["frame"]
+                self._working_cells_by_index[frame] = snapshot["cells"]
+                self._working_selected_by_index[frame] = snapshot["selected"]
+                self._load_sequence_editable_cells(self.current_volume_index)
+                self._mark_initializer_dirty()
+                self.refresh_views()
+            return
         if not self._lineage_repair_undo_stack:
             return
         snapshot = self._lineage_repair_undo_stack.pop()
@@ -15218,7 +15391,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             notes=source.notes,
             order=len(self.cells) + 1,
         )
-        if self._gallery_result_source is not None:
+        if self._editing_annotations():
             # Plain paste is local geometry, not permission to invent future
             # daughter tracks. Match it explicitly in the review workspace.
             self._prepare_new_imported_cell(pasted)
@@ -15588,16 +15761,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._set_cell_rotation_mode(False, show_feedback=False)
         deleted_cell = self.cells[self.selected_index]
-        if self._gallery_result_source is not None:
+        if self._editing_annotations():
             repair_result = self._offer_gallery_delete_mode(deleted_cell)
             if repair_result is None or repair_result is True:
                 return
         deleted_name = deleted_cell.name
         self._push_geometry_undo()
-        if self._gallery_result_source is not None and deleted_cell.source_csv_row >= 0:
+        if self._editing_annotations() and deleted_cell.source_csv_row >= 0:
             self._gallery_deleted_source_rows.add(deleted_cell.source_csv_row)
         del self.cells[self.selected_index]
-        if self._gallery_result_source is not None:
+        if self._editing_annotations():
             self._store_sequence_editable_cells()
             self._recalculate_gallery_divisions()
             self._assign_gallery_lineage_ages()
@@ -18845,12 +19018,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sync_selected_ring_layer(self._layer_scale())
 
     def _ellipsoid_shells_visible(self) -> bool:
-        if self._gallery_result_source is not None and not self._gt_annotation_visible:
+        if self._editing_annotations() and not self._gt_annotation_visible:
             return False
         return not hasattr(self, "ellipsoid_visibility_button") or self.ellipsoid_visibility_button.isChecked()
 
     def _selected_shell_visible(self) -> bool:
-        if self._gallery_result_source is not None and not self._gt_annotation_visible:
+        if self._editing_annotations() and not self._gt_annotation_visible:
             return False
         if self.selected_cell is None:
             return False
@@ -19000,7 +19173,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
 
     def _cell_centers_visible(self) -> bool:
-        if self._gallery_result_source is not None and not self._gt_annotation_visible:
+        if self._editing_annotations() and not self._gt_annotation_visible:
             return False
         return not hasattr(self, "center_visibility_button") or self.center_visibility_button.isChecked()
 
@@ -19099,6 +19272,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
             self._sync_gallery_ground_truth_layer()
+            self._sync_inactive_cell_source(scale)
 
             control_points, control_colors, control_sizes = self._selected_control_points()
             if control_points:
@@ -19135,6 +19309,45 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # Same reason as in _apply_center_point_style_to_layers: this is the
         # path a detection run comes down, and it rebuilds the center layers.
         self._apply_diagnostic_center_style()
+
+    def _sync_inactive_cell_source(self, scale: tuple[float, float, float]) -> None:
+        """Draw the other source as a reference, never as editable handles."""
+        editing_gt = self._editing_annotations()
+        grouped = self._working_cells_by_index if editing_gt else self._sequence_editable_cells_by_index
+        cells = grouped.get(self.current_volume_index, [])
+        names = (GALLERY_CELLS_CENTER_LAYER_NAME, GALLERY_CELLS_RING_LAYER_NAME)
+        visible = editing_gt or self._gt_annotation_visible
+        if not cells or not visible:
+            for name in names:
+                self._remove_napari_layer(name)
+            self._inactive_source_fingerprint = None
+            return
+        fingerprint = (editing_gt, self.current_volume_index, tuple(scale),
+            tuple((self._gallery_ring_fingerprint(c), self._rgba_for_center(c, alpha=1.0)) for c in cells),
+            self.ellipsoid_opacity.value(), self._center_point_size_value(),
+            self.ellipsoid_visibility_button.isChecked(), self.center_visibility_button.isChecked())
+        if fingerprint == getattr(self, "_inactive_source_fingerprint", None) and all(name in self.napari_viewer.layers for name in names):
+            return
+        centers = np.asarray([[c.z, c.y, c.x] for c in cells], dtype=float)
+        layer = self._replace_points_layer(names[0], centers,
+            [self._rgba_for_center(c, alpha=1.0) for c in cells],
+            [float(self._center_point_size_value())] * len(cells), scale)
+        if layer is not None:
+            layer.editable = False
+            layer.visible = self.center_visibility_button.isChecked()
+        rings, colors = [], []
+        for cell in cells:
+            paths = make_cell_rings(cell, segments=BACKGROUND_RING_SEGMENTS,
+                rings_per_axis=BACKGROUND_RINGS_PER_AXIS, radius_scale=1.0, layer_scale_zyx=scale)
+            rings.extend(paths)
+            colors.extend([self._rgba_for_ellipsoid_shell(cell, alpha=1.0)] * len(paths))
+        self._replace_shapes_layer(names[1], rings, colors, scale,
+            edge_width=0.16, opacity=self.ellipsoid_opacity.value())
+        if names[1] in self.napari_viewer.layers:
+            shell_layer = self.napari_viewer.layers[names[1]]
+            shell_layer.editable = False
+            shell_layer.visible = self.ellipsoid_visibility_button.isChecked()
+        self._inactive_source_fingerprint = fingerprint
 
     def _sync_center_point_layer(self, scale: tuple[float, float, float]) -> None:
         if self.napari_viewer is None:
@@ -19346,6 +19559,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             visible = False
         elif layer_name == MANUAL_CENTER_LAYER_NAME:
             visible = self._cell_centers_visible()
+        elif layer_name == GALLERY_CELLS_CENTER_LAYER_NAME:
+            visible = self.center_visibility_button.isChecked() and (
+                self._editing_annotations() or self._gt_annotation_visible)
         elif layer_name == GALLERY_GT_LAYER_NAME:
             visible = bool(self._gt_annotation_visible)
         elif layer_name == "selected 3D center and XYZ handles":
@@ -19621,7 +19837,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         cached_gallery_rings = (
             self._gallery_frame_ring_paths(self.current_volume_index, scale)
-            if self._gallery_result_source is not None
+            if self._editing_annotations()
             else None
         )
         for chunk_index in sorted(chunk_indices):
@@ -20967,7 +21183,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _refresh_multi_frame_save_visibility(self) -> None:
         if not hasattr(self, "multi_frame_save_widget"):
             return
-        active = self._gallery_result_source is not None
+        active = self._editing_annotations()
         self.multi_frame_save_widget.setVisible(active)
         self.normal_save_button_row.setVisible(not active)
         if active:
@@ -20978,6 +21194,28 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.multi_frame_save_source_label.setToolTip("\n".join(map(str, sources)))
         self._refresh_lineage_repair_ui()
         self._refresh_multi_frame_save_mode_ui()
+
+    @staticmethod
+    def _working_frame_fingerprint(cells: list[ManualCell]) -> str:
+        return json.dumps([asdict(cell) for cell in cells], sort_keys=True)
+
+    def _finish_source_save(self, source: str) -> None:
+        """Saving one source must not discard the other source's recovery."""
+        self._store_sequence_editable_cells()
+        if source == "working":
+            self._working_saved_fingerprints[self.current_volume_index] = self._working_frame_fingerprint(self.cells)
+        working_dirty = any(
+            self._working_frame_fingerprint(cells) != self._working_saved_fingerprints.get(index, "[]")
+            for index, cells in self._working_cells_by_index.items()
+        )
+        gt_dirty = source != "annotations" and bool(self._gallery_csv_sources) and (
+            bool(self._modified_gallery_cells_by_index()) or bool(self._gallery_deleted_source_rows)
+            or self._lineage_columns_need_save
+        )
+        if working_dirty or gt_dirty:
+            self._mark_initializer_dirty(immediate=True)
+        else:
+            self._mark_initializer_saved(clear_recovery_draft=True)
 
     def _detect_gallery_lineage_capability(self) -> tuple[bool, str]:
         if not self._gallery_result_cells:
@@ -21045,11 +21283,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             ),
         }
         button_text = {
-            "overwrite": "Save edited frames…",
+            "overwrite": "Save edited GT…",
         }
         self.multi_frame_save_description.setText(descriptions[mode])
         self.multi_frame_save_button.setText(button_text[mode])
-        needs_output_folder = self._gallery_result_source is None
+        needs_output_folder = not self._editing_annotations()
         self.output_dir.setEnabled(needs_output_folder)
         self.choose_output_button.setEnabled(needs_output_folder)
 
@@ -21678,10 +21916,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._assign_gallery_lineage_ages()
         fields: list[str] = []
         for source, (expected_fields, expected_rows) in self._gallery_csv_sources.items():
-            with source.open(newline="", encoding="utf-8-sig") as handle:
-                reader = csv.DictReader(handle)
-                if list(reader.fieldnames or ()) != expected_fields or list(reader) != expected_rows:
-                    raise ValueError(f"Source CSV changed outside Studio: {source}. No files were saved.")
+            # New-file export is backed by the imported snapshot. A rename or
+            # removal outside Studio must never strand an in-memory edit.
+            # Existing changed sources still require review; overwrite keeps
+            # its separate, strict source integrity check.
+            if source.exists():
+                with source.open(newline="", encoding="utf-8-sig") as handle:
+                    reader = csv.DictReader(handle)
+                    if list(reader.fieldnames or ()) != expected_fields or list(reader) != expected_rows:
+                        raise ValueError(f"Source CSV changed outside Studio: {source}. No files were saved.")
             fields = list(dict.fromkeys(fields + expected_fields))
         if not fields:
             raise ValueError("Import GT CSV files first.")
@@ -21744,7 +21987,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.load_gallery_result_cells_csv(target, allow_empty=True)
             self._set_annotation_source_path(target, persist=True)
             self.set_sequence_index(current)
-            self._mark_initializer_saved(clear_recovery_draft=True)
+            self._finish_source_save("annotations")
             if self._synced_review_window is not None:
                 self._synced_review_window.refresh_cells()
         return target
@@ -21770,7 +22013,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             default = default.with_name(f"{stem}_{suffix}.csv")
             suffix += 1
         answer = QtWidgets.QMessageBox.question(
-            self._synced_review_window or self, "Save multi-frame lineage",
+            self._synced_review_window or self, "Save imported GT",
             f"Save all frame edits and lineage to a NEW CSV?\nSuggested name: {default.name}\n\nYes: save a new file (merge multiple sources), keeping originals unchanged.\nNo: overwrite the imported file(s).\nCancel: keep editing without saving.",
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No | QtWidgets.QMessageBox.Cancel,
             QtWidgets.QMessageBox.Yes,
@@ -21851,7 +22094,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QMessageBox.critical(self._synced_review_window or self, "Multi frame save failed", str(exc))
             return
 
-        self._mark_initializer_saved(clear_recovery_draft=True)
+        self._finish_source_save("annotations")
         result_lines: list[str] = []
         result_lines.append(
             f"Updated {overwritten} row(s), added {added} row(s), and removed "
@@ -21867,9 +22110,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._append_auto_log("Multi frame GT save completed. " + " ".join(result_lines))
 
     def save_csv(self) -> None:
-        if self._gallery_result_source is not None:
+        if self._editing_annotations():
             self.save_multi_frame_gt()
             return
+        try:
+            self._save_working_csv()
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._mark_initializer_dirty(immediate=True)
+            self._log_napari_error("save_working_csv", traceback.format_exc())
+            QtWidgets.QMessageBox.critical(
+                self, "Cannot save edited cells",
+                f"{exc}\n\nYour edits remain open and a recovery copy was attempted. "
+                "Choose a writable output folder, then save again.",
+            )
+
+    def _save_working_csv(self) -> None:
         if not self.cells:
             QtWidgets.QMessageBox.information(self, "No cells", "No manual cells to save.")
             return
@@ -21959,7 +22214,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             except (AttributeError, RuntimeError):
                 pass
             raise
-        self._mark_initializer_saved(clear_recovery_draft=True)
+        self._finish_source_save("working")
         message = (
             f"Saved one complete Initial CSV:\n{initial_output}\n\n"
             "It contains C++ ready Z values and radii together with the raw 3D display values, "
