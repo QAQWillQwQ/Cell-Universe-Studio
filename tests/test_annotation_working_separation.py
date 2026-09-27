@@ -229,12 +229,16 @@ class AnnotationWorkingTests(unittest.TestCase):
 
     def test_legacy_zero_cell_draft_is_silently_discarded(self):
         e = self.editor
+        saved_cell = {'x': 2, 'y': 3, 'z': 4}
+        saved_fingerprint = __import__('json').dumps([saved_cell], sort_keys=True)
         draft = e._initializer_recovery_path()
         draft.parent.mkdir(parents=True, exist_ok=True)
         draft.write_text(__import__('json').dumps({
             'version': 1, 'saved_at': 'old', 'cells': [],
-            'working_cells_by_index': {'0': [], '5': []},
-            'working_saved_fingerprints': {},
+            # Old builds cached already-saved cells and empty visited frames.
+            # Neither is an unsaved edit and neither should raise a prompt.
+            'working_cells_by_index': {'0': [], '5': [saved_cell]},
+            'working_saved_fingerprints': {'5': saved_fingerprint},
             'gallery_deleted_source_rows': [],
         }))
         e.show()

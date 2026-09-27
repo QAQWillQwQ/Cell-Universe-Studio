@@ -176,6 +176,7 @@ class MultipleGTTests(unittest.TestCase):
 
     def test_clear_and_recovery_track_all_sources(self):
         self.editor.load_gallery_result_cells_csv([self.one, self.two])
+        self.editor.cells[0].x += 1
         payload = self.editor._initializer_recovery_payload()
         self.assertEqual(payload["gallery_result_sources"], [str(self.one), str(self.two)])
         self.editor._clear_gallery_result_cells()
@@ -184,6 +185,7 @@ class MultipleGTTests(unittest.TestCase):
 
     def test_recovery_refuses_overwrite_after_source_changes(self):
         self.editor.load_gallery_result_cells_csv([self.one, self.two])
+        self.editor.cells[0].x += 1
         payload = self.editor._initializer_recovery_payload()
         self.two.write_text(self.two.read_text().replace(",4,5,28,", ",9,5,28,"))
         with patch.object(QtWidgets.QMessageBox, "warning"):
