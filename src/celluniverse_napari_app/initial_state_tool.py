@@ -4233,7 +4233,7 @@ class FullscreenToolButton(QtWidgets.QToolButton):
         glass_painter.end()
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        color = self.palette().color(QtGui.QPalette.ButtonText)
+        color = QtGui.QColor(self.property("toolAccent") or "#34D399")
         if not self.isEnabled():
             color.setAlpha(110)
         pen = QtGui.QPen(color, 1.8, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
@@ -4263,7 +4263,7 @@ class FullscreenToolButton(QtWidgets.QToolButton):
 
 
 class CameraViewToolButton(QtWidgets.QToolButton):
-    """Draw a compact eye that shows the safe 3D camera mode."""
+    """Draw a 3D ellipsoid with an orbit arrow for camera rotation mode."""
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         # Glass plate instead of the stylesheet rectangle. These float
@@ -4274,14 +4274,19 @@ class CameraViewToolButton(QtWidgets.QToolButton):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
 
-        outline = self.palette().color(QtGui.QPalette.ButtonText)
-        outline.setAlpha(210 if self.isChecked() else 155)
-        if not self.isEnabled():
-            outline.setAlpha(90)
+        enabled = self.isEnabled()
+        active = self.isChecked()
+        accent = QtGui.QColor("#33C7FF")
+        if not enabled:
+            accent.setAlpha(90)
+        elif active:
+            accent.setAlpha(255)
+        else:
+            accent.setAlpha(205)
         painter.setPen(
             QtGui.QPen(
-                outline,
-                1.7,
+                accent,
+                1.8 if active else 1.55,
                 QtCore.Qt.SolidLine,
                 QtCore.Qt.RoundCap,
                 QtCore.Qt.RoundJoin,
@@ -4291,23 +4296,19 @@ class CameraViewToolButton(QtWidgets.QToolButton):
 
         cx = self.width() * 0.5
         cy = self.height() * 0.5
-        eye = QtGui.QPainterPath(QtCore.QPointF(cx - 8.0, cy))
-        eye.cubicTo(cx - 4.8, cy - 5.0, cx + 4.8, cy - 5.0, cx + 8.0, cy)
-        eye.cubicTo(cx + 4.8, cy + 5.0, cx - 4.8, cy + 5.0, cx - 8.0, cy)
-        painter.drawPath(eye)
+        # Globe: a vertical meridian and horizontal equator make this read as
+        # a 3D object instead of a visibility or inspection control.
+        painter.drawEllipse(QtCore.QRectF(cx - 5.1, cy - 6.2, 10.2, 12.4))
+        painter.drawEllipse(QtCore.QRectF(cx - 5.0, cy - 2.5, 10.0, 5.0))
+        painter.drawEllipse(QtCore.QRectF(cx - 2.1, cy - 6.0, 4.2, 12.0))
 
-        iris = self.palette().color(QtGui.QPalette.Highlight)
-        iris.setAlpha(220 if self.isChecked() else 145)
-        if not self.isEnabled():
-            iris.setAlpha(75)
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(iris)
-        painter.drawEllipse(QtCore.QPointF(cx, cy), 3.0, 3.0)
-
-        pupil = self.palette().color(QtGui.QPalette.ButtonText)
-        pupil.setAlpha(225 if self.isEnabled() else 90)
-        painter.setBrush(pupil)
-        painter.drawEllipse(QtCore.QPointF(cx, cy), 1.25, 1.25)
+        # Orbit arc and arrowhead communicate rotating the 3D camera/object.
+        orbit = QtCore.QRectF(cx - 9.0, cy - 8.5, 18.0, 17.0)
+        painter.drawArc(orbit, 30 * 16, 250 * 16)
+        arrow = QtGui.QPainterPath(QtCore.QPointF(cx + 7.0, cy - 5.0))
+        arrow.lineTo(QtCore.QPointF(cx + 9.0, cy - 8.2))
+        arrow.lineTo(QtCore.QPointF(cx + 4.9, cy - 7.7))
+        painter.drawPath(arrow)
 
 
 class NapariToolsButton(QtWidgets.QToolButton):
@@ -4322,7 +4323,7 @@ class NapariToolsButton(QtWidgets.QToolButton):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
 
-        color = self.palette().color(QtGui.QPalette.ButtonText)
+        color = QtGui.QColor(self.property("toolAccent") or "#FBBF24")
         color.setAlpha(220 if self.isChecked() else 155)
         if not self.isEnabled():
             color.setAlpha(90)
@@ -4361,10 +4362,8 @@ class DiagnosticModeToolButton(QtWidgets.QToolButton):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
         paint_glass_tool_button(self, painter)
-        # On used to be HighlightedText against ButtonText at alpha 190, a
-        # difference you had to already know about to see. On now fills the
-        # plate with the same green the display toggles use and inverts the
-        # glass, so the state reads from across the window.
+        # Keep this tool's orange identity visible while the active fill makes
+        # its state easy to spot at a glance.
         on = self.isChecked() and self.isEnabled()
         if on:
             # Same body as the glass plate underneath, so the green fills it
@@ -4373,13 +4372,15 @@ class DiagnosticModeToolButton(QtWidgets.QToolButton):
             plate = QtCore.QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
             corner = min(11.0, plate.height() / 2.0)
             painter.setPen(QtCore.Qt.NoPen)
-            painter.setBrush(QtGui.QColor(25, 168, 91, 248))
+            accent = QtGui.QColor(self.property("toolAccent") or "#F97316")
+            accent.setAlpha(248)
+            painter.setBrush(accent)
             painter.drawRoundedRect(plate, corner, corner)
             painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 205), 1.2))
             painter.setBrush(QtCore.Qt.NoBrush)
             painter.drawRoundedRect(plate, corner, corner)
 
-        color = self.palette().color(QtGui.QPalette.ButtonText)
+        color = QtGui.QColor(self.property("toolAccent") or "#F97316")
         if not self.isEnabled():
             color.setAlpha(90)
         elif on:
@@ -4422,15 +4423,7 @@ class OverlayVisibilityButton(QtWidgets.QToolButton):
         glass_painter.end()
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        mode_colors = {
-            "edit": QtGui.QColor(184, 94, 255),
-            "centers": QtGui.QColor(62, 224, 132),
-            "combined": QtGui.QColor(81, 183, 255),
-        }
-        color = mode_colors.get(
-            self._observation_mode,
-            self.palette().color(QtGui.QPalette.ButtonText),
-        )
+        color = QtGui.QColor(self.property("toolAccent") or "#A78BFA")
         color.setAlpha(235 if self._observation_mode else 175)
         if not self.isEnabled():
             color.setAlpha(90)
@@ -7743,6 +7736,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_camera_button.setChecked(False)
         self.workspace_camera_button.setToolTip("Force 3D rotate mode")
         self.workspace_camera_button.setAccessibleName("Force 3D rotate mode")
+        self.workspace_camera_button.setProperty("toolAccent", "#33C7FF")
         self.workspace_camera_button.clicked.connect(self.activate_camera_rotation_mode)
         self.workspace_overlay_button = OverlayVisibilityButton(self.viewer_host)
         self.workspace_overlay_button.setObjectName("WorkspaceOverlayButton")
@@ -7750,6 +7744,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_overlay_button.setCheckable(True)
         self.workspace_overlay_button.setToolTip("Switch observation mode")
         self.workspace_overlay_button.setAccessibleName("Switch cell observation mode")
+        self.workspace_overlay_button.setProperty("toolAccent", "#A78BFA")
         self.workspace_overlay_button.clicked.connect(self.toggle_overlay_comparison)
         self.diagnostic_mode_button = DiagnosticModeToolButton(self.viewer_host)
         self.diagnostic_mode_button.setObjectName("WorkspaceDiagnosticButton")
@@ -7760,6 +7755,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Diagnostic mode. Shift click cells, right click to label what you see."
         )
         self.diagnostic_mode_button.setAccessibleName("Diagnostic mode")
+        self.diagnostic_mode_button.setProperty("toolAccent", "#F97316")
         self.diagnostic_mode_button.clicked.connect(self.set_diagnostic_mode)
         self.workspace_napari_tools_button = NapariToolsButton(self.viewer_host)
         self.workspace_napari_tools_button.setObjectName("WorkspaceNapariToolsButton")
@@ -7768,16 +7764,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_napari_tools_button.setChecked(False)
         self.workspace_napari_tools_button.setToolTip("Show napari tools")
         self.workspace_napari_tools_button.setAccessibleName("Show napari tools")
+        self.workspace_napari_tools_button.setProperty("toolAccent", "#FBBF24")
         self.workspace_napari_tools_button.clicked.connect(self.toggle_napari_native_tools)
         self.workspace_fullscreen_button = FullscreenToolButton(self.viewer_host)
         self.workspace_fullscreen_button.setObjectName("WorkspaceFullscreenButton")
         self.workspace_fullscreen_button.setFixedSize(30, 30)
         self.workspace_fullscreen_button.setToolTip("Full screen")
         self.workspace_fullscreen_button.setAccessibleName("Full screen 3D view")
+        self.workspace_fullscreen_button.setProperty("toolAccent", "#34D399")
         self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
         self.workspace_new_viewer_button = NewViewerToolButton(self.viewer_host)
         self.workspace_new_viewer_button.setObjectName("WorkspaceNewViewerButton")
         self.workspace_new_viewer_button.setFixedSize(30, 30)
+        self.workspace_new_viewer_button.setProperty("toolAccent", "#FB7185")
         view_menu = QtWidgets.QMenu(self.workspace_new_viewer_button)
         view_menu.addAction("2 synchronized views", lambda: self.open_synced_review(2))
         view_menu.addAction("4 synchronized views", lambda: self.open_synced_review(4))

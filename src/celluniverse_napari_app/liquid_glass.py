@@ -339,7 +339,12 @@ def paint_glass_tool_button(
     if body.width() <= 2.0 or body.height() <= 2.0:
         return
     corner = radius if radius is not None else min(11.0, body.height() / 2.0)
-    accent = button.palette().color(QtGui.QPalette.Highlight)
+    accent_value = button.property("toolAccent")
+    accent = (
+        QtGui.QColor(str(accent_value))
+        if accent_value
+        else button.palette().color(QtGui.QPalette.Highlight)
+    )
     tint = QtGui.QColor(accent)
     checked = bool(button.isChecked()) if button.isCheckable() else False
     if not button.isEnabled():
