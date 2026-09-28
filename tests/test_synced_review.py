@@ -95,6 +95,32 @@ class CameraSyncTests(unittest.TestCase):
 
 
 class SyncedReviewTests(unittest.TestCase):
+    def test_independent_display_controls_survive_frame_changes(self):
+        window, editor = self.window()
+        left, right = window.panes
+        shell = left.viewer.layers["GT ellipsoids"]
+        self.assertEqual(shell.opacity, .15)
+        np.testing.assert_allclose(shell.edge_width, .15)
+        left.display_controls["Shell"][1].setValue(.32)
+        self.assertIs(left.viewer.layers["GT ellipsoids"], shell)
+        self.assertEqual(right.viewer.layers["GT ellipsoids"].opacity, .15)
+        left.display_controls["Faces"][0].setChecked(True)
+        left.display_controls["Edges"][0].setChecked(True)
+        self.assertEqual(left.viewer.layers["GT faces"].opacity, .5)
+        self.assertEqual(left.viewer.layers["GT edges"].opacity, .25)
+        self.assertNotIn("GT faces", right.viewer.layers)
+        left.image_controls["Gamma"].setValue(.8)
+        left.clear(2, "Loading")
+        left.set_volume(editor._sequence_store.arrays[2], editor._layer_scale(), (0, 20), .6)
+        left.set_cells(editor._sequence_editable_cells_by_index[2], editor._layer_scale())
+        self.assertEqual(left.image.gamma, .8)
+        self.assertEqual(left.viewer.layers["GT ellipsoids"].opacity, .32)
+        self.assertTrue(left.viewer.layers["GT faces"].visible)
+        self.assertEqual(right.image.gamma, .6)
+        buttons = left.display_panel.findChildren(QtWidgets.QToolButton)
+        self.assertTrue(buttons)
+        self.assertTrue(all(not button.isEnabled() for button in buttons))
+
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

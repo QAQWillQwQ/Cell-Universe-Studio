@@ -222,6 +222,10 @@ class ReviewPane(QtWidgets.QWidget):
         self.label.setTextFormat(QtCore.Qt.PlainText)
         self.label.setMinimumWidth(0)
         header.addWidget(self.label, 1)
+        display = QtWidgets.QToolButton()
+        display.setText("Voxel & display")
+        display.setCheckable(True)
+        header.addWidget(display)
         edit = QtWidgets.QToolButton()
         edit.setText("Edit frame")
         edit.setToolTip("Use the editor's 3D handles to move, resize or create cells in this frame")
@@ -235,7 +239,111 @@ class ReviewPane(QtWidgets.QWidget):
         self.expand.clicked.connect(lambda: self.expandRequested.emit(self))
         header.addWidget(self.expand)
         layout.addLayout(header)
+        self.display_panel = QtWidgets.QWidget()
+        form = QtWidgets.QFormLayout(self.display_panel)
+        self.display_controls = {}
+        for name, value, maximum in (("Shell", .15, 1), ("Shell width", .15, 2),
+                                      ("Faces", .5, 1), ("Edges", .25, 1),
+                                      ("Center size", 5, 20)):
+            row = QtWidgets.QHBoxLayout()
+            enabled = QtWidgets.QCheckBox(name)
+            enabled.setChecked(name not in ("Faces", "Edges"))
+            if name == "Shell width":
+                enabled.setEnabled(False)
+            row.addWidget(enabled)
+            color = QtWidgets.QToolButton()
+            color.setText("●")
+            color.setEnabled(False)
+            color.setToolTip("Colors are locked to lineage families or object categories")
+            row.addWidget(color)
+            spin = QtWidgets.QDoubleSpinBox()
+            spin.setRange(.01 if maximum > 1 else 0, maximum)
+            spin.setDecimals(2)
+            spin.setSingleStep(.05 if maximum <= 2 else 1)
+            spin.setValue(value)
+            spin.setAccessibleName(name + (" opacity" if maximum == 1 else ""))
+            row.addWidget(spin)
+            form.addRow(row)
+            self.display_controls[name] = (enabled, spin)
+            enabled.toggled.connect(self._apply_display)
+            spin.valueChanged.connect(self._apply_display)
+        self.voxel_label = QtWidgets.QLabel()
+        self.voxel_label.setToolTip("Dataset calibration is shared. Change voxel sizes in the main editor.")
+        form.addRow("Voxel XYZ", self.voxel_label)
+        self.image_controls = {}
+        for name in ("Contrast min", "Contrast max", "Gamma"):
+            spin = QtWidgets.QDoubleSpinBox()
+            spin.setRange(.01 if name == "Gamma" else -1e12, 10 if name == "Gamma" else 1e12)
+            spin.setDecimals(3)
+            spin.setSingleStep(.05 if name == "Gamma" else 1)
+            spin.valueChanged.connect(self._apply_image_display)
+            self.image_controls[name] = spin
+            form.addRow(name, spin)
+        self._image_display = None
+        display_scroll = QtWidgets.QScrollArea()
+        display_scroll.setWidgetResizable(True)
+        display_scroll.setMaximumHeight(240)
+        display_scroll.setWidget(self.display_panel)
+        layout.addWidget(display_scroll)
+        display_scroll.hide()
+        display.toggled.connect(display_scroll.setVisible)
         layout.addWidget(self.viewer_widget, 1)
+
+    def _apply_image_display(self, *_args):
+        low, high, gamma = (self.image_controls[key].value()
+                            for key in ("Contrast min", "Contrast max", "Gamma"))
+        if low >= high:
+            return
+        self._image_display = (low, high, gamma)
+        if self.image is not None:
+            self.image.contrast_limits = (low, high)
+            self.image.gamma = gamma
+
+    def _apply_display(self, *_args):
+        for name, layer_name in (("Shell", "GT ellipsoids"), ("Faces", "GT faces"), ("Edges", "GT edges")):
+            enabled, spin = self.display_controls[name]
+            if name != "Shell" and enabled.isChecked() and layer_name not in self.viewer.layers and self.cells:
+                self._create_mesh_layer(name)
+            if layer_name in self.viewer.layers:
+                layer = self.viewer.layers[layer_name]
+                layer.visible = enabled.isChecked()
+                layer.opacity = spin.value()
+                if name == "Shell":
+                    layer.edge_width = self.display_controls["Shell width"][1].value()
+        if self.centers is not None:
+            enabled, spin = self.display_controls["Center size"]
+            self.centers.visible = enabled.isChecked()
+            self.centers.size = spin.value()
+
+    def _create_mesh_layer(self, kind):
+        # Generate optional ellipsoid triangles only when requested, never on
+        # every camera event. These are geometry previews, not voxel masks.
+        from .initial_state_tool import unit_sphere_mesh
+        from .geometry import rotate_local_raw_vectors_in_physical_space
+
+        unit, triangles = unit_sphere_mesh(subdivisions=1)
+        scale = self.centers.scale
+        vertices, faces, colors = [], [], []
+        for index, cell in enumerate(self.cells):
+            local = unit * np.asarray([cell.a, cell.b, cell.c])
+            xyz = rotate_local_raw_vectors_in_physical_space(cell, local, scale)
+            xyz += np.asarray([cell.x, cell.y, cell.z])
+            vertices.append(xyz[:, ::-1])
+            faces.append(triangles + index * len(unit))
+            colors.extend([_cell_color(cell, index)] * len(unit))
+        vertices, faces = np.concatenate(vertices), np.concatenate(faces)
+        if kind == "Faces":
+            layer = self.viewer.add_surface((vertices, faces), vertex_colors=np.asarray(colors),
+                                            scale=scale, name="GT faces", blending="translucent")
+        else:
+            edges = np.unique(np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1), axis=0)
+            layer = self.viewer.add_shapes(list(vertices[edges]), shape_type="path", scale=scale,
+                edge_color=np.asarray(colors)[edges[:, 0]], edge_width=.1,
+                name="GT edges", blending="translucent_no_depth")
+            layer.editable = False
+            layer.mode = "pan_zoom"
+        self._annotation_layers.append(layer)
+        self.viewer.layers.selection.active = self.image
 
     def clear(self, frame_index: int | None, text: str) -> None:
         self.frame_index = frame_index
@@ -257,6 +365,13 @@ class ReviewPane(QtWidgets.QWidget):
             self.image = self.viewer.add_image(data, **kwargs)
         else:
             self.image.data = data
+        self.voxel_label.setText(" · ".join(f"{value:g}" for value in tuple(scale)[::-1]))
+        values = self._image_display or (*self.image.contrast_limits, self.image.gamma)
+        for key, value in zip(("Contrast min", "Contrast max", "Gamma"), values):
+            spin = self.image_controls[key]
+            with QtCore.QSignalBlocker(spin):
+                spin.setValue(value)
+        self._apply_image_display()
         self.viewer.dims.ndisplay = 3
 
     def set_cells(self, cells, scale, selected=()) -> None:
@@ -291,8 +406,8 @@ class ReviewPane(QtWidgets.QWidget):
             paths.extend(rings)
             path_colors.extend([color] * len(rings))
         rings = self.viewer.add_shapes(paths, shape_type="path", name="GT ellipsoids",
-                                      scale=scale, edge_color=path_colors, edge_width=0.8,
-                                      face_color="transparent", opacity=0.6,
+                                      scale=scale, edge_color=path_colors, edge_width=0.15,
+                                      face_color="transparent", opacity=0.15,
                                       blending="translucent_no_depth")
         rings.editable = False
         rings.mode = "pan_zoom"
@@ -310,6 +425,7 @@ class ReviewPane(QtWidgets.QWidget):
         self.centers.mode = "pan_zoom"
         self._annotation_layers.append(self.centers)
         self._geometry_key = geometry_key
+        self._apply_display()
         self._set_selection(selected)
 
     def _set_selection(self, selected) -> None:

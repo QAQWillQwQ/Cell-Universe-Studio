@@ -26,6 +26,11 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
 - Click `+` once for 2 or 4 synchronized views; double-click still opens an
   independent window. In review, click a mother center and one or two centers in
   the next TIFF frame, then `Link selected cells`. Shift is not required.
+- Each review pane has a `Voxel & display` panel with independent shell opacity
+  and width, ellipsoid faces/edges, center size, contrast and gamma. Settings stay
+  with the pane when changing frames. Shells default to 0.15 opacity and width.
+  Family/category colors are locked; voxel calibration is shown read-only and
+  can be changed in the main editor. Faces/edges preview ellipsoids, not voxel masks.
 - Click a selected center again, or use Ctrl/Command+Z, to undo a mistaken
   selection. After applying a link, undo restores the previous lineage.
 - Enable `Select for categories` to select multiple ellipsoids across the displayed
