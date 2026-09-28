@@ -6,7 +6,6 @@ its decoded TIFF arrays but keep independent layers, selections and cameras.
 
 from __future__ import annotations
 
-import colorsys
 import re
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -16,6 +15,7 @@ import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
 from .geometry import make_cell_rings
+from .annotation_metadata import annotation_color, OBJECT_CATEGORY_CHOICES
 from .liquid_glass import paint_liquid_glass
 
 
@@ -193,14 +193,12 @@ def _create_viewer():
 
 
 def _cell_color(cell, index: int) -> tuple[float, float, float, float]:
-    value = getattr(cell, "lineage_color_rgb", None)
-    if value is not None and len(value) == 3 and np.all(np.isfinite(value)):
-        return (*np.clip(value, 0, 1), 1.0)
-    return (*colorsys.hsv_to_rgb((index * 0.61803398875) % 1, 0.85, 1.0), 1.0)
+    return (*annotation_color(cell), 1.0)
 
 
 class ReviewPane(QtWidgets.QWidget):
     cellPicked = QtCore.Signal(int, int)
+    annotationRequested = QtCore.Signal(int, int)
     expandRequested = QtCore.Signal(object)
     editRequested = QtCore.Signal(int, int)
 
@@ -263,10 +261,11 @@ class ReviewPane(QtWidgets.QWidget):
 
     def set_cells(self, cells, scale, selected=()) -> None:
         colors = [_cell_color(cell, index) for index, cell in enumerate(cells)]
-        linked = [bool(getattr(cell, "manual_lineage_linked", False)) for cell in cells]
+        linked = [bool(getattr(cell, "manual_lineage_linked", False) or getattr(cell, "object_category", "")) for cell in cells]
         geometry_key = (tuple(scale), tuple(
             (cell.name, cell.x, cell.y, cell.z, cell.a, cell.b, cell.c,
-             cell.theta_x, cell.theta_y, cell.theta_z, color, marked)
+             cell.theta_x, cell.theta_y, cell.theta_z, color, marked,
+             getattr(cell, "object_category", ""), getattr(cell, "description", ""))
             for cell, color, marked in zip(cells, colors, linked)
         ))
         # Shift-click feedback must not rebuild every ellipsoid in four
@@ -302,7 +301,9 @@ class ReviewPane(QtWidgets.QWidget):
         self.centers = self.viewer.add_points(
             positions, name="GT centers", scale=scale, size=5,
             face_color=colors, border_color=["white" if flag else "black" for flag in linked],
-            border_width=0.18, properties={"name": [c.name for c in cells], "linked": linked},
+            border_width=0.18, properties={"name": [c.name for c in cells], "linked": linked,
+                "objectCategory": [getattr(c, "object_category", "") for c in cells],
+                "description": [getattr(c, "description", "") for c in cells]},
             blending="translucent_no_depth",
         )
         self.centers.editable = False
@@ -335,7 +336,8 @@ class ReviewPane(QtWidgets.QWidget):
         self.viewer.layers.selection.active = self.image
 
     def _shift_click(self, viewer, event):
-        if (getattr(event, "button", 1) != 1 or self.centers is None):
+        button = getattr(event, "button", 1)
+        if button not in (1, 2) or self.centers is None:
             return
         try:
             picked = self.centers._get_value_(position=event.position, world=True,
@@ -355,7 +357,10 @@ class ReviewPane(QtWidgets.QWidget):
             yield
         dragged |= float(np.linalg.norm(np.asarray(event.pos, dtype=float) - start)) >= 5.0
         if not dragged and frame_index == self.frame_index and frame_index is not None:
-            self.cellPicked.emit(frame_index, picked)
+            if button == 2:
+                self.annotationRequested.emit(frame_index, picked)
+            else:
+                self.cellPicked.emit(frame_index, picked)
 
     def close_renderer(self) -> None:
         from napari.utils.events import disconnect_events
@@ -431,11 +436,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.mother: tuple[int, int] | None = None
         self.children: list[tuple[int, int]] = []
         self._selection_history = []
+        self.annotation_selection = []
+        self._annotation_selection_history = []
         self.setWindowTitle("Cell Genesis Studio · Synchronized lineage review")
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1300, 800)
         self.setStyleSheet("SynchronizedReviewWindow {background: #171823; color: white;}"
                            "QLabel {color: #eef0ff; padding: 4px;}"
+                           "QCheckBox {color: #eef0ff; spacing: 6px;}"
                            "QToolButton, QPushButton {padding: 6px; color: white; background: #34364b; border-radius: 5px;}"
                            "QPushButton:disabled {color: #888999;}"
                            "QSplitter::handle {background: #62677d;}"
@@ -447,6 +455,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         hint = QtWidgets.QLabel("Click mother, then 1 or 2 children in the next frame. Ctrl/⌘+Z undoes a pick or edit; Shift-drag pans.")
         hint.setWordWrap(True)
         toolbar.addWidget(hint, 1)
+        self.annotation_mode = QtWidgets.QCheckBox("Select for categories")
+        self.annotation_mode.setToolTip("Select any objects across the displayed frames, then right-click for category or description.")
+        self.annotation_mode.toggled.connect(lambda _checked: self.clear_selection())
         self.link_button = QtWidgets.QPushButton("Link selected cells")
         self.link_button.clicked.connect(self.link_selected)
         self.link_button.setEnabled(False)
@@ -472,6 +483,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         close.clicked.connect(self.close)
         toolbar.addWidget(close)
         layout.addLayout(toolbar)
+        annotation_bar = QtWidgets.QHBoxLayout()
+        annotation_bar.addWidget(self.annotation_mode)
+        annotation_bar.addWidget(QtWidgets.QLabel("Right-click a center: Add Category / Add Description · Gray: unmarked · Color: family or category"), 1)
+        layout.addLayout(annotation_bar)
         self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
         self.grid.setChildrenCollapsible(False)
         self.grid.setHandleWidth(7)
@@ -486,6 +501,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             for _ in range(2):
                 pane = ReviewPane(row)
                 pane.cellPicked.connect(self.select_cell)
+                pane.annotationRequested.connect(self.show_annotation_menu)
                 pane.editRequested.connect(self.edit_frame)
                 pane.expandRequested.connect(self.toggle_pane)
                 row.addWidget(pane)
@@ -679,11 +695,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if pane.frame_index is None or pane.image is None:
             return
         cells = self.editor._sequence_editable_cells_by_index.get(pane.frame_index, [])
-        selected = [cell for frame, cell in ([self.mother] if self.mother else []) + self.children
+        selected = [cell for frame, cell in self.selected_objects()
                     if frame == pane.frame_index]
         pane.set_cells(cells, self.editor._layer_scale(), selected)
         linked = sum(bool(getattr(cell, "manual_lineage_linked", False)) for cell in cells)
-        pane.label.setText(f"Frame {self._frame_numbers_by_index[pane.frame_index]} · {len(cells)} cells · {linked} linked")
+        categorized = sum(bool(getattr(cell, "object_category", "")) for cell in cells)
+        pane.label.setText(f"Frame {self._frame_numbers_by_index[pane.frame_index]} · {len(cells)} objects · {linked} linked · {categorized} categorized")
         pane.label.setToolTip(str(self.paths[pane.frame_index]))
 
     def refresh_cells(self) -> None:
@@ -696,8 +713,11 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.mother = None
         self.children = []
         self._selection_history = []
+        self.annotation_selection = []
+        self._annotation_selection_history = []
         self.link_button.setEnabled(False)
-        self.status.setText("Click a mother center, then 1 or 2 child centers in the next frame. Click a selected point again to cancel. White outline = linked.")
+        self.status.setText("Select objects, then right-click for Category / Description." if self.annotation_mode.isChecked() else
+                            "Click mother, then 1 or 2 next-frame children; click Link. Gray = unmarked; color = family or category.")
         if refresh:
             self.refresh_cells()
 
@@ -706,6 +726,17 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return
         cells = self.editor._sequence_editable_cells_by_index.get(frame, [])
         if not 0 <= index < len(cells):
+            return
+        if self.annotation_mode.isChecked():
+            self._annotation_selection_history.append(list(self.annotation_selection))
+            self._annotation_selection_history = self._annotation_selection_history[-30:]
+            item = (frame, index)
+            if item in self.annotation_selection:
+                self.annotation_selection.remove(item)
+            else:
+                self.annotation_selection.append(item)
+            self.status.setText(f"{len(self.annotation_selection)} objects selected across frames. Right-click to add category or description.")
+            self.refresh_cells()
             return
         before = (self.mother, list(self.children))
         if self.mother is None or frame == self.mother[0]:
@@ -738,6 +769,66 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                             f"{len(self.children)} child selections · {action}. Click Link selected cells to apply.")
         self.refresh_cells()
 
+    def selected_objects(self):
+        return list(self.annotation_selection) if self.annotation_mode.isChecked() else ([self.mother] if self.mother else []) + self.children
+
+    def show_annotation_menu(self, frame, index):
+        if not self._editor_matches():
+            return
+        cells = self.editor._sequence_editable_cells_by_index.get(frame, [])
+        if not 0 <= index < len(cells):
+            return
+        if (frame, index) not in self.selected_objects():
+            if self.annotation_mode.isChecked():
+                self.select_cell(frame, index)
+            else:
+                self.clear_selection(refresh=False)
+                self.mother = (frame, index)
+                self.refresh_cells()
+        menu = QtWidgets.QMenu(self)
+        categories = menu.addMenu("Add Category")
+        for category in OBJECT_CATEGORY_CHOICES:
+            categories.addAction(category, lambda _checked=False, value=category: self.annotate_selected(category=value))
+        categories.addAction("Custom category…", self.custom_category)
+        categories.addSeparator()
+        categories.addAction("Clear category", lambda: self.annotate_selected(category=""))
+        menu.addAction("Add Description…", self.edit_description)
+        menu.exec_(QtGui.QCursor.pos())
+
+    def custom_category(self):
+        text, accepted = QtWidgets.QInputDialog.getText(self, "Add Category", "Category for the selected objects:")
+        if accepted and text.strip():
+            self.annotate_selected(category=text)
+
+    def edit_description(self):
+        objects = self.selected_objects()
+        if not objects:
+            return
+        values = {self.editor._sequence_editable_cells_by_index[f][i].description for f, i in objects}
+        current = next(iter(values)) if len(values) == 1 else ""
+        text, accepted = QtWidgets.QInputDialog.getMultiLineText(self, "Add Description", "Description for all selected objects (replaces their descriptions):", current)
+        if accepted:
+            self.annotate_selected(description=text)
+
+    def annotate_selected(self, *, category=None, description=None):
+        if not self._editor_matches():
+            return
+        selected = self.selected_objects()
+        try:
+            changed = self.editor.annotate_review_objects(selected, category=category, description=description)
+        except (ValueError, RuntimeError, OSError) as exc:
+            QtWidgets.QMessageBox.warning(self, "Object annotation", str(exc))
+            return
+        # Keep the same batch selected so a description can follow a category.
+        self.annotation_mode.setChecked(True)
+        self.annotation_selection = selected
+        self._annotation_selection_history = []
+        self._selection_history = []
+        self.refresh_cells()
+        failed = bool(getattr(self.editor, "_recovery_write_error_fingerprint", ""))
+        self.status.setText("Annotations applied, but recovery draft could not be written. Save the CSV now." if failed else
+                            "Object annotations applied. Recovery draft updated; Save writes the CSV." if changed else "Annotations already match.")
+
     def link_selected(self) -> None:
         if not self.mother or not self.children or not self._editor_matches():
             return
@@ -751,10 +842,15 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, "Lineage link", str(exc))
             return
         self.clear_selection()
-        self.status.setText("Lineage link applied. Family colors updated; save to write the CSV files.")
+        self.status.setText("Link applied, but recovery draft could not be written. Save the CSV now." if getattr(self.editor, "_recovery_write_error_fingerprint", "") else
+                            "Lineage link applied. Recovery draft updated; Save writes the CSV files.")
 
     def undo_link(self) -> None:
         if self._editor_matches():
+            if self._annotation_selection_history:
+                self.annotation_selection = self._annotation_selection_history.pop()
+                self.refresh_cells()
+                return
             if self._selection_history:
                 self.mother, self.children = self._selection_history.pop()
                 self.link_button.setEnabled(bool(self.children))
@@ -803,7 +899,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
     def save(self) -> None:
         if self._editor_matches():
-            if self.mother or self.children:
+            if not self.annotation_mode.isChecked() and (self.mother or self.children):
                 QtWidgets.QMessageBox.information(self, "Selection not linked",
                     "The selected cells have not been linked yet. Click Link selected cells first, "
                     "or Clear selection to save existing annotations.")

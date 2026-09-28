@@ -4830,6 +4830,8 @@ class ManualCell:
     lineage_age: int = 0
     lineage_cell_type: str = ""
     manual_lineage_linked: bool = False
+    object_category: str = ""
+    description: str = ""
 
     @property
     def cell_type(self) -> str:
@@ -5361,6 +5363,8 @@ def result_cells_from_csv_for_sequence(
                         lineage_root_id=lineage_data[2],
                         lineage_color_rgb=lineage_data[3],
                         manual_lineage_linked=_csv_alias_value(row, ("manualLineageLinked",)).lower() in {"1", "true", "yes"},
+                        object_category=_csv_alias_value(row, ("objectCategory", "object_category", "annotationCategory")),
+                        description=_csv_alias_value(row, ("description", "objectDescription")),
                     ),
                 )
             )
@@ -8569,6 +8573,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._initializer_dirty_pending = False
             if self._manual_cell_edits_pending and self._initializer_recovery_payload() is None:
                 self._manual_cell_edits_pending = False
+            if self._last_recovery_draft_fingerprint:
+                self._remove_initializer_recovery_draft()
             return False
         payload = self._initializer_recovery_payload()
         if payload is None:
@@ -8680,6 +8686,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             lineage_age=integer("lineage_age", 0),
             lineage_cell_type=str(row.get("lineage_cell_type", "")),
             manual_lineage_linked=bool(row.get("manual_lineage_linked", False)),
+            object_category=str(row.get("object_category", "")),
+            description=str(row.get("description", "")),
         )
 
     def _offer_initializer_recovery(self) -> None:
@@ -8960,9 +8968,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 int(index): [self._manual_cell_from_recovery_row(row) for row in cells]
                 for index, cells in working.items()
             }
-            self._working_saved_fingerprints = {
-                int(index): str(value) for index, value in payload.get("working_saved_fingerprints", {}).items()
-            }
+            self._working_saved_fingerprints = {}
+            for index, value in payload.get("working_saved_fingerprints", {}).items():
+                # Older drafts predate object annotations. Add the same default
+                # fields to their saved baseline as to the recovered cells.
+                fingerprint = str(value)
+                try:
+                    saved_cells = [self._manual_cell_from_recovery_row(row) for row in json.loads(fingerprint)]
+                    fingerprint = self._working_frame_fingerprint(saved_cells)
+                except (ValueError, TypeError, KeyError):
+                    pass
+                self._working_saved_fingerprints[int(index)] = fingerprint
             self._editing_source = payload.get("editing_source")
             if self._gallery_result_source is None or self._editing_source == "working":
                 self._editing_source = "working"
@@ -10432,6 +10448,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
         order, positions, sequence = self._adjacent_review_sequence(mother_frame, child_frame)
         return self._apply_review_lineage_edit(lambda: link_cells(sequence, positions[mother_frame], mother_index, positions[child_frame], child_indices), order)
 
+    def annotate_review_objects(self, selected, *, category=None, description=None):
+        """Apply one explicit batch edit and persist its recovery immediately."""
+        self._store_sequence_editable_cells()
+        targets = []
+        for frame, index in dict.fromkeys(selected):
+            cells = self._sequence_editable_cells_by_index.get(frame, [])
+            if not 0 <= index < len(cells):
+                raise ValueError("A selected object no longer exists. Select it again.")
+            targets.append(cells[index])
+        if not targets or (category is None and description is None):
+            return False
+        if not any((category is not None and cell.object_category != category.strip()) or
+                   (description is not None and cell.description != description) for cell in targets):
+            return False
+        self._push_lineage_repair_undo()
+        for cell in targets:
+            if category is not None:
+                cell.object_category = category.strip()
+            if description is not None:
+                cell.description = description
+        self._refresh_synced_lineage_state()
+        self._mark_initializer_dirty(immediate=True)
+        return True
+
     def synced_review_earlier_division(self, merged_frame, merged_index, child_frame, child_indices):
         from .manual_lineage import move_division_earlier
         order, positions, sequence = self._adjacent_review_sequence(merged_frame, child_frame)
@@ -10462,7 +10502,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._lineage_columns_need_save = True
         self._lineage_repair_messages.append(result.message)
         self._refresh_synced_lineage_state()
-        self._mark_initializer_dirty()
+        self._mark_initializer_dirty(immediate=True)
         self._append_auto_log(result.message)
         return result
 
@@ -10471,6 +10511,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._editing_annotations():
             self._lineage_columns_need_save = True
             self._refresh_synced_lineage_state()
+            self._mark_initializer_dirty(immediate=True)
 
     def edit_synced_review_frame(self, frame: int, index: int = 0) -> None:
         if self._gallery_result_source is not None:
@@ -15012,6 +15053,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                             else (text(row, "is_trash") or "0") in {"0", "false", "False"}
                         ),
                         notes=text(row, "notes") or f"loaded from {path.name}",
+                        object_category=_csv_alias_value(row, ("objectCategory", "object_category", "annotationCategory")),
+                        description=_csv_alias_value(row, ("description", "objectDescription")),
                     )
                 )
         except (TypeError, ValueError) as exc:
@@ -15157,6 +15200,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             lineage_root_id=cell.lineage_root_id,
             lineage_color_rgb=cell.lineage_color_rgb,
             manual_lineage_linked=cell.manual_lineage_linked,
+            object_category=cell.object_category,
+            description=cell.description,
         )
         self._show_rotation_mode_feedback("Cell copied", 850)
         return True
@@ -15477,6 +15522,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             theta_y=source.theta_y,
             theta_z=source.theta_z,
             notes=source.notes,
+            object_category=source.object_category,
+            description=source.description,
             order=len(self.cells) + 1,
         )
         if self._editing_annotations():
@@ -20662,9 +20709,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._style_cell_list_item(self.selected_index, cell)
 
     def _style_cell_list_item(self, index: int, cell: ManualCell) -> None:
-        if not (0 <= index < self.cell_list.count()) or cell.lineage_color_rgb is None:
+        if not (0 <= index < self.cell_list.count()):
             return
-        red, green, blue = cell.lineage_color_rgb
+        from .annotation_metadata import annotation_color
+        red, green, blue = annotation_color(cell)
         color = QtGui.QColor.fromRgbF(float(red), float(green), float(blue), 1.0)
         item = self.cell_list.item(index)
         item.setForeground(QtGui.QBrush(color))
@@ -20675,6 +20723,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         item.setToolTip(
             f"Lineage family: {cell.lineage_root_id or cell.name}{lineage_detail}"
+            f"\nObject category: {cell.object_category or 'Unmarked'}\nDescription: {cell.description}"
         )
 
     def _schedule_napari_sync(self) -> None:
@@ -21215,11 +21264,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._log_napari_error("_select_control_point", exc)
 
     def _rgba_for_cell(self, cell: ManualCell, *, alpha: float) -> tuple[float, float, float, float]:
-        if cell.lineage_color_rgb is not None:
-            red, green, blue = cell.lineage_color_rgb
-            return (float(red), float(green), float(blue), alpha)
-        b, g, r = CATEGORY_COLORS_BGR[cell.category]
-        return (r / 255.0, g / 255.0, b / 255.0, alpha)
+        from .annotation_metadata import annotation_color
+        return (*annotation_color(cell), alpha)
 
     def _rgba_for_center(
         self,
@@ -21244,14 +21290,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return (color.redF(), color.greenF(), color.blueF(), alpha)
 
     def _bgr_for_cell(self, cell: ManualCell) -> tuple[int, int, int]:
-        if cell.lineage_color_rgb is not None:
-            red, green, blue = cell.lineage_color_rgb
-            return (
-                int(round(float(blue) * 255.0)),
-                int(round(float(green) * 255.0)),
-                int(round(float(red) * 255.0)),
-            )
-        return CATEGORY_COLORS_BGR[cell.category]
+        from .annotation_metadata import annotation_color
+        return tuple(round(v * 255) for v in reversed(annotation_color(cell)))
 
     def _output_dataset_short_name(self) -> str:
         """Return the compact dataset name used in saved cell state files."""
@@ -21402,6 +21442,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             cell.lineage_root_id,
             InitialStateBuilder._lineage_color_text(cell),
             cell.manual_lineage_linked,
+            cell.object_category,
+            cell.description,
         )
 
     @staticmethod
@@ -21635,11 +21677,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
     ) -> dict[str, str]:
         updated = dict(row)
         field_by_key = {_normalized_csv_key(field): field for field in fieldnames}
+        for aliases, value in (
+            (("objectCategory", "object_category", "annotationCategory"), cell.object_category),
+            (("description", "objectDescription"), cell.description),
+        ):
+            for alias in aliases:
+                field = field_by_key.get(_normalized_csv_key(alias))
+                if field is not None:
+                    updated[field] = value
         cell_type_field = field_by_key.get("celltype")
         cell_age_field = field_by_key.get("cellage")
-        if cell_type_field is not None:
+        if cell_type_field is not None and self._gallery_lineage_editable:
             updated[cell_type_field] = cell.lineage_cell_type
-        if cell_age_field is not None:
+        if cell_age_field is not None and self._gallery_lineage_editable:
             updated[cell_age_field] = str(max(1, int(cell.lineage_age)))
         if self._manual_lineage_mode:
             values = {
@@ -21673,6 +21723,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             result.append("cellType")
         if "cellage" not in normalized:
             result.append("cellAge")
+        return InitialStateBuilder._ensure_object_annotation_fieldnames(result)
+
+    @staticmethod
+    def _ensure_object_annotation_fieldnames(fieldnames: list[str]) -> list[str]:
+        result = list(fieldnames)
+        normalized = {_normalized_csv_key(field) for field in result}
+        if not normalized.intersection({"objectcategory", "annotationcategory"}):
+            result.append("objectCategory")
+        if not normalized.intersection({"description", "objectdescription"}):
+            result.append("description")
         return result
 
     def _validate_gallery_lineage_before_save(self) -> None:
@@ -21750,7 +21810,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             current_fields, current_rows = list(reader.fieldnames or ()), list(reader)
             if current_fields != fields or current_rows != rows:
                 raise ValueError(f"Source CSV changed outside Studio: {path}. No files were saved.")
-            output_fields = self._ensure_gallery_lineage_fieldnames(fields) if self._gallery_lineage_editable else list(fields)
+            output_fields = self._ensure_gallery_lineage_fieldnames(fields) if self._gallery_lineage_editable else self._ensure_object_annotation_fieldnames(fields)
             if self._manual_lineage_mode:
                 output_fields = self._manual_lineage_fieldnames(output_fields)
             local_to_global = {local: global_id for global_id, (owner, local) in self._gallery_row_sources.items() if owner == path}
@@ -21827,6 +21887,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._gallery_csv_sources:
             return self._overwrite_gallery_sources(modified)
         fieldnames, rows = self._read_current_gallery_source()
+        fieldnames = self._ensure_object_annotation_fieldnames(fieldnames)
         if self._gallery_lineage_editable:
             fieldnames = self._ensure_gallery_lineage_fieldnames(fieldnames)
             self._assign_gallery_lineage_ages()
@@ -21963,6 +22024,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         timestamp: str,
     ) -> list[Path]:
         fieldnames, source_rows = self._read_current_gallery_source()
+        fieldnames = self._ensure_object_annotation_fieldnames(fieldnames)
         if self._gallery_lineage_editable:
             fieldnames = self._ensure_gallery_lineage_fieldnames(fieldnames)
             self._assign_gallery_lineage_ages()
@@ -22246,6 +22308,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "pairId",
             "pairRole",
             "manualCategory",
+            "objectCategory",
+            "description",
             "isTrash",
             "theta_x",
             "theta_y",
@@ -22276,6 +22340,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "pairId": cell.pair_id,
                     "pairRole": cell.pair_role,
                     "manualCategory": CATEGORY_LABELS[cell.category],
+                    "objectCategory": cell.object_category,
+                    "description": cell.description,
                     "isTrash": "0",
                     "theta_x": f"{cell.theta_x:.6f}",
                     "theta_y": f"{cell.theta_y:.6f}",

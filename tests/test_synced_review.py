@@ -218,6 +218,49 @@ class SyncedReviewTests(unittest.TestCase):
         window.undo_link()
         self.assertEqual(editor.calls[-1], ("undo",))
 
+    def test_category_batch_selection_spans_four_frames_and_saves_without_link(self):
+        window, editor = self.window(count=4)
+        window.annotation_mode.setChecked(True)
+        selected = [(0, 0), (0, 1), (1, 2), (2, 0), (3, 1)]
+        for frame, index in selected:
+            window.select_cell(frame, index)
+        self.assertEqual(window.selected_objects(), selected)
+        self.assertFalse(window.link_button.isEnabled())
+        def annotate(items, **values):
+            for frame, index in items:
+                cell = editor._sequence_editable_cells_by_index[frame][index]
+                if values['category'] is not None:
+                    cell.object_category = values['category']
+                if values['description'] is not None:
+                    cell.description = values['description']
+            return True
+        editor.annotate_review_objects = annotate
+        window.annotate_selected(category='Unknown Spheroid')
+        self.assertEqual(window.selected_objects(), selected)
+        window.annotate_selected(description='漂浮光团')
+        self.assertEqual(window.panes[3].centers.properties['description'][1], '漂浮光团')
+        window.save()
+        self.assertEqual(editor.calls, [('save',)])
+        window.undo_link()
+        self.assertEqual(editor.calls[-1], ('undo',))
+        window.annotation_mode.setChecked(False)
+        self.assertEqual(window.selected_objects(), [])
+
+    def test_right_click_opens_annotations_without_link_or_drag(self):
+        window, _ = self.window()
+        pane = window.panes[0]
+        event = SimpleNamespace(button=2, position=(1, 1, 1), view_direction=(1, 0, 0),
+                                dims_displayed=(0, 1, 2), pos=(10, 10), type='mouse_press')
+        with patch.object(type(pane.centers), '_get_value_', return_value=0), patch.object(QtWidgets.QMenu, 'exec_') as popup:
+            callback = pane._shift_click(pane.viewer, event)
+            next(callback)
+            event.type = 'mouse_release'
+            with self.assertRaises(StopIteration):
+                next(callback)
+            popup.assert_called_once()
+        self.assertEqual(window.selected_objects(), [(0, 0)])
+        self.assertFalse(window.link_button.isEnabled())
+
     def test_undo_first_cancels_wrong_click_and_then_reaches_committed_edits(self):
         window, editor = self.window()
         window.select_cell(0, 0)

@@ -28,6 +28,18 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   the next TIFF frame, then `Link selected cells`. Shift is not required.
 - Click a selected center again, or use Ctrl/Command+Z, to undo a mistaken
   selection. After applying a link, undo restores the previous lineage.
+- Enable `Select for categories` to select multiple ellipsoids across the displayed
+  frames. Right-click a center for `Add Category` (including `Unknown Spheroid`
+  and custom names) or `Add Description`. The batch stays selected so both can
+  be entered. Toggle this mode off to resume mother/child selection and Link.
+- Unmarked objects are gray. Linked families inherit their founder's color;
+  categorized objects without a lineage use a stable category color. Category
+  and description are stored in `objectCategory` and `description` CSV columns,
+  independently of the biological `cellType` and binary lineage names.
+- Every completed Link, category or description edit writes the workspace's
+  recovery draft immediately. Undo updates that draft too. A successful formal
+  save removes it when no other unsaved edits remain; repeated edits replace the
+  same draft instead of accumulating files.
 - For a split detected one frame late, select the merged cell and its two known
   daughters in the following frame, then `Move division earlier`. This replaces
   only the merged observation; preceding and later branches keep their IDs.
