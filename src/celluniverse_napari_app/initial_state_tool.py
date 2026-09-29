@@ -74,6 +74,7 @@ from .liquid_glass import (
 from .native_glass import (
     apply_macos_vibrancy,
     dump_macos_glass_diagnostics,
+    prepare_canvas_overlay,
     remove_macos_vibrancy,
     set_native_glass_state,
     synchronize_macos_vibrancy,
@@ -7425,11 +7426,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         empty_page_layout.addStretch(1)
         self.recent_tiff_panel = QtWidgets.QFrame(self.workspace_empty_page)
         self.recent_tiff_panel.setObjectName("RecentTiffPanel")
-        self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_NativeWindow, True)
-        self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-        self.recent_tiff_panel.setAutoFillBackground(False)
+        prepare_canvas_overlay(self.recent_tiff_panel)
         self.recent_tiff_panel.setMinimumWidth(620)
         self.recent_tiff_panel.setMaximumWidth(820)
         # Theme owns the complete panel style. Keeping a dark local stylesheet here
@@ -7502,10 +7499,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_display_panel.setObjectName("VoxelDisplayPanel")
         self.voxel_display_panel.setProperty("userResizablePanel", True)
         self.voxel_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        self.voxel_display_panel.setAttribute(QtCore.Qt.WA_NativeWindow, True)
-        self.voxel_display_panel.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        self.voxel_display_panel.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-        self.voxel_display_panel.setAutoFillBackground(False)
+        prepare_canvas_overlay(self.voxel_display_panel)
         self._voxel_native_glass_result = 0
         self._voxel_native_glass_attempts = 0
         self._dataset_display_native_glass_result = 0
@@ -7802,18 +7796,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self.dataset_display_panel = QtWidgets.QFrame(self.viewer_host)
         self.dataset_display_panel.setObjectName("DatasetDisplayPanel")
-        self.dataset_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        self.dataset_display_panel.setAttribute(QtCore.Qt.WA_NativeWindow, True)
-        self.dataset_display_panel.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        self.dataset_display_panel.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-        self.dataset_display_panel.setAutoFillBackground(False)
+        prepare_canvas_overlay(self.dataset_display_panel)
         self.dataset_display_panel.setFixedWidth(370)
         self.dataset_display_panel.setStyleSheet("")
-        panel_shadow = QtWidgets.QGraphicsDropShadowEffect(self.dataset_display_panel)
-        panel_shadow.setBlurRadius(22.0)
-        panel_shadow.setOffset(0.0, 5.0)
-        panel_shadow.setColor(QtGui.QColor(0, 0, 0, 135))
-        self.dataset_display_panel.setGraphicsEffect(panel_shadow)
+        if sys.platform != "darwin":
+            panel_shadow = QtWidgets.QGraphicsDropShadowEffect(self.dataset_display_panel)
+            panel_shadow.setBlurRadius(22.0)
+            panel_shadow.setOffset(0.0, 5.0)
+            panel_shadow.setColor(QtGui.QColor(0, 0, 0, 135))
+            self.dataset_display_panel.setGraphicsEffect(panel_shadow)
         display_layout = QtWidgets.QGridLayout(self.dataset_display_panel)
         display_layout.setContentsMargins(11, 8, 11, 8)
         display_layout.setHorizontalSpacing(7)
@@ -7942,21 +7933,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host.set_center_overlay_widget(self.rotation_mode_feedback)
         self.sequence_controls = QtWidgets.QWidget()
         self.sequence_controls.setObjectName("SequenceControls")
-        self.sequence_controls.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        self.sequence_controls.setAttribute(QtCore.Qt.WA_NativeWindow, True)
-        self.sequence_controls.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        self.sequence_controls.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-        self.sequence_controls.setAutoFillBackground(False)
+        prepare_canvas_overlay(self.sequence_controls)
         self.sequence_controls.setStyleSheet("")
-        # Deliberately no QGraphicsDropShadowEffect here. A graphics effect
-        # makes Qt render this whole subtree into a cached offscreen pixmap,
-        # and Qt only re-renders the sub-rect a child reports as dirty. On
-        # this widget -- which is also WA_NativeWindow so the Cocoa glass
-        # sibling can attach, a combination graphics effects do not support
-        # -- that cache kept the timeline's previously drawn frame bubble and
-        # composited it next to the current one, leaving two frame labels on
-        # the bar that no child-side update()/repaint() could clear. The
-        # native glass panel already provides this bar's depth and shadow.
+        # One Qt paint tree: no native child window or cached shadow pixmap
+        # between the timeline controls and the OpenGL composition surface.
 
         sequence_layout = QtWidgets.QGridLayout(self.sequence_controls)
         sequence_layout.setContentsMargins(2, 0, 2, 0)
@@ -9194,6 +9174,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             event.ignore()
             return
         self._flush_initializer_recovery_draft(force=True)
+        render_probe = getattr(self, "_render_diagnostics", None)
+        if render_probe is not None:
+            render_probe.unbind()
         if self._synced_review_window is not None:
             self._synced_review_window.close()
         self._remove_initializer_overlay_glass()
@@ -9818,24 +9801,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not isinstance(canvas, QtWidgets.QWidget):
             self._trace_refresh(f"no canvas widget to pulse, got {type(canvas).__name__}")
         if isinstance(canvas, QtWidgets.QWidget):
-            size = canvas.size()
-            self._trace_refresh(
-                f"pulsing canvas {size.width()}x{size.height()} "
-                f"visible={canvas.isVisible()}"
-            )
-            # A true one-pixel pulse recreates Vispy's framebuffer.  Two
-            # synchronous resizes do not produce a visible intermediate frame
-            # but are more reliable than a same-size synthetic resize event.
-            if size.width() > 1 and size.height() > 0:
-                canvas.resize(size.width() - 1, size.height())
-                canvas.resize(size)
-                self._trace_refresh(f"pulse done, canvas now {canvas.width()}x{canvas.height()}")
-            else:
-                old_size = QtCore.QSize(max(1, size.width() - 1), size.height())
-                QtWidgets.QApplication.sendEvent(
-                    canvas,
-                    QtGui.QResizeEvent(size, old_size),
-                )
+            # Let the layout own geometry and Qt own framebuffer invalidation.
+            # Artificial resizes neither prove a draw nor fix stale surfaces.
             canvas.updateGeometry()
             canvas.update()
             window_handle = canvas.windowHandle()
@@ -10186,6 +10153,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _finish_gallery_dataset_switch(self) -> None:
         """Refresh Vispy, then make timeline the initial keyboard control."""
 
+        self._queue_render_diagnostics("dataset-switch")
         self._attach_canvas_paint_probe()
         probe = getattr(self, "_canvas_paint_probe", None)
         if probe is not None:
@@ -10196,6 +10164,45 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._apply_canvas_repair_strategy()
         if len(self.volume_paths) > 1 and self.sequence_slider.isVisible():
             self.sequence_slider.setFocus(QtCore.Qt.OtherFocusReason)
+
+    def _queue_render_diagnostics(self, reason: str) -> None:
+        from .render_diagnostics import RenderDiagnostics
+
+        qt_viewer = self._napari_qt_viewer_widget()
+        canvas = getattr(qt_viewer, "canvas", None)
+        if canvas is None:
+            return
+        probe = getattr(self, "_render_diagnostics", None)
+        if probe is None:
+            probe = RenderDiagnostics(self, self._render_diagnostic_state)
+            self._render_diagnostics = probe
+        try:
+            probe.bind(canvas)
+            probe.request(reason)
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            # Optional diagnostics must never interrupt data loading, even
+            # if a different Napari/Qt version exposes different signals.
+            if not getattr(self, "_render_diagnostic_bind_warning", False):
+                self._render_diagnostic_bind_warning = True
+                self._log_napari_error("render_diagnostics", exc)
+
+    def _render_diagnostic_state(self) -> dict:
+        viewer = self.napari_viewer
+        layers = list(viewer.layers) if viewer is not None else []
+        return {
+            "dataset": str(self.volume_source_path or self.volume_path),
+            "generation": self._sequence_load_generation,
+            "requested": self.current_volume_index,
+            "requested_path": str(self.volume_path),
+            "loaded": self._loaded_volume_index,
+            "pending": sorted(self._pending_sequence_loads),
+            "step": tuple(viewer.dims.current_step) if viewer is not None else (),
+            "preview": self._sequence_preview_visible,
+            "layers": [dict(name=layer.name, kind=getattr(layer, "_type_string", None),
+                            shape=getattr(layer.data, "shape", None),
+                            visible=layer.visible, rgb=getattr(layer, "rgb", None),
+                            source=str(getattr(layer, "source", None))) for layer in layers],
+        }
 
     def _live_napari_canvas(self) -> QtWidgets.QWidget | None:
         """Resolve the canvas from the viewer, never from the cached handle.
@@ -10260,21 +10267,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._canvas_paint_probe_target = canvas
 
     def _apply_canvas_repair_strategy(self) -> str:
-        """Shake the window so a swapped scene actually reaches the screen.
+        """Request composition without changing window geometry or state.
 
-        Measured on a gallery switch, with a passive probe that adds no timers
-        of its own: the canvas keeps receiving paint events, over seven
-        hundred of them, and the one pixel canvas pulse runs and reports
-        success eighteen times, yet the screen still shows the previous
-        dataset. Dragging the window edge fixes it instantly.
-
-        So the canvas is not the stale part. It draws the whole time. What
-        goes stale is the window compositing, which stops picking the canvas
-        up until the native view tree is laid out again, and resizing a child
-        widget is not enough to trigger that. This does at window level what
-        the user was doing by hand.
-
-        Returns the branch that ran, which the tests assert on.
+        A successful resize is not evidence of a successful render. Keep this
+        compatibility hook, but no longer shake windows or toggle updates.
         """
 
         strategy = self._canvas_repair_strategy()
@@ -10283,30 +10279,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         window = self.window()
         if window is None:
             return "no-window"
-        size = window.size()
-        if size.width() <= 1 or size.height() <= 1:
-            return "too-small"
-        window.resize(size.width() + 1, size.height())
-        accepted = window.width() != size.width()
-        window.resize(size)
-        if accepted:
-            outcome = "window-resize"
-        else:
-            # A zoomed or full screen window refuses to resize, so ask for the
-            # strongest repaint Qt can order on its own instead of silently
-            # doing nothing, which is what the first version of this did.
-            window.setUpdatesEnabled(False)
-            window.setUpdatesEnabled(True)
-            handle = window.windowHandle()
-            if handle is not None:
-                handle.requestUpdate()
-            outcome = "updates-toggle"
+        canvas = self._live_napari_canvas()
+        if canvas is not None:
+            canvas.update()
+        window.update()
+        outcome = "update-requested"
         if self._canvas_probe_enabled() or self._canvas_diagnostics_enabled():
             print(f"[canvas-repair] applied={outcome}", file=sys.stderr, flush=True)
         return outcome
 
-    def _dump_canvas_state(self, tag: str, delay_ms: int) -> None:
-        if not self._canvas_diagnostics_enabled():
+    def _dump_canvas_state(self, tag: str, delay_ms: int, *, force: bool = False) -> None:
+        if not force and not self._canvas_diagnostics_enabled():
             return
         live = self._live_napari_canvas()
         cached = getattr(self, "_napari_rotation_canvas", None)
@@ -10316,7 +10299,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             parts.append("live=(none)")
         else:
             try:
-                win_id = int(live.winId())
+                # winId() would create a native child as a side effect of
+                # observing it, changing the very hierarchy under diagnosis.
+                win_id = int(live.effectiveWinId())
             except RuntimeError:
                 win_id = 0
             handle = live.windowHandle()
@@ -10336,9 +10321,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "layers="
                     + ",".join(
                         f"{layer.name}:{getattr(getattr(layer, 'data', None), 'shape', '?')}"
-                        for layer in layers[:4]
+                        f":visible={getattr(layer, 'visible', None)}:rgb={getattr(layer, 'rgb', None)}"
+                        for layer in layers[:20]
                     )
                 )
+                parts.append(f"step={getattr(self.napari_viewer.dims, 'current_step', None)} "
+                             f"dataset={self.volume_source_path} index={self.current_volume_index} "
+                             f"loaded={self._loaded_volume_index}")
             except Exception:
                 parts.append("layers=(unreadable)")
         if probe is not None:
@@ -10358,22 +10347,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
 
     def _resync_native_glass_over_canvas(self) -> None:
-        """Restack the Cocoa glass siblings after Vispy rebuilds its view.
-
-        Swapping a gallery dataset makes Vispy rebuild its native view, and
-        the glass siblings keep the stacking they were given against the
-        previous one. The canvas then keeps presenting its last frame while
-        still accepting input, which is why the previous dataset stayed on
-        screen, the page felt dead, and dragging the window edge, which makes
-        Cocoa lay every native view out again, snapped it to the new dataset
-        with the queued interactions replayed.
-
-        This restack used to live only in
-        ``_install_napari_rotation_canvas_filter``, which returns early when
-        the canvas object has not changed. The first dataset opened correctly
-        because its canvas was brand new; every later switch reused the same
-        canvas, took the early return, and skipped the restack entirely.
-        """
+        """Refresh overlay styling; canvas overlays no longer install Cocoa views."""
 
         self.refresh_native_glass_materials()
 
@@ -11978,6 +11952,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ):
             self._load_sequence_editable_cells(target)
 
+        if not self._sequence_playback_active:
+            self._queue_render_diagnostics("frame-request")
         self._sync_idle_resources()
         store = self._sequence_store
         if (
@@ -12070,6 +12046,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sequence_store.remember_preview(index, volume)
         self.volume = volume
         self._loaded_volume_index = index
+        if not self._sequence_playback_active:
+            self._queue_render_diagnostics("frame-loaded")
         self._cached_base.clear()
         self._apply_pending_segmentation_jump_safely(generation, index)
         self._sync_segmentation_ground_truth_layer()
@@ -17636,6 +17614,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """Attach packaged macOS glass after the native overlay has a parent view."""
 
         panel = getattr(self, "voxel_display_panel", None)
+        if panel is not None and panel.property("qtCanvasOverlay"):
+            return
         if panel is None or (
             not panel.isVisible() and not (allow_hidden and not panel.isHidden())
         ):
@@ -17664,36 +17644,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtCore.QTimer.singleShot(120, self._install_voxel_display_native_glass)
 
     def _prepare_native_glass_control(self, control: QtWidgets.QWidget) -> None:
-        """Use native glass only for timeline transport and overlay controls.
-
-        Native AppKit siblings do not participate in a Qt scroll area's clip
-        region.  Making every Voxel button native therefore left controls on
-        the canvas after the panel was shortened, and dozens of materials were
-        rebuilt on every theme/page refresh.  Large panels already supply the
-        actual optical material, while normal Qt controls keep the same visual
-        styling without extra native windows.
-        """
-
-        native_names = {
-            "SequencePreviousButton",
-            "SequencePlayButton",
-            "SequenceNextButton",
-            "SequenceOverlayToggle",
-        }
-        if control.objectName() not in native_names:
-            control.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-            control.setProperty("nativeGlassControl", False)
-            control.setProperty("nativeGlassActive", False)
-            control.setProperty("nativeGlassResult", 0)
-            return
-
-        control.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        control.setAttribute(QtCore.Qt.WA_NativeWindow, True)
-        control.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        control.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-        control.setAutoFillBackground(False)
-        control.setProperty("nativeGlassControl", True)
-        self._native_glass_controls[control] = (0, 0)
+        """Paint every canvas control in Qt, including timeline transport."""
+        prepare_canvas_overlay(control)
+        control.setProperty("nativeGlassControl", False)
 
     def _unprepare_native_glass_control(self, control: QtWidgets.QWidget) -> None:
         result, _attempts = self._native_glass_controls.pop(control, (0, 0))
@@ -17771,6 +17724,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         tint: tuple[float, float, float, float],
         allow_hidden: bool = False,
     ) -> None:
+        if panel.property("qtCanvasOverlay"):
+            return
         if (
             not panel.isVisible()
             and not (allow_hidden and not panel.isHidden())
@@ -17956,7 +17911,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if isinstance(canvas, QtWidgets.QWidget):
             canvas_window = canvas.window()
             try:
-                canvas_win_id = int(canvas.winId())
+                canvas_win_id = int(canvas.effectiveWinId())
             except RuntimeError:
                 canvas_win_id = 0
             print(
@@ -18562,9 +18517,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """Use Studio's compact Z slice bar instead of duplicate native axes."""
         self._sync_fine_shape_slice_style()
         self._sync_slice_only_controls()
-        # Same stale canvas as a gallery switch: dims changed, the Z slider
-        # appeared, and the canvas kept presenting the previous 3D frame. The
-        # window level relayout is the repair that was already proven for it.
+        # Ask for a new composition when switching between 2D and 3D.
         self._apply_canvas_repair_strategy()
         dims_widget = self._napari_dimension_widget()
         if dims_widget is None:

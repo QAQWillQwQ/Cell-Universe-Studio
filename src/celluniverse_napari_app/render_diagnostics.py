@@ -1,0 +1,98 @@
+"""Passive counters for separating TIFF, scene and presentation failures.
+
+No polling, screenshots, voxel reads, forced native handles or GL operations.
+One report is emitted after a burst of user frame requests settles.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime
+
+from PyQt5 import QtCore
+
+
+class RenderDiagnostics(QtCore.QObject):
+    def __init__(self, owner, state, sink=None):
+        super().__init__(owner)
+        self._state = state
+        self._sink = sink or (lambda value: print(value, file=sys.stderr, flush=True))
+        self._native = None
+        self._draw_event = None
+        self._counts = dict(paint=0, resize=0, draw=0, swap=0)
+        self._baseline = dict(self._counts)
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(600)
+        self._timer.timeout.connect(self.report)
+        self._reason = ""
+
+    def bind(self, canvas):
+        native = getattr(canvas, "native", None)
+        draw = getattr(getattr(canvas, "events", None), "draw", None)
+        if native is self._native and draw is self._draw_event:
+            return
+        self.unbind()
+        self._native, self._draw_event = native, draw
+        if native is not None:
+            native.installEventFilter(self)
+            swapped = getattr(native, "frameSwapped", None)
+            if swapped is not None:
+                swapped.connect(self._swapped)
+        if draw is not None:
+            draw.connect(self._drawn, position="last")
+
+    def unbind(self):
+        self._timer.stop()
+        if self._draw_event is not None:
+            self._draw_event.disconnect(self._drawn)
+        if self._native is not None:
+            try:
+                self._native.removeEventFilter(self)
+                swapped = getattr(self._native, "frameSwapped", None)
+                if swapped is not None:
+                    swapped.disconnect(self._swapped)
+            except (RuntimeError, TypeError):
+                pass  # The old Qt canvas may already have been destroyed.
+        self._native = self._draw_event = None
+
+    def _drawn(self, _event=None):
+        self._counts["draw"] += 1
+
+    def _swapped(self):
+        self._counts["swap"] += 1
+
+    def eventFilter(self, watched, event):
+        if event.type() == QtCore.QEvent.Paint:
+            self._counts["paint"] += 1
+        elif event.type() == QtCore.QEvent.Resize:
+            self._counts["resize"] += 1
+        return False
+
+    def request(self, reason):
+        if not self._timer.isActive():
+            self._baseline = dict(self._counts)
+        self._reason = reason
+        self._timer.start()
+
+    def report(self):
+        self._timer.stop()
+        try:
+            state = self._state()
+            native = self._native
+            if native is not None:
+                state["canvas"] = {
+                    "class": type(native).__name__,
+                    "size": [native.width(), native.height()],
+                    "visible": native.isVisible(),
+                    "updates": native.updatesEnabled(),
+                    "native": native.testAttribute(QtCore.Qt.WA_NativeWindow),
+                    "gl_valid": native.isValid() if hasattr(native, "isValid") else None,
+                    "swap_signal": hasattr(native, "frameSwapped"),
+                }
+            state.update(time=datetime.now().astimezone().isoformat(), reason=self._reason,
+                         total=dict(self._counts),
+                         since_request={k: v - self._baseline[k] for k, v in self._counts.items()})
+            self._sink("[render-state] " + json.dumps(state, ensure_ascii=False, default=str))
+        except Exception as exc:
+            self._sink(f"[render-state] diagnostic failed: {type(exc).__name__}: {exc}")

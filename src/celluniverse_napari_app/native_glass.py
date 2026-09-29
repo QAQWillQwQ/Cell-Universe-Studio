@@ -11,6 +11,22 @@ from PyQt5 import QtGui, QtWidgets
 GLASS_DISABLE_ENV = "CELL_GENESIS_DISABLE_GLASS"
 
 
+def prepare_canvas_overlay(widget: QtWidgets.QWidget) -> None:
+    """Keep overlays in the QOpenGLWidget's Qt composition tree.
+
+    Do this before showing the widget or asking for winId(): native siblings
+    and translucent child windows bypass Qt's backing-store invalidation.
+    The normal stylesheet supplies the panel tint without an AppKit surface.
+    """
+    from PyQt5 import QtCore
+
+    widget.setProperty("qtCanvasOverlay", True)
+    widget.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+    widget.setAutoFillBackground(False)
+    widget.setProperty("nativeGlassActive", False)
+    widget.setProperty("nativeGlassResult", 0)
+
+
 def glass_effects_enabled() -> bool:
     """Allow deterministic A/B profiling without changing the shipped UI."""
 
@@ -133,7 +149,8 @@ def apply_macos_vibrancy(
     Passing the caller's own value keeps material and tint in lockstep.
     """
 
-    if sys.platform != "darwin" or not glass_effects_enabled():
+    if (bool(widget.property("qtCanvasOverlay"))
+            or sys.platform != "darwin" or not glass_effects_enabled()):
         return 0
     bridge = _load_bridge(widget)
     if bridge is None:
@@ -245,6 +262,9 @@ def dump_macos_glass_diagnostics(
 ) -> bool:
     """Print native view, material and window state for one live glass host."""
 
+    if widget.property("qtCanvasOverlay"):
+        _report(widget, f"diagnostic reason={reason} composition=qt")
+        return False
     if sys.platform != "darwin":
         return False
     bridge = _load_bridge(widget)

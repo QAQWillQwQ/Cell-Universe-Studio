@@ -1498,14 +1498,7 @@ class GalleryDatasetSwitchGlassTests(unittest.TestCase):
 
 
 class GalleryDatasetSwitchRepaintTests(unittest.TestCase):
-    """A dataset switch must relayout at window level, not just the canvas.
-
-    Measured with a passive probe: after a switch the canvas still receives
-    hundreds of paint events and the one pixel canvas pulse completes 18
-    times, yet the screen keeps showing the previous dataset until the window
-    edge is dragged. Resizing a child widget does not make the window
-    composite the canvas again, so the repair has to happen on the window.
-    """
+    """Request a repaint without the ineffective resize workaround."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -1534,7 +1527,7 @@ class GalleryDatasetSwitchRepaintTests(unittest.TestCase):
 
             outcome = editor._apply_canvas_repair_strategy()
 
-            self.assertIn(outcome, {"window-resize", "updates-toggle"})
+            self.assertEqual(outcome, "update-requested")
             self.assertEqual(
                 editor.window().size(),
                 before,

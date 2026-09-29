@@ -187,7 +187,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
             restored._close_approved = True
             restored.close()
 
-    def test_display_change_pulses_canvas_size_without_reloading_data(self) -> None:
+    def test_display_change_does_not_resize_canvas_or_reload_data(self) -> None:
         class ResizeRecorder(QtWidgets.QWidget):
             def __init__(self) -> None:
                 super().__init__()
@@ -209,7 +209,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.editor._refresh_after_display_change()
 
         self.assertFalse(self.editor._display_refresh_pending)
-        self.assertGreaterEqual(len(canvas.resize_calls), 2)
+        self.assertEqual(canvas.resize_calls, [])
         self.assertEqual(canvas.size(), QtCore.QSize(640, 480))
 
     def test_automatic_cells_and_display_changes_do_not_count_as_manual_edits(self) -> None:
@@ -340,12 +340,12 @@ class InitializerLayoutControlTests(unittest.TestCase):
         refresh.assert_called_once_with()
         self.assertIs(self.editor._napari_rotation_canvas, canvas)
 
-    def test_sequence_navigation_buttons_have_native_glass_lenses(self) -> None:
+    def test_sequence_navigation_buttons_use_qt_glass_lenses(self) -> None:
         controls = self.editor._native_glass_controls
 
-        self.assertIn(self.editor.sequence_previous_button, controls)
-        self.assertIn(self.editor.sequence_play_button, controls)
-        self.assertIn(self.editor.sequence_next_button, controls)
+        self.assertNotIn(self.editor.sequence_previous_button, controls)
+        self.assertNotIn(self.editor.sequence_play_button, controls)
+        self.assertNotIn(self.editor.sequence_next_button, controls)
         self.assertEqual(
             float(self.editor.sequence_play_button.property("nativeGlassCornerRadius")),
             27.0,
@@ -2575,6 +2575,9 @@ class InitializerLayoutControlTests(unittest.TestCase):
         )
 
     def test_wheel_events_do_not_change_compact_display_numeric_values(self) -> None:
+        # Hidden alien widgets need not have a laid-out scroll range. The old
+        # native overlays initialized hidden siblings as a side effect.
+        self.editor.set_control_panel_visible(True)
         self.editor.resize(1100, 420)
         self.editor.show()
         self.app.processEvents()
