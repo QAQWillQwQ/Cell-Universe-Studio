@@ -22178,23 +22178,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         while default.exists():
             default = default.with_name(f"{stem}_{suffix}.csv")
             suffix += 1
-        answer = QtWidgets.QMessageBox.question(
-            self._synced_review_window or self, "Save imported GT",
-            f"Save all frame edits and lineage to a NEW CSV?\nSuggested name: {default.name}\n\nYes: save a new file (merge multiple sources), keeping originals unchanged.\nNo: overwrite the imported file(s).\nCancel: keep editing without saving.",
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No | QtWidgets.QMessageBox.Cancel,
-            QtWidgets.QMessageBox.Yes,
-        )
+        answer = self._ask_csv_save_action(default)
         if answer == QtWidgets.QMessageBox.Cancel:
             return
         if answer == QtWidgets.QMessageBox.No:
             self.save_multi_frame_gt(_confirmed=True)
             return
-        location = QtWidgets.QMessageBox.question(
-            self._synced_review_window or self, "New CSV location",
-            f"Use the default folder and filename?\n{default}\n\nYes: use this path.\nNo: choose a folder and filename yourself.",
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No | QtWidgets.QMessageBox.Cancel,
-            QtWidgets.QMessageBox.Yes,
-        )
+        location = self._ask_csv_save_action(default, location=True)
         if location == QtWidgets.QMessageBox.Cancel:
             return
         selected = str(default) if location == QtWidgets.QMessageBox.Yes else choose_save_file(self._synced_review_window or self, "Save merged lineage CSV", "merged_lineage", default, "CSV files (*.csv)")
