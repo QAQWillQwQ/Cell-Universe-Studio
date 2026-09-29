@@ -6218,6 +6218,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._background_selected_cell_id: str | None = None
         self._background_selected_cell_index: int | None = None
         self._background_ring_layer_cells: dict[str, list[str]] = {}
+        # Includes the selected cell's slot even while its shell lives in the
+        # selection layer. Slots survive deletions so later chunks don't shift.
+        self._background_ring_chunk_members: dict[str, list[str]] = {}
         self._background_ring_subset_indices: tuple[int, ...] = ()
         self._manual_ring_cell_ids: list[str] = []
         self._center_layer_cell_indices: list[int] = []
@@ -10628,6 +10631,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._background_selected_cell_id = None
         self._background_selected_cell_index = None
         self._background_ring_layer_cells.clear()
+        self._background_ring_chunk_members.clear()
         self._background_ring_subset_indices = ()
         self._annotation_labels = np.empty((0,), dtype=np.int64)
         self._annotation_centers_zyx = np.empty((0, 3), dtype=np.float32)
@@ -15927,23 +15931,97 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if repair_result is None or repair_result is True:
                 return
         deleted_name = deleted_cell.name
+        deleted_index = self.selected_index
+        started = time.perf_counter()
         self._push_geometry_undo()
+        undo_done = time.perf_counter()
         if self._editing_annotations() and deleted_cell.source_csv_row >= 0:
             self._gallery_deleted_source_rows.add(deleted_cell.source_csv_row)
         del self.cells[self.selected_index]
+        self.selected_index = min(deleted_index, len(self.cells) - 1)
+        self._store_sequence_editable_cells()
         if self._editing_annotations():
-            self._store_sequence_editable_cells()
+            # Keep surviving cached geometry too, otherwise the next selection
+            # would defer the same unnecessary whole-frame calculation.
+            cached = self._gallery_ring_cache_by_index.pop(self.current_volume_index, None)
+            if cached is not None and len(cached[1]) == len(self.cells) + 1:
+                fingerprints = cached[1][:deleted_index] + cached[1][deleted_index + 1:]
+                if fingerprints == tuple(self._gallery_ring_fingerprint(c) for c in self.cells):
+                    self._gallery_ring_cache_by_index[self.current_volume_index] = (
+                        cached[0], fingerprints,
+                        cached[2][:deleted_index] + cached[2][deleted_index + 1:],
+                    )
             self._recalculate_gallery_divisions()
             self._assign_gallery_lineage_ages()
+        lineage_done = time.perf_counter()
         self._mark_initializer_dirty()
-        self._mark_background_rings_dirty()
         self._stop_control_drag()
-        if self.napari_viewer is not None:
-            self._remove_napari_layer("selected 3D center and XYZ handles")
-            self._remove_napari_layer("selected XYZ axes")
-            self._remove_napari_layer("selected ellipsoid rings")
-            self._remove_manual_ring_entry(deleted_name)
-        self._reload_list(select=min(self.selected_index, len(self.cells) - 1))
+        incremental = self._remove_deleted_cell_visuals(deleted_name, deleted_index)
+        if not incremental:
+            self._mark_background_rings_dirty()
+        # Update the list in place. A full refresh also visits TIFF, GT and
+        # inactive-source layers, none of which changed in a single deletion.
+        if not self._editing_annotations() and self.cell_list.count() == len(self.cells) + 1:
+            self.cell_list.blockSignals(True)
+            try:
+                self.cell_list.takeItem(deleted_index)
+                self.cell_list.setCurrentRow(self.selected_index)
+            finally:
+                self.cell_list.blockSignals(False)
+            self._cell_to_controls()
+            self.update_napari_edit_layers()
+        else:
+            self._reload_list(select=self.selected_index, refresh=False)
+        self._apply_diagnostic_center_style()
+        print(f"[delete-cell] remaining={len(self.cells)} incremental={incremental} "
+              f"undo_ms={(undo_done-started)*1000:.1f} "
+              f"lineage_ms={(lineage_done-undo_done)*1000:.1f} "
+              f"visual_ms={(time.perf_counter()-lineage_done)*1000:.1f}", file=sys.stderr, flush=True)
+
+    def _remove_deleted_cell_visuals(self, deleted_name: str, deleted_index: int) -> bool:
+        """Remove paths from affected batches without recalculating survivors."""
+        if (self.napari_viewer is None or self._background_rings_dirty
+                or not self._ellipsoid_shells_visible()
+                or self._background_selected_cell_id != deleted_name
+                or not self._background_ring_chunk_members):
+            return False
+        if len(self.cells) == DENSE_SCENE_CELL_THRESHOLD:
+            # Leaving LOD needs the previously hidden shells restored.
+            return False
+        selected_name = self.selected_cell.name if self.selected_cell else None
+        self._syncing_napari = True
+        try:
+            for layer_name, owners in list(self._background_ring_layer_cells.items()):
+                remove = {i for i, owner in enumerate(owners)
+                          if owner == deleted_name or owner == selected_name}
+                if not remove:
+                    continue
+                layer = self.napari_viewer.layers[layer_name]
+                if len(layer.data) != len(owners):
+                    return False
+                # Shapes.remove_selected removes only these paths and their
+                # existing mesh entries, rather than tessellating all batches.
+                layer.selected_data = remove
+                layer.remove_selected()
+                layer.selected_data = set()
+                self._background_ring_layer_cells[layer_name] = [
+                    owner for i, owner in enumerate(owners) if i not in remove]
+            for members in self._background_ring_chunk_members.values():
+                if deleted_name in members:
+                    members.remove(deleted_name)
+            self._manual_ring_cell_ids = [owner
+                for owners in self._background_ring_layer_cells.values() for owner in owners]
+            self._background_selected_cell_id = selected_name
+            self._background_selected_cell_index = self.selected_index if self.cells else None
+            self._background_ring_subset_indices = tuple(
+                i - (i > deleted_index) for i in self._background_ring_subset_indices
+                if i != deleted_index)
+            return True
+        except (AttributeError, KeyError, IndexError, ValueError, RuntimeError):
+            self._log_napari_error("incremental_delete", traceback.format_exc())
+            return False
+        finally:
+            self._syncing_napari = False
 
     def select_relative(self, delta: int) -> None:
         if not self.cells:
@@ -16063,6 +16141,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._background_selected_cell_id = None
         self._background_selected_cell_index = None
         self._background_ring_layer_cells.clear()
+        self._background_ring_chunk_members.clear()
         self._center_layer_cell_indices.clear()
         self._last_control_data = None
         self._drag_mode = None
@@ -19888,6 +19967,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return False
         displayed_indices = self._dense_background_ring_indices()
         selected_index = self.selected_index if self.selected_cell is not None else None
+        if self._background_ring_chunk_members and not self._background_rings_dirty:
+            selected_name = self.selected_cell.name if self.selected_cell else None
+            expected = {name for name, members in self._background_ring_chunk_members.items()
+                        if any(member != selected_name for member in members)}
+            return not expected.issubset(set(self._background_ring_layer_names()))
         expected_names: set[str] = set()
         for start in range(0, len(displayed_indices), BACKGROUND_CELLS_PER_LAYER):
             chunk = displayed_indices[start : start + BACKGROUND_CELLS_PER_LAYER]
@@ -19903,6 +19987,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for layer_name in self._background_ring_layer_names():
             self._remove_napari_layer(layer_name)
         self._background_ring_layer_cells.clear()
+        self._background_ring_chunk_members.clear()
         self._background_ring_subset_indices = ()
 
     def _dense_background_ring_indices(self) -> tuple[int, ...]:
@@ -19955,14 +20040,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell_count_for_layers = len(displayed_indices) if dense_scene else len(self.cells)
         chunk_count = (cell_count_for_layers + BACKGROUND_CELLS_PER_LAYER - 1) // BACKGROUND_CELLS_PER_LAYER
         full_rebuild = dense_scene or self._background_rings_dirty or (force and not selection_changed)
+        full_rebuild = full_rebuild or not self._background_ring_chunk_members
         if full_rebuild:
+            self._background_ring_chunk_members = {}
             chunk_indices = set(range(chunk_count))
             next_layer_cells: dict[str, list[str]] = {}
         else:
             chunk_indices: set[int] = set()
-            for cell_index in (self._background_selected_cell_index, selected_cell_index):
-                if cell_index is not None and 0 <= cell_index < len(self.cells):
-                    chunk_indices.add(cell_index // BACKGROUND_CELLS_PER_LAYER)
+            for layer_name, members in self._background_ring_chunk_members.items():
+                if any(name in members for name in (self._background_selected_cell_id, selected_cell_id)):
+                    chunk_indices.add(0 if layer_name == "manual ellipsoid rings" else int(layer_name.rsplit(" ", 1)[1]))
             next_layer_cells = dict(self._background_ring_layer_cells)
 
         expected_layer_names = {self._background_ring_layer_name(index) for index in range(chunk_count)}
@@ -19976,13 +20063,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if self._editing_annotations()
             else None
         )
+        cell_index_by_name = {cell.name: i for i, cell in enumerate(self.cells)}
         for chunk_index in sorted(chunk_indices):
             start = chunk_index * BACKGROUND_CELLS_PER_LAYER
             stop = min(cell_count_for_layers, start + BACKGROUND_CELLS_PER_LAYER)
             rings: list[np.ndarray] = []
             ring_colors: list[tuple[float, float, float, float]] = []
             ring_owner_ids: list[str] = []
-            cell_indices = displayed_indices[start:stop] if dense_scene else range(start, stop)
+            layer_name = self._background_ring_layer_name(chunk_index)
+            if full_rebuild:
+                cell_indices = displayed_indices[start:stop] if dense_scene else range(start, stop)
+                self._background_ring_chunk_members[layer_name] = [self.cells[i].name for i in cell_indices]
+            else:
+                cell_indices = [cell_index_by_name[name] for name in self._background_ring_chunk_members[layer_name]
+                                if name in cell_index_by_name]
             for cell_index in cell_indices:
                 if cell_index == selected_cell_index:
                     continue
