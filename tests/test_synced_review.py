@@ -95,6 +95,43 @@ class CameraSyncTests(unittest.TestCase):
 
 
 class SyncedReviewTests(unittest.TestCase):
+    def test_category_and_description_do_not_disable_pending_link(self):
+        window, editor = self.window(frames=8)
+        editor.annotate_review_objects = lambda *args, **kwargs: True
+        window.select_cell(5, 0)
+        window.annotate_selected(category="Unknown Spheroid")
+        self.assertFalse(window.annotation_mode.isChecked())
+        window.select_cell(6, 1)
+        window.annotate_selected(description="floating")
+        self.assertEqual(window.selected_objects(), [(5, 0), (6, 1)])
+        self.assertTrue(window.link_button.isEnabled())
+        window.link_button.click()
+        self.assertEqual(editor.calls[-1], ("link", (5, 0, 6, [1])))
+
+    def test_category_selection_supports_link_and_revalidates_on_undo(self):
+        window, editor = self.window(count=4, frames=8)
+        window.annotation_mode.setChecked(True)
+        window.select_cell(6, 1)  # click order does not change temporal direction
+        window.select_cell(5, 0)
+        self.assertTrue(window.link_button.isEnabled())
+        window.select_cell(6, 2)
+        self.assertTrue(window.link_button.isEnabled())
+        window.select_cell(7, 0)
+        self.assertFalse(window.link_button.isEnabled())
+        window.link_selected()  # guard direct calls too
+        self.assertEqual(editor.calls, [])
+        window.undo_link()
+        self.assertTrue(window.link_button.isEnabled())
+        window.link_button.click()
+        self.assertEqual(editor.calls[-1], ("link", (5, 0, 6, [1, 2])))
+        self.assertFalse(window.link_button.isEnabled())
+        for selected in ([(5, 0), (7, 1)], [(5, 0), (5, 1), (6, 0)],
+                         [(5, 0), (6, 0), (6, 1), (6, 2)]):
+            window.clear_selection()
+            for frame, index in selected:
+                window.select_cell(frame, index)
+            self.assertFalse(window.link_button.isEnabled())
+
     def test_independent_display_controls_survive_frame_changes(self):
         window, editor = self.window()
         left, right = window.panes

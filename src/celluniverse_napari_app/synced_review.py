@@ -572,7 +572,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         hint.setWordWrap(True)
         toolbar.addWidget(hint, 1)
         self.annotation_mode = QtWidgets.QCheckBox("Select for categories")
-        self.annotation_mode.setToolTip("Select any objects across the displayed frames, then right-click for category or description.")
+        self.annotation_mode.setToolTip("Select any objects for category or description. Link also works for one mother and 1–2 children in the next TIFF frame.")
         self.annotation_mode.toggled.connect(lambda _checked: self.clear_selection())
         self.link_button = QtWidgets.QPushButton("Link selected cells")
         self.link_button.clicked.connect(self.link_selected)
@@ -821,6 +821,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
     def refresh_cells(self) -> None:
         if not self._closed and self._editor_matches():
+            self.link_button.setEnabled(self._selected_link() is not None)
             with self.camera_sync.paused():
                 for pane in self.panes:
                     self._refresh_pane(pane)
@@ -851,7 +852,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self.annotation_selection.remove(item)
             else:
                 self.annotation_selection.append(item)
-            self.status.setText(f"{len(self.annotation_selection)} objects selected across frames. Right-click to add category or description.")
+            hint = "Click Link selected cells to connect them; right-click for category or description." if self._selected_link() else "Right-click to add category or description. Link needs one mother and 1–2 children in the next TIFF frame."
+            self.status.setText(f"{len(self.annotation_selection)} objects selected across frames. {hint}")
             self.refresh_cells()
             return
         before = (self.mother, list(self.children))
@@ -887,6 +889,23 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
     def selected_objects(self):
         return list(self.annotation_selection) if self.annotation_mode.isChecked() else ([self.mother] if self.mother else []) + self.children
+
+    def _selected_link(self):
+        """Derive the same valid link for either selection mode, without mutation."""
+        selected = self.selected_objects()
+        if len(selected) not in (2, 3) or len(set(selected)) != len(selected):
+            return None
+        by_frame = {}
+        for frame, index in selected:
+            if frame not in self.sequence_indices or not 0 <= index < len(self.editor._sequence_editable_cells_by_index.get(frame, [])):
+                return None
+            by_frame.setdefault(frame, []).append(index)
+        if len(by_frame) != 2:
+            return None
+        first, second = sorted(by_frame, key=self.sequence_indices.index)
+        if len(by_frame[first]) != 1 or self.sequence_indices.index(second) != self.sequence_indices.index(first) + 1:
+            return None
+        return first, by_frame[first][0], second, by_frame[second]
 
     def show_annotation_menu(self, frame, index):
         if not self._editor_matches():
@@ -935,9 +954,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         except (ValueError, RuntimeError, OSError) as exc:
             QtWidgets.QMessageBox.warning(self, "Object annotation", str(exc))
             return
-        # Keep the same batch selected so a description can follow a category.
-        self.annotation_mode.setChecked(True)
-        self.annotation_selection = selected
+        # Keep both the batch and selection mode. Metadata must not silently
+        # switch interaction modes or disable a pending valid lineage link.
         self._annotation_selection_history = []
         self._selection_history = []
         self.refresh_cells()
@@ -946,12 +964,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                             "Object annotations applied. Recovery draft updated; Save writes the CSV." if changed else "Annotations already match.")
 
     def link_selected(self) -> None:
-        if not self.mother or not self.children or not self._editor_matches():
+        if not self._editor_matches():
             return
-        mother_frame, mother_index = self.mother
+        candidate = self._selected_link()
+        if candidate is None:
+            self.link_button.setEnabled(False)
+            return
         try:
-            result = self.editor.synced_review_link(mother_frame, mother_index, self.children[0][0],
-                                                    [index for _, index in self.children])
+            result = self.editor.synced_review_link(*candidate)
             if result is False:
                 return
         except (ValueError, RuntimeError) as exc:

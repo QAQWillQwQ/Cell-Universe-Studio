@@ -36,7 +36,9 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
 - Enable `Select for categories` to select multiple ellipsoids across the displayed
   frames. Right-click a center for `Add Category` (including `Unknown Spheroid`
   and custom names) or `Add Description`. The batch stays selected so both can
-  be entered. Toggle this mode off to resume mother/child selection and Link.
+  be entered. Link works in either selection mode whenever the selection has
+  one mother and one or two children in the immediately following TIFF frame.
+  Editing a category or description never changes the selection mode.
 - Unmarked objects are gray. Linked families inherit their founder's color;
   categorized objects without a lineage use a stable category color. Category
   and description are stored in `objectCategory` and `description` CSV columns,
