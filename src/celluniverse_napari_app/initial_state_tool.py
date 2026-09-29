@@ -6261,6 +6261,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_cells: list[tuple[int, ManualCell]] = []
         self._gallery_result_source: Path | None = None
         self._gallery_csv_sources: dict[Path, tuple[list[str], list[dict[str, str]]]] = {}
+        self._empty_gt_source_frames: dict[Path, int] = {}
         self._gallery_row_sources: dict[int, tuple[Path, int]] = {}
         self._gallery_source_restore_conflict = False
         self._gt_annotation_visible = True
@@ -8428,6 +8429,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 else ""
             ),
             "gallery_result_sources": [str(path) for path in self._gallery_csv_sources],
+            "empty_gt_source_frames": {str(path): index for path, index in self._empty_gt_source_frames.items()},
             "gallery_source_fingerprints": self._gallery_source_fingerprints(),
             "sequence_cells_by_index": {
                 str(index): [asdict(cell) for cell in frame_cells]
@@ -8851,7 +8853,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.load_gallery_result_cells_csv(
                     [Path(str(path)) for path in saved_sources] if saved_sources else gallery_source,
                     _recovery_snapshots=snapshots,
+                    allow_empty=True,
                 )
+                self._empty_gt_source_frames = {Path(path): int(index) for path, index in payload.get("empty_gt_source_frames", {}).items()}
                 saved_fingerprints = payload.get("gallery_source_fingerprints")
                 self._gallery_source_restore_conflict = bool(
                     saved_fingerprints and saved_fingerprints != self._gallery_source_fingerprints()
@@ -11343,6 +11347,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_result_cells = []
         self._gallery_result_source = None
         self._gallery_csv_sources = {}
+        self._empty_gt_source_frames = {}
         self._gallery_row_sources = {}
         self._gallery_source_restore_conflict = False
         self._gallery_result_frame_indices = ()
@@ -11698,6 +11703,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # backed layer for every frame.
         self._mark_background_rings_dirty()
         self._reload_list(select=selected, refresh=False)
+        self._refresh_multi_frame_save_mode_ui()
 
     def _set_gallery_ground_truth(
         self,
@@ -21422,7 +21428,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _working_frame_fingerprint(cells: list[ManualCell]) -> str:
         return json.dumps([asdict(cell) for cell in cells], sort_keys=True)
 
-    def _finish_source_save(self, source: str) -> None:
+    def _finish_source_save(self, source: str, *, partial: bool = False) -> None:
         """Saving one source must not discard the other source's recovery."""
         self._store_sequence_editable_cells()
         if source == "working":
@@ -21431,7 +21437,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._working_frame_fingerprint(cells) != self._working_saved_fingerprints.get(index, "[]")
             for index, cells in self._working_cells_by_index.items()
         )
-        gt_dirty = source != "annotations" and bool(self._gallery_csv_sources) and (
+        gt_dirty = (source != "annotations" or partial) and bool(self._gallery_csv_sources) and (
             bool(self._modified_gallery_cells_by_index()) or bool(self._gallery_deleted_source_rows)
             or self._lineage_columns_need_save
         )
@@ -21510,6 +21516,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         }
         self.multi_frame_save_description.setText(descriptions[mode])
         self.multi_frame_save_button.setText(button_text[mode])
+        independent = self._independent_gt_sources()
+        if independent is not None:
+            frame = _frame_number_from_path(self.volume_paths[self.current_volume_index], self.current_volume_index)
+            self.multi_frame_save_button.setText(f"Save frame {frame} GT…")
+            self.multi_frame_save_description.setText(
+                f"Non-consecutive single-frame CSVs. Save only frame {frame}; other frames stay unchanged. Ctrl/Command+S also saves."
+            )
+            owners = [path for path, index in independent.items() if index == self.current_volume_index]
+            if len(owners) == 1:
+                self.multi_frame_save_source_label.setText(f"Frame {frame} source: {owners[0].name}")
+                self.multi_frame_save_source_label.setToolTip(str(owners[0]))
         needs_output_folder = not self._editing_annotations()
         self.output_dir.setEnabled(needs_output_folder)
         self.choose_output_button.setEnabled(needs_output_folder)
@@ -22237,7 +22254,187 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._synced_review_window.refresh_cells()
         return target
 
-    def _ask_csv_save_action(self, default: Path, *, location: bool = False):
+    def _independent_gt_sources(self) -> dict[Path, int] | None:
+        """Sparse, independently imported single-frame files, not a frame range."""
+        if len(self._gallery_csv_sources) < 2 or not self.volume_paths:
+            return None
+        result = {}
+        for source, (_fields, rows) in self._gallery_csv_sources.items():
+            row_ids = {row for row, (owner, _local) in self._gallery_row_sources.items() if owner == source}
+            frames = {self._gallery_source_row_frame_index[row] for row in row_ids
+                      if row in self._gallery_source_row_frame_index}
+            if len(row_ids) != len(rows) or any(row not in self._gallery_source_row_frame_index for row in row_ids):
+                return None  # Includes unmatched TIFF rows: retain full-file save.
+            if not rows:
+                index = getattr(self, "_empty_gt_source_frames", {}).get(source)
+                frames = {index} if index is not None else set()
+            if len(frames) != 1:
+                return None
+            result[source] = next(iter(frames))
+        numbers = sorted({_frame_number_from_path(self.volume_paths[i], i) for i in result.values()})
+        return result if any(b != a + 1 for a, b in zip(numbers, numbers[1:])) else None
+
+    def _save_independent_gt_frame(self, source: Path, index: int, *, target: Path | None = None) -> Path:
+        """Save one source and rebase only its baseline, retaining other dirty frames."""
+        self._store_sequence_editable_cells()
+        independent = self._independent_gt_sources()
+        if independent is None or independent.get(source) != index:
+            raise ValueError("This source is not an independent single-frame CSV.")
+        # Never persist just half of a repair that renamed related tracks.
+        for other_index, cells in self._modified_gallery_cells_by_index().items():
+            if other_index == index:
+                continue
+            for cell in cells:
+                original = self._gallery_result_original_identity.get(cell.source_csv_row)
+                if ((original and original[:6] != self._gallery_cell_identity(cell)[:6])
+                        or (original is None and (cell.source_parent_id or cell.manual_lineage_linked))):
+                    raise ValueError("Unsaved lineage changes also affect another frame. Save the complete lineage together before saving an independent frame.")
+        self._validate_gallery_lineage_before_save()
+        fields, rows = self._gallery_csv_sources[source]
+        target = source if target is None else Path(target).expanduser().resolve(strict=False)
+        if target != source and target in self._gallery_csv_sources:
+            raise ValueError("Choose a new filename, not another imported frame's CSV.")
+        if target == source or source.exists():
+            try:
+                with source.open(newline="", encoding="utf-8-sig") as handle:
+                    reader = csv.DictReader(handle)
+                    current = (list(reader.fieldnames or ()), list(reader))
+            except FileNotFoundError as exc:
+                raise ValueError(f"This frame's source was moved or renamed:\n{source}\nUse Save New to keep the edits in a new CSV.") from exc
+            if current != (fields, rows):
+                raise ValueError(f"Source CSV changed outside Studio: {source}. No files were saved.")
+        output_fields = self._ensure_gallery_lineage_fieldnames(fields) if self._gallery_lineage_editable else self._ensure_object_annotation_fieldnames(fields)
+        if self._manual_lineage_mode:
+            output_fields = self._manual_lineage_fieldnames(output_fields)
+        frame_cells = self._sequence_editable_cells_by_index.get(index, [])
+        by_row = {c.source_csv_row: c for c in frame_cells if c.source_csv_row >= 0}
+        source_ids = {local: row for row, (owner, local) in self._gallery_row_sources.items() if owner == source}
+        records = []
+        for local, base in enumerate(rows):
+            row_id = source_ids[local]
+            if row_id in self._gallery_deleted_source_rows:
+                continue
+            cell = by_row.get(row_id)
+            updated = self._updated_gallery_source_row(cell, base, output_fields) if cell else dict(base)
+            if cell is not None and (self._manual_lineage_mode or self._gallery_lineage_editable):
+                updated = self._updated_gallery_lineage_fields(cell, updated, output_fields)
+            records.append((updated, cell, row_id))
+        for cell in frame_cells:
+            if cell.source_csv_row >= 0:
+                continue
+            template = self._gallery_row_sources.get(cell.source_template_csv_row)
+            base = dict(rows[template[1]]) if template and template[0] == source else {field: "" for field in output_fields}
+            if "isTrash" in base:
+                base["isTrash"] = "0"
+            records.append((self._updated_gallery_source_row(cell, base, output_fields), cell, None))
+        self._atomic_write_csv_rows(target, output_fields, [row for row, _cell, _old in records])
+        self._adopt_saved_gt_frame(source, target, index, output_fields, records)
+        self._finish_source_save("annotations", partial=True)
+        self._refresh_multi_frame_save_visibility()
+        self._update_annotation_source_status()
+        return target
+
+    def _adopt_saved_gt_frame(self, source, target, index, fields, records) -> None:
+        # Row IDs are global across files. Rebase provenance after insertions or
+        # deletions, but copy the OLD baseline of every unsaved source verbatim.
+        cells = [c for frame in self._sequence_editable_cells_by_index.values() for c in frame]
+        by_row = {c.source_csv_row: c for c in cells if c.source_csv_row >= 0}
+        templates = [(c, c.source_template_csv_row) for c in cells]
+        old_geometry = self._gallery_result_original_geometry
+        old_identity = self._gallery_result_original_identity
+        old_frames = self._gallery_source_row_frame_index
+        old_deleted = self._gallery_deleted_source_rows
+        local_ids = {(owner, local): row for row, (owner, local) in self._gallery_row_sources.items()}
+        plans = []
+        for owner, (old_fields, old_rows) in self._gallery_csv_sources.items():
+            if owner == source:
+                plans.append((target, fields, records, True))
+            else:
+                plans.append((owner, old_fields, [(row, by_row.get(local_ids[owner, local]), local_ids[owner, local])
+                                                  for local, row in enumerate(old_rows)], False))
+        self._gallery_csv_sources = {}
+        self._gallery_result_csv_rows = []
+        self._gallery_result_csv_fieldnames = []
+        self._gallery_row_sources = {}
+        self._gallery_source_row_frame_index = {}
+        self._gallery_result_original_geometry = {}
+        self._gallery_result_original_identity = {}
+        self._gallery_deleted_source_rows = set()
+        remap = {}
+        for owner, output_fields, output_records, saved in plans:
+            self._gallery_csv_sources[owner] = (output_fields, [dict(row) for row, _c, _old in output_records])
+            self._gallery_result_csv_fieldnames = list(dict.fromkeys(self._gallery_result_csv_fieldnames + output_fields))
+            for local, (row, cell, old_id) in enumerate(output_records):
+                new_id = len(self._gallery_result_csv_rows)
+                self._gallery_result_csv_rows.append(dict(row))
+                self._gallery_row_sources[new_id] = (owner, local)
+                if old_id is not None:
+                    remap[old_id] = new_id
+                frame = index if saved else old_frames.get(old_id)
+                if frame is not None:
+                    self._gallery_source_row_frame_index[new_id] = frame
+                if not saved and old_id in old_deleted:
+                    self._gallery_deleted_source_rows.add(new_id)
+                if cell is not None:
+                    cell.source_csv_row = new_id
+                if saved and cell is not None:
+                    self._gallery_result_original_geometry[new_id] = self._gallery_cell_geometry(cell)
+                    self._gallery_result_original_identity[new_id] = self._gallery_cell_identity(cell)
+                else:
+                    if old_id in old_geometry:
+                        self._gallery_result_original_geometry[new_id] = old_geometry[old_id]
+                    if old_id in old_identity:
+                        self._gallery_result_original_identity[new_id] = old_identity[old_id]
+        for cell, old_template in templates:
+            cell.source_template_csv_row = cell.source_csv_row if cell.source_csv_row >= 0 else remap.get(old_template, -1)
+        self._empty_gt_source_frames = {owner: frame for owner, frame in getattr(self, "_empty_gt_source_frames", {}).items() if owner != source}
+        if not records:
+            self._empty_gt_source_frames[target] = index
+        self._gallery_result_source = target if self._gallery_result_source == source else self._gallery_result_source
+        self._gallery_result_cells = [(i, c) for i, frame in self._sequence_editable_cells_by_index.items() for c in frame]
+        self._lineage_repair_undo_stack.clear()  # Old undo snapshots refer to old row IDs.
+
+    def _save_independent_gt_dialog(self, sources: dict[Path, int]) -> None:
+        index = self.current_volume_index
+        owners = [source for source, frame in sources.items() if frame == index]
+        if len(owners) != 1:
+            QtWidgets.QMessageBox.information(self, "No independent GT here", "Move to a frame with one imported GT CSV before saving. No other frames were saved.")
+            return
+        source = owners[0]
+        default = source.with_name(source.stem + "_corrected.csv")
+        suffix = 2
+        while default.exists():
+            default = source.with_name(f"{source.stem}_corrected_{suffix}.csv")
+            suffix += 1
+        answer = self._ask_csv_save_action(default, frame_source=source)
+        if answer == QtWidgets.QMessageBox.Cancel:
+            return
+        if answer == QtWidgets.QMessageBox.Apply:
+            self.save_synced_review_csv(_all_frames=True)
+            return
+        target = source
+        if answer == QtWidgets.QMessageBox.Yes:
+            location = self._ask_csv_save_action(default, location=True)
+            if location == QtWidgets.QMessageBox.Cancel:
+                return
+            selected = str(default) if location == QtWidgets.QMessageBox.Yes else choose_save_file(self, "Save current frame GT", "single_frame_gt", default, "CSV files (*.csv)")
+            if not selected:
+                return
+            target = Path(selected).expanduser().resolve(strict=False)
+            if target.suffix.lower() != ".csv":
+                target = target.with_suffix(".csv")
+            if target.exists() and QtWidgets.QMessageBox.warning(self, "Replace existing CSV?", f"Replace {target}?", QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Yes:
+                return
+        try:
+            saved = self._save_independent_gt_frame(source, index, target=target)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._mark_initializer_dirty(immediate=True)
+            self._log_napari_error("save_independent_gt_frame", traceback.format_exc())
+            QtWidgets.QMessageBox.critical(self, "Current frame save failed", str(exc))
+            return
+        QtWidgets.QMessageBox.information(self, "Current frame GT saved", f"Saved only frame {_frame_number_from_path(self.volume_paths[index], index)}:\n{saved}\nOther imported frames were unchanged.")
+
+    def _ask_csv_save_action(self, default: Path, *, location: bool = False, frame_source: Path | None = None):
         dialog = QtWidgets.QMessageBox(self._synced_review_window or self)
         dialog.setWindowTitle("New CSV location" if location else "Save edits and lineage")
         dialog.setTextFormat(QtCore.Qt.PlainText)
@@ -22249,9 +22446,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Overwrite — update the imported CSV file(s) with your edits.\n\n"
             f"Suggested new filename:\n{default.name}"
         )
+        if frame_source is not None and not location:
+            frame = _frame_number_from_path(self.volume_paths[self.current_volume_index], self.current_volume_index)
+            dialog.setText(f"Save only frame {frame}")
+            dialog.setInformativeText(
+                f"Save New — save frame {frame} to a separate CSV.\n\n"
+                f"Overwrite — update only this frame's original CSV:\n{frame_source}\n\n"
+                f"Other imported frames will not be saved or checked.\nSuggested new filename:\n{default.name}"
+            )
         primary = dialog.addButton("Use Default" if location else "Save New", QtWidgets.QMessageBox.AcceptRole)
         alternate = dialog.addButton("Choose Location…" if location else "Overwrite", QtWidgets.QMessageBox.ActionRole)
         cancel = dialog.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+        all_frames = None
+        if frame_source is not None and not location:
+            all_frames = dialog.addButton("Save All Frames…", QtWidgets.QMessageBox.ActionRole)
+            all_frames.setToolTip("Explicitly save all imported frames, including any related lineage edits")
+            all_frames.setMinimumHeight(36)
+            all_frames.setStyleSheet("QPushButton {background-color: #28665f; color: white; border-radius: 8px; padding: 6px 16px; font-weight: 600;}")
         primary.setToolTip("Save a new CSV without changing the imported files")
         alternate.setToolTip("Choose a folder and filename" if location else "Replace saved data in the imported CSV file(s)")
         cancel.setToolTip("Keep editing without saving")
@@ -22269,12 +22480,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.setEscapeButton(cancel)
         dialog.exec_()
         clicked = dialog.clickedButton()
+        if all_frames is not None and clicked is all_frames:
+            return QtWidgets.QMessageBox.Apply
         return (QtWidgets.QMessageBox.Yes if clicked is primary else
                 QtWidgets.QMessageBox.No if clicked is alternate else QtWidgets.QMessageBox.Cancel)
 
-    def save_synced_review_csv(self) -> None:
+    def save_synced_review_csv(self, *, _all_frames: bool = False) -> None:
         if not self._gallery_csv_sources:
             QtWidgets.QMessageBox.information(self, "Import GT first", "Import one or more GT CSV files before saving lineage.")
+            return
+        independent = self._independent_gt_sources()
+        if independent is not None and not _all_frames:
+            self._save_independent_gt_dialog(independent)
             return
         loaded_frames = [cell.frame for cells in self._sequence_editable_cells_by_index.values() for cell in cells]
         if not loaded_frames:
@@ -22288,6 +22505,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dataset = match.group().lower() if match else "dataset"
         source = next(iter(self._gallery_csv_sources))
         default = source.with_name(source.stem + "_corrected.csv") if len(self._gallery_csv_sources) == 1 else source.parent / f"f{min(loaded_frames)}~{max(loaded_frames)}_{dataset}.csv"
+        numbers = sorted(set(loaded_frames))
+        if len(self._gallery_csv_sources) > 1 and any(b != a + 1 for a, b in zip(numbers, numbers[1:])):
+            frame_label = "_".join(map(str, numbers)) if len(numbers) <= 6 else f"{len(numbers)}_selected_frames"
+            default = source.parent / f"f{frame_label}_{dataset}.csv"
         stem, suffix = default.stem, 2
         while default.exists():
             default = default.with_name(f"{stem}_{suffix}.csv")
