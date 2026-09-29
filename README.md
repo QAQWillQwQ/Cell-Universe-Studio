@@ -31,6 +31,14 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   with the pane when changing frames. Shells default to 0.15 opacity and width.
   Family/category colors are locked; voxel calibration is shown read-only and
   can be changed in the main editor. Faces/edges preview ellipsoids, not voxel masks.
+- Left/right arrows step through frames in the editor and synchronized review,
+  without focusing the timeline first. Text/number inputs keep their normal keys;
+  A/D still move the selected cell in edit mode.
+- Sync review reuses image, center and shell layers. Thin ring meshes replace
+  per-path Shapes triangulation, with a shared 32 MB / 16-entry geometry cache.
+  Rapid timeline requests are coalesced for 80 ms and stale reads are ignored;
+  releasing the slider applies its final position immediately. No full-sequence
+  GPU preloading is needed, and TIFF reads still run in the background.
 - Click a selected center again, or use Ctrl/Command+Z, to undo a mistaken
   selection. After applying a link, undo restores the previous lineage.
 - Enable `Select for categories` to select multiple ellipsoids across the displayed

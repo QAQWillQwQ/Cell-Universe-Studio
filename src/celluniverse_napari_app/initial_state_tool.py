@@ -9556,6 +9556,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # The separate review workspace owns its camera/selection keys.
             # Never edit cells or toggle the hidden editor's fullscreen state.
             return super().eventFilter(watched, event)
+        if (event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
+                and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right)
+                and not event.modifiers() and self.isVisible()
+                and self._belongs_to_initializer(watched)
+                and QtWidgets.QApplication.activeModalWidget() is None
+                and len(self.volume_paths) > 1
+                and not isinstance(QtWidgets.QApplication.focusWidget(),
+                    (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit,
+                     QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox))):
+            event.accept()
+            if event.type() == QtCore.QEvent.KeyPress:
+                if event.key() == QtCore.Qt.Key_Left:
+                    self.step_sequence_backward()
+                else:
+                    self.step_sequence_forward()
+            return True
         screen_change_types = {
             event_type
             for event_type in (

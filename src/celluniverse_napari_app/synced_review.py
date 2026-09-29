@@ -7,6 +7,7 @@ its decoded TIFF arrays but keep independent layers, selections and cameras.
 from __future__ import annotations
 
 import re
+from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,6 +21,60 @@ from .liquid_glass import paint_liquid_glass
 
 
 CAMERA_FIELDS = ("center", "angles", "zoom", "perspective", "orientation")
+
+
+class ReviewGeometryCache:
+    """Shared CPU geometry only; never retain volumes or GPU layers per frame."""
+    def __init__(self, budget=32 * 1024 * 1024):
+        self.budget = budget
+        self.entries = OrderedDict()
+        self.bytes = 0
+
+    def get(self, key):
+        value = self.entries.pop(key, None)
+        if value is not None:
+            self.entries[key] = value
+        return value
+
+    def put(self, key, value):
+        size = sum(array.nbytes for array in value)
+        if size > self.budget:
+            return
+        old = self.entries.pop(key, None)
+        if old is not None:
+            self.bytes -= sum(array.nbytes for array in old)
+        while self.entries and (self.bytes + size > self.budget or len(self.entries) >= 16):
+            _, old = self.entries.popitem(last=False)
+            self.bytes -= sum(array.nbytes for array in old)
+        self.entries[key] = value
+        self.bytes += size
+
+
+def _ring_mesh(paths, path_colors):
+    """Batch thin ring tubes, avoiding Shapes' per-path triangulation/slicing."""
+    centers, normals, faces, colors = [], [], [], []
+    offset = 0
+    for path, color in zip(paths, path_colors):
+        points = np.asarray(path[:-1], dtype=np.float32)  # closing point repeats
+        tangent = np.roll(points, -1, axis=0) - np.roll(points, 1, axis=0)
+        radial = points - points.mean(axis=0)
+        normal = np.cross(tangent, radial)
+        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
+        side = np.cross(normal, tangent)
+        side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-12)
+        directions = np.stack((normal, side, -normal, -side), axis=1)
+        centers.append(np.repeat(points, 4, axis=0))
+        normals.append(directions.reshape(-1, 3))
+        grid = np.arange(len(points) * 4).reshape(-1, 4)
+        nxt = np.roll(grid, -1, axis=0)
+        across = np.roll(grid, -1, axis=1)
+        diagonal = np.roll(nxt, -1, axis=1)
+        faces.append(np.concatenate((np.stack((grid, nxt, across), axis=-1).reshape(-1, 3),
+                                     np.stack((across, nxt, diagonal), axis=-1).reshape(-1, 3))) + offset)
+        colors.append(np.tile(color, (len(points) * 4, 1)))
+        offset += len(points) * 4
+    return (np.concatenate(centers).astype(np.float32), np.concatenate(normals).astype(np.float32),
+            np.concatenate(faces).astype(np.int32), np.concatenate(colors).astype(np.float32))
 
 
 def canonical_review_indices(paths) -> list[int]:
@@ -207,10 +262,14 @@ class ReviewPane(QtWidgets.QWidget):
         self.frame_index: int | None = None
         self.cells = []
         self.image = None
+        self._image_frame_index = None
         self.centers = None
         self._annotation_layers = []
         self._geometry_key = None
         self._selection_layer = None
+        self.geometry_cache = ReviewGeometryCache()
+        self._shell_geometry = None
+        self._shell_width = None
         self.viewer, self.viewer_widget = _create_viewer()
         self.viewer.mouse_drag_callbacks.append(self._shift_click)
         self.setMinimumSize(180, 140)
@@ -300,6 +359,8 @@ class ReviewPane(QtWidgets.QWidget):
             self.image.gamma = gamma
 
     def _apply_display(self, *_args):
+        if not self.cells:
+            return
         for name, layer_name in (("Shell", "GT ellipsoids"), ("Faces", "GT faces"), ("Edges", "GT edges")):
             enabled, spin = self.display_controls[name]
             if name != "Shell" and enabled.isChecked() and layer_name not in self.viewer.layers and self.cells:
@@ -309,7 +370,11 @@ class ReviewPane(QtWidgets.QWidget):
                 layer.visible = enabled.isChecked()
                 layer.opacity = spin.value()
                 if name == "Shell":
-                    layer.edge_width = self.display_controls["Shell width"][1].value()
+                    width = self.display_controls["Shell width"][1].value()
+                    if width != self._shell_width and self._shell_geometry is not None:
+                        points, normals, faces, colors = self._shell_geometry
+                        layer.data = (points + normals * (width / 2), faces)
+                        self._shell_width = width
         if self.centers is not None:
             enabled, spin = self.display_controls["Center size"]
             self.centers.visible = enabled.isChecked()
@@ -353,8 +418,19 @@ class ReviewPane(QtWidgets.QWidget):
         self._annotation_layers.clear()
         self._geometry_key = None
         self._selection_layer = None
+        self._shell_geometry = None
+        self._shell_width = None
         self.viewer.layers.clear()
         self.label.setText(text)
+
+    def prepare_frame(self, frame_index, text):
+        # Keep GPU/model objects, but never display/select the previous frame's
+        # cells while a new TIFF is loading (or after a read fails).
+        self.frame_index = frame_index
+        self.cells = []
+        self.label.setText(text)
+        for layer in self.viewer.layers:
+            layer.visible = False
 
     def set_volume(self, data: np.ndarray, scale, contrast, gamma) -> None:
         kwargs = dict(name="TIFF", scale=scale, colormap="viridis", rendering="mip",
@@ -365,6 +441,9 @@ class ReviewPane(QtWidgets.QWidget):
             self.image = self.viewer.add_image(data, **kwargs)
         else:
             self.image.data = data
+            self.image.scale = scale
+        self.image.visible = True
+        self._image_frame_index = self.frame_index
         self.voxel_label.setText(" · ".join(f"{value:g}" for value in tuple(scale)[::-1]))
         values = self._image_display or (*self.image.contrast_limits, self.image.gamma)
         for key, value in zip(("Contrast min", "Contrast max", "Gamma"), values):
@@ -387,43 +466,59 @@ class ReviewPane(QtWidgets.QWidget):
         # panes. Rebuild geometry only after data, calibration or lineage edits.
         if geometry_key == self._geometry_key:
             self.cells = list(cells)
+            self._apply_display()
             self._set_selection(selected)
             return
-        for layer in self._annotation_layers:
-            if layer in self.viewer.layers:
+        for layer in list(self._annotation_layers):
+            if layer.name in ("GT faces", "GT edges") and layer in self.viewer.layers:
                 self.viewer.layers.remove(layer)
-        self._annotation_layers = []
-        self._selection_layer = None
+                self._annotation_layers.remove(layer)
         self._geometry_key = None
         self.cells = list(cells)
-        self.centers = None
         if not cells:
+            for layer in self._annotation_layers:
+                layer.visible = False
             self._geometry_key = geometry_key
             return
-        paths, path_colors = [], []
-        for cell, color in zip(cells, colors):
-            rings = make_cell_rings(cell, segments=40, rings_per_axis=1, layer_scale_zyx=scale)
-            paths.extend(rings)
-            path_colors.extend([color] * len(rings))
-        rings = self.viewer.add_shapes(paths, shape_type="path", name="GT ellipsoids",
-                                      scale=scale, edge_color=path_colors, edge_width=0.15,
-                                      face_color="transparent", opacity=0.15,
-                                      blending="translucent_no_depth")
-        rings.editable = False
-        rings.mode = "pan_zoom"
-        self._annotation_layers.append(rings)
+        geometry = self.geometry_cache.get(geometry_key)
+        if geometry is None:
+            paths, path_colors = [], []
+            for cell, color in zip(cells, colors):
+                paths.extend(make_cell_rings(cell, segments=40, rings_per_axis=1, layer_scale_zyx=scale))
+                path_colors.extend([color] * 3)
+            geometry = _ring_mesh(paths, path_colors)
+            self.geometry_cache.put(geometry_key, geometry)
+        self._shell_geometry = geometry
+        points, normals, faces, rgba = geometry
+        self._shell_width = self.display_controls["Shell width"][1].value()
+        vertices = points + normals * (self._shell_width / 2)
+        if "GT ellipsoids" in self.viewer.layers:
+            rings = self.viewer.layers["GT ellipsoids"]
+            rings.data = (vertices, faces)
+            rings.vertex_colors = rgba
+            rings.scale = scale
+        else:
+            rings = self.viewer.add_surface((vertices, faces), name="GT ellipsoids", scale=scale,
+                vertex_colors=rgba, opacity=.15, shading="none", blending="translucent_no_depth")
+            self._annotation_layers.append(rings)
         positions = np.asarray([(cell.z, cell.y, cell.x) for cell in cells], dtype=np.float32)
-        self.centers = self.viewer.add_points(
-            positions, name="GT centers", scale=scale, size=5,
-            face_color=colors, border_color=["white" if flag else "black" for flag in linked],
-            border_width=0.18, properties={"name": [c.name for c in cells], "linked": linked,
+        properties = {"name": [c.name for c in cells], "linked": linked,
                 "objectCategory": [getattr(c, "object_category", "") for c in cells],
-                "description": [getattr(c, "description", "") for c in cells]},
-            blending="translucent_no_depth",
-        )
-        self.centers.editable = False
-        self.centers.mode = "pan_zoom"
-        self._annotation_layers.append(self.centers)
+                "description": [getattr(c, "description", "") for c in cells]}
+        borders = ["white" if flag else "black" for flag in linked]
+        if self.centers is None:
+            self.centers = self.viewer.add_points(positions, name="GT centers", scale=scale, size=5,
+                face_color=colors, border_color=borders, border_width=.18, properties=properties,
+                blending="translucent_no_depth")
+            self.centers.editable = False
+            self.centers.mode = "pan_zoom"
+            self._annotation_layers.append(self.centers)
+        else:
+            self.centers.data = positions
+            self.centers.properties = properties
+            self.centers.face_color = colors
+            self.centers.border_color = borders
+            self.centers.scale = scale
         self._geometry_key = geometry_key
         self._apply_display()
         self._set_selection(selected)
@@ -453,7 +548,7 @@ class ReviewPane(QtWidgets.QWidget):
 
     def _shift_click(self, viewer, event):
         button = getattr(event, "button", 1)
-        if button not in (1, 2) or self.centers is None:
+        if button not in (1, 2) or self.centers is None or not self.cells or not self.centers.visible:
             return
         try:
             picked = self.centers._get_value_(position=event.position, world=True,
@@ -608,6 +703,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.grid.setHandleWidth(7)
         self.rows = []
         self.panes = []
+        geometry_cache = ReviewGeometryCache()
         for row_number in range(pane_count // 2):
             row = _ReviewSplitter(QtCore.Qt.Horizontal, self.grid)
             row.setChildrenCollapsible(False)
@@ -616,6 +712,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             row.splitterMoved.connect(lambda position, index, source=row: self._align_columns(source))
             for _ in range(2):
                 pane = ReviewPane(row)
+                pane.geometry_cache = geometry_cache
                 pane.cellPicked.connect(self.select_cell)
                 pane.annotationRequested.connect(self.show_annotation_menu)
                 pane.editRequested.connect(self.edit_frame)
@@ -640,7 +737,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         current_position = max((position for position, index in enumerate(self.sequence_indices)
                                 if index <= editor.current_volume_index), default=0)
         self.timeline.setValue(min(current_position, self.timeline.maximum()))
-        self.timeline.valueChanged.connect(self.show_range)
+        self._seek_timer = QtCore.QTimer(self)
+        self._seek_timer.setSingleShot(True)
+        self._seek_timer.setInterval(80)
+        self._seek_timer.timeout.connect(lambda: self.show_range(self.timeline.value()))
+        self.timeline.valueChanged.connect(self.request_range)
+        self.timeline.sliderReleased.connect(lambda: self.show_range(self.timeline.value()))
         self._escape = QtWidgets.QShortcut(QtGui.QKeySequence("Escape"), self)
         self._escape.activated.connect(self.escape)
         # Qt resolves QAction shortcuts before napari sees its model keymap.
@@ -650,6 +752,17 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.show_range(self.timeline.value())
 
     def eventFilter(self, watched, event) -> bool:
+        if (not self._closed and isinstance(watched, QtWidgets.QWidget) and watched.window() is self
+                and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
+                and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right)
+                and not event.modifiers() and QtWidgets.QApplication.activeModalWidget() is None
+                and not isinstance(QtWidgets.QApplication.focusWidget(),
+                    (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit,
+                     QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox))):
+            event.accept()
+            if event.type() == QtCore.QEvent.KeyPress:
+                self.timeline.setValue(self.timeline.value() + (1 if event.key() == QtCore.Qt.Key_Right else -1))
+            return True
         if (not self._closed
                 and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
                 and isinstance(watched, QtWidgets.QWidget)
@@ -725,30 +838,37 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         elif self.isFullScreen():
             self.showNormal()
 
+    def request_range(self, start: int) -> None:
+        # Invalidate in-flight reads immediately; render only the latest drag
+        # target after a short quiet interval, not every intermediate frame.
+        self._generation += 1
+        self._seek_timer.start()
+
     def show_range(self, start: int) -> None:
         if self._closed or not self._editor_matches():
             return
+        self._seek_timer.stop()
         start = min(max(0, start), self.timeline.maximum())
         if self.timeline.value() != start:
-            self.timeline.setValue(start)
-            return
+            with QtCore.QSignalBlocker(self.timeline):
+                self.timeline.setValue(start)
         self._generation += 1
         generation = self._generation
         for job in self._jobs:
             job.cancel()
         self._jobs.clear()
-        existing = {pane.frame_index: pane.image.data for pane in self.panes if pane.image is not None}
+        existing = {pane._image_frame_index: pane.image.data for pane in self.panes if pane.image is not None}
         self.clear_selection(refresh=False)
         with self.camera_sync.paused():
             for offset, pane in enumerate(self.panes):
                 position = start + offset
                 camera = self.camera_sync.state(pane.viewer)
                 if position >= len(self.sequence_indices):
-                    pane.clear(None, "No frame available")
+                    pane.prepare_frame(None, "No frame available")
                     self.camera_sync.restore(pane.viewer, camera)
                     continue
                 index = self.sequence_indices[position]
-                pane.clear(index, f"Frame {self._frame_numbers_by_index[index]} · Loading…")
+                pane.prepare_frame(index, f"Frame {self._frame_numbers_by_index[index]} · Loading…")
                 self.camera_sync.restore(pane.viewer, camera)
                 cached = existing.get(index)
                 if cached is None:
@@ -808,7 +928,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.status.setText(f"Could not display {self.paths[index].name}: {exc}")
 
     def _refresh_pane(self, pane) -> None:
-        if pane.frame_index is None or pane.image is None:
+        if pane.frame_index is None or pane.image is None or not pane.image.visible:
             return
         cells = self.editor._sequence_editable_cells_by_index.get(pane.frame_index, [])
         selected = [cell for frame, cell in self.selected_objects()
@@ -1045,6 +1165,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
     def closeEvent(self, event) -> None:
         if not self._closed:
             self._closed = True
+            self._seek_timer.stop()
             application = QtWidgets.QApplication.instance()
             if application is not None:
                 application.removeEventFilter(self)

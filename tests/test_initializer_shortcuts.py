@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +26,20 @@ from napari.layers._source import layer_source
 
 
 class InitializerShortcutTests(unittest.TestCase):
+    def test_arrows_step_frames_from_canvas_but_leave_text_editing_alone(self):
+        self.editor.volume_paths = [Path("f1.tif"), Path("f2.tif")]
+        with patch.object(self.editor, "step_sequence_forward") as forward, patch.object(self.editor, "step_sequence_backward") as backward:
+            QtTest.QTest.keyClick(self.canvas, QtCore.Qt.Key_Right)
+            QtTest.QTest.keyClick(self.canvas, QtCore.Qt.Key_Left)
+            forward.assert_called_once()
+            backward.assert_called_once()
+            entry = QtWidgets.QLineEdit(self.editor)
+            entry.show()
+            entry.setFocus()
+            self.app.processEvents()
+            QtTest.QTest.keyClick(entry, QtCore.Qt.Key_Right)
+            forward.assert_called_once()
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

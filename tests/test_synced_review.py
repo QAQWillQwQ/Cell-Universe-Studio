@@ -20,7 +20,7 @@ from celluniverse_napari_app.initial_state_tool import ManualCell
 from napari.components import ViewerModel
 from celluniverse_napari_app.synced_review import (
     CAMERA_FIELDS, CameraSynchronizer, FrameRangeSlider, ReviewPane, SynchronizedReviewWindow,
-    canonical_review_indices,
+    canonical_review_indices, ReviewGeometryCache,
 )
 
 
@@ -95,6 +95,67 @@ class CameraSyncTests(unittest.TestCase):
 
 
 class SyncedReviewTests(unittest.TestCase):
+    def test_scrubbing_coalesces_and_keeps_latest_frame_and_layers(self):
+        window, editor = self.window(count=4, frames=12)
+        layers = [(p.image, p.centers, p.viewer.layers["GT ellipsoids"]) for p in window.panes]
+        with patch.object(window, "show_range", wraps=window.show_range) as render:
+            for value in range(1, 8):
+                window.timeline.setValue(value)
+            self.assertEqual(render.call_count, 0)
+            QtTest.QTest.qWait(150)
+            self.assertEqual(render.call_count, 1)
+        for pane, old in zip(window.panes, layers):
+            self.assertIs(pane.image, old[0])
+            self.assertIs(pane.centers, old[1])
+            self.assertIs(pane.viewer.layers["GT ellipsoids"], old[2])
+            self.assertIs(pane.image.data, editor._sequence_store.arrays[pane.frame_index])
+        self.assertEqual([p.frame_index for p in window.panes], [7, 8, 9, 10])
+
+    def test_mesh_cache_reuses_overlap_and_invalidates_changed_annotations(self):
+        window, editor = self.window()
+        geometry = window.panes[1]._shell_geometry
+        window.show_range(1)
+        self.assertIs(window.panes[0]._shell_geometry, geometry)
+        cell = editor._sequence_editable_cells_by_index[1][0]
+        cell.x += 5
+        window.refresh_cells()
+        self.assertIsNot(window.panes[0]._shell_geometry, geometry)
+        np.testing.assert_allclose(window.panes[0].centers.data[0], [cell.z, cell.y, cell.x])
+        editor._sequence_editable_cells_by_index[1] = []
+        window.refresh_cells()
+        window.refresh_cells()
+        self.assertFalse(window.panes[0].viewer.layers["GT ellipsoids"].visible)
+
+    def test_geometry_cache_has_byte_and_entry_limits(self):
+        cache = ReviewGeometryCache(budget=64)
+        for i in range(30):
+            cache.put(i, (np.zeros(4, dtype=np.float32),))
+        self.assertLessEqual(cache.bytes, 64)
+        self.assertIsNone(cache.get(0))
+        self.assertIsNotNone(cache.get(29))
+        cache.put(31, (np.zeros(100, dtype=np.float32),))
+        self.assertIsNone(cache.get(31))
+
+    def test_arrow_navigation_without_timeline_focus(self):
+        window, _ = self.window()
+        window.show()
+        window.activateWindow()
+        button = window.panes[0].expand
+        button.setFocus()
+        self.app.processEvents()
+        QtTest.QTest.keyClick(button, QtCore.Qt.Key_Right)
+        self.assertEqual(window.timeline.value(), 1)
+        QtTest.QTest.qWait(120)
+        self.assertEqual(window.panes[0].frame_index, 1)
+        QtTest.QTest.keyClick(button, QtCore.Qt.Key_Left)
+        self.assertEqual(window.timeline.value(), 0)
+        entry = QtWidgets.QLineEdit(window)
+        entry.show()
+        entry.setText("abc")
+        entry.setFocus()
+        QtTest.QTest.keyClick(entry, QtCore.Qt.Key_Right)
+        self.assertEqual(window.timeline.value(), 0)
+
     def test_category_and_description_do_not_disable_pending_link(self):
         window, editor = self.window(frames=8)
         editor.annotate_review_objects = lambda *args, **kwargs: True
@@ -137,7 +198,7 @@ class SyncedReviewTests(unittest.TestCase):
         left, right = window.panes
         shell = left.viewer.layers["GT ellipsoids"]
         self.assertEqual(shell.opacity, .15)
-        np.testing.assert_allclose(shell.edge_width, .15)
+        self.assertEqual(left._shell_width, .15)
         left.display_controls["Shell"][1].setValue(.32)
         self.assertIs(left.viewer.layers["GT ellipsoids"], shell)
         self.assertEqual(right.viewer.layers["GT ellipsoids"].opacity, .15)
@@ -191,15 +252,17 @@ class SyncedReviewTests(unittest.TestCase):
             self.assertEqual(pane.image.gamma, 0.6)
             self.assertEqual(pane.viewer.dims.ndisplay, 3)
             self.assertFalse(pane.centers.editable)
-            self.assertEqual(len(pane.viewer.layers["GT ellipsoids"].data), 9)
+            self.assertEqual(len(pane.viewer.layers["GT ellipsoids"].data[0]), 9 * 39 * 4)
         self.assertEqual(editor.calls, [])
 
     def test_four_panes_range_never_wraps_end_and_uses_one_slider(self):
         window, _ = self.window(count=4, frames=12)
         window.timeline.setValue(6)
+        QtTest.QTest.qWait(120)
         self.assertEqual(window.timeline.range_text(), "7–10")
         self.assertEqual([pane.frame_index for pane in window.panes], [6, 7, 8, 9])
         window.timeline.setValue(99)
+        QtTest.QTest.qWait(120)
         self.assertEqual(window.timeline.range_text(), "9–12")
         self.assertEqual([pane.frame_index for pane in window.panes], [8, 9, 10, 11])
         self.assertEqual(len(window.findChildren(FrameRangeSlider)), 1)
@@ -234,6 +297,7 @@ class SyncedReviewTests(unittest.TestCase):
         window.link_selected()
         self.assertEqual(editor.calls, [("link", (0, 0, 2, [1]))])
         window.timeline.setValue(1)
+        QtTest.QTest.qWait(120)
         self.assertEqual([p.frame_index for p in window.panes], [2, 3])
         self.assertEqual(window.timeline.range_text(), "2–4")
 
@@ -245,6 +309,7 @@ class SyncedReviewTests(unittest.TestCase):
         source.camera.zoom = 2.75
         state = window.camera_sync.state(source)
         window.timeline.setValue(2)
+        QtTest.QTest.qWait(120)
         for pane in window.panes:
             self.assertEqual(window.camera_sync.state(pane.viewer), state)
 
@@ -388,6 +453,7 @@ class SyncedReviewTests(unittest.TestCase):
         window.select_cell(1, 0)
         self.assertEqual(window.children, [(1, 1)])
         window.timeline.setValue(1)
+        QtTest.QTest.qWait(120)
         self.assertIsNone(window.mother)
 
     def test_shift_drag_remains_pan_and_plain_click_does_not_link(self):
