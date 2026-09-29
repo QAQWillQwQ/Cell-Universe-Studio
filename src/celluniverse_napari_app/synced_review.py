@@ -7,6 +7,7 @@ its decoded TIFF arrays but keep independent layers, selections and cameras.
 from __future__ import annotations
 
 import re
+import traceback
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -249,6 +250,19 @@ def _create_viewer():
 
 def _cell_color(cell, index: int) -> tuple[float, float, float, float]:
     return (*annotation_color(cell), 1.0)
+
+
+def _update_review_points(layer, positions, **attributes):
+    # Hidden Points layers skip normal slicing. Publishing a shorter color
+    # array before replacing the old slice indices makes Vispy index past its
+    # end. Commit all arrays together, then synchronously refresh even hidden
+    # layers. This also covers selection halos and async slicing preferences.
+    with (layer.events.blocker_all(), layer._face.events.blocker_all(),
+          layer._border.events.blocker_all(), layer.text.events.blocker_all()):
+        layer.data = positions
+        for name, value in attributes.items():
+            setattr(layer, name, value)
+    layer._refresh_sync(data_displayed=True, highlight=True, extent=True, force=True)
 
 
 class ReviewPane(QtWidgets.QWidget):
@@ -496,9 +510,11 @@ class ReviewPane(QtWidgets.QWidget):
         vertices = points + normals * (self._shell_width / 2)
         if "GT ellipsoids" in self.viewer.layers:
             rings = self.viewer.layers["GT ellipsoids"]
-            rings.data = (vertices, faces)
-            rings.vertex_colors = rgba
-            rings.scale = scale
+            with rings.events.blocker_all():
+                rings.data = (vertices, faces)
+                rings.vertex_colors = rgba
+                rings.scale = scale
+            rings._refresh_sync(data_displayed=True, extent=True, force=True)
         else:
             rings = self.viewer.add_surface((vertices, faces), name="GT ellipsoids", scale=scale,
                 vertex_colors=rgba, opacity=.15, shading="none", blending="translucent_no_depth")
@@ -516,11 +532,8 @@ class ReviewPane(QtWidgets.QWidget):
             self.centers.mode = "pan_zoom"
             self._annotation_layers.append(self.centers)
         else:
-            self.centers.data = positions
-            self.centers.properties = properties
-            self.centers.face_color = colors
-            self.centers.border_color = borders
-            self.centers.scale = scale
+            _update_review_points(self.centers, positions, properties=properties,
+                                  face_color=colors, border_color=borders, scale=scale)
         self._geometry_key = geometry_key
         self._apply_display()
         self._set_selection(selected)
@@ -542,8 +555,8 @@ class ReviewPane(QtWidgets.QWidget):
                 self._annotation_layers.append(halo)
                 self._selection_layer = halo
             else:
-                self._selection_layer.data = positions
-                self._selection_layer.size = halo_size
+                _update_review_points(self._selection_layer, positions, size=halo_size,
+                                      scale=self.centers.scale)
                 self._selection_layer.visible = True
         elif self._selection_layer is not None:
             self._selection_layer.visible = False
@@ -931,6 +944,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         except Exception as exc:
             pane.label.setText(f"Frame {self._frame_numbers_by_index[index]} · Display error")
             self.status.setText(f"Could not display {self.paths[index].name}: {exc}")
+            log_error = getattr(self.editor, "_log_napari_error", None)
+            if callable(log_error):
+                log_error("synced_review_display", traceback.format_exc())
 
     def _refresh_pane(self, pane) -> None:
         if pane.frame_index is None or pane.image is None or not pane.image.visible:

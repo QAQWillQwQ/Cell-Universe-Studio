@@ -95,6 +95,33 @@ class CameraSyncTests(unittest.TestCase):
 
 
 class SyncedReviewTests(unittest.TestCase):
+    def test_hidden_layers_resize_with_real_vispy_callbacks(self):
+        from napari._vispy.layers.points import VispyPointsLayer
+        from napari._vispy.layers.surface import VispySurfaceLayer
+        window, editor = self.window()
+        pane = window.panes[0]
+        def cells(count):
+            return [ManualCell(str(i), 1, "mature", i, 2, 3, a=2, b=2, c=2) for i in range(count)]
+        pane.set_cells(cells(15), editor._layer_scale(), (0, 1))
+        # Use actual render adapters, mocking only the unavailable GL hardware
+        # capability query. Model-only tests cannot detect this callback race.
+        with patch("napari._vispy.layers.base.get_max_texture_sizes", return_value=(16384, 2048)):
+            visuals = [VispyPointsLayer(pane.centers), VispyPointsLayer(pane._selection_layer),
+                       VispySurfaceLayer(pane.viewer.layers["GT ellipsoids"])]
+            try:
+                for count in (11, 15, 1, 0, 11, 9):
+                    pane.prepare_frame(1, "Loading")
+                    pane.set_cells(cells(count), editor._layer_scale(), (0,) if count else ())
+                    if count:
+                        np.testing.assert_array_equal(pane.centers._indices_view, np.arange(count))
+                        self.assertEqual(len(pane.centers._view_face_color), count)
+                        self.assertEqual(len(pane.viewer.layers["GT ellipsoids"]._view_vertex_colors), count * 3 * 39 * 4)
+                    else:
+                        self.assertFalse(pane.centers.visible)
+            finally:
+                for visual in visuals:
+                    visual.close()
+
     def test_larger_centers_and_purple_selection_ring_in_two_and_four_panes(self):
         for count in (2, 4):
             window, _ = self.window(count=count)
