@@ -303,7 +303,7 @@ class ReviewPane(QtWidgets.QWidget):
         self.display_controls = {}
         for name, value, maximum in (("Shell", .15, 1), ("Shell width", .15, 2),
                                       ("Faces", .5, 1), ("Edges", .25, 1),
-                                      ("Center size", 5, 20)):
+                                      ("Center size", 10, 20)):
             row = QtWidgets.QHBoxLayout()
             enabled = QtWidgets.QCheckBox(name)
             enabled.setChecked(name not in ("Faces", "Edges"))
@@ -379,6 +379,8 @@ class ReviewPane(QtWidgets.QWidget):
             enabled, spin = self.display_controls["Center size"]
             self.centers.visible = enabled.isChecked()
             self.centers.size = spin.value()
+            if self._selection_layer is not None:
+                self._selection_layer.size = max(spin.value() * 1.8, spin.value() + 6)
 
     def _create_mesh_layer(self, kind):
         # Generate optional ellipsoid triangles only when requested, never on
@@ -507,7 +509,7 @@ class ReviewPane(QtWidgets.QWidget):
                 "description": [getattr(c, "description", "") for c in cells]}
         borders = ["white" if flag else "black" for flag in linked]
         if self.centers is None:
-            self.centers = self.viewer.add_points(positions, name="GT centers", scale=scale, size=5,
+            self.centers = self.viewer.add_points(positions, name="GT centers", scale=scale, size=10,
                 face_color=colors, border_color=borders, border_width=.18, properties=properties,
                 blending="translucent_no_depth")
             self.centers.editable = False
@@ -528,10 +530,12 @@ class ReviewPane(QtWidgets.QWidget):
             return
         if selected:
             positions = self.centers.data[list(selected)]
+            center_size = self.display_controls["Center size"][1].value()
+            halo_size = max(center_size * 1.8, center_size + 6)
             if self._selection_layer is None:
                 halo = self.viewer.add_points(positions, name="Selection",
-                                              scale=self.centers.scale, size=8, face_color="transparent",
-                                              border_color="#ffe25a", border_width=0.25,
+                                              scale=self.centers.scale, size=halo_size, face_color="transparent",
+                                              border_color="#b84dff", border_width=0.35,
                                               blending="translucent_no_depth")
                 halo.editable = False
                 halo.mode = "pan_zoom"
@@ -539,6 +543,7 @@ class ReviewPane(QtWidgets.QWidget):
                 self._selection_layer = halo
             else:
                 self._selection_layer.data = positions
+                self._selection_layer.size = halo_size
                 self._selection_layer.visible = True
         elif self._selection_layer is not None:
             self._selection_layer.visible = False

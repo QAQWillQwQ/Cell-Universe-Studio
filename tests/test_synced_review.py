@@ -95,6 +95,22 @@ class CameraSyncTests(unittest.TestCase):
 
 
 class SyncedReviewTests(unittest.TestCase):
+    def test_larger_centers_and_purple_selection_ring_in_two_and_four_panes(self):
+        for count in (2, 4):
+            window, _ = self.window(count=count)
+            for pane in window.panes:
+                np.testing.assert_allclose(pane.centers.size, 10)
+            window.select_cell(0, 0)
+            pane = window.panes[0]
+            halo = pane.viewer.layers["Selection"]
+            np.testing.assert_allclose(halo.size, 18)
+            np.testing.assert_allclose(halo.border_color[0], [184 / 255, 77 / 255, 1, 1])
+            np.testing.assert_allclose(halo.border_width, .35)
+            pane.display_controls["Center size"][1].setValue(20)
+            np.testing.assert_allclose(halo.size, 36)
+            window.clear_selection()
+            self.assertFalse(halo.visible)
+
     def test_scrubbing_coalesces_and_keeps_latest_frame_and_layers(self):
         window, editor = self.window(count=4, frames=12)
         layers = [(p.image, p.centers, p.viewer.layers["GT ellipsoids"]) for p in window.panes]
