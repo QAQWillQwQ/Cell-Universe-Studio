@@ -19,6 +19,38 @@ from celluniverse_napari_app.manual_lineage import initialize_roots
 
 
 class SyncedLineageSaveTests(unittest.TestCase):
+    def test_conflicting_csv_append_preserves_existing_unsaved_edits(self):
+        original = self.write("original.csv", [self.row(1)])
+        revision = self.write("corrected.csv", [self.row(1)])
+        self.editor.load_gallery_result_cells_csv(original)
+        self.editor.cells[0].x = 123
+        self.editor._mark_initializer_dirty()
+        before = list(self.editor._gallery_result_csv_rows)
+        with self.assertRaisesRegex(ValueError, "Conflicting annotations") as error:
+            self.editor.load_gallery_result_cells_csv(revision, append=True)
+        self.assertIn(str(original), str(error.exception))
+        self.assertIn(str(revision), str(error.exception))
+        self.assertEqual(self.editor.cells[0].x, 123)
+        self.assertTrue(self.editor._manual_cell_edits_pending)
+        self.assertEqual(list(self.editor._gallery_csv_sources), [original])
+        self.assertEqual(self.editor._gallery_result_csv_rows, before)
+        self.assertEqual(self.editor.load_gallery_result_cells_csv(original, append=True), 0)
+
+    def test_batch_and_single_file_duplicates_rejected_before_replacement(self):
+        original = self.write("first.csv", [self.row(1)])
+        other = self.write("other.csv", [self.row(1)])
+        invalid = self.write("duplicate.csv", [self.row(2), self.row(2)])
+        self.editor.load_gallery_result_cells_csv(original)
+        for sources in ([original, other], invalid):
+            with self.assertRaisesRegex(ValueError, "Conflicting annotations"):
+                self.editor.load_gallery_result_cells_csv(sources)
+            self.assertEqual(list(self.editor._gallery_csv_sources), [original])
+        # A continued track may keep the same ID in a later frame.
+        row = self.row(2)
+        row['name'] = self.row(1)['name']
+        continuation = self.write("continued.csv", [row])
+        self.assertEqual(self.editor.load_gallery_result_cells_csv(continuation, append=True), 1)
+
     def test_save_dialog_buttons_are_explicit_and_route_correctly(self):
         for location, labels in ((False, ("Save New", "Overwrite", "Cancel")),
                                  (True, ("Use Default", "Choose Location…", "Cancel"))):

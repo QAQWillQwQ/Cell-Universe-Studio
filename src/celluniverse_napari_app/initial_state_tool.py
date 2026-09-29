@@ -10413,6 +10413,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._gallery_result_source is not None:
             self._push_lineage_repair_undo()
             try:
+                self._validate_annotation_node_sources()
                 result = initialize_roots(self._sequence_editable_cells_by_index)
             except ValueError as exc:
                 self._lineage_repair_undo_stack.pop()
@@ -11396,6 +11397,36 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return {str(path): hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode("utf-8")).hexdigest()
                 for path, snapshot in self._gallery_csv_sources.items()}
 
+    def _validate_annotation_node_sources(self, pending=(), *, retain=True):
+        """Reject ambiguous observations before mutating the imported workspace."""
+        seen = {}
+        observations = []
+        if retain:
+            grouped = dict(self._sequence_editable_cells_by_index)
+            if self._editing_annotations():
+                grouped[self.current_volume_index] = self.cells
+            for frame, cells in grouped.items():
+                for cell in cells:
+                    origin = self._gallery_row_sources.get(cell.source_csv_row)
+                    observations.append((frame, cell, str(origin[0]) if origin else "unsaved edits"))
+        for path, parsed, _fields, _rows in pending:
+            observations.extend((frame, cell, str(path)) for frame, cell in parsed)
+        for frame, cell, source in observations:
+            node = str(cell.source_node_id or cell.name).strip()
+            key = (frame, node)
+            if key in seen:
+                frame_name = self.volume_paths[frame].name if 0 <= frame < len(self.volume_paths) else str(frame + 1)
+                raise ValueError(
+                    f"Conflicting annotations for {frame_name}: node {node!r} appears more than once.\n\n"
+                    f"First source: {seen[key]}\nOther source: {source}\n\n"
+                    "Original and corrected versions must not be imported together. "
+                    "Use one version for overlapping cells; separate frames can still be loaded together.\n\n"
+                    "No annotations or edits were removed. Keep or recover any unsaved work before using "
+                    "Clear annotations and importing only the intended CSV version. "
+                    "If both rows are in one CSV, resolve the duplicate node and its lineage references in that source."
+                )
+            seen[key] = source
+
     def load_gallery_result_cells_csv(
         self, source: Path | str | list[Path], *, append: bool = False, allow_empty: bool = False,
         _recovery_snapshots: dict | None = None,
@@ -11426,6 +11457,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not pending:
             return 0
         retaining = append and self._gallery_result_source is not None
+        self._validate_annotation_node_sources(pending, retain=retaining)
         was_dirty = self._manual_cell_edits_pending
         self._store_sequence_editable_cells()
         if not retaining:
@@ -22157,6 +22189,41 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if self._synced_review_window is not None:
                 self._synced_review_window.refresh_cells()
         return target
+
+    def _ask_csv_save_action(self, default: Path, *, location: bool = False):
+        dialog = QtWidgets.QMessageBox(self._synced_review_window or self)
+        dialog.setWindowTitle("New CSV location" if location else "Save edits and lineage")
+        dialog.setTextFormat(QtCore.Qt.PlainText)
+        dialog.setText("Where should the new CSV be saved?" if location else "Choose how to save your edits")
+        dialog.setInformativeText(
+            f"Default location:\n{default}\n\nUse Default saves here. Choose Location lets you change the folder and filename."
+            if location else
+            "Save New — save all frame edits and lineage in one new CSV; keep imported files unchanged.\n\n"
+            "Overwrite — update the imported CSV file(s) with your edits.\n\n"
+            f"Suggested new filename:\n{default.name}"
+        )
+        primary = dialog.addButton("Use Default" if location else "Save New", QtWidgets.QMessageBox.AcceptRole)
+        alternate = dialog.addButton("Choose Location…" if location else "Overwrite", QtWidgets.QMessageBox.ActionRole)
+        cancel = dialog.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+        primary.setToolTip("Save a new CSV without changing the imported files")
+        alternate.setToolTip("Choose a folder and filename" if location else "Replace saved data in the imported CSV file(s)")
+        cancel.setToolTip("Keep editing without saving")
+        for button, base, hover in ((primary, "#1765ba", "#247bda"),
+                                    (alternate, "#7256a8" if location else "#a84816", "#8669bf" if location else "#c25c25"),
+                                    (cancel, "#414754", "#565e6c")):
+            button.setMinimumHeight(36)
+            button.setStyleSheet(
+                f"QPushButton {{background-color: {base}; color: white; border: 2px solid transparent;"
+                "border-radius: 8px; padding: 6px 16px; font-weight: 600;}"
+                f"QPushButton:hover {{background-color: {hover};}}"
+                "QPushButton:focus {border-color: #cde6ff;}"
+            )
+        dialog.setDefaultButton(primary)
+        dialog.setEscapeButton(cancel)
+        dialog.exec_()
+        clicked = dialog.clickedButton()
+        return (QtWidgets.QMessageBox.Yes if clicked is primary else
+                QtWidgets.QMessageBox.No if clicked is alternate else QtWidgets.QMessageBox.Cancel)
 
     def save_synced_review_csv(self) -> None:
         if not self._gallery_csv_sources:
