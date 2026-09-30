@@ -46,6 +46,7 @@ from celluniverse_napari_app.initial_state_tool import (
     discover_fine_topology_script,
     discover_fine_topology_python,
     fine_topology_prototype_spec,
+    ellipsoid_only_output_requested,
     selected_runtime_profile_from_output,
     resolve_annotation_mask_path,
     result_cells_from_csv_for_sequence,
@@ -165,6 +166,49 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertIsNone(
             fine_topology_prototype_spec(config, runtime_profile="MISSING")
         )
+
+    def test_ellipsoid_output_skips_surface_only_for_selected_profile(self) -> None:
+        config = Path(self.settings_dir.name) / "ellipsoid.yaml"
+        config.write_text(
+            "cell_lumen:\n"
+            "  fineTopologyPrototypeEnabled: true\n"
+            "  fineTopologyPrototypeName: generic_surface\n"
+            "profiles:\n"
+            "  PAVAC:\n"
+            "    expanded_config:\n"
+            "      cellLumen:\n"
+            "        output: {ellipsoidOnly: true}\n"
+            "      cell_lumen:\n"
+            "        fineTopologyPrototypeEnabled: true\n"
+            "  OTHER:\n"
+            "    expanded_config:\n"
+            "      cell_lumen:\n"
+            "        fineTopologyPrototypeEnabled: true\n"
+            "        fineTopologyPrototypeName: other_surface\n",
+            encoding="utf-8",
+        )
+        self.assertFalse(ellipsoid_only_output_requested(config))
+        self.assertTrue(ellipsoid_only_output_requested(config, "PAVAC"))
+        self.assertIsNone(fine_topology_prototype_spec(config, "PAVAC"))
+        self.assertEqual(fine_topology_prototype_spec(config, "OTHER").name, "other_surface")
+
+        csv_path = Path(self.settings_dir.name) / "predicted.csv"
+        csv_path.write_text("name,x,y,z\ncell,1,2,3\n", encoding="utf-8")
+        self.editor._auto_detect_csv = csv_path
+        self.editor._auto_detect_config_path = config
+        self.editor._fine_topology_spec = fine_topology_prototype_spec(config)
+        self.editor._auto_process_output_text = (
+            "[CellLumen Standalone Runtime Profile Selector] selected=PAVAC "
+            "ambiguous=0 reason=unique_exact_evidence_match\n"
+        )
+        with patch.object(self.editor, "_read_auto_detect_output"), \
+                patch.object(self.editor, "_set_auto_detect_running"), \
+                patch.object(self.editor, "_start_fine_topology_process") as surface, \
+                patch.object(self.editor, "_complete_auto_detection_import") as complete:
+            self.editor._auto_process_finished(0, QtCore.QProcess.NormalExit)
+        surface.assert_not_called()
+        self.assertIsNone(self.editor._fine_topology_spec)
+        self.assertEqual(complete.call_args.args[0], csv_path)
 
     def test_last_auto_config_is_restored_and_uses_the_config_dialog_history(self) -> None:
         config_dir = Path(self.settings_dir.name) / "configs"

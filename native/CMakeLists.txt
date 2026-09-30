@@ -20,6 +20,7 @@ add_executable(celluniverse
     CellLumenMain.cpp
     LineageTreeCreatorStub.cpp
     "${CELLUNIVERSE_CPP_ROOT}/src/CellLumen.cpp"
+    "${CELLUNIVERSE_CPP_ROOT}/src/NeuralCellController.cpp"
     "${CELLUNIVERSE_CPP_ROOT}/src/IrregularBodyReconciler.cpp"
     "${CELLUNIVERSE_CPP_ROOT}/src/StandaloneCandidateLedger.cpp"
     "${CELLUNIVERSE_CPP_ROOT}/src/StandaloneProfileShadowRouter.cpp"

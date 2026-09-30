@@ -1844,28 +1844,53 @@ def selected_runtime_profile_from_output(output: str) -> str | None:
     return profile if profile and profile != "none" else None
 
 
-def fine_topology_prototype_spec(
+def _auto_detection_profile_document(
     config_path: Path,
     runtime_profile: str | None = None,
-) -> FineTopologyPrototypeSpec | None:
-    """Read an explicit default-off FineTopology switch from a merged YAML.
-
-    When Cell Lumen selected a unified runtime profile from raw pixel evidence,
-    read FineShape from that exact profile as well. This prevents the Studio
-    stage from silently using the first unrelated profile in a large YAML.
-    """
-
+) -> dict:
     document = load_merged_yaml(config_path)
     if runtime_profile is not None:
         profiles = document.get("profiles")
         if not isinstance(profiles, dict) or runtime_profile not in profiles:
-            return None
+            return {}
         profile = profiles[runtime_profile]
         if not isinstance(profile, dict):
-            return None
+            return {}
         document = profile.get("expanded_config")
         if not isinstance(document, dict):
-            return None
+            return {}
+    return document
+
+
+def _ellipsoid_only_output(document: dict) -> bool:
+    # Inspect only the effective profile, never a different nested profile.
+    for key in ("cellLumen", "cell_lumen"):
+        section = document.get(key, {})
+        output = section.get("output", {}) if isinstance(section, dict) else {}
+        if isinstance(output, dict) and output.get("ellipsoidOnly") is True:
+            return True
+    return False
+
+
+def ellipsoid_only_output_requested(
+    config_path: Path, runtime_profile: str | None = None,
+) -> bool:
+    return _ellipsoid_only_output(
+        _auto_detection_profile_document(config_path, runtime_profile)
+    )
+
+
+def fine_topology_prototype_spec(
+    config_path: Path,
+    runtime_profile: str | None = None,
+) -> FineTopologyPrototypeSpec | None:
+    """Read FineTopology from the actual pixel-selected profile.
+
+    Explicit ellipsoid output also skips Studio's optional surface process.
+    """
+    document = _auto_detection_profile_document(config_path, runtime_profile)
+    if _ellipsoid_only_output(document):
+        return None
     section = _mapping_containing_key(document, "fineTopologyPrototypeEnabled")
     if section is None or section.get("fineTopologyPrototypeEnabled") is not True:
         return None
@@ -12853,6 +12878,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return ordered
 
     def _saved_auto_detect_config_path(self) -> Path:
+        requested = os.environ.get("CELL_GENESIS_AUTO_CONFIG", "").strip()
+        if requested:
+            candidate = Path(requested).expanduser().resolve(strict=False)
+            if candidate.is_file() and candidate.suffix.lower() in {".yaml", ".yml"}:
+                return candidate
         saved = str(self.settings.value(AUTO_CONFIG_SETTINGS_KEY, "")).strip()
         if saved:
             candidate = Path(saved).expanduser().resolve(strict=False)
@@ -13522,6 +13552,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     self._append_auto_log(
                         "FineShape follows pixel-selected runtime profile: "
                         f"{selected_profile} ({selected_spec.name})."
+                    )
+                elif ellipsoid_only_output_requested(
+                    self._auto_detect_config_path, selected_profile,
+                ):
+                    self._fine_topology_spec = None
+                    self._append_auto_log(
+                        "Ellipsoid output follows pixel-selected runtime profile: "
+                        f"{selected_profile}; surface reconstruction skipped."
                     )
                 else:
                     self._append_auto_log(

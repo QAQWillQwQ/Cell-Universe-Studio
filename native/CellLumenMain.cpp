@@ -198,7 +198,7 @@ void selectStandaloneRuntimeProfile(BaseConfig &config,
         {
             CellLumen pilotLumen(config, outputDir);
             const auto pilotDetections = pilotLumen.detectCellsForFrame(
-                inputFile, false, false);
+                inputFile, false, false, false);
             pilotCells.reserve(pilotDetections.size());
             for (const auto &cell : pilotDetections)
             {
