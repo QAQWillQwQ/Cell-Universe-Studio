@@ -8882,8 +8882,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
                 self._empty_gt_source_frames = {Path(path): int(index) for path, index in payload.get("empty_gt_source_frames", {}).items()}
                 saved_fingerprints = payload.get("gallery_source_fingerprints")
-                self._gallery_source_restore_conflict = bool(
-                    saved_fingerprints and saved_fingerprints != self._gallery_source_fingerprints()
+                self._gallery_source_restore_conflict = self._gallery_recovery_sources_changed(
+                    saved_fingerprints, snapshots
                 )
                 if isinstance(recovered_sequence, dict):
                     for raw_index, frame_rows in recovered_sequence.items():
@@ -11404,6 +11404,41 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _gallery_source_fingerprints(self) -> dict[str, str]:
         return {str(path): hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode("utf-8")).hexdigest()
                 for path, snapshot in self._gallery_csv_sources.items()}
+
+    def _gallery_recovery_sources_changed(self, fingerprints, snapshots) -> bool:
+        if fingerprints is None or fingerprints == {}:
+            return False
+        if not isinstance(fingerprints, dict):
+            return True
+        try:
+            current = self._gallery_source_fingerprints()
+        except (TypeError, ValueError):
+            return True  # Malformed external rows must not prevent edit recovery.
+        if fingerprints == current:
+            return False
+        if not isinstance(snapshots, dict) or set(fingerprints) != set(current) or set(snapshots) != set(current):
+            return True
+        # Older drafts may contain the sparse planned rows from a successful
+        # save. Accept only their exact serialized CSV, never changed values,
+        # changed headers, malformed extra columns, or an unverifiable snapshot.
+        for path, (fields, rows) in self._gallery_csv_sources.items():
+            snapshot = snapshots[str(path)]
+            if not isinstance(snapshot, (list, tuple)) or len(snapshot) != 2:
+                return True
+            saved_fields, saved_rows = snapshot
+            if (not isinstance(saved_fields, list) or not all(isinstance(field, str) for field in saved_fields)
+                    or not isinstance(saved_rows, list)
+                    or any(not isinstance(row, dict) or not set(row).issubset(saved_fields) for row in saved_rows)
+                    or saved_fields != fields):
+                return True
+            try:
+                if hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode("utf-8")).hexdigest() != fingerprints[str(path)]:
+                    return True
+                if self._csv_rows_as_written(saved_fields, saved_rows) != rows:
+                    return True
+            except (TypeError, ValueError):
+                return True
+        return False
 
     def _validate_annotation_node_sources(self, pending=(), *, retain=True):
         """Reject ambiguous observations before mutating the imported workspace."""
@@ -21645,11 +21680,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return f"{float(value):.9g}"
 
     @staticmethod
-    def _atomic_write_csv_rows(
-        path: Path,
+    def _encode_csv_rows(
         fieldnames: list[str],
         rows: list[dict[str, str]],
-    ) -> None:
+    ) -> bytes:
         buffer = io.StringIO(newline="")
         writer = csv.DictWriter(
             buffer,
@@ -21659,8 +21693,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         writer.writeheader()
         writer.writerows(rows)
-        encoded = buffer.getvalue().encode("utf-8")
-        InitialStateBuilder._atomic_write_bytes(path, encoded)
+        return buffer.getvalue().encode("utf-8")
+
+    @staticmethod
+    def _csv_rows_as_written(
+        fieldnames: list[str], rows: list[dict[str, str]],
+    ) -> list[dict[str, str]]:
+        """Keep save baselines identical to a subsequent CSV read.
+
+        New columns are blank on unchanged rows, even when a planned row
+        has no such key. The writer also ignores extra keys and converts
+        values to text. A sparse planned dict is not the saved CSV snapshot.
+        """
+        encoded = InitialStateBuilder._encode_csv_rows(fieldnames, rows)
+        return list(csv.DictReader(io.StringIO(encoded.decode("utf-8"), newline="")))
+
+    @staticmethod
+    def _atomic_write_csv_rows(
+        path: Path,
+        fieldnames: list[str],
+        rows: list[dict[str, str]],
+    ) -> None:
+        InitialStateBuilder._atomic_write_bytes(
+            path, InitialStateBuilder._encode_csv_rows(fieldnames, rows)
+        )
 
     @staticmethod
     def _atomic_write_bytes(path: Path, encoded: bytes) -> None:
@@ -21980,7 +22036,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if "isTrash" in base:
                     base["isTrash"] = "0"
                 records.append((self._updated_gallery_source_row(cell, base, output_fields), cell))
-            plans[path] = (output_fields, records)
+            saved_rows = self._csv_rows_as_written(output_fields, [row for row, _cell in records])
+            plans[path] = (output_fields, [(row, cell) for row, (_planned, cell) in zip(saved_rows, records)])
         committed = []
         try:
             for path, (fields, records) in plans.items():
@@ -22089,6 +22146,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if "isTrash" in base:
                 base["isTrash"] = "0"
             output_rows.append(self._updated_gallery_source_row(new_cell, base, fieldnames))
+        output_rows = self._csv_rows_as_written(fieldnames, output_rows)
         self._atomic_write_csv_rows(source, fieldnames, output_rows)
         self._gallery_result_csv_fieldnames = fieldnames
         self._gallery_result_csv_rows = [dict(row) for row in output_rows]
@@ -22375,6 +22433,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _adopt_saved_gt_frame(self, source, target, index, fields, records) -> None:
         # Row IDs are global across files. Rebase provenance after insertions or
         # deletions, but copy the OLD baseline of every unsaved source verbatim.
+        saved_rows = self._csv_rows_as_written(fields, [row for row, _cell, _old in records])
+        records = [(row, cell, old) for row, (_planned, cell, old) in zip(saved_rows, records)]
         cells = [c for frame in self._sequence_editable_cells_by_index.values() for c in frame]
         by_row = {c.source_csv_row: c for c in cells if c.source_csv_row >= 0}
         templates = [(c, c.source_template_csv_row) for c in cells]

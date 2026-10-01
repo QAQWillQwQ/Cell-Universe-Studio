@@ -226,7 +226,7 @@ class ImportedRepairTests(unittest.TestCase):
         self.assertNotEqual(self.editor.cells[0].name, occupied.name)
         self.assertEqual(self.editor.cells[0].frame, 26)
         self.editor._sequence_editable_cells_by_index[0].pop()
-        with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.No), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error:
+        with patch.object(self.editor, "_ask_csv_save_action", return_value=QtWidgets.QMessageBox.No), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error:
             self.editor.save_multi_frame_gt()
         error.assert_not_called()
         restored = result_cells_from_csv_for_sequence(self.source, self.editor.volume_paths, self.editor.z_display_scale())
@@ -236,7 +236,7 @@ class ImportedRepairTests(unittest.TestCase):
         self.choose_csv()
         original = self.source.read_bytes()
         default = self.root / "algorithm_corrected.csv"
-        with patch.object(QtWidgets.QMessageBox, "question", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.Yes]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file") as picker:
+        with patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.Yes]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file") as picker:
             self.editor.save_multi_frame_gt()
             error.assert_not_called()
             picker.assert_not_called()
