@@ -230,7 +230,21 @@ find "${APP_PAYLOAD_DIR}" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 # Downloaded design assets can carry Finder quarantine into the generated app.
 # The bundle is a fresh local build, so clear copied metadata before signing it.
 if command -v xattr >/dev/null 2>&1; then
-  xattr -cr "${BUNDLE_DIR}"
+  # On volumes using AppleDouble, clearing a real file's attributes removes
+  # its ._* companion. Enumerate first and never recurse into those companions;
+  # xattr -cr can otherwise fail while visiting a companion it just removed.
+  # Every error on an actual bundle entry still stops the build.
+  python3 - "${BUNDLE_DIR}" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path(sys.argv[1])
+entries = [root, *root.rglob("*")]
+for entry in entries:
+    if not entry.name.startswith("._"):
+        subprocess.run(["xattr", "-c", str(entry)], check=True)
+PY
 fi
 
 cmp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${DEFAULT_CONFIG_SOURCE}")"
@@ -674,7 +688,7 @@ codesign_native "${BUNDLE_DIR}"
 # Finder can keep the old launcher metadata and report kLSNoExecutableErr even
 # though the rebuilt bundle already contains a valid Mach-O executable.
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [ -x "${LSREGISTER}" ]; then
+if [ "${CELL_GENESIS_REGISTER_APP:-1}" = "1" ] && [ -x "${LSREGISTER}" ]; then
   "${LSREGISTER}" -f "${BUNDLE_DIR}" || \
     echo "WARNING: Launch Services registration did not refresh." >&2
 fi

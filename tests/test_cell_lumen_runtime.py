@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import hashlib
+import json
 from pathlib import Path
 
 from celluniverse_napari_app.paths import executable_name
@@ -12,10 +14,66 @@ from celluniverse_napari_app.native_runtime import (
     ENV_BINARY,
     FALLBACK_CONFIG_NAME,
     discover_cell_lumen_runtime,
+    runtime_for_config,
 )
 
 
 class CellLumenRuntimeTests(unittest.TestCase):
+    def _release_fixture(self, root: Path):
+        config = root / "config" / "stage.yaml"
+        config.parent.mkdir()
+        config.write_text("cell_lumen: {}\n")
+        backend = root / "build" / executable_name("celluniverse")
+        backend.parent.mkdir()
+        backend.write_bytes(b"current backend fixture")
+        backend.chmod(0o755)
+        release = dict(yaml=config.name, yaml_sha256=hashlib.sha256(config.read_bytes()).hexdigest(),
+                       binary_relative_path="../build/" + backend.name,
+                       binary_sha256=hashlib.sha256(backend.read_bytes()).hexdigest())
+        index = config.parent / "cell_lumen_neural_stage_release.json"
+        index.write_text(json.dumps(release))
+        runtime = discover_cell_lumen_runtime({ENV_BINARY: str(root / "old-bundle-backend")})
+        return config, backend, index, release, runtime
+
+    def test_registered_yaml_uses_its_verified_backend_instead_of_old_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config, backend, _, _, runtime = self._release_fixture(Path(directory))
+            resolved = runtime_for_config(runtime, config)
+            self.assertEqual(resolved.binary, backend.resolve())
+            self.assertEqual(resolved.source, "verified YAML release backend")
+            self.assertEqual(resolved.default_config, runtime.default_config)
+
+    def test_registered_yaml_rejects_changed_binary_and_changed_config(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config, backend, _, _, runtime = self._release_fixture(Path(directory))
+            backend.write_bytes(b"old incompatible backend")
+            with self.assertRaisesRegex(ValueError, "backend does not match"):
+                runtime_for_config(runtime, config)
+            config.write_text("changed YAML\n")
+            with self.assertRaisesRegex(ValueError, "YAML changed"):
+                runtime_for_config(runtime, config)
+
+    def test_registered_yaml_does_not_fall_back_when_backend_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config, backend, _, _, runtime = self._release_fixture(Path(directory))
+            backend.unlink()
+            with self.assertRaises(FileNotFoundError):
+                runtime_for_config(runtime, config)
+
+    def test_unregistered_configs_keep_existing_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config, _, _, _, runtime = self._release_fixture(Path(directory))
+            ordinary = config.with_name("ordinary.yaml")
+            ordinary.write_text("cell_lumen: {}\n")
+            self.assertIs(runtime_for_config(runtime, ordinary), runtime)
+
+    def test_legacy_release_without_binary_binding_keeps_existing_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config, _, index, release, runtime = self._release_fixture(Path(directory))
+            release.pop("binary_relative_path"); release.pop("binary_sha256")
+            index.write_text(json.dumps(release))
+            self.assertIs(runtime_for_config(runtime, config), runtime)
+
     def test_development_runtime_is_relative_to_the_studio_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)

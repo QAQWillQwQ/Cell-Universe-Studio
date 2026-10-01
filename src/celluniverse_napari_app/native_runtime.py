@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import sys
+import hashlib
+import json
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Mapping
@@ -66,6 +68,40 @@ class CellLumenRuntime:
                 )
             arguments.append(str(initial_prior))
         return arguments
+
+
+def runtime_for_config(runtime: CellLumenRuntime, config_path: Path) -> CellLumenRuntime:
+    """Use the registered backend only for its exact, verified release YAML.
+
+    Ordinary configs retain discovery/override behavior. A registered release
+    must not silently run an older executable from the application bundle.
+    """
+    config = _normalized_path(config_path)
+    index_path = config.parent / "cell_lumen_neural_stage_release.json"
+    if not index_path.is_file():
+        return runtime
+    release = json.loads(index_path.read_text(encoding="utf-8"))
+    if release.get("yaml") != config.name:
+        return runtime
+    if hashlib.sha256(config.read_bytes()).hexdigest() != release.get("yaml_sha256"):
+        raise ValueError("The registered stage YAML changed. Its release hash no longer matches.")
+    relative = release.get("binary_relative_path")
+    expected = release.get("binary_sha256")
+    if not relative and not expected:
+        return runtime  # Older indices have no backend attestation.
+    if not isinstance(relative, str) or not isinstance(expected, str) or len(expected) != 64:
+        raise ValueError("The stage release has an incomplete backend binding.")
+    binary = (config.parent / relative).resolve(strict=False)
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise FileNotFoundError(f"The backend registered for this stage is unavailable: {binary}")
+    digest = hashlib.sha256()
+    with binary.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    actual = digest.hexdigest()
+    if actual != expected:
+        raise ValueError(f"The backend does not match this stage release: {binary}")
+    return replace(runtime, binary=binary, source="verified YAML release backend")
 
 
 def _normalized_path(path: Path) -> Path:

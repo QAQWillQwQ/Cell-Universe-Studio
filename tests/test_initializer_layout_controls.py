@@ -348,6 +348,64 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(self.editor._voxel_native_glass_result, 0)
         single_shot.assert_called()
 
+    def test_ml_progress_does_not_claim_execution_from_brightness_logs(self) -> None:
+        self.editor._auto_ml_start = dict(
+            ml_requested=True, summary="ML requested; execution pending",
+            details="Checkpoint: epoch_300.pt\nThe model has not run yet.",
+        )
+        with patch("celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy", return_value=0):
+            self.editor._show_busy_dialog("Cell Lumen Detecting", "Working")
+        dialog = self.editor._busy_dialog
+        self.assertIn("pending", dialog.findChild(QtWidgets.QLabel, "AutoDetectMLSummary").text())
+        details = dialog.findChild(QtWidgets.QPlainTextEdit, "AutoDetectMLDetails")
+        self.assertTrue(details.isReadOnly())
+        self.assertIn("epoch_300.pt", details.toPlainText())
+        self.editor._append_auto_log("PCA ellipsoids completed")
+        self.assertEqual(self.editor._busy_stage_index, 0)
+        self.editor._append_auto_log("[CellLumen Neural] applied=1")
+        self.assertEqual(self.editor._busy_stage_index, 2)
+        self.editor._hide_busy_dialog()
+
+    def test_auto_finish_verifies_native_csv_before_optional_shape_process(self) -> None:
+        csv_path = Path(self.settings_dir.name) / "native.csv"
+        csv_path.write_text("x,y,z\n1,2,3\n")
+        start = dict(ml_requested=True)
+        self.editor._auto_ml_start = start
+        self.editor._auto_detect_csv = csv_path
+        self.editor._fine_topology_spec = object()
+        receipt = dict(status="applied", summary="ML applied", details="Merged 2 original objects")
+        events = []
+        def finish(*args):
+            self.assertEqual(args[0], start)
+            self.assertEqual(args[1], csv_path)
+            events.append("verify")
+            return receipt
+        with patch("celluniverse_napari_app.initial_state_tool.finish_auto_detection_receipt", side_effect=finish), patch.object(
+            self.editor, "_start_fine_topology_process", side_effect=lambda _: events.append("shape")
+        ):
+            self.editor._auto_process_finished(0, QtCore.QProcess.NormalExit)
+        self.assertEqual(events, ["verify", "shape"])
+        self.assertIs(self.editor._auto_ml_receipt, receipt)
+        self.assertIn("ML applied", self.editor._auto_completion_detail)
+
+    def test_failed_auto_detection_keeps_receipt_and_log_without_importing(self) -> None:
+        output = Path(self.settings_dir.name) / "failed_run"
+        output.mkdir()
+        receipt_path = output / "auto_detection_receipt.json"
+        receipt_path.write_text('{"status":"failure"}')
+        self.editor._active_auto_result = PendingAutoResult(
+            path=output, dataset="Pos6", frame=59, output_type="cell_lumen",
+            config_name="stage", source_tiff="/data/t059.tif", created_at="2026-10-01T12:00:00+00:00",
+        )
+        self.editor._begin_auto_detection_log(output, "test", 59)
+        with patch.object(QtWidgets.QMessageBox, "critical") as error:
+            self.editor._show_auto_detection_error("Auto detection failed", "Model worker failed")
+        self.assertIsNone(self.editor._active_auto_result)
+        self.assertIsNone(self.editor._pending_auto_result)
+        self.assertEqual(receipt_path.read_text(), '{"status":"failure"}')
+        self.assertTrue(self.editor._auto_detect_log_path.is_file())
+        self.assertIn(str(self.editor._auto_detect_log_path), error.call_args[0][2])
+
     def test_voxel_panel_reinstalls_when_cached_native_host_is_stale(self) -> None:
         self.editor._voxel_native_glass_result = 2
         self.editor._voxel_native_glass_attempts = 3

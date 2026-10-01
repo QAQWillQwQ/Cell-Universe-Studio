@@ -79,7 +79,11 @@ from .native_glass import (
     set_native_glass_state,
     synchronize_macos_vibrancy,
 )
-from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime
+from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime, runtime_for_config
+from .auto_detection_receipt import (
+    prepare_auto_detection_receipt,
+    finish_auto_detection_receipt,
+)
 from .ui_activity import ui_activity_monitor
 from .output_storage import (
     MANUAL_FOLDER_NAME,
@@ -6349,6 +6353,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_input_path: Path | None = None
         self._auto_detect_config_path: Path | None = None
         self._auto_process_output_text = ""
+        self._auto_ml_start: dict | None = None
+        self._auto_ml_receipt: dict | None = None
+        self._busy_ml_summary: QtWidgets.QLabel | None = None
+        self._busy_ml_details: QtWidgets.QPlainTextEdit | None = None
         self._active_auto_result: PendingAutoResult | None = None
         self._pending_auto_result: PendingAutoResult | None = None
         self._fine_topology_spec: FineTopologyPrototypeSpec | None = None
@@ -9149,6 +9157,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             discard_result(pending)
         except OSError:
             pass
+
+    def _preserve_failed_auto_result(self) -> None:
+        # A failure is not an editable result, but its log and ML receipt are
+        # needed to distinguish a model failure from an old or missing backend.
+        pending = self._active_auto_result
+        self._active_auto_result = None
+        if pending is not None:
+            self._append_auto_log(f"Failed run evidence kept at: {pending.path}")
 
     def _register_pending_auto_result(self) -> None:
         pending = self._active_auto_result
@@ -13017,9 +13033,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
             idle_text = "Auto Detect + Biophysical Rules"
         elif profile.has_cpp_runtime:
-            self.auto_config_status.setText("Cell Lumen C++ · current TIFF frame")
-            self.auto_config_status.setToolTip(str(profile.path))
-            idle_text = "Auto Detect(Cell Lumen)"
+            document = _auto_detection_profile_document(config_path)
+            neural = document.get("cell_lumen", {}).get("neuralController", {}).get("enabled") is True
+            if neural:
+                self.auto_config_status.setText("Cell Lumen + ML · execution checked for each frame")
+                self.auto_config_status.setToolTip(
+                    "Brightness candidates → learned selection and merging → brightness ellipsoids. "
+                    "The run receipt reports whether ML was applied, skipped, or failed."
+                )
+                idle_text = "Auto Detect (Cell Lumen + ML)"
+            else:
+                self.auto_config_status.setText("Cell Lumen C++ · current TIFF frame")
+                self.auto_config_status.setToolTip(str(profile.path))
+                idle_text = "Auto Detect(Cell Lumen)"
         else:
             self.auto_config_status.setText("Multi-frame pipeline YAML · no standalone C++ config")
             self.auto_config_status.setToolTip(
@@ -13098,6 +13124,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_detect_input_path = self.volume_path
         self._auto_detect_config_path = config_path.resolve(strict=False)
         self._auto_process_output_text = ""
+        self._auto_ml_start = None
+        self._auto_ml_receipt = None
 
         # Biohub Best scores were produced by temporal Python stages around the
         # C++ candidate generator. Import the verified matching frame instead of
@@ -13127,7 +13155,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
             return
 
-        runtime = self._cell_lumen_runtime
+        try:
+            runtime = runtime_for_config(self._cell_lumen_runtime, config_path)
+        except (OSError, ValueError) as exc:
+            self._show_auto_detection_error("Stage backend mismatch", str(exc))
+            return
         binary = runtime.binary
         if not binary.exists():
             self._show_auto_detection_error(
@@ -13149,6 +13181,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "current-frame entry point."
         )
 
+        try:
+            self._auto_ml_start = prepare_auto_detection_receipt(
+                binary, config_path, self.volume_path, output_dir,
+            )
+        except (OSError, ValueError) as exc:
+            self._show_auto_detection_error("Cannot verify this detection run", str(exc))
+            return
+        if not self._auto_ml_start["can_run"]:
+            self._show_auto_detection_error(
+                "Cell Lumen model or input mismatch", self._auto_ml_start["details"],
+            )
+            return
+
         self._show_busy_dialog(
             "Cell Lumen Detecting",
             "Auto detection is running. Keep this app active and we will show live output here.",
@@ -13156,6 +13201,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._append_auto_log("Dispatch mode: standalone Cell Lumen C++ current-frame inference.")
         self._append_auto_log(f"Cell Lumen runtime: {runtime.source}")
         self._append_auto_log(f"Cell Lumen binary: {binary}")
+        self._append_auto_log(self._auto_ml_start["details"])
         self._append_auto_log("TIFF preview writing is skipped for this App pass so the UI gets the CSV faster.")
 
         process = QtCore.QProcess(self)
@@ -13286,6 +13332,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _show_auto_detection_error(self, title: str, message: str) -> None:
         self._append_auto_log(f"ERROR: {message}")
+        self._preserve_failed_auto_result()
         tail = "\n".join(self._auto_detect_log_lines[-12:])
         log_note = (
             f"\n\nFull log:\n{self._auto_detect_log_path}"
@@ -13297,7 +13344,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             title,
             f"{message}\n\nLast log lines:\n{tail}{log_note}",
         )
-        self._discard_active_auto_result()
 
     def _load_frozen_best_frame(
         self,
@@ -13412,7 +13458,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         stage_row = QtWidgets.QHBoxLayout()
         stage_row.setSpacing(6)
         self._busy_stage_labels = []
-        for stage_name in ("Centers", "PCA shape", "3D model", "Draw layers"):
+        neural_run = bool(self._auto_ml_start and self._auto_ml_start.get("ml_requested"))
+        stage_names = (
+            ("Brightness", "ML decisions", "Ellipsoids", "Draw layers") if neural_run
+            else ("Centers", "PCA shape", "3D model", "Draw layers")
+        )
+        for stage_name in stage_names:
             stage_label = QtWidgets.QLabel(stage_name)
             stage_label.setObjectName("AutoStageChip")
             stage_label.setAlignment(QtCore.Qt.AlignCenter)
@@ -13423,6 +13474,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_status_label = QtWidgets.QLabel(message)
         self._busy_status_label.setWordWrap(True)
         glass_layout.addWidget(self._busy_status_label)
+        report = self._auto_ml_receipt or self._auto_ml_start
+        self._busy_ml_summary = None
+        self._busy_ml_details = None
+        if report is not None and self._auto_ml_start and self._auto_ml_start.get("ml_requested"):
+            self._busy_ml_summary = QtWidgets.QLabel(report["summary"])
+            self._busy_ml_summary.setObjectName("AutoDetectMLSummary")
+            self._busy_ml_summary.setWordWrap(True)
+            self._busy_ml_summary.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+            glass_layout.addWidget(self._busy_ml_summary)
+            self._busy_ml_details = QtWidgets.QPlainTextEdit(report["details"])
+            self._busy_ml_details.setObjectName("AutoDetectMLDetails")
+            self._busy_ml_details.setReadOnly(True)
+            self._busy_ml_details.setMaximumHeight(170)
+            glass_layout.addWidget(self._busy_ml_details)
         self._busy_log_widget = QtWidgets.QPlainTextEdit()
         self._busy_log_widget.setObjectName("AutoDetectBusyLog")
         self._busy_log_widget.setReadOnly(True)
@@ -13467,12 +13532,20 @@ class InitialStateBuilder(QtWidgets.QWidget):
         index = min(3, max(0, int(index)))
         if self._busy_stage_index >= 0:
             index = max(self._busy_stage_index, index)
-        titles = (
-            "Detecting bright cell centers",
-            "Fitting PCA ellipsoid shape",
-            "Building precise 3D cell model",
-            "Drawing editable 3D cell layers",
-        )
+        if self._auto_ml_start and self._auto_ml_start.get("ml_requested"):
+            titles = (
+                "Generating brightness candidates",
+                "Checking ML route and image evidence",
+                "Fitting brightness ellipsoids",
+                "Drawing editable 3D cell layers",
+            )
+        else:
+            titles = (
+                "Detecting bright cell centers",
+                "Fitting PCA ellipsoid shape",
+                "Building precise 3D cell model",
+                "Drawing editable 3D cell layers",
+            )
         if index != self._busy_stage_index:
             self._busy_stage_index = index
             self._busy_dialog.setWindowTitle(titles[index])
@@ -13487,6 +13560,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _update_busy_stage_from_log(self, text: str) -> None:
         lowered = text.casefold()
+        if self._auto_ml_start and self._auto_ml_start.get("ml_requested"):
+            if any(token in lowered for token in ("drawing", "opening the 3d viewer", "napari editable")):
+                self._set_busy_stage(3)
+            elif "[celllumen neural] applied=1" in lowered:
+                self._set_busy_stage(2)
+            elif "stage=detect_cells" in lowered:
+                self._set_busy_stage(1)
+            return
         if any(token in lowered for token in ("finalizing editable", "opening the 3d viewer", "drawing", "napari editable")):
             self._set_busy_stage(3)
         elif any(token in lowered for token in ("fineshape", "fine topology", "3d model", "triangle surface", "instance label")):
@@ -13514,6 +13595,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_stage_labels = []
         self._busy_stage_index = -1
         self._busy_cancel_button = None
+        self._busy_ml_summary = None
+        self._busy_ml_details = None
         QtWidgets.QApplication.processEvents()
 
     def _set_auto_detect_running(self, running: bool) -> None:
@@ -13547,6 +13630,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
             process.deleteLater()
 
         csv_path = self._auto_detect_csv
+        if self._auto_ml_start is not None:
+            try:
+                self._auto_ml_receipt = finish_auto_detection_receipt(
+                    self._auto_ml_start, csv_path, self._auto_process_output_text,
+                    exit_code if status == QtCore.QProcess.NormalExit else -1,
+                )
+                self._auto_completion_detail += "\n\n" + self._auto_ml_receipt["summary"]
+                self._append_auto_log(self._auto_ml_receipt["details"])
+                if self._busy_ml_summary is not None:
+                    self._busy_ml_summary.setText(self._auto_ml_receipt["summary"])
+                if self._busy_ml_details is not None:
+                    self._busy_ml_details.setPlainText(self._auto_ml_receipt["details"])
+            except (OSError, ValueError) as exc:
+                self._auto_ml_receipt = dict(
+                    status="unverified", ml_used=False, evidence_valid=False,
+                    summary="ML execution unverified", details=str(exc),
+                )
+                self._auto_completion_detail += "\n\nML execution unverified: " + str(exc)
+                self._append_auto_log("ML receipt could not be saved: " + str(exc))
         if status != QtCore.QProcess.NormalExit or exit_code != 0:
             self._set_auto_detect_running(False)
             self._hide_busy_dialog()
@@ -14146,7 +14248,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._hide_busy_dialog()
             self._append_auto_log(f"Could not import auto detection CSV: {exc}")
             QtWidgets.QMessageBox.critical(self, "Auto CSV import failed", f"Cannot import the Cell Lumen output:\n{exc}")
-            self._discard_active_auto_result()
+            self._preserve_failed_auto_result()
             return
         finally:
             self._hide_busy_dialog()
@@ -14161,13 +14263,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         else:
             import_summary = f"Imported {imported} Cell Lumen cells."
         self._register_pending_auto_result()
-        QtWidgets.QMessageBox.information(
-            self,
-            "Auto detection finished",
+        message = (
             f"{import_summary}\n\n{completion_detail}\n\n"
             "The result is editable and temporary. When you leave this frame, "
-            "Cell Genesis Studio will ask whether to keep or delete its files.",
+            "Cell Genesis Studio will ask whether to keep or delete its files."
         )
+        if self._auto_ml_start and self._auto_ml_start.get("ml_requested") and self._auto_ml_receipt:
+            box = QtWidgets.QMessageBox(self)
+            box.setWindowTitle("Auto detection finished")
+            box.setObjectName("AutoDetectReceiptDialog")
+            box.setTextFormat(QtCore.Qt.PlainText)
+            verified = self._auto_ml_receipt.get("status") in ("applied", "disabled")
+            box.setIcon(QtWidgets.QMessageBox.Information if verified else QtWidgets.QMessageBox.Warning)
+            box.setText(message)
+            box.setDetailedText(self._auto_ml_receipt["details"])
+            box.setStandardButtons(QtWidgets.QMessageBox.Ok)
+            box.exec_()
+        else:
+            QtWidgets.QMessageBox.information(self, "Auto detection finished", message)
 
     def _import_auto_detect_csv(self, path: Path) -> int:
         frame = self.frame_spin.value()
