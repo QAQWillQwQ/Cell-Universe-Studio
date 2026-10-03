@@ -5,7 +5,7 @@ APP_NAME="Cell Genesis Studio"
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_ROOT="$(cd "${APP_DIR}/.." && pwd)"
 APP_VERSION="${CELL_GENESIS_APP_VERSION:-0.1.1}"
-APP_BUILD_VERSION="${CELL_GENESIS_APP_BUILD_VERSION:-6}"
+APP_BUILD_VERSION="${CELL_GENESIS_APP_BUILD_VERSION:-7}"
 # Build into an isolated bundle when requested. This prevents Finder and
 # LaunchServices from seeing a half-written app if another development task is
 # rebuilding the normal Dist path at the same time.

@@ -348,6 +348,15 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(self.editor._voxel_native_glass_result, 0)
         single_shot.assert_called()
 
+    def test_auto_detect_identity_is_persistent_and_mirrored_in_overlay(self) -> None:
+        with patch("celluniverse_napari_app.initial_state_tool.detection_runtime_identity", return_value=(
+            "Studio ML receipts v1 · UI abc123 · backend def456", "Backend source: verified YAML release backend",
+        )):
+            self.editor._update_auto_detect_config_status()
+        self.assertIn("UI abc123", self.editor.auto_runtime_status.text())
+        self.assertEqual(self.editor.auto_runtime_status.text(), self.editor.overlay_auto_runtime_status.text())
+        self.assertIn("verified YAML", self.editor.overlay_auto_runtime_status.toolTip())
+
     def test_ml_progress_does_not_claim_execution_from_brightness_logs(self) -> None:
         self.editor._auto_ml_start = dict(
             ml_requested=True, summary="ML requested; execution pending",

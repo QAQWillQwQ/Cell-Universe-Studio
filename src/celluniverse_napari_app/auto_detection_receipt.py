@@ -93,6 +93,21 @@ def _controller(document):
     return value
 
 
+def _package_sources(package, runtime):
+    schema = package.get("schema")
+    _require(schema in ("cell_lumen_selection_package_v1", "native_neural_package_actual_views_v3"),
+             "Unsupported neural package schema")
+    legacy = schema == "native_neural_package_actual_views_v3"
+    root = runtime.parent if legacy else runtime.parent.parent
+    sources = {}
+    for name, digest in package["files"].items():
+        _require(not legacy or Path(name).name == name, "Legacy package source must be a basename")
+        path = (root / name).resolve()
+        _require(path.is_relative_to(root), "Package source path escapes runtime")
+        sources[path] = digest
+    return sources
+
+
 def _pin_controller(controller, config_dir, pins):
     _require(controller.get("enabled") is True, "Controller enabled must be boolean true")
     binding = {"eligible_profile": controller.get("eligibleProfile"), "components": {}}
@@ -105,18 +120,27 @@ def _pin_controller(controller, config_dir, pins):
         binding["components"][name] = {"path": str(path), "sha256": digest}
     package = _json(Path(binding["components"]["package_manifest"]["path"]))
     runtime = Path(binding["components"]["runtime"]["path"])
-    for name, digest in package["files"].items():
-        path = (runtime.parent.parent / name).resolve()
-        _require(path.is_relative_to(runtime.parent.parent), "Package source path escapes runtime")
+    for path, digest in _package_sources(package, runtime).items():
         _require(_sha(path) == digest, f"Package source checksum mismatch: {path}")
         pins[str(path)] = digest
-    for name, digest in package["components"].items():
-        _require(name in binding["components"] and digest == binding["components"][name]["sha256"], f"Package {name} binding mismatch")
     endpoint = _json(Path(binding["components"]["endpoint_marker"]["path"]))
     checkpoint = binding["components"]["checkpoint"]["sha256"]
-    _require(endpoint["checkpoint_sha256"] == checkpoint and endpoint["epoch"] == package["epoch"], "Checkpoint endpoint differs from package")
-    _require(package["domain_bindings"]["checkpoint_sha256"] == checkpoint, "Training domain checkpoint differs")
-    binding.update(epoch=package["epoch"], production_eligible=package.get("production_eligible"),
+    legacy = package["schema"] == "native_neural_package_actual_views_v3"
+    expected_schema = 1 if legacy else 2
+    _require(controller.get("responseSchema", 1) == expected_schema, "Response schema differs from model package")
+    if legacy:
+        domain = _json(Path(binding["components"]["training_domain"]["path"]))
+        for name in ("checkpoint", "normalizer", "endpoint_marker"):
+            _require(domain["bindings"][name + "_sha256"] == binding["components"][name]["sha256"],
+                     f"Legacy training domain {name} differs")
+    else:
+        for name, digest in package["components"].items():
+            _require(name in binding["components"] and digest == binding["components"][name]["sha256"], f"Package {name} binding mismatch")
+        _require(endpoint["epoch"] == package["epoch"], "Checkpoint endpoint differs from package")
+        _require(package["domain_bindings"]["checkpoint_sha256"] == checkpoint, "Training domain checkpoint differs")
+    _require(endpoint["checkpoint_sha256"] == checkpoint, "Checkpoint endpoint differs from package")
+    binding.update(epoch=endpoint["epoch"], response_schema=expected_schema, package_schema=package["schema"],
+                   production_eligible=package.get("production_eligible"),
                    domain_probe_policy=controller.get("ambiguousDomainProbePolicy", "eligible_soft_winner_v1"))
     return binding
 
@@ -165,6 +189,8 @@ def prepare_auto_detection_receipt(binary: Path, config_path: Path, input_tiff: 
                                         epoch=binding["epoch"], package_manifest_sha256=manifest["sha256"], profiles=[]))["profiles"].append(profile)
         start["model_bindings"] = list(models.values())
         start["model_role"] = "Brightness candidates → learned keep / merge / new candidate selection → brightness ellipsoids"
+        if start["controllers"] and all(b["response_schema"] == 1 for b in start["controllers"].values()):
+            start["model_role"] = "Legacy model: brightness candidates → learned merge / rescue → brightness ellipsoids; original detections cannot be rejected"
         start["preflight_verified"] = True
         start["can_run"] = True
     except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
@@ -215,9 +241,8 @@ def _verify_worker_reads(worker, entry, raw, base, work, binding):
     missing = sorted(str(p) for p in required - reads)
     _require(not missing, "Worker did not report reading this run's required inputs: " + ", ".join(missing))
     package = _json(Path(components["package_manifest"]["path"]))
-    source_root = Path(components["runtime"]["path"]).parent.parent
     allowed = {raw, *(Path(value["path"]) for value in components.values()),
-               *((source_root / name).resolve() for name in package["files"])}
+               *_package_sources(package, Path(components["runtime"]["path"]))}
     unexpected = sorted(str(p) for p in reads if p not in allowed and not p.is_relative_to(work))
     _require(not unexpected, "Worker reported reading inputs outside this run and model binding: " + ", ".join(unexpected))
     return len(reads)
@@ -275,20 +300,36 @@ def _verify_run(start, result, csv_path, output):
         result.update(status="failure", reason=bridge.get("reason", "Native bridge failed"), evidence_valid=True)
         return
     response = _json(_artifact(work / "response.json", out, start))
-    domain = _json(_artifact(work / "domain_decision.json", out, start))
+    legacy = binding["response_schema"] == 1
+    domain = _json(_artifact(work / ("training_domain_decision.json" if legacy else "domain_decision.json"), out, start))
     result["domain_reason"] = domain.get("reason")
     result["outside_features"] = domain.get("outside_features", [])
     entry = _fresh_inputs(work, raw, base, start)
     if bridge["status"] == "abstained_baseline_preserved":
         _require(response["status"] == "abstained" and response["model_forward_calls"] == 0 and domain["controller_allowed"] is False, "Conflicting abstention evidence")
-        _require(not (work / "worker_report.json").exists() and not (work / "corrected.csv").exists(), "Abstention has model output artifacts")
+        _require(not (work / "corrected.csv").exists(), "Abstention has model output artifacts")
+        if legacy:
+            worker = _json(_artifact(work / "worker_report.json", out, start))
+            _require(worker["status"] == "abstained" and worker["model_forward_calls"] == 0
+                     and worker["training_domain_decision"] == domain == response["training_domain_decision"]
+                     and worker["gt_reads"] == 0 and worker["unexpected_read_denials"] == []
+                     and worker["fresh_features"] is True, "Conflicting legacy abstention evidence")
+        else:
+            _require(not (work / "worker_report.json").exists(), "Abstention has model output artifacts")
         _require(_sha(csv_path) == _sha(base), "Abstained output differs from preserved baseline")
         result.update(status="domainabstained", reason=response["reason"], model_forward_calls=0, evidence_valid=True)
         return
-    _require(bridge["status"] == "applied" and response["status"] == "completed" and response["schema"] == 2, "Bridge did not apply the completed ML output")
+    _require(bridge["status"] == "applied" and response["status"] == "completed"
+             and response["schema"] == binding["response_schema"], "Bridge did not apply the completed ML output")
     _require(domain["controller_allowed"] is True, "Applied model without a passing domain check")
     worker = _json(_artifact(work / "worker_report.json", out, start))
-    _require(worker["status"] == "completed" and worker["model_forward_calls"] == 1 and worker["fresh_features"] is True and worker["gt_reads"] == 0 and worker["unexpected_read_denials"] == [], "Worker evidence is incomplete or inconsistent")
+    _require(worker["status"] == "completed" and worker["model_forward_calls"] == 1
+             and (response.get("fresh_features") if legacy else worker.get("fresh_features")) is True
+             and worker["gt_reads"] == 0 and worker["unexpected_read_denials"] == [], "Worker evidence is incomplete or inconsistent")
+    if legacy:
+        _require(worker["training_domain_decision"] == domain == response["training_domain_decision"]
+                 and response["model_forward_calls"] == 1 and response["GT_reads"] == 0
+                 and response["unexpected_read_denials"] == [], "Conflicting legacy model evidence")
     result["worker_python_read_path_count"] = _verify_worker_reads(worker, entry, raw, base, work, binding)
     result["worker_python_reads_verified"] = True
     checkpoint = result["checkpoint_sha256"]
@@ -300,7 +341,7 @@ def _verify_run(start, result, csv_path, output):
     _require(len(groups) == result["final_count"] == int(bridge["final_count"]), "Applied row count differs")
     _require(response["baseline_count"] == count == int(bridge["baseline_count"]), "Applied baseline count differs")
     originals = [i for group in groups for i in group["original_rows"]]
-    rejected = [r["original_row"] for r in response["rejected_originals"]]
+    rejected = [] if legacy else [r["original_row"] for r in response["rejected_originals"]]
     _require(sorted(originals + rejected) == list(range(1, count + 1)), "Original detections are not partitioned exactly once")
     result.update(status="applied", ml_used=True, evidence_valid=True, model_forward_calls=1,
                   fresh_features=True, gt_reads_reported=0, newly_selected_groups=sum(not g["original_rows"] for g in groups),

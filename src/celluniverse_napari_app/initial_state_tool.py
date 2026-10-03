@@ -80,6 +80,7 @@ from .native_glass import (
     synchronize_macos_vibrancy,
 )
 from .native_runtime import CellLumenRuntime, discover_cell_lumen_runtime, runtime_for_config
+from .runtime_identity import detection_runtime_identity
 from .auto_detection_receipt import (
     prepare_auto_detection_receipt,
     finish_auto_detection_receipt,
@@ -7215,6 +7216,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_config_status = QtWidgets.QLabel()
         self.auto_config_status.setObjectName("MutedLabel")
         self.auto_config_status.setWordWrap(True)
+        self.auto_runtime_status = QtWidgets.QLabel()
+        self.auto_runtime_status.setObjectName("AutoDetectRuntimeIdentity")
+        self.auto_runtime_status.setWordWrap(True)
+        self.auto_runtime_status.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         annotation_source_row = QtWidgets.QHBoxLayout()
         self.annotation_source_path = QtWidgets.QLineEdit("")
         self.annotation_source_path.setPlaceholderText(
@@ -7251,6 +7256,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         auto_button_row.addWidget(self.clean_auto_button)
         auto_layout.addLayout(auto_config_row)
         auto_layout.addWidget(self.auto_config_status)
+        auto_layout.addWidget(self.auto_runtime_status)
         auto_layout.addWidget(self.annotation_match_checkbox)
         auto_layout.addLayout(annotation_source_row)
         self.clear_annotations_button = QtWidgets.QPushButton("Clear annotations")
@@ -7622,6 +7628,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.overlay_auto_config_status = QtWidgets.QLabel()
         self.overlay_auto_config_status.setObjectName("MutedLabel")
         self.overlay_auto_config_status.setWordWrap(True)
+        self.overlay_auto_runtime_status = QtWidgets.QLabel()
+        self.overlay_auto_runtime_status.setObjectName("AutoDetectRuntimeIdentityOverlay")
+        self.overlay_auto_runtime_status.setWordWrap(True)
+        self.overlay_auto_runtime_status.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.overlay_annotation_match_checkbox = QtWidgets.QCheckBox(
             self.annotation_match_checkbox.text()
         )
@@ -7666,6 +7676,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         overlay_action_row.addWidget(self.overlay_clean_auto_button)
         overlay_auto_layout.addLayout(overlay_config_row)
         overlay_auto_layout.addWidget(self.overlay_auto_config_status)
+        overlay_auto_layout.addWidget(self.overlay_auto_runtime_status)
         overlay_auto_layout.addWidget(self.overlay_annotation_match_checkbox)
         overlay_auto_layout.addLayout(overlay_annotation_row)
         self.overlay_editing_source_combo = QtWidgets.QComboBox()
@@ -12637,6 +12648,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.overlay_auto_config_path.setToolTip(config_text)
         self.overlay_auto_config_status.setText(self.auto_config_status.text())
         self.overlay_auto_config_status.setToolTip(self.auto_config_status.toolTip())
+        self.overlay_auto_runtime_status.setText(self.auto_runtime_status.text())
+        self.overlay_auto_runtime_status.setToolTip(self.auto_runtime_status.toolTip())
         annotation_text = self.annotation_source_path.text()
         self.overlay_annotation_source_path.setText(annotation_text)
         self.overlay_annotation_source_path.setToolTip(annotation_text)
@@ -12991,6 +13004,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _update_auto_detect_config_status(self) -> None:
         config_path = Path(self.auto_config_path.text()).expanduser()
+        identity, identity_detail = detection_runtime_identity(
+            self._cell_lumen_runtime, config_path, Path(__file__),
+        )
+        self.auto_runtime_status.setText(identity)
+        self.auto_runtime_status.setToolTip(identity_detail)
         try:
             profile = inspect_auto_detection_config(config_path)
             fine_spec = fine_topology_prototype_spec(config_path)

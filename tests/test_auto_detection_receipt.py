@@ -55,12 +55,12 @@ class ReceiptTests(unittest.TestCase):
                 self.assets[name] = path
         self.assets["checkpoint"].write_bytes(b"fresh clean test checkpoint")
         dump(self.assets["endpoint_marker"], dict(epoch=300, checkpoint_sha256=sha(self.assets["checkpoint"])))
-        self.package = dict(epoch=300, production_eligible=False,
+        self.package = dict(schema="cell_lumen_selection_package_v1", epoch=300, production_eligible=False,
             components={key: sha(path) for key, path in self.assets.items() if key not in ("runtime", "package_manifest")},
             files={"model/native_runtime.py": sha(self.runtime)},
             domain_bindings={"checkpoint_sha256": sha(self.assets["checkpoint"])})
         dump(self.assets["package_manifest"], self.package)
-        self.ctl = dict(enabled=True, eligibleProfile="PAVAC_V3_DEFAULT")
+        self.ctl = dict(enabled=True, eligibleProfile="PAVAC_V3_DEFAULT", responseSchema=2)
         for name, camel in COMPONENTS.items():
             self.ctl[camel + "Path"] = str(self.assets[name])
             self.ctl[camel + "Sha256"] = sha(self.assets[name])
@@ -115,6 +115,89 @@ class ReceiptTests(unittest.TestCase):
 
     def finish(self, output="", code=0):
         return finish_auto_detection_receipt(self.start, self.output, output, code)
+
+    def legacy_package(self):
+        dump(self.assets["endpoint_marker"], dict(epoch=60, checkpoint_sha256=sha(self.assets["checkpoint"])))
+        dump(self.assets["training_domain"], dict(bindings={
+            key + "_sha256": sha(self.assets[key]) for key in ("checkpoint", "normalizer", "endpoint_marker")
+        }))
+        self.package = dict(schema="native_neural_package_actual_views_v3", production_eligible=False,
+                            files={self.runtime.name: sha(self.runtime)})
+        dump(self.assets["package_manifest"], self.package)
+        self.ctl["responseSchema"] = 1
+        for key, camel in COMPONENTS.items():
+            self.ctl[camel + "Sha256"] = sha(self.assets[key])
+        self.save_yaml()
+
+    def legacy_applied(self):
+        self.legacy_package()
+        self.applied()
+        domain = json.loads((self.work / "domain_decision.json").read_text())
+        (self.work / "domain_decision.json").rename(self.work / "training_domain_decision.json")
+        self.worker.pop("fresh_features")  # Legacy completed report has no such field.
+        self.worker["training_domain_decision"] = domain
+        dump(self.work / "worker_report.json", self.worker)
+        self.response.update(schema=1, rows=[{"original_rows": [1, 2]}, {"original_rows": [3]}, {"original_rows": [4]}],
+                             fresh_features=True, training_domain_decision=domain, model_forward_calls=1,
+                             GT_reads=0, unexpected_read_denials=[])
+        self.response.pop("rejected_originals")
+        dump(self.work / "response.json", self.response)
+
+    def test_legacy_manifest_basenames_and_schema1_applied(self):
+        self.legacy_applied()
+        result = self.finish()
+        self.assertEqual(result["status"], "applied", result["details"])
+        self.assertEqual(result["epoch"], 60)
+        self.assertEqual(result["merged_original_rows"], 1)
+        self.assertEqual(result["rejected_original_rows"], 0)
+        self.assertIn("Legacy model", result["model_role"])
+
+    def test_legacy_cannot_silently_drop_original_detections(self):
+        self.legacy_applied()
+        self.response["rows"][2]["original_rows"] = []
+        dump(self.work / "response.json", self.response)
+        result = self.finish()
+        self.assertEqual(result["status"], "unverified")
+        self.assertFalse(result["ml_used"])
+
+    def test_legacy_abstention_checks_its_worker_and_response(self):
+        self.legacy_applied()
+        domain = dict(controller_allowed=False, reason="outside_training_bounds", outside_features=["density"])
+        dump(self.work / "training_domain_decision.json", domain)
+        self.worker.update(status="abstained", model_forward_calls=0, fresh_features=True, training_domain_decision=domain)
+        dump(self.work / "worker_report.json", self.worker)
+        dump(self.work / "response.json", dict(schema=1, status="abstained", model_forward_calls=0,
+            reason="outside_training_bounds", training_domain_decision=domain))
+        dump(self.work / "bridge_status.json", dict(status="abstained_baseline_preserved"))
+        (self.work / "corrected.csv").unlink()
+        self.output.write_bytes((self.work / "baseline.csv").read_bytes())
+        result = self.finish()
+        self.assertEqual(result["status"], "domainabstained", result["details"])
+        self.worker["model_forward_calls"] = 1
+        dump(self.work / "worker_report.json", self.worker)
+        self.assertEqual(self.finish()["status"], "unverified")
+
+    def test_legacy_package_rejects_parent_path_sources(self):
+        self.legacy_package()
+        self.package["files"] = {"../native_runtime.py": sha(self.runtime)}
+        dump(self.assets["package_manifest"], self.package)
+        self.ctl["packageManifestSha256"] = sha(self.assets["package_manifest"])
+        self.save_yaml()
+        self.assertFalse(self.prepare()["can_run"])
+
+    def test_legacy_checkpoint_domain_binding_must_match(self):
+        self.legacy_package()
+        domain = json.loads(self.assets["training_domain"].read_text())
+        domain["bindings"]["checkpoint_sha256"] = "0" * 64
+        dump(self.assets["training_domain"], domain)
+        self.ctl["trainingDomainSha256"] = sha(self.assets["training_domain"])
+        self.save_yaml()
+        self.assertFalse(self.prepare()["can_run"])
+
+    def test_model_package_and_response_schema_must_agree(self):
+        self.ctl["responseSchema"] = 1
+        self.save_yaml()
+        self.assertFalse(self.prepare()["can_run"])
 
     def test_verified_applied_and_explainable_changes(self):
         self.applied()
