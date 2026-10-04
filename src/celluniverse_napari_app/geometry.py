@@ -77,6 +77,53 @@ def physical_ellipsoid_to_raw_coordinates(
     )
 
 
+
+def recalibrate_raw_ellipsoid(
+    radius_a: float, radius_b: float, radius_c: float,
+    theta_x: float, theta_y: float, theta_z: float,
+    source_z_scale: float, target_z_scale: float,
+) -> tuple[float, float, float, float, float, float]:
+    """Preserve a raw TIFF ellipsoid when Studio's display calibration changes.
+
+    A saved local C radius is in slices, while its Euler rotation acts after
+    source calibration. Construct the raw world tensor first, then express it
+    in the current display basis. Centers are already raw and stay unchanged.
+    """
+    values = np.asarray([radius_a, radius_b, radius_c, theta_x, theta_y,
+                         theta_z, source_z_scale, target_z_scale], dtype=float)
+    if not np.isfinite(values).all() or np.any(values[[0, 1, 2, 6, 7]] <= 0):
+        raise ValueError("Ellipsoid radii and source/display calibration must be positive and finite")
+    original = tuple(float(x) for x in values[:6])
+    if source_z_scale == target_z_scale:
+        return original
+    rotation = rotation_matrix_from_euler(theta_x, theta_y, theta_z)
+    source = np.diag([1., 1., source_z_scale])
+    target = np.diag([1., 1., target_z_scale])
+    raw_basis = np.linalg.solve(source, rotation @ source)
+    raw_tensor = raw_basis @ np.diag(values[:3] ** 2) @ raw_basis.T
+    current_basis = np.linalg.solve(target, rotation @ target)
+    current_tensor = current_basis @ np.diag(values[:3] ** 2) @ current_basis.T
+    # Keep unchanged fields where scaling commutes with the rotation (e.g.
+    # unrotated cells), with a tolerance limited to floating-point roundoff.
+    tolerance = 64 * np.finfo(float).eps * max(1., np.linalg.norm(raw_tensor))
+    if np.linalg.norm(raw_tensor - current_tensor) <= tolerance:
+        return original
+    physical_tensor = target @ raw_tensor @ target
+    eigenvalues, basis = np.linalg.eigh((physical_tensor + physical_tensor.T) * .5)
+    if np.any(eigenvalues <= 0) or not np.isfinite(eigenvalues).all():
+        raise ValueError("Calibrated ellipsoid tensor is not positive definite")
+    order = np.argsort(eigenvalues)[::-1]
+    eigenvalues, basis = eigenvalues[order], basis[:, order]
+    for column in range(3):
+        largest = int(np.argmax(np.abs(basis[:, column])))
+        if basis[largest, column] < 0:
+            basis[:, column] *= -1
+    if np.linalg.det(basis) < 0:
+        basis[:, -1] *= -1
+    a, b, c = np.sqrt(eigenvalues) / np.asarray([1., 1., target_z_scale])
+    return float(a), float(b), float(c), *rotation_matrix_to_euler(basis)
+
+
 def rotation_matrix(cell: CellRecord) -> np.ndarray:
     return rotation_matrix_from_euler(
         cell.theta_x,

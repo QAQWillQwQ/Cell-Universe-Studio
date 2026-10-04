@@ -40,6 +40,7 @@ from .biohub_best_runtime import (
 from .geometry import (
     make_cell_rings,
     physical_ellipsoid_to_raw_coordinates,
+    recalibrate_raw_ellipsoid,
     raw_world_vector_to_local_raw,
     rotate_local_raw_vectors_in_physical_space,
     rotation_matrix,
@@ -5149,13 +5150,7 @@ def resolve_csv_columns(fieldnames) -> dict[str, str]:
     return resolved
 
 
-def _csv_row_z_scale(row: dict[str, str], fallback: float) -> float:
-    """Use a file's calibration when decoding/rewriting its scaled columns.
-
-    Raw slice coordinates do not depend on today's display settings. Older
-    Pavac review files used 0.163 XY spacing, whereas current TIFFs use 0.1625.
-    Replacing the saved scale would silently change the annotation on save.
-    """
+def _csv_saved_z_scale(row: dict[str, str]) -> float | None:
     values = {normalize_csv_field(key): value for key, value in row.items()}
     try:
         x, y, z = (float(values[f"voxelsize{axis}"]) for axis in "xyz")
@@ -5163,6 +5158,55 @@ def _csv_row_z_scale(row: dict[str, str], fallback: float) -> float:
             return z / (0.5 * (x + y))
     except (KeyError, TypeError, ValueError):
         pass
+    return None
+
+
+def _csv_row_z_scale(
+    row: dict[str, str], fallback: float, source_scales: tuple[float, ...] = (),
+) -> float:
+    """Use row calibration, then two explicit review-unit pairs, then fallback.
+
+    The legacy review schema explicitly stores z/cRadius in scaled units and
+    displayZ/displayCRadius in slices. Ordinary raw-z CSVs without both review
+    columns are never interpreted as redundant calibration evidence. Decimal
+    rounding intervals determine agreement; no biologic threshold or rounding
+    to a preferred acquisition ratio is used.
+    """
+    saved = _csv_saved_z_scale(row)
+    if saved is not None:
+        return saved
+    values = {normalize_csv_field(key): value for key, value in row.items()}
+    pairs = (("z", "displayz"), ("cradius", "displaycradius"))
+    if all(str(values.get(key, "") or "").strip() for pair in pairs for key in pair):
+        from decimal import Decimal, InvalidOperation, localcontext
+        try:
+            with localcontext() as context:
+                context.prec = 60
+                intervals = []
+                for numerator, denominator in pairs:
+                    n, d = Decimal(str(values[numerator])), Decimal(str(values[denominator]))
+                    if not n.is_finite() or not d.is_finite():
+                        raise ValueError("Non-finite review calibration values")
+                    nh = Decimal(5).scaleb(n.as_tuple().exponent - 1)
+                    dh = Decimal(5).scaleb(d.as_tuple().exponent - 1)
+                    if d - dh <= 0 or n - nh <= 0:
+                        intervals = []
+                        break
+                    intervals.append(((n-nh)/(d+dh), (n+nh)/(d-dh)))
+                if len(intervals) == 2:
+                    lower, upper = max(x[0] for x in intervals), min(x[1] for x in intervals)
+                    if lower > upper:
+                        raise ValueError("Conflicting z/displayZ and cRadius/displayCRadius calibration")
+                    supported = [value for value in set(source_scales)
+                                 if lower <= Decimal(str(value)) <= upper]
+                    if len(supported) == 1:
+                        return supported[0]
+                    # A standalone row with no authoritative sibling retains
+                    # the midpoint of the mutually supported rounding interval.
+                    # This is inferred calibration, not an exact acquisition claim.
+                    return float((lower + upper) / 2)
+        except (InvalidOperation, TypeError) as exc:
+            raise ValueError("Invalid review calibration values") from exc
     return max(1.0e-6, float(fallback))
 
 
@@ -5216,6 +5260,7 @@ def result_cells_from_csv_for_sequence(
         has_bbox = {"bbox_x_min", "bbox_x_max"} <= columns.keys()
 
         rows = list(reader)
+        source_scales = tuple({value for item in rows if (value := _csv_saved_z_scale(item)) is not None})
         lineage_metadata = lineage_metadata_for_csv_rows(rows)
         for source_row, (row, lineage_data) in enumerate(zip(rows, lineage_metadata)):
             row_number = source_row + 2
@@ -5321,7 +5366,7 @@ def result_cells_from_csv_for_sequence(
                 and normalize_csv_field(minor_key) == "minorradius"
                 and row.get(minor_key) not in (None, "")
             )
-            row_scale = _csv_row_z_scale(row, scale)
+            row_scale = _csv_row_z_scale(row, scale, source_scales)
             if "z_raw" in row_columns:
                 # displayZ is a raw slice index in our review CSV, even when
                 # z appears first in the header and contains the scaled value.
@@ -5363,6 +5408,9 @@ def result_cells_from_csv_for_sequence(
                 )
             elif has_radii and "display_c" in schema_columns:
                 c /= row_scale
+            a, b, c, theta_x, theta_y, theta_z = recalibrate_raw_ellipsoid(
+                a, b, c, theta_x, theta_y, theta_z, row_scale, scale,
+            )
             if min(a, b, c) <= 0.0:
                 raise ValueError(f"Invalid ellipsoid radius on cells.csv row {row_number}.")
             results.append(
@@ -14300,6 +14348,60 @@ class InitialStateBuilder(QtWidgets.QWidget):
         else:
             QtWidgets.QMessageBox.information(self, "Auto detection finished", message)
 
+    def _native_output_z_scale(self, path: Path) -> float:
+        """Use final output evidence; failed or skipped ML retains baseline units."""
+        receipt = self._auto_ml_receipt or {}
+        expected_csv = receipt.get("output_csv")
+        if receipt.get("status") == "applied" and receipt.get("evidence_valid") and expected_csv and Path(expected_csv).resolve() == path.resolve():
+            expected_hash = receipt.get("output_csv_sha256")
+            if not expected_hash or hashlib.sha256(path.read_bytes()).hexdigest() != expected_hash:
+                raise ValueError("Cell Lumen CSV no longer matches its run receipt")
+            evidence = receipt.get("evidence_dir")
+            if evidence:
+                request = json.loads((Path(evidence) / "native_request.json").read_text())
+                if receipt.get("raw") and Path(request["raw"]).resolve() != Path(receipt["raw"]).resolve():
+                    raise ValueError("Cell Lumen calibration evidence belongs to another TIFF")
+                if request.get("checkpoint_sha256") != receipt.get("checkpoint_sha256"):
+                    raise ValueError("Cell Lumen calibration evidence belongs to another model")
+                scale = float(request["physical_z_scale"])
+                if math.isfinite(scale) and scale > 0:
+                    return scale
+                raise ValueError("Cell Lumen output calibration is invalid")
+        run_csv = self._auto_detect_csv
+        output = self._auto_process_output_text
+        if run_csv is not None and Path(run_csv).resolve() == path.resolve():
+            # These are emitted by the actual standalone run, after runtime
+            # profile resolution. A neural request on its own does not prove
+            # what a failed/abstained run ultimately wrote.
+            declared_outputs = re.findall(r"^CSV output: (.+)$", output, re.MULTILINE)
+            datasets = list(re.finditer(
+                r"^\[CellLumen Dataset\].*?\beffective_z_scaling=([0-9.eE+\-]+)",
+                output, re.MULTILINE,
+            ))
+            if declared_outputs and Path(declared_outputs[-1].strip()).resolve() == path.resolve() and datasets:
+                last_dataset = datasets[-1]
+                final_output = output[last_dataset.end():]
+                refined = re.findall(
+                    r"^\[CellLumen FinalImageShapeRefine\].*?\boutput_z_scale=([0-9.eE+\-]+)",
+                    final_output, re.MULTILINE,
+                )
+                if refined:
+                    scale = float(refined[-1])
+                    if math.isfinite(scale) and scale > 0:
+                        return scale
+                # No shape stage: the resolved config and actual detector
+                # dataset record together establish the baseline units. This
+                # covers unmodified brightness profiles without any ML.
+                enabled = re.findall(r"^finalImageShapeRefineEnabled:\s*([01])\s*$", output[:last_dataset.start()], re.MULTILINE)
+                if enabled and enabled[-1] == "0":
+                    scale = float(last_dataset.group(1))
+                    if math.isfinite(scale) and scale > 0:
+                        return scale
+        raise ValueError(
+            "Cell Lumen CSV has no verified output calibration. Keep its run receipt "
+            "or complete current-run log; the viewer calibration cannot determine inference units."
+        )
+
     def _import_auto_detect_csv(self, path: Path) -> int:
         frame = self.frame_spin.value()
         imported: list[ManualCell] = []
@@ -14406,6 +14508,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._update_busy_dialog(
             f"Creating {len(selected_rows)} editable ellipsoids from {len(indexed_rows)} raw detections..."
         )
+        needs_native_scale = any(
+            row.get("minorRadius") not in (None, "") and row.get("cRadius") in (None, "")
+            for _index, row, _label, _distance in selected_rows
+        )
+        native_source_scale = self._native_output_z_scale(path) if needs_native_scale else None
         progress_interval = max(1, len(selected_rows) // 10)
         for selected_index, (row_index, row, annotation_label, annotation_distance) in enumerate(
             selected_rows,
@@ -14423,6 +14530,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             theta_y = self._float_from_row(row, ("theta_y", "thetaY"), 0.0)
             theta_z = self._float_from_row(row, ("theta_z", "thetaZ"), 0.0)
             if minor_from_cell_lumen:
+                source_scale = native_source_scale
+                assert source_scale is not None
                 major, middle, minor, theta_x, theta_y, theta_z = (
                     physical_ellipsoid_to_raw_coordinates(
                         major,
@@ -14431,8 +14540,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         theta_x,
                         theta_y,
                         theta_z,
-                        self.z_display_scale(),
+                        source_scale,
                     )
+                )
+                major, middle, minor, theta_x, theta_y, theta_z = recalibrate_raw_ellipsoid(
+                    major, middle, minor, theta_x, theta_y, theta_z, source_scale, self.z_display_scale(),
                 )
             annotation_note = ""
             if annotation_label is not None:
@@ -14447,9 +14559,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 x=self._float_from_row(row, ("x",), 0.0),
                 y=self._float_from_row(row, ("y",), 0.0),
                 z=self._float_from_row(row, ("z",), 0.0),
-                a=max(1.0, major),
-                b=max(1.0, middle),
-                c=max(1.0, minor),
+                a=major if minor_from_cell_lumen else max(1.0, major),
+                b=middle if minor_from_cell_lumen else max(1.0, middle),
+                c=minor if minor_from_cell_lumen else max(1.0, minor),
                 # Older Cell Lumen CSVs have no rotation columns and retain
                 # the exact zero-angle behavior. Experimental PCA ellipsoids
                 # are converted from Cell Lumen's physical XYZ into raw TIFF
@@ -15192,19 +15304,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     return parsed
             return default
 
+        source_scales = tuple({value for item in rows if (value := _csv_saved_z_scale(item)) is not None})
         first = rows[0]
         try:
-            saved_voxels = tuple(
-                number(first, f"voxel_{axis}", default=0.0)
-                for axis in ("x", "y", "z")
-            )
-            if all(value > 0.0 for value in saved_voxels):
-                for spin, value in zip((self.voxel_x, self.voxel_y, self.voxel_z), saved_voxels):
-                    spin.blockSignals(True)
-                    spin.setValue(value)
-                    spin.blockSignals(False)
-                self._manual_voxel_axes = {"x", "y", "z"}
-                self._voxel_scale_origin = "imported Initial CSV"
+            # The current TIFF/user calibration is the display target. Each
+            # saved row is transformed separately; importing annotations must
+            # not silently change the live image calibration.
 
             source_frame = text(first, "file")
             match = "".join(ch if ch.isdigit() else " " for ch in source_frame or path.stem).split()
@@ -15246,6 +15351,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 theta_x = number(row, "theta_x", default=0.0)
                 theta_y = number(row, "theta_y", default=0.0)
                 theta_z = number(row, "theta_z", default=0.0)
+                row_scale = _csv_row_z_scale(row, z_scale, source_scales)
                 if physical_ellipsoid_format:
                     a, b, display_c, theta_x, theta_y, theta_z = (
                         physical_ellipsoid_to_raw_coordinates(
@@ -15255,11 +15361,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                             theta_x,
                             theta_y,
                             theta_z,
-                            z_scale,
+                            row_scale,
                         )
                     )
                 elif not full_review_format and not old_review_format:
-                    display_c /= z_scale
+                    display_c /= row_scale
+                a, b, display_c, theta_x, theta_y, theta_z = recalibrate_raw_ellipsoid(
+                    a, b, display_c, theta_x, theta_y, theta_z, row_scale, z_scale,
+                )
                 geometry = (x, y, z, a, b, display_c)
                 if not all(math.isfinite(value) for value in geometry):
                     raise ValueError(
@@ -21938,6 +22047,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     updated[field] = text
 
         z_scale = _csv_row_z_scale(row, self.z_display_scale())
+        a, b, c, theta_x, theta_y, theta_z = recalibrate_raw_ellipsoid(
+            cell.a, cell.b, cell.c, cell.theta_x, cell.theta_y, cell.theta_z,
+            self.z_display_scale(), z_scale,
+        )
         physical_output = _normalized_csv_key("minorRadius") in field_by_key
         review_output = "displayz" in field_by_key or "displaycradius" in field_by_key
         frame_file = next(
@@ -21995,15 +22108,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         set_value(CSV_COLUMN_ALIASES["z"], cell.z * z_scale if physical_output or review_output else cell.z)
         set_value(CSV_COLUMN_ALIASES["z_raw"], cell.z)
         set_value(CSV_COLUMN_ALIASES["z_scaled"], cell.z * z_scale)
-        set_value(("majorRadius",), cell.a)
-        set_value(("minorRadius",), cell.c * z_scale)
-        set_value(("aRadius",), cell.a)
-        set_value(("bRadius", "middleRadius"), cell.b)
-        set_value(("cRadius",), cell.c * z_scale if "displaycradius" in field_by_key else cell.c)
-        set_value(("displayCRadius",), cell.c)
-        set_value(("theta_x", "thetaX"), cell.theta_x)
-        set_value(("theta_y", "thetaY"), cell.theta_y)
-        set_value(("theta_z", "thetaZ"), cell.theta_z)
+        set_value(("majorRadius",), a)
+        set_value(("minorRadius",), c * z_scale)
+        set_value(("aRadius",), a)
+        set_value(("bRadius", "middleRadius"), b)
+        set_value(("cRadius",), c * z_scale if "displaycradius" in field_by_key else c)
+        set_value(("displayCRadius",), c)
+        set_value(("theta_x", "thetaX"), theta_x)
+        set_value(("theta_y", "thetaY"), theta_y)
+        set_value(("theta_z", "thetaZ"), theta_z)
         return self._updated_gallery_lineage_fields(cell, updated, fieldnames)
 
     def _updated_gallery_lineage_fields(
@@ -22425,10 +22538,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # Never pass the combined geometry schema to this legacy writer.
             row = self._updated_gallery_source_row(cell, base, self._manual_lineage_fieldnames(local_fields))
             scale = _csv_row_z_scale(base, self.z_display_scale())
+            a, b, c, tx, ty, tz = recalibrate_raw_ellipsoid(
+                cell.a, cell.b, cell.c, cell.theta_x, cell.theta_y, cell.theta_z,
+                self.z_display_scale(), scale,
+            )
             values = {"x": cell.x, "y": cell.y, "z": cell.z * scale,
-                      "aRadius": cell.a, "bRadius": cell.b, "cRadius": cell.c * scale,
-                      "displayZ": cell.z, "displayCRadius": cell.c,
-                      "theta_x": cell.theta_x, "theta_y": cell.theta_y, "theta_z": cell.theta_z}
+                      "aRadius": a, "bRadius": b, "cRadius": c * scale,
+                      "displayZ": cell.z, "displayCRadius": c,
+                      "theta_x": tx, "theta_y": ty, "theta_z": tz}
             row.update({key: self._format_gallery_csv_number(value) for key, value in values.items()})
             row["file"] = self.volume_paths[index].name
             row["name"] = cell.name
