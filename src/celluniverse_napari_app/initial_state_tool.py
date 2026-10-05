@@ -7420,6 +7420,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         save_layout = QtWidgets.QVBoxLayout(save_group.body)
         default_output_dir = output_root(self.settings) / MANUAL_FOLDER_NAME
         self.output_dir = QtWidgets.QLineEdit(str(default_output_dir))
+        self.output_dir.textEdited.connect(self._remember_dataset_output_dir)
         self.choose_output_button = QtWidgets.QPushButton("Choose folder")
         self.choose_output_button.setMaximumWidth(118)
         self.choose_output_button.clicked.connect(self.choose_output_dir)
@@ -10811,6 +10812,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.current_volume_index = 0
         self.volume_source_path = resolved_source
         self.volume_path = files[0]
+        self._update_dataset_output_dir()
         self.volume = first_volume
         self._load_dataset_display_profile(first_volume)
         self._sequence_store = sequence_store
@@ -12642,6 +12644,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if path:
             self.output_dir.setText(path)
+            self._remember_dataset_output_dir(path)
+
+    def _remember_dataset_output_dir(self, value):
+        from .annotation_paths import dataset_output_key
+        source = self.volume_source_path or self.volume_path
+        if source is not None and value.strip():
+            self.settings.setValue(dataset_output_key(source), str(Path(value).expanduser()))
+
+    def _update_dataset_output_dir(self):
+        from .annotation_paths import dataset_output_key, discover_annotation_directory
+        source = self.volume_source_path or self.volume_path
+        if source is None:
+            return
+        chosen = str(self.settings.value(dataset_output_key(source), "") or "").strip()
+        target = Path(chosen).expanduser() if chosen else discover_annotation_directory(source, paths.cpp_root() / "config")
+        if target is None:
+            target = output_root(self.settings) / MANUAL_FOLDER_NAME
+        self.output_dir.setText(str(target))
+        self.output_dir.setToolTip("Save folder for this dataset. Choose folder overrides only this dataset.\n" + str(target))
 
     def choose_initial_csv(self) -> None:
         path = choose_open_file(
