@@ -74,7 +74,7 @@ class OutputSwitchTests(unittest.TestCase):
         self.assertEqual(self.editor._single_frame_csv_name(5, cells, '10042026.1928'),
                          '5_6cells🧬2 pos6 10042026.1928.csv')
         self.assertEqual(self.editor._single_frame_csv_name(5, cells[2:], '10042026.1928'),
-                         '5_4cells🧬0 pos6 10042026.1928.csv')
+                         '5_4cells pos6 10042026.1928.csv')
 
     def test_loading_datasets_changes_path_and_remembers_manual_override_only_for_one(self):
         cpp = self.root / 'C++'

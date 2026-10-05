@@ -21848,7 +21848,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         labelled = sum(any(label.casefold().strip() in chromatin_labels
                            for label in parse_cell_labels(cell.cell_labels)) for cell in cells)
         count = len(cells) if cell_count is None else cell_count
-        return f"{frame}_{count}cells🧬{labelled} {self._output_dataset_short_name()} {timestamp}.csv"
+        label_suffix = f"🧬{labelled}" if labelled else ""
+        return f"{frame}_{count}cells{label_suffix} {self._output_dataset_short_name()} {timestamp}.csv"
 
     def _refresh_multi_frame_save_visibility(self) -> None:
         if not hasattr(self, "multi_frame_save_widget"):
