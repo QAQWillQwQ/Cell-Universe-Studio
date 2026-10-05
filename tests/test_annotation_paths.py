@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -64,6 +65,16 @@ class OutputSwitchTests(unittest.TestCase):
     setUpClass = classmethod(fixtures.SyncedLineageSaveTests.setUpClass.__func__)
     setUp = fixtures.SyncedLineageSaveTests.setUp
     tearDown = fixtures.SyncedLineageSaveTests.tearDown
+
+    def test_single_frame_name_counts_cells_not_duplicate_labels(self):
+        self.editor.volume_source_path = self.root / 'PAVAK_2026/Pos6/SPIMA'
+        cells = [SimpleNamespace(cell_labels=labels) for labels in (
+            ('Diffuse Chromatin', 'diffused chromatin'), ('diffused chromosome',),
+            ('Abnormal Spheroid',), (), (), ())]
+        self.assertEqual(self.editor._single_frame_csv_name(5, cells, '10042026.1928'),
+                         '5_6cells🧬2 pos6 10042026.1928.csv')
+        self.assertEqual(self.editor._single_frame_csv_name(5, cells[2:], '10042026.1928'),
+                         '5_4cells🧬0 pos6 10042026.1928.csv')
 
     def test_loading_datasets_changes_path_and_remembers_manual_override_only_for_one(self):
         cpp = self.root / 'C++'

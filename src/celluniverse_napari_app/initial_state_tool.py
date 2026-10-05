@@ -21843,6 +21843,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return cleaned[:48]
         return "dataset"
 
+    def _single_frame_csv_name(self, frame, cells, timestamp, *, cell_count=None):
+        chromatin_labels = {"diffuse chromatin", "diffused chromatin", "diffused chromosome", "diffuse chromosome"}
+        labelled = sum(any(label.casefold().strip() in chromatin_labels
+                           for label in parse_cell_labels(cell.cell_labels)) for cell in cells)
+        count = len(cells) if cell_count is None else cell_count
+        return f"{frame}_{count}cells🧬{labelled} {self._output_dataset_short_name()} {timestamp}.csv"
+
     def _refresh_multi_frame_save_visibility(self) -> None:
         if not hasattr(self, "multi_frame_save_widget"):
             return
@@ -22625,10 +22632,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if 0 <= frame_index < len(self.volume_paths)
                 else frame_index
             )
-            divisions = self._gallery_result_divisions_by_index.get(frame_index, 0)
-            output = output_dir / (
-                f"{frame}_{len(rows)}cells_{divisions}div_{timestamp}.csv"
-            )
+            output = output_dir / self._single_frame_csv_name(
+                frame, frame_cells, timestamp, cell_count=len(rows))
             self._atomic_write_csv_rows(output, fieldnames, rows)
             outputs.append(output)
         return outputs
@@ -22876,10 +22881,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QMessageBox.information(self, "No independent GT here", "Move to a frame with one imported GT CSV before saving. No other frames were saved.")
             return
         source = owners[0]
-        default = source.with_name(source.stem + "_corrected.csv")
+        cells = self._sequence_editable_cells_by_index.get(index, [])
+        frame = _frame_number_from_path(self.volume_paths[index], index) if index < len(self.volume_paths) else index
+        default = Path(self.output_dir.text()).expanduser() / self._single_frame_csv_name(
+            frame, cells, self._multi_frame_save_timestamp())
+        stem = default.stem
         suffix = 2
         while default.exists():
-            default = source.with_name(f"{source.stem}_corrected_{suffix}.csv")
+            default = default.with_name(f"{stem}_{suffix}.csv")
             suffix += 1
         answer = self._ask_csv_save_action(default, frame_source=source)
         if answer == QtWidgets.QMessageBox.Cancel:
@@ -23107,17 +23116,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         output_dir.mkdir(parents=True, exist_ok=True)
         frame = self.frame_spin.value()
         z_scale = self.z_display_scale()
-        division_count = len(
-            {
-                cell.pair_id
-                for cell in cells
-                if cell.category == "split" and cell.pair_id
-            }
-        )
         timestamp = self._multi_frame_save_timestamp()
-        initial_output = output_dir / (
-            f"{frame}_{len(cells)}cells_{division_count}div_{timestamp}.csv"
-        )
+        initial_output = output_dir / self._single_frame_csv_name(frame, cells, timestamp)
         if all_frames:
             frames = sorted({c.frame for c in cells})
             frame_label = '_'.join(map(str, frames)) if len(frames) <= 6 else f"{len(frames)}_selected_frames"
