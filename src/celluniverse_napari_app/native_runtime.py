@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Mapping
 
 from . import paths
+from .portable_config import materialize_config, portable_binary, read_document
 
 
 DEFAULT_CONFIG_NAME = "C_elegans_DensityAuto_Best.yaml"
@@ -53,11 +54,12 @@ class CellLumenRuntime:
         config_path: Path,
         csv_output: Path,
     ) -> list[str]:
+        resolved_config = materialize_config(config_path, output_dir)
         arguments = [
             "--cell-lumen",
             str(input_tiff),
             str(output_dir),
-            str(config_path),
+            str(resolved_config),
             str(csv_output),
         ]
         initial_prior = self.initial_prior_for_config(config_path)
@@ -78,13 +80,15 @@ def runtime_for_config(runtime: CellLumenRuntime, config_path: Path) -> CellLume
     """
     config = _normalized_path(config_path)
     index_path = config.parent / "cell_lumen_neural_stage_release.json"
-    if not index_path.is_file():
-        return runtime
-    release = json.loads(index_path.read_text(encoding="utf-8"))
-    if release.get("yaml") != config.name:
-        return runtime
-    if hashlib.sha256(config.read_bytes()).hexdigest() != release.get("yaml_sha256"):
+    release = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
+    registered = release.get("yaml") == config.name
+    if registered and hashlib.sha256(config.read_bytes()).hexdigest() != release.get("yaml_sha256"):
         raise ValueError("The registered stage YAML changed. Its release hash no longer matches.")
+    portable = portable_binary(read_document(config))
+    if portable is not None:
+        return replace(runtime, binary=portable, source="verified portable YAML backend")
+    if not registered:
+        return runtime
     relative = release.get("binary_relative_path")
     expected = release.get("binary_sha256")
     if not relative and not expected:

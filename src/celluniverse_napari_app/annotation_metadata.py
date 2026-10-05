@@ -3,10 +3,110 @@
 import colorsys
 import hashlib
 import math
+import json
+import uuid
 
 
 OBJECT_CATEGORY_CHOICES = ("Unknown Spheroid", "Non-cell Object", "Debris", "Imaging Artifact", "Cell")
 UNMARKED_COLOR = (0.58, 0.60, 0.64)
+CELL_LABEL_CHOICES = ("Diffuse Chromatin", "Closely Apposed Daughter Pair", "Abnormal Spheroid")
+PAIR_LABEL = CELL_LABEL_CHOICES[1]
+
+
+def parse_cell_labels(value):
+    """JSON preserves commas, Unicode and arbitrary custom labels in CSV."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, TypeError):
+            value = [value] if value.strip() else []
+        if isinstance(value, str):
+            value = [value]
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(dict.fromkeys(item.strip() for item in value if isinstance(item, str) and item.strip()))
+
+
+def cell_labels_json(cell):
+    return json.dumps(parse_cell_labels(getattr(cell, "cell_labels", ())), ensure_ascii=False)
+
+
+def is_abnormal_spheroid(cell):
+    labels = parse_cell_labels(getattr(cell, "cell_labels", ()))
+    return any(label.casefold() == "abnormal spheroid" for label in labels) or str(getattr(cell, "object_category", "")).casefold() in {"abnormal spheroid", "unknown spheroid"}
+
+
+def apply_cell_label(targets, label, *, remove=False):
+    """Validate the entire batch before mutation. Pair IDs are not lineage IDs."""
+    label = str(label).strip()
+    if not targets or not label:
+        return False
+    if label == PAIR_LABEL and not remove:
+        if len(targets) != 2 or targets[0] is targets[1] or targets[0].frame != targets[1].frame:
+            raise ValueError("Select exactly two distinct daughter cells in the same frame for this label.")
+        if any(getattr(cell, "label_pair_id", "") for cell in targets):
+            ids = {getattr(cell, "label_pair_id", "") for cell in targets}
+            if len(ids) != 1 or "" in ids:
+                raise ValueError("A cell belongs to another labelled pair. Remove its pair label first.")
+    changed = any((label in parse_cell_labels(getattr(cell, "cell_labels", ()))) == remove for cell in targets)
+    if label == PAIR_LABEL and not remove and not getattr(targets[0], "label_pair_id", ""):
+        changed = True
+    if not changed:
+        return False
+    pair_id = (getattr(targets[0], "label_pair_id", "") or uuid.uuid4().hex) if label == PAIR_LABEL and not remove else ""
+    for cell in targets:
+        labels = parse_cell_labels(getattr(cell, "cell_labels", ()))
+        cell.cell_labels = tuple(item for item in labels if item != label) if remove else tuple(dict.fromkeys((*labels, label)))
+        if label == PAIR_LABEL:
+            cell.label_pair_id = pair_id
+    return True
+
+
+def populate_cell_label_menu(menu, targets, apply, parent):
+    """Shared UI for initializer and both synchronized layouts."""
+    from qtpy import QtWidgets
+    labels = menu.addMenu("Add Label")
+    for label in CELL_LABEL_CHOICES:
+        action = labels.addAction(label)
+        action.triggered.connect(lambda checked=False, value=label: apply(value, False))
+        if label == PAIR_LABEL:
+            action.setToolTip("Exactly two daughter cells in the same frame; does not create a lineage link.")
+    def custom():
+        value, accepted = QtWidgets.QInputDialog.getText(parent, "Custom cell label", "Label for selected cells:")
+        if accepted and value.strip():
+            apply(value.strip(), False)
+    labels.addAction("Custom label…", custom)
+    existing = sorted({label for cell in targets for label in parse_cell_labels(getattr(cell, "cell_labels", ()))})
+    if existing:
+        remove = menu.addMenu("Remove Label")
+        for label in existing:
+            remove.addAction(label, lambda checked=False, value=label: apply(value, True))
+
+
+def sync_abnormal_markers(viewer, cells, scale, *, visible=True):
+    """Text overlay shares the real centers, without changing their pick IDs."""
+    import numpy as np
+    name = "Abnormal spheroid markers"
+    positions = np.asarray([(c.z, c.y, c.x) for c in cells if is_abnormal_spheroid(c)], dtype=np.float32).reshape(-1, 3)
+    layer = viewer.layers[name] if name in viewer.layers else None
+    if not len(positions) or not visible:
+        if layer is not None:
+            layer.visible = False
+        return
+    if layer is None:
+        layer = viewer.add_points(positions, name=name, scale=scale, size=1,
+            face_color="transparent", border_color="transparent",
+            properties={"marker": ["?"] * len(positions)},
+            text={"string": "{marker}", "size": 18, "color": "#ff74dc", "anchor": "center"},
+            blending="translucent_no_depth")
+        layer.editable = False
+        layer.mode = "pan_zoom"
+    else:
+        if layer.data.shape != positions.shape or not np.array_equal(layer.data, positions):
+            layer.data = positions
+            layer.properties = {"marker": ["?"] * len(positions)}
+        layer.scale = scale
+    layer.visible = True
 
 
 def annotation_color(cell):

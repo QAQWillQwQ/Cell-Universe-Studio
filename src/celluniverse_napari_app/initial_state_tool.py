@@ -53,6 +53,8 @@ from .file_dialog_history import (
     remember_path_parent,
 )
 from .lineage import lineage_parent, lineage_root
+from .annotation_metadata import (parse_cell_labels, cell_labels_json, apply_cell_label,
+    populate_cell_label_menu, PAIR_LABEL, sync_abnormal_markers)
 from .diagnostic_dialog import DiagnosticLabelDialog
 from .diagnostics import (
     DiagnosticCell,
@@ -4864,6 +4866,8 @@ class ManualCell:
     manual_lineage_linked: bool = False
     object_category: str = ""
     description: str = ""
+    cell_labels: tuple[str, ...] = ()
+    label_pair_id: str = ""
 
     @property
     def cell_type(self) -> str:
@@ -5444,6 +5448,8 @@ def result_cells_from_csv_for_sequence(
                         manual_lineage_linked=_csv_alias_value(row, ("manualLineageLinked",)).lower() in {"1", "true", "yes"},
                         object_category=_csv_alias_value(row, ("objectCategory", "object_category", "annotationCategory")),
                         description=_csv_alias_value(row, ("description", "objectDescription")),
+                        cell_labels=parse_cell_labels(_csv_alias_value(row, ("cellLabels", "cell_labels"))),
+                        label_pair_id=_csv_alias_value(row, ("labelPairId", "label_pair_id")),
                     ),
                 )
             )
@@ -8765,6 +8771,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             manual_lineage_linked=bool(row.get("manual_lineage_linked", False)),
             object_category=str(row.get("object_category", "")),
             description=str(row.get("description", "")),
+            cell_labels=parse_cell_labels(row.get("cell_labels", ())),
+            label_pair_id=str(row.get("label_pair_id", "")),
         )
 
     def _offer_initializer_recovery(self) -> None:
@@ -9735,15 +9743,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         watched: QtCore.QObject,
         event: QtCore.QEvent,
     ) -> bool:
-        """Shift click picks cells, right click opens the label menu.
+        """Right click labels in every mode; diagnostic Shift picks stay separate."""
 
-        Only while diagnostic mode is on, so ordinary viewing and editing keep
-        every gesture they had. Shift is the modifier because plain drag is
-        already the camera and this must not fight it.
-        """
-
-        if not self.diagnostic_mode_enabled():
-            return False
         if watched is not getattr(self, "_napari_rotation_canvas", None):
             return False
         kind = event.type()
@@ -9753,11 +9754,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ):
             return False
         if kind == QtCore.QEvent.ContextMenu:
-            self._diagnostic_context_menu(event.globalPos())
+            self._cell_label_context_menu(event.globalPos())
             return True
         if event.button() == QtCore.Qt.RightButton:
-            self._diagnostic_context_menu(event.globalPos())
+            self._cell_label_context_menu(event.globalPos())
             return True
+        if not self.diagnostic_mode_enabled():
+            return False
         if event.button() != QtCore.Qt.LeftButton:
             return False
         # Qt's own modifier state, not Napari's. The live workspace drives the
@@ -10488,10 +10491,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         from .synced_review import SynchronizedReviewWindow
 
         self._stop_sequence_playback()
-        if self._gallery_result_source is not None:
-            self._switch_editing_source("annotations")
         self._store_sequence_editable_cells()
-        if self._gallery_result_source is not None:
+        if self._editing_annotations():
             self._push_lineage_repair_undo()
             try:
                 self._validate_annotation_node_sources()
@@ -10549,9 +10550,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def annotate_review_objects(self, selected, *, category=None, description=None):
         """Apply one explicit batch edit and persist its recovery immediately."""
         self._store_sequence_editable_cells()
+        grouped = self._sequence_editable_cells_by_index if self._editing_annotations() else self._working_cells_by_index
         targets = []
         for frame, index in dict.fromkeys(selected):
-            cells = self._sequence_editable_cells_by_index.get(frame, [])
+            cells = grouped.get(frame, [])
             if not 0 <= index < len(cells):
                 raise ValueError("A selected object no longer exists. Select it again.")
             targets.append(cells[index])
@@ -10560,15 +10562,103 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not any((category is not None and cell.object_category != category.strip()) or
                    (description is not None and cell.description != description) for cell in targets):
             return False
-        self._push_lineage_repair_undo()
+        if self._editing_annotations():
+            self._push_lineage_repair_undo()
+        else:
+            self._working_undo_stack.append({"batch": {f: copy.deepcopy(grouped[f]) for f, _ in selected}})
+            del self._working_undo_stack[:-12]
         for cell in targets:
             if category is not None:
                 cell.object_category = category.strip()
             if description is not None:
                 cell.description = description
-        self._refresh_synced_lineage_state()
+        if self._editing_annotations():
+            self._refresh_synced_lineage_state()
+        else:
+            self._load_sequence_editable_cells(self.current_volume_index)
+            self.update_napari_edit_layers()
         self._mark_initializer_dirty(immediate=True)
         return True
+
+    def label_review_objects(self, selected, label, remove=False):
+        self._store_sequence_editable_cells()
+        grouped = self._sequence_editable_cells_by_index if self._editing_annotations() else self._working_cells_by_index
+        targets = []
+        for frame, index in dict.fromkeys(selected):
+            cells = grouped.get(frame, [])
+            if not 0 <= index < len(cells):
+                raise ValueError("A selected cell no longer exists. Select it again.")
+            targets.append(cells[index])
+        # Removing one member's pair label also clears its partner, never
+        # leaving a half-pair in the CSV. Work only within the same frame.
+        if remove and label == PAIR_LABEL:
+            pairs = {(c.frame, c.label_pair_id) for c in targets if c.label_pair_id}
+            targets = list({id(c): c for cells in grouped.values()
+                            for c in cells if c in targets or (c.frame, c.label_pair_id) in pairs}.values())
+        trial = copy.deepcopy(targets)
+        if not apply_cell_label(trial, label, remove=remove):
+            return False
+        if self._editing_annotations():
+            self._push_lineage_repair_undo()
+        else:
+            frames = {frame for frame, _ in selected}
+            self._working_undo_stack.append({"batch": {f: copy.deepcopy(grouped[f]) for f in frames}})
+            del self._working_undo_stack[:-12]
+        for cell, edited in zip(targets, trial):
+            cell.cell_labels, cell.label_pair_id = edited.cell_labels, edited.label_pair_id
+        if self._editing_annotations():
+            self._refresh_synced_lineage_state()
+        else:
+            self._load_sequence_editable_cells(self.current_volume_index)
+            self.update_napari_edit_layers()
+        self._mark_initializer_dirty(immediate=True)
+        return True
+
+    def _cell_label_context_menu(self, global_position):
+        index, _ = self._diagnostic_cell_under_cursor()
+        if index is None:
+            return
+        selected = self.diagnostic_selection() if self.diagnostic_mode_enabled() else []
+        if index not in selected:
+            selected = [index]
+        menu = QtWidgets.QMenu(self)
+        def apply(label, remove=False):
+            indices = list(selected)
+            if label == PAIR_LABEL and not remove and len(indices) != 2:
+                candidates = [i for i in range(len(self.cells)) if i != index]
+                names = [self._diagnostic_cell_summary(i) for i in candidates]
+                if not names:
+                    QtWidgets.QMessageBox.warning(self, "Cell label", "This label needs a second daughter cell in the same frame.")
+                    return
+                name, accepted = QtWidgets.QInputDialog.getItem(self, "Select daughter pair", "Second daughter in this frame:", names, 0, False)
+                if not accepted:
+                    return
+                indices = [index, candidates[names.index(name)]]
+            try:
+                if self._editing_annotations():
+                    self.label_review_objects([(self.current_volume_index, i) for i in indices], label, remove)
+                else:
+                    targets = [self.cells[i] for i in indices]
+                    if remove and label == PAIR_LABEL:
+                        pairs = {c.label_pair_id for c in targets if c.label_pair_id}
+                        targets = [c for c in self.cells if c in targets or c.label_pair_id in pairs]
+                    trial = copy.deepcopy(targets)
+                    if not apply_cell_label(trial, label, remove=remove):
+                        return
+                    self._push_geometry_undo()
+                    for cell, edited in zip(targets, trial):
+                        cell.cell_labels, cell.label_pair_id = edited.cell_labels, edited.label_pair_id
+                    self._store_sequence_editable_cells()
+                    self.update_napari_edit_layers()
+                    self._mark_initializer_dirty(immediate=True)
+                self._show_rotation_mode_feedback("Cell labels updated. Save writes the CSV.", 2200)
+            except (ValueError, OSError) as exc:
+                QtWidgets.QMessageBox.warning(self, "Cell label", str(exc))
+        populate_cell_label_menu(menu, [self.cells[i] for i in selected], apply, self)
+        if self.diagnostic_mode_enabled():
+            menu.addSeparator()
+            menu.addAction("Diagnostic report labels…", lambda: self._diagnostic_context_menu(global_position))
+        menu.exec_(global_position)
 
     def synced_review_earlier_division(self, merged_frame, merged_index, child_frame, child_indices):
         from .manual_lineage import move_division_earlier
@@ -10612,8 +10702,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._mark_initializer_dirty(immediate=True)
 
     def edit_synced_review_frame(self, frame: int, index: int = 0) -> None:
-        if self._gallery_result_source is not None:
-            self._switch_editing_source("annotations")
         review = self._synced_review_window
         if review is not None:
             pane = next((p for p in review.panes if p.frame_index == frame), None)
@@ -13237,7 +13325,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         try:
             process_arguments = runtime.process_arguments(self.volume_path, output_dir, config_path, csv_output)
-        except FileNotFoundError as exc:
+        except (OSError, ValueError) as exc:
             self._show_auto_detection_error("Cell Lumen resource missing", str(exc))
             return
         self._auto_detect_csv = csv_output
@@ -13250,6 +13338,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             self._auto_ml_start = prepare_auto_detection_receipt(
                 binary, config_path, self.volume_path, output_dir,
+                resolved_config_path=Path(process_arguments[3]),
             )
         except (OSError, ValueError) as exc:
             self._show_auto_detection_error("Cannot verify this detection run", str(exc))
@@ -15404,6 +15493,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         notes=text(row, "notes") or f"loaded from {path.name}",
                         object_category=_csv_alias_value(row, ("objectCategory", "object_category", "annotationCategory")),
                         description=_csv_alias_value(row, ("description", "objectDescription")),
+                        cell_labels=parse_cell_labels(_csv_alias_value(row, ("cellLabels", "cell_labels"))),
+                        label_pair_id=_csv_alias_value(row, ("labelPairId", "label_pair_id")),
                     )
                 )
         except (TypeError, ValueError) as exc:
@@ -15551,6 +15642,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             manual_lineage_linked=cell.manual_lineage_linked,
             object_category=cell.object_category,
             description=cell.description,
+            cell_labels=tuple(label for label in cell.cell_labels if label != PAIR_LABEL),
         )
         self._show_rotation_mode_feedback("Cell copied", 850)
         return True
@@ -15599,9 +15691,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self._editing_annotations():
             if self._working_undo_stack:
                 snapshot = self._working_undo_stack.pop()
-                frame = snapshot["frame"]
-                self._working_cells_by_index[frame] = snapshot["cells"]
-                self._working_selected_by_index[frame] = snapshot["selected"]
+                if "batch" in snapshot:
+                    self._working_cells_by_index.update(snapshot["batch"])
+                else:
+                    frame = snapshot["frame"]
+                    self._working_cells_by_index[frame] = snapshot["cells"]
+                    self._working_selected_by_index[frame] = snapshot["selected"]
                 self._load_sequence_editable_cells(self.current_volume_index)
                 self._mark_initializer_dirty()
                 self.refresh_views()
@@ -15873,6 +15968,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             notes=source.notes,
             object_category=source.object_category,
             description=source.description,
+            cell_labels=tuple(label for label in source.cell_labels if label != PAIR_LABEL),
             order=len(self.cells) + 1,
         )
         if self._editing_annotations():
@@ -19779,6 +19875,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         scale = self._layer_scale()
         self._sync_center_point_layer(scale)
+        sync_abnormal_markers(self.napari_viewer, self.cells, scale, visible=self._cell_centers_visible())
         self._sync_gallery_ground_truth_layer()
         # After the rebuilds, never before. A replaced layer gets a brand new
         # vispy visual back on Napari's own defaults, so scene scaling and the
@@ -19805,6 +19902,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
+            sync_abnormal_markers(self.napari_viewer, self.cells, scale, visible=self._cell_centers_visible())
             self._sync_gallery_ground_truth_layer()
             self._sync_inactive_cell_source(scale)
 
@@ -20575,6 +20673,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             scale = self._layer_scale()
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
+            sync_abnormal_markers(self.napari_viewer, self.cells, scale, visible=self._cell_centers_visible())
             current_selected_id = self.selected_cell.name if self.selected_cell is not None else None
             if self._background_rings_dirty or current_selected_id != self._background_selected_cell_id:
                 self._sync_background_ring_layer(scale, force=True)
@@ -21138,6 +21237,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         item.setToolTip(
             f"Lineage family: {cell.lineage_root_id or cell.name}{lineage_detail}"
             f"\nObject category: {cell.object_category or 'Unmarked'}\nDescription: {cell.description}"
+            f"\nLabels: {', '.join(cell.cell_labels) or 'None'}"
         )
 
     def _schedule_napari_sync(self) -> None:
@@ -21869,6 +21969,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             cell.manual_lineage_linked,
             cell.object_category,
             cell.description,
+            cell.cell_labels,
+            cell.label_pair_id,
         )
 
     @staticmethod
@@ -22130,6 +22232,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for aliases, value in (
             (("objectCategory", "object_category", "annotationCategory"), cell.object_category),
             (("description", "objectDescription"), cell.description),
+            (("cellLabels", "cell_labels"), cell_labels_json(cell)),
+            (("labelPairId", "label_pair_id"), cell.label_pair_id),
         ):
             for alias in aliases:
                 field = field_by_key.get(_normalized_csv_key(alias))
@@ -22183,6 +22287,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             result.append("objectCategory")
         if not normalized.intersection({"description", "objectdescription"}):
             result.append("description")
+        if "celllabels" not in normalized:
+            result.append("cellLabels")
+        if "labelpairid" not in normalized:
+            result.append("labelPairId")
         return result
 
     def _validate_gallery_lineage_before_save(self) -> None:
@@ -22832,6 +22940,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 QtWidgets.QMessageBox.No if clicked is alternate else QtWidgets.QMessageBox.Cancel)
 
     def save_synced_review_csv(self, *, _all_frames: bool = False) -> None:
+        if not self._editing_annotations():
+            try:
+                self._save_working_csv(all_frames=True)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._mark_initializer_dirty(immediate=True)
+                QtWidgets.QMessageBox.critical(self, "Cannot save edited cells", f"{exc}\nEdits remain open. Please save again.")
+            return
         if not self._gallery_csv_sources:
             QtWidgets.QMessageBox.information(self, "Import GT first", "Import one or more GT CSV files before saving lineage.")
             return
@@ -22961,8 +23076,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "Choose a writable output folder, then save again.",
             )
 
-    def _save_working_csv(self) -> None:
-        if not self.cells:
+    def _save_working_csv(self, *, all_frames=False) -> None:
+        self._store_sequence_editable_cells()
+        cells = [c for _, frame_cells in sorted(self._working_cells_by_index.items()) for c in frame_cells] if all_frames else self.cells
+        if not cells:
             QtWidgets.QMessageBox.information(self, "No cells", "No manual cells to save.")
             return
         output_dir = Path(self.output_dir.text()).expanduser()
@@ -22972,14 +23089,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         division_count = len(
             {
                 cell.pair_id
-                for cell in self.cells
+                for cell in cells
                 if cell.category == "split" and cell.pair_id
             }
         )
         timestamp = self._multi_frame_save_timestamp()
         initial_output = output_dir / (
-            f"{frame}_{len(self.cells)}cells_{division_count}div_{timestamp}.csv"
+            f"{frame}_{len(cells)}cells_{division_count}div_{timestamp}.csv"
         )
+        if all_frames:
+            frames = sorted({c.frame for c in cells})
+            frame_label = '_'.join(map(str, frames)) if len(frames) <= 6 else f"{len(frames)}_selected_frames"
+            initial_output = output_dir / f"frames_{frame_label}_{len(cells)}cells_{timestamp}.csv"
         fieldnames = [
             "file",
             "name",
@@ -22997,6 +23118,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "manualCategory",
             "objectCategory",
             "description",
+            "cellLabels",
+            "labelPairId",
             "isTrash",
             "theta_x",
             "theta_y",
@@ -23010,10 +23133,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         buffer = io.StringIO(newline="")
         writer = csv.DictWriter(buffer, fieldnames=fieldnames)
         writer.writeheader()
-        for cell in self.cells:
+        for cell in cells:
             writer.writerow(
                 {
-                    "file": f"t{frame:03d}.tif",
+                    "file": next((p.name for i, p in enumerate(self.volume_paths) if _frame_number_from_path(p, i) == cell.frame), f"t{cell.frame:03d}.tif") if all_frames else f"t{frame:03d}.tif",
                     "name": cell.name,
                     "cellType": cell.cell_type,
                     "z": f"{cell.z * z_scale:.6f}",
@@ -23029,6 +23152,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "manualCategory": CATEGORY_LABELS[cell.category],
                     "objectCategory": cell.object_category,
                     "description": cell.description,
+                    "cellLabels": cell_labels_json(cell),
+                    "labelPairId": cell.label_pair_id,
                     "isTrash": "0",
                     "theta_x": f"{cell.theta_x:.6f}",
                     "theta_y": f"{cell.theta_y:.6f}",
@@ -23055,6 +23180,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             except (AttributeError, RuntimeError):
                 pass
             raise
+        if all_frames:
+            for index, frame_cells in self._working_cells_by_index.items():
+                self._working_saved_fingerprints[index] = self._working_frame_fingerprint(frame_cells)
         self._finish_source_save("working")
         message = (
             f"Saved one complete Initial CSV:\n{initial_output}\n\n"

@@ -17,6 +17,11 @@ import uuid
 
 import yaml
 
+from .portable_config import (
+    auxiliary_resource_pins, portable_metadata, portable_binary,
+    read_document, resolve_document,
+)
+
 SCHEMA = "studio_auto_detection_receipt_v1"
 START_FILE = "auto_detection_receipt_start.json"
 FINISH_FILE = "auto_detection_receipt.json"
@@ -146,8 +151,11 @@ def _pin_controller(controller, config_dir, pins):
 
 
 def prepare_auto_detection_receipt(binary: Path, config_path: Path, input_tiff: Path,
-                                   output_dir: Path, *, write: bool = True) -> dict:
-    """Capture before starting QProcess. Does not import torch or execute code.
+                                   output_dir: Path, *, write: bool = True,
+                                   resolved_config_path: Path | None = None) -> dict:
+    """Capture before starting QProcess without loading the model.
+
+    Portable presets probe ML interpreter dependencies in a separate process.
 
     Return can_run=False on a binding error. Callers should show the issues and
     stop this dispatch, rather than silently falling back to another backend.
@@ -166,6 +174,19 @@ def prepare_auto_detection_receipt(binary: Path, config_path: Path, input_tiff: 
         for path in (binary, raw):
             start["pins"][str(path)] = _sha(path)
         document = _yaml(config, start["pins"])
+        if portable_metadata(document) is not None:
+            _require(portable_binary(document) == binary, "Backend differs from the selected portable YAML")
+            _require(resolved_config_path is not None, "Portable YAML has no resolved config for this run")
+            resolved_config = Path(resolved_config_path).expanduser().resolve()
+            _require(resolved_config.is_relative_to(out) and resolved_config != config,
+                     "Resolved config must be a separate file in this run output")
+            resolved_document = read_document(resolved_config)
+            _require(resolved_document == resolve_document(document),
+                     "Resolved config differs from the selected YAML and installed resources")
+            start["resolved_config"] = str(resolved_config)
+            start["pins"][str(resolved_config)] = _sha(resolved_config)
+            start["pins"].update(auxiliary_resource_pins(document))
+            document = resolved_document
         metadata, profiles = document.get("unified_density_profile_yaml", {}), document.get("profiles", {})
         default = metadata.get("default_profile", next(iter(profiles), "") if profiles else "")
         start["default_profile"] = default
@@ -355,7 +376,7 @@ def finish_auto_detection_receipt(start: dict, output_csv: Path | None,
                                   process_output: str = "", exit_code: int | None = 0,
                                   *, write: bool = True) -> dict:
     """Classify current run. Inconsistent/missing evidence never reports ML used."""
-    result = {key: start.get(key) for key in ("schema", "run_id", "started_ns", "binary", "config", "raw", "output_dir", "pins", "model_bindings", "model_role", "ml_requested")}
+    result = {key: start.get(key) for key in ("schema", "run_id", "started_ns", "binary", "config", "resolved_config", "raw", "output_dir", "pins", "model_bindings", "model_role", "ml_requested")}
     result.update(status="unverified", ml_used=False, evidence_valid=False, errors=list(start.get("errors", [])), finished_ns=time.time_ns())
     try:
         out = Path(start["output_dir"])
@@ -393,7 +414,7 @@ def format_auto_detection_receipt(receipt: dict) -> tuple[str, str]:
         lines.append(f"Requested model (configuration only): epoch {model['epoch']}; profiles {', '.join(model['profiles'])}")
         lines.append(f"Requested checkpoint: {model['checkpoint_path']}")
         lines.append(f"Requested checkpoint SHA256: {model['checkpoint_sha256']}")
-    fields = ("reason", "raw", "binary", "config", "output_csv", "active_profile", "selected_profile", "selection_reason",
+    fields = ("reason", "raw", "binary", "config", "resolved_config", "output_csv", "active_profile", "selected_profile", "selection_reason",
               "soft_winning_profile", "domain_probe", "domain_probe_policy", "domain_reason", "outside_features",
               "checkpoint_path", "checkpoint_sha256", "epoch", "model_forward_calls", "fresh_features",
               "worker_python_reads_verified", "worker_python_read_path_count",
@@ -402,7 +423,7 @@ def format_auto_detection_receipt(receipt: dict) -> tuple[str, str]:
     for key in fields:
         if key in receipt and receipt[key] is not None:
             lines.append(f"{key.replace('_', ' ')}: {receipt[key]}")
-    for key in ("raw", "binary", "config"):
+    for key in ("raw", "binary", "config", "resolved_config"):
         path = receipt.get(key)
         digest = receipt.get("pins", {}).get(path)
         if digest:

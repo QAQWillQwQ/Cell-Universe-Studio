@@ -298,6 +298,43 @@ class SyncedReviewTests(unittest.TestCase):
             self.assertEqual(len(pane.viewer.layers["GT ellipsoids"].data[0]), 9 * 39 * 4)
         self.assertEqual(editor.calls, [])
 
+    def test_labels_keep_pending_link_and_save_works_in_both_layouts(self):
+        from celluniverse_napari_app.annotation_metadata import apply_cell_label
+        for count in (2, 4):
+            window, editor = self.window(count=count)
+            def label(items, value, remove=False):
+                return apply_cell_label([window.review_cells[f][i] for f, i in items], value, remove=remove)
+            editor.label_review_objects = label
+            window.select_cell(0, 0)
+            window.select_cell(1, 0)
+            window.label_selected('Abnormal Spheroid')
+            self.assertTrue(window.link_button.isEnabled())
+            self.assertEqual(window.selected_objects(), [(0, 0), (1, 0)])
+            self.assertEqual(list(window.panes[0].viewer.layers['Abnormal spheroid markers'].text.values), ['?'])
+            window.save()
+            self.assertEqual(editor.calls, [('save',)])
+            window.link_selected()
+            self.assertEqual(editor.calls[-1], ('link', (0, 0, 1, [0])))
+
+    def test_working_source_stays_separate_and_pair_selection_is_available(self):
+        from celluniverse_napari_app.annotation_metadata import apply_cell_label, PAIR_LABEL
+        editor = editor_fixture(6)
+        editor._editing_annotations = lambda: False
+        working = {i: [ManualCell(f'auto{i}_{j}', i + 1, 'mature', j, 3, 2) for j in range(2)] for i in range(6)}
+        editor._working_cells_by_index = working
+        window = SynchronizedReviewWindow(editor, 4)
+        self.windows.append(window)
+        self.assertIs(window.review_cells, working)
+        self.assertTrue(window.annotation_mode.isChecked())
+        editor.label_review_objects = lambda items, value, remove=False: apply_cell_label([working[f][i] for f, i in items], value, remove=remove)
+        window.select_cell(0, 0)
+        window.select_cell(0, 1)
+        window.label_selected(PAIR_LABEL)
+        self.assertTrue(all(PAIR_LABEL in c.cell_labels for c in working[0]))
+        self.assertTrue(all(not c.cell_labels for c in editor._sequence_editable_cells_by_index[0]))
+        window.save()
+        self.assertEqual(editor.calls, [('save',)])
+
     def test_four_panes_range_never_wraps_end_and_uses_one_slider(self):
         window, _ = self.window(count=4, frames=12)
         window.timeline.setValue(6)

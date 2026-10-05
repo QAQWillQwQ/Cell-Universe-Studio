@@ -54,7 +54,7 @@ PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/Adapt
 PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_SubvoxelSurfaceV2_v1.yaml"
 PAVAC_FINE_TOPOLOGY_V3_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_ContinuousBoundV3_v1.yaml"
 PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE="${PAVAC_FINE_TOPOLOGY_CONFIG_DIR}/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_ContinuousBoundV3_ReconciliationApply_FRAME8_EXPERIMENTAL_v1.yaml"
-UNIFIED_CELL_LUMEN_STAGE_V2_CONFIG_SOURCE="${CPP_ROOT}/config/🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v2.yaml"
+UNIFIED_CELL_LUMEN_STAGE_V2_CONFIG_SOURCE="${CPP_ROOT}/config/Yaml_Cell_Illuminate/🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v2.yaml"
 REFERENCE_BACKEND="${CELL_GENESIS_CELL_LUMEN_REFERENCE_BINARY:-${CPP_ROOT}/build/celluniverse}"
 EQUIVALENCE_TIFF="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_TIFF:-${CPP_ROOT}/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif}"
 EQUIVALENCE_SEED="${CELL_GENESIS_CELL_LUMEN_EQUIVALENCE_SEED:-20260702}"
@@ -223,18 +223,27 @@ cp "${PAVAC_FINE_TOPOLOGY_V3_FRAME8_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 # relative base_config dependency and remains selectable without exposing a
 # developer source-tree path inside the packaged app.
 cp "${UNIFIED_CELL_LUMEN_STAGE_V2_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+# Keep resource names independent of the selected YAML's location. Separate
+# pinned release backends must retain their exact bytes, so do not relink them
+# as if they were the application's default backend.
+python3 "${APP_DIR}/scripts/bundle_cell_lumen_releases.py" \
+  --cpp-root "${CPP_ROOT}" \
+  --destination "${CELL_LUMEN_RESOURCES_DIR}"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
 find "${APP_PAYLOAD_DIR}" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 # Downloaded design assets can carry Finder quarantine into the generated app.
 # The bundle is a fresh local build, so clear copied metadata before signing it.
-if command -v xattr >/dev/null 2>&1; then
+clear_bundle_metadata() {
+  if ! command -v xattr >/dev/null 2>&1; then
+    return
+  fi
   # On volumes using AppleDouble, clearing a real file's attributes removes
   # its ._* companion. Enumerate first and never recurse into those companions;
   # xattr -cr can otherwise fail while visiting a companion it just removed.
   # Every error on an actual bundle entry still stops the build.
-  python3 - "${BUNDLE_DIR}" <<'PY'
+  python3 - "$1" <<'PY'
 from pathlib import Path
 import subprocess
 import sys
@@ -245,7 +254,8 @@ for entry in entries:
     if not entry.name.startswith("._"):
         subprocess.run(["xattr", "-c", str(entry)], check=True)
 PY
-fi
+}
+clear_bundle_metadata "${BUNDLE_DIR}"
 
 cmp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${DEFAULT_CONFIG_SOURCE}")"
 cmp "${BIOPHYSICS_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${BIOPHYSICS_CONFIG_SOURCE}")"
@@ -331,14 +341,14 @@ codesign_native() {
 while IFS= read -r -d '' native_library
 do
   codesign_native "${native_library}"
-done < <(find "${FRAMEWORKS_DIR}" -type f -print0)
+done < <(find "${FRAMEWORKS_DIR}" -type f ! -name '._*' ! -name '.DS_Store' -print0)
 codesign_native "${CELL_LUMEN_BACKEND}"
 
 /usr/bin/codesign --verify --strict --verbose=2 "${CELL_LUMEN_BACKEND}"
 while IFS= read -r -d '' native_library
 do
   /usr/bin/codesign --verify --strict --verbose=2 "${native_library}"
-done < <(find "${FRAMEWORKS_DIR}" -type f -print0)
+done < <(find "${FRAMEWORKS_DIR}" -type f ! -name '._*' ! -name '.DS_Store' -print0)
 /usr/bin/codesign --verify --strict --verbose=2 "${MACOS_GLASS_LIBRARY}"
 python3 - "${MACOS_GLASS_LIBRARY}" <<'PY'
 import ctypes
@@ -671,6 +681,7 @@ EOF
 </plist>
 EOF
 
+  clear_bundle_metadata "${helper_bundle}"
   codesign_native "${helper_bundle}"
   /usr/bin/codesign --verify --strict --verbose=2 "${helper_bundle}"
 done
@@ -681,6 +692,7 @@ if [ "${CPP_SOURCE_HASH_BEFORE}" != "${CPP_SOURCE_HASH_FINAL}" ]; then
   exit 1
 fi
 
+clear_bundle_metadata "${BUNDLE_DIR}"
 codesign_native "${BUNDLE_DIR}"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "${BUNDLE_DIR}"
 

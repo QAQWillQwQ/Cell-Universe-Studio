@@ -136,6 +136,7 @@ class CellLumenRuntimeTests(unittest.TestCase):
                 argv0=Path("/tmp/python"),
             )
 
+            runtime.default_config.write_text("cell_lumen: {}\n")
             arguments = runtime.process_arguments(
                 Path("frame.tif"),
                 Path("output"),
@@ -157,10 +158,12 @@ class CellLumenRuntimeTests(unittest.TestCase):
                 argv0=Path("/tmp/python"),
             )
 
+            custom = Path(directory) / "custom.yaml"
+            custom.write_text("cell_lumen: {}\n")
             arguments = runtime.process_arguments(
                 Path("frame.tif"),
                 Path("output"),
-                Path("custom.yaml"),
+                custom,
                 Path("cells.csv"),
             )
 
