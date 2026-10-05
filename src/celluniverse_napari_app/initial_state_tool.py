@@ -6653,6 +6653,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         load_layout.addLayout(frame_path_row)
         load_layout.addLayout(input_buttons_layout)
         load_layout.addLayout(compact_action_layout)
+        self.gt_existing_notice = QtWidgets.QLabel()
+        self.gt_existing_notice.setWordWrap(True)
+        self.gt_existing_notice.setStyleSheet("QLabel { color: #70e0ca; background: rgba(24, 100, 85, 55); padding: 8px; border-radius: 7px; }")
+        self.gt_existing_notice.hide()
+        load_layout.addWidget(self.gt_existing_notice)
 
         voxel_group = add_section("voxel_display", "Voxel and display")
         voxel_form = QtWidgets.QFormLayout(voxel_group.body)
@@ -8097,6 +8102,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         sequence_layout.addWidget(self.sequence_navigation, 0, 0, 2, 1)
         sequence_layout.addWidget(self.slice_slider, 0, 1)
         sequence_layout.addWidget(self.sequence_slider, 1, 1)
+        self.gt_existing_button = QtWidgets.QPushButton("GT available")
+        self.gt_existing_button.setStyleSheet("QPushButton { color: #70e0ca; border: 1px solid #3c9683; border-radius: 8px; padding: 5px 8px; }")
+        self.gt_existing_button.clicked.connect(self._show_existing_gt_menu)
+        self.gt_existing_button.hide()
+        sequence_layout.addWidget(self.gt_existing_button, 0, 2, 2, 1)
         sequence_layout.setColumnStretch(1, 1)
         self.sequence_controls.hide()
         self.sequence_overlay_toggle = QtWidgets.QToolButton(self.viewer_host)
@@ -12092,6 +12102,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._update_sequence_frame_label()
 
     def _update_sequence_frame_label(self) -> None:
+        self._refresh_existing_gt_notice()
         count = len(self.volume_paths)
         if count == 0:
             self.sequence_frame_label.setText("No TIFF frames")
@@ -12664,6 +12675,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         source = self.volume_source_path or self.volume_path
         if source is not None and value.strip():
             self.settings.setValue(dataset_output_key(source), str(Path(value).expanduser()))
+            if hasattr(self, '_gt_inventory'):
+                self._start_gt_inventory()
 
     def _update_dataset_output_dir(self):
         from .annotation_paths import dataset_output_key, discover_annotation_directory
@@ -12676,6 +12689,67 @@ class InitialStateBuilder(QtWidgets.QWidget):
             target = output_root(self.settings) / MANUAL_FOLDER_NAME
         self.output_dir.setText(str(target))
         self.output_dir.setToolTip("Save folder for this dataset. Choose folder overrides only this dataset.\n" + str(target))
+        self._start_gt_inventory()
+
+    def _start_gt_inventory(self):
+        from .gt_availability import GTInventory, search_roots
+        source = self.volume_source_path or self.volume_path
+        if source is None:
+            return
+        if not hasattr(self, '_gt_inventory'):
+            self._gt_inventory = GTInventory(self)
+            self._gt_inventory.changed.connect(self._refresh_existing_gt_notice)
+        self._gt_inventory.configure(search_roots(source, paths.cpp_root() / 'config', self.output_dir.text()))
+
+    def _refresh_existing_gt_notice(self):
+        inventory = getattr(self, '_gt_inventory', None)
+        if inventory is None or not hasattr(self, 'gt_existing_button'):
+            return
+        index = self.current_volume_index
+        frame = _frame_number_from_path(self.volume_paths[index], index) if 0 <= index < len(self.volume_paths) else self.frame_spin.value()
+        files = inventory.files(frame)
+        errors = getattr(inventory, 'errors', ())
+        self.gt_existing_notice.setVisible(bool(files) or inventory.pending or bool(errors))
+        self.gt_existing_button.setVisible(bool(files))
+        if files:
+            self.gt_existing_notice.setText(f'GT already exists for frame {frame}: {len(files)} CSV file(s).\nImport existing GT to review or edit instead of creating it again.')
+            self.gt_existing_button.setText(f'GT available · {len(files)}')
+            self.gt_existing_button.setToolTip('\n'.join(str(p) for p in files))
+        elif inventory.pending:
+            self.gt_existing_notice.setText('Checking existing GT in the background...')
+        elif errors:
+            self.gt_existing_notice.setText('Some GT files could not be checked. Please check the annotation folder before creating new GT.')
+            self.gt_existing_notice.setToolTip('\n'.join(errors))
+
+    def _show_existing_gt_menu(self):
+        inventory = getattr(self, '_gt_inventory', None)
+        if inventory is None:
+            return
+        index = self.current_volume_index
+        frame = _frame_number_from_path(self.volume_paths[index], index) if 0 <= index < len(self.volume_paths) else self.frame_spin.value()
+        files = inventory.files(frame)
+        menu = QtWidgets.QMenu(self)
+        for path in files:
+            action = menu.addAction('Import ' + path.name)
+            action.setToolTip(str(path))
+            action.triggered.connect(lambda checked=False, source=path: self._import_existing_gt(source))
+        if len(files) > 1:
+            menu.addAction('Compare all versions...', lambda: self.open_gt_comparison(list(files)))
+        menu.addSeparator()
+        menu.addAction('Refresh GT inventory', inventory.refresh)
+        menu.exec_(self.gt_existing_button.mapToGlobal(self.gt_existing_button.rect().bottomLeft()))
+
+    def _import_existing_gt(self, source):
+        try:
+            self.load_gallery_result_cells_csv(source, append=True)
+            self._set_annotation_source_path(self._gallery_result_source, persist=True)
+        except ValueError as exc:
+            if str(exc).startswith('Conflicting annotations'):
+                self.open_gt_comparison([source])
+            else:
+                QtWidgets.QMessageBox.warning(self, 'Cannot import existing GT', str(exc))
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, 'Cannot import existing GT', str(exc))
 
     def choose_initial_csv(self) -> None:
         path = choose_open_file(

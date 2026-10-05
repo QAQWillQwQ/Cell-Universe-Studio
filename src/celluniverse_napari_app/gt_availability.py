@@ -1,0 +1,148 @@
+"""Background GT inventory. Frame changes only query an in-memory dictionary."""
+import csv
+import re
+from pathlib import Path
+from qtpy import QtCore
+from .annotation_paths import dataset_directory, directories, position, words
+
+
+def search_roots(source, config_root, output_dir):
+    dataset = dataset_directory(source)
+    roots = set()
+    if 'initials' not in words(Path(output_dir).name):
+        roots.add(Path(output_dir))
+    if dataset.is_dir():
+        roots.add(dataset)
+    context = set().union(*(words(p.name) for p in list(dataset.parents)[:3]))
+    context -= {'users', 'volumes', 'data', 'datasets', 'config', 'cell', 'universe', 'celluniverse'}
+    for provider in directories(Path(config_root)):
+        shared = {w for w in words(provider.name) & context if len(w) >= 3 and not w.isdigit()}
+        if not shared:
+            continue
+        for candidate in directories(provider):
+            if position(dataset.name) is not None and position(candidate.name) == position(dataset.name):
+                roots.add(candidate)
+    return tuple(sorted(roots))
+
+
+def scan(roots, cache=None):
+    cache = dict(cache or {})
+    files = set()
+    folders = set()
+    for root in roots:
+        # Bounded traversal: no recursive walk into algorithm runs or archives.
+        candidates = [root] + directories(root)
+        for folder in candidates:
+            if words(folder.name) & {'auto', 'output', 'outputs', 'backup', 'history', 'recovery'}:
+                continue
+            folders.add(folder)
+            try:
+                files.update(p for p in folder.glob('*.csv') if p.is_file())
+            except OSError:
+                pass
+    result, fresh, errors = {}, {}, []
+    for path in sorted(files):
+        try:
+            stat = path.stat()
+            signature = (stat.st_mtime_ns, stat.st_size)
+            cached = cache.get(path)
+            if cached and cached[0] == signature:
+                frames = cached[1]
+            else:
+                frames = set()
+                with path.open(newline='', encoding='utf-8-sig') as handle:
+                    reader = csv.DictReader(handle)
+                    from .initial_state_tool import resolve_csv_columns, infer_tiff_frame_number
+                    columns = resolve_csv_columns(reader.fieldnames)
+                    if not {'x', 'y', 'z'} <= columns.keys():
+                        continue
+                    for row in reader:
+                        filename = row.get(columns.get('file', ''), '') or ''
+                        frame = infer_tiff_frame_number(Path(filename)) if filename else None
+                        if frame is not None:
+                            frames.add(frame)
+                        else:
+                            value = row.get(columns.get('frame', ''), '')
+                            if str(value).isdigit():
+                                frames.add(int(value))
+                # Filename is a fallback only; never infer every intermediate
+                # frame in f1~15 when the CSV has gaps.
+                if not frames:
+                    match = re.match(r'^[^\w]*(?:initial[_ -]*)?(\d+)(?:[_ .]|$)', path.stem, re.I)
+                    if match and stat.st_size > 0:
+                        frames.add(int(match[1]))
+                frames = frozenset(frames)
+            fresh[path] = (signature, frames)
+            for frame in frames:
+                result.setdefault(frame, []).append(path)
+        except (OSError, UnicodeError, csv.Error) as exc:
+            errors.append(f'{path.name}: {exc}')
+    return result, fresh, folders, errors
+
+
+class _Signals(QtCore.QObject):
+    done = QtCore.Signal(int, object)
+
+
+class _Scan(QtCore.QRunnable):
+    def __init__(self, generation, roots, cache):
+        super().__init__()
+        self.generation, self.roots, self.cache = generation, roots, cache
+        self.signals = _Signals()
+
+    def run(self):
+        self.signals.done.emit(self.generation, scan(self.roots, self.cache))
+
+
+class GTInventory(QtCore.QObject):
+    changed = QtCore.Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.generation = 0
+        self.frames, self.cache, self.roots = {}, {}, ()
+        self.errors = []
+        self.pending = False
+        self.jobs = {}
+        self.watcher = QtCore.QFileSystemWatcher(self)
+        self.timer = QtCore.QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(400)
+        self.timer.timeout.connect(self.refresh)
+        self.watcher.directoryChanged.connect(lambda _: self.timer.start())
+        self.watcher.fileChanged.connect(lambda _: self.timer.start())
+
+    def configure(self, roots):
+        self.generation += 1
+        self.roots = roots
+        self.frames = {}
+        self.errors = []
+        self.pending = True
+        self.changed.emit()
+        self.refresh()
+
+    def refresh(self):
+        self.generation += 1
+        job = _Scan(self.generation, self.roots, self.cache)
+        self.jobs[self.generation] = job
+        job.signals.done.connect(self.accept)
+        QtCore.QThreadPool.globalInstance().start(job)
+
+    @QtCore.Slot(int, object)
+    def accept(self, generation, result):
+        self.jobs.pop(generation, None)
+        if generation != self.generation:
+            return
+        self.frames, self.cache, folders, errors = result
+        self.errors = errors
+        self.pending = False
+        watched = self.watcher.directories() + self.watcher.files()
+        if watched:
+            self.watcher.removePaths(watched)
+        existing = [str(p) for p in folders if p.is_dir()] + [str(p) for p in self.cache if p.is_file()]
+        if existing:
+            self.watcher.addPaths(existing)
+        self.changed.emit()
+
+    def files(self, frame):
+        return self.frames.get(frame, ())
