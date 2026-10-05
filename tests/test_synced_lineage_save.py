@@ -19,6 +19,30 @@ from celluniverse_napari_app.manual_lineage import initialize_roots
 
 
 class SyncedLineageSaveTests(unittest.TestCase):
+    def test_import_jumps_to_new_single_frame_and_keeps_previous_edits(self):
+        self.editor.sequence_slider.setRange(0, 3)
+        original = self.write("first.csv", [self.row(1)])
+        self.editor.load_gallery_result_cells_csv(original)
+        self.editor.cells[0].x = 12
+        self.editor._mark_initializer_dirty()
+        self.editor.load_gallery_result_cells_csv(self.write("third.csv", [self.row(3)]), append=True)
+        self.assertEqual(self.editor.current_volume_index, 2)
+        self.assertEqual(self.editor.sequence_slider.value(), 2)
+        self.assertEqual(self.editor._sequence_editable_cells_by_index[0][0].x, 12)
+        self.assertTrue(self.editor._manual_cell_edits_pending)
+
+    def test_multi_frame_import_keeps_covered_frame_or_jumps_to_first(self):
+        self.editor.load_gallery_result_cells_csv(self.write("later.csv", [self.row(3), self.row(4)]))
+        self.assertEqual(self.editor.current_volume_index, 2)
+        self.editor.set_sequence_index(3)
+        self.editor.load_gallery_result_cells_csv(self.write("covered.csv", [self.row(2), self.row(4)]))
+        self.assertEqual(self.editor.current_volume_index, 3)
+
+    def test_recovery_import_does_not_change_viewing_position(self):
+        source = self.write("third.csv", [self.row(3)])
+        self.editor.load_gallery_result_cells_csv(source, _recovery_snapshots={})
+        self.assertEqual(self.editor.current_volume_index, 0)
+
     def test_conflicting_csv_append_preserves_existing_unsaved_edits(self):
         original = self.write("original.csv", [self.row(1)])
         revision = self.write("corrected.csv", [self.row(1)])

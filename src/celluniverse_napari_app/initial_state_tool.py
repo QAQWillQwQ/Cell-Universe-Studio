@@ -11708,6 +11708,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if self._gallery_result_source is None:
                 self._gallery_result_source = path
         added_count = len(cells)
+        imported_frame_indices = sorted({index for index, _cell in cells})
         self._gt_annotation_visible = True
         columns = resolve_csv_columns(self._gallery_result_csv_fieldnames)
         raw_z_values = [cell.z for _index, cell in cells]
@@ -11794,6 +11795,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._update_annotation_source_status()
         self._refresh_gt_visibility_button()
         self.sync_napari()
+        # Navigate using the newly selected sources, not every GT loaded in
+        # this session. Recovery restores its own saved viewing position.
+        if imported_frame_indices and _recovery_snapshots is None:
+            target = (
+                self.current_volume_index
+                if self.current_volume_index in imported_frame_indices
+                else imported_frame_indices[0]
+            )
+            if target != self.current_volume_index:
+                self._on_sequence_slider_changed(target)
         if self._synced_review_window is not None:
             self._synced_review_window.refresh_cells()
         return added_count
