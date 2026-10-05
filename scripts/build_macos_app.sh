@@ -9,7 +9,7 @@ APP_BUILD_VERSION="${CELL_GENESIS_APP_BUILD_VERSION:-7}"
 # Build into an isolated bundle when requested. This prevents Finder and
 # LaunchServices from seeing a half-written app if another development task is
 # rebuilding the normal Dist path at the same time.
-BUNDLE_DIR="${CELL_GENESIS_BUNDLE_DIR:-${APP_DIR}/Dist/${APP_NAME}.app}"
+BUNDLE_DIR="${CELL_GENESIS_BUNDLE_DIR:-${APP_DIR}/output/builds/${APP_NAME}.app}"
 CONTENTS_DIR="${BUNDLE_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 HELPERS_DIR="${CONTENTS_DIR}/Helpers"
@@ -700,7 +700,7 @@ codesign_native "${BUNDLE_DIR}"
 # Finder can keep the old launcher metadata and report kLSNoExecutableErr even
 # though the rebuilt bundle already contains a valid Mach-O executable.
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [ "${CELL_GENESIS_REGISTER_APP:-1}" = "1" ] && [ -x "${LSREGISTER}" ]; then
+if [ "${CELL_GENESIS_REGISTER_APP:-0}" = "1" ] && [ -x "${LSREGISTER}" ]; then
   "${LSREGISTER}" -f "${BUNDLE_DIR}" || \
     echo "WARNING: Launch Services registration did not refresh." >&2
 fi
@@ -710,3 +710,10 @@ echo "Bundled Cell Lumen backend: ${CELL_LUMEN_BACKEND}"
 echo "Bundled native macOS glass bridge: ${MACOS_GLASS_LIBRARY}"
 echo "C++ source hash remained unchanged: ${CPP_SOURCE_HASH_FINAL}"
 echo "Runtime log: ${LOG_FILE}"
+
+# Normal builds publish only after every verification succeeds. An explicit
+# bundle destination remains a staging build, never an implicit installation.
+if [ -z "${CELL_GENESIS_BUNDLE_DIR:-}" ] && [ "${CELL_GENESIS_PUBLISH_APP:-1}" = "1" ]; then
+  PYTHONDONTWRITEBYTECODE=1 /opt/anaconda3/envs/napari/bin/python \
+    "${APP_DIR}/scripts/publish_latest_macos_app.py"
+fi

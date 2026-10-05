@@ -203,6 +203,21 @@ Manual initial cell setup now uses an embedded 3D editing workflow:
 celluniverse-review review --frame 168 --run "/Volumes/T9/🦠Cell Universe/🟣Output/✅C.elegans_developing embryo 11.76G/✅168_278cells_PASS278of278_PASS_pca_center_anchor_lock_03901_20260527" --cells "/Volumes/T9/🦠Cell Universe/🟣Output/✅C.elegans_developing embryo 11.76G/✅168_278cells_PASS278of278_PASS_pca_center_anchor_lock_03901_20260527/cells.csv"
 ```
 
+### macOS builds and the Dock
+
+The installed app has one stable path: `Dist/Cell Genesis Studio.app`. Keep this
+app pinned in the Dock, not an app from `output/builds`.
+
+Normal builds are prepared in `output/builds`, verified, then published to the
+stable path. An explicit `CELL_GENESIS_BUNDLE_DIR` produces a staging build only.
+Publishing refuses to proceed while Studio is running; it never stops an editor.
+Save your work and quit all Studio windows, then double click
+`Update Cell Genesis Studio.command` to publish the newest signed build matching
+the current Python source. This also refreshes the Dock bookmark and removes old
+Studio app copies after successful installation. Unique historical source is
+archived under `output/install-records`, without preserving old executable apps.
+Installation evidence and a backup of the Dock preferences are kept there too.
+
 Important Napari note:
 
 Dragging a 3D RGB tif into Napari is not a reliable way to review colored 3D outlines. Napari can show the thumbnail colors, but its 3D volume rendering can display the RGB stack as white or gray intensity. The reliable view uses real image layers plus one Shapes layer and one Points layer, where Napari preserves per object colors in the main 3D window.
