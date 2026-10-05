@@ -7323,6 +7323,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         source_controls.addWidget(self.editing_source_combo, 1)
         source_controls.addWidget(self.clear_annotations_button)
         auto_layout.addLayout(source_controls)
+        self.compare_gt_button = QtWidgets.QPushButton("Compare GT CSV versions...")
+        self.compare_gt_button.setToolTip("Read only comparison with per file colors and per frame visibility. Local files are never deleted.")
+        self.compare_gt_button.clicked.connect(lambda: self.open_gt_comparison(choose=True))
+        auto_layout.addWidget(self.compare_gt_button)
         auto_layout.addWidget(self.annotation_source_status)
         auto_layout.addLayout(auto_button_row)
         self.auto_detection_overlay_body = auto_group.body
@@ -7746,6 +7750,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         overlay_source_controls.addWidget(self.overlay_editing_source_combo, 1)
         overlay_source_controls.addWidget(self.overlay_clear_annotations_button)
         overlay_auto_layout.addLayout(overlay_source_controls)
+        self.overlay_compare_gt_button = QtWidgets.QPushButton("Compare GT CSV versions...")
+        self.overlay_compare_gt_button.clicked.connect(lambda: self.open_gt_comparison(choose=True))
+        overlay_auto_layout.addWidget(self.overlay_compare_gt_button)
         overlay_auto_layout.addWidget(self.overlay_annotation_status)
         overlay_auto_layout.addLayout(overlay_action_row)
         self.auto_detection_overlay_section.expandedChanged.connect(
@@ -9290,6 +9297,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             event.ignore()
             return
         self._flush_initializer_recovery_draft(force=True)
+        comparison = getattr(self, '_gt_comparison_window', None)
+        if comparison is not None:
+            comparison.close()
         render_probe = getattr(self, "_render_diagnostics", None)
         if render_probe is not None:
             render_probe.unbind()
@@ -10808,6 +10818,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_preview_frame_index = None
         self._sequence_restore_request = None
         self._auto_detect_after_sequence_restore = False
+        comparison = getattr(self, '_gt_comparison_window', None)
+        if comparison is not None:
+            comparison.close()
         self.volume_paths = files
         self.current_volume_index = 0
         self.volume_source_path = resolved_source
@@ -12738,6 +12751,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._synced_review_window.refresh_cells()
 
     def clear_annotations(self) -> None:
+        comparison = getattr(self, '_gt_comparison_window', None)
+        if comparison is not None and comparison.isVisible():
+            comparison.raise_()
+            comparison.status.setText('Select CSV files or frame rows, then Remove selected from view. Editor edits and local files are kept.')
+            return
         answer = QtWidgets.QMessageBox.question(
             self, "Clear imported annotations",
             "Unload imported annotations and their unsaved GT edits?\n"
@@ -12751,6 +12769,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def close_annotation_source(self) -> None:
         """Toggle GT drawing without unloading its CSV data or unsaved edits."""
+
+        comparison = getattr(self, '_gt_comparison_window', None)
+        if comparison is not None and comparison.isVisible():
+            comparison.raise_()
+            comparison.status.setText('Select CSV files or frame rows, then Show selected or Hide selected. Checkboxes also control visibility.')
+            return
 
         if (
             self._gallery_result_source is None
@@ -12826,6 +12850,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._refresh_overlay_auto_detect_config_menu()
         self._schedule_voxel_panel_resize()
 
+    def open_gt_comparison(self, sources=(), *, choose=False):
+        from .gt_comparison import GTComparisonWindow
+        window = getattr(self, '_gt_comparison_window', None)
+        if window is not None and window.paths != tuple(self.volume_paths):
+            window.close()
+            window = None
+        if not self.volume_paths:
+            QtWidgets.QMessageBox.information(self, "Open TIFF first", "Open a TIFF dataset before comparing GT files.")
+            return
+        if window is None:
+            window = GTComparisonWindow(self)
+            self._gt_comparison_window = window
+        window.import_files(list(self._gallery_csv_sources) + list(sources))
+        window.show()
+        window.raise_()
+        if choose:
+            window.choose_files()
+
     def choose_annotation_source(self) -> None:
         current_text = self.annotation_source_path.text().strip()
         current = Path(current_text).expanduser() if current_text else None
@@ -12863,6 +12905,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "Selecting an already loaded CSV does not duplicate or replace it.",
                 )
             except Exception as exc:
+                if isinstance(exc, ValueError) and str(exc).startswith("Conflicting annotations"):
+                    try:
+                        self.open_gt_comparison([Path(path) for path in paths])
+                    except Exception as comparison_error:
+                        QtWidgets.QMessageBox.warning(self, "Cannot compare GT annotations", str(comparison_error))
+                    return
                 self._log_napari_error("load_gallery_result_cells_csv", traceback.format_exc())
                 QtWidgets.QMessageBox.warning(self, "Cannot load GT annotations", str(exc))
             return
