@@ -10,6 +10,11 @@ import shutil
 
 import yaml
 
+LEGACY_RESOURCE_ALIASES = {
+    "config/C.elegans developing embryo/initial.csv_C.elegan/initial_files/00_core_start_points/initial_embryo_0.csv":
+        "config/C.elegans developing embryo/initial.csv_C.elegan/initial_files/00_core_start_points/f0_C.elegan.csv",
+}
+
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -35,6 +40,7 @@ def bundle_releases(cpp_root: Path, destination: Path) -> dict:
     if not presets:
         raise ValueError(f"No stable Cell Illuminate YAMLs found: {source_configs}")
     copied = {}
+    resource_pins = {}
 
     def source_path(relative: str) -> Path:
         name = PurePosixPath(relative)
@@ -44,11 +50,19 @@ def bundle_releases(cpp_root: Path, destination: Path) -> dict:
         if not source.is_relative_to(cpp_root):
             raise ValueError(f"Resource escapes the Cell Lumen tree: {relative}")
         if not source.is_file():
-            raise FileNotFoundError(f"Published YAML resource is missing: {source}")
+            alias = LEGACY_RESOURCE_ALIASES.get(relative)
+            if alias is None:
+                raise FileNotFoundError(f"Published YAML resource is missing: {source}")
+            source = (cpp_root / alias).resolve()
+            expected = resource_pins.get(relative)
+            if not source.is_relative_to(cpp_root) or not source.is_file():
+                raise FileNotFoundError(f"Renamed published resource is missing: {source}")
+            if expected is None or digest(source) != expected:
+                raise ValueError(f"Renamed published resource differs from its pin: {source}")
         return source
 
-    def copy_file(source: Path):
-        relative = source.relative_to(cpp_root).as_posix()
+    def copy_file(source: Path, relative: str | None = None):
+        relative = relative or source.relative_to(cpp_root).as_posix()
         if relative in copied:
             return
         target = destination / relative
@@ -62,6 +76,12 @@ def bundle_releases(cpp_root: Path, destination: Path) -> dict:
     pending = []
     for preset in presets:
         document = yaml.safe_load(preset.read_text(encoding="utf-8"))
+        for uri, expected in document.get("studio_runtime", {}).get("resourceSha256", {}).items():
+            if uri.startswith("celluniverse://"):
+                relative = uri.removeprefix("celluniverse://")
+                if relative in resource_pins and resource_pins[relative] != expected:
+                    raise ValueError(f"Published resource has conflicting pins: {uri}")
+                resource_pins[relative] = expected
         references = list(resource_references(document))
         if not references:
             raise ValueError(f"Published YAML has no portable runtime binding: {preset}")
@@ -70,9 +90,10 @@ def bundle_releases(cpp_root: Path, destination: Path) -> dict:
 
     packages = set()
     while pending:
-        source = source_path(pending.pop())
-        copy_file(source)
-        relative = source.relative_to(cpp_root)
+        requested = pending.pop()
+        source = source_path(requested)
+        copy_file(source, requested)
+        relative = PurePosixPath(requested)
         # Copy only referenced runtime packages, including their Python imports.
         # The package manifests below also name any required sibling modules.
         if relative.parts[0] == "runtime" and len(relative.parts) > 2:

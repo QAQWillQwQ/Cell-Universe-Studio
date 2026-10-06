@@ -2269,6 +2269,14 @@ class InitializerLayoutControlTests(unittest.TestCase):
             "Auto Detect + Biophysical Rules",
         )
 
+    def _record_native_calibration(self, path: Path, scale: float) -> None:
+        # Native geometry units come from the run, independently of the viewer.
+        self.editor._auto_detect_csv = path
+        self.editor._auto_process_output_text = (
+            f"CSV output: {path}\nfinalImageShapeRefineEnabled: 0\n"
+            f"[CellLumen Dataset] effective_z_scaling={scale}\n"
+        )
+
     def test_biophysics_csv_is_imported_with_one_z_radius_conversion(self) -> None:
         output = Path(self.settings_dir.name) / "biophysics_t001.csv"
         output.write_text(
@@ -2282,6 +2290,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.voxel_x.setValue(1.0)
         self.editor.voxel_y.setValue(1.0)
         self.editor.voxel_z.setValue(7.0)
+        self._record_native_calibration(output, 7.0)
 
         imported = self.editor._import_auto_detect_csv(output)
 
@@ -2313,6 +2322,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.voxel_y.setValue(0.1625)
         self.editor.voxel_z.setValue(0.65)
         self.assertEqual(self.editor.z_display_scale(), 4.0)
+        self._record_native_calibration(output, 4.0)
 
         imported = self.editor._import_auto_detect_csv(output)
         self.editor._close_approved = True
@@ -2340,6 +2350,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.voxel_x.setValue(1.0)
         self.editor.voxel_y.setValue(1.0)
         self.editor.voxel_z.setValue(4.0)
+        self._record_native_calibration(output, 4.0)
 
         imported = self.editor._import_auto_detect_csv(output)
         self.editor._close_approved = True
@@ -2366,6 +2377,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.voxel_x.setValue(1.0)
         self.editor.voxel_y.setValue(1.0)
         self.editor.voxel_z.setValue(4.0)
+        self._record_native_calibration(output, 4.0)
 
         imported = self.editor._import_auto_detect_csv(output)
         self.editor._close_approved = True
@@ -2535,6 +2547,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor.voxel_x.setValue(1.0)
         self.editor.voxel_y.setValue(1.0)
         self.editor.voxel_z.setValue(7.0)
+        self._record_native_calibration(output, 7.0)
 
         imported = self.editor._import_auto_detect_csv(output)
 

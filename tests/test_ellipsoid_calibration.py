@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
@@ -16,9 +17,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from celluniverse_napari_app.geometry import recalibrate_raw_ellipsoid
+from celluniverse_napari_app.output_calibration import record_reconciled_calibration
 from celluniverse_napari_app.initial_state_tool import (
     InitialStateBuilder,
     _csv_row_z_scale,
+    fine_topology_prototype_spec,
     result_cells_from_csv_for_sequence,
 )
 
@@ -144,6 +147,66 @@ class NativeOutputCalibrationTests(unittest.TestCase):
                   "[CellLumen Dataset] effective_z_scaling=7\n")
         with self.assertRaisesRegex(ValueError, "no verified output calibration"):
             self.parse(output=output)
+
+    def test_reconciled_csv_inherits_verified_source_calibration(self):
+        topology = self.root / "fine_shape"
+        topology.mkdir()
+        reconciled = topology / "reconciled_cells.csv"
+        reconciled.write_bytes(self.csv.read_bytes())
+        raw = self.root / "raw.tif"
+        raw.write_bytes(b"original TIFF content")
+        (topology / "summary.csv").write_text(f"key,value\nsource,{raw}\nmodel_z_scale,7\n")
+        record_reconciled_calibration(self.csv, reconciled, 7, raw)
+        output = (f"CSV output: {self.csv}\nfinalImageShapeRefineEnabled: 0\n"
+                  "[CellLumen Dataset] effective_z_scaling=7\n")
+        editor = SimpleNamespace(_auto_ml_receipt=None, _auto_detect_csv=self.csv,
+                                 _auto_process_output_text=output, _auto_detect_input_path=raw,
+                                 _fine_topology_output_dir=topology)
+        self.assertEqual(InitialStateBuilder._native_output_z_scale(editor, reconciled), 7)
+        self.csv.write_text("name,x,y,z\ncell,1,2,4\n")
+        with self.assertRaises(ValueError):
+            InitialStateBuilder._native_output_z_scale(editor, reconciled)
+
+    def test_disabled_ml_still_checks_native_csv_hash(self):
+        receipt = dict(self.receipt(), status="disabled")
+        output = (f"CSV output: {self.csv}\nfinalImageShapeRefineEnabled: 0\n"
+                  "[CellLumen Dataset] effective_z_scaling=7\n")
+        self.csv.write_text("altered output")
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            self.parse(receipt, output)
+
+    def test_topology_dispatch_uses_native_units_and_separate_acquisition_spacing(self):
+        config = self.root / "topology.yaml"
+        config.write_text("cell_lumen:\n  fineTopologyPrototypeEnabled: true\n"
+                          "  fineTopologyV2Enabled: true\n  fineTopologyZScale: 4\n"
+                          "  fineTopologyUseViewerVoxelSpacing: true\n")
+        spec = fine_topology_prototype_spec(config)
+        self.assertIsNotNone(spec)
+        output = (f"CSV output: {self.csv}\nfinalImageShapeRefineEnabled: 0\n"
+                  "[CellLumen Dataset] effective_z_scaling=7\n")
+        editor = SimpleNamespace(
+            _fine_topology_spec=spec, _auto_detect_csv=self.csv, _auto_ml_receipt=None,
+            _auto_process_output_text=output, _auto_detect_input_path=self.root / "raw.tif",
+            _cell_lumen_runtime=SimpleNamespace(scripts_dir=self.root),
+            voxel_z=SimpleNamespace(value=lambda: 3.98),
+            voxel_y=SimpleNamespace(value=lambda: 1.0), voxel_x=SimpleNamespace(value=lambda: 1.0),
+            _append_auto_log=Mock(), _update_busy_dialog=Mock(), _set_auto_detect_running=Mock(),
+            _read_auto_detect_output=Mock(), _fine_topology_process_finished=Mock(),
+            _complete_body_after_fine_topology_failure=Mock(),
+        )
+        editor._native_output_z_scale = lambda path: InitialStateBuilder._native_output_z_scale(editor, path)
+        editor._fine_topology_process_arguments = lambda *args: InitialStateBuilder._fine_topology_process_arguments(editor, *args)
+        module = "celluniverse_napari_app.initial_state_tool."
+        with patch(module + "discover_fine_topology_script", return_value=self.root / "fine.py"), \
+             patch(module + "discover_fine_topology_python", return_value=Path("/python")), \
+             patch(module + "QtCore.QProcess") as factory:
+            InitialStateBuilder._start_fine_topology_process(editor, self.csv)
+        editor._complete_body_after_fine_topology_failure.assert_not_called()
+        arguments = factory.return_value.setArguments.call_args.args[0]
+        self.assertEqual(float(arguments[arguments.index("--z-scale") + 1]), 7)
+        self.assertEqual(float(arguments[arguments.index("--voxel-size-z") + 1]), 3.98)
+        self.assertEqual(editor._fine_topology_spec.z_scale, 7)
+        self.assertEqual(spec.z_scale, 4)
 
 
 if __name__ == "__main__":

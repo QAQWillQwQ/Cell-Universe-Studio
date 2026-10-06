@@ -88,6 +88,11 @@ from .auto_detection_receipt import (
     prepare_auto_detection_receipt,
     finish_auto_detection_receipt,
 )
+from .output_calibration import (
+    SIDECAR_NAME as RECONCILED_CALIBRATION_FILE,
+    record_reconciled_calibration,
+    verified_reconciled_scale,
+)
 from .ui_activity import ui_activity_monitor
 from .output_storage import (
     MANUAL_FOLDER_NAME,
@@ -14285,6 +14290,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if spec is None:
             raise RuntimeError("FineTopology process requested without an enabled YAML specification.")
         try:
+            # This scale reconstructs native CSV axes. It is separate from
+            # acquisition voxel spacing and must follow the actual selected
+            # detector output, including disabled/abstained ML routes.
+            native_scale = self._native_output_z_scale(csv_path)
+            if not math.isclose(spec.z_scale, native_scale, rel_tol=1e-12, abs_tol=1e-12):
+                self._append_auto_log(
+                    f"FineShape model calibration follows native output: {spec.z_scale:g} -> {native_scale:g}."
+                )
+            spec = replace(spec, z_scale=native_scale)
+            self._fine_topology_spec = spec
             script_path = discover_fine_topology_script(
                 self._cell_lumen_runtime.scripts_dir,
                 v2_enabled=spec.v2_enabled,
@@ -14312,6 +14327,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "instance_metrics.csv",
                 "reconciliation_pairs.csv",
                 "reconciled_cells.csv",
+                RECONCILED_CALIBRATION_FILE,
                 "reconciliation_provenance.csv",
                 "instance_surface_sources_v3.npz",
                 "summary.csv",
@@ -14471,6 +14487,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return
             # The original detector CSV is immutable. Only this separate,
             # explicitly enabled result may become the editable Studio import.
+            try:
+                record_reconciled_calibration(
+                    csv_path, reconciled_path, self._native_output_z_scale(csv_path),
+                    self._auto_detect_input_path,
+                    expected_raw_sha256=(self._auto_ml_receipt or {}).get("pins", {}).get(
+                        str(Path(self._auto_detect_input_path).resolve())
+                    ),
+                )
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self._complete_body_after_fine_topology_failure(
+                    csv_path, f"FineShape output calibration could not be verified: {exc}",
+                )
+                return
             import_csv_path = reconciled_path
             self._append_auto_log(f"FineShape reconciled cell CSV: {reconciled_path}")
         self._complete_auto_detection_import(
@@ -14593,8 +14622,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _native_output_z_scale(self, path: Path) -> float:
         """Use final output evidence; failed or skipped ML retains baseline units."""
+        source_csv = self._auto_detect_csv
+        topology_dir = getattr(self, "_fine_topology_output_dir", None)
+        if (
+            source_csv is not None
+            and topology_dir is not None
+            and Path(source_csv).resolve() != path.resolve()
+            and path.resolve() == (Path(topology_dir) / "reconciled_cells.csv").resolve()
+        ):
+            source_scale = InitialStateBuilder._native_output_z_scale(self, Path(source_csv))
+            return verified_reconciled_scale(
+                path, Path(source_csv), source_scale, self._auto_detect_input_path,
+            )
         receipt = self._auto_ml_receipt or {}
         expected_csv = receipt.get("output_csv")
+        if expected_csv and Path(expected_csv).resolve() == path.resolve():
+            expected_hash = receipt.get("output_csv_sha256")
+            if expected_hash and hashlib.sha256(path.read_bytes()).hexdigest() != expected_hash:
+                raise ValueError("Cell Lumen CSV no longer matches its run receipt")
         if receipt.get("status") == "applied" and receipt.get("evidence_valid") and expected_csv and Path(expected_csv).resolve() == path.resolve():
             expected_hash = receipt.get("output_csv_sha256")
             if not expected_hash or hashlib.sha256(path.read_bytes()).hexdigest() != expected_hash:

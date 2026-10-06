@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 
-from scripts.bundle_cell_lumen_releases import bundle_releases
+from scripts.bundle_cell_lumen_releases import bundle_releases, LEGACY_RESOURCE_ALIASES
 
 
 class ReleaseBundleTests(unittest.TestCase):
@@ -51,6 +51,31 @@ class ReleaseBundleTests(unittest.TestCase):
         self.write("config/Yaml_Cell_Illuminate/stage.yaml", "model: celluniverse://runtime/model/package_manifest.json\n")
         self.write("runtime/model/code.py", "changed")
         self.write("runtime/model/package_manifest.json", json.dumps({"files": {"code.py": "0" * 64}}))
+        with self.assertRaisesRegex(ValueError, "differs from its pin"):
+            bundle_releases(self.source, self.target)
+
+    def test_renamed_prior_keeps_legacy_bundle_path_and_exact_pin(self):
+        legacy, renamed = next(iter(LEGACY_RESOURCE_ALIASES.items()))
+        source = self.write(renamed, "verified prior CSV")
+        expected = hashlib.sha256(source.read_bytes()).hexdigest()
+        self.write("config/Yaml_Cell_Illuminate/stage.yaml", json.dumps({
+            "studio_runtime": {"resourceSha256": {f"celluniverse://{legacy}": expected}},
+            "initialPriorCsvPath": f"celluniverse://{legacy}",
+        }))
+        result = bundle_releases(self.source, self.target)
+        self.assertEqual((self.target / legacy).read_bytes(), source.read_bytes())
+        self.assertEqual(result["files"][legacy]["sha256"], expected)
+        self.assertFalse((self.source / legacy).exists())
+        source.write_text("changed prior CSV")
+        with self.assertRaisesRegex(ValueError, "differs from its pin"):
+            bundle_releases(self.source, self.target)
+
+    def test_renamed_prior_requires_explicit_resource_pin(self):
+        legacy, renamed = next(iter(LEGACY_RESOURCE_ALIASES.items()))
+        self.write(renamed, "unverified prior CSV")
+        self.write("config/Yaml_Cell_Illuminate/stage.yaml", json.dumps({
+            "initialPriorCsvPath": f"celluniverse://{legacy}",
+        }))
         with self.assertRaisesRegex(ValueError, "differs from its pin"):
             bundle_releases(self.source, self.target)
 

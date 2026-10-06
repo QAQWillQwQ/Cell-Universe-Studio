@@ -42,7 +42,10 @@ BIOPHYSICS_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/cell_Lu
 # single explicit source path here so rebuilding Studio remains reproducible
 # even though the older BestYaml copy was removed during config organization.
 FALLBACK_CONFIG_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/cellLumen_Tuning_C.elegan/Best_until_now/CONCENTRATED_SINGLE_FILE_DENSITY_SWITCH_CANDIDATE_NOT_RUN_VERIFIED_20260609.yaml"
-INITIAL_PRIOR_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/initial.csv_C.elegan/initial_files/00_core_start_points/initial_embryo_0.csv"
+INITIAL_PRIOR_SOURCE="${CPP_ROOT}/config/C.elegans developing embryo/initial.csv_C.elegan/initial_files/00_core_start_points/f0_C.elegan.csv"
+# Keep the installed resource name used by older verified presets. The user's
+# source CSV was renamed, while its verified content stayed the same.
+INITIAL_PRIOR_BUNDLE_NAME="initial_embryo_0.csv"
 FINE_TOPOLOGY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape.py"
 FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_v2.py"
 FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE="${CPP_ROOT}/config/A549 lung cancer/cell_illuminate_Tuning/tools/prototype_a549_fine_shape_center_only_v4.py"
@@ -190,7 +193,7 @@ chmod +x "${CELL_LUMEN_BACKEND}"
 cp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${BIOPHYSICS_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
 cp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
-cp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/"
+cp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/${INITIAL_PRIOR_BUNDLE_NAME}"
 cp "${CPP_ROOT}/scripts/run_cell_lumen_true_rolling_audit.py" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp "${CPP_ROOT}/scripts/run_cell_lumen_pending_repair_audit.py" "${CELL_LUMEN_SCRIPTS_DIR}/"
 cp "${CPP_ROOT}/scripts/export_fine_shape_masks_from_cells.py" "${CELL_LUMEN_SCRIPTS_DIR}/"
@@ -260,7 +263,7 @@ clear_bundle_metadata "${BUNDLE_DIR}"
 cmp "${DEFAULT_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${DEFAULT_CONFIG_SOURCE}")"
 cmp "${BIOPHYSICS_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${BIOPHYSICS_CONFIG_SOURCE}")"
 cmp "${FALLBACK_CONFIG_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${FALLBACK_CONFIG_SOURCE}")"
-cmp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/$(basename "${INITIAL_PRIOR_SOURCE}")"
+cmp "${INITIAL_PRIOR_SOURCE}" "${CELL_LUMEN_CONFIG_DIR}/${INITIAL_PRIOR_BUNDLE_NAME}"
 cmp "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_PROTOTYPE_SOURCE}")"
 cmp "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_V2_PROTOTYPE_SOURCE}")"
 cmp "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}" "${CELL_LUMEN_SCRIPTS_DIR}/$(basename "${FINE_TOPOLOGY_CENTER_ONLY_PROTOTYPE_SOURCE}")"
@@ -397,7 +400,7 @@ fi
     "Resources/CellLumen/config/$(basename "${DEFAULT_CONFIG_SOURCE}")" \
     "Resources/CellLumen/config/$(basename "${BIOPHYSICS_CONFIG_SOURCE}")" \
     "Resources/CellLumen/config/$(basename "${FALLBACK_CONFIG_SOURCE}")" \
-    "Resources/CellLumen/config/$(basename "${INITIAL_PRIOR_SOURCE}")" \
+    "Resources/CellLumen/config/${INITIAL_PRIOR_BUNDLE_NAME}" \
     "Resources/CellLumen/config/$(basename "${PAVAC_BASE_CONFIG_SOURCE}")" \
     "Resources/CellLumen/config/$(basename "${PAVAC_FINE_TOPOLOGY_MULTI_CONFIG_SOURCE}")" \
     "Resources/CellLumen/config/$(basename "${PAVAC_FINE_TOPOLOGY_V2_CONFIG_SOURCE}")" \
