@@ -10518,6 +10518,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self._stop_sequence_playback()
         self._store_sequence_editable_cells()
+        self._extend_gt_with_working_frames()
         if self._editing_annotations():
             self._push_lineage_repair_undo()
             try:
@@ -10542,6 +10543,46 @@ class InitialStateBuilder(QtWidgets.QWidget):
         window.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
         window.destroyed.connect(lambda: setattr(self, "_synced_review_window", None) if self._synced_review_window is window else None)
         window.open_fullscreen()
+
+    def _extend_gt_with_working_frames(self) -> None:
+        """Move unannotated working frames into GT, without replacing any GT."""
+        if self._gallery_result_source is None:
+            return
+        self._store_sequence_editable_cells()
+        moved = False
+        used_nodes = {c.source_node_id or c.name for frame_cells in self._sequence_editable_cells_by_index.values() for c in frame_cells}
+        for index, cells in list(self._working_cells_by_index.items()):
+            if not cells or self._sequence_editable_cells_by_index.get(index):
+                continue
+            for cell in cells:
+                cell.frame = _frame_number_from_path(self.volume_paths[index], index)
+                cell.source_csv_row = cell.source_template_csv_row = -1
+                # Detector IDs can repeat on every run. A new frame starts
+                # with independent nodes until the user explicitly links it.
+                base = f"{self.volume_paths[index].stem}_{cell.name}"
+                node, suffix = base, 2
+                while node in used_nodes:
+                    node = f"{base}_{suffix}"
+                    suffix += 1
+                cell.source_node_id = node
+                cell.source_parent_id = cell.lineage_root_id = ""
+                cell.manual_lineage_linked = False
+                used_nodes.add(node)
+            self._sequence_editable_cells_by_index[index] = cells
+            self._working_cells_by_index[index] = []
+            moved = True
+        if moved:
+            # Avoid storing the old working list back during the source switch.
+            if not self._editing_annotations():
+                self.cells = self._working_cells_by_index.get(self.current_volume_index, [])
+            self._switch_editing_source("annotations")
+            self._gallery_result_cells = [(i, c) for i, cells in self._sequence_editable_cells_by_index.items() for c in cells]
+            self._gallery_result_frame_indices = tuple(sorted(i for i, cells in self._sequence_editable_cells_by_index.items() if cells))
+            self._update_annotation_source_status()
+            self._refresh_multi_frame_save_visibility()
+            if self._synced_review_window is not None:
+                self._synced_review_window.refresh_cells()
+            self._mark_initializer_dirty(immediate=True)
 
     def _refresh_synced_lineage_state(self) -> None:
         self._gallery_result_cells = [(i, cell) for i, cells in self._sequence_editable_cells_by_index.items() for cell in cells]
@@ -12213,6 +12254,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # it visible after a sequence step would present stale topology as
             # if it came from the new frame.
             self._clear_fine_topology_layer()
+            if self.napari_viewer is not None:
+                for name in (GALLERY_CELLS_CENTER_LAYER_NAME, GALLERY_CELLS_RING_LAYER_NAME):
+                    self._remove_napari_layer(name)
+            self._inactive_source_fingerprint = None
             self.current_volume_index = target
             self.volume_path = self.volume_paths[target]
             self.frame_spin.setValue(_frame_number_from_path(self.volume_path, target))
@@ -14880,6 +14925,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             cell.order = start_index + offset + 1
         self.cells.extend(imported)
         self._store_sequence_editable_cells()
+        self._extend_gt_with_working_frames()
         self._mark_background_rings_dirty()
         self._reload_list(select=start_index if imported else min(self.selected_index, len(self.cells) - 1), refresh=False)
         self._append_auto_log(
@@ -20153,6 +20199,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._remove_napari_layer(name)
             self._inactive_source_fingerprint = None
             return
+        if getattr(self, "_inactive_source_frame_index", None) != self.current_volume_index:
+            for name in names:
+                self._remove_napari_layer(name)
+        self._inactive_source_frame_index = self.current_volume_index
         fingerprint = (editing_gt, self.current_volume_index, tuple(scale),
             tuple((self._gallery_ring_fingerprint(c), self._rgba_for_center(c, alpha=1.0)) for c in cells),
             self.ellipsoid_opacity.value(), self._center_point_size_value(),
@@ -22534,6 +22584,29 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         seen.add(node)
                         node = parents.get(node, "")
 
+    def _extended_gt_save_path(self) -> Path | None:
+        if len(self._gallery_csv_sources) != 1:
+            return None
+        source = next(iter(self._gallery_csv_sources))
+        old_indices = set(self._gallery_source_row_frame_index.values())
+        indices = {i for i, cells in self._sequence_editable_cells_by_index.items() if cells}
+        if len(old_indices) < 2 or not indices - old_indices:
+            return None
+        frames = sorted({_frame_number_from_path(self.volume_paths[i], i) for i in indices})
+        if any(b != a + 1 for a, b in zip(frames, frames[1:])):
+            return None
+        stem = re.sub(r"f\d+\s*[~～]\s*\d+", f"f{frames[0]}~{frames[-1]}", source.stem, count=1, flags=re.IGNORECASE)
+        if stem == source.stem:
+            stem = f"f{frames[0]}~{frames[-1]}_{source.stem}"
+        stem = re.sub(r"_\d{8}\.\d{4}(?:_\d+)?$", "", stem)
+        stem += "_" + self._multi_frame_save_timestamp()
+        target = source.with_name(stem + ".csv")
+        suffix = 2
+        while target.exists():
+            target = source.with_name(f"{stem}_{suffix}.csv")
+            suffix += 1
+        return target
+
     def _overwrite_gallery_sources(self, modified: list[ManualCell]) -> tuple[int, int, int, Path | None]:
         """Route edits by source provenance, validating all files before writing.
 
@@ -22544,6 +22617,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._gallery_source_restore_conflict:
             raise ValueError("A source CSV changed since this recovery draft was created. Source overwrite is blocked to protect its rows.")
         self._validate_gallery_lineage_before_save()
+        extended_target = self._extended_gt_save_path()
         changes = {cell.source_csv_row: cell for cell in modified if cell.source_csv_row >= 0}
         deleted = set(self._gallery_deleted_source_rows)
         existing = {cell.source_csv_row: cell for cells in self._sequence_editable_cells_by_index.values()
@@ -22604,6 +22678,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if (fields, rows) != self._gallery_csv_sources[path]:
                     self._atomic_write_csv_rows(path, fields, rows)
                     committed.append(path)
+            if extended_target is not None:
+                source = next(iter(plans))
+                if extended_target.exists():
+                    raise FileExistsError(f"Save target already exists: {extended_target}")
+                source.rename(extended_target)
         except Exception as exc:
             rollback_errors = []
             for path in reversed(committed):
@@ -22614,6 +22693,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if rollback_errors:
                 raise OSError("Save failed; could not restore these sources: " + "; ".join(rollback_errors)) from exc
             raise
+        if extended_target is not None:
+            source = next(iter(plans))
+            plans[extended_target] = plans.pop(source)
+            self._gallery_csv_sources.pop(source)
+            self._gallery_result_source = extended_target
+            self._set_annotation_source_path(extended_target, persist=True)
         self._gallery_result_csv_rows = []
         self._gallery_result_csv_fieldnames = []
         self._gallery_row_sources = {}
@@ -22638,7 +22723,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._lineage_repair_undo_stack.clear()
         self._lineage_columns_need_save = False
         self._refresh_lineage_repair_ui()
-        return len(changes), sum(map(len, additions.values())), len(deleted), None
+        return len(changes), sum(map(len, additions.values())), len(deleted), extended_target
 
     def _overwrite_multi_frame_source(
         self,
@@ -23109,6 +23194,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "Overwrite — update the imported CSV file(s) with your edits.\n\n"
             f"Suggested new filename:\n{default.name}"
         )
+        extended = self._extended_gt_save_path() if not location and frame_source is None else None
+        if extended is not None:
+            dialog.setInformativeText(
+                "Save New — save the extended lineage CSV and keep the imported file unchanged.\n\n"
+                "Overwrite — save all frames into the imported CSV, then update its frame range and filename:\n"
+                f"{extended.name}\n\nExisting cells and lineage are kept."
+            )
         if frame_source is not None and not location:
             frame = _frame_number_from_path(self.volume_paths[self.current_volume_index], self.current_volume_index)
             dialog.setText(f"Save only frame {frame}")
@@ -23174,7 +23266,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         match = re.search(r"pos\d+", str(self.volume_source_path or self.volume_path or ""), re.IGNORECASE)
         dataset = match.group().lower() if match else "dataset"
         source = next(iter(self._gallery_csv_sources))
-        default = source.with_name(source.stem + "_corrected.csv") if len(self._gallery_csv_sources) == 1 else source.parent / f"f{min(loaded_frames)}~{max(loaded_frames)}_{dataset}.csv"
+        default = self._extended_gt_save_path() or (source.with_name(source.stem + "_corrected.csv") if len(self._gallery_csv_sources) == 1 else source.parent / f"f{min(loaded_frames)}~{max(loaded_frames)}_{dataset}.csv")
         numbers = sorted(set(loaded_frames))
         if len(self._gallery_csv_sources) > 1 and any(b != a + 1 for a, b in zip(numbers, numbers[1:])):
             frame_label = "_".join(map(str, numbers)) if len(numbers) <= 6 else f"{len(numbers)}_selected_frames"
@@ -23247,7 +23339,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if answer != QtWidgets.QMessageBox.Yes:
                 return
         try:
-            overwritten, added, deleted, _full_copy = self._overwrite_multi_frame_source(
+            overwritten, added, deleted, renamed = self._overwrite_multi_frame_source(
                 modified
             )
         except (OSError, RuntimeError, ValueError) as exc:
@@ -23257,6 +23349,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self._finish_source_save("annotations")
         result_lines: list[str] = []
+        if renamed is not None:
+            result_lines.append(f"Updated frame range and renamed CSV to:\n{renamed}")
         result_lines.append(
             f"Updated {overwritten} row(s), added {added} row(s), and removed "
             f"{deleted} row(s) in source CSV."

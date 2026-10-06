@@ -19,6 +19,54 @@ from celluniverse_napari_app.manual_lineage import initialize_roots
 
 
 class SyncedLineageSaveTests(unittest.TestCase):
+    def test_auto_frame_extends_gt_links_saves_and_renames_repeatedly(self):
+        source = self.write("🎞️f1~2✅pos1_Lineage.csv", [self.row(1), self.row(2)])
+        self.editor.load_gallery_result_cells_csv(source)
+        self.editor.set_sequence_index(2)
+        detection = self.write("detect.csv", [self.row(3)])
+        self.assertEqual(self.editor._import_auto_detect_csv(detection), 1)
+        self.assertTrue(self.editor._editing_annotations())
+        self.assertEqual(len(self.editor._sequence_editable_cells_by_index[2]), 1)
+        self.assertFalse(self.editor._working_cells_by_index[2])
+        self.editor.synced_review_link(1, 0, 2, [0])
+        with patch.object(self.editor, "_multi_frame_save_timestamp", return_value="10052026.1500"):
+            target = self.editor._extended_gt_save_path()
+            self.assertEqual(target.name, "🎞️f1~3✅pos1_Lineage_10052026.1500.csv")
+            self.editor._overwrite_multi_frame_source([
+                c for cells in self.editor._modified_gallery_cells_by_index().values() for c in cells
+            ])
+        self.assertFalse(source.exists())
+        self.assertTrue(target.exists())
+        self.assertEqual(self.editor._gallery_result_source, target)
+        reloaded = result_cells_from_csv_for_sequence(target, self.editor.volume_paths, self.editor.z_display_scale())
+        self.assertEqual([i for i, _c in reloaded], [0, 1, 2])
+        self.assertEqual(reloaded[1][1].source_node_id, reloaded[2][1].source_node_id)
+        self.editor.cells[0].x = 8
+        self.editor._overwrite_multi_frame_source([self.editor.cells[0]])
+        self.assertIsNone(self.editor._extended_gt_save_path())
+
+    def test_detection_does_not_replace_existing_gt(self):
+        source = self.write("gt.csv", [self.row(1)])
+        self.editor.load_gallery_result_cells_csv(source)
+        gt = self.editor.cells[0]
+        self.editor._import_auto_detect_csv(self.write("detect.csv", [self.row(1, 2)]))
+        self.assertIs(self.editor._sequence_editable_cells_by_index[0][0], gt)
+        self.assertEqual(len(self.editor._working_cells_by_index[0]), 1)
+
+    def test_extension_rename_failure_restores_source_and_keeps_edits(self):
+        source = self.write("f1~2_pos1.csv", [self.row(1), self.row(2)])
+        before = source.read_bytes()
+        self.editor.load_gallery_result_cells_csv(source)
+        self.editor.set_sequence_index(2)
+        self.editor._import_auto_detect_csv(self.write("detect.csv", [self.row(3)]))
+        modified = [c for cells in self.editor._modified_gallery_cells_by_index().values() for c in cells]
+        with patch.object(Path, "rename", side_effect=OSError("rename failed")):
+            with self.assertRaisesRegex(OSError, "rename failed"):
+                self.editor._overwrite_multi_frame_source(modified)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(self.editor._gallery_result_source, source)
+        self.assertEqual(len(self.editor._sequence_editable_cells_by_index[2]), 1)
+
     def test_import_jumps_to_new_single_frame_and_keeps_previous_edits(self):
         self.editor.sequence_slider.setRange(0, 3)
         original = self.write("first.csv", [self.row(1)])
