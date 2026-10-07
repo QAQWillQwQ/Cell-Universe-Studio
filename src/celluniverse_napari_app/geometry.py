@@ -224,6 +224,37 @@ def make_cell_rings(
     return rings
 
 
+def make_cell_slice_contour(
+    cell: CellRecord, slice_position: float, *, axis: int = 0,
+    segments: int = 96, layer_scale_zyx=(1.0, 1.0, 1.0),
+) -> np.ndarray | None:
+    """Exact ellipsoid/plane intersection in raw ZYX, including physical rotation."""
+    scale = np.asarray(layer_scale_zyx, dtype=float)[-3:][::-1]
+    if np.any(scale <= 0) or not np.all(np.isfinite(scale)):
+        scale = np.ones(3)
+    radii = np.maximum(1.0, [cell.a, cell.b, cell.c])
+    transform = (rotation_matrix(cell).astype(float) * (scale * radii)) / scale[:, None]
+    inverse = np.linalg.inv(transform)
+    quadratic = (inverse.T @ inverse)[::-1, ::-1]
+    center = np.asarray([cell.z, cell.y, cell.x], dtype=float)
+    axes = [i for i in range(3) if i != axis]
+    distance = float(slice_position) - center[axis]
+    matrix = quadratic[np.ix_(axes, axes)]
+    linear = quadratic[axes, axis] * distance
+    offset = -np.linalg.solve(matrix, linear)
+    extent = 1.0 - quadratic[axis, axis] * distance**2 - linear @ offset
+    if extent <= 1e-12:
+        return None  # Outside or tangent: no finite-area contour.
+    values, vectors = np.linalg.eigh(matrix)
+    angles = np.linspace(0, 2 * np.pi, segments + 1)
+    ellipse = np.column_stack((np.cos(angles), np.sin(angles)))
+    ellipse = (ellipse * np.sqrt(extent / values)) @ vectors.T + offset
+    points = np.tile(center, (segments + 1, 1))
+    points[:, axis] = slice_position
+    points[:, axes] += ellipse
+    return points.astype(np.float32)
+
+
 def make_all_rings(
     cells: list[CellRecord],
     segments: int = 96,

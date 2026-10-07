@@ -38,6 +38,7 @@ from .biohub_best_runtime import (
     locate_frozen_best_frame,
 )
 from .geometry import (
+    make_cell_slice_contour,
     make_cell_rings,
     physical_ellipsoid_to_raw_coordinates,
     recalibrate_raw_ellipsoid,
@@ -12462,6 +12463,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _on_napari_current_step_changed(self, event=None) -> None:
         self._sync_slice_slider_from_napari()
+        self._sync_ellipsoid_slice_outlines()
         if (
             self._syncing_sequence_step
             or self._sequence_dataset_loading
@@ -19190,6 +19192,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         if self.napari_viewer is None:
             return
+        self._sync_ellipsoid_slice_outlines()
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is None:
             return
@@ -19251,6 +19254,64 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
             if not slicing:
                 self._apply_fine_shape_opacity_to_layer()
+
+    def _sync_ellipsoid_slice_outlines(self) -> None:
+        """Update only lightweight slice paths, never the TIFF or 3D meshes."""
+        if getattr(self, "_syncing_slice_outlines", False):
+            return
+        self._syncing_slice_outlines = True
+        try:
+            self._sync_ellipsoid_slice_outlines_impl()
+        finally:
+            self._syncing_slice_outlines = False
+
+    def _sync_ellipsoid_slice_outlines_impl(self) -> None:
+        viewer = self.napari_viewer
+        if viewer is None:
+            return
+        name = "ellipsoid slice outlines"
+        dims = viewer.dims
+        if dims.ndisplay != 2:
+            self._slice_outline_fingerprint = None
+            if name in viewer.layers:
+                viewer.layers[name].visible = False
+            return
+        spatial_start = dims.ndim - 3
+        hidden = [i for i in dims.not_displayed if i >= spatial_start]
+        if len(hidden) != 1:
+            return
+        axis = hidden[0] - spatial_start
+        scale = self._layer_scale()
+        position = float(dims.point[hidden[0]]) / scale[axis]
+        sources = []
+        if self.ellipsoid_visibility_button.isChecked():
+            sources.extend(self.cells)
+        elif self._selected_shell_visible() and self.selected_cell is not None:
+            sources.append(self.selected_cell)
+        inactive = self._working_cells_by_index if self._editing_annotations() else self._sequence_editable_cells_by_index
+        if self.ellipsoid_visibility_button.isChecked() and (self._editing_annotations() or self._gt_annotation_visible):
+            sources.extend(inactive.get(self.current_volume_index, []))
+        fingerprint = (axis, position, tuple(scale), self.current_volume_index,
+            self._fine_shape_contour_width, self._fine_shape_contour_opacity,
+            tuple((self._gallery_ring_fingerprint(c), self._rgba_for_ellipsoid_shell(c, alpha=1.0)) for c in sources))
+        if fingerprint == getattr(self, "_slice_outline_fingerprint", None) and name in viewer.layers:
+            return
+        self._slice_outline_fingerprint = fingerprint
+        paths, colors = [], []
+        for cell in sources:
+            path = make_cell_slice_contour(cell, position, axis=axis, layer_scale_zyx=scale)
+            if path is not None:
+                paths.append(path)
+                colors.append(self._rgba_for_ellipsoid_shell(cell, alpha=1.0))
+        if not paths:
+            if name in viewer.layers:
+                viewer.layers[name].visible = False
+            return
+        self._replace_shapes_layer(name, paths, colors, scale,
+            edge_width=float(self._fine_shape_contour_width),
+            opacity=float(self._fine_shape_contour_opacity))
+        viewer.layers[name].editable = False
+        viewer.layers[name].visible = True
 
     def _update_napari_dimension_controls(self, event=None) -> bool:
         """Use Studio's compact Z slice bar instead of duplicate native axes."""
@@ -20187,6 +20248,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # path a detection run comes down, and it rebuilds the center layers.
         self._apply_diagnostic_center_style()
 
+        self._sync_ellipsoid_slice_outlines()
+
     def _sync_inactive_cell_source(self, scale: tuple[float, float, float]) -> None:
         """Draw the other source as a reference, never as editable handles."""
         editing_gt = self._editing_annotations()
@@ -20975,6 +21038,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._set_layer_attr_if_changed(ring_layer, "opacity", self.ellipsoid_opacity.value())
             self._sync_selected_axis_layer(scale)
 
+            self._sync_ellipsoid_slice_outlines()
             self._apply_napari_interaction_mode()
             self._raise_interaction_point_layers()
         except Exception as exc:
@@ -21170,6 +21234,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     rings_per_axis=rings_per_axis,
                     update_style=False,
                 )
+                self._sync_ellipsoid_slice_outlines()
             except Exception as exc:
                 self._log_napari_error("_refresh_selected_ellipsoid_feedback", exc)
             return
@@ -21179,6 +21244,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         scale = self._layer_scale()
         self._sync_selected_ring_layer(scale)
         self._sync_selected_axis_layer(scale)
+        self._sync_ellipsoid_slice_outlines()
         self._raise_interaction_point_layers()
 
     def _attach_control_layer_drag_callback(self, layer) -> None:
