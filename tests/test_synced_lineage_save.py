@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
+os.environ.setdefault("CELL_GENESIS_DISABLE_GLASS", "1")
 
 import numpy as np
 from qtpy import QtCore, QtWidgets
@@ -20,15 +21,19 @@ from celluniverse_napari_app.manual_lineage import initialize_roots
 
 class SyncedLineageSaveTests(unittest.TestCase):
     def test_auto_frame_extends_gt_links_saves_and_renames_repeatedly(self):
+        self.editor.volume_source_path = self.root / "pos1"
         source = self.write("🎞️f1~2✅pos1_Lineage.csv", [self.row(1), self.row(2)])
         self.editor.load_gallery_result_cells_csv(source)
         self.editor.set_sequence_index(2)
         detection = self.write("detect.csv", [self.row(3)])
         self.assertEqual(self.editor._import_auto_detect_csv(detection), 1)
+        self.assertFalse(self.editor._editing_annotations())
+        self.assertFalse(self.editor._sequence_editable_cells_by_index.get(2))
+        self.assertEqual(len(self.editor._working_cells_by_index[2]), 1)
+        self.editor.synced_review_link(1, 0, 2, [0])
         self.assertTrue(self.editor._editing_annotations())
         self.assertEqual(len(self.editor._sequence_editable_cells_by_index[2]), 1)
         self.assertFalse(self.editor._working_cells_by_index[2])
-        self.editor.synced_review_link(1, 0, 2, [0])
         with patch.object(self.editor, "_multi_frame_save_timestamp", return_value="10052026.1500"):
             target = self.editor._extended_gt_save_path()
             self.assertEqual(target.name, "🎞️f1~3✅pos1_Lineage_10052026.1500.csv")
@@ -59,6 +64,7 @@ class SyncedLineageSaveTests(unittest.TestCase):
         self.editor.load_gallery_result_cells_csv(source)
         self.editor.set_sequence_index(2)
         self.editor._import_auto_detect_csv(self.write("detect.csv", [self.row(3)]))
+        self.editor.synced_review_link(1, 0, 2, [0])
         modified = [c for cells in self.editor._modified_gallery_cells_by_index().values() for c in cells]
         with patch.object(Path, "rename", side_effect=OSError("rename failed")):
             with self.assertRaisesRegex(OSError, "rename failed"):
@@ -217,13 +223,18 @@ class SyncedLineageSaveTests(unittest.TestCase):
 
     def test_no_saves_binary_names_aliases_link_flags_and_family_color(self):
         paths = self.imported_pair(aliases=True)
+        second_original = self.two.read_bytes()
         before_geometry = [self.editor._gallery_cell_geometry(cell) for _i, cell in self.editor._gallery_result_cells]
         mother = self.editor._sequence_editable_cells_by_index[0][0]
         self.assertTrue(mother.name.endswith("_001_1"))
         self.editor.synced_review_link(0, 0, 1, [0, 1])
         expected_names = [mother.name, mother.name + "0", mother.name + "1"]
         self.save_no()
-        saved = [row for path in paths for row in self.read(path)[1]]
+        target = self.editor._gallery_result_source
+        self.assertFalse(self.one.exists())
+        self.assertEqual(self.two.read_bytes(), second_original)
+        self.assertTrue(target.name.startswith("🎞️f1~2✅pos0_Lineage_"))
+        saved = self.read(target)[1]
         self.assertEqual([row["name"] for row in saved], expected_names)
         for row, name in zip(saved, expected_names):
             self.assertEqual(row["cellName"], name)
@@ -237,7 +248,7 @@ class SyncedLineageSaveTests(unittest.TestCase):
         self.assertEqual([row["parent_name"] for row in saved], ["", mother.name, mother.name])
         self.assertEqual(len({row["lineageColor"] for row in saved}), 1)
         self.assertEqual(saved[0]["note"], "mother extra value")
-        restored = [cell for path in paths for _i, cell in result_cells_from_csv_for_sequence(path, self.editor.volume_paths, 7)]
+        restored = [cell for _i, cell in result_cells_from_csv_for_sequence(target, self.editor.volume_paths, 7)]
         self.assertTrue(all(cell.manual_lineage_linked for cell in restored))
         self.assertEqual([cell.name for cell in restored], expected_names)
         for cell, geometry in zip(restored, before_geometry):
@@ -257,7 +268,7 @@ class SyncedLineageSaveTests(unittest.TestCase):
         self.assertEqual(self.editor._gallery_cell_geometry(mother), tuple(before[key] for key in ("x", "y", "z", "a", "b", "c", "theta_x", "theta_y", "theta_z")))
         self.assertIn(mother, self.editor._modified_gallery_cells())
         self.save_no()
-        self.assertEqual(self.read(self.one)[1][0]["manualLineageLinked"], "1")
+        self.assertEqual(self.read(self.editor._gallery_result_source)[1][0]["manualLineageLinked"], "1")
 
     def test_yes_merge_adopts_new_source_and_future_save_leaves_originals_alone(self):
         paths = self.imported_pair()
@@ -267,7 +278,7 @@ class SyncedLineageSaveTests(unittest.TestCase):
         with patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]), patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)) as chooser, patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error:
             self.editor.save_synced_review_csv()
         error.assert_not_called()
-        self.assertIn("f1~2_pos0.csv", str(chooser.call_args))
+        self.assertTrue(chooser.call_args.args[3].name.startswith("🎞️f1~2✅pos0_Lineage_"))
         self.assertEqual([path.read_bytes() for path in paths], originals)
         self.assertEqual(list(self.editor._gallery_csv_sources), [target])
         self.assertEqual(self.editor._gallery_result_source, target)
@@ -384,7 +395,7 @@ class SyncedLineageSaveTests(unittest.TestCase):
                 self.assertEqual(getattr(cell, key), before[key])
             np.testing.assert_allclose(cell.lineage_color_rgb, before["lineage_color_rgb"])
         self.save_no()
-        self.assertTrue(all(row["manualLineageLinked"] == "1" for path in (self.one, self.two) for row in self.read(path)[1]))
+        self.assertTrue(all(row["manualLineageLinked"] == "1" for row in self.read(self.editor._gallery_result_source)[1]))
 
 
 if __name__ == "__main__":

@@ -6377,6 +6377,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._lineage_columns_need_save = False
         self._sequence_editable_cells_by_index: dict[int, list[ManualCell]] = {}
         self._sequence_selected_cell_by_index: dict[int, int] = {}
+        self._gt_link_edges: set[tuple[int, int]] = set()
+        self._promoted_working_indices: set[int] = set()
         self._gallery_ring_cache_by_index: dict[
             int,
             tuple[
@@ -8494,13 +8496,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
             else {}
         )
         deleted_gt_rows = len(self._gallery_deleted_source_rows)
+        deleted_working_cells = 0
+        for index, cells in dirty_working_frames.items():
+            try:
+                saved = json.loads(self._working_saved_fingerprints.get(index, "[]"))
+                deleted_working_cells += max(0, len(saved) - len(cells))
+            except (TypeError, ValueError):
+                pass
+        deleted_cells = deleted_gt_rows + deleted_working_cells
         changed_cell_count = sum(map(len, dirty_working_frames.values())) + sum(
             map(len, modified_gt_by_frame.values())
         )
         changed_frame_count = len(
             set(dirty_working_frames).union(modified_gt_by_frame)
         )
-        if not changed_cell_count and not deleted_gt_rows:
+        pending_links = len(self._gt_link_edges) if self._lineage_columns_need_save else 0
+        if pending_links:
+            changed_frame_count = len(set(dirty_working_frames).union(modified_gt_by_frame,
+                (i for edge in self._gt_link_edges for i in edge)))
+        if not changed_cell_count and not deleted_cells and not pending_links:
             return None
         display = {
             "colormap": self.colormap_combo.currentText(),
@@ -8564,10 +8578,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "gallery_deleted_source_rows": sorted(self._gallery_deleted_source_rows),
             "lineage_repair_messages": list(self._lineage_repair_messages),
             "manual_lineage_mode": self._manual_lineage_mode,
+            "gt_link_edges": sorted(self._gt_link_edges),
+            "promoted_working_indices": sorted(self._promoted_working_indices),
             "recovery_changes": {
                 "editable_cells": changed_cell_count,
-                "deleted_cells": deleted_gt_rows,
+                "deleted_cells": deleted_cells,
                 "edited_frames": changed_frame_count,
+                **({"frame_links": pending_links} if pending_links else {}),
             },
         }
 
@@ -8584,9 +8601,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "deleted_cells": max(0, int(changes.get("deleted_cells", 0))),
                     "edited_frames": max(0, int(changes.get("edited_frames", 0))),
                 }
+                frame_links = max(0, int(changes.get("frame_links", 0)))
             except (TypeError, ValueError):
                 return None
-            return summary if summary["editable_cells"] or summary["deleted_cells"] else None
+            if frame_links:
+                summary["frame_links"] = frame_links
+            return summary if summary["editable_cells"] or summary["deleted_cells"] or frame_links else None
 
         # Version 1 stored every visited frame, including empty frames and
         # already-saved Auto Detect results. Only a current cell list or a
@@ -8837,6 +8857,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             change_text = f"{summary['editable_cells']} unsaved editable cell(s)"
             if summary["deleted_cells"]:
                 change_text += f" and {summary['deleted_cells']} unsaved deletion(s)"
+            if summary.get("frame_links"):
+                change_text += f" and {summary['frame_links']} unsaved frame link(s)"
             dialog.setInformativeText(
                 f"Saved {saved_at}. It contains {change_text} across "
                 f"{summary['edited_frames']} edited frame(s), with their 3D geometry and TIFF location."
@@ -9091,6 +9113,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     pass
                 self._working_saved_fingerprints[int(index)] = fingerprint
             self._editing_source = payload.get("editing_source")
+            self._gt_link_edges = {tuple(map(int, edge)) for edge in payload.get("gt_link_edges", [])}
+            self._promoted_working_indices = set(map(int, payload.get("promoted_working_indices", [])))
             if self._gallery_result_source is None or self._editing_source == "working":
                 self._editing_source = "working"
                 self.cells = restored_cells
@@ -10514,29 +10538,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self.volume_paths or self._sequence_store is None:
             QtWidgets.QMessageBox.information(self, "Open a TIFF sequence", "Open the dataset TIFF sequence first, then import its GT CSV files.")
             return
-        from .manual_lineage import initialize_roots
         from .synced_review import SynchronizedReviewWindow
 
         self._stop_sequence_playback()
         self._store_sequence_editable_cells()
-        self._extend_gt_with_working_frames()
-        if self._editing_annotations():
-            self._push_lineage_repair_undo()
+        if self._gallery_result_source is not None:
             try:
                 self._validate_annotation_node_sources()
-                result = initialize_roots(self._sequence_editable_cells_by_index)
             except ValueError as exc:
-                self._lineage_repair_undo_stack.pop()
                 QtWidgets.QMessageBox.warning(self, "Cannot prepare lineage", str(exc))
                 return
             self._manual_lineage_mode = True
             self._gallery_lineage_editable = True
-            if result.changed:
-                self._lineage_columns_need_save = True
-                self._mark_initializer_dirty()
-            else:
-                self._lineage_repair_undo_stack.pop()
-            self._refresh_synced_lineage_state()
+            self._refresh_lineage_repair_ui()
         if self._synced_review_window is not None:
             self._synced_review_window.close()
         window = SynchronizedReviewWindow(self, pane_count)
@@ -10545,45 +10559,61 @@ class InitialStateBuilder(QtWidgets.QWidget):
         window.destroyed.connect(lambda: setattr(self, "_synced_review_window", None) if self._synced_review_window is window else None)
         window.open_fullscreen()
 
-    def _extend_gt_with_working_frames(self) -> None:
-        """Move unannotated working frames into GT, without replacing any GT."""
-        if self._gallery_result_source is None:
-            return
-        self._store_sequence_editable_cells()
-        moved = False
-        used_nodes = {c.source_node_id or c.name for frame_cells in self._sequence_editable_cells_by_index.values() for c in frame_cells}
-        for index, cells in list(self._working_cells_by_index.items()):
-            if not cells or self._sequence_editable_cells_by_index.get(index):
+    def _review_cells_by_index(self) -> dict[int, list[ManualCell]]:
+        """A view of both sources; opening review never promotes detections to GT."""
+        result = {i: cells for i, cells in self._working_cells_by_index.items() if cells}
+        result.update({i: cells for i, cells in self._sequence_editable_cells_by_index.items() if cells})
+        return result
+
+    def _frame_has_gt_annotations(self, index: int) -> bool:
+        # A deleted final cell is still an editable GT frame until saved.
+        return self._gallery_result_source is not None and (
+            bool(self._sequence_editable_cells_by_index.get(index))
+            or index in self._promoted_working_indices
+            or index in self._gallery_source_row_frame_index.values()
+            or index in self._empty_gt_source_frames.values())
+
+    def _lineage_save_component(self, index: int | None = None, *, require_gt: bool = True) -> set[int]:
+        index = self.current_volume_index if index is None else int(index)
+        graph: dict[int, set[int]] = {}
+        def connect(a, b):
+            graph.setdefault(a, set()).add(b)
+            graph.setdefault(b, set()).add(a)
+        for source in self._gallery_csv_sources:
+            frames = sorted({self._gallery_source_row_frame_index[row]
+                for row, (owner, _local) in self._gallery_row_sources.items()
+                if owner == source and row in self._gallery_source_row_frame_index})
+            for a, b in zip(frames, frames[1:]):
+                if _frame_number_from_path(self.volume_paths[b], b) == _frame_number_from_path(self.volume_paths[a], a) + 1:
+                    connect(a, b)
+        for a, b in self._gt_link_edges:
+            connect(a, b)
+        component, pending = set(), [index]
+        while pending:
+            current = pending.pop()
+            if current in component:
                 continue
-            for cell in cells:
-                cell.frame = _frame_number_from_path(self.volume_paths[index], index)
-                cell.source_csv_row = cell.source_template_csv_row = -1
-                # Detector IDs can repeat on every run. A new frame starts
-                # with independent nodes until the user explicitly links it.
-                base = f"{self.volume_paths[index].stem}_{cell.name}"
-                node, suffix = base, 2
-                while node in used_nodes:
-                    node = f"{base}_{suffix}"
-                    suffix += 1
-                cell.source_node_id = node
-                cell.source_parent_id = cell.lineage_root_id = ""
-                cell.manual_lineage_linked = False
-                used_nodes.add(node)
-            self._sequence_editable_cells_by_index[index] = cells
-            self._working_cells_by_index[index] = []
-            moved = True
-        if moved:
-            # Avoid storing the old working list back during the source switch.
-            if not self._editing_annotations():
-                self.cells = self._working_cells_by_index.get(self.current_volume_index, [])
-            self._switch_editing_source("annotations")
-            self._gallery_result_cells = [(i, c) for i, cells in self._sequence_editable_cells_by_index.items() for c in cells]
-            self._gallery_result_frame_indices = tuple(sorted(i for i, cells in self._sequence_editable_cells_by_index.items() if cells))
-            self._update_annotation_source_status()
-            self._refresh_multi_frame_save_visibility()
-            if self._synced_review_window is not None:
-                self._synced_review_window.refresh_cells()
-            self._mark_initializer_dirty(immediate=True)
+            component.add(current)
+            pending.extend(graph.get(current, ()))
+        imported_frames = set(self._gallery_source_row_frame_index.values()) | set(self._empty_gt_source_frames.values())
+        return component if not require_gt or component & imported_frames else set()
+
+    def _promote_linked_working_frames(self, index: int) -> None:
+        component = self._lineage_save_component(index)
+        if not any(self._sequence_editable_cells_by_index.get(i) for i in component):
+            return
+        for i in component:
+            cells = self._working_cells_by_index.get(i, [])
+            if cells and not self._sequence_editable_cells_by_index.get(i):
+                self._sequence_editable_cells_by_index[i] = cells
+                self._working_cells_by_index[i] = []
+                self._promoted_working_indices.add(i)
+        # self.cells may still reference a working list just transferred.
+        self._editing_source = "annotations" if self._frame_has_gt_annotations(self.current_volume_index) else "working"
+        self._load_sequence_editable_cells(self.current_volume_index)
+        self._refresh_editing_source_controls()
+        self._refresh_multi_frame_save_visibility()
+        self._update_annotation_source_status()
 
     def _refresh_synced_lineage_state(self) -> None:
         self._gallery_result_cells = [(i, cell) for i, cells in self._sequence_editable_cells_by_index.items() for cell in cells]
@@ -10607,18 +10637,31 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if mother_number is not None and child_number is not None and child_number != mother_number + 1:
             raise ValueError("Only adjacent TIFF frames can be linked; missing or duplicate frame numbers cannot be skipped.")
         self._store_sequence_editable_cells()
-        sequence = {positions[index]: cells for index, cells in self._sequence_editable_cells_by_index.items() if index in positions}
+        sequence = {positions[index]: cells for index, cells in self._review_cells_by_index().items() if index in positions}
         return order, positions, sequence
 
     def synced_review_link(self, mother_frame: int, mother_index: int, child_frame: int, child_indices: list[int]):
         from .manual_lineage import link_cells
         order, positions, sequence = self._adjacent_review_sequence(mother_frame, child_frame)
-        return self._apply_review_lineage_edit(lambda: link_cells(sequence, positions[mother_frame], mother_index, positions[child_frame], child_indices), order)
+        scope = self._lineage_save_component(mother_frame, require_gt=False) | self._lineage_save_component(child_frame, require_gt=False)
+        sequence = {positions[i]: sequence[positions[i]] for i in scope if positions[i] in sequence}
+        def operation():
+            result = link_cells(sequence, positions[mother_frame], mother_index, positions[child_frame], child_indices)
+            # An explicit successful Link also joins two CSV sources when
+            # their track IDs already match, without touching other frames.
+            edge = (mother_frame, child_frame)
+            new_edge = edge not in self._gt_link_edges
+            self._gt_link_edges.add(edge)
+            self._promote_linked_working_frames(mother_frame)
+            if new_edge and not result.changed:
+                result = replace(result, changed=True)
+            return result
+        return self._apply_review_lineage_edit(operation, order, scope={mother_frame, child_frame})
 
     def annotate_review_objects(self, selected, *, category=None, description=None):
         """Apply one explicit batch edit and persist its recovery immediately."""
         self._store_sequence_editable_cells()
-        grouped = self._sequence_editable_cells_by_index if self._editing_annotations() else self._working_cells_by_index
+        grouped = self._review_cells_by_index()
         targets = []
         for frame, index in dict.fromkeys(selected):
             cells = grouped.get(frame, [])
@@ -10630,11 +10673,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not any((category is not None and cell.object_category != category.strip()) or
                    (description is not None and cell.description != description) for cell in targets):
             return False
-        if self._editing_annotations():
-            self._push_lineage_repair_undo()
-        else:
-            self._working_undo_stack.append({"batch": {f: copy.deepcopy(grouped[f]) for f, _ in selected}})
-            del self._working_undo_stack[:-12]
+        self._push_lineage_repair_undo()
+        self._lineage_repair_undo_stack[-1]["scope"] = {frame for frame, _ in selected}
         for cell in targets:
             if category is not None:
                 cell.object_category = category.strip()
@@ -10650,7 +10690,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def label_review_objects(self, selected, label, remove=False):
         self._store_sequence_editable_cells()
-        grouped = self._sequence_editable_cells_by_index if self._editing_annotations() else self._working_cells_by_index
+        grouped = self._review_cells_by_index()
         targets = []
         for frame, index in dict.fromkeys(selected):
             cells = grouped.get(frame, [])
@@ -10666,12 +10706,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         trial = copy.deepcopy(targets)
         if not apply_cell_label(trial, label, remove=remove):
             return False
-        if self._editing_annotations():
-            self._push_lineage_repair_undo()
-        else:
-            frames = {frame for frame, _ in selected}
-            self._working_undo_stack.append({"batch": {f: copy.deepcopy(grouped[f]) for f in frames}})
-            del self._working_undo_stack[:-12]
+        self._push_lineage_repair_undo()
+        self._lineage_repair_undo_stack[-1]["scope"] = {frame for frame, _ in selected}
         for cell, edited in zip(targets, trial):
             cell.cell_labels, cell.label_pair_id = edited.cell_labels, edited.label_pair_id
         if self._editing_annotations():
@@ -10742,7 +10778,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._store_sequence_editable_cells()
         return self._apply_review_lineage_edit(lambda: detach_branch(self._sequence_editable_cells_by_index, frame, index))
 
-    def _apply_review_lineage_edit(self, operation, order=None):
+    def _apply_review_lineage_edit(self, operation, order=None, *, scope=()):
         self._push_lineage_repair_undo()
         try:
             result = operation()
@@ -10754,6 +10790,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not result.changed:
             self._lineage_repair_undo_stack.pop()
             return result
+        snapshot = self._lineage_repair_undo_stack[-1]
+        snapshot["scope"] = set(scope) | {frame for frame, _ in result.changed_cells} | (self._promoted_working_indices ^ snapshot["promoted"])
+        snapshot["changed_edges"] = self._gt_link_edges ^ snapshot["gt_link_edges"]
         self._manual_lineage_mode = self._gallery_lineage_editable = True
         self._lineage_columns_need_save = True
         self._lineage_repair_messages.append(result.message)
@@ -10763,11 +10802,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return result
 
     def undo_synced_review_link(self) -> None:
-        self.undo_last_lineage_repair()
-        if self._editing_annotations():
-            self._lineage_columns_need_save = True
-            self._refresh_synced_lineage_state()
-            self._mark_initializer_dirty(immediate=True)
+        if self._lineage_repair_undo_stack and "working" in self._lineage_repair_undo_stack[-1]:
+            snapshot = self._lineage_repair_undo_stack.pop()
+            self._restore_lineage_repair_snapshot(snapshot)
+        else:
+            self.undo_last_lineage_repair()
 
     def edit_synced_review_frame(self, frame: int, index: int = 0) -> None:
         review = self._synced_review_window
@@ -11269,7 +11308,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # All validation above is deliberately read-only. Preserve the current
         # usable GT if the newly chosen folder belongs to another dataset.
         if self._gallery_result_source is not None:
-            self._unload_annotation_source()
+            if not self._unload_annotation_source():
+                return 0
         elif len(self._gallery_gt_points_tzyx):
             self._clear_gallery_ground_truth()
         self._clear_segmentation_ground_truth()
@@ -11626,6 +11666,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._lineage_columns_need_save = False
         self._sequence_editable_cells_by_index = {}
         self._sequence_selected_cell_by_index = {}
+        self._gt_link_edges.clear()
+        self._promoted_working_indices.clear()
         self._gallery_ring_cache_by_index = {}
         self._refresh_multi_frame_save_visibility()
         self._refresh_gt_visibility_button()
@@ -12260,6 +12302,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     self._remove_napari_layer(name)
             self._inactive_source_fingerprint = None
             self.current_volume_index = target
+            self._editing_source = "annotations" if self._frame_has_gt_annotations(target) else "working"
+            self._refresh_editing_source_controls()
             self.volume_path = self.volume_paths[target]
             self.frame_spin.setValue(_frame_number_from_path(self.volume_path, target))
             self._cached_base.clear()
@@ -12267,6 +12311,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for spin, maximum in ((self.x_spin, x - 1), (self.y_spin, y - 1), (self.z_spin, z - 1)):
                 spin.setMaximum(max(1, maximum))
             self._load_sequence_editable_cells(target)
+            self._refresh_multi_frame_save_visibility()
         elif (
             self._gallery_result_source is not None
             and self.cells is not self._sequence_editable_cells_by_index.get(target)
@@ -12858,9 +12903,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.settings.sync()
         self._update_annotation_source_status()
 
-    def _unload_annotation_source(self, *, clear_saved_path: bool = True) -> None:
+    def _unload_annotation_source(self, *, clear_saved_path: bool = True) -> bool:
         """Discard the old GT only when its CSV is replaced or dataset changes."""
 
+        if not self._prepare_gt_unload():
+            if self._gallery_result_source is not None:
+                self._set_annotation_source_path(self._gallery_result_source, persist=True)
+            return False
         self._stop_sequence_playback(restore_full=False)
         self._store_sequence_editable_cells()
         self._clear_gallery_result_cells()
@@ -12886,6 +12935,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sync_napari()
         if self._synced_review_window is not None:
             self._synced_review_window.refresh_cells()
+        return True
 
     def clear_annotations(self) -> None:
         comparison = getattr(self, '_gt_comparison_window', None)
@@ -12893,16 +12943,77 @@ class InitialStateBuilder(QtWidgets.QWidget):
             comparison.raise_()
             comparison.status.setText('Select CSV files or frame rows, then Remove selected from view. Editor edits and local files are kept.')
             return
-        answer = QtWidgets.QMessageBox.question(
-            self, "Clear imported annotations",
-            "Unload imported annotations and their unsaved GT edits?\n"
-            "Auto Detect and manual cells are kept. No CSV files are deleted.",
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
-            QtWidgets.QMessageBox.Cancel,
-        )
-        if answer == QtWidgets.QMessageBox.Yes:
-            self._unload_annotation_source()
+        if self._unload_annotation_source():
             self._mark_initializer_dirty()
+
+    def _prepare_gt_unload(self) -> bool:
+        """Use the same protection for Clear, path edits and source replacement."""
+        self._store_sequence_editable_cells()
+        conflicts = self._promoted_working_indices.intersection(i for i, cells in self._working_cells_by_index.items() if cells)
+        if conflicts:
+            frames = ", ".join(str(_frame_number_from_path(self.volume_paths[i], i)) for i in sorted(conflicts))
+            QtWidgets.QMessageBox.warning(self, "Two result versions need saving", f"Frames {frames} contain both linked detection edits and a separate working result. Save these versions before unloading GT. Nothing was cleared; local CSV files are unchanged.")
+            return False
+        discarded = {i: cells for i, cells in self._sequence_editable_cells_by_index.items()
+                     if i not in self._promoted_working_indices}
+        if not self._confirm_cleanup_scope("Unload GT annotations", discarded, lineage_edges=self._gt_link_edges):
+            return False
+        if not self._backup_before_cleanup():
+            return False
+        # Unsaved detectors remain working data even when a link temporarily
+        # made them part of a GT save component. Unloading GT never deletes them.
+        for i in self._promoted_working_indices:
+            cells = self._sequence_editable_cells_by_index.get(i, [])
+            for cell in cells:
+                cell.source_csv_row = cell.source_template_csv_row = -1
+                cell.source_parent_id = cell.lineage_root_id = ""
+                cell.manual_lineage_linked = False
+            self._working_cells_by_index[i] = cells
+        return True
+
+    def _confirm_cleanup_scope(self, action, cells_by_index, *, lineage_edges=()) -> bool:
+        """Ask only about unsaved content that this action will actually remove."""
+        modified = self._modified_gallery_cells_by_index() if self._gallery_result_source is not None else {}
+        lines = []
+        for i, cells in sorted(cells_by_index.items()):
+            if i in self._sequence_editable_cells_by_index and cells is self._sequence_editable_cells_by_index[i]:
+                dirty = modified.get(i, [])
+            else:
+                full = self._working_cells_by_index.get(i, cells)
+                dirty = cells if self._working_frame_fingerprint(full) != self._working_saved_fingerprints.get(i, "[]") else []
+            if dirty:
+                frame = _frame_number_from_path(self.volume_paths[i], i)
+                labels = sum(bool(c.cell_labels or c.object_category or c.description) for c in dirty)
+                links = sum(bool(c.manual_lineage_linked) for c in dirty)
+                lines.append(f"Frame {frame}: {len(dirty)} unsaved cell(s), {labels} labeled/described, {links} linked.")
+        deletions = [row for row in self._gallery_deleted_source_rows
+                     if self._gallery_source_row_frame_index.get(row) in cells_by_index]
+        if deletions:
+            lines.append(f"{len(deletions)} unsaved cell deletion(s).")
+        edges = list(lineage_edges) if self._lineage_columns_need_save else []
+        if edges:
+            lines.append(f"{len(edges)} unsaved frame link(s) will be detached.")
+        if not lines:
+            return True
+        dataset = self.volume_source_path or self.volume_path or "Current dataset"
+        answer = QtWidgets.QMessageBox.warning(self, "Unsaved edits", f"{action}\nDataset: {dataset}\n\n" + "\n".join(lines)
+            + "\n\nA recovery snapshot will be kept before clearing. Local CSV files are not deleted. Continue?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel)
+        return answer == QtWidgets.QMessageBox.Yes
+
+    def _backup_before_cleanup(self) -> bool:
+        payload = self._initializer_recovery_payload()
+        if payload is None:
+            return True
+        path = self._initializer_recovery_path()
+        backup = path.with_name(f"{path.stem}_before_clear_{time.time_ns()}.json")
+        try:
+            self._atomic_write_bytes(backup, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        except OSError as exc:
+            QtWidgets.QMessageBox.critical(self, "Cannot protect unsaved edits", f"{exc}\nNothing was cleared. Save your edits before trying again.")
+            return False
+        self._append_auto_log(f"Protected edits before cleanup: {backup}")
+        return True
 
     def close_annotation_source(self) -> None:
         """Toggle GT drawing without unloading its CSV data or unsaved edits."""
@@ -13086,7 +13197,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if len(self._gallery_gt_points_tzyx):
                 self._clear_gallery_ground_truth()
             if self._gallery_result_source is not None:
-                self._unload_annotation_source()
+                if not self._unload_annotation_source():
+                    return
             self._set_annotation_source_path(chosen_path, persist=True)
             if chosen_path.suffix.lower() == ".csv":
                 try:
@@ -14891,6 +15003,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 name=name,
                 frame=frame,
                 category="mature",
+                source_node_id=f"{self.volume_paths[self.current_volume_index].stem}_{name}" if self.volume_paths else f"f{frame}_{name}",
                 x=self._float_from_row(row, ("x",), 0.0),
                 y=self._float_from_row(row, ("y",), 0.0),
                 z=self._float_from_row(row, ("z",), 0.0),
@@ -14920,6 +15033,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         # Only commit the workspace switch after the whole result parsed.
         # Imported GT lives in its own per-frame map, even at the same frame.
+        doomed = [cell for cell in working if self._is_auto_detected_cell(cell)]
+        if doomed and (not self._confirm_cleanup_scope("Replace previous Auto Detect results", {self.current_volume_index: doomed}) or not self._backup_before_cleanup()):
+            self._append_auto_log(f"Previous detection edits kept. New results remain available in {path}.")
+            return 0
         self._switch_editing_source("working")
         self.cells = [cell for cell in self.cells if not self._is_auto_detected_cell(cell)]
         start_index = len(self.cells)
@@ -14927,7 +15044,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             cell.order = start_index + offset + 1
         self.cells.extend(imported)
         self._store_sequence_editable_cells()
-        self._extend_gt_with_working_frames()
         self._mark_background_rings_dirty()
         self._reload_list(select=start_index if imported else min(self.selected_index, len(self.cells) - 1), refresh=False)
         self._append_auto_log(
@@ -15517,6 +15633,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._store_sequence_editable_cells()
         working = self._working_cells_by_index.get(self.current_volume_index, [])
+        doomed = [cell for cell in working if self._is_auto_detected_cell(cell)]
+        if doomed and not self._confirm_cleanup_scope("Clean Auto Detect results", {self.current_volume_index: doomed}):
+            return
+        if doomed and not self._backup_before_cleanup():
+            return
+        if doomed:
+            self._working_undo_stack.append({"frame": self.current_volume_index, "cells": copy.deepcopy(working), "selected": self.selected_index, "time": time.monotonic_ns()})
         remaining = [cell for cell in working if not self._is_auto_detected_cell(cell)]
         removed = len(working) - len(remaining)
         self._working_cells_by_index[self.current_volume_index] = remaining
@@ -15915,6 +16038,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "deleted": set(self._gallery_deleted_source_rows),
                 "messages": list(self._lineage_repair_messages),
                 "divisions": dict(self._gallery_result_divisions_by_index),
+                "working": copy.deepcopy(self._working_cells_by_index),
+                "working_selected": dict(self._working_selected_by_index),
+                "gt_link_edges": set(self._gt_link_edges),
+                "promoted": set(self._promoted_working_indices),
+                "lineage_dirty": self._lineage_columns_need_save,
+                "manual_mode": self._manual_lineage_mode,
+                "lineage_editable": self._gallery_lineage_editable,
+                "time": time.monotonic_ns(),
             }
         )
         if len(self._lineage_repair_undo_stack) > 12:
@@ -15923,19 +16054,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _push_geometry_undo(self) -> None:
         if not self._editing_annotations():
             self._working_undo_stack.append({"frame": self.current_volume_index,
-                "cells": copy.deepcopy(self.cells), "selected": self.selected_index})
+                "cells": copy.deepcopy(self.cells), "selected": self.selected_index, "time": time.monotonic_ns()})
             del self._working_undo_stack[:-12]
             return
         # A drag only changes one frame: do not duplicate 171 frames in RAM.
         self._lineage_repair_undo_stack.append({
             "frame_only": self.current_volume_index, "cells": copy.deepcopy(self.cells),
             "selected": self.selected_index, "deleted": set(self._gallery_deleted_source_rows),
+            "time": time.monotonic_ns(),
         })
         if len(self._lineage_repair_undo_stack) > 12:
             del self._lineage_repair_undo_stack[0]
 
     def undo_last_lineage_repair(self) -> None:
         if not self._editing_annotations():
+            review_undo = self._lineage_repair_undo_stack[-1] if self._lineage_repair_undo_stack else None
+            working_time = self._working_undo_stack[-1].get("time", 0) if self._working_undo_stack else 0
+            if review_undo and "working" in review_undo and self.current_volume_index in review_undo.get("scope", ()) and review_undo.get("time", 0) > working_time:
+                self._restore_lineage_repair_snapshot(self._lineage_repair_undo_stack.pop())
+                return
             if self._working_undo_stack:
                 snapshot = self._working_undo_stack.pop()
                 if "batch" in snapshot:
@@ -15960,17 +16097,49 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._mark_initializer_dirty()
             self._refresh_synced_lineage_state()
             return
-        self._sequence_editable_cells_by_index = copy.deepcopy(snapshot["cells"])
-        self._sequence_selected_cell_by_index = dict(snapshot["selected"])
-        self._gallery_deleted_source_rows = set(snapshot["deleted"])
+        self._restore_lineage_repair_snapshot(snapshot)
+        self._show_rotation_mode_feedback("Last lineage repair undone", 1200)
+
+    def _restore_lineage_repair_snapshot(self, snapshot) -> None:
+        scope = snapshot.get("scope")
+        def restore_frames(current, previous):
+            if scope is None:
+                return copy.deepcopy(previous)
+            for frame in scope:
+                if frame in previous:
+                    current[frame] = copy.deepcopy(previous[frame])
+                else:
+                    current.pop(frame, None)
+            return current
+        self._sequence_editable_cells_by_index = restore_frames(self._sequence_editable_cells_by_index, snapshot["cells"])
+        self._sequence_selected_cell_by_index = restore_frames(self._sequence_selected_cell_by_index, snapshot["selected"])
+        if scope is None:
+            self._gallery_deleted_source_rows = set(snapshot["deleted"])
+        else:
+            rows = {row for row, frame in self._gallery_source_row_frame_index.items() if frame in scope}
+            self._gallery_deleted_source_rows = (self._gallery_deleted_source_rows - rows) | (set(snapshot["deleted"]) & rows)
         self._lineage_repair_messages = list(snapshot["messages"])
         self._gallery_result_divisions_by_index = dict(snapshot["divisions"])
-        self._assign_gallery_lineage_ages()
-        self._gallery_ring_cache_by_index.clear()
+        self._manual_lineage_mode = snapshot.get("manual_mode", self._manual_lineage_mode)
+        self._gallery_lineage_editable = snapshot.get("lineage_editable", self._gallery_lineage_editable)
+        if "working" in snapshot:
+            self._working_cells_by_index = restore_frames(self._working_cells_by_index, snapshot["working"])
+            self._working_selected_by_index = restore_frames(self._working_selected_by_index, snapshot.get("working_selected", {}))
+            if scope is None:
+                self._gt_link_edges = set(snapshot["gt_link_edges"])
+                self._promoted_working_indices = set(snapshot["promoted"])
+            else:
+                changed_edges = snapshot.get("changed_edges", set())
+                self._gt_link_edges = (self._gt_link_edges - changed_edges) | (set(snapshot["gt_link_edges"]) & changed_edges)
+                self._promoted_working_indices = (self._promoted_working_indices - scope) | (set(snapshot["promoted"]) & scope)
+            self._lineage_columns_need_save = snapshot.get("lineage_dirty", False)
+        self._editing_source = "annotations" if self._frame_has_gt_annotations(self.current_volume_index) else "working"
         self._load_sequence_editable_cells(self.current_volume_index)
-        self._mark_initializer_dirty()
-        self._refresh_lineage_repair_ui()
-        self._show_rotation_mode_feedback("Last lineage repair undone", 1200)
+        self._lineage_columns_need_save = bool(self._lineage_columns_need_save or self._modified_gallery_cells_by_index() or self._gt_link_edges)
+        self._refresh_editing_source_controls()
+        self._refresh_multi_frame_save_visibility()
+        self._refresh_synced_lineage_state()
+        self._mark_initializer_dirty(immediate=True)
 
     def _recalculate_gallery_divisions(self) -> None:
         child_births: dict[tuple[str, str], int] = {}
@@ -22241,19 +22410,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _refresh_multi_frame_save_mode_ui(self, _index: int = -1) -> None:
         if not hasattr(self, "multi_frame_save_mode_combo"):
             return
-        mode = "overwrite"
-        descriptions = {
-            "overwrite": (
-                "Save all edited frames. Choose a new CSV or overwrite the imported file(s). Ctrl/Command+S also saves."
-            ),
-        }
-        button_text = {
-            "overwrite": "Save edited GT…",
-        }
-        self.multi_frame_save_description.setText(descriptions[mode])
-        self.multi_frame_save_button.setText(button_text[mode])
+        self.multi_frame_save_description.setText("Save only the current GT frame or its connected lineage group. Other frame edits are kept. Ctrl/Command+S also saves.")
+        self.multi_frame_save_button.setText("Save edited GT…")
+        details = self._gt_component_save_details() if self._editing_annotations() else None
+        if details is not None:
+            indices, primary, merged = details
+            frames = sorted({_frame_number_from_path(self.volume_paths[i], i) for i in indices})
+            if len(frames) > 1:
+                frame_label = f"{frames[0]}–{frames[-1]}"
+                self.multi_frame_save_button.setText(f"Merge frames {frame_label} & save…" if merged else f"Save frames {frame_label} GT…")
+                self.multi_frame_save_description.setText(
+                    f"Save only connected frames {frame_label}. "
+                    + ("Overwrite merges into the longest original source and updates its filename; other original CSVs are kept. " if merged else "Choose a new CSV or overwrite this group's source. ")
+                    + "Unrelated GT and Auto Detect edits stay unchanged."
+                )
+            else:
+                self.multi_frame_save_button.setText(f"Save frame {frames[0]} GT…")
+                self.multi_frame_save_description.setText(f"Save only frame {frames[0]}. Unrelated imported GT and Auto Detect edits stay unchanged.")
+            self.multi_frame_save_source_label.setText(("Primary source: " if merged else "Source: ") + primary.name)
+            self.multi_frame_save_source_label.setToolTip(str(primary))
         independent = self._independent_gt_sources()
-        if independent is not None:
+        if independent is not None and (details is None or len(details[0]) == 1):
             frame = _frame_number_from_path(self.volume_paths[self.current_volume_index], self.current_volume_index)
             self.multi_frame_save_button.setText(f"Save frame {frame} GT…")
             self.multi_frame_save_description.setText(
@@ -22651,27 +22828,94 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         node = parents.get(node, "")
 
     def _extended_gt_save_path(self) -> Path | None:
-        if len(self._gallery_csv_sources) != 1:
+        details = self._gt_component_save_details()
+        if details is None or not details[2]:
             return None
-        source = next(iter(self._gallery_csv_sources))
-        old_indices = set(self._gallery_source_row_frame_index.values())
-        indices = {i for i, cells in self._sequence_editable_cells_by_index.items() if cells}
-        if len(old_indices) < 2 or not indices - old_indices:
+        indices, source, _merged = details
+        return self._lineage_component_save_path(indices, source)
+
+    def _gt_component_save_details(self, frame_indices=None):
+        """Choose only the current linked component, never all imported frames."""
+        if frame_indices is None:
+            component = getattr(self, "_lineage_save_component", None)
+            frame_indices = component() if component is not None else self._sequence_editable_cells_by_index
+        indices = set(frame_indices)
+        source_frames = {}
+        for source in self._gallery_csv_sources:
+            source_frames[source] = {index for row, index in self._gallery_source_row_frame_index.items()
+                                     if self._gallery_row_sources.get(row, (None,))[0] == source}
+            empty = getattr(self, "_empty_gt_source_frames", {}).get(source)
+            if empty is not None:
+                source_frames[source].add(empty)
+        owners = [source for source, frames in source_frames.items() if frames & indices]
+        if not owners:
             return None
+
+        def rank(source):
+            numbers = sorted({_frame_number_from_path(self.volume_paths[i], i) for i in source_frames[source]})
+            longest = run = 0
+            previous = None
+            for number in numbers:
+                run = run + 1 if previous is not None and number == previous + 1 else 1
+                longest = max(longest, run)
+                previous = number
+            return (-longest, numbers[0] if numbers else math.inf, str(source))
+
+        primary = min(owners, key=rank)
+        merged = len(owners) > 1 or bool(indices - source_frames[primary])
+        return indices, primary, merged
+
+    def _lineage_component_save_path(self, indices, source: Path) -> Path:
         frames = sorted({_frame_number_from_path(self.volume_paths[i], i) for i in indices})
-        if any(b != a + 1 for a, b in zip(frames, frames[1:])):
-            return None
-        stem = re.sub(r"f\d+\s*[~～]\s*\d+", f"f{frames[0]}~{frames[-1]}", source.stem, count=1, flags=re.IGNORECASE)
-        if stem == source.stem:
-            stem = f"f{frames[0]}~{frames[-1]}_{source.stem}"
-        stem = re.sub(r"_\d{8}\.\d{4}(?:_\d+)?$", "", stem)
-        stem += "_" + self._multi_frame_save_timestamp()
+        if not frames or any(b != a + 1 for a, b in zip(frames, frames[1:])):
+            raise ValueError("A lineage CSV frame range must be continuous. Save unrelated frames separately.")
+        stem = f"🎞️f{frames[0]}~{frames[-1]}✅{self._output_dataset_short_name()}_Lineage_{self._multi_frame_save_timestamp()}"
         target = source.with_name(stem + ".csv")
         suffix = 2
         while target.exists():
             target = source.with_name(f"{stem}_{suffix}.csv")
             suffix += 1
         return target
+
+    def _overwrite_gt_component(self, modified, details):
+        """Commit one connected GT group and keep every other source unchanged."""
+        indices, primary, merged = details
+        owner_rows = {row for row, index in self._gallery_source_row_frame_index.items() if index in indices}
+        owners = {self._gallery_row_sources[row][0] for row in owner_rows if row in self._gallery_row_sources}
+        owners.update(source for source, index in getattr(self, "_empty_gt_source_frames", {}).items() if index in indices)
+        for source in owners:
+            other_frames = {index for row, index in self._gallery_source_row_frame_index.items()
+                            if self._gallery_row_sources.get(row, (None,))[0] == source and index not in indices}
+            if other_frames:
+                raise ValueError("A source CSV also contains an unrelated frame range. Use Save New for this linked group; its original CSV is kept unchanged.")
+        originals = {}
+        for source in owners:
+            originals[source] = source.read_bytes()
+            reader = csv.DictReader(io.StringIO(originals[source].decode("utf-8-sig"), newline=""))
+            if (list(reader.fieldnames or ()), list(reader)) != self._gallery_csv_sources[source]:
+                raise ValueError(f"Source CSV changed outside Studio: {source}. No files were saved.")
+        fields, records = self._merged_lineage_records(indices)
+        target = self._lineage_component_save_path(indices, primary) if merged else primary
+        renamed = None
+        try:
+            self._atomic_write_csv_rows(primary, fields, [row for row, _cell, _old in records])
+            if merged:
+                if target.exists():
+                    raise FileExistsError(f"Save target already exists: {target}")
+                primary.rename(target)
+                renamed = target
+        except Exception as exc:
+            try:
+                self._atomic_write_bytes(primary, originals[primary])
+            except Exception as rollback_exc:
+                raise OSError(f"Save failed; could not restore {primary}: {rollback_exc}") from exc
+            raise
+        changed = sum(cell.source_csv_row >= 0 for cell in modified if cell.frame in {
+            _frame_number_from_path(self.volume_paths[i], i) for i in indices})
+        added = sum(cell is not None and old is None for _row, cell, old in records)
+        deleted = len(self._gallery_deleted_source_rows & owner_rows)
+        self._adopt_saved_gt_component(indices, target, fields, records)
+        return changed, added, deleted, renamed
 
     def _overwrite_gallery_sources(self, modified: list[ManualCell]) -> tuple[int, int, int, Path | None]:
         """Route edits by source provenance, validating all files before writing.
@@ -22682,6 +22926,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """
         if self._gallery_source_restore_conflict:
             raise ValueError("A source CSV changed since this recovery draft was created. Source overwrite is blocked to protect its rows.")
+        if hasattr(self, "_lineage_save_component"):
+            details = self._gt_component_save_details()
+            if details is not None:
+                return self._overwrite_gt_component(modified, details)
         self._validate_gallery_lineage_before_save()
         extended_target = self._extended_gt_save_path()
         changes = {cell.source_csv_row: cell for cell in modified if cell.source_csv_row >= 0}
@@ -22968,7 +23216,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             outputs.append(output)
         return outputs
 
-    def _merged_lineage_rows(self) -> tuple[list[str], list[dict[str, str]]]:
+    def _merged_lineage_rows(self, frame_indices=None) -> tuple[list[str], list[dict[str, str]]]:
+        fields, records = self._merged_lineage_records(frame_indices)
+        return fields, [row for row, _cell, _old in records]
+
+    def _merged_lineage_records(self, frame_indices=None):
         """Merge source-local schemas without changing any source file.
 
         Explicit raw geometry prevents a physical/review header from changing
@@ -22978,10 +23230,50 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._gallery_source_restore_conflict:
             raise ValueError("A source changed since recovery. Reload it before merging.")
         self._store_sequence_editable_cells()
-        self._validate_gallery_lineage_before_save()
+        indices = set(self._sequence_editable_cells_by_index) if frame_indices is None else set(frame_indices)
+        selected_sources = {source for row, (source, _local) in self._gallery_row_sources.items()
+                            if self._gallery_source_row_frame_index.get(row) in indices}
+        selected_sources.update(source for source, index in getattr(self, "_empty_gt_source_frames", {}).items() if index in indices)
+        if frame_indices is None:
+            selected_sources = set(self._gallery_csv_sources)
+            self._validate_gallery_lineage_before_save()
+        elif self._manual_lineage_mode or self._gallery_lineage_editable:
+            from .manual_lineage import validate_lineage
+            validate_lineage({i: cells for i, cells in self._sequence_editable_cells_by_index.items() if i in indices})
+            original_nodes = {identity[1] or identity[0] for row, identity in self._gallery_result_original_identity.items()
+                              if self._gallery_source_row_frame_index.get(row) in indices}
+            nodes = {cell.source_node_id or cell.name for i, cells in self._sequence_editable_cells_by_index.items()
+                     if i in indices for cell in cells}
+            for i in indices:
+                for cell in self._sequence_editable_cells_by_index.get(i, []):
+                    if cell.source_parent_id in original_nodes and cell.source_parent_id not in nodes:
+                        raise ValueError(f"Track {cell.name!r} still refers to removed mother {cell.source_parent_id!r}. Reconnect or detach its branch before saving. No files were written.")
+            unmatched = {row for row, (source, _local) in self._gallery_row_sources.items()
+                         if source in selected_sources and row not in self._gallery_source_row_frame_index}
+            if unmatched:
+                current = {cell.source_csv_row: cell for i, cells in self._sequence_editable_cells_by_index.items()
+                           if i in indices for cell in cells if cell.source_csv_row >= 0}
+                changed_nodes = set()
+                for row, identity in self._gallery_result_original_identity.items():
+                    if self._gallery_row_sources.get(row, (None,))[0] not in selected_sources:
+                        continue
+                    cell = current.get(row)
+                    if cell is None or (cell.source_node_id or cell.name, cell.source_parent_id) != (identity[1] or identity[0], identity[2]):
+                        changed_nodes.add(identity[1] or identity[0])
+                metadata = lineage_metadata_for_csv_rows(self._gallery_result_csv_rows)
+                parents = {node: parent for node, parent, _root, _color in metadata if parent}
+                for row in unmatched:
+                    node, seen = metadata[row][0], set()
+                    while node and node not in seen:
+                        if node in changed_nodes:
+                            raise ValueError("This repair also affects CSV rows whose TIFF frames are not loaded. Open the full TIFF sequence before saving so every later descendant can be updated. No files were written.")
+                        seen.add(node)
+                        node = parents.get(node, "")
         self._assign_gallery_lineage_ages()
         fields: list[str] = []
         for source, (expected_fields, expected_rows) in self._gallery_csv_sources.items():
+            if source not in selected_sources:
+                continue
             # New-file export is backed by the imported snapshot. A rename or
             # removal outside Studio must never strand an in-memory edit.
             # Existing changed sources still require review; overwrite keeps
@@ -22996,7 +23288,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             raise ValueError("Import GT CSV files first.")
         fields = self._manual_lineage_fieldnames(fields)
         fields = list(dict.fromkeys(fields + ["x", "y", "z", "aRadius", "bRadius", "cRadius", "displayZ", "displayCRadius", "theta_x", "theta_y", "theta_z", "annotationGeometrySchema"]))
-        by_row = {cell.source_csv_row: (i, cell) for i, cells in self._sequence_editable_cells_by_index.items() for cell in cells if cell.source_csv_row >= 0}
+        by_row = {cell.source_csv_row: (i, cell) for i, cells in self._sequence_editable_cells_by_index.items()
+                  if i in indices for cell in cells if cell.source_csv_row >= 0}
 
         def canonical_row(index: int, cell: ManualCell, base: dict[str, str], local_fields: list[str]) -> dict[str, str]:
             # Never pass the combined geometry schema to this legacy writer.
@@ -23011,14 +23304,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
                       "displayZ": cell.z, "displayCRadius": c,
                       "theta_x": tx, "theta_y": ty, "theta_z": tz}
             row.update({key: self._format_gallery_csv_number(value) for key, value in values.items()})
-            row["file"] = self.volume_paths[index].name
+            row["file"] = str(base.get("file", "")).strip() or self.volume_paths[index].name
             row["name"] = cell.name
             row["annotationGeometrySchema"] = json.dumps(fields, ensure_ascii=False)
             return self._updated_gallery_lineage_fields(cell, row, fields)
 
         output = []
         for global_id, (source, local) in self._gallery_row_sources.items():
-            if global_id in self._gallery_deleted_source_rows:
+            if source not in selected_sources or global_id in self._gallery_deleted_source_rows:
+                continue
+            frame = self._gallery_source_row_frame_index.get(global_id)
+            if frame is not None and frame not in indices:
                 continue
             local_fields, source_rows = self._gallery_csv_sources[source]
             base = source_rows[local]
@@ -23027,11 +23323,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 preserved = dict(base)
                 if not preserved.get("annotationGeometrySchema"):
                     preserved["annotationGeometrySchema"] = json.dumps(local_fields, ensure_ascii=False)
-                output.append((len(self.volume_paths), preserved))
+                output.append((len(self.volume_paths), preserved, None, global_id))
             else:
                 index, cell = match
-                output.append((index, canonical_row(index, cell, base, local_fields)))
+                output.append((index, canonical_row(index, cell, base, local_fields), cell, global_id))
         for index, cells in self._sequence_editable_cells_by_index.items():
+            if index not in indices:
+                continue
             for cell in cells:
                 if cell.source_csv_row >= 0:
                     continue
@@ -23043,21 +23341,101 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     local_fields, base = [], {}
                 if "isTrash" in base:
                     base["isTrash"] = "0"
-                output.append((index, canonical_row(index, cell, base, local_fields)))
-        return fields, [row for _index, row in sorted(output, key=lambda item: item[0])]
+                output.append((index, canonical_row(index, cell, base, local_fields), cell, None))
+        serialized = self._csv_rows_as_written(fields, [row for _index, row, _cell, _old in sorted(output, key=lambda item: item[0])])
+        records = [(row, cell, old) for row, (_i, _planned, cell, old) in zip(serialized, sorted(output, key=lambda item: item[0]))]
+        return fields, records
 
-    def export_merged_lineage_csv(self, target: Path, *, adopt: bool = True) -> Path:
+    def _adopt_saved_gt_component(self, indices, target, fields, records) -> None:
+        """Rebase only saved sources; unrelated edits retain their old baselines."""
+        indices = set(indices)
+        saved_sources = {owner for row, (owner, _local) in self._gallery_row_sources.items()
+                         if self._gallery_source_row_frame_index.get(row) in indices}
+        saved_sources.update(source for source, index in getattr(self, "_empty_gt_source_frames", {}).items() if index in indices)
+        frame_by_cell = {id(cell): i for i, cells in self._sequence_editable_cells_by_index.items() for cell in cells}
+        cells = [cell for frame_cells in self._sequence_editable_cells_by_index.values() for cell in frame_cells]
+        by_row = {cell.source_csv_row: cell for cell in cells if cell.source_csv_row >= 0}
+        templates = [(cell, cell.source_template_csv_row) for cell in cells]
+        old_geometry = self._gallery_result_original_geometry
+        old_identity = self._gallery_result_original_identity
+        old_frames = self._gallery_source_row_frame_index
+        old_deleted = self._gallery_deleted_source_rows
+        local_ids = {(owner, local): row for row, (owner, local) in self._gallery_row_sources.items()}
+        plans = [(target, fields, records, True)]
+        for owner, (source_fields, source_rows) in self._gallery_csv_sources.items():
+            if owner not in saved_sources:
+                plans.append((owner, source_fields, [(row, by_row.get(local_ids[owner, local]), local_ids[owner, local])
+                                                    for local, row in enumerate(source_rows)], False))
+        self._gallery_csv_sources = {}
+        self._gallery_result_csv_rows = []
+        self._gallery_result_csv_fieldnames = []
+        self._gallery_row_sources = {}
+        self._gallery_source_row_frame_index = {}
+        self._gallery_result_original_geometry = {}
+        self._gallery_result_original_identity = {}
+        self._gallery_deleted_source_rows = set()
+        remap = {}
+        for owner, output_fields, output_records, saved in plans:
+            self._gallery_csv_sources[owner] = (output_fields, [dict(row) for row, _c, _old in output_records])
+            self._gallery_result_csv_fieldnames = list(dict.fromkeys(self._gallery_result_csv_fieldnames + output_fields))
+            for local, (row, cell, old_id) in enumerate(output_records):
+                row_id = len(self._gallery_result_csv_rows)
+                self._gallery_result_csv_rows.append(dict(row))
+                self._gallery_row_sources[row_id] = (owner, local)
+                if old_id is not None:
+                    remap[old_id] = row_id
+                frame = frame_by_cell[id(cell)] if saved and cell is not None else old_frames.get(old_id)
+                if frame is not None:
+                    self._gallery_source_row_frame_index[row_id] = frame
+                if not saved and old_id in old_deleted:
+                    self._gallery_deleted_source_rows.add(row_id)
+                if cell is not None:
+                    cell.source_csv_row = row_id
+                if saved and cell is not None:
+                    self._gallery_result_original_geometry[row_id] = self._gallery_cell_geometry(cell)
+                    self._gallery_result_original_identity[row_id] = self._gallery_cell_identity(cell)
+                else:
+                    if old_id in old_geometry:
+                        self._gallery_result_original_geometry[row_id] = old_geometry[old_id]
+                    if old_id in old_identity:
+                        self._gallery_result_original_identity[row_id] = old_identity[old_id]
+        for cell, old_template in templates:
+            cell.source_template_csv_row = cell.source_csv_row if cell.source_csv_row >= 0 else remap.get(old_template, -1)
+        self._empty_gt_source_frames = {source: index for source, index in getattr(self, "_empty_gt_source_frames", {}).items() if source not in saved_sources}
+        if not records and len(indices) == 1:
+            self._empty_gt_source_frames[target] = next(iter(indices))
+        self._gallery_result_source = target
+        self._set_annotation_source_path(target, persist=True)
+        self._gallery_result_cells = [(i, cell) for i, frame_cells in self._sequence_editable_cells_by_index.items() for cell in frame_cells]
+        self._gallery_result_frame_indices = tuple(sorted(i for i, frame_cells in self._sequence_editable_cells_by_index.items() if frame_cells))
+        if hasattr(self, "_promoted_working_indices"):
+            self._promoted_working_indices.difference_update(indices)
+        if hasattr(self, "_gt_link_edges"):
+            self._gt_link_edges = {edge for edge in self._gt_link_edges if not set(edge) <= indices}
+        self._lineage_repair_undo_stack.clear()
+        self._lineage_columns_need_save = bool(self._modified_gallery_cells_by_index() or getattr(self, "_gt_link_edges", ()))
+        self._refresh_multi_frame_save_visibility()
+        self._update_annotation_source_status()
+
+    def export_merged_lineage_csv(self, target: Path, *, adopt: bool = True, frame_indices=None) -> Path:
         target = Path(target).expanduser().resolve(strict=False)
         if target in self._gallery_csv_sources:
             raise ValueError("Choose a new file for the merged CSV; original sources are preserved.")
-        fields, rows = self._merged_lineage_rows()
-        self._atomic_write_csv_rows(target, fields, rows)
+        fields, records = self._merged_lineage_records(frame_indices)
+        self._atomic_write_csv_rows(target, fields, [row for row, _cell, _old in records])
         if adopt:
-            current = self.current_volume_index
-            self.load_gallery_result_cells_csv(target, allow_empty=True)
-            self._set_annotation_source_path(target, persist=True)
-            self.set_sequence_index(current)
-            self._finish_source_save("annotations")
+            indices = set(self._sequence_editable_cells_by_index) if frame_indices is None else set(frame_indices)
+            owners = {source for row, (source, _local) in self._gallery_row_sources.items()
+                      if self._gallery_source_row_frame_index.get(row) in indices}
+            partial_source = any(index not in indices for row, index in self._gallery_source_row_frame_index.items()
+                                 if self._gallery_row_sources.get(row, (None,))[0] in owners)
+            if partial_source:
+                # The new file is safe, but its source still owns unrelated rows.
+                # Keep the complete editing session until the user reloads it.
+                self._mark_initializer_dirty(immediate=True)
+            else:
+                self._adopt_saved_gt_component(indices, target, fields, records)
+                self._finish_source_save("annotations", partial=True)
             if self._synced_review_window is not None:
                 self._synced_review_window.refresh_cells()
         return target
@@ -23088,16 +23466,57 @@ class InitialStateBuilder(QtWidgets.QWidget):
         independent = self._independent_gt_sources()
         if independent is None or independent.get(source) != index:
             raise ValueError("This source is not an independent single-frame CSV.")
-        # Never persist just half of a repair that renamed related tracks.
-        for other_index, cells in self._modified_gallery_cells_by_index().items():
+        component = self._lineage_save_component(index)
+        if component != {index}:
+            raise ValueError("This frame belongs to a connected lineage group. Save the complete linked group together.")
+        frame_cells = self._sequence_editable_cells_by_index.get(index, [])
+
+        def references(cell=None, original=None):
+            identities = ([self._gallery_cell_identity(cell)] if cell is not None else []) + ([original] if original else [])
+            nodes, parents, linked = set(), set(), set()
+            for identity in identities:
+                nodes.update(str(value) for value in identity[:2] if value)
+                if identity[2]:
+                    parents.add(str(identity[2]))
+                # Independent detector CSVs can reuse a name or node ID. That
+                # alone is not a track; require an actual parent or Link flag.
+                if identity[2] or identity[5]:
+                    linked.update(str(value) for value in (*identity[:2], identity[3]) if value)
+            return nodes, parents, linked
+
+        frame_nodes, frame_parents, frame_linked = set(), set(), set()
+        changed_nodes, changed_parents, changed_linked = set(), set(), set()
+        def remember(cell=None, original=None, *, changed=False):
+            nodes, parents, linked = references(cell, original)
+            frame_nodes.update(nodes)
+            frame_parents.update(parents)
+            frame_linked.update(linked)
+            if changed:
+                changed_nodes.update(nodes)
+                changed_parents.update(parents)
+                changed_linked.update(linked)
+        for cell in frame_cells:
+            original = self._gallery_result_original_identity.get(cell.source_csv_row)
+            remember(cell, original, changed=original is None or original[:6] != self._gallery_cell_identity(cell)[:6])
+        for row in self._gallery_deleted_source_rows:
+            if self._gallery_source_row_frame_index.get(row) == index:
+                remember(original=self._gallery_result_original_identity.get(row), changed=True)
+        # A separate dirty group is not a reason to block this frame. Only
+        # real track references can make a partial identity repair unsafe.
+        for other_index, cells in self._sequence_editable_cells_by_index.items():
             if other_index == index:
                 continue
             for cell in cells:
                 original = self._gallery_result_original_identity.get(cell.source_csv_row)
-                if ((original and original[:6] != self._gallery_cell_identity(cell)[:6])
-                        or (original is None and (cell.source_parent_id or cell.manual_lineage_linked))):
-                    raise ValueError("Unsaved lineage changes also affect another frame. Save the complete lineage together before saving an independent frame.")
-        self._validate_gallery_lineage_before_save()
+                nodes, parents, linked = references(cell, original)
+                identity_changed = (original is None and (cell.source_parent_id or cell.manual_lineage_linked)) or (
+                    original is not None and original[:6] != self._gallery_cell_identity(cell)[:6])
+                if (parents & changed_nodes or nodes & changed_parents or linked & changed_nodes or nodes & changed_linked
+                    or (identity_changed and (nodes & frame_parents or parents & frame_nodes or linked & frame_nodes or nodes & frame_linked))):
+                    raise ValueError("Unsaved lineage changes also affect this frame's tracks. Save the related lineage together before saving an independent frame.")
+        if self._manual_lineage_mode or self._gallery_lineage_editable:
+            from .manual_lineage import validate_lineage
+            validate_lineage({index: frame_cells})
         fields, rows = self._gallery_csv_sources[source]
         target = source if target is None else Path(target).expanduser().resolve(strict=False)
         if target != source and target in self._gallery_csv_sources:
@@ -23114,7 +23533,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         output_fields = self._ensure_gallery_lineage_fieldnames(fields) if self._gallery_lineage_editable else self._ensure_object_annotation_fieldnames(fields)
         if self._manual_lineage_mode:
             output_fields = self._manual_lineage_fieldnames(output_fields)
-        frame_cells = self._sequence_editable_cells_by_index.get(index, [])
         by_row = {c.source_csv_row: c for c in frame_cells if c.source_csv_row >= 0}
         source_ids = {local: row for row, (owner, local) in self._gallery_row_sources.items() if owner == source}
         records = []
@@ -23223,9 +23641,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         answer = self._ask_csv_save_action(default, frame_source=source)
         if answer == QtWidgets.QMessageBox.Cancel:
             return
-        if answer == QtWidgets.QMessageBox.Apply:
-            self.save_synced_review_csv(_all_frames=True)
-            return
         target = source
         if answer == QtWidgets.QMessageBox.Yes:
             location = self._ask_csv_save_action(default, location=True)
@@ -23256,16 +23671,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.setInformativeText(
             f"Default location:\n{default}\n\nUse Default saves here. Choose Location lets you change the folder and filename."
             if location else
-            "Save New — save all frame edits and lineage in one new CSV; keep imported files unchanged.\n\n"
-            "Overwrite — update the imported CSV file(s) with your edits.\n\n"
+            "Save New — save the current GT frame or connected lineage group in a new CSV; keep imported files unchanged.\n\n"
+            "Overwrite — update only this frame or connected group. Unrelated imported frames and working cells stay unchanged.\n\n"
             f"Suggested new filename:\n{default.name}"
         )
         extended = self._extended_gt_save_path() if not location and frame_source is None else None
         if extended is not None:
+            details = self._gt_component_save_details()
+            primary_source = details[1] if details is not None else self._gallery_result_source
             dialog.setInformativeText(
-                "Save New — save the extended lineage CSV and keep the imported file unchanged.\n\n"
-                "Overwrite — save all frames into the imported CSV, then update its frame range and filename:\n"
-                f"{extended.name}\n\nExisting cells and lineage are kept."
+                "Save New — save this connected lineage group in a new CSV; keep every original file unchanged.\n\n"
+                "Overwrite — merge this connected group into the source with the longest original frame run:\n"
+                f"{primary_source}\n\nUpdate its frame range and filename to:\n{extended.name}\n\n"
+                "Other original CSV files and unrelated frame edits are kept."
             )
         if frame_source is not None and not location:
             frame = _frame_number_from_path(self.volume_paths[self.current_volume_index], self.current_volume_index)
@@ -23278,12 +23696,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         primary = dialog.addButton("Use Default" if location else "Save New", QtWidgets.QMessageBox.AcceptRole)
         alternate = dialog.addButton("Choose Location…" if location else "Overwrite", QtWidgets.QMessageBox.ActionRole)
         cancel = dialog.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
-        all_frames = None
-        if frame_source is not None and not location:
-            all_frames = dialog.addButton("Save All Frames…", QtWidgets.QMessageBox.ActionRole)
-            all_frames.setToolTip("Explicitly save all imported frames, including any related lineage edits")
-            all_frames.setMinimumHeight(36)
-            all_frames.setStyleSheet("QPushButton {background-color: #28665f; color: white; border-radius: 8px; padding: 6px 16px; font-weight: 600;}")
         primary.setToolTip("Save a new CSV without changing the imported files")
         alternate.setToolTip("Choose a folder and filename" if location else "Replace saved data in the imported CSV file(s)")
         cancel.setToolTip("Keep editing without saving")
@@ -23301,15 +23713,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.setEscapeButton(cancel)
         dialog.exec_()
         clicked = dialog.clickedButton()
-        if all_frames is not None and clicked is all_frames:
-            return QtWidgets.QMessageBox.Apply
         return (QtWidgets.QMessageBox.Yes if clicked is primary else
                 QtWidgets.QMessageBox.No if clicked is alternate else QtWidgets.QMessageBox.Cancel)
 
     def save_synced_review_csv(self, *, _all_frames: bool = False) -> None:
         if not self._editing_annotations():
             try:
-                self._save_working_csv(all_frames=True)
+                self._save_working_csv(all_frames=_all_frames)
             except (OSError, RuntimeError, ValueError) as exc:
                 self._mark_initializer_dirty(immediate=True)
                 QtWidgets.QMessageBox.critical(self, "Cannot save edited cells", f"{exc}\nEdits remain open. Please save again.")
@@ -23317,11 +23727,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self._gallery_csv_sources:
             QtWidgets.QMessageBox.information(self, "Import GT first", "Import one or more GT CSV files before saving lineage.")
             return
+        details = self._gt_component_save_details()
+        if details is None:
+            QtWidgets.QMessageBox.information(self, "No GT here", "Move to a frame with imported GT or a linked lineage before saving.")
+            return
+        indices, source, _merged = details
         independent = self._independent_gt_sources()
-        if independent is not None and not _all_frames:
+        if independent is not None and len(indices) == 1 and not _all_frames:
             self._save_independent_gt_dialog(independent)
             return
-        loaded_frames = [cell.frame for cells in self._sequence_editable_cells_by_index.values() for cell in cells]
+        loaded_frames = [_frame_number_from_path(self.volume_paths[index], index) for index in indices]
         if not loaded_frames:
             # The final deletion still needs saving, even though no cells remain.
             loaded_frames = [_frame_number_from_path(self.volume_paths[index], index)
@@ -23329,12 +23744,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if not loaded_frames:
                 QtWidgets.QMessageBox.information(self, "No GT cells", "There are no GT cells to save.")
                 return
-        match = re.search(r"pos\d+", str(self.volume_source_path or self.volume_path or ""), re.IGNORECASE)
-        dataset = match.group().lower() if match else "dataset"
-        source = next(iter(self._gallery_csv_sources))
-        default = self._extended_gt_save_path() or (source.with_name(source.stem + "_corrected.csv") if len(self._gallery_csv_sources) == 1 else source.parent / f"f{min(loaded_frames)}~{max(loaded_frames)}_{dataset}.csv")
+        dataset = self._output_dataset_short_name()
+        default = (self._lineage_component_save_path(indices, source) if len(indices) > 1
+                   else source.with_name(self._single_frame_csv_name(loaded_frames[0], self._sequence_editable_cells_by_index.get(next(iter(indices)), []), self._multi_frame_save_timestamp())))
         numbers = sorted(set(loaded_frames))
-        if len(self._gallery_csv_sources) > 1 and any(b != a + 1 for a, b in zip(numbers, numbers[1:])):
+        if any(b != a + 1 for a, b in zip(numbers, numbers[1:])):
             frame_label = "_".join(map(str, numbers)) if len(numbers) <= 6 else f"{len(numbers)}_selected_frames"
             default = source.parent / f"f{frame_label}_{dataset}.csv"
         stem, suffix = default.stem, 2
@@ -23363,7 +23777,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel,
                 ) != QtWidgets.QMessageBox.Yes:
                     return
-            self.export_merged_lineage_csv(target)
+            self.export_merged_lineage_csv(target, frame_indices=indices)
         except (OSError, ValueError, RuntimeError) as exc:
             QtWidgets.QMessageBox.critical(self._synced_review_window or self, "Lineage save failed", str(exc))
             return
@@ -23413,7 +23827,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QMessageBox.critical(self._synced_review_window or self, "Multi frame save failed", str(exc))
             return
 
-        self._finish_source_save("annotations")
+        self._finish_source_save("annotations", partial=True)
         result_lines: list[str] = []
         if renamed is not None:
             result_lines.append(f"Updated frame range and renamed CSV to:\n{renamed}")
@@ -23448,7 +23862,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _save_working_csv(self, *, all_frames=False) -> None:
         self._store_sequence_editable_cells()
         cells = [c for _, frame_cells in sorted(self._working_cells_by_index.items()) for c in frame_cells] if all_frames else self.cells
-        if not cells:
+        saved_empty_frame = (not all_frames and self._working_saved_fingerprints.get(self.current_volume_index, "[]") != "[]")
+        if not cells and not saved_empty_frame:
             QtWidgets.QMessageBox.information(self, "No cells", "No manual cells to save.")
             return
         output_dir = Path(self.output_dir.text()).expanduser()
@@ -23490,6 +23905,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "finalized",
             "notes",
         ]
+        writes_lineage = any(cell.manual_lineage_linked or cell.source_parent_id for cell in cells)
+        if writes_lineage:
+            fieldnames.extend(["nodeId", "parentId", "lineageRoot", "lineageRootId",
+                               "lineageColor", "manualLineageLinked"])
         buffer = io.StringIO(newline="")
         writer = csv.DictWriter(buffer, fieldnames=fieldnames)
         writer.writeheader()
@@ -23523,6 +23942,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "voxel_size_z": f"{self.voxel_z.value():.6f}",
                     "finalized": "1" if cell.finalized else "0",
                     "notes": cell.notes,
+                    **({
+                        "nodeId": cell.source_node_id or cell.name,
+                        "parentId": cell.source_parent_id,
+                        "lineageRoot": cell.lineage_root_id,
+                        "lineageRootId": cell.lineage_root_id,
+                        "lineageColor": self._lineage_color_text(cell),
+                        "manualLineageLinked": "1" if cell.manual_lineage_linked else "0",
+                    } if writes_lineage else {}),
                 }
             )
         encoded = buffer.getvalue().encode("utf-8")

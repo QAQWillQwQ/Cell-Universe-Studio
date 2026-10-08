@@ -43,10 +43,13 @@ class CellLabelTests(unittest.TestCase):
         self.save_no()
         e.label_review_objects([(1, 0)], 'Abnormal Spheroid')
         self.save_no()
-        fields, rows = self.read(self.two)
+        saved = e._gallery_result_source
+        fields, all_rows = self.read(saved)
+        rows = [row for row in all_rows if row['file'] == e.volume_paths[1].name]
         self.assertIn('cellLabels', fields)
+        self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]['note'], 'daughter extra 1')
-        loaded = result_cells_from_csv_for_sequence(self.two, e.volume_paths, 7)
+        loaded = [(frame, cell) for frame, cell in result_cells_from_csv_for_sequence(saved, e.volume_paths, 7) if frame == 1]
         self.assertEqual(loaded[0][1].cell_labels, daughters[0].cell_labels)
         self.assertEqual(loaded[1][1].label_pair_id, daughters[0].label_pair_id)
 
@@ -79,6 +82,7 @@ class CellLabelTests(unittest.TestCase):
 
     def test_working_multiframe_labels_save_without_gt_and_undo(self):
         e = self.editor
+        e.frame_spin.setValue(1)
         e.cells = [ManualCell('auto1', 1, 'mature', 2, 3, 4)]
         e._working_cells_by_index = {0: e.cells, 1: [ManualCell('auto2', 2, 'mature', 3, 4, 5)]}
         e.label_review_objects([(0, 0), (1, 0)], 'Diffuse Chromatin')
@@ -91,6 +95,15 @@ class CellLabelTests(unittest.TestCase):
         files = list((self.root / 'saved').glob('*.csv'))
         self.assertEqual(len(files), 1)
         loaded = result_cells_from_csv_for_sequence(files[0], e.volume_paths, 7)
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0][0], e.current_volume_index)
+        self.assertTrue(all(c.cell_labels == ('Diffuse Chromatin',) for _, c in loaded))
+        self.assertTrue(e._initializer_recovery_path().exists())
+        self.assertNotIn(1, e._working_saved_fingerprints)
+        with patch.object(QtWidgets.QMessageBox, 'information'):
+            e._save_working_csv(all_frames=True)
+        combined = next((self.root / 'saved').glob('frames_*.csv'))
+        loaded = result_cells_from_csv_for_sequence(combined, e.volume_paths, 7)
         self.assertEqual(len(loaded), 2)
         self.assertTrue(all(c.cell_labels == ('Diffuse Chromatin',) for _, c in loaded))
         self.assertFalse(e._initializer_recovery_path().exists())

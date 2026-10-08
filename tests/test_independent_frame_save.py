@@ -122,8 +122,21 @@ class IndependentFrameSaveTests(unittest.TestCase):
         e.volume_paths[1] = self.root / "SPIMA_t029.tif"
         self.assertIsNone(e._independent_gt_sources())
 
-    def test_lineage_changes_in_other_frame_cannot_be_saved_halfway(self):
+    def test_unrelated_lineage_changes_do_not_block_current_frame_save(self):
         e = self.editor
+        self.c70.source_node_id = "renamed_branch"
+        self.c28.z = 8
+        before70 = self.f70.read_bytes()
+        e._save_independent_gt_frame(self.f28, 0)
+        self.assertEqual(result_cells_from_csv_for_sequence(self.f28, e.volume_paths, 7)[0][1].z, 8)
+        self.assertEqual(self.f70.read_bytes(), before70)
+        self.assertEqual(self.c70.source_node_id, "renamed_branch")
+        self.assertEqual(set(e._modified_gallery_cells_by_index()), {1})
+
+    def test_related_lineage_changes_cannot_be_saved_halfway(self):
+        e = self.editor
+        previous_node = self.c70.source_node_id or self.c70.name
+        self.c28.source_parent_id = previous_node
         self.c70.source_node_id = "renamed_branch"
         self.c28.z = 8
         before = self.f28.read_bytes()
@@ -138,12 +151,16 @@ class IndependentFrameSaveTests(unittest.TestCase):
             e.save_synced_review_csv()
         write.assert_not_called()
 
-    def test_explicit_save_all_does_not_claim_a_continuous_range(self):
+    def test_current_save_does_not_claim_unrelated_continuous_range(self):
         e = self.editor
-        with patch.object(e, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Apply, QtWidgets.QMessageBox.Cancel]) as ask:
+        with patch.object(e, "_ask_csv_save_action", return_value=QtWidgets.QMessageBox.Cancel) as ask, \
+             patch.object(e, "_atomic_write_csv_rows") as write:
             e.save_synced_review_csv()
-        self.assertEqual(ask.call_count, 2)
-        self.assertIn("f28_70_", ask.call_args.args[0].name)
+        ask.assert_called_once()
+        self.assertTrue(ask.call_args.args[0].name.startswith("28_"))
+        self.assertNotIn("28~70", ask.call_args.args[0].name)
+        self.assertEqual(ask.call_args.kwargs["frame_source"], self.f28)
+        write.assert_not_called()
 
     def test_recovery_conflict_in_another_file_does_not_block_current(self):
         e = self.editor
@@ -178,7 +195,7 @@ class IndependentFrameSaveTests(unittest.TestCase):
         e._ask_csv_save_action(self.root/'new.csv', frame_source=self.f28)
         self.assertEqual(seen['text'], 'Save only frame 28')
         self.assertIn(str(self.f28), seen['info'])
-        self.assertEqual(seen['buttons'], {'Save New', 'Overwrite', 'Cancel', 'Save All Frames…'})
+        self.assertEqual(seen['buttons'], {'Save New', 'Overwrite', 'Cancel'})
         e.current_volume_index = 1
         e._load_sequence_editable_cells(1)
         self.assertEqual(e.multi_frame_save_button.text(), 'Save frame 70 GT…')

@@ -819,7 +819,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.activateWindow()
 
     def _editor_matches(self) -> bool:
-        valid = self.store is self.editor._sequence_store and tuple(self.editor.volume_paths) == self.paths and self._annotation_source == self._uses_annotations()
+        valid = self.store is self.editor._sequence_store and tuple(self.editor.volume_paths) == self.paths
         if not valid:
             self.status.setText("The editor dataset changed. Close this review and reopen it for the new dataset.")
             self.link_button.setEnabled(False)
@@ -831,7 +831,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
     @property
     def review_cells(self):
-        return self.editor._sequence_editable_cells_by_index if self._uses_annotations() else self.editor._working_cells_by_index
+        mixed_sources = getattr(self.editor, "_review_cells_by_index", None)
+        if callable(mixed_sources):
+            return mixed_sources()
+        if self._uses_annotations():
+            return self.editor._sequence_editable_cells_by_index
+        return self.editor._working_cells_by_index
 
     def _align_columns(self, source) -> None:
         if self._resizing_columns or self._expanded is not None:

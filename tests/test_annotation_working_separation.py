@@ -72,7 +72,7 @@ class AnnotationWorkingTests(unittest.TestCase):
         gt, auto = self.import_both()
         e = self.editor
         e._switch_editing_source('annotations')
-        with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.Yes):
+        with patch.object(QtWidgets.QMessageBox, 'warning', return_value=QtWidgets.QMessageBox.Yes):
             e.clear_annotations()
         self.assertIs(e.cells[0], auto)
         self.assertIsNone(e._gallery_result_source)
@@ -84,7 +84,8 @@ class AnnotationWorkingTests(unittest.TestCase):
         e = self.editor
         gt.notes = AUTO_DETECT_NOTE
         e._switch_editing_source('annotations')
-        e.clean_auto_detected_cells()
+        with patch.object(QtWidgets.QMessageBox, 'warning', return_value=QtWidgets.QMessageBox.Yes):
+            e.clean_auto_detected_cells()
         self.assertIs(e.cells[0], gt)
         self.assertFalse(e._working_cells_by_index[0])
 
@@ -125,7 +126,8 @@ class AnnotationWorkingTests(unittest.TestCase):
         auto.x = 12.875
         payload = e._initializer_recovery_payload()
         self.one.rename(self.root / 'renamed.csv')
-        e._unload_annotation_source()
+        with patch.object(QtWidgets.QMessageBox, 'warning', return_value=QtWidgets.QMessageBox.Yes):
+            e._unload_annotation_source()
         with patch.object(QtWidgets.QMessageBox, 'warning'):
             e._restore_initializer_recovery(payload)
         self.assertFalse(e._editing_annotations())
@@ -191,7 +193,7 @@ class AnnotationWorkingTests(unittest.TestCase):
 
     def test_clear_cancel_preserves_both_sources(self):
         gt, auto = self.import_both()
-        with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.Cancel):
+        with patch.object(QtWidgets.QMessageBox, 'warning', return_value=QtWidgets.QMessageBox.Cancel):
             self.editor.clear_annotations()
         self.assertIs(self.editor.cells[0], auto)
         self.assertIs(self.editor._sequence_editable_cells_by_index[0][0], gt)
@@ -200,7 +202,8 @@ class AnnotationWorkingTests(unittest.TestCase):
         gt, auto = self.import_both()
         e = self.editor
         auto.x = 14.5
-        e._unload_annotation_source()
+        with patch.object(QtWidgets.QMessageBox, 'warning', return_value=QtWidgets.QMessageBox.Yes):
+            e._unload_annotation_source()
         e.load_gallery_result_cells_csv(self.one)
         self.assertTrue(e._editing_annotations())
         e._switch_editing_source('working')

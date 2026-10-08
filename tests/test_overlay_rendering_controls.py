@@ -19,6 +19,7 @@ from celluniverse_napari_app.initial_state_tool import (
     InitialStateBuilder,
     ManualCell,
 )
+from napari.components import Dims
 
 
 class FakeLayer:
@@ -57,6 +58,7 @@ class FakeLayers:
 class FakeViewer:
     def __init__(self) -> None:
         self.layers = FakeLayers()
+        self.dims = Dims(ndim=3, ndisplay=3)
 
     def add_shapes(self, data, **kwargs) -> FakeLayer:
         layer = FakeLayer(kwargs.pop("name"), data, **kwargs)
@@ -390,8 +392,6 @@ class FineShapeSliceStyleTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_editor(self, *, ndisplay):
-        from types import SimpleNamespace
-
         from celluniverse_napari_app.initial_state_tool import (
             FINE_SHAPE_LAYER_NAME,
             FINE_SHAPE_SURFACE_LAYER_NAME,
@@ -404,7 +404,7 @@ class FineShapeSliceStyleTests(unittest.TestCase):
         settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
         editor = InitialStateBuilder(settings=settings, workspace_id="slice")
         editor.napari_viewer = FakeViewer()
-        editor.napari_viewer.dims = SimpleNamespace(ndisplay=ndisplay)
+        editor.napari_viewer.dims = Dims(ndim=3, ndisplay=ndisplay)
         editor.napari_viewer.layers.add(FakeLayer(FINE_SHAPE_LAYER_NAME, contour=0))
         editor.napari_viewer.layers.add(FakeLayer(FINE_SHAPE_SURFACE_LAYER_NAME))
         self.addCleanup(editor.deleteLater)
@@ -520,8 +520,6 @@ class OutlineControlTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_editor(self, *, ndisplay=2):
-        from types import SimpleNamespace
-
         from celluniverse_napari_app.initial_state_tool import (
             FINE_SHAPE_LAYER_NAME,
             FINE_SHAPE_SURFACE_LAYER_NAME,
@@ -534,7 +532,7 @@ class OutlineControlTests(unittest.TestCase):
         settings = QtCore.QSettings(str(root / "s.ini"), QtCore.QSettings.IniFormat)
         editor = InitialStateBuilder(settings=settings, workspace_id="outline")
         editor.napari_viewer = FakeViewer()
-        editor.napari_viewer.dims = SimpleNamespace(ndisplay=ndisplay)
+        editor.napari_viewer.dims = Dims(ndim=3, ndisplay=ndisplay)
         editor.napari_viewer.layers.add(FakeLayer(FINE_SHAPE_LAYER_NAME, contour=0))
         editor.napari_viewer.layers.add(FakeLayer(FINE_SHAPE_SURFACE_LAYER_NAME))
         editor.fine_shape_visibility_button.setChecked(True)

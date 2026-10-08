@@ -285,6 +285,16 @@ def _subtree_suffixes(node: str, parents: dict[str, str]) -> dict[str, str]:
     return result
 
 
+def _restore_outside_edit(
+    original: dict[int, list[ManualCell]], proposed: dict[int, list[ManualCell]],
+    edited_locations: set[tuple[int, int]],
+) -> None:
+    """Keep initialization from becoming an edit to other observations."""
+    for frame, index, _cell in _locations(proposed):
+        if (frame, index) not in edited_locations:
+            proposed[frame][index] = copy.deepcopy(original[frame][index])
+
+
 def link_cells(
     cells_by_frame: dict[int, list[ManualCell]], mother_frame: int, mother_index: int,
     child_frame: int, child_indices: list[int],
@@ -311,6 +321,17 @@ def link_cells(
     proposed = copy.deepcopy(cells_by_frame)
     _initialize(proposed)
     mother = proposed[mother_frame][mother_index]
+    original_color = cells_by_frame[mother_frame][mother_index].lineage_color_rgb
+    if isinstance(original_color, (list, tuple)) and len(original_color) == 3:
+        try:
+            valid_color = all(math.isfinite(float(channel)) and 0 <= float(channel) <= 1
+                              for channel in original_color)
+        except (TypeError, ValueError):
+            valid_color = False
+        if valid_color:
+            # A Link is not a request to recolor an existing family because an
+            # unrelated imported family happens to use the same saved color.
+            mother.lineage_color_rgb = copy.deepcopy(original_color)
     children = [proposed[child_frame][index] for index in indices]
     mother_id = _node(mother)
     target_ids = ((mother_id,) if len(children) == 1 else (mother_id + "0", mother_id + "1"))
@@ -329,10 +350,13 @@ def link_cells(
     if outgoing and not exact:
         raise ValueError(f"Mother {mother_id!r} already has a different continuation or division. Undo that link first.")
     if exact:
-        validate_lineage(proposed, nodes={mother_id, *target_ids})
         mother.manual_lineage_linked = True
         for child in children:
             child.manual_lineage_linked = True
+            child.lineage_color_rgb = copy.deepcopy(mother.lineage_color_rgb)
+        _restore_outside_edit(cells_by_frame, proposed,
+                             {(mother_frame, mother_index), *((child_frame, index) for index in indices)})
+        validate_lineage(proposed, nodes={mother_id, *target_ids})
         changed = _commit(cells_by_frame, proposed)
         return LineageEditResult(bool(changed), changed, mother_id, target_ids, "These cells are already linked.")
 
@@ -356,7 +380,8 @@ def link_cells(
         raise ValueError("This link would create duplicate lineage IDs.")
 
     affected: list[ManualCell] = []
-    for frame, _index, cell in _locations(proposed):
+    edited_locations = {(mother_frame, mother_index)}
+    for frame, index, cell in _locations(proposed):
         old_id = _node(cell)
         if old_id not in mapping:
             if old_id in mapping.values() and (old_id != mother_id or frame >= child_frame):
@@ -365,6 +390,7 @@ def link_cells(
         if frame < child_frame:
             raise ValueError(f"Descendant {old_id!r} occurs before the selected daughters; resolve this inconsistent lineage first.")
         affected.append(cell)
+        edited_locations.add((frame, index))
         old_parent = str(cell.source_parent_id or "")
         cell.source_node_id = mapping[old_id]
         cell.name = cell.source_node_id
@@ -373,6 +399,7 @@ def link_cells(
         cell.lineage_color_rgb = mother.lineage_color_rgb
         cell.manual_lineage_linked = True
     mother.manual_lineage_linked = True
+    _restore_outside_edit(cells_by_frame, proposed, edited_locations)
     validate_lineage(proposed, nodes={mother_id, *mapping.values()})
     changed = _commit(cells_by_frame, proposed)
     action = "Division" if len(children) == 2 else "Continuation"

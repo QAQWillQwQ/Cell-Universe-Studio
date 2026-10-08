@@ -65,9 +65,21 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
 - `Detach branch` explicitly disconnects an incorrect incoming relationship from
   that frame onward so the branch can be linked again. Descendants stay together.
   Only adjacent TIFF frames can be linked; missing frames are never skipped.
-- Save or Ctrl/Command+S offers a new CSV or overwrite of imported files. A new
-  CSV can use the suggested path or a custom folder/name. Ctrl+C still copies;
-  paste creates a cell only in the current frame, not automatic future tracks.
+- Imported GT and unsaved Auto Detect results remain separate. Review shows both;
+  opening review does not turn detections into GT. Only an explicit Link joins a
+  working frame to an imported GT group. Unrelated detector frames stay separate.
+- Save or Ctrl/Command+S follows the displayed frame. An independent working or GT
+  frame saves alone. A linked GT group can save a new CSV or merge into the source
+  with the longest original consecutive run (ties prefer the earliest frame).
+  Its name becomes `🎞️fFIRST~LAST✅DATASET_Lineage_TIMESTAMP.csv`. Other original
+  CSV files stay on disk, and unrelated unsaved frame edits remain in memory.
+- Clear annotations unloads only GT; Clean Auto Detect removes only working
+  detector results. Actions which discard unsaved work ask for confirmation with
+  dataset, frame, cell, label and link counts. A durable recovery snapshot is kept
+  before clearing; failure to write that snapshot cancels the cleanup. Two unsaved
+  versions in a promoted frame require saving before unloading, never replacement.
+- A new CSV can use the suggested path or a custom folder/name. Ctrl+C still
+  copies; paste creates a cell only in the current frame, not future tracks.
 
 For one-frame-late repair, the preceding mother and the next two daughters must
 already be annotated. Other ambiguous lineage conflicts are reported for manual

@@ -240,6 +240,55 @@ class ManualLineageTests(unittest.TestCase):
         self.assertEqual(daughter.source_csv_row, 42)
         self.assertEqual(daughter.notes, "keep my annotation")
 
+    def test_link_leaves_uninitialized_unrelated_and_earlier_observations_unchanged(self):
+        serial = "SPIMA_t003_cell_007"
+        cells = {
+            0: [Cell("A"), Cell("earlier")],
+            1: [Cell("A"), Cell("sameFrame")],
+            2: [Cell("B"), Cell(serial, source_parent_id=serial[:-1],
+                                 lineage_root_id="old imported root",
+                                 lineage_color_rgb=(0.2, 0.4, 0.8))],
+            8: [Cell("unrelatedLater")],
+        }
+        before = copy.deepcopy(cells)
+        result = link_cells(cells, 1, 0, 2, [0])
+        self.assertEqual(set(result.changed_cells), {(1, 0), (2, 0)})
+        for frame, index in ((0, 0), (0, 1), (1, 1), (2, 1), (8, 0)):
+            self.assertEqual(cells[frame][index], before[frame][index])
+        self.assertEqual(cells[2][0].source_node_id, "A")
+
+    def test_exact_link_is_a_noop_even_with_uninitialized_cells_and_shared_family_color(self):
+        color = (0.25, 0.5, 0.75)
+        cells = {
+            0: [Cell("Q", source_node_id="Q", lineage_root_id="Q",
+                     lineage_color_rgb=color, manual_lineage_linked=True),
+                Cell("A", source_node_id="A", lineage_root_id="A",
+                     lineage_color_rgb=color, manual_lineage_linked=True)],
+            1: [Cell("A", source_node_id="A", lineage_root_id="A",
+                     lineage_color_rgb=color, manual_lineage_linked=True),
+                Cell("SPIMA_t002_cell_008")],
+            5: [Cell("later")],
+        }
+        before = copy.deepcopy(cells)
+        result = link_cells(cells, 0, 1, 1, [0])
+        self.assertFalse(result.changed)
+        self.assertEqual(result.changed_cells, ())
+        self.assertEqual(cells, before)
+
+    def test_rebased_descendants_change_without_normalizing_other_cells(self):
+        cells = {
+            0: [Cell("A"), Cell("unrelatedMother")],
+            1: [Cell("B"), Cell("SPIMA_t002_cell_002")],
+            2: [Cell("B0", source_parent_id="B"), Cell("B1", source_parent_id="B"),
+                Cell("SPIMA_t003_cell_003")],
+        }
+        before = copy.deepcopy(cells)
+        result = link_cells(cells, 0, 0, 1, [0])
+        self.assertEqual(set(result.changed_cells), {(0, 0), (1, 0), (2, 0), (2, 1)})
+        for frame, index in ((0, 1), (1, 1), (2, 2)):
+            self.assertEqual(cells[frame][index], before[frame][index])
+        self.assertEqual([cell.name for cell in cells[2][:2]], ["A0", "A1"])
+
     def test_one_binary_existing_branch_retains_its_original_one_suffix(self):
         cells = {0: [Cell("A")], 1: [Cell("B")], 2: [Cell("B1", source_parent_id="B")]}
         link_cells(cells, 0, 0, 1, [0])

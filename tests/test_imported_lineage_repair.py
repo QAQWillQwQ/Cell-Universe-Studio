@@ -96,6 +96,7 @@ class ImportedRepairTests(unittest.TestCase):
         self.editor.volume_paths = [Path(f"t{i:03d}.tif") for i in range(22, 26)]
         self.editor.volume = np.zeros((16, 32, 32), dtype=np.uint8)
         self.editor._sequence_shape = self.editor.volume.shape
+        self.editor.output_dir.setText(str(self.root / "working"))
         self.editor.napari_viewer = ViewerModel(ndisplay=3)
         self.editor.sequence_slider.setRange(0, 3)
         self.source = self.root / "algorithm.csv"
@@ -213,6 +214,7 @@ class ImportedRepairTests(unittest.TestCase):
 
     def test_new_cell_avoids_imported_names_and_can_save_in_an_unannotated_frame(self):
         self.choose_csv()
+        original = self.source.read_bytes()
         self.editor.volume_paths.append(Path("t026.tif"))
         self.editor.sequence_slider.setRange(0, 4)
         self.editor.set_sequence_index(4)
@@ -229,14 +231,18 @@ class ImportedRepairTests(unittest.TestCase):
         with patch.object(self.editor, "_ask_csv_save_action", return_value=QtWidgets.QMessageBox.No), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error:
             self.editor.save_multi_frame_gt()
         error.assert_not_called()
-        restored = result_cells_from_csv_for_sequence(self.source, self.editor.volume_paths, self.editor.z_display_scale())
+        saved = list(Path(self.editor.output_dir.text()).glob("*.csv"))
+        self.assertEqual(len(saved), 1)
+        restored = result_cells_from_csv_for_sequence(saved[0], self.editor.volume_paths, self.editor.z_display_scale())
         self.assertEqual(len([cell for frame, cell in restored if frame == 4]), 1)
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertFalse(self.editor._sequence_editable_cells_by_index.get(4))
 
     def test_default_new_save_works_without_picker_and_never_overwrites_original(self):
         self.choose_csv()
         original = self.source.read_bytes()
-        default = self.root / "algorithm_corrected.csv"
-        with patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.Yes]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file") as picker:
+        default = self.root / "🎞️f22~25✅dataset_Lineage_10072026.1642.csv"
+        with patch.object(self.editor, "_multi_frame_save_timestamp", return_value="10072026.1642"), patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.Yes]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file") as picker:
             self.editor.save_multi_frame_gt()
             error.assert_not_called()
             picker.assert_not_called()

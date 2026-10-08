@@ -114,18 +114,27 @@ class MultipleGTTests(unittest.TestCase):
         first, second = [cell for _index, cell in self.editor._gallery_result_cells]
         first.z, second.z = 6, 8
         self.editor._overwrite_multi_frame_source([first, second])
+        self.assertEqual(result_cells_from_csv_for_sequence(self.one, self.editor.volume_paths, 7)[0][1].z, 6)
+        self.assertEqual(result_cells_from_csv_for_sequence(self.two, self.editor.volume_paths, 7)[0][1].z, 4)
+        self.assertEqual(set(self.editor._modified_gallery_cells_by_index()), {2})
+        first_saved = self.one.read_bytes()
+        self.editor.set_sequence_index(2)
+        self.editor._overwrite_multi_frame_source([second])
         for path, expected in ((self.one, 6), (self.two, 8)):
             result = result_cells_from_csv_for_sequence(path, self.editor.volume_paths, 7)
             self.assertEqual(result[0][1].z, expected)
         self.assertNotEqual(first.source_csv_row, second.source_csv_row)
         self.assertFalse(self.editor._modified_gallery_cells_by_index())
+        self.assertEqual(self.one.read_bytes(), first_saved)
 
-    def test_second_write_failure_rolls_back_first_source_exactly(self):
+    def test_current_write_failure_keeps_other_source_and_pending_edits(self):
         self.editor.load_gallery_result_cells_csv([self.one, self.two])
         originals = [path.read_bytes() for path in (self.one, self.two)]
         cells = [cell for _index, cell in self.editor._gallery_result_cells]
         for cell in cells:
             cell.z = 8
+        self.editor.set_sequence_index(2)
+        baseline = dict(self.editor._gallery_result_original_geometry)
         real_write = self.editor._atomic_write_csv_rows
         def fail_second(path, fields, rows):
             if path == self.two:
@@ -135,6 +144,8 @@ class MultipleGTTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.editor._overwrite_multi_frame_source(cells)
         self.assertEqual([path.read_bytes() for path in (self.one, self.two)], originals)
+        self.assertEqual(self.editor._gallery_result_original_geometry, baseline)
+        self.assertEqual([cell.z for cell in cells], [8, 8])
 
     def test_delete_and_new_cell_do_not_cross_source_boundaries(self):
         from dataclasses import replace
@@ -146,7 +157,13 @@ class MultipleGTTests(unittest.TestCase):
         self.editor._sequence_editable_cells_by_index[2].append(added)
         self.editor._sequence_editable_cells_by_index[0].clear()
         self.editor._gallery_deleted_source_rows.add(first.source_csv_row)
-        self.assertEqual(self.editor._overwrite_multi_frame_source([added])[:3], (0, 1, 1))
+        original_first = self.one.read_bytes()
+        self.editor.set_sequence_index(2)
+        self.assertEqual(self.editor._overwrite_multi_frame_source([added])[:3], (0, 1, 0))
+        self.assertEqual(self.one.read_bytes(), original_first)
+        self.assertTrue(self.editor._gallery_deleted_source_rows)
+        self.editor.set_sequence_index(0)
+        self.assertEqual(self.editor._overwrite_multi_frame_source([])[:3], (0, 0, 1))
         with self.one.open(newline="") as handle:
             self.assertEqual(list(csv.DictReader(handle)), [])
         with self.two.open(newline="") as handle:
@@ -155,16 +172,27 @@ class MultipleGTTests(unittest.TestCase):
         self.assertEqual(float(rows[1]["displayZ"]), 9)
         self.assertNotEqual(second.source_csv_row, added.source_csv_row)
 
-    def test_external_source_changes_block_all_writes(self):
+    def test_current_external_source_change_blocks_write_without_touching_others(self):
         self.editor.load_gallery_result_cells_csv([self.one, self.two])
-        original = self.one.read_bytes()
-        self.two.write_text(self.two.read_text().replace(",4,5,28,", ",9,5,28,"))
+        original_other = self.two.read_bytes()
+        self.one.write_text(self.one.read_text().replace(",4,5,28,", ",9,5,28,"))
+        external_current = self.one.read_bytes()
         cells = [cell for _index, cell in self.editor._gallery_result_cells]
         for cell in cells:
             cell.z = 8
         with self.assertRaisesRegex(ValueError, "changed outside"):
             self.editor._overwrite_multi_frame_source(cells)
-        self.assertEqual(self.one.read_bytes(), original)
+        self.assertEqual(self.one.read_bytes(), external_current)
+        self.assertEqual(self.two.read_bytes(), original_other)
+
+    def test_unrelated_external_source_change_does_not_block_current_save(self):
+        self.editor.load_gallery_result_cells_csv([self.one, self.two])
+        self.two.write_text(self.two.read_text().replace(",4,5,28,", ",9,5,28,"))
+        external_other = self.two.read_bytes()
+        self.editor.cells[0].z = 8
+        self.editor._overwrite_multi_frame_source([self.editor.cells[0]])
+        self.assertEqual(result_cells_from_csv_for_sequence(self.one, self.editor.volume_paths, 7)[0][1].z, 8)
+        self.assertEqual(self.two.read_bytes(), external_other)
 
     def test_choose_annotations_requests_multiple_files_and_appends(self):
         with patch("celluniverse_napari_app.initial_state_tool.choose_open_files", return_value=[str(self.one)]), patch.object(QtWidgets.QMessageBox, "information"):

@@ -129,17 +129,22 @@ class SyncedEditorTests(unittest.TestCase):
         window.close()
 
     def test_deleting_last_cells_can_save_empty_merged_file(self):
+        original = self.source.read_bytes()
         for cells in self.editor._sequence_editable_cells_by_index.values():
             self.editor._gallery_deleted_source_rows.update(cell.source_csv_row for cell in cells)
             cells.clear()
         self.editor.cells = []
         target = self.root / "empty.csv"
         self.editor._manual_lineage_mode = True
-        with patch.object(QtWidgets.QMessageBox, "question", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)):
+        with patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)):
             self.editor.save_synced_review_csv()
             error.assert_not_called()
         self.assertTrue(target.exists())
-        self.assertEqual(list(self.editor._gallery_csv_sources), [target])
+        # A source with disconnected frame runs cannot be partially adopted:
+        # export remains safe while the full editing session stays open.
+        self.assertEqual(list(self.editor._gallery_csv_sources), [self.source])
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertTrue(self.editor._gallery_deleted_source_rows)
         self.assertFalse(self.editor.cells)
 
 
