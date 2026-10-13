@@ -29,6 +29,7 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from . import paths
+from .auto_detect_controls import make_auto_detect_split
 from .biohub_best_runtime import (
     BiohubBestError,
     BiohubSampleMismatchError,
@@ -3326,13 +3327,13 @@ class ConfigHistoryComboBox(WheelSafeComboBox):
     def setText(self, value: str) -> None:
         path = Path(value).expanduser().resolve(strict=False)
         text = str(path)
+        previously_blocked = self.blockSignals(True)
         index = self.findData(text, role=QtCore.Qt.UserRole)
         if index < 0:
             self.insertItem(0, path.name, text)
             index = 0
-        self.blockSignals(True)
         self.setCurrentIndex(index)
-        self.blockSignals(False)
+        self.blockSignals(previously_blocked)
         self.setToolTip(text)
 
     def set_paths(self, paths: list[Path], current: Path) -> None:
@@ -7318,8 +7319,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.annotation_source_status.setObjectName("MutedLabel")
         self.annotation_source_status.setWordWrap(True)
         auto_button_row = QtWidgets.QHBoxLayout()
-        auto_button_row.addWidget(self.auto_detect_button, 1)
-        auto_button_row.addWidget(self.auto_detect_config_button)
+        self.auto_detect_split = make_auto_detect_split(
+            self.auto_detect_button, self.auto_detect_config_button,
+        )
+        auto_button_row.addWidget(self.auto_detect_split, 1)
         auto_button_row.addWidget(self.clean_auto_button)
         auto_layout.addLayout(auto_config_row)
         auto_layout.addWidget(self.auto_config_status)
@@ -7743,8 +7746,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.overlay_clean_auto_button = QtWidgets.QPushButton("Clean Auto Detect")
         self.overlay_clean_auto_button.setObjectName("CleanAutoButton")
         self.overlay_clean_auto_button.clicked.connect(self.clean_auto_detected_cells)
-        overlay_action_row.addWidget(self.overlay_auto_detect_button, 1)
-        overlay_action_row.addWidget(self.overlay_auto_config_menu_button)
+        self.overlay_auto_detect_split = make_auto_detect_split(
+            self.overlay_auto_detect_button, self.overlay_auto_config_menu_button,
+        )
+        overlay_action_row.addWidget(self.overlay_auto_detect_split, 1)
         overlay_action_row.addWidget(self.overlay_clean_auto_button)
         overlay_auto_layout.addLayout(overlay_config_row)
         overlay_auto_layout.addWidget(self.overlay_auto_config_status)
@@ -9340,6 +9345,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         comparison = getattr(self, '_gt_comparison_window', None)
         if comparison is not None:
             comparison.close()
+        hayes = getattr(self, '_hayes_replay_window', None)
+        if hayes is not None:
+            hayes.shutdown()
+            hayes.close()
         render_probe = getattr(self, "_render_diagnostics", None)
         if render_probe is not None:
             render_probe.unbind()
@@ -13339,16 +13348,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _refresh_auto_detect_config_menu(self) -> None:
         candidates = self._auto_detect_config_candidates()
         menu = QtWidgets.QMenu(self.auto_detect_config_button)
+        self._populate_hayes_mode_actions(menu)
+        config_menu = menu.addMenu("Choose configuration")
         if not candidates:
             no_action = QtWidgets.QAction("No config files found", menu)
             no_action.setEnabled(False)
-            menu.addAction(no_action)
+            config_menu.addAction(no_action)
         else:
             for config_path in candidates:
                 action = QtWidgets.QAction(config_path.name, menu)
                 action.setToolTip(str(config_path))
                 action.triggered.connect(lambda checked=False, p=config_path: self._set_auto_detect_config_path(p))
-                menu.addAction(action)
+                config_menu.addAction(action)
         menu.addSeparator()
         menu.addAction("Browse custom config...", self.choose_auto_config)
         self.auto_detect_config_button.setMenu(menu)
@@ -13358,13 +13369,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not hasattr(self, "overlay_auto_config_menu_button"):
             return
         menu = QtWidgets.QMenu(self.overlay_auto_config_menu_button)
+        self._populate_hayes_mode_actions(menu)
+        config_menu = menu.addMenu("Choose configuration")
         candidates = self._auto_detect_config_candidates()
         if not candidates:
-            action = menu.addAction("No config files found")
+            action = config_menu.addAction("No config files found")
             action.setEnabled(False)
         else:
             for config_path in candidates:
-                action = menu.addAction(config_path.name)
+                action = config_menu.addAction(config_path.name)
                 action.setToolTip(str(config_path))
                 action.triggered.connect(
                     lambda checked=False, p=config_path: self._set_auto_detect_config_path(p)
@@ -13372,6 +13385,48 @@ class InitialStateBuilder(QtWidgets.QWidget):
         menu.addSeparator()
         menu.addAction("Browse custom config...", self.choose_auto_config)
         self.overlay_auto_config_menu_button.setMenu(menu)
+
+    def _populate_hayes_mode_actions(self, menu: QtWidgets.QMenu) -> None:
+        action = menu.addAction("Demo Mode: Perturb & Residual Cost")
+        action.setCheckable(True)
+        action.setChecked(getattr(self, '_hayes_demo_mode', False))
+        action.triggered.connect(self._set_hayes_demo_mode)
+        menu.addAction("Open saved Hayes demo...", lambda: self.open_hayes_demo(saved=True))
+        menu.addSeparator()
+
+    def _set_hayes_demo_mode(self, enabled: bool) -> None:
+        self._hayes_demo_mode = enabled
+        self._refresh_auto_detect_config_menu()
+        self._update_auto_detect_config_status()
+
+    def _hayes_demo_context(self) -> dict:
+        source = self.volume_source_path or self.volume_path
+        folder = Path(source) if source is not None else Path.home()
+        if folder.is_file():
+            folder = folder.parent
+        return {
+            "input_dir": folder,
+            "config_path": Path(self.auto_config_path.text()).expanduser(),
+            "current_frame": self.frame_spin.value(),
+        }
+
+    def open_hayes_demo(self, *, saved: bool = False) -> None:
+        from .hayes_replay import HayesReplayWindow
+        from .hayes_integration import build_hayes_command
+        window = getattr(self, '_hayes_replay_window', None)
+        if window is None:
+            window = HayesReplayWindow(
+                parent=self, context_provider=self._hayes_demo_context,
+                command_builder=build_hayes_command,
+            )
+            self._hayes_replay_window = window
+            window.destroyed.connect(lambda: setattr(self, '_hayes_replay_window', None))
+        window.show()
+        window.raise_()
+        if saved:
+            window.choose_trace()
+        else:
+            window.show_run_dialog()
 
     def _auto_detect_config_candidates(self) -> list[Path]:
         seen = set[str]()
@@ -13384,9 +13439,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if resolved.exists() and str(resolved) not in seen:
                 seen.add(str(resolved))
                 ordered.append(resolved)
+        config_folders = [self._cell_lumen_runtime.default_config.parent]
+        try:
+            from .portable_config import locate_cpp_root
+            config_folders.append(locate_cpp_root() / "config" / "Yaml_Cell_Illuminate")
+        except (OSError, ValueError):
+            pass  # Existing default and explicitly selected files remain usable.
         for fallback in sorted(
-            list(self._cell_lumen_runtime.default_config.parent.glob("*.yml"))
-            + list(self._cell_lumen_runtime.default_config.parent.glob("*.yaml")),
+            [path for folder in config_folders for pattern in ("*.yml", "*.yaml")
+             for path in folder.glob(pattern)],
             key=lambda p: p.name.lower(),
         ):
             resolved = fallback.resolve()
@@ -13458,6 +13519,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _update_auto_detect_config_status(self) -> None:
         config_path = Path(self.auto_config_path.text()).expanduser()
+        from .hayes_integration import is_hayes_config
+        if is_hayes_config(config_path):
+            self.auto_config_status.setText("Cell Lumen + Hayes · continuous frames and saved replay")
+            self.auto_config_status.setToolTip(
+                "Brightness segmentation first, then recorded 3D perturbations and lineage decisions. "
+                "Every cost and rejected proposal stays available for review."
+            )
+            self.auto_runtime_status.setText("Hayes research pipeline · runtime verified before launch")
+            self.auto_config_path.setStyleSheet("")
+            self.auto_detect_button.setText("Run Hayes Demo" if getattr(self, '_hayes_demo_mode', False) else "Run Hayes Sequence")
+            self._sync_auto_detection_overlay()
+            return
         identity, identity_detail = detection_runtime_identity(
             self._cell_lumen_runtime, config_path, Path(__file__),
         )
@@ -13529,6 +13602,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_auto_detection_overlay()
 
     def run_auto_detect_cells(self) -> None:
+        from .hayes_integration import is_hayes_config
+        config_path = Path(self.auto_config_path.text()).expanduser()
+        if is_hayes_config(config_path):
+            self.open_hayes_demo()
+            return
+        if getattr(self, '_hayes_demo_mode', False):
+            QtWidgets.QMessageBox.information(
+                self, "Choose Hayes configuration",
+                "Demo Mode needs a CellUniverse_Purturb_ResidualCost YAML. "
+                "Choose that configuration, or turn off Demo Mode for normal single frame detection.",
+            )
+            return
         if self.volume is None or self.volume_path is None:
             QtWidgets.QMessageBox.warning(self, "No frame", "Open one TIFF frame before running auto detection.")
             return
