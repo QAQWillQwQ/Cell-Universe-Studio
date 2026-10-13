@@ -552,7 +552,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.event_summary.setWordWrap(True)
         self.event_summary.setTextFormat(QtCore.Qt.PlainText)
         side_layout.addWidget(self.event_summary)
-        self.legend = QtWidgets.QLabel('<span style="color:#ff5263">Red: GT mismatch</span> | <span style="color:#ffaf38">Orange: related trial</span><br><span style="color:#59dc91">Green: GT match</span> | <span style="color:#ffee45">Yellow: two-body trial</span><br><span style="color:#b79bff">Purple: retained, unverified</span> | <span style="color:#42c9ea">Cyan: trial</span>')
+        self.legend = QtWidgets.QLabel('<span style="color:#ff5263">Red: center unmatched</span> | <span style="color:#f472d0">Pink: center matched, lineage wrong</span><br><span style="color:#59dc91">Green: matched, no scored link error</span><br><span style="color:#94a3b8">Gray: previous frame, NOT GT</span><br><span style="color:#ffee45">Yellow: two-body trial</span> | <span style="color:#42c9ea">Cyan: trial</span><br><span style="color:#b79bff">Purple: retained, unverified</span> | <span style="color:#ffaf38">Orange: related trial or missing GT</span>')
         self.legend.setWordWrap(True)
         side_layout.addWidget(self.legend)
         tabs = QtWidgets.QTabWidget()
@@ -570,10 +570,14 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.review_status = QtWidgets.QLabel("No GT loaded. No cell is marked correct or wrong.")
         self.review_status.setWordWrap(True)
         review_layout.addWidget(self.review_status)
-        self.show_final_review = QtWidgets.QCheckBox("Show GT checked final output for this frame")
+        self.show_final_review = QtWidgets.QCheckBox("Show final algorithm output (GT assessed)")
         self.show_final_review.setToolTip("Retrospective final output, separate from the current intermediate trial. Uncheck to see Cell Lumen input context.")
         self.show_final_review.toggled.connect(lambda: self.render_event())
         review_layout.addWidget(self.show_final_review)
+        self.show_trial_overlay = QtWidgets.QCheckBox("Overlay previous frame and current trial")
+        self.show_trial_overlay.setToolTip("Off: final output only during GT review. Gray is previous algorithm geometry, never manual GT.")
+        self.show_trial_overlay.toggled.connect(lambda: self.render_event())
+        review_layout.addWidget(self.show_trial_overlay)
         self.error_list = QtWidgets.QListWidget()
         self.error_list.currentRowChanged.connect(self.select_finding)
         review_layout.addWidget(self.error_list, 1)
@@ -820,7 +824,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         for finding in self.review.findings:
             item = QtWidgets.QListWidgetItem(f"f{finding.frame} | {finding.cell or finding.gt_cell} | {finding.title}" + (f" | GT {finding.gt_cell}" if finding.gt_cell else ""))
             item.setToolTip(finding.explanation + (f"\nGT: {finding.gt_cell}" if finding.gt_cell else ""))
-            item.setForeground(QtGui.QColor(COLORS['wrong']))
+            item.setForeground(QtGui.QColor(COLORS['lineage'] if 'link' in finding.title.lower() else COLORS['wrong']))
             self.error_list.addItem(item)
         self.error_list.blockSignals(False)
         self.render_event()
@@ -853,7 +857,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.finding_text.setText(finding.explanation + baseline +
             f"\nLater errors on this predicted branch: {len(later)}. Shared ancestry is evidence of a possible cascade, not proof of cause." +
             ("\n" + "; ".join(f"f{f.frame} {f.cell}: {f.title}" for f in later[:4]) if later else '') +
-            "\nOrange shows the related hypothesis. Red shows the final mismatch. Full shape accuracy is not established by a center match.")
+            "\nRed means unmatched center. Pink means matched center with wrong lineage. Neither is a shape overlap test. Gray is previous algorithm geometry, not GT.")
 
 
     def jump_trial(self):
@@ -1100,7 +1104,9 @@ class HayesReplayWindow(QtWidgets.QDialog):
             self._ensure_image(int(event["frame"]))
             self._draw_event(event)
             self.details.setPlainText(event_description(event))
-            self.event_summary.setText(summary(event, self.review is not None))
+            view = ("VIEW: Final output for frame " + str(event['frame']) + ". Recorded trial below is separate." if self.review and self.show_final_review.isChecked() else "VIEW: Recorded algorithm step, not necessarily final output.")
+            self.event_summary.setText(view + "\n" + summary(event, self.review is not None))
+            self.status.setText(view)
             if self.review:
                 ids = {event.get('cell_id')} | {g.get('cell_id') for g in event.get('accepted', [])}
                 row = next((i for i,f in enumerate(self.review.findings) if f.frame == event['frame'] and (f.cell in ids or (f.hypothesis and f.hypothesis == event.get('hypothesis_id')))), -1)
@@ -1115,7 +1121,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
                 if row >= 0:
                     self.describe_finding(self.review.findings[row])
                 else:
-                    self.finding_text.setText("No listed GT error for this event. Local trial acceptance is not a GT accuracy result.")
+                    self.finding_text.setText("No finding attached to this trial ID. Final output colors assess final cell IDs, independently of this trial. Use Final decision from a selected finding.")
             color = self.review.event_color(event, "proposed" if event.get("kind") == "perturb" else "accepted") if self.review else (COLORS["division"] if len(event.get("proposed", [])) == 2 else COLORS["unverified"])
             self.event_summary.setStyleSheet(f"border-left: 4px solid {color}; padding-left: 8px;")
             if len(self.filtered) == 1:

@@ -112,3 +112,14 @@ class ResponsiveReplayTests(unittest.TestCase):
         self.assertTrue(w.timer.isActive())
         w.pause()
         self.assertFalse(w.timer.isActive())
+
+    def test_final_review_hides_trials_until_explicitly_requested(self):
+        self.reviewed_trace()
+        w = self.window
+        w.show_final_review.setChecked(True)
+        for name in ('previous', 'proposed', 'accepted', 'centers'):
+            if name in w.layers:
+                self.assertFalse(w.layers[name].visible, name)
+        w.show_trial_overlay.setChecked(True)
+        self.assertTrue(w.layers['centers'].visible)
+        self.assertIn('Final output', w.event_summary.text())

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from . import replay_gt_metrics as metrics
 
-COLORS = {"wrong": "#ff5263", "review": "#ffaf38", "correct": "#59dc91",
+COLORS = {"wrong": "#ff5263", "lineage": "#f472d0", "review": "#ffaf38", "correct": "#59dc91",
           "division": "#ffee45", "unverified": "#b79bff", "trial": "#42c9ea"}
 
 
@@ -91,11 +91,11 @@ class GTReview:
         graph = result['lineage']
         for edge in graph['false_edges']:
             key = (edge['to']['frame'], edge['to']['cell_id'])
-            self.states[key] = 'wrong'
+            self.states[key] = 'lineage' if key in self.matched else 'wrong'
             self.findings.append(Finding(*key, 'Wrong ' + edge['kind'] + ' link', explanation=f"From f{edge['from']['frame']} {edge['from']['cell_id']}. {edge['reason'].replace('_', ' ')}."))
         for edge in graph['unscorable_edges'] + graph['ignored_edges']:
             key = (edge['to']['frame'], edge['to']['cell_id'])
-            if self.states.get(key) != 'wrong':
+            if self.states.get(key) not in ('wrong', 'lineage'):
                 self.states[key] = 'unverified'
         for edge in graph['missing_edges']:
             source = reverse.get((edge['from']['frame'], edge['from']['cell_id']))
@@ -143,4 +143,6 @@ class GTReview:
         states = [self.states.get((event['frame'], str(g['cell_id'])), 'unverified') for g in event.get('accepted', [])]
         if 'wrong' in states:
             return COLORS['wrong']
+        if 'lineage' in states:
+            return COLORS['lineage']
         return COLORS['correct'] if states and all(s == 'correct' for s in states) else COLORS['unverified']

@@ -295,6 +295,9 @@ class ReplayDisplay:
                 set_if_changed(layer, 'opacity', self.shell.value() / 100.)
                 set_if_changed(layer, 'edge_width', width)
                 visible = self.shell_on.isChecked() and len(layer.data) > 0
+                final_only = self.replay.review is not None and self.replay.show_final_review.isChecked() and not self.replay.show_trial_overlay.isChecked()
+                if key in ('previous', 'proposed', 'accepted') and final_only:
+                    visible = False
                 if key in ('context', 'gt_final', 'gt_missing'):
                     visible = visible and ready
                     final = self.replay.review is not None and self.replay.show_final_review.isChecked()
@@ -306,7 +309,8 @@ class ReplayDisplay:
             elif key in ("centers", "tracked"):
                 set_if_changed(layer, 'size', self.centers.value())
                 set_if_changed(layer, 'visible', self.centers_on.isChecked() and len(layer.data) > 0
-                               and (ready or key != 'tracked'))
+                               and (ready or key != 'tracked')
+                               and not (key == 'centers' and self.replay.review is not None and self.replay.show_final_review.isChecked() and not self.replay.show_trial_overlay.isChecked()))
                 if self.center_color and not self.replay.review:
                     from vispy.color import Color
                     set_if_changed(layer, 'face_color', Color(self.center_color).rgba)

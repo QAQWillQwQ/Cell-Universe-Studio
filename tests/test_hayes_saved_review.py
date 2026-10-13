@@ -34,3 +34,14 @@ class SavedReviewTests(unittest.TestCase):
         self.assertEqual(trace.event(missing.event_index)['seq'],4135)
         self.assertEqual(trace.event(missing.event_index)['decision'],'accepted')
         self.assertEqual(len(trace.filter(None,'d0001_0008')),1151)
+
+    def test_delayed_division_is_not_a_center_failure(self):
+        expected = json.loads((RUN / 'evaluation/evaluation.json').read_text())
+        if not Path(expected['gt_path']).is_file():
+            self.skipTest('sealed GT not available')
+        trace = TraceIndex.load(RUN / 'manifest.json')
+        review = GTReview(trace, expected['gt_path'])
+        self.assertEqual(review.states[(4, 'cell_00002')], 'wrong')
+        for cell in ('cell_00014', 'cell_00015'):
+            self.assertIn((5, cell), review.matched)
+            self.assertEqual(review.states[(5, cell)], 'lineage')
