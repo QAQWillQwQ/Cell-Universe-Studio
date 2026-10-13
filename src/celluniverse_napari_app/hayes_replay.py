@@ -493,6 +493,8 @@ class HayesReplayWindow(QtWidgets.QDialog):
             from .synced_review import _create_viewer
             viewer_factory = _create_viewer
         self.viewer, self.viewer_widget = viewer_factory()
+        from .replay_view_sync import ReplayViewSync
+        self._view_sync = ReplayViewSync(self.viewer, self.viewer_widget, self)
         self.viewer.mouse_drag_callbacks.append(self._scene_clicked)
         splitter.addWidget(self.viewer_widget)
         side = QtWidgets.QWidget()
@@ -1204,6 +1206,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
             return
         self.pause()
         self._closed = True
+        self._view_sync.close()
         self._cancelled.set()
         self._generation = {key: value + 1 for key, value in self._generation.items()}
         self._executor.shutdown(wait=False, cancel_futures=True)
@@ -1219,6 +1222,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
 
     def shutdown(self):
         """Parent/application shutdown hook: reap the runner before Qt teardown."""
+        self._view_sync.close()
         self.pause()
         self._cancelled.set()
         if self.process is not None and self.process.state() != QtCore.QProcess.NotRunning:
