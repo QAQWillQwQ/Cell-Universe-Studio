@@ -70,6 +70,65 @@ class LatestAppTests(unittest.TestCase):
         cleanup.assert_not_called()
         self.assertTrue(source.exists())
 
+    def test_install_again_succeeds_when_installed_source_is_current(self):
+        self.bundle('Dist', self.target.name)
+        with (patch.object(publisher, 'source_matches', return_value=True),
+              patch.object(publisher.installer, 'verify_signature') as verify,
+              patch.object(publisher, 'select_build') as select):
+            result = publisher.publish(self.root)
+        self.assertEqual(result['status'], 'already_current')
+        verify.assert_called_once_with(self.target)
+        select.assert_not_called()
+
+    def test_missing_and_stale_build_have_distinct_messages(self):
+        with self.assertRaisesRegex(RuntimeError, 'No prepared app'):
+            publisher.select_build(self.root)
+        self.bundle('output/builds')
+        with self.assertRaisesRegex(RuntimeError, 'older than current source'):
+            publisher.select_build(self.root)
+
+    def test_current_app_resumes_cleanup_after_interrupted_install(self):
+        self.bundle('Dist', self.target.name)
+        backup = self.bundle('output/install-backups')
+        (backup / 'Contents/unique.py').write_text('keep this source')
+        with (patch.object(publisher, 'source_matches', return_value=True),
+              patch.object(publisher.installer, 'verify_signature'),
+              patch.object(publisher.installer, 'require_closed') as closed,
+              patch.object(publisher, 'refresh_dock'),
+              patch.object(publisher, 'select_build') as select):
+            result = publisher.publish(self.root)
+        self.assertEqual(result['status'], 'publication_complete')
+        closed.assert_called_once()
+        select.assert_not_called()
+        self.assertTrue(self.target.exists())
+        self.assertFalse(backup.exists())
+        with zipfile.ZipFile(result['historical_source']) as saved:
+            self.assertIn(b'keep this source', [saved.read(k) for k in saved.namelist()])
+
+    def test_remaining_cleanup_refuses_when_studio_is_open(self):
+        self.bundle('Dist', self.target.name)
+        backup = self.bundle('output/install-backups')
+        with (patch.object(publisher, 'source_matches', return_value=True),
+              patch.object(publisher.installer, 'verify_signature'),
+              patch.object(publisher.installer, 'require_closed', side_effect=RuntimeError('running')),
+              patch.object(publisher, 'refresh_dock') as dock):
+            with self.assertRaisesRegex(RuntimeError, 'running'):
+                publisher.publish(self.root)
+        dock.assert_not_called()
+        self.assertTrue(backup.exists())
+
+    def test_partial_staging_only_removed_when_its_files_are_backed_up(self):
+        self.bundle('Dist', self.target.name)
+        backup = self.bundle('output/install-backups')
+        (backup / 'Contents/old.py').write_text('historical source')
+        partial = self.root / 'Dist/.Studio-install-abcd.app'
+        (partial / 'Contents').mkdir(parents=True)
+        source = partial / 'Contents/old.py'
+        source.write_text('historical source')
+        self.assertIn(partial, publisher.cleanup_candidates(self.root, self.target))
+        source.write_text('unique content not in backup')
+        self.assertNotIn(partial, publisher.cleanup_candidates(self.root, self.target))
+
     def test_dock_keeps_other_icons_and_resets_only_studio_bookmark(self):
         other = {'tile-data': {'bundle-identifier': 'other.app', 'book': b'keep'}}
         old = {'GUID': 123, 'tile-data': {'bundle-identifier': publisher.installer.APP_ID,

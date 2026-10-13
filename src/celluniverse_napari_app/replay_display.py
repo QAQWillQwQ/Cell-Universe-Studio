@@ -2,8 +2,26 @@
 import json
 import math
 from pathlib import Path
+import numpy as np
 
 from qtpy import QtCore, QtWidgets
+
+
+def set_if_changed(layer, name, value):
+    """Avoid expensive napari refreshes when an appearance value is unchanged."""
+    current = getattr(layer, name)
+    if name == 'colormap':
+        current = current.name
+    if name in ('edge_color', 'face_color'):
+        value = np.asarray(value, dtype=np.float32)
+    try:
+        left, right = np.asarray(current), np.asarray(value)
+        numeric = left.dtype.kind in 'biuf' and right.dtype.kind in 'biuf'
+        equal = bool(np.allclose(left, right, rtol=0, atol=1e-7) if numeric else np.all(left == right))
+    except (TypeError, ValueError):
+        equal = False
+    if not equal:
+        setattr(layer, name, value)
 
 
 def saved_profile(settings, source, *, pos0=False):
@@ -36,7 +54,8 @@ class ReplayDisplay:
             MeasuredIntegerSlider, LiquidDisplayToggle, DisplayColorSwatchButton,
             CameraViewToolButton, OverlayVisibilityButton, DiagnosticModeToolButton,
             NapariToolsButton, FullscreenToolButton, NewViewerToolButton,
-            DEFAULT_ELLIPSOID_OPACITY, DEFAULT_CENTER_POINT_SIZE, COLORMAP_OPTIONS,
+            DEFAULT_ELLIPSOID_OPACITY, DEFAULT_ELLIPSOID_SHELL_WIDTH,
+            DEFAULT_CENTER_POINT_SIZE, COLORMAP_OPTIONS,
             prepare_canvas_overlay,
         )
         self.replay = replay
@@ -63,10 +82,10 @@ class ReplayDisplay:
         self.centers.setValue(DEFAULT_CENTER_POINT_SIZE)
         self.shell_on, self.centers_on = LiquidDisplayToggle(True), LiquidDisplayToggle(True)
         for row, (title, slider, toggle, color, kind) in enumerate([
-            ("Shell", self.shell, self.shell_on, "#22d3bb", "shell"),
+            ("Shell opacity", self.shell, self.shell_on, "#22d3bb", "shell"),
             ("Center Size", self.centers, self.centers_on, "#facc15", "center"),
         ], 1):
-            row = 4 if kind == "center" else 1
+            row = 5 if kind == "center" else 1
             swatch = DisplayColorSwatchButton(color)
             swatch.clicked.connect(lambda checked=False, k=kind, s=swatch: self.choose_color(k, s))
             slider.setAccentColor(color)
@@ -77,7 +96,17 @@ class ReplayDisplay:
             grid.addWidget(toggle, row, 3)
             slider.valueChanged.connect(self.apply)
             toggle.toggled.connect(self.apply)
-        for row, title, default in ((2, "Faces", 50), (3, "Edges", 42)):
+        self.shell_width = MeasuredIntegerSlider(display_scale=100., decimals=2,
+                                                  accessible_name="Shell width")
+        self.shell_width.setRange(1, 200)
+        self.shell_width.setValue(round(DEFAULT_ELLIPSOID_SHELL_WIDTH * 100))
+        self.shell_width.setAccentColor('#22d3bb')
+        self.shell_width.setMaximumWidth(260)
+        self.shell_width.setToolTip("Line thickness in scene units. Default 0.16 matches Auto Detect.")
+        grid.addWidget(QtWidgets.QLabel("Shell width"), 2, 0, 1, 2)
+        grid.addWidget(self.shell_width, 2, 2)
+        self.shell_width.valueChanged.connect(self.apply_overlays)
+        for row, title, default in ((3, "Faces", 50), (4, "Edges", 42)):
             slider = MeasuredIntegerSlider(display_scale=100., decimals=3, accessible_name=title + " opacity")
             slider.setRange(0, 100)
             slider.setValue(default)
@@ -90,16 +119,16 @@ class ReplayDisplay:
             grid.addWidget(toggle, row, 3)
         self.voxels = QtWidgets.QLabel("Calibration from recorded run")
         self.voxels.setToolTip("Replay uses verified run calibration. Changing it would misrepresent recorded perturbations.")
-        grid.addWidget(self.voxels, 5, 0, 1, 4)
+        grid.addWidget(self.voxels, 6, 0, 1, 4)
         self.colormap = QtWidgets.QComboBox()
         self.colormap.addItems(COLORMAP_OPTIONS)
         self.colormap.setCurrentText("viridis")
         self.colormap.currentTextChanged.connect(self.apply)
-        grid.addWidget(QtWidgets.QLabel("Colormap"), 6, 0)
-        grid.addWidget(self.colormap, 6, 1, 1, 3)
+        grid.addWidget(QtWidgets.QLabel("Colormap"), 7, 0)
+        grid.addWidget(self.colormap, 7, 1, 1, 3)
         reset = QtWidgets.QPushButton("Use default colors")
         reset.clicked.connect(self.reset_colors)
-        grid.addWidget(reset, 7, 0, 1, 4)
+        grid.addWidget(reset, 8, 0, 1, 4)
         self.panel.hide()
         self.expand = QtWidgets.QToolButton(self.host)
         self.expand.setFixedSize(30, 30)
@@ -249,19 +278,35 @@ class ReplayDisplay:
         self.apply()
 
     def apply(self, *args):
+        raw = self.replay.layers.get('raw')
+        if raw is not None:
+            set_if_changed(raw, 'gamma', self.gamma)
+            set_if_changed(raw, 'colormap', self.colormap.currentText())
+            if self.contrast is not None:
+                set_if_changed(raw, 'contrast_limits', self.contrast)
+        self.apply_overlays()
+
+    def apply_overlays(self, *args):
+        """Appearance only: never rebuild geometry or reslice the TIFF per trial."""
+        width = self.shell_width.value() / 100.
+        ready = self.replay._requested_image_frame in (None, self.replay._image_frame)
         for key, layer in self.replay.layers.items():
-            if key == "raw":
-                layer.gamma = self.gamma
-                layer.colormap = self.colormap.currentText()
-                if self.contrast is not None:
-                    layer.contrast_limits = self.contrast
-            elif key in ("previous", "proposed", "accepted", "context"):
-                layer.opacity = self.shell.value() / 100.
-                layer.visible = self.shell_on.isChecked() and len(layer.data) > 0
-                if self.shell_color:
-                    layer.edge_color = self.shell_color
+            if key in ("previous", "proposed", "accepted", "context", "gt_final", "gt_missing"):
+                set_if_changed(layer, 'opacity', self.shell.value() / 100.)
+                set_if_changed(layer, 'edge_width', width)
+                visible = self.shell_on.isChecked() and len(layer.data) > 0
+                if key in ('context', 'gt_final', 'gt_missing'):
+                    visible = visible and ready
+                    final = self.replay.review is not None and self.replay.show_final_review.isChecked()
+                    visible = visible and (not final if key == 'context' else final)
+                set_if_changed(layer, 'visible', visible)
+                if self.shell_color and not self.replay.review:
+                    from vispy.color import Color
+                    set_if_changed(layer, 'edge_color', Color(self.shell_color).rgba)
             elif key in ("centers", "tracked"):
-                layer.size = self.centers.value()
-                layer.visible = self.centers_on.isChecked() and len(layer.data) > 0
-                if self.center_color:
-                    layer.face_color = self.center_color
+                set_if_changed(layer, 'size', self.centers.value())
+                set_if_changed(layer, 'visible', self.centers_on.isChecked() and len(layer.data) > 0
+                               and (ready or key != 'tracked'))
+                if self.center_color and not self.replay.review:
+                    from vispy.color import Color
+                    set_if_changed(layer, 'face_color', Color(self.center_color).rgba)

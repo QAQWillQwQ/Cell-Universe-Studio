@@ -19,9 +19,12 @@ import weakref
 
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
+from .replay_explain import term_info, summary
+from .replay_review import GTReview, COLORS
+from .replay_display import set_if_changed
 
 TRACE_SCHEMA = "celluniverse_hayes_demo_v1"
-ROLE_COLORS = {"previous": "#42c9ea", "proposed": "#ffaf38", "accepted": "#59dc91"}
+ROLE_COLORS = {"previous": "#94a3b8", "proposed": "#42c9ea", "accepted": "#b79bff"}
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,8 @@ class EventOffset:
     residual: float | None = None
     primary_cell_id: str = ""
     exact_full_roi: bool = False
+    hypothesis_id: str = ""
+    kind: str = ""
 
 
 def _finite_number(value, field: str, *, nullable=False):
@@ -99,6 +104,8 @@ class TraceIndex:
         self.frames = {int(row["frame"]): row for row in manifest["frames"]}
         self.scale_zyx = tuple(reversed(manifest["coordinate_system"]["spacing_xyz"]))
         self.lineage_frames = {}
+        self.aliases = {}
+        alias_targets = {}
         if manifest.get("lineage_file"):
             lineage_path = self.resolve(manifest["lineage_file"])
             if lineage_path.is_file():
@@ -112,8 +119,13 @@ class TraceIndex:
                     for cell in cells:
                         validate_geometry(cell)
                     self.lineage_frames[int(frame["frame"])] = cells
+                    for cell in cells:
+                        for candidate in cell.get("source_candidate_ids", []):
+                            alias_targets.setdefault((int(frame["frame"]), str(candidate)), set()).add(str(cell["cell_id"]))
             elif manifest.get("lineage_sha256"):
                 raise ValueError("The manifest's hashed lineage file is missing")
+
+        self.aliases = {key: next(iter(values)) for key, values in alias_targets.items() if len(values) == 1}
 
     def resolve(self, reference: str) -> Path:
         path = Path(reference).expanduser()
@@ -176,7 +188,8 @@ class TraceIndex:
                 if not isinstance(residual, (float, int)) or not math.isfinite(residual):
                     residual = None
                 events.append(EventOffset(offset, seq, frame, frozenset(cell_ids), event.get("cost_after"), residual,
-                                          str(event.get("cell_id", "")), terms.get("exact_full_roi") is True))
+                                          str(event.get("cell_id", "")), terms.get("exact_full_roi") is True,
+                                          str(event.get("hypothesis_id", "")), str(event.get("kind", ""))))
                 if isinstance(event.get("roi"), dict):
                     key = (frame, event.get("hypothesis_id"))
                     if key in hypothesis_rois and hypothesis_rois[key] != event["roi"]:
@@ -200,7 +213,14 @@ class TraceIndex:
             handle.seek(self.events[index].offset)
             return json.loads(handle.readline())
 
+    def canonical_cell(self, cell_id, frame=None):
+        if frame is not None and (frame, cell_id) in self.aliases:
+            return self.aliases[(frame, cell_id)]
+        candidates = {v for (f, k), v in self.aliases.items() if k == cell_id}
+        return next(iter(candidates)) if len(candidates) == 1 else cell_id
+
     def filter(self, frame: int | None, cell_id: str | None) -> list[int]:
+        cell_id = self.canonical_cell(cell_id, frame)
         # A daughter ID does not exist when its parent's alternatives are tested.
         # Include those alternatives at the daughter's birth, not only the final
         # decision that first assigns her ID.
@@ -250,8 +270,8 @@ def event_description(event: dict) -> str:
     extras = {key: value for key, value in event.items() if key not in shown}
     if extras:
         lines += ["", "Other recorded decision evidence:", json.dumps(extras, indent=2, ensure_ascii=False)]
-    lines += ["", "Cyan: previous frame. Orange: evaluated proposal.",
-              "Green: locally retained state; a decision event records final assignment.",
+    lines += ["", "Gray: previous frame. Cyan: trial. Yellow: two-body trial.",
+              "Purple: retained but unverified. GT review adds red mismatches, green matches, orange related trials.",
               "A local improvement is not a confirmed division."]
     terms = event.get("terms", {})
     if "normalized_residual" in terms:
@@ -324,8 +344,11 @@ class _WorkerSignals(QtCore.QObject):
 
 class CostHistoryPlot(QtWidgets.QWidget):
     """Two small curves from recorded numbers; no rerun or rescoring."""
+    seekRequested = QtCore.Signal(int)
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.current_color = COLORS["unverified"]
         self.records = []
         self._curve_cache = {}
         self.current = 0
@@ -339,9 +362,15 @@ class CostHistoryPlot(QtWidgets.QWidget):
         self.current = 0
         self.update()
 
-    def set_current(self, index):
+    def set_current(self, index, color=None):
+        self.current_color = color or COLORS["unverified"]
         self.current = index
         self.update()
+
+    def mousePressEvent(self, event):
+        if self.records and event.button() == QtCore.Qt.LeftButton:
+            fraction = min(1., max(0., (event.pos().x() - 46) / max(10, self.width() - 58)))
+            self.seekRequested.emit(round(fraction * (len(self.records) - 1)))
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
@@ -353,8 +382,8 @@ class CostHistoryPlot(QtWidgets.QWidget):
             painter.drawText(self.rect(), QtCore.Qt.AlignCenter, "Recorded costs appear after opening a replay")
             return
         first, last = self.records[0].seq, self.records[-1].seq
-        for lane, (field, title, color) in enumerate((("cost_after", "Total objective", "#eaaa49"),
-                                                     ("residual", "Residual term", "#53bfdc"))):
+        for lane, (field, title, color) in enumerate((("cost_after", "Decision score (lower preferred)", "#9ca3af"),
+                                                     ("residual", "Pixel mismatch (MSE)", "#9ca3af"))):
             rectangle = QtCore.QRectF(46, 22 + lane * 78, max(10, self.width() - 58), 48)
             painter.setPen(text_color)
             painter.drawText(5, int(rectangle.top() - 5), title)
@@ -374,6 +403,8 @@ class CostHistoryPlot(QtWidgets.QWidget):
                         point = QtCore.QPointF(
                             rectangle.left() + index / max(len(self.records) - 1, 1) * rectangle.width(),
                             rectangle.bottom() - (value - low) / span * rectangle.height())
+                        if index and (row.frame, row.primary_cell_id, row.hypothesis_id) != (self.records[index-1].frame, self.records[index-1].primary_cell_id, self.records[index-1].hypothesis_id):
+                            started = False
                         if started:
                             path.lineTo(point)
                         else:
@@ -395,8 +426,15 @@ class CostHistoryPlot(QtWidgets.QWidget):
             x = rectangle.left() + min(self.current, len(self.records) - 1) / max(len(self.records) - 1, 1) * rectangle.width()
             painter.setPen(QtGui.QPen(text_color, 1, QtCore.Qt.DashLine))
             painter.drawLine(QtCore.QPointF(x, rectangle.top()), QtCore.QPointF(x, rectangle.bottom()))
+            value = getattr(self.records[min(self.current, len(self.records)-1)], field)
+            if value is not None:
+                span = high - low or max(abs(low) * .05, 1e-8)
+                point = QtCore.QPointF(x, rectangle.bottom() - (value-low)/span * rectangle.height())
+                painter.setBrush(QtGui.QColor(self.current_color))
+                painter.setPen(QtCore.Qt.NoPen)
+                painter.drawEllipse(point, 4, 4)
         painter.setPen(text_color)
-        painter.drawText(46, 171, f"Recorded order: {len(self.records)} selected events")
+        painter.drawText(46, 171, f"Trial order: {self.current+1} of {len(self.records)} records")
 
 
 class HayesReplayWindow(QtWidgets.QDialog):
@@ -413,13 +451,18 @@ class HayesReplayWindow(QtWidgets.QDialog):
         super().__init__(parent)
         self.setWindowTitle("Perturb & Residual Cost")
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
-        self.resize(1370, 850)
+        self.resize(1500, 950)
         self.context_provider = context_provider or (lambda: {})
         self.command_builder = command_builder
         self.trace: TraceIndex | None = None
         self.filtered: list[int] = []
         self.cursor = 0
+        self.review = None
         self.layers = {}
+        self._geometry_keys = {}
+        self._gt_geometry_key = None
+        self._navigating = False
+        self._playing = False
         self._center_ids: list[str] = []
         self._tracked_ids: list[str] = []
         self._closed = False
@@ -427,7 +470,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self._signals = _WorkerSignals(self)
         self._signals.ready.connect(self._worker_ready)
         self._signals.failed.connect(self._worker_failed)
-        self._generation = {"trace": 0, "image": 0, "residual": 0}
+        self._generation = {"trace": 0, "image": 0, "residual": 0, "review": 0}
         self._pending_futures = {}
         self._cancelled = threading.Event()
         self._image_cache = OrderedDict()
@@ -443,7 +486,11 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self._cancel_run = False
         self._closing_after_process = False
         self.timer = QtCore.QTimer(self)
+        self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._tick)
+        self._render_timer = QtCore.QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.timeout.connect(self.render_event)
         self._build_ui(viewer_factory)
         QtWidgets.QApplication.instance().aboutToQuit.connect(self.shutdown)
 
@@ -458,8 +505,8 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.run_button.clicked.connect(self.show_run_dialog)
         self.run_button.setEnabled(self.command_builder is not None)
         files.addWidget(self.run_button)
-        self.open_button = QtWidgets.QPushButton("Open saved replay...")
-        self.open_button.clicked.connect(self.choose_trace)
+        from .auto_detect_controls import make_open_algorithm_demo_button
+        self.open_button = make_open_algorithm_demo_button(self.choose_trace)
         files.addWidget(self.open_button)
         relink = QtWidgets.QPushButton("Locate TIFF folder...")
         relink.clicked.connect(self.relink_images)
@@ -501,24 +548,69 @@ class HayesReplayWindow(QtWidgets.QDialog):
         splitter.addWidget(self.display.host)
         side = QtWidgets.QWidget()
         side_layout = QtWidgets.QVBoxLayout(side)
+        self.event_summary = QtWidgets.QLabel("Open a replay, then choose a cell or the first GT error.")
+        self.event_summary.setWordWrap(True)
+        self.event_summary.setTextFormat(QtCore.Qt.PlainText)
+        side_layout.addWidget(self.event_summary)
+        self.legend = QtWidgets.QLabel('<span style="color:#ff5263">Red: GT mismatch</span> | <span style="color:#ffaf38">Orange: related trial</span><br><span style="color:#59dc91">Green: GT match</span> | <span style="color:#ffee45">Yellow: two-body trial</span><br><span style="color:#b79bff">Purple: retained, unverified</span> | <span style="color:#42c9ea">Cyan: trial</span>')
+        self.legend.setWordWrap(True)
+        side_layout.addWidget(self.legend)
+        tabs = QtWidgets.QTabWidget()
+        self.review_tab = QtWidgets.QWidget()
+        review_layout = QtWidgets.QVBoxLayout(self.review_tab)
+        compare = QtWidgets.QPushButton("Compare lineage GT CSV...")
+        compare.clicked.connect(self.choose_gt)
+        review_layout.addWidget(compare)
+        self.review_mode = QtWidgets.QComboBox()
+        for label, mode in (("Center inside GT ellipsoid", "gt_ellipsoid"), ("Center distance <= 18", "fixed18"), ("Neighbor distance criterion", "neighbor")):
+            self.review_mode.addItem(label, mode)
+        self.review_mode.currentIndexChanged.connect(self.review_mode_changed)
+        self.review_mode.setToolTip("One-to-one center matching. Distances use x,y,4z, in XY pixels. Does not measure shape overlap.")
+        review_layout.addWidget(self.review_mode)
+        self.review_status = QtWidgets.QLabel("No GT loaded. No cell is marked correct or wrong.")
+        self.review_status.setWordWrap(True)
+        review_layout.addWidget(self.review_status)
+        self.show_final_review = QtWidgets.QCheckBox("Show GT checked final output for this frame")
+        self.show_final_review.setToolTip("Retrospective final output, separate from the current intermediate trial. Uncheck to see Cell Lumen input context.")
+        self.show_final_review.toggled.connect(lambda: self.render_event())
+        review_layout.addWidget(self.show_final_review)
+        self.error_list = QtWidgets.QListWidget()
+        self.error_list.currentRowChanged.connect(self.select_finding)
+        review_layout.addWidget(self.error_list, 1)
+        jumps = QtWidgets.QHBoxLayout()
+        for label, callback in (("First error", self.first_error), ("Related trials", self.jump_trial), ("Final decision", self.jump_decision)):
+            button = QtWidgets.QPushButton(label)
+            button.clicked.connect(callback)
+            jumps.addWidget(button)
+        review_layout.addLayout(jumps)
+        self.finding_text = QtWidgets.QLabel("GT is used only after inference. Orange marks a related hypothesis, not a proven causal perturbation.")
+        self.finding_text.setWordWrap(True)
+        review_layout.addWidget(self.finding_text)
+        tabs.addTab(self.review_tab, "GT errors")
+        cost_tab = QtWidgets.QWidget()
+        cost_layout = QtWidgets.QVBoxLayout(cost_tab)
         self.cost_plot = CostHistoryPlot()
-        side_layout.addWidget(self.cost_plot)
-        self.cost_table = QtWidgets.QTableWidget(0, 2)
-        self.cost_table.setHorizontalHeaderLabels(["Recorded term", "Value"])
+        self.cost_plot.seekRequested.connect(self._seek)
+        cost_layout.addWidget(self.cost_plot)
+        plot_help = QtWidgets.QLabel("X: actual trial order. Y: recorded score. Gaps separate hypotheses. Lower cost is not proof of a correct cell. Click a curve to inspect that event.")
+        plot_help.setWordWrap(True)
+        cost_layout.addWidget(plot_help)
+        self.cost_table = QtWidgets.QTableWidget(0, 3)
+        self.cost_table.setHorizontalHeaderLabels(["Meaning", "Value", "Explanation"])
         self.cost_table.horizontalHeader().setStretchLastSection(True)
         self.cost_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.cost_table.setWordWrap(False)
         self.cost_table.setMaximumHeight(165)
-        side_layout.addWidget(self.cost_table)
+        cost_layout.addWidget(self.cost_table)
         residual_controls = QtWidgets.QHBoxLayout()
         self.residual_button = QtWidgets.QPushButton("Inspect pixel residual")
         self.residual_button.setEnabled(False)
         self.residual_button.clicked.connect(self.inspect_residual)
         residual_controls.addWidget(self.residual_button)
-        self.next_full_button = QtWidgets.QPushButton("Next full ROI")
+        self.next_full_button = QtWidgets.QPushButton("Next complete pixel score")
         self.next_full_button.clicked.connect(self.next_full_roi)
         residual_controls.addWidget(self.next_full_button)
-        side_layout.addLayout(residual_controls)
+        cost_layout.addLayout(residual_controls)
         diagnostic_controls = QtWidgets.QHBoxLayout()
         self.residual_visible = QtWidgets.QCheckBox("Show pixel diagnostic")
         self.residual_visible.setEnabled(False)
@@ -530,16 +622,25 @@ class HayesReplayWindow(QtWidgets.QDialog):
             self.residual_mode.addItem(label, value)
         self.residual_mode.currentIndexChanged.connect(self._show_residual_layer)
         diagnostic_controls.addWidget(self.residual_mode)
-        side_layout.addLayout(diagnostic_controls)
+        cost_layout.addLayout(diagnostic_controls)
+        region_help = QtWidgets.QLabel("ROI means region of interest: the fixed 3D box used to score this hypothesis. Complete pixel scores evaluate every voxel in that box; perturbation search can use sampled voxels.")
+        region_help.setWordWrap(True)
+        cost_layout.addWidget(region_help)
+        cost_layout.addStretch(1)
+        tabs.addTab(cost_tab, "Costs")
+        technical = QtWidgets.QWidget()
+        technical_layout = QtWidgets.QVBoxLayout(technical)
         self.details = QtWidgets.QPlainTextEdit()
         self.details.setReadOnly(True)
         self.details.setMinimumWidth(340)
-        side_layout.addWidget(self.details, 3)
+        technical_layout.addWidget(self.details, 3)
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.document().setMaximumBlockCount(1500)
         self.log.setPlaceholderText("Run progress and replay loading messages")
-        side_layout.addWidget(self.log, 1)
+        technical_layout.addWidget(self.log, 1)
+        tabs.addTab(technical, "Record")
+        side_layout.addWidget(tabs, 1)
         splitter.addWidget(side)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 1)
@@ -551,6 +652,10 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.play_button = QtWidgets.QPushButton("Play")
         self.play_button.clicked.connect(self.toggle_play)
         timeline.addWidget(self.play_button)
+        history_button = QtWidgets.QPushButton("Play cell history")
+        history_button.setToolTip("Keep this cell selected and include all recorded frames")
+        history_button.clicked.connect(self.play_cell_history)
+        timeline.addWidget(history_button)
         self.next_button = QtWidgets.QPushButton("Step")
         self.next_button.clicked.connect(lambda: self.step(1))
         timeline.addWidget(self.next_button)
@@ -615,7 +720,10 @@ class HayesReplayWindow(QtWidgets.QDialog):
     def _worker_ready(self, kind, generation, result):
         if self._closed or generation != self._generation[kind]:
             return
-        if kind == "trace":
+        if kind == "review":
+            self.review = result
+            self.review_mode_changed()
+        elif kind == "trace":
             self._install_trace(result)
         elif kind == "image":
             frame, volume, context, verified = result
@@ -625,6 +733,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
             while len(self._image_cache) > 2:
                 self._image_cache.popitem(last=False)
             self._apply_image(frame, volume, context, verified)
+            self._schedule_tick()
         else:
             self._residual_data = result
             self.residual_visible.setEnabled(True)
@@ -650,6 +759,12 @@ class HayesReplayWindow(QtWidgets.QDialog):
 
     def _install_trace(self, trace):
         self.trace = trace
+        self._geometry_keys.clear()
+        self._gt_geometry_key = None
+        self.review = None
+        self._generation["review"] += 1
+        self.error_list.clear()
+        self.review_status.setText("No GT loaded. No cell is marked correct or wrong.")
         self._generation["image"] += 1
         self._image_cache.clear()
         self._image_frame = self._requested_image_frame = None
@@ -667,13 +782,160 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.log.appendPlainText(f"Opened {len(trace.events)} recorded events, status={trace.manifest.get('status')}")
         self.log.appendPlainText("Event SHA256 verified against manifest." if trace.manifest.get("events_sha256") else
                                  "No event hash supplied; this replay has not been integrity verified.")
-        self.status.setText("Click a replay center to play that cell. Green local states are confirmed only by decision events.")
+        self.status.setText("Click a center to select its tracked cell. Purple means algorithm retained, not GT verified.")
+        review_path = trace.path.parent / "evaluation" / "evaluation.json"
+        if review_path.is_file():
+            try:
+                saved = json.loads(review_path.read_text())
+                gt = Path(saved["gt_path"])
+                if saved.get("prediction_sha256") == trace.manifest.get("lineage_sha256") and gt.is_file() and file_sha256(gt) == saved.get("gt_sha256"):
+                    self.load_gt(gt)
+            except (ValueError, KeyError, OSError):
+                self.review_status.setText("Saved GT reference unavailable. Choose a GT CSV to compare.")
+
+    def choose_gt(self):
+        if not self.trace:
+            self.status.setText("Open a recorded replay first.")
+            return
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Compare recorded output with lineage GT", "", "Studio lineage CSV (*.csv)")
+        if path:
+            self.load_gt(Path(path))
+
+    def load_gt(self, path):
+        trace = self.trace
+        self.review_status.setText("Comparing saved predictions with GT; inference is unchanged...")
+        self._submit("review", lambda: GTReview(trace, path))
+
+    def review_mode_changed(self, *_):
+        if not self.review:
+            return
+        self.review.set_mode(self.review_mode.currentData())
+        totals = self.review.results[self.review.mode]['totals']
+        first = self.review.findings[0].frame if self.review.findings else None
+        self.review_status.setText(f"All {len(self.trace.frames)} frames: {totals['matched']} matched | {totals['missing']} missing | {totals['extra']} extra\n"
+                                   f"First observed error: {'frame ' + str(first) if first is not None else 'none under this criterion'}. Unknown objects excluded.")
+        self.review_status.setToolTip(f"GT: {self.review.gt_path}\nSHA256: {self.review.gt_hash}\nCenter and explicit link checks only; shape accuracy is not verified.")
+        self.error_list.blockSignals(True)
+        self.error_list.clear()
+        for finding in self.review.findings:
+            item = QtWidgets.QListWidgetItem(f"f{finding.frame} | {finding.cell or finding.gt_cell} | {finding.title}" + (f" | GT {finding.gt_cell}" if finding.gt_cell else ""))
+            item.setToolTip(finding.explanation + (f"\nGT: {finding.gt_cell}" if finding.gt_cell else ""))
+            item.setForeground(QtGui.QColor(COLORS['wrong']))
+            self.error_list.addItem(item)
+        self.error_list.blockSignals(False)
+        self.render_event()
+
+    def first_error(self):
+        self.pause()
+        if not self.review or not self.review.findings:
+            self.status.setText("Load lineage GT to locate the first observed error.")
+            return
+        self.error_list.blockSignals(True)
+        self.error_list.setCurrentRow(0)
+        self.error_list.blockSignals(False)
+        self.select_finding(0)
+
+    def selected_finding(self):
+        row = self.error_list.currentRow()
+        return self.review.findings[row] if self.review and 0 <= row < len(self.review.findings) else None
+
+    def select_finding(self, row):
+        finding = self.selected_finding()
+        if not finding:
+            return
+        self.describe_finding(finding)
+        self.jump_to_finding(finding, trial=False)
+
+    def describe_finding(self, finding):
+        later = self.review.descendants(finding)
+        native = self.review.baseline.get(finding.frame, {}).get(self.review.mode)
+        baseline = (f"\nCell Lumen input: {native['missing']} missing, {native['extra']} extra in this frame." if native else '')
+        self.finding_text.setText(finding.explanation + baseline +
+            f"\nLater errors on this predicted branch: {len(later)}. Shared ancestry is evidence of a possible cascade, not proof of cause." +
+            ("\n" + "; ".join(f"f{f.frame} {f.cell}: {f.title}" for f in later[:4]) if later else '') +
+            "\nOrange shows the related hypothesis. Red shows the final mismatch. Full shape accuracy is not established by a center match.")
+
+
+    def jump_trial(self):
+        finding = self.selected_finding()
+        if finding:
+            self.jump_to_finding(finding, trial=True)
+
+    def jump_decision(self):
+        finding = self.selected_finding()
+        if finding:
+            self.jump_to_finding(finding, trial=False)
+
+    def jump_to_finding(self, finding, *, trial):
+        self.pause()
+        index = finding.trial_index if trial else finding.event_index
+        linked = index is not None
+        if index is None:
+            if trial:
+                self.status.setText("No recorded perturbation for this finding. It may originate in initialization or an absent candidate.")
+                return
+            index = next((i for i, r in enumerate(self.trace.events) if r.frame == finding.frame), None)
+        if index is None:
+            return
+        # Changing the checkbox, frame and cell used to draw several intermediate
+        # scenes. Apply navigation as one transaction and draw only its target.
+        self._navigating = True
+        try:
+            self.show_final_review.setChecked(not trial)
+            self.frame_filter.setCurrentIndex(self.frame_filter.findData(finding.frame))
+            self.select_cell(finding.cell)
+            if index not in self.filtered:
+                self.cell_filter.setCurrentIndex(0)
+            self.cursor = self.filtered.index(index)
+            self._sync_slider()
+        finally:
+            self._navigating = False
+        self.render_event()
+        self.status.setText("Related hypothesis begins here; this does not prove its first trial caused the error." if trial else ("Final recorded decision for the selected GT finding." if linked else "No decision could be linked to this missing output. Showing the frame and GT location."))
+
+    def refresh_gt_layers(self, frame):
+        if not self.review or not self.show_final_review.isChecked():
+            self._gt_geometry_key = None
+            for key in ('gt_final', 'gt_missing'):
+                if key in self.layers:
+                    self.layers[key].visible = False
+            if 'tracked' in self.layers and self.review:
+                set_if_changed(self.layers['tracked'], 'face_color', (238/255, 238/255, 238/255, 1.))
+            return
+        key = (id(self.review), self.review.mode, frame)
+        if self._gt_geometry_key == key:
+            return
+        cells = self.trace.lineage_frames.get(frame, [])
+        tracked = self.layers.get('tracked')
+        if tracked is not None and self._image_frame == frame and len(tracked.data) == len(cells):
+            tracked.face_color = [COLORS[self.review.states.get((frame, c['cell_id']), 'unverified')] for c in cells] or 'white'
+        final, colors = [], []
+        for cell in cells:
+            rings = geometry_rings(cell)
+            final.extend(rings)
+            colors.extend([COLORS[self.review.states.get((frame, cell['cell_id']), 'unverified')]] * len(rings))
+        missing = []
+        keys = {f.gt_cell for f in self.review.findings if f.frame == frame and f.title == 'Missing GT cell'}
+        for key in keys:
+            row = self.review.gt[(frame, key)]
+            missing.extend(geometry_rings(dict(center_xyz=row['center'], shape_matrix=row['tensor'])))
+        for key, rings, color in (('gt_final', final, colors or 'white'), ('gt_missing', missing, COLORS['review'])):
+            if key not in self.layers:
+                self.layers[key] = self.viewer.add_shapes(rings, ndim=3, shape_type='path', edge_color=color,
+                    edge_width=self.display.shell_width.value() / 100., face_color='transparent', scale=self.trace.scale_zyx,
+                    name='GT checked final cells' if key == 'gt_final' else 'Missing GT cell location')
+                self.layers[key].editable = False
+            else:
+                self.layers[key].data = rings
+                self.layers[key].edge_color = color
+                set_if_changed(self.layers[key], 'scale', self.trace.scale_zyx)
+        self._gt_geometry_key = (id(self.review), self.review.mode, frame)
 
     def _frame_changed(self, *_):
         previous = self.cell_filter.currentData()
         frame = self.frame_filter.currentData()
-        ids = sorted({cell for event in self.trace.events for cell in event.cell_ids
-                      if frame is None or event.frame == frame}) if self.trace else []
+        ids = sorted({event.primary_cell_id for event in self.trace.events
+                      if event.primary_cell_id and (frame is None or event.frame == frame)}) if self.trace else []
         if self.trace:
             ids = sorted(set(ids) | {str(cell["cell_id"]) for number, cells in self.trace.lineage_frames.items()
                                      for cell in cells if frame is None or number == frame})
@@ -689,6 +951,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
 
     def _filter_changed(self, *_):
         self.pause()
+        self._render_timer.stop()
         self.filtered = (self.trace.filter(self.frame_filter.currentData(), self.cell_filter.currentData())
                          if self.trace else [])
         self.cost_plot.set_events([self.trace.events[index] for index in self.filtered] if self.trace else [])
@@ -698,12 +961,17 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.slider.setValue(0)
         self.slider.blockSignals(False)
         self._set_playback_enabled(bool(self.filtered))
+        self.play_button.setEnabled(len(self.filtered) > 1)
+        self.play_button.setToolTip("Play this cell's recorded trials" if len(self.filtered) > 1 else
+                                   "Only one record in this selection. Choose All frames for later perturbations.")
         if self.filtered:
             self.render_event()
         else:
             self.event_label.setText("0 / 0")
 
     def select_cell(self, cell_id: str):
+        self.pause()
+        cell_id = self.trace.canonical_cell(str(cell_id), self._image_frame) if self.trace else str(cell_id)
         index = self.cell_filter.findData(str(cell_id))
         if index >= 0:
             self.cell_filter.setCurrentIndex(index)
@@ -737,8 +1005,12 @@ class HayesReplayWindow(QtWidgets.QDialog):
 
     def _seek(self, value):
         self.pause()
-        self.cursor = value
-        self.render_event()
+        if not self.filtered:
+            return
+        self.cursor = min(max(0, value), len(self.filtered) - 1)
+        self._sync_slider()
+        # Coalesce rapid slider events. The latest request replaces older ones.
+        self._render_timer.start(0)
 
     def step(self, direction=1):
         self.pause()
@@ -753,26 +1025,53 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.slider.setValue(self.cursor)
         self.slider.blockSignals(False)
 
+    def play_cell_history(self):
+        cell = self.cell_filter.currentData()
+        if cell is None:
+            self.status.setText("Select a cell center or choose a cell first.")
+            return
+        self.frame_filter.setCurrentIndex(0)
+        self.select_cell(cell)
+        if len(self.filtered) < 2:
+            self.status.setText("This cell has no later recorded trial. Only its initialization or final state was saved.")
+            return
+        self.cursor = 0
+        self._sync_slider()
+        self.render_event()
+        if not self._playing:
+            self.toggle_play()
+
     def toggle_play(self):
-        if self.timer.isActive():
+        if self._playing:
             self.pause()
-        elif self.filtered:
+        elif len(self.filtered) > 1:
+            if self._render_timer.isActive():
+                self.render_event()
             if self.cursor == len(self.filtered) - 1:
                 self.cursor = 0
                 self._sync_slider()
                 self.render_event()
-            self.timer.start(round(1000 / self.speed.value()))
+            self._playing = True
+            self._schedule_tick()
             self.play_button.setText("Pause")
 
     def pause(self):
+        self._playing = False
         self.timer.stop()
         self.play_button.setText("Play")
 
     def _speed_changed(self, *_):
-        if self.timer.isActive():
-            self.timer.setInterval(round(1000 / self.speed.value()))
+        self._schedule_tick()
+
+    def _schedule_tick(self):
+        if self._playing and not self._closed:
+            # A completed draw schedules one future step. No catch-up queue can
+            # starve Pause or navigation when rendering is slower than requested.
+            self.timer.start(max(16, round(1000 / self.speed.value())))
 
     def _tick(self):
+        if not self._playing:
+            return
         # Never consume recorded events while the next raw frame is loading.
         if self._requested_image_frame is not None and self._requested_image_frame != self._image_frame:
             return
@@ -782,8 +1081,12 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.cursor += 1
         self._sync_slider()
         self.render_event()
+        self._schedule_tick()
 
     def render_event(self):
+        if self._navigating or self._closed:
+            return
+        self._render_timer.stop()
         if not self.trace or not self.filtered:
             return
         try:
@@ -794,19 +1097,42 @@ class HayesReplayWindow(QtWidgets.QDialog):
             if "residual" in self.layers:
                 self.layers["residual"].visible = False
             event = self.trace.event(self.filtered[self.cursor])
-            self._draw_event(event)
             self._ensure_image(int(event["frame"]))
+            self._draw_event(event)
             self.details.setPlainText(event_description(event))
+            self.event_summary.setText(summary(event, self.review is not None))
+            if self.review:
+                ids = {event.get('cell_id')} | {g.get('cell_id') for g in event.get('accepted', [])}
+                row = next((i for i,f in enumerate(self.review.findings) if f.frame == event['frame'] and (f.cell in ids or (f.hypothesis and f.hypothesis == event.get('hypothesis_id')))), -1)
+                current = self.error_list.currentRow()
+                if 0 <= current < len(self.review.findings):
+                    selected = self.review.findings[current]
+                    if selected.frame == event['frame'] and (selected.cell in ids or (selected.hypothesis and selected.hypothesis == event.get('hypothesis_id'))):
+                        row = current
+                self.error_list.blockSignals(True)
+                self.error_list.setCurrentRow(row)
+                self.error_list.blockSignals(False)
+                if row >= 0:
+                    self.describe_finding(self.review.findings[row])
+                else:
+                    self.finding_text.setText("No listed GT error for this event. Local trial acceptance is not a GT accuracy result.")
+            color = self.review.event_color(event, "proposed" if event.get("kind") == "perturb" else "accepted") if self.review else (COLORS["division"] if len(event.get("proposed", [])) == 2 else COLORS["unverified"])
+            self.event_summary.setStyleSheet(f"border-left: 4px solid {color}; padding-left: 8px;")
+            if len(self.filtered) == 1:
+                self.status.setText("Only one record in this selection. Choose All frames to see this cell's later perturbations.")
             terms = event.get("terms", {})
             values = [(key, value) for key, value in terms.items() if isinstance(value, (int, float, bool, str))]
             self.cost_table.setRowCount(len(values))
             for row, (key, value) in enumerate(values):
-                self.cost_table.setItem(row, 0, QtWidgets.QTableWidgetItem(key.replace("_", " ")))
+                self.cost_table.setItem(row, 0, QtWidgets.QTableWidgetItem(term_info(key)[0]))
                 item = QtWidgets.QTableWidgetItem(f"{value:.10g}" if isinstance(value, float) else str(value))
                 item.setToolTip(str(value))  # Full precision also remains in the event detail text.
                 self.cost_table.setItem(row, 1, item)
+                explanation = QtWidgets.QTableWidgetItem(term_info(key)[1])
+                explanation.setToolTip(term_info(key)[1])
+                self.cost_table.setItem(row, 2, explanation)
             self.cost_table.resizeColumnToContents(0)
-            self.cost_plot.set_current(self.cursor)
+            self.cost_plot.set_current(self.cursor, color)
             self.event_label.setText(f"{self.cursor + 1} / {len(self.filtered)}")
             self._sync_residual_button()
         except Exception as error:
@@ -817,22 +1143,30 @@ class HayesReplayWindow(QtWidgets.QDialog):
     def _draw_event(self, event):
         centers, ids, colors = [], [], []
         for role, color in ROLE_COLORS.items():
+            if self.review:
+                color = self.review.event_color(event, role)
+            elif role == "proposed" and len(event.get(role, [])) == 2:
+                color = COLORS['division']
             geometries = event.get(role, [])
-            rings = [ring for geometry in geometries for ring in geometry_rings(geometry)]
+            geometry_key = tuple((tuple(g['center_xyz']), tuple(tuple(row) for row in g['shape_matrix']))
+                                 for g in geometries)
+            changed = role not in self.layers or self._geometry_keys.get(role) != geometry_key
+            rings = [ring for geometry in geometries for ring in geometry_rings(geometry)] if changed else None
             if role not in self.layers:
                 self.layers[role] = self.viewer.add_shapes(
                     rings, ndim=3, shape_type="path", edge_color=color, face_color="transparent",
-                    edge_width=1.4, scale=self.trace.scale_zyx,
+                    edge_width=self.display.shell_width.value() / 100., scale=self.trace.scale_zyx,
                     name={"previous": "Previous cell", "proposed": "Evaluated perturbation",
                           "accepted": "Retained local state"}[role])
                 self.layers[role].editable = False
-            else:
+            elif changed:
                 self.layers[role].data = rings
-                self.layers[role].scale = self.trace.scale_zyx
-            self.layers[role].visible = bool(rings)
+            self._geometry_keys[role] = geometry_key
+            set_if_changed(self.layers[role], 'scale', self.trace.scale_zyx)
+            set_if_changed(self.layers[role], 'edge_color', QtGui.QColor(color).getRgbF())
             for geometry in geometries:
                 centers.append(geometry["center_xyz"][::-1])
-                ids.append(str(geometry.get("cell_id", event.get("cell_id", ""))))
+                ids.append(str(geometry.get("cell_id")) if not (str(geometry.get("cell_id", "")).startswith("d") and str(geometry.get("cell_id", ""))[1:2].isdigit()) else str(event.get("cell_id", geometry.get("cell_id", ""))))
                 colors.append(color)
         data = np.asarray(centers, dtype=float).reshape(-1, 3)
         self._center_ids = ids
@@ -844,28 +1178,35 @@ class HayesReplayWindow(QtWidgets.QDialog):
             self.layers["centers"] = layer
         else:
             layer = self.layers["centers"]
-            layer.data = data
-            layer.scale = self.trace.scale_zyx
+            if not np.array_equal(layer.data, data):
+                layer.data = data
+            set_if_changed(layer, 'scale', self.trace.scale_zyx)
             if colors:
-                layer.face_color = colors
-        layer.visible = len(data) > 0
-        self.display.apply()
+                set_if_changed(layer, 'face_color', [QtGui.QColor(c).getRgbF() for c in colors])
+        self.refresh_gt_layers(event["frame"])
+        self.display.apply_overlays()
         # Napari only dispatches point picking to the active layer.
         if hasattr(self.viewer.layers, "selection"):
             self.viewer.layers.selection.active = layer
 
     def _ensure_image(self, frame):
         if frame == self._image_frame:
+            if self._requested_image_frame != frame:
+                self._generation['image'] += 1
+                self._requested_image_frame = frame
+            if 'raw' in self.layers:
+                set_if_changed(self.layers['raw'], 'visible', True)
             return
         if frame in self._image_cache:
-            self._apply_image(frame, *self._image_cache[frame])
+            self._generation['image'] += 1
             self._requested_image_frame = frame
+            self._apply_image(frame, *self._image_cache[frame])
             return
         if frame == self._requested_image_frame:
             return
         self._requested_image_frame = frame
         # A new geometry must never be shown over the previous frame's image.
-        for name in ("raw", "context", "tracked"):
+        for name in ("raw", "context", "tracked", "gt_final", "gt_missing"):
             if name in self.layers:
                 self.layers[name].visible = False
         trace, root = self.trace, self._image_root
@@ -908,7 +1249,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         rings = [ring for geometry in context for ring in geometry_rings(geometry)]
         if "context" not in self.layers:
             self.layers["context"] = self.viewer.add_shapes(
-                rings, ndim=3, shape_type="path", edge_color="#9b9bad", edge_width=0.5,
+                rings, ndim=3, shape_type="path", edge_color="#9b9bad", edge_width=self.display.shell_width.value() / 100.,
                 face_color="transparent", scale=self.trace.scale_zyx, opacity=0.28,
                 name="Cell Lumen detections")
             self.layers["context"].editable = False
@@ -928,9 +1269,12 @@ class HayesReplayWindow(QtWidgets.QDialog):
             self.layers["tracked"].data = points
             self.layers["tracked"].scale = self.trace.scale_zyx
         self.layers["tracked"].visible = bool(tracked)
-        self.display.load_image(self.trace.frames[frame]["image_path"], volume, self.trace.scale_zyx)
         self._image_frame = frame
         self._image_verified = verified
+        self._gt_geometry_key = None
+        self.display.load_image(self.trace.frames[frame]["image_path"], volume, self.trace.scale_zyx)
+        self.refresh_gt_layers(frame)
+        self.display.apply_overlays()
         self._sync_residual_button()
         if "centers" in self.layers and hasattr(self.viewer.layers, "selection"):
             self.viewer.layers.selection.active = self.layers["centers"]
@@ -1211,6 +1555,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
             event.ignore()
             return
         self.pause()
+        self._render_timer.stop()
         self._closed = True
         self._view_sync.close()
         self._cancelled.set()
@@ -1230,6 +1575,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         """Parent/application shutdown hook: reap the runner before Qt teardown."""
         self._view_sync.close()
         self.pause()
+        self._render_timer.stop()
         self._cancelled.set()
         if self.process is not None and self.process.state() != QtCore.QProcess.NotRunning:
             self._cancel_run = True

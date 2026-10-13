@@ -217,6 +217,24 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(identities, {key: id(value) for key, value in self.window.layers.items()})
         self.assertEqual(len(self.window.viewer.layers), 7)
 
+    def test_single_record_explains_no_animation_and_history_expands_frames(self):
+        self.open_trace()
+        self.window.frame_filter.setCurrentIndex(2)
+        self.window.select_cell('cell_B')
+        self.assertEqual(len(self.window.filtered), 1)
+        self.assertFalse(self.window.play_button.isEnabled())
+        self.assertIn('Only one record', self.window.status.text())
+        self.window.play_cell_history()
+        self.assertIsNone(self.window.frame_filter.currentData())
+        self.assertFalse(self.window.timer.isActive())
+
+    def test_plot_click_seeks_recorded_event(self):
+        self.open_trace()
+        from qtpy.QtTest import QTest
+        plot = self.window.cost_plot
+        QTest.mouseClick(plot, QtCore.Qt.LeftButton, pos=QtCore.QPoint(plot.width()-12, 50))
+        self.assertEqual(self.window.cursor, len(self.window.filtered)-1)
+
     def test_clicking_recorded_center_selects_cell_filter(self):
         self.open_trace()
         layer = self.window.layers['centers']

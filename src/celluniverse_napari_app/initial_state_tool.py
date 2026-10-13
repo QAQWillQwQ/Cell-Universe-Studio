@@ -29,7 +29,7 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from . import paths
-from .auto_detect_controls import make_auto_detect_split
+from .auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
 from .biohub_best_runtime import (
     BiohubBestError,
     BiohubSampleMismatchError,
@@ -183,6 +183,7 @@ CATEGORY_COLORS_BGR = {
 
 AUTO_DETECT_NOTE = "auto detected by Cell Lumen and PCA"
 DEFAULT_ELLIPSOID_OPACITY = 0.15
+DEFAULT_ELLIPSOID_SHELL_WIDTH = 0.16
 DEFAULT_FINE_SHAPE_OPACITY = 0.5
 # Viridis makes the fluorescence body predominantly green.  A vivid purple
 # mesh stays readable against that source volume from both XY and side views.
@@ -7345,6 +7346,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         auto_layout.addWidget(self.compare_gt_button)
         auto_layout.addWidget(self.annotation_source_status)
         auto_layout.addLayout(auto_button_row)
+        self.open_algorithm_demo_button = make_open_algorithm_demo_button(
+            lambda: self.open_hayes_demo(saved=True))
+        auto_layout.addWidget(self.open_algorithm_demo_button)
         self.auto_detection_overlay_body = auto_group.body
         self.annotation_source_path.editingFinished.connect(self._annotation_source_edited)
         self.annotation_match_checkbox.toggled.connect(self._update_annotation_source_status)
@@ -7773,6 +7777,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         overlay_auto_layout.addWidget(self.overlay_compare_gt_button)
         overlay_auto_layout.addWidget(self.overlay_annotation_status)
         overlay_auto_layout.addLayout(overlay_action_row)
+        self.overlay_open_algorithm_demo_button = make_open_algorithm_demo_button(
+            lambda: self.open_hayes_demo(saved=True))
+        overlay_auto_layout.addWidget(self.overlay_open_algorithm_demo_button)
         self.auto_detection_overlay_section.expandedChanged.connect(
             self._schedule_voxel_panel_resize
         )
@@ -13391,7 +13398,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         action.setCheckable(True)
         action.setChecked(getattr(self, '_hayes_demo_mode', False))
         action.triggered.connect(self._set_hayes_demo_mode)
-        menu.addAction("Open saved Hayes demo...", lambda: self.open_hayes_demo(saved=True))
         menu.addSeparator()
 
     def _set_hayes_demo_mode(self, enabled: bool) -> None:
@@ -20540,7 +20546,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             rings.extend(paths)
             colors.extend([self._rgba_for_ellipsoid_shell(cell, alpha=1.0)] * len(paths))
         self._replace_shapes_layer(names[1], rings, colors, scale,
-            edge_width=0.16, opacity=self.ellipsoid_opacity.value())
+            edge_width=DEFAULT_ELLIPSOID_SHELL_WIDTH, opacity=self.ellipsoid_opacity.value())
         if names[1] in self.napari_viewer.layers:
             shell_layer = self.napari_viewer.layers[names[1]]
             shell_layer.editable = False
@@ -21085,7 +21091,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 rings,
                 ring_colors,
                 scale,
-                edge_width=0.16,
+                edge_width=DEFAULT_ELLIPSOID_SHELL_WIDTH,
                 opacity=self.ellipsoid_opacity.value(),
             )
             if layer_name in self.napari_viewer.layers:

@@ -8,6 +8,8 @@ import shutil
 import copy
 import plistlib
 import subprocess
+import fcntl
+import json
 from datetime import datetime, timezone
 
 import install_verified_macos_app as installer
@@ -34,7 +36,9 @@ def select_build(root=ROOT):
         if source_matches(bundle, root):
             installer.verify_signature(bundle)
             return bundle.resolve()
-    raise RuntimeError('No signed build matches current Python source. Prepare a verified build first.')
+    if builds:
+        raise RuntimeError('The prepared app is older than current source changes. Studio being closed is not the issue. Finish the current code changes and build a new verified app before installing.')
+    raise RuntimeError('No prepared app was found in output/builds. The currently installed app was kept. Prepare a verified build before installing.')
 
 
 def cleanup_candidates(root, target):
@@ -51,6 +55,17 @@ def cleanup_candidates(root, target):
                 continue
             if metadata.get('CFBundleIdentifier') == installer.APP_ID:
                 result.append(bundle)
+    # An interrupted rmtree can remove Info.plist before the remaining files.
+    # Recognize such residue only when every remaining file is already kept
+    # in a complete Studio backup, including its original relative path.
+    backups = [p for p in result if p.parent == root / 'output/install-backups']
+    backup_records = [installer.bundle_files(p) for p in backups]
+    for partial in (root / 'Dist').glob('.Studio-install-*.app'):
+        if partial in result or partial.is_symlink() or not partial.is_dir():
+            continue
+        records = installer.bundle_files(partial)
+        if any(all(saved.get(k) == v for k, v in records.items()) for saved in backup_records):
+            result.append(partial)
     return result
 
 
@@ -115,10 +130,43 @@ def preserve_sources(bundles, target, archive):
             raise RuntimeError('Historical source archive failed verification; old apps are kept.')
 
 
+def finish_publication(root, target, stamp):
+    """Resume publication after a successful exchange, including interrupted cleanup."""
+    installer.require_closed()
+    installer.verify_signature(target)
+    evidence_dir = root / 'output/install-records'
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    refresh_dock(target, evidence_dir / f'{stamp}-dock-before.plist')
+    candidates = cleanup_candidates(root, target)
+    archive = evidence_dir / f'{stamp}-historical-source.zip'
+    preserve_sources(candidates, target, archive)
+    for bundle in candidates:
+        shutil.rmtree(bundle)
+    result = {'status': 'publication_complete', 'target': str(target),
+              'removed_app_copies': [str(p) for p in candidates],
+              'historical_source': str(archive)}
+    with (evidence_dir / f'{stamp}-publication.json').open('x') as handle:
+        json.dump(result, handle, indent=2)
+    print('Removed old Studio app copies:', len(candidates))
+    print('Unique historical source kept at:', archive)
+    return result
+
+
 def publish(root=ROOT):
-    source = select_build(root)
     target = root / 'Dist' / 'Cell Genesis Studio.app'
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:8]
+    # Repeated clicks after successful installation should not require the
+    # staging copy that cleanup intentionally removed.
+    if target.is_dir() and source_matches(target, root):
+        with (target.parent / '.cell_genesis_install.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            installer.verify_signature(target)
+            if cleanup_candidates(root, target):
+                print('Latest Studio is installed. Finishing remaining backup cleanup...')
+                return finish_publication(root, target, stamp)
+            print('Already up to date. Installed Studio matches current source:', target)
+            return {'status': 'already_current', 'target': str(target)}
+    source = select_build(root)
     evidence_dir = root / 'output/install-records'
     manifest = evidence_dir / f'{stamp}-manifest.json'
     receipt = evidence_dir / f'{stamp}-receipt.json'
@@ -126,17 +174,10 @@ def publish(root=ROOT):
     result = installer.install(source, target, manifest, installer.digest(manifest),
                                root / 'output/install-backups', receipt)
     # No cleanup until installation and a second full signature check succeed.
-    installer.verify_signature(target)
-    installer.require_closed()
-    refresh_dock(target, evidence_dir / f'{stamp}-dock-before.plist')
-    candidates = cleanup_candidates(root, target)
-    archive = evidence_dir / f'{stamp}-historical-source.zip'
-    preserve_sources(candidates, target, archive)
-    for bundle in candidates:
-        shutil.rmtree(bundle)
+    with (target.parent / '.cell_genesis_install.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finish_publication(root, target, stamp)
     print('Installed latest source at:', target)
-    print('Removed old Studio app copies:', len(candidates))
-    print('Unique historical source kept at:', archive)
     print('Dock can keep its existing Dist shortcut. No Studio process was stopped.')
     return result
 

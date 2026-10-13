@@ -45,13 +45,20 @@ class HayesDispatchTests(unittest.TestCase):
         warning.assert_called_once()
         sequence.assert_not_called()
 
-    def test_saved_trace_action_exists_in_both_menus(self):
+    def test_saved_demo_has_independent_button_in_both_panels(self):
         self.editor._refresh_auto_detect_config_menu()
         for button in (self.editor.auto_detect_config_button,
                        self.editor.overlay_auto_config_menu_button):
             actions = button.menu().actions()
-            self.assertTrue(any('Open saved Hayes' in a.text() for a in actions))
+            self.assertFalse(any('Open saved Hayes' in a.text() for a in actions))
             self.assertTrue(any(a.isCheckable() and 'Demo Mode' in a.text() for a in actions))
+        for button in (self.editor.open_algorithm_demo_button,
+                       self.editor.overlay_open_algorithm_demo_button):
+            self.assertEqual(button.text(), 'Open saved algorithm demo')
+            self.assertFalse(button.icon().isNull())
+            with patch.object(self.editor, 'open_hayes_demo') as replay:
+                button.click()
+            replay.assert_called_once_with(saved=True)
 
     def test_yaml_identity_does_not_depend_on_filename(self):
         config = self.root / 'arbitrary.yaml'

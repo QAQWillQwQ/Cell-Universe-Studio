@@ -1,7 +1,40 @@
 """A single purple action with a separate, keyboard accessible menu target."""
 from __future__ import annotations
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
+
+
+def make_open_algorithm_demo_button(callback):
+    button = QtWidgets.QPushButton("Open saved algorithm demo")
+    button.setObjectName("OpenAlgorithmDemoButton")
+    button.setMinimumHeight(38)
+    button.setCursor(QtCore.Qt.PointingHandCursor)
+    button.setToolTip("Replay a saved algorithm run without running detection again")
+    # Draw at double resolution so the film and play icon stays sharp on Retina.
+    pixmap = QtGui.QPixmap(48, 48)
+    pixmap.setDevicePixelRatio(2)
+    pixmap.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(pixmap)
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    painter.setPen(QtGui.QPen(QtGui.QColor('#e5fcff'), 1.5))
+    painter.drawRoundedRect(QtCore.QRectF(2, 4, 20, 16), 3, 3)
+    painter.setBrush(QtGui.QColor('#e5fcff'))
+    painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(10, 8), QtCore.QPointF(16, 12), QtCore.QPointF(10, 16)]))
+    painter.end()
+    button.setIcon(QtGui.QIcon(pixmap))
+    button.setIconSize(QtCore.QSize(24, 24))
+    button.setStyleSheet('''
+        QPushButton#OpenAlgorithmDemoButton {
+            color: #f0fdff; border: 1px solid #41bcd4; border-radius: 8px;
+            background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #126b85,stop:1 #10485f);
+            padding: 5px 14px; font-weight: 600;
+        }
+        QPushButton#OpenAlgorithmDemoButton:hover { background: #177a94; }
+        QPushButton#OpenAlgorithmDemoButton:pressed { background: #103d53; }
+        QPushButton#OpenAlgorithmDemoButton:focus { border: 2px solid #adf3ff; }
+    ''')
+    button.clicked.connect(callback)
+    return button
 
 
 def make_auto_detect_split(action: QtWidgets.QPushButton,
@@ -20,7 +53,7 @@ def make_auto_detect_split(action: QtWidgets.QPushButton,
     menu.setPopupMode(QtWidgets.QToolButton.InstantPopup)
     menu.setFixedSize(40, 42)
     menu.setAccessibleName("Auto detection modes and configuration")
-    menu.setToolTip("Detection mode, saved demo and configuration")
+    menu.setToolTip("Detection mode and configuration")
     menu.setFocusPolicy(QtCore.Qt.StrongFocus)
     layout.addWidget(action, 1)
     layout.addWidget(menu)
