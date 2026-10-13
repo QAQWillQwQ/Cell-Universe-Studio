@@ -67,3 +67,19 @@ This is a Hayes inspired 3D extension, not an exact reproduction of the publishe
 On Pos1 f1 to f15, 172 known GT cells were scored and 5 Unknown objects excluded. Fixed distance 18 matching gives **1 miss and 13 extra**, compared with **0 miss and 36 extra** for the brightness input. GT ellipsoid matching gives 2 miss and 14 extra; neighbor distance matching also gives 2 miss and 14 extra. Exact division events have 4 correct, 3 false and 2 missed. This is a reduction in extras with a new missed cell, not a successful replacement for G2. It is a development comparison on a familiar sequence, not proof of generalization.
 
 The detailed report and evidence are in the main repository at `C++/docs/reports/Hayes_demo_20261012/RESULTS.md` and the recording's `evaluation` folder. The report distinguishes a false split caused by the residual, an assignment preference caused by birth cost, and a division hypothesis never constructed because of its search radius. These require different fixes.
+
+Replay display now uses Initializer's own sliders, switches, corner icons and
+layout host. Shell opacity starts at 0.15 and center size at 5. The left arrow
+opens Voxel & Display; the right arrow opens contrast and Gamma. Pavac images
+start with the saved Pos0 Gamma (currently 0.3699619771863118), while contrast
+comes from that image dataset's saved profile or raw range. Manual changes
+persist across frames in the same dataset, without writing over Initializer
+preferences. If Pos0 has no saved profile, Gamma defaults to 1.
+
+Shell and center colors can be customized; default trial colors still identify
+previous, proposed and retained geometry. Faces and Edges are disabled when the
+recording has no triangle mesh. Recorded voxel calibration is shown read only.
+The corner tools offer 3D rotation, overlay visibility, exact pixel inspection,
+napari controls, full screen and an independent replay window. Pixel inspection
+is enabled only for verified full ROI events. Display Gamma and contrast never
+change the source TIFF array or the residual reconstruction.

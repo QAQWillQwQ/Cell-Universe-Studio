@@ -496,7 +496,9 @@ class HayesReplayWindow(QtWidgets.QDialog):
         from .replay_view_sync import ReplayViewSync
         self._view_sync = ReplayViewSync(self.viewer, self.viewer_widget, self)
         self.viewer.mouse_drag_callbacks.append(self._scene_clicked)
-        splitter.addWidget(self.viewer_widget)
+        from .replay_display import ReplayDisplay
+        self.display = ReplayDisplay(self)
+        splitter.addWidget(self.display.host)
         side = QtWidgets.QWidget()
         side_layout = QtWidgets.QVBoxLayout(side)
         self.cost_plot = CostHistoryPlot()
@@ -847,6 +849,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
             if colors:
                 layer.face_color = colors
         layer.visible = len(data) > 0
+        self.display.apply()
         # Napari only dispatches point picking to the active layer.
         if hasattr(self.viewer.layers, "selection"):
             self.viewer.layers.selection.active = layer
@@ -925,6 +928,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
             self.layers["tracked"].data = points
             self.layers["tracked"].scale = self.trace.scale_zyx
         self.layers["tracked"].visible = bool(tracked)
+        self.display.load_image(self.trace.frames[frame]["image_path"], volume, self.trace.scale_zyx)
         self._image_frame = frame
         self._image_verified = verified
         self._sync_residual_button()
@@ -945,6 +949,8 @@ class HayesReplayWindow(QtWidgets.QDialog):
             elif not item.exact_full_roi:
                 reason = "This event used sampled voxels or has no pixel score. Use Next full ROI."
         self.residual_button.setEnabled(available)
+        self.display.buttons[2].setEnabled(available)
+        self.display.buttons[2].setToolTip(reason)
         self.residual_button.setToolTip(reason)
 
     def next_full_roi(self):
