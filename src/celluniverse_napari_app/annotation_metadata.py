@@ -9,8 +9,16 @@ import uuid
 
 OBJECT_CATEGORY_CHOICES = ("Unknown Spheroid", "Non-cell Object", "Debris", "Imaging Artifact", "Cell")
 UNMARKED_COLOR = (0.58, 0.60, 0.64)
-CELL_LABEL_CHOICES = ("Diffuse Chromatin", "Closely Apposed Daughter Pair", "Abnormal Spheroid")
+CELL_LABEL_CHOICES = (
+    "Diffuse Chromatin", "Closely Apposed Daughter Pair", "Abnormal Spheroid",
+    "Extremely Bright Cell", "Middle Dark Cell", "Extremely Dark Cell",
+)
 PAIR_LABEL = CELL_LABEL_CHOICES[1]
+BRIGHTNESS_LABEL_DESCRIPTIONS = {
+    "Extremely Bright Cell": "Very bright relative to other cells in this frame.",
+    "Middle Dark Cell": "Intermediate brightness relative to other cells in this frame.",
+    "Extremely Dark Cell": "Very dim relative to other cells in this frame.",
+}
 
 
 def parse_cell_labels(value):
@@ -71,6 +79,9 @@ def populate_cell_label_menu(menu, targets, apply, parent):
         action.triggered.connect(lambda checked=False, value=label: apply(value, False))
         if label == PAIR_LABEL:
             action.setToolTip("Exactly two daughter cells in the same frame; does not create a lineage link.")
+        elif label in BRIGHTNESS_LABEL_DESCRIPTIONS:
+            action.setToolTip(BRIGHTNESS_LABEL_DESCRIPTIONS[label] +
+                              " Human visual annotation, not an automatic intensity threshold.")
     def custom():
         value, accepted = QtWidgets.QInputDialog.getText(parent, "Custom cell label", "Label for selected cells:")
         if accepted and value.strip():

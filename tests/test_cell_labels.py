@@ -158,3 +158,61 @@ class CellLabelTests(unittest.TestCase):
         self.assertTrue(all(PAIR_LABEL in c.cell_labels for c in e.cells))
         self.assertEqual(e.cells[0].label_pair_id, e.cells[1].label_pair_id)
         canvas.deleteLater()
+
+    def test_default_brightness_menu_applies_existing_names_without_custom_dialog(self):
+        labels = ('Extremely Bright Cell', 'Middle Dark Cell', 'Extremely Dark Cell')
+        for label in labels:
+            with self.subTest(label=label):
+                cell = ManualCell('auto', 1, 'mature', 1, 2, 3, cell_labels=('Keep custom label',))
+                menu = QtWidgets.QMenu()
+                populate_cell_label_menu(menu, [cell],
+                    lambda value, remove: apply_cell_label([cell], value, remove=remove), self.editor)
+                actions = menu.actions()[0].menu().actions()
+                matching = [action for action in actions if action.text() == label]
+                self.assertEqual(len(matching), 1)
+                self.assertIn('Human visual annotation', matching[0].toolTip())
+                with patch.object(QtWidgets.QInputDialog, 'getText') as custom_dialog:
+                    matching[0].trigger()
+                custom_dialog.assert_not_called()
+                self.assertEqual(cell.cell_labels, ('Keep custom label', label))
+                # Existing custom labels with the same spelling need no migration.
+                matching[0].trigger()
+                self.assertEqual(cell.cell_labels.count(label), 1)
+                remove_menu = QtWidgets.QMenu()
+                populate_cell_label_menu(remove_menu, [cell],
+                    lambda value, remove: apply_cell_label([cell], value, remove=remove), self.editor)
+                next(action for action in remove_menu.actions()[1].menu().actions()
+                     if action.text() == label).trigger()
+                self.assertEqual(cell.cell_labels, ('Keep custom label',))
+
+    def test_default_brightness_labels_roundtrip_in_imported_gt(self):
+        self.imported_pair()
+        e = self.editor
+        e.synced_review_link(0, 0, 1, [0, 1])
+        expected = {}
+        for reference, label in zip(((0, 0), (1, 0), (1, 1)),
+                ('Extremely Bright Cell', 'Middle Dark Cell', 'Extremely Dark Cell')):
+            e.label_review_objects([reference], label)
+            expected[reference] = (label,)
+        self.save_no()
+        loaded = result_cells_from_csv_for_sequence(e._gallery_result_source, e.volume_paths, 7)
+        for frame in (0, 1):
+            cells = [cell for index, cell in loaded if index == frame]
+            for index, cell in enumerate(cells):
+                self.assertEqual(cell.cell_labels, expected[(frame, index)])
+        self.assertEqual(len(loaded), 3)
+
+    def test_default_brightness_labels_roundtrip_in_auto_detect_csv(self):
+        e = self.editor
+        labels = ('Extremely Bright Cell', 'Middle Dark Cell', 'Extremely Dark Cell')
+        e.frame_spin.setValue(1)
+        e.cells = [ManualCell(f'auto{i}', 1, 'mature', 2, 3, 4) for i in range(3)]
+        e._working_cells_by_index = {0: e.cells}
+        for index, label in enumerate(labels):
+            e.label_review_objects([(0, index)], label)
+        e.output_dir.setText(str(self.root / 'saved'))
+        with patch.object(QtWidgets.QMessageBox, 'information'):
+            e._save_working_csv()
+        saved = next((self.root / 'saved').glob('*.csv'))
+        loaded = result_cells_from_csv_for_sequence(saved, e.volume_paths, 7)
+        self.assertEqual([cell.cell_labels for _, cell in loaded], [(label,) for label in labels])
