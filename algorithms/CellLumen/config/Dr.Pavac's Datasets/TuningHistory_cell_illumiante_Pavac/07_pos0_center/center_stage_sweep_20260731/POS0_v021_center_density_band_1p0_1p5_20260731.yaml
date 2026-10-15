@@ -1,0 +1,9 @@
+base_config: POS0_v020_center_local_xy_blend080_20260731.yaml
+
+# The logged ratio is bright_fraction / signalDensityLowFraction. Restrict the
+# distinct-body veto to the measured sparse/moderate image band. This includes
+# f86 (1.2435) but excludes denser f107 (1.8019), without using frame identity
+# or an annotated count.
+cell_lumen:
+  finalConnectedBodyMergeVetoMinRawDensityRatio: 1.0
+  finalConnectedBodyMergeVetoMaxRawDensityRatio: 1.5

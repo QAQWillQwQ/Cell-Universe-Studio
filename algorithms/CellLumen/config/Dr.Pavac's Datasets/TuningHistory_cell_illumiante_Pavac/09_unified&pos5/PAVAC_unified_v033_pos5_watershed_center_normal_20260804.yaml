@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v032_pos5_strict_center_slit_shape_20260804.yaml
+
+# The marker watershed has already measured both complete daughter bodies. Use
+# their centroid line as the interface normal, then let the flank-owned slit
+# evidence decide whether that normal is valid and how thick each lobe is.
+cell_lumen:
+  finalImageShapeVerifiedPairValleyAxisUseWatershedCenters: true

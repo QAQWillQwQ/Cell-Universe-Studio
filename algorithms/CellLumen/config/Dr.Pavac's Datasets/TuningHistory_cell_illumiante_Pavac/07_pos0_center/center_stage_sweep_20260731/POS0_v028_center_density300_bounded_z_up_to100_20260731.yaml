@@ -1,0 +1,8 @@
+base_config: POS0_v025_center_density_rescue300_20260731.yaml
+
+# The extra low-rescue candidates are ranked by distance from the already
+# accepted centers (image-only neighbor competition).  Let the physically
+# bounded Z pass process this moderate candidate-density regime; very dense
+# frames still skip it through the inherited candidate-count guard.
+cell_lumen:
+  finalZColumnRefineMaxCells: 100

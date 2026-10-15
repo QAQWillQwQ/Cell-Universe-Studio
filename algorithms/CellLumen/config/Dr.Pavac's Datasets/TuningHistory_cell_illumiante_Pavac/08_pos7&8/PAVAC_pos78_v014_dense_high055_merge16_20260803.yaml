@@ -1,0 +1,6 @@
+base_config: PAVAC_pos78_v002_dense_high055_20260803.yaml
+
+# Sensitivity probe for image-protected dense duplicate merging.
+cell_lumen:
+  signalDensityDenseFinalDuplicateMergeDistance: 16.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 16.0

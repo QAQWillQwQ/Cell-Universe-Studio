@@ -1,0 +1,7 @@
+base_config: PAVAC_original_v009_axial_pair_window_20260807.yaml
+
+# Low quality daughters can have unequal axial peak contrast even when a real
+# valley separates them. Lower only the candidate score fraction; the stricter
+# two-peak balance and valley evidence still decide whether a cell is added.
+cell_lumen:
+  finalZProfileRescueMinScoreFraction: 0.55

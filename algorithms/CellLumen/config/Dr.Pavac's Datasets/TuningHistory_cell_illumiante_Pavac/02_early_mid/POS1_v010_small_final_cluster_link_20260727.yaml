@@ -1,0 +1,10 @@
+# Pavac Pos1 final cluster distance experiment.
+#
+# Real neighboring cells were joined by the old 30 pixel link. The detector
+# already performs two earlier duplicate passes, so this final pass uses a
+# shorter link and keeps nearby cells when their centers are clearly separate.
+
+base_config: ../01_best_history/POS1_best_20260727.0323.yaml
+
+cell_lumen:
+  finalClusterCentroidCollapseLinkDistance: 24.0

@@ -1,0 +1,9 @@
+# Conservative center rescue plus very-local dominated-neighbor cleanup.
+base_config: POS1_exp149_v092_lowrescue_addonly_20260729.yaml
+
+cell_lumen:
+  finalDominatedDuplicateFilterEnabled: true
+  finalDominatedDuplicateFilterMinCells: 300
+  finalDominatedDuplicateFilterMaxCells: 500
+  finalDominatedDuplicateFilterDistance: 6.0
+  finalDominatedDuplicateFilterRequireTwoSignals: false

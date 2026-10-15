@@ -1,0 +1,4 @@
+base_config: POS0_v029_center_zero_miss_candidate_20260731.yaml
+
+cell_lumen:
+  finalZColumnRefineMaxMoveScaled: 8.0

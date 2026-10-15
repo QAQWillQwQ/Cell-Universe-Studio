@@ -1,0 +1,10 @@
+# Pavac Pos1 unclipped final peak evidence experiment.
+#
+# The merge guard remains image only, but values above the global p99.5
+# normalizer are retained. This lets two bright compact cores keep their real
+# peak heights and intervening valley instead of becoming one flat plateau.
+
+base_config: POS1_v033_wide_peak_guard_cluster12_20260727.yaml
+
+cell_lumen:
+  finalMergeDistinctPeakUnclippedContrastEnabled: true

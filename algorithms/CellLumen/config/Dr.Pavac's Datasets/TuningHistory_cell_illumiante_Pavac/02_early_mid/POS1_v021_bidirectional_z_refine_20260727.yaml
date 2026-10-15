@@ -1,0 +1,10 @@
+# Pavac Pos1 bidirectional Z refinement experiment.
+#
+# The inherited positive only rule was tuned for another embryo. Pavac cells
+# can require either an upward or downward move, so this image based experiment
+# permits both directions while preserving the watershed Z during XY refine.
+
+base_config: POS1_v020_preserve_watershed_z_20260727.yaml
+
+cell_lumen:
+  finalZColumnRefinePositiveOnly: false

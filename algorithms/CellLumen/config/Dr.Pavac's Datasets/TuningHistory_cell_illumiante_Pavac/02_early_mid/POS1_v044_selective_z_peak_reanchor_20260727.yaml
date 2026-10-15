@@ -1,0 +1,16 @@
+# Pavac Pos1 selective axial interference and local peak reanchor experiment.
+#
+# Cross-frame logs show that ordinary close basins have either a much smaller
+# or much larger axial anchor separation than the M005 interference case. The
+# switch remains image and candidate driven: only overlapping projections with
+# a moderate separated Z lobe and a compatible local radius ratio receive the
+# adaptive aperture. No frame number, coordinate, or expected count is used.
+
+base_config: POS1_v043_adaptive_z_peak_reanchor_20260727.yaml
+
+cell_lumen:
+  finalZColumnRefineNeighborMaxXYDistance: 11.5
+  finalZColumnRefineNeighborMinXYRadiusRatio: 0.55
+  finalZColumnRefineNeighborMaxXYRadiusRatio: 0.70
+  finalZColumnRefineNeighborMinZSeparationScaled: 40.0
+  finalZColumnRefineNeighborMaxZSeparationScaled: 60.0

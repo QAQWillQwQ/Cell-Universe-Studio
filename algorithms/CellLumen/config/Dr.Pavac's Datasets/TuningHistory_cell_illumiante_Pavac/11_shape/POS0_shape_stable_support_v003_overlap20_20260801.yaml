@@ -1,0 +1,8 @@
+base_config: POS0_shape_stable_support_v001_20260801.yaml
+
+# Human ellipsoid annotations contain small surface overlaps themselves. This
+# guard acts only on clearly excessive center-line overlap instead of forcing
+# every approximate ellipsoid to remain five percent apart.
+cell_lumen:
+  finalImageShapeNeighborAllowedOverlapFraction: 0.20
+  finalImageShapeNeighborMinUniformScale: 0.40

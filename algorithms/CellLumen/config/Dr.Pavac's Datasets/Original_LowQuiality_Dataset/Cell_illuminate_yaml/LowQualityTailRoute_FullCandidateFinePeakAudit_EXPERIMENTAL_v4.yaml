@@ -1,0 +1,27 @@
+# Raw-image-only recall ceiling for weak Original frames. The percentile pool
+# is followed by a permissive fine-scale support pass so we can determine
+# whether the few remaining misses have any measurable single-frame maximum.
+# High extras are expected; this is not the production profile.
+base_config: ./LowQualityTailRoute_FineTopologyContinuousBoundV3_LatePeakXYRefine_FullCandidateAudit_EXPERIMENTAL_v3.yaml
+
+cell_lumen:
+  finalFinePeakRescueEnabled: true
+  finalFinePeakRescueDiagnosticOnly: false
+  finalFinePeakRescueSignalSigma: 0.8
+  finalFinePeakRescueBackgroundSigma: 3.0
+  finalFinePeakRescuePeakPercentile: 95.0
+  finalFinePeakRescueMinCenterDistance: 18.0
+  finalFinePeakRescueNmsDistance: 6.0
+  finalFinePeakRescueMaxCandidatesLogged: 64
+  finalFinePeakRescueMinContrastThresholdRatio: 1.0
+  finalFinePeakRescueMinRawSnr: 5.5
+  finalFinePeakRescueSupportNoiseMultiplier: 1.25
+  finalFinePeakRescueShellInnerRadius: 8.0
+  finalFinePeakRescueShellOuterRadius: 14.0
+  finalFinePeakRescueApertureRadiusXy: 12
+  finalFinePeakRescueApertureRadiusZ: 4
+  finalFinePeakRescueMinSupportVoxels: 3
+  finalFinePeakRescueMaxSupportVoxels: 300
+  finalFinePeakRescueMinPhysicalSpan: 3.0
+  finalFinePeakRescueRejectBoundarySupport: true
+  finalFinePeakRescueMaxAdded: 20

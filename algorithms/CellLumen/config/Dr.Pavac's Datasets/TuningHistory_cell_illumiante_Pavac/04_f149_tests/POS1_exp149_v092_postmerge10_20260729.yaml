@@ -1,0 +1,4 @@
+base_config: ../03_f149_sequence/POS1_v092_dynamic_density_late_profile_20260729.yaml
+
+cell_lumen:
+  signalDensityDensePostRefineDuplicateMergeDistance: 10.0

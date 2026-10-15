@@ -1,0 +1,14 @@
+# MDA231 irregular connected-body physical-Z calibration experiment, v2.
+# STATUS: REJECTED. Six representative frames had 3/235 misses versus 1/235
+# for the frozen V5 detector. Global detection geometry must stay unchanged.
+#
+# V1 proved that changing Z calibration alone leaves Pavac's acquisition gates
+# in the wrong physical coordinate system. V2 starts from the existing raw-first
+# MDA231 capture profile, which already removes those Pavac-only output bounds
+# and late ellipsoid duplicate filters. This remains an isolated GT-blind probe;
+# official TRA is read only after detector CSVs are frozen.
+
+base_config: MDA231_IrregularConnectedBody_ZERO_MISS_CAPTURE_v5.yaml
+
+simulation:
+  z_scaling: 4.8309178744

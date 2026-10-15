@@ -1,0 +1,26 @@
+# Experimental C. elegans shape grouping after GT-blind evidence adaptation.
+#
+# Every Cell Lumen center remains in the immutable detector CSV. FineTopology
+# may assign several centers to one 3D body only when their pre-PCA TIFF
+# evidence is almost identical. This avoids treating internal bright peaks as
+# separate cell surfaces while preserving all centers for later review.
+base_config: "C_elegans_FineTopologyAdaptiveEvidenceController_EXPERIMENTAL_v1.yaml"
+
+fine_topology:
+  # Inside one bright embryo body several preserved centers may legitimately
+  # grow through the same measured foreground before ownership partitions it.
+  # Keep the controller's contrast and shell guards, but let the later global
+  # ownership step resolve overlap instead of rolling a good measured body
+  # back merely because another preserved center reaches the same evidence.
+  fineTopologyCandidateAdaptiveEvidenceMaxAddedNeighborOverlap: 1.0
+
+  # Apply only the existing strict evidence identity rule. The representative
+  # shape label keeps all source names/indices in instance_map provenance.
+  fineTopologyCandidateReconciliationEnabled: true
+  fineTopologyCandidateReconciliationDiagnosticOnly: false
+  fineTopologyCandidateReconciliationApplyEnabled: true
+  fineTopologyReconciliationMinEvidenceIoU: 0.95
+  fineTopologyReconciliationMinEvidenceContainment: 0.98
+
+  # Studio keeps importing the original detector CSV. Shape grouping is not
+  # permission to delete or hide any detected center.

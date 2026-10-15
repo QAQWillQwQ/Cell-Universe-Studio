@@ -2,6 +2,8 @@
 
 This package provides a local Python desktop app for CellUniverse manual initial cell setup, 3D review, and video export.
 
+For the current single repository setup, resource verification and macOS/Windows limitations, see [STANDALONE.md](STANDALONE.md). Older paths below describe the original local research workflow.
+
 Main goals:
 
 - Load CellUniverse `cells.csv`, real tif, synth tif, and fixed GT in one place.

@@ -1,0 +1,4 @@
+base_config: POS1_exp149_v092_lrd12dom_mutual100_20260729.yaml
+
+cell_lumen:
+  signalDensityDensePostRefineDuplicateMergeDistance: 10.0

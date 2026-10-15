@@ -1,0 +1,7 @@
+# Image-only ablation: test whether Z correction and the other independent
+# routes make the broad support-density union unnecessary.  A negative value
+# disables that route; no count budget or annotation is introduced.
+base_config: ./LowQualityTailRoute_FineTopologyContinuousBoundV3_TemporalAdaptiveZCorrection_EXPERIMENTAL_v6.yaml
+
+cell_lumen:
+  finalTemporalMedianPeakRescueSupplementalSupportDensityMadMultiplier: -1.0

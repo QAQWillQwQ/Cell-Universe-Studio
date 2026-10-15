@@ -1,0 +1,7 @@
+# Isolate the C. elegans tiny-artifact prior on Biohub data. Biohub candidates
+# already passed the dataset-specific 64-voxel watershed floor, so this test
+# measures whether the later C. elegans size prior removes valid dim nuclei.
+base_config: EXP002_Miss11_ExtraEst+502_center_seed_blend000_no_gain.yaml
+
+cell_lumen:
+  rejectTinyBrightArtifacts: false

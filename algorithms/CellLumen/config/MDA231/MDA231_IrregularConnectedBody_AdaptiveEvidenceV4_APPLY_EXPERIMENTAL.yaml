@@ -1,0 +1,19 @@
+# MDA231 adaptive connected-body reconciliation, V4 apply experiment.
+#
+# This is the directly visualizable companion to the V4 diagnostic.  It applies
+# only groups that pass the same current-image support-tree evidence.  Existing
+# sphere/ellipsoid cells remain on the old route; an accepted irregular group
+# receives one positive-intensity-mass center and its exact connected support
+# sidecar.  GT is never read by this runtime path.
+
+base_config: MDA231_IrregularConnectedBody_AdaptiveEvidenceV4_DIAGNOSTIC.yaml
+
+cell_lumen:
+  irregularBodyReconcileDiagnosticOnly: false
+  irregularBodyReconcileApply: true
+
+  # Frame-level rollback remains active.  These are corruption guards rather
+  # than shape thresholds: exceeding either restores the complete legacy set.
+  irregularBodyReconcileMaxAppliedGroups: 64
+  irregularBodyReconcileMaxCenterReductionFraction: 0.50
+

@@ -1,0 +1,11 @@
+base_config: ../POS0_f107_v009_density_band_valley_shape_once_20260731.yaml
+
+# Observation-only center-stage audit. Preserve the image-derived candidate
+# centers and defer all later center/count collapses. This measures candidate
+# recall; it is not proposed as the final cleanup policy.
+cell_lumen:
+  finalLocalRefineEnabled: false
+  finalZColumnRefineEnabled: false
+  finalClusterCentroidCollapseEnabled: false
+  finalConnectedBodyMergeEnabled: false
+  finalMutualEllipsoidDuplicateFilterEnabled: false

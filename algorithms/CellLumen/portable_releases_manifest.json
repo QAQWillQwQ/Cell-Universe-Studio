@@ -1,0 +1,414 @@
+{
+  "schema": 1,
+  "presets": [
+    "CellUniverse_Purturb_ResidualCost_20261012.2159.yaml",
+    "Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml",
+    "🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v1.yaml",
+    "🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v2.yaml",
+    "🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v3.yaml",
+    "🧬Cell_illuminate_StageReview_Clean300_20261001_001826.yaml",
+    "🧬Cell_illuminate_Ultimate_20260930_113145.yaml"
+  ],
+  "files": {
+    "config/Yaml_Cell_Illuminate/CellUniverse_Purturb_ResidualCost_20261012.2159.yaml": {
+      "sha256": "fcfeea996430834e0afeed4a05f40b6c489d888d74a683fa8a8fea99e78bed45",
+      "bytes": 1506
+    },
+    "config/Yaml_Cell_Illuminate/Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml": {
+      "sha256": "7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7",
+      "bytes": 590302
+    },
+    "config/Yaml_Cell_Illuminate/🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v1.yaml": {
+      "sha256": "2c492845f235f096e8e639539d769934ea50ad7340abbe0edfee327758bea4ac",
+      "bytes": 564566
+    },
+    "config/Yaml_Cell_Illuminate/🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v2.yaml": {
+      "sha256": "c2a82a67a0f4954f83a5f523af43acc3899a80272f8173b34ffa5322d9f2cecb",
+      "bytes": 581940
+    },
+    "config/Yaml_Cell_Illuminate/🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v3.yaml": {
+      "sha256": "16610aaecc864ae2a255bd0718e0924f516ae45bcabcad03d52884d46f4f2e0e",
+      "bytes": 584460
+    },
+    "config/Yaml_Cell_Illuminate/🧬Cell_illuminate_StageReview_Clean300_20261001_001826.yaml": {
+      "sha256": "b45d628c3315d409f5e7227999d83fcd40376eb329c4bbc461478488a609d835",
+      "bytes": 591256
+    },
+    "config/Yaml_Cell_Illuminate/🧬Cell_illuminate_Ultimate_20260930_113145.yaml": {
+      "sha256": "db85fb66269aebf2346675329e8a54b01588f2dc4aafe9465c5b9267055b1e92",
+      "bytes": 589118
+    },
+    "runtime/cell_lumen_neural_stage/training_domain.json": {
+      "sha256": "9f5e3d11277baf9ad0646865be39b9335c3af1f541a909bb4e25b7f69763dec2",
+      "bytes": 9092
+    },
+    "runtime/cell_lumen_neural_stage/README.md": {
+      "sha256": "2ce12e931b3903a97516075c9d0406372ee9fe38a8e0f794f7406940addd3e56",
+      "bytes": 6747
+    },
+    "runtime/cell_lumen_neural_stage/audit.py": {
+      "sha256": "54529b6f67b55b28c57f5abb543684a237cd2af7da079bf6bc5da452e347199b",
+      "bytes": 2059
+    },
+    "runtime/cell_lumen_neural_stage/build_inputs.py": {
+      "sha256": "13c3da0cdd3189620a57dc645c4b7dba0a3bd7281c61f0ac838e2ba2b8376332",
+      "bytes": 10301
+    },
+    "runtime/cell_lumen_neural_stage/candidate_features.py": {
+      "sha256": "5d1993dd3c21a468dec0e0afbbf84d9726405b206a1d11d8e367c3cd7d31bbf0",
+      "bytes": 6646
+    },
+    "runtime/cell_lumen_neural_stage/checkpoint_protocol.json": {
+      "sha256": "cc101dc8dfce8b4fd0a107de65dfd374cab2e87bae3dc39fcc72a89600eed0af",
+      "bytes": 4238
+    },
+    "runtime/cell_lumen_neural_stage/common.py": {
+      "sha256": "2c43bc004ba687c86b9d9656734a68d65f5224468d85ef25fe1e51ca97e9a37e",
+      "bytes": 4688
+    },
+    "runtime/cell_lumen_neural_stage/decode.py": {
+      "sha256": "036fce744dab70b013ed34b5f32ba655c56f19c30aa5b681be87bad852b316c2",
+      "bytes": 1537
+    },
+    "runtime/cell_lumen_neural_stage/domain_preflight.py": {
+      "sha256": "ca8e084a5de5dd424e93803edf9362951c70f61d401182ba1fe746f12e063f6d",
+      "bytes": 3071
+    },
+    "runtime/cell_lumen_neural_stage/endpoint_060.json": {
+      "sha256": "d06122d599c25ac995c47c5ad8a057824982ec2c0c68121f867b832423e40bd7",
+      "bytes": 355
+    },
+    "runtime/cell_lumen_neural_stage/epoch_060.pt": {
+      "sha256": "00d1fb3f918f85ec286b9ee4454b3e6fdc82d79166ab91eb0f88da24327998b3",
+      "bytes": 203155
+    },
+    "runtime/cell_lumen_neural_stage/full_fg_decoder.py": {
+      "sha256": "8c3b00d1ccf0b5f8e14c0d4207b923d17e7750049fb24811bd70c6afd0ebde9b",
+      "bytes": 6330
+    },
+    "runtime/cell_lumen_neural_stage/gate.py": {
+      "sha256": "4a3c5b1e78460933edde38539bc07b76843dd4b136f8df7d414e8b41294305d6",
+      "bytes": 7435
+    },
+    "runtime/cell_lumen_neural_stage/ledger_input.py": {
+      "sha256": "9ecf3715e584469d669e91581f281b3ab9e7af0165a9112c020b038c162e5afb",
+      "bytes": 934
+    },
+    "runtime/cell_lumen_neural_stage/model.py": {
+      "sha256": "7ed9e75655debe1a71cae9856029f8447da8d54ac81453b4c38502d2bc1cb517",
+      "bytes": 2076
+    },
+    "runtime/cell_lumen_neural_stage/native_runtime.py": {
+      "sha256": "4381e4c255be87dd9e64c201b603f1a84a54d9b26aa33835eeede9603c0ee2cd",
+      "bytes": 10283
+    },
+    "runtime/cell_lumen_neural_stage/normalizer.json": {
+      "sha256": "430c069ae1af9acd78fa43bfedf7555639cc49d2567ce3f8d29b6679e05c3ba4",
+      "bytes": 13133
+    },
+    "runtime/cell_lumen_neural_stage/package_manifest.json": {
+      "sha256": "c37a506e14c020e441acbf0ddd1201150bd9fc24e4d8d55d6dbf466697d680bf",
+      "bytes": 2924
+    },
+    "runtime/cell_lumen_neural_stage/postprocess.py": {
+      "sha256": "5639b48d4fa05b27b620e82c1f95709e4cec6a713245b3486d1ebc07c5042289",
+      "bytes": 10025
+    },
+    "runtime/cell_lumen_neural_stage/profile_features.py": {
+      "sha256": "90a606d870af2be1dc9e62b2a7fdbeddf1de472492658a1516f3cb71c231da06",
+      "bytes": 3658
+    },
+    "runtime/cell_lumen_neural_stage/requirements.txt": {
+      "sha256": "d6e14f5058ad98caaa1e503be73c9f13132e2eedefde3b8faa514a338ab3294c",
+      "bytes": 130
+    },
+    "runtime/cell_lumen_neural_stage/shape_fit.py": {
+      "sha256": "5eb5b3c088c12b391a6f713dfebf409237495d1e79266bf792da5f55cca1e6aa",
+      "bytes": 18528
+    },
+    "runtime/cell_lumen_neural_stage/shape_settings.json": {
+      "sha256": "d1897da184cbcd57278faa6781bf62e03417393f03b902d6a780e4b8699aaad2",
+      "bytes": 2655
+    },
+    "runtime/cell_lumen_neural_stage/stage_results.json": {
+      "sha256": "ad6b16681c7fb644f60edab1fed15a3752eb84a4cce69a6df32a470baaf7b394",
+      "bytes": 13392
+    },
+    "runtime/cell_lumen_neural_stage/training_domain.py": {
+      "sha256": "165b3fae3382fd619096aebbcc529879cff59cea045943d97ca2662167666f79",
+      "bytes": 6531
+    },
+    "runtime/cell_lumen_neural_stage/training_domain_bindings.json": {
+      "sha256": "0edc4f41bd45305c11e288257627c27c9568cb8e5556d0f84732e6a31939f9b4",
+      "bytes": 4588
+    },
+    "runtime/cell_lumen_neural_stage/training_source_freeze.json": {
+      "sha256": "b8e76fcc38f1a9657a0768bde2f0050480e199862b4a2ff49f76badee9830d66",
+      "bytes": 128032
+    },
+    "runtime/cell_lumen_neural_stage/view_binding.py": {
+      "sha256": "7e83d273749ca814fc46d5cf8c6c49a98a0bf6b6f2370fefa5ed3be011416195",
+      "bytes": 5441
+    },
+    "runtime/cell_lumen_neural_stage/worker.py": {
+      "sha256": "7614c01af48ce0936943cb9388b0721d6c638cdaa16cd6665b9db417952ddb07",
+      "bytes": 11978
+    },
+    "runtime/cell_lumen_legacy_stage_native/standalone_candidate_ledger_audit": {
+      "sha256": "84be4bc05750c0241c9db6dc542bf46abbdb01e6c661544c467eec1c89fa964c",
+      "bytes": 171760
+    },
+    "runtime/cell_lumen_legacy_stage_native/celluniverse": {
+      "sha256": "92b231866e187231a76fa5a18160ad190865c95bd82a39732ad1b2773b68231a",
+      "bytes": 4145168
+    },
+    "runtime/cell_lumen_legacy_stage_native/evidence/clean300_protection_report.json": {
+      "sha256": "49172603144afe410a8b71a13867632c32d8357d6f2dbadeaabfe2814ed4694a",
+      "bytes": 14008
+    },
+    "runtime/cell_lumen_legacy_stage_native/evidence/clean300_validation_report.json": {
+      "sha256": "266611d7f89b5d6aa4736420496bd643f98374b831c41fa1c6f674d20782fdfd",
+      "bytes": 248664
+    },
+    "runtime/cell_lumen_legacy_stage_native/yaml_migration.json": {
+      "sha256": "53144faaccc886e0d604d1d3ded3714c050f13f59a4ca5511b449b62c7bcd178",
+      "bytes": 4569
+    },
+    "runtime/cell_lumen_selection_v2/training_domain.json": {
+      "sha256": "e430a34239a1841c5976ff767d6e2e5abde05752d0fcdda20ce66434940affb3",
+      "bytes": 7276
+    },
+    "runtime/cell_lumen_selection_v2/adaptive_shape_support.py": {
+      "sha256": "0c905db8ce017e84680a50351ef1b38d3282b38d9d4de0e2e6a0608c594591d3",
+      "bytes": 8666
+    },
+    "runtime/cell_lumen_selection_v2/decode.py": {
+      "sha256": "4a3bcf77ffb4dd3a2990fa3abe6a86cfd102ab7c9e6d60fc8062dad214f402fa",
+      "bytes": 4454
+    },
+    "runtime/cell_lumen_selection_v2/domain.py": {
+      "sha256": "681f632846c67076b33b6506d3bddcdf6d7ddb81951ceaeccf7624a947b338a1",
+      "bytes": 2422
+    },
+    "runtime/cell_lumen_selection_v2/ellipsoids.py": {
+      "sha256": "639b0d03c4041f7c41941663995ba0be545894afe339ff0a10053d50e6cc0944",
+      "bytes": 2491
+    },
+    "runtime/cell_lumen_selection_v2/endpoint_300.json": {
+      "sha256": "c79281632fc11bf52e8372c21e015548d77de9df3e7d84caaa2ec8a06fc913e2",
+      "bytes": 235
+    },
+    "runtime/cell_lumen_selection_v2/epoch_300.pt": {
+      "sha256": "0e767e28b14dfa5d75c4029745700ba610ef31f151d31e8afa0ff08035af19a2",
+      "bytes": 215879
+    },
+    "runtime/cell_lumen_selection_v2/fresh_features.py": {
+      "sha256": "b8fa9683403e2fe23d4a35948f6656f77693a08d366b62f2fbbf00d9b72e6243",
+      "bytes": 6281
+    },
+    "runtime/cell_lumen_selection_v2/inference.py": {
+      "sha256": "390ee45db99b31263b1f196e9bfdc75183d4a067461ed36fae30080dbe8f3295",
+      "bytes": 994
+    },
+    "runtime/cell_lumen_selection_v2/model.py": {
+      "sha256": "5a567f971b3ee346a1f7767f88447e9a4db0b609deaab176d7b2befd7eb8b3d4",
+      "bytes": 2191
+    },
+    "runtime/cell_lumen_selection_v2/native_runtime.py": {
+      "sha256": "3e85bcbf4f371c9d0df464b0694ea8c4f115aab8cda753db2b1756690790ef31",
+      "bytes": 5634
+    },
+    "runtime/cell_lumen_selection_v2/normalizer.json": {
+      "sha256": "6de3b79c3a83f3745abb67e64bf1e7a5eabbc5284d777c2de627b41acb1e490f",
+      "bytes": 13280
+    },
+    "runtime/cell_lumen_selection_v2/package_manifest.json": {
+      "sha256": "c9bf2ee0f5b725dbdb53e510ba5453987c52ee144a5bfdf963654e4555dbe524",
+      "bytes": 4275
+    },
+    "runtime/cell_lumen_selection_v2/publish.py": {
+      "sha256": "4fcd8f5cff8d65beb453f7cdb18fef2fa7e2965004d3c7586346f3b10a726fd7",
+      "bytes": 2145
+    },
+    "runtime/cell_lumen_selection_v2/route.py": {
+      "sha256": "5b52c473c89dff33d480ec52ad916148c489f8226172c7a0e2d544a811e1ce55",
+      "bytes": 1538
+    },
+    "runtime/cell_lumen_selection_v2/shape_fit.py": {
+      "sha256": "bcae340d4a7086ea629297f5586914c8bd07e4f0468af24bfdc2a988687f6f18",
+      "bytes": 4562
+    },
+    "runtime/cell_lumen_selection_v2/shape_settings.json": {
+      "sha256": "d1897da184cbcd57278faa6781bf62e03417393f03b902d6a780e4b8699aaad2",
+      "bytes": 2655
+    },
+    "config/C.elegans developing embryo/initial.csv_C.elegan/initial_files/00_core_start_points/initial_embryo_0.csv": {
+      "sha256": "48f4b868f8a2ed48a84b7a0967f27f9a156f23c158a849726d46bbf282050783",
+      "bytes": 230
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/training_domain.json": {
+      "sha256": "6a468855cc629b05efb709626d280fab7ad35948e8b6d9f6d942608aeb9e7cce",
+      "bytes": 9818
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/audit.py": {
+      "sha256": "54529b6f67b55b28c57f5abb543684a237cd2af7da079bf6bc5da452e347199b",
+      "bytes": 2059
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/build_inputs.py": {
+      "sha256": "13c3da0cdd3189620a57dc645c4b7dba0a3bd7281c61f0ac838e2ba2b8376332",
+      "bytes": 10301
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/candidate_features.py": {
+      "sha256": "5d1993dd3c21a468dec0e0afbbf84d9726405b206a1d11d8e367c3cd7d31bbf0",
+      "bytes": 6646
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/common.py": {
+      "sha256": "2c43bc004ba687c86b9d9656734a68d65f5224468d85ef25fe1e51ca97e9a37e",
+      "bytes": 4688
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/decode.py": {
+      "sha256": "036fce744dab70b013ed34b5f32ba655c56f19c30aa5b681be87bad852b316c2",
+      "bytes": 1537
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/domain_preflight.py": {
+      "sha256": "ca8e084a5de5dd424e93803edf9362951c70f61d401182ba1fe746f12e063f6d",
+      "bytes": 3071
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/full_fg_decoder.py": {
+      "sha256": "8c3b00d1ccf0b5f8e14c0d4207b923d17e7750049fb24811bd70c6afd0ebde9b",
+      "bytes": 6330
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/gate.py": {
+      "sha256": "4a3c5b1e78460933edde38539bc07b76843dd4b136f8df7d414e8b41294305d6",
+      "bytes": 7435
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/ledger_input.py": {
+      "sha256": "9ecf3715e584469d669e91581f281b3ab9e7af0165a9112c020b038c162e5afb",
+      "bytes": 934
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/model.py": {
+      "sha256": "7ed9e75655debe1a71cae9856029f8447da8d54ac81453b4c38502d2bc1cb517",
+      "bytes": 2076
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/native_runtime.py": {
+      "sha256": "4381e4c255be87dd9e64c201b603f1a84a54d9b26aa33835eeede9603c0ee2cd",
+      "bytes": 10283
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/postprocess.py": {
+      "sha256": "5639b48d4fa05b27b620e82c1f95709e4cec6a713245b3486d1ebc07c5042289",
+      "bytes": 10025
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/profile_features.py": {
+      "sha256": "90a606d870af2be1dc9e62b2a7fdbeddf1de472492658a1516f3cb71c231da06",
+      "bytes": 3658
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/shape_fit.py": {
+      "sha256": "5eb5b3c088c12b391a6f713dfebf409237495d1e79266bf792da5f55cca1e6aa",
+      "bytes": 18528
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/training_domain.py": {
+      "sha256": "165b3fae3382fd619096aebbcc529879cff59cea045943d97ca2662167666f79",
+      "bytes": 6531
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/view_binding.py": {
+      "sha256": "7e83d273749ca814fc46d5cf8c6c49a98a0bf6b6f2370fefa5ed3be011416195",
+      "bytes": 5441
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_neural_stage/worker.py": {
+      "sha256": "7614c01af48ce0936943cb9388b0721d6c638cdaa16cd6665b9db417952ddb07",
+      "bytes": 11978
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/adaptive_shape_support.py": {
+      "sha256": "0c905db8ce017e84680a50351ef1b38d3282b38d9d4de0e2e6a0608c594591d3",
+      "bytes": 8666
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/checkpoint_contract.py": {
+      "sha256": "d7f5fb4f63a2313c1b23691a1554da357a168cc4bad28b61002b0501672ff3d0",
+      "bytes": 2848
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/decode.py": {
+      "sha256": "4a3bcf77ffb4dd3a2990fa3abe6a86cfd102ab7c9e6d60fc8062dad214f402fa",
+      "bytes": 4454
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/domain.py": {
+      "sha256": "681f632846c67076b33b6506d3bddcdf6d7ddb81951ceaeccf7624a947b338a1",
+      "bytes": 2422
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/ellipsoids.py": {
+      "sha256": "639b0d03c4041f7c41941663995ba0be545894afe339ff0a10053d50e6cc0944",
+      "bytes": 2491
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/endpoint_selection300_relation300.json": {
+      "sha256": "39d9768dbb546311a9db2742e7e836c97da6719aff531acbf9e42fb092a11145",
+      "bytes": 824
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/fresh_features.py": {
+      "sha256": "b8fa9683403e2fe23d4a35948f6656f77693a08d366b62f2fbbf00d9b72e6243",
+      "bytes": 6281
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/inference.py": {
+      "sha256": "390ee45db99b31263b1f196e9bfdc75183d4a067461ed36fae30080dbe8f3295",
+      "bytes": 994
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/model.py": {
+      "sha256": "5a567f971b3ee346a1f7767f88447e9a4db0b609deaab176d7b2befd7eb8b3d4",
+      "bytes": 2191
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/model_metadata.json": {
+      "sha256": "c45e763f9517023064326534aff562c42aa96b56add522a756ef599108cebf58",
+      "bytes": 3591
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/native_runtime.py": {
+      "sha256": "dfc82f9d0c09defc5552d1e5bbf302ffeb758c9a38970a81200ade08e5bc410a",
+      "bytes": 5916
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/normalizer.json": {
+      "sha256": "6de3b79c3a83f3745abb67e64bf1e7a5eabbc5284d777c2de627b41acb1e490f",
+      "bytes": 13280
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/package_manifest.json": {
+      "sha256": "662210e2a5bd7846e89f2bb03f8ff8c51d28e27a70037b84d869a18b14dd6245",
+      "bytes": 6456
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/publish.py": {
+      "sha256": "4fcd8f5cff8d65beb453f7cdb18fef2fa7e2965004d3c7586346f3b10a726fd7",
+      "bytes": 2145
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/route.py": {
+      "sha256": "715efa13bb07e3851e6aa90b379e3abc5696d467905116bdf83e20229d2e542d",
+      "bytes": 5299
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/selection300_relation300.pt": {
+      "sha256": "3258c35b6b89acd3447f65e3817d512bf06e491857dc4fbbb317f5a49b6aacd0",
+      "bytes": 302663
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/shape_fit.py": {
+      "sha256": "bcae340d4a7086ea629297f5586914c8bd07e4f0468af24bfdc2a988687f6f18",
+      "bytes": 4562
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/shape_settings.json": {
+      "sha256": "d1897da184cbcd57278faa6781bf62e03417393f03b902d6a780e4b8699aaad2",
+      "bytes": 2655
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/training_protocol.json": {
+      "sha256": "6618031ab2172bd97bfcb8c30d0d742709a8802ce9d53b80a894759656620b57",
+      "bytes": 56085
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse": {
+      "sha256": "82d8c28684b0331fdfc4e12bb092e4b92d957348b1093f3cc23341b7b27f241c",
+      "bytes": 4162496
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/native/standalone_candidate_ledger_audit": {
+      "sha256": "84be4bc05750c0241c9db6dc542bf46abbdb01e6c661544c467eec1c89fa964c",
+      "bytes": 171760
+    },
+    "runtime/cell_lumen_g2_expanded108_s300r300/publication.json": {
+      "sha256": "1e6d5591882e6a634106763e0b7e530398b133a5fb1809f85192150b0c7558f4",
+      "bytes": 6586
+    },
+    "scripts/hayes_demo_runtime.py": {
+      "sha256": "0d4f14d27b16b4a31d29957403fb74941110ad552e70211a8a3551c3c2a7cae9",
+      "bytes": 41352
+    }
+  }
+}

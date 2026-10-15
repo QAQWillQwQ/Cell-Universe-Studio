@@ -1,0 +1,17 @@
+# Original low-quality image-only temporal rescue v6 experiment.
+#
+# This keeps the v5 distribution-based candidate routes, then uses three
+# additional image-only checks found by the frozen v5c ledger:
+# - reject truncated support-span outliers by this frame's own distribution;
+# - allow a fine-only transient body only when its response forms a natural
+#   upper cluster separated by a robust score gap;
+# - treat a persistent peak sharing XY support with an existing body as a Z
+#   center correction instead of publishing a duplicate cell.
+# Every switch is default off in code. No frame number, dataset name, GT,
+# expected cell count, or fixed top-candidate quota is used at runtime.
+base_config: ./LowQualityTailRoute_FineTopologyContinuousBoundV3_TemporalAdaptiveOwnershipMassCenter_EXPERIMENTAL_v5.yaml
+
+cell_lumen:
+  finalTemporalMedianPeakRescueMinSupportSpanQuantile: 0.10
+  finalTemporalMedianPeakRescueFineOnlyResponseGapEnabled: true
+  finalTemporalMedianPeakRescueOwnedZCorrectionEnabled: true

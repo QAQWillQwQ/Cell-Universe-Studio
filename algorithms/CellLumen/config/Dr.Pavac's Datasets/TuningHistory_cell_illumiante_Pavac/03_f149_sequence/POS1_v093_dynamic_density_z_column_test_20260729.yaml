@@ -1,0 +1,7 @@
+# Diagnostic overlay for testing whether the existing axial column refinement
+# improves dense frame center localization. The detector still receives no GT.
+
+base_config: POS1_v092_dynamic_density_late_profile_20260729.yaml
+
+cell_lumen:
+  finalZColumnRefineMaxCells: 1000

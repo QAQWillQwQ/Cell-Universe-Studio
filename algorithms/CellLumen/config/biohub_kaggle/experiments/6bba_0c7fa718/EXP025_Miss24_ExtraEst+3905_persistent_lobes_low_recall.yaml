@@ -1,0 +1,7 @@
+# Isolation test: require an uncovered foreground lobe on both adjacent frames.
+# This removes the permissive baseline-center support used by EXP024 and tests
+# whether persistent dim merged nuclei can be isolated from ordinary cell rims.
+base_config: EXP024_Miss15_ExtraEst+5777_foreground_lobes_partial_recovery.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  require_foreground_lobe_neighbor: true

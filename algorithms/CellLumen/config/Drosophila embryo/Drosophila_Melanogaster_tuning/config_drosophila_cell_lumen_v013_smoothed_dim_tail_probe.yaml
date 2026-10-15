@@ -1,0 +1,12 @@
+base_config: config_drosophila_cell_lumen_v012_dim_complete_scale_probe.yaml
+
+# Experimental only; not a best config.
+# Keep the raw nucleus-scale smoothing that removes texture peaks, but extend
+# the adaptive quantile into the dim tail.  The mask remains below the seed
+# quantile so each admitted peak can grow through its local body.
+
+cell_lumen:
+  seededWatershedSeedPercentile: 55.0
+  seededWatershedMaskPercentile: 40.0
+  seededWatershedSeedThresholdFloor: 0.006
+  seededWatershedMaskThresholdFloor: 0.0015

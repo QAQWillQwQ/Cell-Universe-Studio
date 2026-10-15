@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""Build and check a self contained candidate; never replace the installed app.
+
+This produces a reviewable candidate, not an assertion of store compliance.
+Signing credentials, platform validation and third party license review are
+separate release gates. Original YAML and source runtime files stay unchanged.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.metadata
+import importlib.util
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import struct
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+NAME = "Cell Genesis Studio"
+SCHEMA = "cell_genesis_bundle_artifacts_v1"
+MACH_HEADERS = {b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
+                b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"}
+_dependencies_spec = importlib.util.spec_from_file_location("studio_packaging_dependencies", ROOT / "packaging/dependencies.py")
+_dependencies = importlib.util.module_from_spec(_dependencies_spec)
+_dependencies_spec.loader.exec_module(_dependencies)
+_setup_spec = importlib.util.spec_from_file_location("studio_packaging_setup", ROOT / "scripts/setup_standalone.py")
+_setup = importlib.util.module_from_spec(_setup_spec)
+_setup_spec.loader.exec_module(_setup)
+PACKAGE_SCHEMAS = {"native_neural_package_actual_views_v3", "cell_lumen_selection_package_v1"}
+
+
+def sha256(path: Path) -> str:
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
+def native_kind(path: Path) -> str | None:
+    with path.open("rb") as stream:
+        head = stream.read(4)
+    return "macho" if head in MACH_HEADERS else "pe" if head[:2] == b"MZ" else None
+
+
+def macho_identity(path: Path) -> dict:
+    """Identify executable bytes while allowing dylib paths and signatures to change.
+
+    Only thin Mach-O 64 is supported. Every file-backed section and all of
+    __LINKEDIT outside the code signature are checked. Unsupported formats fail
+    closed; magic bytes alone are never evidence of equivalent computation.
+    """
+    data = path.read_bytes()
+    if data[:4] == b"\xcf\xfa\xed\xfe":
+        endian = "<"
+    elif data[:4] == b"\xfe\xed\xfa\xcf":
+        endian = ">"
+    else:
+        raise RuntimeError(f"Dependency relocation requires a supported thin Mach-O 64: {path}")
+    if len(data) < 32:
+        raise RuntimeError(f"Truncated Mach-O header: {path}")
+    _, cpu, subtype, filetype, count, command_bytes, flags, reserved = struct.unpack_from(endian + "IiiIIIII", data)
+    limit = 32 + command_bytes
+    if limit > len(data):
+        raise RuntimeError(f"Invalid Mach-O load command bounds: {path}")
+    sections, segments, commands, libraries = [], [], [], []
+    signature = None
+    linkedit = None
+    cursor = 32
+    for _ in range(count):
+        if cursor + 8 > limit:
+            raise RuntimeError(f"Invalid Mach-O command count: {path}")
+        command, size = struct.unpack_from(endian + "II", data, cursor)
+        if size < 8 or cursor + size > limit:
+            raise RuntimeError(f"Invalid Mach-O command size: {path}")
+        payload = data[cursor:cursor + size]
+        if command == 0x19:  # LC_SEGMENT_64
+            if size < 72:
+                raise RuntimeError(f"Invalid Mach-O segment: {path}")
+            _, _, rawname, address, virtual_size, offset, file_size, maximum, initial, nsects, segflags = struct.unpack_from(endian + "II16sQQQQiiII", payload)
+            name = rawname.rstrip(b"\0").decode("ascii")
+            if offset + file_size > len(data) or 72 + 80 * nsects > size:
+                raise RuntimeError(f"Invalid Mach-O segment bounds: {path}")
+            if name == "__LINKEDIT":
+                linkedit = (offset, file_size)
+            else:
+                segments.append((name, address, virtual_size, maximum, initial, segflags))
+            for index in range(nsects):
+                values = struct.unpack_from(endian + "16s16sQQIIIIIIII", payload, 72 + index * 80)
+                section, segment, address, length, offset, align, reloff, nreloc, sflags, r1, r2, r3 = values
+                zerofill = (sflags & 0xff) in {1, 12, 18}
+                if (not zerofill and offset + length > len(data)) or reloff + nreloc * 8 > len(data):
+                    raise RuntimeError(f"Invalid Mach-O section bounds: {path}")
+                digest = "zerofill" if zerofill else hashlib.sha256(data[offset:offset + length]).hexdigest()
+                relocation = hashlib.sha256(data[reloff:reloff + nreloc * 8]).hexdigest()
+                sections.append((section.hex(), segment.hex(), address, length, align, sflags, r1, r2, r3, digest, relocation))
+        elif command == 0x1d:  # LC_CODE_SIGNATURE
+            if size != 16:
+                raise RuntimeError(f"Invalid code signature command: {path}")
+            signature = struct.unpack_from(endian + "II", payload, 8)
+        elif command in {0xc, 0xd, 0x80000018, 0x8000001f, 0x20, 0x80000023}:
+            if size < 24:
+                raise RuntimeError(f"Invalid dylib command: {path}")
+            name_offset, timestamp, version, compatibility = struct.unpack_from(endian + "IIII", payload, 8)
+            if not 24 <= name_offset < size:
+                raise RuntimeError(f"Invalid dylib name: {path}")
+            name = payload[name_offset:].split(b"\0", 1)[0].decode("utf-8")
+            libraries.append((command, Path(name).name, timestamp, version, compatibility))
+        elif command == 0x8000001c:  # LC_RPATH: audited separately after relocation.
+            pass
+        else:
+            commands.append((command, payload.hex()))
+        cursor += size
+    if cursor != limit or not sections:
+        raise RuntimeError(f"Malformed or sectionless Mach-O: {path}")
+    link_digest = None
+    if linkedit is not None:
+        start, length = linkedit
+        end = start + length
+        if signature is not None:
+            sigstart, sigsize = signature
+            if not start <= sigstart <= sigstart + sigsize <= end:
+                raise RuntimeError(f"Signature lies outside __LINKEDIT: {path}")
+            link_bytes = data[start:sigstart] + data[sigstart + sigsize:end]
+        else:
+            link_bytes = data[start:end]
+        link_digest = hashlib.sha256(link_bytes.rstrip(b"\0")).hexdigest()
+    return {"header": (cpu, subtype, filetype, flags, reserved), "segments": segments,
+            "sections": sections, "commands": commands, "libraries": libraries,
+            "linkedit_without_signature": link_digest}
+
+
+def verify_native_relocation(source: Path, destination: Path) -> None:
+    if native_kind(source) != "macho" or native_kind(destination) != "macho":
+        raise RuntimeError(f"Changed native format has no verified relocation rule: {source}")
+    if macho_identity(source) != macho_identity(destination):
+        raise RuntimeError(f"Native code or data changed; not a dependency relocation: {source}")
+
+
+def _package_manifest(path: Path) -> dict | None:
+    if path.suffix != ".json":
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeError):
+        return None
+    if isinstance(value, dict) and value.get("schema") in PACKAGE_SCHEMAS and isinstance(value.get("components"), dict):
+        return value
+    return None
+
+
+def manifest_ledger_bindings(source_root: Path, selected: Path | None) -> dict[str, set[str]]:
+    """Bind each manifest to the ledger paths named by its included controllers."""
+    bindings = {}
+    root = source_root.resolve()
+    digests = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in {".yaml", ".yml"}:
+            continue
+        if not _dependencies.include_resource(path.relative_to(root), selected):
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "packageManifestPath" not in text:
+            continue
+        import yaml
+        document = yaml.safe_load(text)
+        seen = set()
+
+        def walk(value):
+            if not isinstance(value, (dict, list)) or id(value) in seen:
+                return
+            seen.add(id(value))
+            if isinstance(value, dict):
+                if "packageManifestPath" in value:
+                    targets = {}
+                    for field in ("packageManifestPath", "ledgerPath"):
+                        uri = value.get(field)
+                        if not isinstance(uri, str):
+                            raise RuntimeError(f"Missing {field} beside package manifest in {path}")
+                        target = _setup.resource_path(root, uri)
+                        relative = target.relative_to(root)
+                        if not target.is_file() or not _dependencies.include_resource(relative, selected):
+                            raise RuntimeError(f"Controller references an absent or excluded resource: {uri}")
+                        if target not in digests:
+                            digests[target] = sha256(target)
+                        expected = value.get(field[:-4] + "Sha256")
+                        if expected != digests[target]:
+                            raise RuntimeError(f"Controller source SHA256 mismatch for {field} in {path}")
+                        targets[field] = relative.as_posix()
+                    bindings.setdefault(targets["packageManifestPath"], set()).add(targets["ledgerPath"])
+                for child in value.values():
+                    walk(child)
+            else:
+                for child in value:
+                    walk(child)
+
+        walk(document)
+    return bindings
+
+
+def validate_default_backends(root: Path, *, system: str | None = None, machine: str | None = None) -> list[dict]:
+    system = system or platform.system()
+    suffix = ".exe" if system == "Windows" else ""
+    reports = []
+    for name in ("celluniverse", "standalone_candidate_ledger_audit"):
+        target = root / "build" / (name + suffix)
+        if not target.is_file():
+            raise RuntimeError(f"Missing default native backend: {target}. Build and stage native targets before packaging.")
+        report = _setup.inspect_native(target, system=system, machine=machine)
+        if not report["compatible"]:
+            raise RuntimeError(f"Incompatible default native backend: {target}: {report.get('reason', '')}")
+        reports.append(report)
+    return reports
+
+
+def prepare_artifact(source_root: Path, bundled_root: Path, *, platform_candidate: Path | None = None) -> dict:
+    """Record native dependency relocation, then refresh derived manifest pins.
+
+    Only native artifacts may initially differ. Rebuilt algorithm source is not
+    considered equivalent by this mapping; it needs its own comparison receipt.
+    """
+    changed = {}
+    replacements = {}
+    json_resources = []
+    selected = _dependencies.platform_candidate(source_root, platform_candidate)
+    bindings = manifest_ledger_bindings(source_root, selected)
+    native_resources = {}
+    for existing in (bundled_root / "runtime").glob("platform_*"):
+        if existing.is_dir() and (selected is None or existing.relative_to(bundled_root) != selected):
+            raise RuntimeError(f"Unselected platform experiment present in bundle: {existing.name}")
+    for source in sorted(source_root.rglob("*")):
+        if not source.is_file():
+            continue
+        relative = source.relative_to(source_root)
+        if not _dependencies.include_resource(relative, selected):
+            continue
+        destination = bundled_root / relative
+        if not destination.is_file():
+            raise RuntimeError(f"Missing bundled algorithm resource: {relative}")
+        before, after = sha256(source), sha256(destination)
+        if native_kind(source) is not None:
+            native_resources[relative.as_posix()] = (before, after)
+            replacements.setdefault(before, set()).add(after)
+        package_document = _package_manifest(source)
+        if package_document is not None:
+            json_resources.append((source, destination, before, package_document))
+            continue
+        if before == after:
+            continue
+        if native_kind(source) is None:
+            raise RuntimeError(f"Unexpected mutation of algorithm resource: {relative}")
+        verify_native_relocation(source, destination)
+        changed[relative.as_posix()] = {"source_sha256": before, "packaged_sha256": after,
+                                      "kind": "dependency_relocation"}
+    # Frozen package manifests identify bundled ledger executables by checksum.
+    # Only copies are rewritten, and the manifest's original digest is retained.
+    for source, destination, before, document in json_resources:
+        updated = {**document, "components": dict(document["components"])}
+        ledger = updated["components"].get("ledger")
+        ledger_paths = bindings.get(source.relative_to(source_root).as_posix(), set())
+        if ledger_paths:
+            targets = set()
+            for ledger_path in ledger_paths:
+                identity = native_resources.get(ledger_path)
+                if identity is None or identity[0] != ledger:
+                    raise RuntimeError(f"Package ledger does not match its controller source: {source} -> {ledger_path}")
+                targets.add(identity[1])
+        else:
+            targets = replacements.get(ledger, set()) if isinstance(ledger, str) else set()
+        if len(targets) > 1:
+            raise RuntimeError(f"Ambiguous relocated ledger for package manifest: {source}. Each manifest must bind one packaged ledger identity.")
+        if targets:
+            updated["components"]["ledger"] = next(iter(targets))
+        current = json.loads(destination.read_text(encoding="utf-8"))
+        if current != document and current != updated:
+            raise RuntimeError(f"Unexpected mutation of package manifest: {source.relative_to(source_root)}")
+        if updated != document:
+            destination.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            changed[source.relative_to(source_root).as_posix()] = {
+                "source_sha256": before, "packaged_sha256": sha256(destination),
+                "kind": "derived_manifest"}
+    manifest = {"schema": SCHEMA, "platform": sys.platform, "machine": platform.machine(),
+                "production_eligible": False,
+                "selected_platform_candidate": selected.as_posix() if selected is not None else None,
+                "files": changed}
+    (bundled_root / "bundle_artifacts.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
+def verify_packaged_payload(source_root: Path, bundled_root: Path, mapping: dict, *,
+                            platform_candidate: Path | None = None) -> int:
+    """Check the final sealed bytes, including unchanged checkpoints and scripts."""
+    recorded = json.loads((bundled_root / "bundle_artifacts.json").read_text(encoding="utf-8"))
+    if recorded != mapping:
+        raise RuntimeError("Bundle artifact mapping changed after preparation")
+    selected = _dependencies.platform_candidate(source_root, platform_candidate)
+    checked = 0
+    for source in source_root.rglob("*"):
+        if not source.is_file():
+            continue
+        relative = source.relative_to(source_root)
+        if not _dependencies.include_resource(relative, selected):
+            continue
+        destination = bundled_root / relative
+        record = mapping["files"].get(relative.as_posix())
+        expected = record["packaged_sha256"] if record else sha256(source)
+        if not destination.is_file() or sha256(destination) != expected:
+            raise RuntimeError(f"Bundled resource changed after preparation or signing: {relative}")
+        checked += 1
+    return checked
+
+
+def seal_candidate(bundle: Path, source_root: Path, bundled_root: Path, mapping: dict, *,
+                   platform_candidate: Path | None = None) -> int:
+    if sys.platform == "darwin":
+        # PyInstaller already signed nested code. Sign only the outer app after
+        # manifest changes: --deep here could mutate the ledger hashes we pinned.
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(bundle)], check=True)
+        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)], check=True)
+    return verify_packaged_payload(source_root, bundled_root, mapping, platform_candidate=platform_candidate)
+
+
+def audit_macos_dependencies(bundle: Path) -> dict:
+    """Reject external Homebrew/Conda libraries and absent bundled dependencies."""
+    files = [path for path in bundle.rglob("*") if path.is_file()]
+    names = {path.name for path in files}
+    errors, checked = [], 0
+    for path in files:
+        if native_kind(path) != "macho":
+            continue
+        checked += 1
+        output = subprocess.run(["/usr/bin/otool", "-L", str(path)], text=True,
+                                capture_output=True, check=True).stdout
+        for line in output.splitlines()[1:]:
+            dependency = line.strip().split(" (", 1)[0]
+            if not dependency or dependency.endswith(":"):
+                continue
+            if dependency.startswith(("/usr/lib/", "/System/Library/")):
+                continue
+            if dependency.startswith("/"):
+                errors.append(f"{path.relative_to(bundle)} -> external {dependency}")
+            elif dependency.startswith("@loader_path/"):
+                resolved = path.parent / dependency[len("@loader_path/"):]
+                if not resolved.is_file():
+                    errors.append(f"{path.relative_to(bundle)} -> missing {dependency}")
+            elif dependency.startswith(("@rpath/", "@executable_path/")):
+                if Path(dependency).name not in names:
+                    errors.append(f"{path.relative_to(bundle)} -> absent {dependency}")
+            else:
+                errors.append(f"{path.relative_to(bundle)} -> unresolved {dependency}")
+    return {"checked_native_files": checked, "errors": errors,
+            "note": "Imports are also exercised by frozen self test; GPU and all YAML routes need separate tests."}
+
+
+def inventory_dependencies() -> list[dict]:
+    return sorted([{"name": dist.metadata.get("Name", "unknown"), "version": dist.version,
+                    "license": dist.metadata.get("License-Expression") or dist.metadata.get("License", "unknown")}
+                   for dist in importlib.metadata.distributions()], key=lambda row: row["name"].lower())
+
+
+def check_environment() -> dict:
+    modules = ("PyInstaller", "napari", "PyQt5.QtWebEngineWidgets", "torch", "cv2", "numpy", "yaml",
+               "scipy.ndimage", "scipy.spatial", "scipy.optimize", "scipy.fft", "tifffile", "imageio_ffmpeg")
+    errors = []
+    if sys.version_info < (3, 11):
+        errors.append("Python 3.11 or later is required by the frozen G2 runtime")
+    for module in modules:
+        probe = subprocess.run([sys.executable, "-c", f"import {module}"], capture_output=True, text=True)
+        if probe.returncode:
+            errors.append(f"{module}: {probe.stderr.strip().splitlines()[-1] if probe.stderr.strip() else 'import failed'}")
+    return {"python": sys.executable, "version": sys.version, "errors": errors}
+
+
+def artifact_paths(destination: Path) -> tuple[Path, Path, Path]:
+    if sys.platform == "darwin":
+        bundle = destination / (NAME + ".app")
+        return bundle, bundle / "Contents/Frameworks/algorithms/CellLumen", bundle / "Contents/MacOS/CellGenesisWorker"
+    bundle = destination / NAME
+    return bundle, bundle / "_internal/algorithms/CellLumen", bundle / "CellGenesisWorker.exe"
+
+
+def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path | None = None) -> dict:
+    if sys.platform not in {"darwin", "win32"}:
+        raise RuntimeError("Build on native macOS or Windows; cross compilation is not supported")
+    environment_check = check_environment()
+    if environment_check["errors"]:
+        raise RuntimeError("The packaging interpreter must contain every dependency:\n" + "\n".join(environment_check["errors"]))
+    source = ROOT / "algorithms/CellLumen"
+    selected = _dependencies.platform_candidate(source, platform_candidate)
+    for directory in ("src", "includes", "runtime", "config"):
+        if not (source / directory).is_dir():
+            raise RuntimeError(f"Missing vendored algorithm directory: {directory}")
+    default_native = validate_default_backends(source)
+    output = output.resolve()
+    installed = (ROOT / "Dist").resolve()
+    if output == installed or output.is_relative_to(installed) or installed.is_relative_to(output):
+        raise RuntimeError("Prepare outside Dist; the installed app must stay intact")
+    destination = output / "dist"
+    if not prepare_only:
+        build_environment = dict(os.environ)
+        build_environment.pop("CELL_GENESIS_PACKAGE_PLATFORM_CANDIDATE", None)
+        if selected is not None:
+            build_environment["CELL_GENESIS_PACKAGE_PLATFORM_CANDIDATE"] = str(source / selected)
+        subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+                        "--distpath", str(destination), "--workpath", str(output / "work"),
+                        str(ROOT / "packaging/studio.spec")], cwd=ROOT, env=build_environment, check=True)
+    bundle, resources, worker = artifact_paths(destination)
+    # PyInstaller relocates resources into Resources and links Frameworks entries.
+    if sys.platform == "darwin" and not resources.is_dir():
+        resources = bundle / "Contents/Resources/algorithms/CellLumen"
+    if not worker.is_file() or not resources.is_dir():
+        raise RuntimeError("Frozen worker or algorithm payload is missing")
+    validate_default_backends(resources)
+    mapping = prepare_artifact(source, resources, platform_candidate=platform_candidate)
+    licenses = inventory_dependencies()
+    (bundle / ("Contents/Resources" if sys.platform == "darwin" else "_internal") / "python_dependencies.json").write_text(
+        json.dumps(licenses, indent=2) + "\n", encoding="utf-8")
+    native_audit = audit_macos_dependencies(bundle) if sys.platform == "darwin" else {
+        "errors": [], "note": "Windows dependency closure requires the clean runner smoke and native detection tests."}
+    if native_audit["errors"]:
+        raise RuntimeError("External native dependencies remain:\n" + "\n".join(native_audit["errors"][:30]))
+    # Local candidate only. Developer ID or App Store signing happens later.
+    verified_resources = seal_candidate(bundle, source, resources, mapping, platform_candidate=platform_candidate)
+    report_path = output / "frozen_self_test.json"
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in {"PYTHONPATH", "PYTHONHOME", "CONDA_PREFIX", "VIRTUAL_ENV", "CELL_GENESIS_CPP_ROOT", "CELL_GENESIS_ML_PYTHON"}}
+    environment["PYTHONNOUSERSITE"] = "1"
+    subprocess.run([str(worker), "--studio-self-test", "--report", str(report_path)],
+                   env=environment, check=True, timeout=180)
+    result = {"schema": "cell_genesis_package_candidate_v1", "artifact": str(bundle),
+              "platform": sys.platform, "machine": platform.machine(),
+              "production_eligible": False, "native_dependencies": native_audit,
+              "default_native_backends": default_native,
+              "relocated_artifacts": len(mapping["files"]),
+              "final_resource_hashes_verified": verified_resources,
+              "self_test": json.loads(report_path.read_text(encoding="utf-8")),
+              "pending": ["All preset detection and replay checks on clean macOS and Windows",
+                          "Distribution license approval including Qt and model rights",
+                          "Real distribution signing and platform submission review",
+                          "Mac App Store sandbox file access and child process validation"]}
+    (output / "package_report.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=ROOT / "output/standalone")
+    parser.add_argument("--prepare-existing", action="store_true", help="Finalize an existing PyInstaller output; no rebuild")
+    parser.add_argument("--check-environment", action="store_true", help="Check a single interpreter has GUI, ML and packaging dependencies")
+    parser.add_argument("--platform-candidate", type=Path, help="Explicit runtime/platform_* experiment to include; all are excluded by default")
+    args = parser.parse_args()
+    if args.check_environment:
+        result = check_environment()
+        print(json.dumps(result, indent=2))
+        return 1 if result["errors"] else 0
+    print(json.dumps(build(args.output, prepare_only=args.prepare_existing, platform_candidate=args.platform_candidate), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import copy
 import os
 from pathlib import Path
 import subprocess
@@ -9,7 +10,7 @@ import sys
 
 import yaml
 
-from .portable_config import locate_cpp_root, resolve_resource, sha256
+from .portable_config import artifact_digest, discover_ml_python, locate_cpp_root, resolve_resource, sha256
 
 
 @lru_cache(maxsize=32)
@@ -36,13 +37,14 @@ def is_hayes_config(path: Path) -> bool:
 def _verify_python(program: str, mtime_ns: int) -> None:
     del mtime_ns
     # Exercise the solver, not just imports: ABI failures can occur on first use.
-    probe = subprocess.run(
+    command = ([program, "--studio-self-test"] if getattr(sys, "frozen", False) else
         [program, "-E", "-B", "-c",
          "import numpy as np,tifffile,yaml; from scipy.optimize import milp; "
          "from scipy.spatial.transform import Rotation; "
          "r=milp(np.array([1.]),integrality=np.array([1])); "
-         "assert r.success; assert Rotation.identity().as_matrix().shape==(3,3)"],
-        capture_output=True, text=True, timeout=20,
+         "assert r.success; assert Rotation.identity().as_matrix().shape==(3,3)"])
+    probe = subprocess.run(
+        command, capture_output=True, text=True, timeout=60,
     )
     if probe.returncode:
         raise RuntimeError("Hayes Python dependencies failed their startup check:\n" + probe.stderr[-1200:])
@@ -65,7 +67,24 @@ def build_hayes_command(request):
     expected = binding.get("sha256")
     if not isinstance(expected, str) or sha256(runtime) != expected:
         raise ValueError("The Hayes runtime does not match this YAML. Select its verified release.")
-    program = Path(os.environ.get("CELL_GENESIS_HAYES_PYTHON", sys.executable)).expanduser().resolve()
+    # The saved runner verifies its own native dependency hashes as well. Only
+    # the run copy can use attested Mach-O dependency relocation hashes.
+    if getattr(sys, "frozen", False):
+        resolved = copy.deepcopy(document)
+        for key in ("runtime", "binary", "source_config"):
+            binding = resolved["hayes_demo"][key]
+            resource = resolve_resource(binding["path"], root)
+            binding["sha256"] = artifact_digest(resource, binding["sha256"], root)
+        if resolved != document:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            run_config = output_dir / "resolved_hayes.yaml"
+            resolved["studio_source"] = {"path": str(config_path), "sha256": sha256(config_path)}
+            with run_config.open("x", encoding="utf-8") as stream:
+                yaml.safe_dump(resolved, stream, allow_unicode=True, sort_keys=False)
+            config_path = run_config
+        program = discover_ml_python()
+    else:
+        program = Path(os.environ.get("CELL_GENESIS_HAYES_PYTHON", sys.executable)).expanduser().absolute()
     _verify_python(str(program), program.stat().st_mtime_ns)
     return HayesCommand(
         program=str(program),

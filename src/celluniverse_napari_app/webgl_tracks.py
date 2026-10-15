@@ -7,6 +7,7 @@ import socket
 import socketserver
 import sys
 import threading
+import tempfile
 import urllib.parse
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
@@ -18,7 +19,24 @@ from . import paths
 from .file_dialog_history import choose_directory, choose_open_file
 
 PROJECT_ROOT = paths.project_root()
-DEFAULT_INTRACKTIVE_ROOT = paths.intracktive_root()
+def bundled_frontend_root() -> Path | None:
+    """Find only packaged static assets; no sibling checkout is required."""
+    bases = [Path(getattr(sys, "_MEIPASS", paths.STUDIO_ROOT)), paths.STUDIO_ROOT]
+    for base in bases:
+        candidate = base / "resources" / "intracktive"
+        if (candidate / "index.html").is_file():
+            return candidate
+    return None
+
+
+def static_frontend_root(folder: Path) -> Path | None:
+    for candidate in (folder, folder / "dist"):
+        if (candidate / "index.html").is_file() and (candidate / "assets").is_dir():
+            return candidate
+    return None
+
+
+DEFAULT_INTRACKTIVE_ROOT = bundled_frontend_root() or paths.intracktive_root()
 DEFAULT_VIEWER_PORT = 5177
 DEFAULT_DATA_PORT = 8027
 DEFAULT_REMOTE_ZARR = "https://public.czbiohub.org/royerlab/zoo/Zebrafish/tracks_zebrafish_bundle.zarr/"
@@ -43,7 +61,26 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
 
-class CORSRequestHandler(SimpleHTTPRequestHandler):
+class ScopedRequestHandler(SimpleHTTPRequestHandler):
+    """Serve only files beneath the chosen root, including through symlinks."""
+
+    def translate_path(self, path: str) -> str:
+        translated = Path(super().translate_path(path)).resolve()
+        root = Path(self.directory).resolve()
+        if not translated.is_relative_to(root):
+            # An impossible child makes the normal handler return 404.
+            return str(root / ".studio-denied" / "outside-root")
+        return str(translated)
+
+    def list_directory(self, path):
+        self.send_error(403, "Directory listing is disabled")
+        return None
+
+    def log_message(self, format: str, *args) -> None:
+        pass
+
+
+class CORSRequestHandler(ScopedRequestHandler):
     """Serve local Zarr files in a way the embedded browser can read."""
 
     def __init__(self, *args, enable_logging: bool = False, **kwargs) -> None:
@@ -85,6 +122,8 @@ class WebGLTracksPanel(QtWidgets.QWidget):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.viewer_process: QtCore.QProcess | None = None
+        self.viewer_server: ThreadingHTTPServer | None = None
+        self.viewer_server_thread: threading.Thread | None = None
         self.install_process: QtCore.QProcess | None = None
         self.data_server: ThreadingHTTPServer | None = None
         self.data_server_thread: threading.Thread | None = None
@@ -113,7 +152,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         controls_layout.setSpacing(14)
 
         summary = QtWidgets.QLabel(
-            "WebGL Track Viewer embeds the local inTRACKtive frontend. It uses the local browser GPU for "
+            "WebGL Track Viewer includes the inTRACKtive frontend. It uses the local browser GPU for "
             "fast point cloud and lineage track visualization. It is not a raw TIFF volume renderer yet."
         )
         summary.setObjectName("WorkflowLabel")
@@ -123,7 +162,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         viewer_box = QtWidgets.QGroupBox("Step 1: inTRACKtive viewer")
         viewer_form = QtWidgets.QFormLayout(viewer_box)
         self.repo_line = QtWidgets.QLineEdit(str(DEFAULT_INTRACKTIVE_ROOT))
-        viewer_form.addRow("repo folder", self._path_picker(self.repo_line, folder=True))
+        viewer_form.addRow("viewer folder", self._path_picker(self.repo_line, folder=True))
 
         self.viewer_port = QtWidgets.QSpinBox()
         self.viewer_port.setRange(1024, 65535)
@@ -151,6 +190,10 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         viewer_buttons.addWidget(self.external_btn, 2, 0)
         viewer_buttons.addWidget(self.stop_btn, 2, 1)
         viewer_form.addRow(viewer_buttons)
+        self.install_btn.setVisible(not getattr(sys, "frozen", False))
+        self.install_webengine_btn.setVisible(not getattr(sys, "frozen", False))
+        if bundled_frontend_root() is not None:
+            self.install_btn.setToolTip("Bundled viewer needs no npm installation. This is only for a custom source checkout.")
         controls_layout.addWidget(viewer_box)
 
         data_box = QtWidgets.QGroupBox("Step 2: Track Zarr data")
@@ -158,13 +201,13 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         self.zarr_line = QtWidgets.QLineEdit()
         data_form.addRow("local zarr", self._path_picker(self.zarr_line, folder=True))
         self.data_url_line = QtWidgets.QLineEdit()
-        self.data_url_line.setPlaceholderText("Leave empty to use the inTRACKtive default dataset.")
+        self.data_url_line.setPlaceholderText("Empty uses the online inTRACKtive demo (internet required).")
         data_form.addRow("data url", self.data_url_line)
 
         data_buttons = QtWidgets.QGridLayout()
         self.serve_zarr_btn = QtWidgets.QPushButton("Serve selected Zarr")
         self.use_demo_btn = QtWidgets.QPushButton("Use official demo")
-        self.clear_data_btn = QtWidgets.QPushButton("Use viewer default")
+        self.clear_data_btn = QtWidgets.QPushButton("Use online default")
         self.stop_data_btn = QtWidgets.QPushButton("Stop data server")
         self.stop_data_btn.setEnabled(False)
         self.serve_zarr_btn.clicked.connect(self.serve_selected_zarr)
@@ -214,13 +257,15 @@ class WebGLTracksPanel(QtWidgets.QWidget):
             self.web_view = None
             fallback = QtWidgets.QPlainTextEdit()
             fallback.setReadOnly(True)
+            instruction = (
+                "This app was built without a working embedded browser. Reinstall a complete Studio package."
+                if getattr(sys, "frozen", False) else
+                "Install PyQtWebEngine in the Studio Python environment, then restart Studio."
+            )
             fallback.setPlainText(
-                "PyQtWebEngine is not available in this Python environment.\n\n"
-                "Click Install PyQtWebEngine, then restart Cell Genesis Studio.\n\n"
-                "Terminal command:\n"
-                f"{sys.executable} -m pip install --force-reinstall --no-user PyQtWebEngine==5.15.7\n\n"
+                f"Embedded browser unavailable.\n\n{instruction}\n\n"
                 f"Import error:\n{webengine_error}\n\n"
-                "You can still use Open in browser after starting the viewer."
+                "Open in browser still works with the bundled viewer."
             )
             viewer_layout.addWidget(fallback, 1)
         else:
@@ -231,13 +276,16 @@ class WebGLTracksPanel(QtWidgets.QWidget):
                 if attribute is not None:
                     settings.setAttribute(attribute, True)
             self.web_view.loadFinished.connect(self._web_view_load_finished)
-            self.web_view.setHtml(self._placeholder_html("Click Start embedded viewer to launch local inTRACKtive."))
+            self.web_view.setHtml(self._placeholder_html("Select local Zarr data or an online demo, then click Start embedded viewer."))
             viewer_layout.addWidget(self.web_view, 1)
 
         splitter.addWidget(viewer_panel)
         splitter.setSizes([470, 1180])
         self._log("WebGL Tracks page ready.")
-        self._log("First run needs npm install inside the inTRACKtive repo if node_modules is missing.")
+        if static_frontend_root(self._viewer_root()) is not None:
+            self._log("Bundled static viewer ready. No Node.js or npm installation is needed.")
+        else:
+            self._log("Static viewer assets are missing. Choose a built inTRACKtive folder or reinstall the complete Studio package.")
 
     def _path_picker(
         self,
@@ -363,6 +411,9 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         return f"{self._viewer_base_url()}#{encoded}"
 
     def install_dependencies(self) -> None:
+        if getattr(sys, "frozen", False):
+            self._log("Packaged Studio does not install executable dependencies. Reinstall a complete Studio package.")
+            return
         root = self._viewer_root()
         if not (root / "package.json").is_file():
             self._log(f"Cannot find package.json in {root}")
@@ -375,16 +426,18 @@ class WebGLTracksPanel(QtWidgets.QWidget):
             self._log("Cannot find npm. Install Node.js or add npm to PATH.")
             return
         self._log(f"$ cd {root}")
-        self._log("$ npm ci --cache /tmp/cell_genesis_npm_cache --logs-dir /tmp/cell_genesis_npm_logs")
+        cache = Path(tempfile.gettempdir()) / "cell_genesis_npm_cache"
+        logs = Path(tempfile.gettempdir()) / "cell_genesis_npm_logs"
+        self._log(f"$ npm ci --cache {cache} --logs-dir {logs}")
         self.install_process = QtCore.QProcess(self)
         self.install_process.setProgram(npm)
         self.install_process.setArguments(
             [
                 "ci",
                 "--cache",
-                "/tmp/cell_genesis_npm_cache",
+                str(cache),
                 "--logs-dir",
-                "/tmp/cell_genesis_npm_logs",
+                str(logs),
             ]
         )
         self.install_process.setWorkingDirectory(str(root))
@@ -395,6 +448,9 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         self.install_process.start()
 
     def install_pyqt_webengine(self) -> None:
+        if getattr(sys, "frozen", False):
+            self._log("Packaged Studio does not install executable dependencies. Use Open in browser or reinstall a complete package.")
+            return
         if self.install_process is not None:
             self._log("An install process is already running.")
             return
@@ -412,7 +468,30 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         self.install_process.start()
 
     def start_viewer(self) -> None:
+        if self.viewer_server is not None or self.viewer_process is not None:
+            self.load_viewer()
+            return
         root = self._viewer_root()
+        static_root = static_frontend_root(root)
+        if static_root is not None:
+            handler = functools.partial(ScopedRequestHandler, directory=str(static_root))
+            try:
+                server = ThreadingHTTPServer(("127.0.0.1", self.viewer_port.value()), handler)
+            except OSError as exc:
+                self._log(f"Cannot start local viewer on this port: {exc}. Choose another viewer port.")
+                return
+            self.viewer_server = server
+            self.viewer_server_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            self.viewer_server_thread.start()
+            self.start_btn.setEnabled(False)
+            self.stop_btn.setEnabled(True)
+            self.viewer_port.setEnabled(False)
+            self._log(f"[APP] serving static viewer at {self._viewer_base_url()}")
+            self.load_viewer()
+            return
+        if getattr(sys, "frozen", False):
+            self._log("This package has no static viewer assets. Reinstall a complete Studio package; npm and Node.js are not run inside the app.")
+            return
         if not (root / "package.json").is_file():
             self._log(f"Cannot start viewer. Missing package.json: {root}")
             return
@@ -447,6 +526,15 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(2500, self.load_viewer)
 
     def stop_viewer(self) -> None:
+        if self.viewer_server is not None:
+            self.viewer_server.shutdown()
+            self.viewer_server.server_close()
+            self.viewer_server = None
+            self.viewer_server_thread = None
+            self.start_btn.setEnabled(True)
+            self.stop_btn.setEnabled(False)
+            self.viewer_port.setEnabled(True)
+            self._log("[APP] local static viewer stopped")
         if self.viewer_process is None:
             return
         self._log("[APP] stopping inTRACKtive dev server")
@@ -471,8 +559,10 @@ class WebGLTracksPanel(QtWidgets.QWidget):
             self._log("[APP] embedded WebGL page failed to load. Use Open in browser to separate WebGL from napari.")
 
     def open_external_browser(self) -> None:
-        if self.viewer_process is None:
+        if self.viewer_process is None and self.viewer_server is None:
             self.start_viewer()
+        if self.viewer_process is None and self.viewer_server is None:
+            return
         QtGui.QDesktopServices.openUrl(QtCore.QUrl(self._viewer_url()))
 
     def serve_selected_zarr(self) -> None:
@@ -484,14 +574,17 @@ class WebGLTracksPanel(QtWidgets.QWidget):
             self._log("The selected folder does not end with .zarr. Serving it anyway, but inTRACKtive expects a Zarr bundle.")
         self.stop_data_server()
         port = find_available_port(DEFAULT_DATA_PORT)
-        root = zarr_path.parent
+        root = zarr_path.resolve()
         handler = functools.partial(CORSRequestHandler, directory=str(root), enable_logging=False)
-        self.data_server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+        try:
+            self.data_server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+        except OSError as exc:
+            self._log(f"Cannot serve selected Zarr: {exc}")
+            return
         self.data_server_root = root
-        self.data_server_thread = threading.Thread(target=self.data_server.serve_forever, daemon=True)
+        self.data_server_thread = threading.Thread(target=self.data_server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.data_server_thread.start()
-        zarr_name = urllib.parse.quote(zarr_path.name)
-        data_url = f"http://127.0.0.1:{port}/{zarr_name}/"
+        data_url = f"http://127.0.0.1:{port}/"
         self.data_url_line.setText(data_url)
         self.stop_data_btn.setEnabled(True)
         self._log(f"[APP] serving {root}")
@@ -527,6 +620,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         self.viewer_process = None
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
+        self.viewer_port.setEnabled(True)
 
     def _install_finished(self, exit_code: int, status: QtCore.QProcess.ExitStatus) -> None:
         self._log(f"[APP] install process finished exit={exit_code} status={status}")

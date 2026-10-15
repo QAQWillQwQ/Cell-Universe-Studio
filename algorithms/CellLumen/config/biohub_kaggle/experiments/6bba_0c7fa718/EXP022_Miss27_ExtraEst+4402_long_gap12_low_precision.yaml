@@ -1,0 +1,18 @@
+# Diagnostic-only extension of the GT-independent temporal gap hypotheses.
+#
+# EXP021 proved that the strict two-frame bridge recovers short weak intervals
+# without changing the detector.  The 0-99 audit also found continuous weak
+# trajectories lasting up to ten frames.  This child config tests that observed
+# data-level duration while retaining mutual-nearest endpoint support, motion
+# limits, conservative-detector novelty, and base-detector endpoint anchoring.
+# The shared Biohub baseline remains disabled by default.
+base_config: EXP016_Miss0_ExtraEst+1130_temporal_gap_first20_ceiling.yaml
+
+biohub_temporal_gap_rescue:
+  max_gap_frames: 12
+
+  # A baseline node farther than the official 7 um match radius cannot already
+  # represent the same evaluation target.  Using the metric radius here avoids
+  # rejecting a bridge merely because an intensity centroid is displaced by
+  # 7-10 um inside a merged foreground component.
+  missing_node_exclusion_radius_um: 7.0

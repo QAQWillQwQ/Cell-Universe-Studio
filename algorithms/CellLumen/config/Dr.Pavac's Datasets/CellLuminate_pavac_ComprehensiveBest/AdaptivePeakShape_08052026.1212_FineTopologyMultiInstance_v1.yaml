@@ -1,0 +1,80 @@
+# Opt-in Pavac FineTopology extension.
+#
+# The validated center/PCA detector remains in the immutable base YAML. This
+# wrapper enables only the new multi-instance segmentation and visualization
+# contract, so loading the established generic YAML continues to produce the
+# exact historical CSV without running FineTopology.
+base_config: "🟣AdaptivePeakShape_08052026.1212.yaml"
+
+cell_lumen:
+  fineTopologyPrototypeEnabled: true
+  fineTopologyPrototypeName: cell_lumen_multi_instance_fine_shape_v1
+  fineTopologyV2Enabled: true
+  fineTopologyCenterOnlyEnabled: false
+  fineTopologyShrinkableEllipsoidEnabled: false
+  fineTopologyMultiInstanceEnabled: true
+  fineTopologyCompetitiveOwnershipEnabled: true
+
+  # Duplicate decisions are audited but never applied by this first production
+  # wrapper. The original detector CSV, center count and ellipsoids stay intact.
+  fineTopologyCandidateReconciliationEnabled: true
+  fineTopologyCandidateReconciliationDiagnosticOnly: true
+  fineTopologyCandidateReconciliationApplyEnabled: false
+  fineTopologyReconciliationMinEvidenceIoU: 0.95
+  fineTopologyReconciliationMinEvidenceContainment: 0.98
+
+  # Pavac stable-support PCA was fitted in scaled coordinates with Z/XY=4.
+  # This model scale is distinct from the micrometre acquisition spacing below.
+  fineTopologyZScale: 4.0
+  fineTopologyUseViewerVoxelSpacing: true
+  fineTopologyShrinkableEllipsoidUpperBoundScale: 1.0
+
+  # Reuse the measured-body settings validated by the A549 prototype as an
+  # initial Pavac baseline; they remain isolated in this derived YAML for future
+  # cross-frame tuning and never alter the center detector.
+  fineTopologySignalSigma: 1.0
+  fineTopologyBackgroundSigma: 12.0
+  fineTopologyHighPercentile: 97.0
+  fineTopologyLowPercentile: 92.0
+  fineTopologyAnchorDistance: 2.5
+  fineTopologyBoundaryDetailDistance: 6.0
+  fineTopologyMinHighVoxels: 3
+  fineTopologyConnectivityMode: six3d
+  fineTopologyV2LocalDensityRadius: 1
+  fineTopologyV2MinLateralSupportVoxels: 2
+  fineTopologyV2StrongLocalMinHighVoxels: 2
+  fineTopologyV2StrongLocalMinHighFraction: 0.10
+  fineTopologyV2MaxWeakDistanceMicrons: 1.0
+  fineTopologyV2CrossZRadius: 2
+  fineTopologyV2CrossZMinOverlap: 0.25
+  fineTopologyV2CrossZMinHighVoxels: 2
+  fineTopologyV2CrossZMinHighFraction: 0.10
+  fineTopologyV2CrossZMinCorrelation: 0.40
+  fineTopologyV2CrossZMinAxialProfileFraction: 0.35
+  fineTopologyV2CrossZMaxCentroidShiftMicrons: 0.50
+  fineTopologyV2CrossZMinAreaRatio: 0.33
+  fineTopologyV2CrossZMaxAreaRatio: 3.0
+  fineTopologyCenterBodyCloseRadiusPixels: 2
+  fineTopologyCenterBodyMinSliceArea: 20
+  fineTopologyCenterBodySeedTolerancePixels: 20.0
+  fineTopologyCenterBodyPropagationDilationPixels: 3
+  fineTopologyCenterBodyMinOverlap: 0.12
+  fineTopologyCenterBodyMinAreaRatio: 0.15
+  fineTopologyCenterBodyMaxAreaRatio: 4.0
+  fineTopologyCenterBodyMinAxialEvidenceFraction: 0.30
+
+  # Studio meshes each positive label independently. Direct Marching Cubes is
+  # intentional in V1: a shared smoothed implicit field would fuse touching
+  # cells and erase the competitive ownership boundary.
+  fineTopologySurfaceEnabled: true
+  fineTopologySurfaceStepSize: 1
+  fineTopologySurfaceShowLabels: false
+  fineTopologySurfaceWireframeEnabled: true
+  fineTopologySurfaceMinComponentVoxels: 0
+  fineTopologySurfaceSubvoxelEnabled: false
+  fineTopologySurfaceZUpsampleFactor: 1
+  fineTopologySurfaceSubvoxelInterpolationOrder: 1
+  fineTopologySurfaceBodySmoothingMicrons: 0.0
+  fineTopologySurfaceProtrusionSmoothingMicrons: 0.0
+  fineTopologySurfaceAutomaticBodyCurvatureEnabled: false
+  fineTopologySurfaceBodyUpperBoundIntersectionEnabled: false

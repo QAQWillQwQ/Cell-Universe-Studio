@@ -1,0 +1,6 @@
+base_config: PAVAC_pos78_v002_dense_high055_20260803.yaml
+
+# Wider dense duplicate probe; independent owned peaks may veto the merge.
+cell_lumen:
+  signalDensityDenseFinalDuplicateMergeDistance: 14.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 14.0

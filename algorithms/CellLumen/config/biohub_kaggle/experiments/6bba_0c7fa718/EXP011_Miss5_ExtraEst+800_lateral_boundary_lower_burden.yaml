@@ -1,0 +1,7 @@
+# Refine EXP010 using the observed failure geometry: every recovered sparse GT
+# lies near an x/y crop, while no target lies near a z-stack boundary. This
+# preserves z-shell suppression to avoid unrelated top/bottom candidates.
+base_config: EXP008_Miss10_ExtraEst+502_disable_tiny_filter_recovers_one.yaml
+
+cell_lumen:
+  seededWatershedIncludeLateralBoundaryPeaksEnabled: true

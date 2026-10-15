@@ -1,0 +1,6 @@
+base_config: PAVAC_pos78_v002_dense_high055_20260803.yaml
+
+# Mutual-containment cleanup probe. Existing owned-peak evidence remains able
+# to preserve genuinely adjacent nuclei at high image density.
+cell_lumen:
+  signalDensityDenseFinalMutualEllipsoidDuplicateMaxContainment: 0.95

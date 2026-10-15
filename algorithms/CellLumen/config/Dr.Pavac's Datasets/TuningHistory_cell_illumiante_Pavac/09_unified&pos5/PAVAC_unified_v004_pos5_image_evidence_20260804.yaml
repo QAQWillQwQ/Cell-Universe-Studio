@@ -1,0 +1,11 @@
+base_config: ../../Pos1/CellLuminate_DensityTailRouting_08042026.1313.yaml
+
+# Pos5 held-out experiment. Both changes use local image structure only. The
+# first lets a low-occupancy frame protect two owned peaks when a measured dark
+# valley separates them. The second preserves the stable normal of an oblate
+# support even when its two broad PCA directions exchange order.
+cell_lumen:
+  finalConnectedBodyMergeLowDensityOwnedValleyVetoEnabled: true
+  finalConnectedBodyMergeLowDensityOwnedValleyVetoMinRawDensityRatio: 0.25
+  finalImageShapeStableSupportPcaShortAxisFirstEnabled: true
+  finalImageShapePcaShortAxisMinStableLevelFraction: 0.666667

@@ -1,0 +1,7 @@
+base_config: POS1_v141_connected_body_ratio050_effect_20260731.yaml
+
+# Keep the centroid component at the same relative threshold used to prove
+# each complete link. The code still verifies that every member peak belongs
+# to the resulting component before any detection is removed.
+cell_lumen:
+  finalConnectedBodyMergeCentroidThresholdRatio: 0.50

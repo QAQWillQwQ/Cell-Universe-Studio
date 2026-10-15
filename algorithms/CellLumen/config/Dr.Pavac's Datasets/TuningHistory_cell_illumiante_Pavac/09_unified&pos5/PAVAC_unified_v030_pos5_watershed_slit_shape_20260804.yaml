@@ -1,0 +1,18 @@
+base_config: PAVAC_unified_v029_pos5_pair_watershed_shape_20260804.yaml
+
+# After marker watershed removes hotspot-induced Z bias, require the verified
+# two-lobe saddle to continue as a flank-owned long slit before measuring the
+# pair-normal half-prominence radii.
+cell_lumen:
+  finalImageShapeVerifiedPairValleyAxisEnabled: true
+  finalImageShapeVerifiedPairValleyAxisMaxAngleDegrees: 50.0
+  finalImageShapeVerifiedPairValleyAxisHalfProminenceFraction: 0.55
+  finalImageShapeVerifiedPairValleyAxisSearchRadiusScale: 1.60
+  finalImageShapeVerifiedPairValleyAxisMinDropFraction: 0.20
+  finalImageShapeVerifiedPairValleyAxisMinPeakBalance: 0.35
+  finalImageShapeVerifiedPairValleySheetDarkRiseFraction: 0.35
+  finalImageShapeVerifiedPairValleySheetCrossRadiusScale: 1.00
+  finalImageShapeVerifiedPairValleySheetMinElongation: 1.20
+  finalImageShapeVerifiedPairValleySheetMinContinuity: 0.45
+  finalImageShapeVerifiedPairValleySheetMinSpanToGapRatio: 2.50
+  finalImageShapeVerifiedPairValleySheetFlankContrastFraction: 0.25

@@ -1,0 +1,37 @@
+base_config: config_A549_cell_lumen_02_probe_v006_ws_mask94.yaml
+
+# A549 sequence 02 candidate v008.
+#
+# v006 showed that the 94th-percentile local-contrast watershed support has a
+# median-scale raw volume close to both the manual body's 60.8k voxels and the
+# official SEG median of 58.3k.  This candidate keeps that evidence-derived
+# center while constraining the displayed ellipsoid to the independently
+# supplied manual body scale.  The manual center is from sequence 01 and is
+# deliberately never used for sequence 02.
+
+cell_lumen:
+  # Select watershed through the normal density-switch path so final filters
+  # remain reachable.  Avoid the legacy early return used only by probes v003-7.
+  seededWatershedPreferOverPercentile: false
+  seededWatershedPreferBaseCountMin: 1
+  seededWatershedPreferBaseCountMax: 10000
+
+  # Across representative frames, the contrast-support centroid was biased
+  # downward by about one raw z slice.  Keep this correction in scaled units so
+  # the coordinate convention is explicit and portable across z scaling.
+  zCenterOffsetScaled: 7.0
+
+  # Sequence 02 is one large, nearly invariant body.  The manual sequence-01
+  # initialization is valid only as a size prior: sorted radii are
+  # 58.0 / 52.131 / 33.6 scaled pixels.  Pinning the output axes prevents
+  # connected flagellar protrusions from inflating the displayed body.
+  minOutputMajorRadius: 58.0
+  maxOutputMajorRadius: 58.0
+  minOutputBRadius: 52.131
+  maxOutputBRadius: 52.131
+  minOutputMinorRadius: 33.6
+  maxOutputMinorRadius: 33.6
+
+  initialPriorClusterCollapseEnabled: false
+  finalClusterCentroidCollapseEnabled: false
+  finalLowDensityArtifactFilterEnabled: false

@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v030_pos5_watershed_slit_shape_20260804.yaml
+
+# Once marker watershed has produced two independent body centroids, a valid
+# separating sheet normal must agree with their measured separation direction.
+# This rejects internal diagonal hotspot profiles without assuming an XYZ axis.
+cell_lumen:
+  finalImageShapeVerifiedPairValleyAxisMinCenterAlignment: 0.85

@@ -1,0 +1,10 @@
+base_config: PAVAC_unified_v040_pos5_bounded_fine_body_20260804.yaml
+
+# Begin the dense tail interpolation only after the compact intensity tail is
+# clearly separated from the broad mid-intensity population. Pos1 frame 50 has
+# a tail ratio of 9.0 and was incorrectly given a partial dense merge profile,
+# while every Pos5, Pos7, and Pos8 frame that needs this profile has stronger
+# image evidence. This remains a continuous image-derived scheduler and does
+# not inspect dataset names, frame numbers, annotations, or expected counts.
+cell_lumen:
+  signalTailRatioLow: 9.1

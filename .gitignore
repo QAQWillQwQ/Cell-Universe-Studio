@@ -16,3 +16,6 @@ output/
 tmp/
 .recovery/
 *.log
+# Explicit local platform experiments are reproducible from their build inputs.
+# Historical verified runtime resources remain tracked.
+algorithms/CellLumen/runtime/platform_*/

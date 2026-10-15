@@ -1,0 +1,11 @@
+# Pavac Pos1 physical voxel scale experiment.
+#
+# Pos1 metadata gives 0.650 micrometers in Z and 0.163 micrometers in X and Y.
+# Their ratio is about 3.99. The inherited C. elegans value of 7 stretches Z
+# too strongly for this dataset, so this dataset only YAML uses the measured
+# scale instead of a frame specific value.
+
+base_config: POS1_v021_bidirectional_z_refine_20260727.yaml
+
+simulation:
+  z_scaling: 3.987730

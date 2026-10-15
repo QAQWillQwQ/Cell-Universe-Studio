@@ -1,0 +1,9 @@
+# Diagnostic-only weak-neighbor seed probe.  EXP012 proved that a low contrast
+# floor recovers three sparse-GT nodes, while two dim targets still fail to form
+# independent candidates near stronger nuclei.  This single-factor probe keeps
+# the 10-pixel hard exclusion but removes the wider 10-20 pixel valley-drop
+# requirement to measure that suppression directly.
+base_config: EXP012_Miss2_ExtraEst+1075_low_threshold_best_static_base.yaml
+
+cell_lumen:
+  seededWatershedMinValleyDrop: 0.0

@@ -1,0 +1,7 @@
+base_config: ../POS0_f107_v009_density_band_valley_shape_once_20260731.yaml
+
+# A physical, frame-independent displacement guard. Fourteen scaled units are
+# two source Z slices at the configured z_scaling=7, preventing a broad column
+# profile from replacing a good 3D basin anchor with a distant halo lobe.
+cell_lumen:
+  finalZColumnRefineMaxMoveScaled: 14.0

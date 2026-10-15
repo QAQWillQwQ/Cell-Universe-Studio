@@ -1,0 +1,7 @@
+base_config: PAVAC_original_v011_axial_parent_reanchor_20260807.yaml
+
+# The search extent follows physical Z distance. A wider window is still gated
+# by two local maxima, peak balance, and intervening valley prominence.
+cell_lumen:
+  finalZProfileRescueHalfWindowScaled: 70.0
+  finalZProfileRescueMaxShiftScaled: 70.0

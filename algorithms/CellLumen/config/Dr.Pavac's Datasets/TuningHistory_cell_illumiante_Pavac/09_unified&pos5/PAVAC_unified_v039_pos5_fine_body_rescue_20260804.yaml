@@ -1,0 +1,25 @@
+base_config: PAVAC_unified_v036_pos5_sheet_span_40shape_20260804.yaml
+
+# Fine-scale candidates are accepted only when they form a bounded 3D body
+# whose contrast and raw brightness both exceed the frame's robust local noise.
+# All thresholds describe measured relationships, never a dataset or frame.
+cell_lumen:
+  finalFinePeakRescueEnabled: true
+  finalFinePeakRescueDiagnosticOnly: false
+  finalFinePeakRescueSignalSigma: 0.80
+  finalFinePeakRescueBackgroundSigma: 3.00
+  finalFinePeakRescuePeakPercentile: 99.90
+  finalFinePeakRescueMinCenterDistance: 12.0
+  finalFinePeakRescueNmsDistance: 6.0
+  finalFinePeakRescueMinContrastThresholdRatio: 3.30
+  finalFinePeakRescueMinRawSnr: 5.50
+  finalFinePeakRescueSupportNoiseMultiplier: 3.00
+  finalFinePeakRescueShellInnerRadius: 14.0
+  finalFinePeakRescueShellOuterRadius: 20.0
+  finalFinePeakRescueApertureRadiusXy: 20
+  finalFinePeakRescueApertureRadiusZ: 4
+  finalFinePeakRescueMinSupportVoxels: 50
+  finalFinePeakRescueMaxSupportVoxels: 500
+  finalFinePeakRescueMinPhysicalSpan: 12.0
+  finalFinePeakRescueRejectBoundarySupport: true
+  finalFinePeakRescueMaxAdded: 4

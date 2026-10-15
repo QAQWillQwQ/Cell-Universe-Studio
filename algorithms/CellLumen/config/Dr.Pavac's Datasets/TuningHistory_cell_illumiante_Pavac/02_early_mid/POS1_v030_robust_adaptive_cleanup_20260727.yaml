@@ -1,0 +1,21 @@
+# Pavac Pos1 robust adaptive cleanup experiment.
+#
+# Candidate pairs are protected only by the default image evidence thresholds.
+# The final link distance is estimated from current candidate size and robust
+# nonduplicate spacing, then kept within a conservative 8 to 16 pixel range.
+# Local axial lobe selection activates only when the image column has multiple
+# qualified peaks; ordinary single peak centers retain the legacy Z estimate.
+
+base_config: POS1_v021_bidirectional_z_refine_20260727.yaml
+
+cell_lumen:
+  finalMergeDistinctPeakGuardEnabled: true
+  finalClusterCollapseDistinctPeakGuardEnabled: true
+  finalZColumnRefineLocalLobeEnabled: true
+
+  finalClusterCentroidCollapseEnabled: true
+  finalAdaptiveClusterDistanceEnabled: true
+  finalAdaptiveClusterDistanceMin: 8.0
+  finalAdaptiveClusterDistanceMax: 16.0
+  finalAdaptiveClusterDistanceRadiusScale: 1.0
+  finalAdaptiveClusterDistanceNearestNeighborScale: 0.40

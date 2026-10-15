@@ -1,0 +1,6 @@
+base_config: PAVAC_original_v013_boundary_routed_axial_rescue_20260807.yaml
+
+# Padded original frames contain valid cell evidence below the historical Pos
+# physical-Z floor. The lower bound is routed only by acquisition evidence.
+cell_lumen:
+  adaptiveAcquisitionBoundaryMinOutputCenterZScaled: 0.0

@@ -1,0 +1,3 @@
+base_config: "/Volumes/T9/🦠Cell Universe/🟣Output/⚡️CellLumen_AllRun🧪/❇️Pavac_Dataset/Diagnostics/20260821_unified_stage_v2_all_gt_regression/frozen/UnifiedPixelDispatch_STAGE_v2.yaml"
+cell_lumen:
+  seededWatershedContrastNormalizerQuantile: 0.990

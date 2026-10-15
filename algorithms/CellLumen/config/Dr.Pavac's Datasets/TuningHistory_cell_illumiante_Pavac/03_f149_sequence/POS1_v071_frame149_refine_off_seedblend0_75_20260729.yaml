@@ -1,0 +1,18 @@
+# Frame 149 dense center placement isolation test.
+#
+# This test gives the independent local peak most of the final basin center
+# weight and disables the later wide local centroid pass.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  minTop10MinusShell: -1.0
+  minMeanMinusShell: -1000000.0
+  seededWatershedMinSeedDistance: 12.0
+  seededWatershedCloseSeedMinDistance: 6.0
+  seededWatershedMinValleyDrop: 0.5
+  seededWatershedCenterSeedBlend: 0.75
+  signalDensityDenseFinalDuplicateMergeDistance: 8.0
+  finalLocalRefineEnabled: false
+  finalImageShapeRadiusSigmaScale: 1.6

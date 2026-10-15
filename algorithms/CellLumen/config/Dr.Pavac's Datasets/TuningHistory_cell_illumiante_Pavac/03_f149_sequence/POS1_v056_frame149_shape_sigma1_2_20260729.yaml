@@ -1,0 +1,12 @@
+# Frame 149 final image shape scale isolation test.
+#
+# Center candidate settings match v054. Only the brightness covariance radius
+# scale changes, so this run measures late ellipsoid size without moving centers.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  minTop10MinusShell: -1.0
+  minMeanMinusShell: -1000000.0
+  finalImageShapeRadiusSigmaScale: 1.2

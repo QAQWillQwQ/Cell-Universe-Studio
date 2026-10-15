@@ -1,0 +1,12 @@
+# Frame 149 dense contrast isolation test.
+#
+# The dense minimum volume stays at the best isolated value from v051. This
+# test relaxes only the two shell contrast gates so their recall contribution
+# can be measured before a density scoped implementation is considered.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  minTop10MinusShell: 25.0
+  minMeanMinusShell: 5.0

@@ -1,0 +1,7 @@
+base_config: POS0_v014_center_z_bounded_move14_20260731.yaml
+
+# Preserve established watershed anchors. The low-threshold pass remains an
+# add-only image rescue instead of averaging every base center over all nearby
+# low-threshold basins.
+cell_lumen:
+  seededWatershedLowRescueRefineEnabled: false

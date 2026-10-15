@@ -1,0 +1,29 @@
+# Original low-quality recall profile with generic sequence-local peak rescue.
+#
+# The rescue is entered only after the existing raw-image padding detector has
+# identified a bounded acquisition field. It resolves numeric sibling TIFFs,
+# normalizes every frame from its own pixels, and ranks persistent multiscale
+# DoG maxima. No dataset name, annotation, expected count, or lineage is read.
+base_config: ./LowQualityTailRoute_FineTopologyContinuousBoundV3_LatePeakXYRefine_EXPERIMENTAL_v2.yaml
+
+cell_lumen:
+  finalTemporalMedianPeakRescueEnabled: true
+  finalTemporalMedianPeakRescueHalfWindow: 3
+  finalTemporalMedianPeakRescueMinFrames: 4
+  finalTemporalMedianPeakRescueNormalizeLowPercentile: 20.0
+  finalTemporalMedianPeakRescueNormalizeHighPercentile: 99.9
+  finalTemporalMedianPeakRescueSignalSigmaXy: 2.5
+  finalTemporalMedianPeakRescueSignalSigmaZ: 0.8
+  finalTemporalMedianPeakRescueBackgroundSigmaXy: 9.0
+  finalTemporalMedianPeakRescueBackgroundSigmaZ: 2.5
+  finalTemporalMedianPeakRescueLocalMaxRadiusXy: 4
+  finalTemporalMedianPeakRescueLocalMaxRadiusZ: 1
+  finalTemporalMedianPeakRescueBoundaryMargin: 12
+  finalTemporalMedianPeakRescueMinExistingDistance: 12.0
+  finalTemporalMedianPeakRescueMaxAdded: 190
+  finalTemporalMedianPeakRescueCoarseSignalSigmaXy: 4.0
+  finalTemporalMedianPeakRescueCoarseSignalSigmaZ: 1.0
+  finalTemporalMedianPeakRescueCoarseBackgroundSigmaXy: 12.0
+  finalTemporalMedianPeakRescueCoarseBackgroundSigmaZ: 3.0
+  finalTemporalMedianPeakRescueCoarseMaxAdded: 10
+  finalTemporalMedianPeakRescueFallbackRadius: 8.0

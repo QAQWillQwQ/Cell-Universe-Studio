@@ -1,0 +1,6 @@
+# Diagnostic late seed contrast scale test.
+
+base_config: POS1_v092_dynamic_density_late_profile_20260729.yaml
+
+cell_lumen:
+  seededWatershedSignalSigma: 2.0

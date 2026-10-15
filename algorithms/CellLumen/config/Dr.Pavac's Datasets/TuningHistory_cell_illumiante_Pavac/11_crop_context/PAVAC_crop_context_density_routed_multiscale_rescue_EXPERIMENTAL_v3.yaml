@@ -1,0 +1,10 @@
+base_config: "/Users/wangyiding/CellUniverse/C++/config/Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_crop_context/PAVAC_crop_context_multiscale_candidate_rescue_EXPERIMENTAL_v2.yaml"
+cell_lumen:
+  # The crop edge test first decides whether this parameter can be used. For a
+  # sparse field, a tighter support mask avoids joining nearby dim bodies; as
+  # foreground occupancy rises, smooth interpolation returns to the broader
+  # mask that keeps crowded and low-quality bodies complete.
+  seededWatershedCropContextMaskDensityRoutingEnabled: true
+  seededWatershedCropContextSparseMaskPercentile: 94.0
+  seededWatershedCropContextMaskDensityRatioLow: 0.35
+  seededWatershedCropContextMaskDensityRatioHigh: 0.50

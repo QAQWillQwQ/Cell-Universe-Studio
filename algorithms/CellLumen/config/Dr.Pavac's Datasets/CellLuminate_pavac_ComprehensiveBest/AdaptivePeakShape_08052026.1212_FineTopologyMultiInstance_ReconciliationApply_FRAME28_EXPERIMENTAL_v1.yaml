@@ -1,0 +1,12 @@
+# Explicit reconciliation-apply option validated only on Pavac Pos0 frame 28.
+#
+# Keep the general multi-instance wrapper diagnostic-only. Selecting this
+# narrower experimental wrapper is the second independent opt-in required to
+# replace duplicate Cell Lumen candidates with a separate reconciled CSV. It
+# never overwrites the validated detector CSV and must not be promoted as a
+# ten-dataset default until the annotated Pavac regression set has been audited.
+base_config: "AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_v1.yaml"
+
+cell_lumen:
+  fineTopologyCandidateReconciliationDiagnosticOnly: false
+  fineTopologyCandidateReconciliationApplyEnabled: true

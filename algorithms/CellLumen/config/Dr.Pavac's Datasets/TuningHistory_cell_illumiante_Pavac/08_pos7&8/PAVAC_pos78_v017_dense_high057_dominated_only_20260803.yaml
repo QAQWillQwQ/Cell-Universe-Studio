@@ -1,0 +1,9 @@
+base_config: PAVAC_pos78_v005_dense_high057_20260803.yaml
+
+# Mechanism-isolation probe: enable only the image-density-gated dominated
+# duplicate filter while preserving low rescue and deep-overlap behavior.
+cell_lumen:
+  signalDensityDisableLowRescueAtBlend: 2.0
+  signalDensityEnableFinalMutualEllipsoidDuplicateGuardsAtBlend: 2.0
+  signalDensityEnableFinalDominatedDuplicateFilterAtBlend: 0.94
+  signalDensityDisableFinalMutualEllipsoidDeepOverlapAtBlend: 2.0

@@ -1,0 +1,18 @@
+# MDA231 zero-miss-first capture experiment, v7.
+# STATUS: REJECTED. The inherited density controller replaced these authored
+# seed-spacing values, so the saved centers were unchanged from v5.
+#
+# V6 showed that component size was not the remaining recall bottleneck. This
+# probe instead preserves more independent raw-image maxima before watershed:
+# all volume boundaries are scanned, the image-scale NMS distance is reduced,
+# and a close bright maximum does not need an extra valley drop. V3 group
+# evidence still decides whether connected maxima represent one irregular body.
+
+base_config: MDA231_IrregularConnectedBody_ZERO_MISS_CAPTURE_v5.yaml
+
+cell_lumen:
+  seededWatershedIncludeBoundaryPeaksEnabled: true
+  seededWatershedMinSeedDistance: 6.0
+  seededWatershedCloseSeedMinDistance: 3.0
+  seededWatershedMinValleyDrop: 0.0
+  seededWatershedMaxSeeds: 1200

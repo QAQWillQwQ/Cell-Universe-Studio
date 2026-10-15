@@ -1,0 +1,10 @@
+base_config: config_drosophila_cell_lumen_v010_low_quantile_deep_valley_probe.yaml
+
+# Experimental only; not a best config.
+# Midpoint scale between the complete but textured 2.4 px pass and the cleaner
+# 3.5 px pass.  Quantiles and all support gates stay unchanged.
+
+cell_lumen:
+  seededWatershedSignalSigma: 3.0
+  seededWatershedBackgroundSigma: 9.5
+  seededWatershedMinValleyDrop: 0.11

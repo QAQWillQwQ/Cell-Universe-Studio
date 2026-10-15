@@ -1,0 +1,8 @@
+base_config: PAVAC_original_v001_percentile_selection_20260807.yaml
+
+# The broad historical count window replaces every reasonable percentile set
+# with watershed output. Disable this count based replacement for the audit so
+# image connected components can pass through the normal final filters.
+cell_lumen:
+  seededWatershedPreferBaseCountMin: -1
+  seededWatershedPreferBaseCountMax: -1

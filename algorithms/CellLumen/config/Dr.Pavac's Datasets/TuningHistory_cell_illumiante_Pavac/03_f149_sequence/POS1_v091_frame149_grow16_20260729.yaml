@@ -1,0 +1,20 @@
+# Frame 149 dense watershed growth radius isolation test.
+#
+# This aggressive diagnostic limits each late basin to 16 scaled pixels and
+# measures whether tighter ownership improves centers or loses volume support.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  minTop10MinusShell: -1.0
+  minMeanMinusShell: -1000000.0
+  seededWatershedMinSeedDistance: 12.0
+  seededWatershedCloseSeedMinDistance: 6.0
+  seededWatershedMinValleyDrop: 0.5
+  seededWatershedMaxGrowDistance: 16.0
+  signalDensityDenseFinalDuplicateMergeDistance: 8.0
+  signalDensityDenseFinalLocalRefineRadius: 10.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 8.0
+  finalLocalRefineZBlend: 0.75
+  finalImageShapeRadiusSigmaScale: 1.2

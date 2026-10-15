@@ -1,0 +1,50 @@
+{
+  "schema": "cell_lumen_selection_package_v1",
+  "production_eligible": false,
+  "epoch": 300,
+  "domain_bindings": {
+    "checkpoint_sha256": "0e767e28b14dfa5d75c4029745700ba610ef31f151d31e8afa0ff08035af19a2",
+    "normalizer_sha256": "6de3b79c3a83f3745abb67e64bf1e7a5eabbc5284d777c2de627b41acb1e490f",
+    "model_sha256": "5a567f971b3ee346a1f7767f88447e9a4db0b609deaab176d7b2befd7eb8b3d4",
+    "training_inputs_sha256": "1183f574379c76e620230907c69d0b0b0a3d7b356151390906d9a01297e53ae4"
+  },
+  "components": {
+    "checkpoint": "0e767e28b14dfa5d75c4029745700ba610ef31f151d31e8afa0ff08035af19a2",
+    "normalizer": "6de3b79c3a83f3745abb67e64bf1e7a5eabbc5284d777c2de627b41acb1e490f",
+    "endpoint_marker": "c79281632fc11bf52e8372c21e015548d77de9df3e7d84caaa2ec8a06fc913e2",
+    "ledger": "84be4bc05750c0241c9db6dc542bf46abbdb01e6c661544c467eec1c89fa964c",
+    "shape_settings": "d1897da184cbcd57278faa6781bf62e03417393f03b902d6a780e4b8699aaad2",
+    "training_domain": "e430a34239a1841c5976ff767d6e2e5abde05752d0fcdda20ce66434940affb3"
+  },
+  "files": {
+    "cell_lumen_selection_v2/native_runtime.py": "3e85bcbf4f371c9d0df464b0694ea8c4f115aab8cda753db2b1756690790ef31",
+    "cell_lumen_selection_v2/domain.py": "681f632846c67076b33b6506d3bddcdf6d7ddb81951ceaeccf7624a947b338a1",
+    "cell_lumen_selection_v2/fresh_features.py": "b8fa9683403e2fe23d4a35948f6656f77693a08d366b62f2fbbf00d9b72e6243",
+    "cell_lumen_selection_v2/ellipsoids.py": "639b0d03c4041f7c41941663995ba0be545894afe339ff0a10053d50e6cc0944",
+    "cell_lumen_selection_v2/route.py": "5b52c473c89dff33d480ec52ad916148c489f8226172c7a0e2d544a811e1ce55",
+    "cell_lumen_selection_v2/model.py": "5a567f971b3ee346a1f7767f88447e9a4db0b609deaab176d7b2befd7eb8b3d4",
+    "cell_lumen_selection_v2/inference.py": "390ee45db99b31263b1f196e9bfdc75183d4a067461ed36fae30080dbe8f3295",
+    "cell_lumen_selection_v2/decode.py": "4a3bcf77ffb4dd3a2990fa3abe6a86cfd102ab7c9e6d60fc8062dad214f402fa",
+    "cell_lumen_selection_v2/publish.py": "4fcd8f5cff8d65beb453f7cdb18fef2fa7e2965004d3c7586346f3b10a726fd7",
+    "cell_lumen_neural_stage/build_inputs.py": "13c3da0cdd3189620a57dc645c4b7dba0a3bd7281c61f0ac838e2ba2b8376332",
+    "cell_lumen_neural_stage/worker.py": "7614c01af48ce0936943cb9388b0721d6c638cdaa16cd6665b9db417952ddb07",
+    "cell_lumen_neural_stage/native_runtime.py": "4381e4c255be87dd9e64c201b603f1a84a54d9b26aa33835eeede9603c0ee2cd",
+    "cell_lumen_neural_stage/audit.py": "54529b6f67b55b28c57f5abb543684a237cd2af7da079bf6bc5da452e347199b",
+    "cell_lumen_neural_stage/postprocess.py": "5639b48d4fa05b27b620e82c1f95709e4cec6a713245b3486d1ebc07c5042289",
+    "cell_lumen_neural_stage/shape_fit.py": "5eb5b3c088c12b391a6f713dfebf409237495d1e79266bf792da5f55cca1e6aa",
+    "cell_lumen_neural_stage/full_fg_decoder.py": "8c3b00d1ccf0b5f8e14c0d4207b923d17e7750049fb24811bd70c6afd0ebde9b",
+    "cell_lumen_neural_stage/candidate_features.py": "5d1993dd3c21a468dec0e0afbbf84d9726405b206a1d11d8e367c3cd7d31bbf0",
+    "cell_lumen_neural_stage/view_binding.py": "7e83d273749ca814fc46d5cf8c6c49a98a0bf6b6f2370fefa5ed3be011416195",
+    "cell_lumen_neural_stage/model.py": "7ed9e75655debe1a71cae9856029f8447da8d54ac81453b4c38502d2bc1cb517",
+    "cell_lumen_neural_stage/ledger_input.py": "9ecf3715e584469d669e91581f281b3ab9e7af0165a9112c020b038c162e5afb",
+    "cell_lumen_neural_stage/common.py": "2c43bc004ba687c86b9d9656734a68d65f5224468d85ef25fe1e51ca97e9a37e",
+    "cell_lumen_neural_stage/gate.py": "4a3c5b1e78460933edde38539bc07b76843dd4b136f8df7d414e8b41294305d6",
+    "cell_lumen_neural_stage/training_domain.py": "165b3fae3382fd619096aebbcc529879cff59cea045943d97ca2662167666f79",
+    "cell_lumen_neural_stage/decode.py": "036fce744dab70b013ed34b5f32ba655c56f19c30aa5b681be87bad852b316c2",
+    "cell_lumen_neural_stage/domain_preflight.py": "ca8e084a5de5dd424e93803edf9362951c70f61d401182ba1fe746f12e063f6d",
+    "cell_lumen_neural_stage/profile_features.py": "90a606d870af2be1dc9e62b2a7fdbeddf1de472492658a1516f3cb71c231da06",
+    "cell_lumen_selection_v2/shape_fit.py": "bcae340d4a7086ea629297f5586914c8bd07e4f0468af24bfdc2a988687f6f18",
+    "cell_lumen_selection_v2/adaptive_shape_support.py": "0c905db8ce017e84680a50351ef1b38d3282b38d9d4de0e2e6a0608c594591d3"
+  },
+  "allow_ambiguous_domain_probe": true
+}

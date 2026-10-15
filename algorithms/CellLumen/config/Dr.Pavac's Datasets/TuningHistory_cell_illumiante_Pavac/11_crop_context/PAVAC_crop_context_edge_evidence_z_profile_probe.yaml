@@ -1,0 +1,11 @@
+base_config: "/Users/wangyiding/CellUniverse/C++/config/Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_crop_context/PAVAC_crop_context_edge_evidence_EXPERIMENTAL_v1.yaml"
+cell_lumen:
+  # Probe whether image-local axial peak evidence can preserve a close pair in
+  # dense cropped acquisitions. Values above the density blend range keep the
+  # existing generic Z-profile rescue enabled without using frame identity.
+  signalDensityDisableFinalZProfileRescueAtBlend: 2.0
+  finalZProfileRescueAddEnabled: true
+standalone_candidate_ledger:
+  enabled: true
+  write_csv: true
+  existing_center_distance: 5.0

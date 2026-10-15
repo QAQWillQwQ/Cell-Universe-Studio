@@ -1,0 +1,48 @@
+{
+  "checkpoint": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/expanded_GT_20261003_v1/expanded_training_v1/geometry_v2_relation_train108_add300/relation_additional_300.pt",
+  "checkpoint_sha256": "3258c35b6b89acd3447f65e3817d512bf06e491857dc4fbbb317f5a49b6aacd0",
+  "architecture": {
+    "class": "SelectionModel",
+    "node_dim": 27,
+    "frame_dim": 19,
+    "edge_dim": 156,
+    "width": 32,
+    "rounds": 2
+  },
+  "normalizer": {
+    "path": "/Users/wangyiding/CellUniverse/C++/runtime/cell_lumen_selection_v2/normalizer.json",
+    "sha256": "6de3b79c3a83f3745abb67e64bf1e7a5eabbc5284d777c2de627b41acb1e490f",
+    "refitted": false
+  },
+  "image_inputs_manifest": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/expanded_GT_20261003_v1/expanded_training_v1/image_inputs/manifest.json",
+  "image_inputs_sha256": "d238381ebb345b784fc68eb9f32a5057ec68f04adb808c3cbed05998f0864904",
+  "protocol_path": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/expanded_GT_20261003_v1/expanded_training_v1/geometry_v2_relation_train108_add300/protocol.json",
+  "protocol_sha256": "6618031ab2172bd97bfcb8c30d0d742709a8802ce9d53b80a894759656620b57",
+  "source_snapshot": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/expanded_GT_20261003_v1/expanded_training_v1/geometry_v2_relation_train108_add300/source_snapshot",
+  "source_hashes": {
+    "relation_finetune.py": "0936a7b83b94ed1a6843e0e49f424aeed3bb3f379c043b3d4cdd17166374370c",
+    "model.py": "5a567f971b3ee346a1f7767f88447e9a4db0b609deaab176d7b2befd7eb8b3d4",
+    "decode.py": "4a3bcf77ffb4dd3a2990fa3abe6a86cfd102ab7c9e6d60fc8062dad214f402fa",
+    "checkpoint.py": "326ceab0690eb3d91da88c2a7a7e4fd1f9126e47f2701ad7d48192140224f5f0"
+  },
+  "training_history_pointer": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/expanded_GT_20261003_v1/expanded_training_v1/geometry_v2_relation_train108_add300/checkpoints/latest.json",
+  "training_scope": {
+    "frames": 108,
+    "confirmed_targets": 1699,
+    "known_unknown_excluded": 24,
+    "heldout_frames": 0,
+    "in_sample": true
+  },
+  "provenance_limitations": [
+    "Published Clean300 parent used correct source calibration; current additional selection300 and relation300 use independently verified expanded geometry v2 labels (all108 in-sample).",
+    "This checkpoint has no withheld position or frame evaluation; earlier selection_train100_add300 diagnostic remains separate.",
+    "No evidence of correct unseen-dataset behavior or all-dataset native eligibility from offline predictions alone.",
+    "No production package, YAML or Studio app was changed by training.",
+    "Geometry-v1 expanded normalization had four erroneous Pos8f3 scales; this fixed-protocol rerun corrects that preparation error without changing original GT or inference rules."
+  ],
+  "decoder": "Unchanged decode.py; selection>0 and min(affinity,ownership) signed union; image-only inference.",
+  "parent_selection_checkpoint_sha256": "bc7779e8abe750d82140ca6e41b0dd4ec41048d9c71bdd22e2a35d95ecbd4124",
+  "geometry_parser_version": 2,
+  "annotations_sha256": "a4cd95acf49b35456ea3a72b016753c53239f3381fcb0d2e46a42600905e3464",
+  "target_manifest_sha256": "6b24fe183d854f2cc03ec9041ab51825ad43837b7797078968cad81638605f56"
+}

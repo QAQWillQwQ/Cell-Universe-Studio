@@ -1,0 +1,3 @@
+base_config: "/Users/wangyiding/CellUniverse/C++/config/Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_crop_context/PAVAC_crop_context_multiscale_candidate_rescue_EXPERIMENTAL_v2.yaml"
+cell_lumen:
+  seededWatershedCropContextMaskPercentile: 90.0

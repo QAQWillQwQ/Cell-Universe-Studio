@@ -1,0 +1,4 @@
+base_config: POS1_exp149_v092_tiny270_lrd6m30dom_postmerge10_20260729.yaml
+
+cell_lumen:
+  finalMutualEllipsoidDuplicateMaxContainment: 1.0

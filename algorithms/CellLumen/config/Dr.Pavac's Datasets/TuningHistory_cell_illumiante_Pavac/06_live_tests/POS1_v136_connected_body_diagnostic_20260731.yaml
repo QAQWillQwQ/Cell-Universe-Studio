@@ -1,0 +1,19 @@
+base_config: ../01_best_history/🟣POS1_best_20260730.2113.yaml
+
+# Diagnostic-only trial for the final 3D connected image-body check. The
+# detector still returns the v135 centers; this file only records which close
+# candidates would be merged from TIFF evidence.
+cell_lumen:
+  finalConnectedBodyMergeEnabled: true
+  finalConnectedBodyMergeDiagnosticOnly: true
+  finalConnectedBodyMergeMaxLowDensityFractionRatio: 0.60
+  finalConnectedBodyMergeMaxCenterDistanceRatio: 0.80
+  finalConnectedBodyMergeMaxDirectionalDistanceRatio: 1.0
+  finalConnectedBodyMergePeakOwnershipTolerance: 1.0
+  finalConnectedBodyMergeSignalSigmaXY: 2.0
+  finalConnectedBodyMergeSignalSigmaZ: 0.75
+  finalConnectedBodyMergeBackgroundQuantile: 0.25
+  finalConnectedBodyMergeConnectivityRatio: 0.65
+  finalConnectedBodyMergeMinBridgeVoxels: 3
+  finalConnectedBodyMergeCentroidThresholdRatio: 0.65
+  finalConnectedBodyMergeMaxCenterMoveRadiusRatio: 0.65

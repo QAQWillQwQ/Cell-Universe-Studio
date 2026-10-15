@@ -1,0 +1,9 @@
+# Pruned 7 um boundary pool for Biohub sample 6bba_0e7c0d07.
+#
+# The complementary t040 boundary hypothesis belongs to a 308-voxel component.
+# The 300-voxel floor retains that measured failure mode while removing smaller
+# fragments. This child changes only output selection, not Cell Lumen inference.
+base_config: EXP045_Miss16_ExtraEst+13656_multicenter_lobe_probe.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  output_minimum_component_voxels: 300

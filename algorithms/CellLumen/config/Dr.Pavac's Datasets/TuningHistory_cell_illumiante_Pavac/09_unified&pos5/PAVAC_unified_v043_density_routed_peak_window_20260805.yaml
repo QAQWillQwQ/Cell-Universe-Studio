@@ -1,0 +1,14 @@
+base_config: PAVAC_unified_v041_tail_activation_guard_20260805.yaml
+
+# Use the relaxed short-distance peak probe only in sparse signal fields. As
+# measured foreground occupancy grows, smoothly restore the proven strict
+# distance and valley requirements so internal texture does not reorganize the
+# connected-body graph. The detector uses no dataset or annotation identity.
+cell_lumen:
+  seededWatershedLowRescueClosePeakOverflowDensityRoutingEnabled: true
+  seededWatershedLowRescueClosePeakOverflowDensityRatioLow: 0.45
+  seededWatershedLowRescueClosePeakOverflowDensityRatioHigh: 0.65
+  seededWatershedLowRescueClosePeakOverflowDenseMinDistance: 12.0
+  seededWatershedLowRescueClosePeakOverflowDenseMaxDistance: 14.0
+  seededWatershedLowRescueClosePeakOverflowDenseMaxValleyRatio: 0.20
+  seededWatershedLowRescueClosePeakOverflowDenseMinValleyDrop: 0.50

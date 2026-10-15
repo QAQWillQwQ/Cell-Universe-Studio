@@ -1,0 +1,12 @@
+# Rounded operating point for the generic motion-consistency selector.
+#
+# The deliberately round limits avoid encoding the exact ranks or residuals of
+# individual sparse GT misses. They allow modest ambiguity inside crowded
+# foreground components while retaining the same three biologically distinct
+# residual cases for the gap, lobe, and foreground-near bridge mechanisms.
+base_config: EXP030_Miss6_ExtraEst+5328_anchor_novelty_motion.yaml
+
+biohub_temporal_motion_rescue:
+  maximum_response_rank: 150
+  max_acceleration_residual_um: 2.5
+  component_quota_per_baseline: 1.5

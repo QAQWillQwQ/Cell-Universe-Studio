@@ -1,0 +1,6 @@
+# Isolate the C. elegans final centroid refinement on Biohub data.
+# This changes center placement only; it does not create additional candidates.
+base_config: EXP002_Miss11_ExtraEst+502_center_seed_blend000_no_gain.yaml
+
+cell_lumen:
+  finalLocalRefineEnabled: false

@@ -1,0 +1,8 @@
+# Biohub nuclei can be cropped by the 256x256 field of view. The legacy local
+# maximum loop excludes the outer voxel shell entirely. This opt-in experiment
+# scans clipped 3x3x3 neighborhoods at image boundaries while preserving the
+# existing NMS, mask, size, and intensity rules.
+base_config: EXP008_Miss10_ExtraEst+502_disable_tiny_filter_recovers_one.yaml
+
+cell_lumen:
+  seededWatershedIncludeBoundaryPeaksEnabled: true

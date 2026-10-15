@@ -1,0 +1,16 @@
+# MDA231 zero-miss-first capture experiment, v8.
+# STATUS: REJECTED. The smaller dense seed spacing caused connected ownership
+# collapse and many new misses in the representative post-run validation.
+#
+# V7's authored seed spacing was correctly parsed but the inherited raw-pixel
+# density controller classified these bright frames as dense and replaced it
+# with its Pavac dense values. V8 sets both ends of that existing image-driven
+# interpolation to the same high-recall evidence spacing. No dataset identity,
+# frame identity or annotation is consulted by the runtime decision.
+
+base_config: MDA231_IrregularConnectedBody_ZERO_MISS_CAPTURE_v7.yaml
+
+cell_lumen:
+  signalDensityDenseSeededWatershedMinSeedDistance: 6.0
+  signalDensityDenseSeededWatershedCloseSeedMinDistance: 3.0
+  signalDensityDenseSeededWatershedMinValleyDrop: 0.0

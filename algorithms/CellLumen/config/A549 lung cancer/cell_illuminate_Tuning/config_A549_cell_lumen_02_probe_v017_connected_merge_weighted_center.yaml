@@ -1,0 +1,9 @@
+base_config: config_A549_cell_lumen_02_probe_v016_connected_merge_tiny_basin_filter.yaml
+
+# A549 sequence 02 probe v017: isolate the contrast-weighted center of the
+# cleaned connected main basin.  Comparing this endpoint with v016's legacy
+# 0.15 geometric blend permits an exact offline interpolation scan without
+# changing mask generation, cell count, or radii.
+cell_lumen:
+  geometricCenterBlend: 0.0
+

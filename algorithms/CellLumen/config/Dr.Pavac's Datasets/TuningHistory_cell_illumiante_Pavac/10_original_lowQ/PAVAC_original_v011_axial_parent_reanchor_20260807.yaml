@@ -1,0 +1,6 @@
+base_config: PAVAC_original_v010_dim_axial_peak_20260807.yaml
+
+# Once two axial peaks pass the same image evidence gate, place the original
+# merged center on the measured lower peak and keep rescue on the upper peak.
+cell_lumen:
+  finalZProfileRescuePeakPairReanchorParentEnabled: true

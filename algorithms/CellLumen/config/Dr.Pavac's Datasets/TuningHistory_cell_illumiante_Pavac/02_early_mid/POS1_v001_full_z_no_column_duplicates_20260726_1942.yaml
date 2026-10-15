@@ -1,0 +1,20 @@
+# Pavac Pos1 Frame 2 tuning v001.
+#
+# Image/log-derived changes from the C. elegans high-recall baseline:
+# - The source TIFF has meaningful foreground above the C. elegans-specific
+#   maxOutputCenterZScaled=195 cap. Relax the cap to cover the full Z stack.
+# - Disable add-only Z split/rescue paths that emitted multiple cells at the
+#   same XY location from one axial intensity column on this low-quality frame.
+# - Disable the C. elegans initial-prior collapse because its hard-coded
+#   four-cell embryo prior is unrelated to Pavac Pos1.
+#
+# Ground truth is not read by this configuration and is used only for offline
+# validation after image-grounded candidate selection.
+
+base_config: ../../../C.elegans developing embryo/Concentrated/C_elegans_DensityAuto_Best.yaml
+
+cell_lumen:
+  maxOutputCenterZScaled: 360.0
+  finalZPeakSplitEnabled: false
+  finalZProfileRescueAddEnabled: false
+  initialPriorClusterCollapseEnabled: false

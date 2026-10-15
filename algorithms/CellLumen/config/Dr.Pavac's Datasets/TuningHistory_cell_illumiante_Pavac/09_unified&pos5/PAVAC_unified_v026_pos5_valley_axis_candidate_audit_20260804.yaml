@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v025_pos5_slit_span_shape_20260804.yaml
+
+# Diagnostics only. Record every direction that passes both the two-lobe line
+# test and the long connected slit-sheet test so the direction score can be
+# checked without changing any detection or shape decision.
+cell_lumen:
+  finalImageShapeSupportLevelDiagnosticsEnabled: true

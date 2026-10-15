@@ -1,0 +1,11 @@
+base_config: PAVAC_original_v001_percentile_selection_20260807.yaml
+
+# Infer persistent dark acquisition padding from the across-Z median image.
+# The inferred bounds are frame evidence, not a fixed crop or dataset rule.
+cell_lumen:
+  adaptiveAcquisitionBoundaryEnabled: true
+  adaptiveAcquisitionBoundaryLowQuantile: 0.05
+  adaptiveAcquisitionBoundaryThresholdBlend: 0.50
+  adaptiveAcquisitionBoundaryMinStableRun: 3
+  adaptiveAcquisitionBoundaryInsetSigmaScale: 1.0
+  adaptiveAcquisitionBoundaryDisableCountWatershedPreference: true

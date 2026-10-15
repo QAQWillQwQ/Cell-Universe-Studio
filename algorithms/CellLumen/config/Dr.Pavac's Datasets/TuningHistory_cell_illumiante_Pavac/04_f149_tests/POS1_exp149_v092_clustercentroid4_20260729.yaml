@@ -1,0 +1,13 @@
+# Conservative connected-neighborhood centroid rescue derived from v092.
+base_config: ../03_f149_sequence/POS1_v092_dynamic_density_late_profile_20260729.yaml
+
+cell_lumen:
+  finalClusterCentroidRecallRescueEnabled: true
+  finalClusterCentroidRecallRescueMinCells: 300
+  finalClusterCentroidRecallRescueMaxCells: 500
+  finalClusterCentroidRecallRescueMaxAdded: 4
+  finalClusterCentroidRecallRescueMinClusterSize: 2
+  finalClusterCentroidRecallRescueClusterDistance: 20.0
+  finalClusterCentroidRecallRescueMinAddedDistance: 10.0
+  finalClusterCentroidRecallRescueMinTop10MinusShell: 55.0
+  finalClusterCentroidRecallRescueRadiusScale: 0.9

@@ -1,0 +1,7 @@
+base_config: ../../Pos1/⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Existing default-off image-only Z-profile rescue probe for a close daughter
+# whose own axial peak is hidden by the first-pass seed ownership. The rescue
+# examines the raw local intensity profile and never reads an annotation.
+cell_lumen:
+  finalZProfileRescueAddEnabled: true

@@ -1,0 +1,11 @@
+# Diagnostic-only candidate upper-bound probe for Biohub dim nuclei.
+#
+# EXP011 remains the frozen final-output baseline.  This child config lowers
+# only the watershed seed percentile so we can measure whether the five
+# remaining sparse-GT misses exist in a permissive secondary candidate pool.
+# It must not be promoted directly as the production detector because the
+# resulting candidate burden has not yet been constrained by temporal support.
+base_config: EXP011_Miss5_ExtraEst+800_lateral_boundary_lower_burden.yaml
+
+cell_lumen:
+  seededWatershedSeedPercentile: 70.0

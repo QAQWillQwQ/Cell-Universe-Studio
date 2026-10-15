@@ -1,0 +1,12 @@
+base_config: PAVAC_unified_v004_pos5_image_evidence_20260804.yaml
+
+# Diagnostic probe of the existing image-only close rescue overflow. The wider
+# distance band admits candidates hidden beside a collapsed parent; independent
+# peaks and their measured saddle still decide whether an addition is legal.
+cell_lumen:
+  seededWatershedLowRescueClosePeakOverflowMaxAdded: 4
+  seededWatershedLowRescueClosePeakOverflowMinDistance: 6.0
+  seededWatershedLowRescueClosePeakOverflowMaxDistance: 14.0
+  seededWatershedLowRescueClosePeakOverflowShallowPeakEnabled: true
+  seededWatershedLowRescueClosePeakOverflowMaxValleyRatio: 0.80
+  seededWatershedLowRescueClosePeakOverflowMinValleyDrop: 0.10

@@ -1,0 +1,9 @@
+# Pavac Pos1 center Z refinement experiment.
+#
+# Local XY refinement is retained, but the Z coordinate stays at the watershed
+# estimate so a broad bright column cannot pull a dim cell into a wrong slice.
+
+base_config: POS1_v017_conservative_image_recall_20260727.yaml
+
+cell_lumen:
+  finalLocalRefineZBlend: 0.0

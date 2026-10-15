@@ -1,0 +1,11 @@
+# Pavac Pos1 Z and duplicate cleanup interaction experiment.
+#
+# This combines bidirectional Z correction with the existing 12 pixel cluster
+# cleanup. It measures the exact misses caused by distance only merging before
+# the new image valley guard is enabled.
+
+base_config: POS1_v021_bidirectional_z_refine_20260727.yaml
+
+cell_lumen:
+  finalClusterCentroidCollapseEnabled: true
+  finalClusterCentroidCollapseLinkDistance: 12.0

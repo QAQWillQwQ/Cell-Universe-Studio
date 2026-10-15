@@ -1,0 +1,19 @@
+base_config: PAVAC_original_v016_full_z_center_range_20260807.yaml
+
+# A dim independent nucleus may survive repeatedly across lower percentile
+# layers while being absent from the single layer chosen by legacy scoring.
+# The rescue is allowed only after image-derived acquisition padding fires.
+cell_lumen:
+  adaptiveAcquisitionBoundaryPercentileConsensusRescueEnabled: true
+  adaptiveAcquisitionBoundaryPercentileConsensusMinSupport: 3
+  adaptiveAcquisitionBoundaryPercentileConsensusClusterDistance: 18.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMinCenterDistance: 18.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMaxAdded: 8
+  adaptiveAcquisitionBoundaryRelationalPeakReanchorEnabled: true
+  adaptiveAcquisitionBoundaryRelationalPeakRadiusXy: 12.0
+  adaptiveAcquisitionBoundaryRelationalPeakRadiusZSlices: 3
+  adaptiveAcquisitionBoundaryRelationalPeakBoundaryMarginSlices: 5.0
+  adaptiveAcquisitionBoundaryRelationalPeakPairMaxXy: 12.0
+  adaptiveAcquisitionBoundaryRelationalPeakPairMinZScaled: 30.0
+  adaptiveAcquisitionBoundaryRelationalPeakPairMaxZScaled: 60.0
+  adaptiveAcquisitionBoundaryRelationalPeakMaxMoveScaled: 20.0

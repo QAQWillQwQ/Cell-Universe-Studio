@@ -1,0 +1,52 @@
+# MDA231 adaptive connected-body reconciliation, V4 diagnostic.
+#
+# This observer uses only the current raw TIFF, its connected watershed support
+# and image-derived peaks.  GT is intentionally absent from every decision and
+# may be used only after the run to score the frozen output.  Diagnostic mode
+# cannot remove a center or change the existing V3 sidecar.
+
+base_config: MDA231_IrregularConnectedBody_APPLY_PhysicalFineTopologyZ_EXPERIMENTAL_v3.yaml
+
+cell_lumen:
+  irregularBodyReconcileDiagnosticOnly: true
+  irregularBodyReconcileApply: false
+
+  # V4 retains V3's curved/branched support tree.  Raw bridge scale now comes
+  # from both endpoint cores on that measured path, so a stale small-fragment
+  # mean cannot veto a visibly continuous body.  Every interior voxel, valley
+  # and longest weak run is still checked before a recommendation.
+  irregularBodyReconcileAdaptiveEvidenceV4Enabled: true
+
+  # This is a compute/safety ceiling, not a biological body rule.  It admits
+  # the observed >8 internal peaks while preventing a corrupted whole-volume
+  # component from creating an unbounded all-pairs path audit.
+  irregularBodyReconcileMaxPrimarySeeds: 32
+
+  # A body cropped by one acquisition face keeps measurable internal evidence.
+  # Contact reduces its score continuously instead of deleting the hypothesis.
+  irregularBodyReconcileAdaptiveEvidenceBoundaryPenalty: 0.08
+
+  # A few peaks in a near-round support remain biologically ambiguous:
+  # they can be one internally bright cell or several touching cells.  This is
+  # a continuous confidence weight, not a PCA shape veto.  Long bodies score by
+  # measured elongation, while a many-arm/many-peak body earns complexity
+  # evidence even when no single straight PCA axis describes it.
+  irregularBodyReconcileAdaptiveEvidenceShapeAmbiguityWeight: 0.30
+
+  # Axial sampling is much coarser than XY.  Confidence therefore decreases
+  # smoothly when independent peaks stack along the measured Z principal
+  # direction, with confidence falling faster as the stack gains peaks. A long
+  # lateral or branched body keeps full evidence, including bodies with more
+  # than eight peaks.
+  irregularBodyReconcileAdaptiveEvidenceAxialCrowdingWeight: 0.28
+
+  # Keep lower-tail and weak-edge decisions at group level. Raw weak bridges
+  # retain a zero budget for center safety. V4's endpoint-normalized local
+  # cross-sections have their own sublinear budget once a tree has four edges,
+  # so one acquisition hole cannot veto an otherwise dense many-arm body.
+  irregularBodyReconcileSoftEvidenceQuantile: 0.20
+  irregularBodyReconcileSoftEvidenceMaxWeakBridgeFraction: 0.00
+  irregularBodyReconcileSoftEvidenceMaxWeakRunFraction: 0.40
+  irregularBodyReconcileSoftEvidenceMinSupportVoxelsPerTreeLength: 2.0
+  irregularBodyReconcileSoftEvidenceMinBoundingBoxOccupancy: 0.20
+  irregularBodyReconcileSoftEvidenceMinGroupScore: 0.84

@@ -1,0 +1,10 @@
+# Isolation test for candidate-filter ordering.
+#
+# EXP026 showed that the global top-700 response cap was filled mostly by peaks
+# already represented by baseline centers.  This opt-in switch removes those
+# represented peaks before applying the cap, preserving weak novel peaks while
+# retaining every image, response, novelty, and temporal threshold from EXP026.
+base_config: EXP026_Miss26_ExtraEst-611_physical_scale_dog_low_recall.yaml
+
+biohub_temporal_peak_rescue:
+  novelty_before_peak_limit: true

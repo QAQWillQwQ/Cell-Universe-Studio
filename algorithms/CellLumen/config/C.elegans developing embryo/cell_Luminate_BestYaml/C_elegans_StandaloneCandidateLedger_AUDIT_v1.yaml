@@ -1,0 +1,31 @@
+# Diagnostic-only wrapper for the unified standalone detector.
+#
+# The candidate ledger runs after the normal center CSV is complete. It reads
+# only the input image and a const copy of published centers, then writes a
+# separate evidence table. It cannot add, remove, or move a detected center.
+# Ground truth is not referenced by this configuration or runtime path.
+base_config: "../../🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v2.yaml"
+
+unified_density_profile_yaml:
+  standalone_candidate_ledger_enabled: true
+  standalone_candidate_ledger_write_csv: true
+  standalone_candidate_ledger_sigma_xy:
+    - 0.5
+    - 0.8
+    - 1.2
+    - 2.0
+    - 3.5
+
+# A base_config is resolved before this thin wrapper is merged. The unified
+# base therefore arrives here as its expanded standalone runtime node; repeat
+# the observer switch at that runtime level so this wrapper remains effective
+# without editing any detector profile.
+standalone_candidate_ledger:
+  enabled: true
+  write_csv: true
+  sigma_xy:
+    - 0.5
+    - 0.8
+    - 1.2
+    - 2.0
+    - 3.5

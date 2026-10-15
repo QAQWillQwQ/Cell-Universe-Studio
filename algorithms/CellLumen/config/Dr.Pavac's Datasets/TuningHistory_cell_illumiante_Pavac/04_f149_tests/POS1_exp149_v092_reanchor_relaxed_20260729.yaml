@@ -1,0 +1,12 @@
+# Local conflict reanchor experiment derived from v092.
+# It moves existing mutually-close candidates only when two image peaks support it.
+base_config: ../03_f149_sequence/POS1_v092_dynamic_density_late_profile_20260729.yaml
+
+cell_lumen:
+  finalDistinctPeakReanchorMaxCandidateDistance: 10.0
+  finalDistinctPeakReanchorMinPeakSeparation: 6.0
+  finalDistinctPeakReanchorMinSeparationGain: 0.5
+  finalDistinctPeakReanchorMinPeakBalance: 0.15
+  finalDistinctPeakReanchorMaxValleyRatio: 0.75
+  finalDistinctPeakReanchorMaxMoveScaled: 16.0
+  finalDistinctPeakReanchorMaxMoveRadiusScale: 1.0

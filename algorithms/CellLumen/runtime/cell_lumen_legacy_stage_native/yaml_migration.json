@@ -1,0 +1,95 @@
+{
+  "status": "all6_presets_verified_with_moved_renamed_yaml",
+  "files": [
+    {
+      "yaml": "Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml",
+      "sha256": "7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7",
+      "resource_paths_changed": 9,
+      "algorithm_values_unchanged": true,
+      "binary_sha256": "82d8c28684b0331fdfc4e12bb092e4b92d957348b1093f3cc23341b7b27f241c",
+      "preflight": {
+        "yaml": "Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml",
+        "sha256": "7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7",
+        "can_run": true,
+        "pin_count": 42
+      }
+    },
+    {
+      "yaml": "🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v1.yaml",
+      "sha256": "2c492845f235f096e8e639539d769934ea50ad7340abbe0edfee327758bea4ac",
+      "resource_paths_changed": 1,
+      "algorithm_values_unchanged": true,
+      "binary_sha256": "92b231866e187231a76fa5a18160ad190865c95bd82a39732ad1b2773b68231a",
+      "preflight": {
+        "yaml": "🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v1.yaml",
+        "sha256": "2c492845f235f096e8e639539d769934ea50ad7340abbe0edfee327758bea4ac",
+        "can_run": true,
+        "pin_count": 5
+      }
+    },
+    {
+      "yaml": "🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v2.yaml",
+      "sha256": "c2a82a67a0f4954f83a5f523af43acc3899a80272f8173b34ffa5322d9f2cecb",
+      "resource_paths_changed": 0,
+      "algorithm_values_unchanged": true,
+      "binary_sha256": "92b231866e187231a76fa5a18160ad190865c95bd82a39732ad1b2773b68231a",
+      "preflight": {
+        "yaml": "🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v2.yaml",
+        "sha256": "c2a82a67a0f4954f83a5f523af43acc3899a80272f8173b34ffa5322d9f2cecb",
+        "can_run": true,
+        "pin_count": 4
+      }
+    },
+    {
+      "yaml": "🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v3.yaml",
+      "sha256": "16610aaecc864ae2a255bd0718e0924f516ae45bcabcad03d52884d46f4f2e0e",
+      "resource_paths_changed": 0,
+      "algorithm_values_unchanged": true,
+      "binary_sha256": "92b231866e187231a76fa5a18160ad190865c95bd82a39732ad1b2773b68231a",
+      "preflight": {
+        "yaml": "🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v3.yaml",
+        "sha256": "16610aaecc864ae2a255bd0718e0924f516ae45bcabcad03d52884d46f4f2e0e",
+        "can_run": true,
+        "pin_count": 4
+      }
+    },
+    {
+      "yaml": "🧬Cell_illuminate_StageReview_Clean300_20261001_001826.yaml",
+      "sha256": "b45d628c3315d409f5e7227999d83fcd40376eb329c4bbc461478488a609d835",
+      "resource_paths_changed": 11,
+      "algorithm_values_unchanged": true,
+      "binary_sha256": "92b231866e187231a76fa5a18160ad190865c95bd82a39732ad1b2773b68231a",
+      "preflight": {
+        "yaml": "🧬Cell_illuminate_StageReview_Clean300_20261001_001826.yaml",
+        "sha256": "b45d628c3315d409f5e7227999d83fcd40376eb329c4bbc461478488a609d835",
+        "can_run": true,
+        "pin_count": 39
+      }
+    },
+    {
+      "yaml": "🧬Cell_illuminate_Ultimate_20260930_113145.yaml",
+      "sha256": "db85fb66269aebf2346675329e8a54b01588f2dc4aafe9465c5b9267055b1e92",
+      "resource_paths_changed": 9,
+      "algorithm_values_unchanged": true,
+      "binary_sha256": "92b231866e187231a76fa5a18160ad190865c95bd82a39732ad1b2773b68231a",
+      "preflight": {
+        "yaml": "🧬Cell_illuminate_Ultimate_20260930_113145.yaml",
+        "sha256": "db85fb66269aebf2346675329e8a54b01588f2dc4aafe9465c5b9267055b1e92",
+        "can_run": true,
+        "pin_count": 31
+      }
+    }
+  ],
+  "verification": {
+    "report": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/expanded_GT_20261003_v1/expanded_training_v1/portable_yaml_release_v1/smoke_results.json",
+    "sha256": "2822e4c57fb8996fb8177aad6d63c87e7e359059e0f6bdf67eca283f57107824",
+    "yaml_count": 6,
+    "actual_native_runs": 12,
+    "frame": "Pos2 f13",
+    "csv_identical_after_move_and_rename": true,
+    "G2_csv_identical_to_frozen108_run": true,
+    "final_preflight_report": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/expanded_GT_20261003_v1/expanded_training_v1/portable_yaml_release_v1/final_preflight.json",
+    "final_preflight_sha256": "0b07631d2a97ac5d59c0efa7e45ccb1a253161ce66eb6aed84808bdb2325848d"
+  },
+  "v1_auxiliary_binding_note": "Prior SHA pin added after unchanged CSV execution; final preflight checked the updated binding."
+}

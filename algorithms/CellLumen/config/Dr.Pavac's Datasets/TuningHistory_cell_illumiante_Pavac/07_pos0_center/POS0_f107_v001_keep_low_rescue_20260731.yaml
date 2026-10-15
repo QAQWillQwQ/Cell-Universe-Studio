@@ -1,0 +1,7 @@
+base_config: ../01_best_history/🟣POS1_best_20260731.0218.yaml
+
+# Diagnostic overlay for Pos0 frame 107. The measured density blend is only
+# intermediate, so keep the existing image based low signal rescue available
+# instead of disabling it at the historical 0.25 cutoff.
+cell_lumen:
+  signalDensityDisableLowRescueAtBlend: 0.95

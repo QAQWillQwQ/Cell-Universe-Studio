@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import math
+import os
 import shutil
 import subprocess
 import time
@@ -359,6 +360,20 @@ def camera_for_index(index: int, total: int) -> Camera:
     return Camera(yaw=yaw, pitch=pitch)
 
 
+def resolve_ffmpeg() -> str:
+    """Use an explicit encoder, PATH, or the packaged imageio encoder."""
+    executable = os.environ.get("IMAGEIO_FFMPEG_EXE") or shutil.which("ffmpeg")
+    if not executable:
+        try:
+            import imageio_ffmpeg
+            executable = imageio_ffmpeg.get_ffmpeg_exe()
+        except (ImportError, RuntimeError):
+            executable = None
+    if not executable:
+        raise RuntimeError("FFmpeg is unavailable. Install the complete Studio package or configure IMAGEIO_FFMPEG_EXE.")
+    return executable
+
+
 def make_mp4(
     first_frame: int,
     last_frame: int,
@@ -372,6 +387,7 @@ def make_mp4(
     max_volume_points: int = 120_000,
     keep_frames: bool = False,
 ) -> Path:
+    ffmpeg = resolve_ffmpeg()
     sources = resolve_sources(manifest, first_frame, last_frame)
     output.parent.mkdir(parents=True, exist_ok=True)
     panel_size = ((width - 44) // 2, (height - 44) // 2)
@@ -407,7 +423,6 @@ def make_mp4(
             f"(prepare {prepare_elapsed:.1f}s)"
         )
 
-    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
     command = [
         ffmpeg,
         "-y",

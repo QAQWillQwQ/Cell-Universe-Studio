@@ -1,0 +1,15 @@
+# MDA231 irregular connected-body physical-Z calibration experiment.
+# STATUS: REJECTED. Six representative frames had 86/235 misses because
+# Pavac-authored absolute scaled-Z gates were left in their old calibration.
+#
+# Fluo-C3DL-MDA231 is sampled at 1.242 um laterally and 6.0 um axially, so one
+# raw Z step is 6/1.242 XY pixels. The current MDA wrapper inherits Pavac's
+# acquisition-specific value 7. This opt-in wrapper changes only that physical
+# calibration; it does not read a dataset name, frame number, path or GT at
+# runtime. Center and support-mask output must pass independent regression
+# before this can replace APPLY_v3 in the unified dispatcher.
+
+base_config: MDA231_IrregularConnectedBody_APPLY_v3.yaml
+
+simulation:
+  z_scaling: 4.8309178744

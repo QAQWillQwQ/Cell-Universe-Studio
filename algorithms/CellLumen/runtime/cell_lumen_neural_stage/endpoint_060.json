@@ -1,0 +1,10 @@
+{
+  "epoch": 60,
+  "checkpoint_sha256": "00d1fb3f918f85ec286b9ee4454b3e6fdc82d79166ab91eb0f88da24327998b3",
+  "training_state_sha256": "3eeee99a78e6bea4cdc78e30fc653f3ac1c59f819c8a9a3577b5e6cdd1af615e",
+  "training_seconds": 248.07630088002588,
+  "not_gt_selected": true,
+  "base_epoch": 300,
+  "fine_tune_epoch": 60,
+  "frozen_other_state_exact": true
+}

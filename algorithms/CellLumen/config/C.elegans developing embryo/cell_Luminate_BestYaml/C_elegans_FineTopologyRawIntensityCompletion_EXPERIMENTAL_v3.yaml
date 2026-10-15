@@ -1,0 +1,25 @@
+# Experimental C. elegans dim-boundary completion after measured-body grouping.
+#
+# The detector and its center CSV are inherited unchanged. FineTopology first
+# runs the existing local-contrast proposal, safe per-candidate fallback and
+# strict evidence grouping. Only then may this opt-in pass add raw-brightness
+# support inside each candidate's original rotation-aware PCA prior.
+#
+# Thresholds are selected independently from each candidate's raw-intensity
+# histogram by the triangle rule. No frame number, data set name, SEG label or
+# manually authored absolute intensity enters prediction. The official sparse
+# SEG slices are used only by the separate offline evaluator after a complete
+# 3D label volume has returned.
+base_config: "C_elegans_FineTopologyAdaptiveEvidenceGrouped_EXPERIMENTAL_v2.yaml"
+
+fine_topology:
+  fineTopologyCandidateRawIntensityCompletionEnabled: true
+
+  # A small acquisition-space blur suppresses photon texture without changing
+  # the detector centers. The completion stays inside the original 1.0 PCA
+  # body; the wider shell exists only to give the histogram rule local context.
+  fineTopologyCandidateRawIntensityCompletionXYSigma: 1.20
+  fineTopologyCandidateRawIntensityCompletionZSigma: 0.60
+  fineTopologyCandidateRawIntensityCompletionPriorScale: 1.00
+  fineTopologyCandidateRawIntensityCompletionShellScale: 1.35
+  fineTopologyCandidateRawIntensityCompletionCloseRadiusPixels: 1

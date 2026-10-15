@@ -1,0 +1,12 @@
+# Pavac Pos1 density gated isolated artifact experiment.
+#
+# The isolated low-signal filter is useful in sparse frames where empty-field
+# dust can survive thresholding. Once the candidate field is moderately dense,
+# a real peripheral cell can have the same isolated statistics. The existing
+# count gate keeps the filter in its intended sparse regime without using a
+# frame number or a known annotation count.
+
+base_config: POS1_v044_selective_z_peak_reanchor_20260727.yaml
+
+cell_lumen:
+  finalLowDensityArtifactFilterMaxCells: 30

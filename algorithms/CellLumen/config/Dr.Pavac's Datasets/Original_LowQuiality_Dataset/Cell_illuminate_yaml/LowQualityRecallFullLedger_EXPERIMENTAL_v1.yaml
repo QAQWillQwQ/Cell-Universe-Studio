@@ -1,0 +1,10 @@
+base_config: ./LowQualityRecallConsensusSupport2_EXPERIMENTAL_v1.yaml
+
+# Diagnostic upper bound for candidate recall. A one-layer candidate is kept
+# so offline evaluation can distinguish proposal failure from later cleanup.
+# This intentionally high-extra preset is not a production configuration.
+cell_lumen:
+  adaptiveAcquisitionBoundaryPercentileConsensusMinSupport: 1
+  adaptiveAcquisitionBoundaryPercentileConsensusClusterDistance: 8.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMinCenterDistance: 7.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMaxAdded: 1000

@@ -84,9 +84,11 @@ def runtime_for_config(runtime: CellLumenRuntime, config_path: Path) -> CellLume
     registered = release.get("yaml") == config.name
     if registered and hashlib.sha256(config.read_bytes()).hexdigest() != release.get("yaml_sha256"):
         raise ValueError("The registered stage YAML changed. Its release hash no longer matches.")
-    portable = portable_binary(read_document(config))
+    document = read_document(config)
+    portable = portable_binary(document)
     if portable is not None:
-        return replace(runtime, binary=portable, source="verified portable YAML backend")
+        label = "unverified platform candidate backend (hash checked)" if document.get("platform_candidate") else "verified portable YAML backend"
+        return replace(runtime, binary=portable, source=label)
     if not registered:
         return runtime
     relative = release.get("binary_relative_path")
@@ -178,7 +180,9 @@ def discover_cell_lumen_runtime(
     executable_path = Path(sys.argv[0]) if argv0 is None else Path(argv0)
 
     contents_text = env.get(ENV_APP_CONTENTS, "").strip()
-    if contents_text:
+    if getattr(sys, "frozen", False) and getattr(sys, "_MEIPASS", None):
+        runtime = _runtime_from_development_tree(module_file)
+    elif contents_text:
         runtime = _runtime_from_app_contents(Path(contents_text))
     else:
         contents = _find_app_contents(module_file, executable_path)
@@ -187,6 +191,9 @@ def discover_cell_lumen_runtime(
             if contents is not None
             else _runtime_from_development_tree(module_file)
         )
+
+    if getattr(sys, "frozen", False):
+        return runtime
 
     replacements: dict[str, object] = {}
     path_overrides = {

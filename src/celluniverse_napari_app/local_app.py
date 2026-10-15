@@ -37,14 +37,14 @@ from .visual_shell import PageGlassController, SharedWorkspaceSurface
 
 PROJECT_ROOT = paths.project_root()
 NEXT_WORKSPACE_NUMBER_KEY = "multi_window/next_workspace_number"
-SHOWCASE_SCRIPT = PROJECT_ROOT / "C++/scripts/build_embryo_showcase_mp4.py"
+SHOWCASE_SCRIPT = paths.cpp_root() / "scripts/build_embryo_showcase_mp4.py"
 DEFAULT_TIF_DIR = paths.output_root() / "Visualization" / "ALL_1~171_VISUAL_TIF"
 DEFAULT_LINEAGE_CSV = (
     paths.output_root()
     / "✅C.elegans_developing embryo_CorrectOutput 11.76G"
     / "Yiding_Embryo_1~171_FinalLineageTree.csv"
 )
-DEFAULT_GT_CSV = PROJECT_ROOT / "C++/config/embryo/ground_truth/embryo_FixedGroundTruth.csv"
+DEFAULT_GT_CSV = paths.cpp_root() / "config/embryo/ground_truth/embryo_FixedGroundTruth.csv"
 DEFAULT_VIDEO_OUTPUT = (
     paths.output_root()
     / "Visualization"
@@ -199,8 +199,9 @@ class VideoExportPanel(QtWidgets.QWidget):
         return spin
 
     def build_command(self) -> list[str]:
+        from .portable_config import discover_ml_python
         command = [
-            sys.executable,
+            str(discover_ml_python()) if getattr(sys, "frozen", False) else sys.executable,
             "-u",
             str(SHOWCASE_SCRIPT),
             "--tif-dir",
@@ -720,7 +721,8 @@ def launch_initializer_process(settings: QtCore.QSettings) -> bool:
         arguments = [str(bundle)]
     else:
         program = sys.executable
-        arguments = ["-m", "celluniverse_napari_app.bootstrap", *arguments]
+        if not getattr(sys, "frozen", False):
+            arguments = ["-m", "celluniverse_napari_app.bootstrap", *arguments]
     launched = QtCore.QProcess.startDetached(program, arguments)
     success = bool(launched[0] if isinstance(launched, tuple) else launched)
     if not success:

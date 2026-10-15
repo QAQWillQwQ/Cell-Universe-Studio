@@ -1,0 +1,6 @@
+# Includes rescue rank 11, centered at the independent SPIMA 080 peak.
+base_config: POS1_exp149_v105_lowrescue_addonly_d12_20260729.yaml
+
+cell_lumen:
+  signalDensityDenseLowRescueMaxAdded: 11
+  signalDensityDenseLowRescueMinDistance: 6.0

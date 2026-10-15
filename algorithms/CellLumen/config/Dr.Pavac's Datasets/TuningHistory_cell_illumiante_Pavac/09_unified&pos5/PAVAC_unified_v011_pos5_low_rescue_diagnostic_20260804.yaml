@@ -1,0 +1,11 @@
+base_config: PAVAC_unified_v008_pos5_peak_identity_20260804.yaml
+
+# Diagnostic only: retain the complete low-threshold watershed population to
+# determine whether the two held-out elongated cells exist before cleanup.
+cell_lumen:
+  seededWatershedLowRescueMaxAdded: 80
+  seededWatershedLowRescueMinDistance: 1.0
+  seededWatershedLowRescueMinCandidateVoxels: 500
+  seededWatershedLowRescueMinTop10MinusShell: 35.0
+  finalConnectedBodyMergeDiagnosticOnly: true
+  finalMutualEllipsoidDuplicateFilterEnabled: false

@@ -1,0 +1,166 @@
+# Opt-in Biohub/Kaggle candidate-generation baseline.
+#
+# This inherits the proven Cell Lumen implementation but deliberately overrides
+# only dataset-level geometry and a permissive candidate floor. It is a starting
+# point for embryo-level calibration, not a claim that C. elegans thresholds are
+# already optimal for zebrafish.
+base_config: ../cell_lumen_config_tuning/00_FINAL_ACTIVE_RUNTIME_CONFIGS/FINAL_STANDALONE_CLEAN__config_cell_lumen_embryo_standalone_clean.yaml
+
+simulation:
+  # Biohub spacing is z=1.625 and xy=0.40625 um, exactly a 4:1 ratio.
+  z_scaling: 4.0
+
+cell_lumen:
+  # Remove C. elegans-specific coordinate/radius output priors. Shadow masks and
+  # centers should remain in Biohub voxel coordinates for Kaggle conversion.
+  zCenterOffsetScaled: 0.0
+  minOutputCenterZScaled: -1.0
+  maxOutputCenterZScaled: -1.0
+
+  # Preserve high recall while the true zebrafish size distribution is measured.
+  # These are dataset-level candidate limits, not frame-number special cases.
+  minComponentVoxels: 64
+  minHighSeedVoxels: 8
+  seededWatershedMinVoxels: 64
+  seededWatershedAdaptiveMinVoxelsEnabled: false
+  seededWatershedLowRescueEnabled: false
+  seededWatershedMaxSeeds: 2000
+
+  # Do not clamp Biohub shape estimates to C. elegans output radii.
+  minOutputMajorRadius: -1.0
+  minOutputBRadius: -1.0
+  minOutputMinorRadius: -1.0
+  maxOutputMajorRadius: -1.0
+  maxOutputBRadius: -1.0
+  maxOutputMinorRadius: -1.0
+
+# Temporal gap rescue is a separate, post-detection hypothesis generator.  It
+# stays disabled in the shared Biohub baseline so legacy Cell Lumen output is
+# unchanged unless a child experiment explicitly opts in.
+biohub_temporal_gap_rescue:
+  enabled: false
+  max_gap_frames: 2
+  endpoint_temporal_support_radius_um: 7.0
+  conservative_novelty_radius_um: 7.0
+  base_endpoint_radius_um: 4.0
+  missing_node_exclusion_radius_um: 10.0
+  max_motion_per_frame_um: 10.0
+  bridge_dedup_radius_um: 2.0
+
+# Local-peak rescue is also an independent post-detection candidate generator.
+# It remains disabled for every legacy and shared configuration.  A dedicated
+# Biohub experiment must opt in explicitly after producing shadow foreground.
+biohub_temporal_peak_rescue:
+  enabled: false
+  foreground_required: true
+  small_sigma_zyx: [0.7, 1.25, 1.25]
+  background_sigma_zyx: [2.0, 6.0, 6.0]
+  local_max_radius_um: 1.8
+  nms_radius_um: 1.8
+  minimum_raw_percentile: 85.0
+  minimum_response_percentile: 70.0
+  max_peaks_per_frame: 700
+  novelty_radius_um: 7.0
+  novelty_before_peak_limit: false
+  temporal_radius_um: 6.0
+  require_mutual_nearest: true
+  minimum_supported_sides: 2
+  output_dedup_radius_um: 1.5
+  default_radius_voxels: 8.0
+
+# Multi-frame motion scoring is deliberately separate from local-peak
+# extraction. It remains inert unless a dedicated Biohub experiment enables
+# it, preserving Cell Lumen and every earlier peak-rescue result bit-for-bit.
+biohub_temporal_motion_rescue:
+  enabled: false
+  maximum_offset_frames: 3
+  neighbors_per_side: 12
+  max_motion_per_frame_um: 10.0
+  max_acceleration_residual_um: 2.25
+  maximum_response_rank: 140
+  novelty_radius_um: 7.0
+  minimum_foreground_component_baseline_count: 3
+  component_quota_per_baseline: 1.0
+  output_dedup_radius_um: 1.0
+  default_radius_voxels: 8.0
+
+# Coverage-lobe rescue targets merged foreground whose centroid is displaced
+# toward a brighter neighbor.  It is inert unless a Biohub child config opts in.
+biohub_temporal_foreground_lobe_rescue:
+  enabled: false
+  baseline_coverage_radius_um: 7.0
+  minimum_component_voxels: 12
+  maximum_component_voxels: 200000
+  output_minimum_component_voxels: 0
+  output_maximum_component_voxels: 2147483647
+  output_minimum_baseline_distance_um: 0.0
+  minimum_mean_intensity: 0.0
+  maximum_uncovered_extent_um: 1000000000.0
+  center_weight_floor: 1.0
+  # A single intensity centroid can be displaced when one uncovered component
+  # contains multiple plausible nuclei. The shared default remains disabled;
+  # sample-specific configurations may opt into deterministic physical-space
+  # coverage hypotheses without changing foreground thresholds.
+  multi_center_enabled: false
+  multi_center_minimum_component_voxels: 1
+  multi_center_cover_radius_um: 5.0
+  multi_center_max_centers_per_component: 12
+  temporal_radius_um: 7.0
+  minimum_supported_sides: 2
+  require_foreground_lobe_neighbor: false
+  require_baseline_neighbor: false
+  # Boundary-cropped small lobes require a dedicated sample config. Keeping
+  # this disabled preserves every legacy dataset and experiment by default.
+  boundary_small_component_rescue_enabled: false
+  boundary_small_component_minimum_voxels: 1
+  boundary_small_component_maximum_lateral_distance_um: 0.0
+  boundary_small_component_minimum_mean_intensity: 0.0
+  boundary_small_component_minimum_uncovered_extent_um: 0.0
+  boundary_small_component_require_mixed_temporal_support: false
+  output_dedup_radius_um: 2.0
+  max_lobes_per_frame: 300
+  default_radius_voxels: 8.0
+
+# Trajectory-guided dropout rescue is the final, independent high-recall
+# hypothesis stage. It predicts short gaps only from four-frame motion
+# evidence, then requires a real local DoG maximum in the missing frame. The
+# shared configuration keeps it disabled so every historical dataset and run
+# remains unchanged unless a sample-specific Biohub YAML opts in.
+biohub_temporal_dropout_peak_rescue:
+  enabled: false
+  minimum_gap_span_frames: 2
+  maximum_gap_span_frames: 4
+  support_lookaround_frames: 3
+  support_neighbors_per_side: 3
+  require_mutual_gap_endpoints: true
+  max_motion_per_frame_um: 10.0
+  max_velocity_residual_um_per_frame: 1.5
+  prediction_novelty_radius_um: 7.0
+  local_peak_search_radius_um: 4.0
+  small_sigma_zyx: [0.7, 1.25, 1.25]
+  background_sigma_zyx: [2.0, 6.0, 6.0]
+  minimum_smooth_percentile: 85.0
+  minimum_response_percentile: 95.0
+  require_peak_outside_foreground: true
+  maximum_peak_to_foreground_distance_um: 7.0
+  output_dedup_radius_um: 2.0
+  max_candidates_per_frame: 5
+  default_radius_voxels: 8.0
+
+# Symmetric tracklet geometry is an independent dropout hypothesis stage. It
+# stays disabled in the shared baseline and therefore cannot affect C. elegans,
+# earlier Biohub experiments, or any caller that does not explicitly opt in.
+biohub_temporal_geometry_rescue:
+  enabled: false
+  midpoint_enabled: true
+  one_sided_extrapolation_enabled: true
+  midpoint_neighbors: 5
+  tracklet_neighbors: 3
+  max_motion_per_frame_um: 10.0
+  max_motion_residual_um: 2.0
+  prediction_novelty_radius_um: 4.0
+  maximum_prediction_to_foreground_um: 7.0
+  project_near_boundary_predictions: false
+  maximum_boundary_projection_um: 0.0
+  output_dedup_radius_um: 2.0
+  default_radius_voxels: 8.0

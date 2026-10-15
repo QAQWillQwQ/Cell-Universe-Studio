@@ -1,0 +1,17 @@
+# Pavac Pos1 wide peak search with conservative evidence thresholds.
+#
+# The direction aware guard needs a search radius wide enough to reach both
+# brightness maxima around a close pair. The established valley, peak balance,
+# and separation thresholds remain unchanged so shallow duplicate texture is
+# still merged by the 12 pixel cleanup.
+
+base_config: POS1_v021_bidirectional_z_refine_20260727.yaml
+
+cell_lumen:
+  finalMergeDistinctPeakGuardEnabled: true
+  finalClusterCollapseDistinctPeakGuardEnabled: true
+  finalMergeDistinctPeakSearchRadiusXY: 10
+  finalMergeDistinctPeakSearchRadiusZ: 3
+
+  finalClusterCentroidCollapseEnabled: true
+  finalClusterCentroidCollapseLinkDistance: 12.0

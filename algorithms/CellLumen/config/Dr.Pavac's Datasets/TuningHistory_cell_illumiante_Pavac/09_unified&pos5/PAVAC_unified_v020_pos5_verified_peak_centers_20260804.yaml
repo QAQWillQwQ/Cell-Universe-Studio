@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v018_pos5_pancake_axes_20260804.yaml
+
+# Restore only a strict close-rescue pair to the two image peaks that supplied
+# its separation and saddle evidence. The restoration occurs after all cell
+# count cleanup, so broad centroid refinements cannot collapse the pair again.
+cell_lumen:
+  seededWatershedLowRescueClosePeakAnchorEnabled: true

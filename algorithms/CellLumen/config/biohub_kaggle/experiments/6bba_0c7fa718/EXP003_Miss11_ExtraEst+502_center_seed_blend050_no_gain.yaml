@@ -1,0 +1,7 @@
+# Move each reported center halfway from the intensity-weighted watershed
+# centroid toward its local-contrast seed.  This tests whether broad or
+# boundary-truncated masks are shifting otherwise valid Biohub detections.
+base_config: ../../BIOHUB_KAGGLE_SHADOW_BASELINE.yaml
+
+cell_lumen:
+  seededWatershedCenterSeedBlend: 0.5

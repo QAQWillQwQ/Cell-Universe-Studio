@@ -1,0 +1,19 @@
+# Frame 149 dense axial center refinement isolation test.
+#
+# This diagnostic applies the full local Z centroid shift and measures whether
+# stronger axial correction helps or merges neighboring layers.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  minTop10MinusShell: -1.0
+  minMeanMinusShell: -1000000.0
+  seededWatershedMinSeedDistance: 12.0
+  seededWatershedCloseSeedMinDistance: 6.0
+  seededWatershedMinValleyDrop: 0.5
+  signalDensityDenseFinalDuplicateMergeDistance: 8.0
+  signalDensityDenseFinalLocalRefineRadius: 10.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 8.0
+  finalLocalRefineZBlend: 1.0
+  finalImageShapeRadiusSigmaScale: 1.6

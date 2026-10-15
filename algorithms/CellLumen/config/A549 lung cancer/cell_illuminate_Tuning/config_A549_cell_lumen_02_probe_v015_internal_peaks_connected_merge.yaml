@@ -1,0 +1,17 @@
+base_config: config_A549_cell_lumen_02_candidate_v014_xy_ordered_body_prior.yaml
+
+# A549 sequence 02 probe v015: deliberately expose many internal watershed
+# markers, then verify that the opt-in connected-basin policy recovers the one
+# face-connected cell body.  This isolates the general over-segmentation fix
+# requested for large cells without making it part of the simpler one-marker
+# A549 production configuration.
+cell_lumen:
+  seededWatershedConnectedBasinMergeEnabled: true
+  seededWatershedPreferOverPercentile: true
+  seededWatershedSeedPercentile: 98.5
+  seededWatershedMinSeedDistance: 12.0
+  seededWatershedCloseSeedMinDistance: 6.0
+  seededWatershedMinValleyDrop: 0.0
+  seededWatershedMinVoxels: 100
+  seededWatershedMaxSeeds: 100
+

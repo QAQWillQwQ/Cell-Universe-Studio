@@ -1,0 +1,10 @@
+# Pavac Pos1 recall experiment that lets repeated axial candidates converge.
+#
+# The previous rescue kept Z fixed during local refinement, so one cell could
+# remain as several candidates on nearby slices. This experiment uses the
+# existing Z blend and keeps a short 12 pixel duplicate distance.
+
+base_config: POS1_v012_dim_recall_800_voxels_20260727.yaml
+
+cell_lumen:
+  finalLocalRefineZBlend: 1.0

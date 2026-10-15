@@ -1,0 +1,15 @@
+base_config: config_A549_cell_lumen_02_probe_v015_internal_peaks_connected_merge.yaml
+
+# A549 sequence 02 probe v016: pair connected-basin merging with the existing
+# opt-in biological artifact guard.  v015 recovered the main body from 79
+# internal seed labels, but a disconnected 9-voxel bright island remained as a
+# second basin in t000.  The relative task is not to model flagella, so reject
+# only very small disconnected basins while retaining the merged ~59k-voxel
+# body.
+cell_lumen:
+  rejectTinyBrightArtifacts: true
+  smallArtifactSparseMaxCells: 5
+  smallArtifactMaxVoxels: 1200
+  smallArtifactMaxTop10Intensity: -1.0
+  smallArtifactMaxMeanIntensity: -1.0
+

@@ -1,0 +1,10 @@
+# Pavac Pos1 high recall experiment.
+#
+# The current final cluster pass removes real nearby cells in frames 1, 25,
+# 55, and 57. This experiment keeps all earlier image based detections and
+# disables only that existing final merge step. No manual coordinates are read.
+
+base_config: ../01_best_history/POS1_best_20260727.0323.yaml
+
+cell_lumen:
+  finalClusterCentroidCollapseEnabled: false

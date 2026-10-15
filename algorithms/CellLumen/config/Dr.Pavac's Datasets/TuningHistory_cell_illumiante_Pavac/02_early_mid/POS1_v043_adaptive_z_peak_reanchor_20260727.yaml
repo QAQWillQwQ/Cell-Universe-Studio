@@ -1,0 +1,21 @@
+# Pavac Pos1 adaptive Z and strict local peak reanchor experiment.
+#
+# Neighbor geometry narrows Z refinement only for overlapping projections with
+# separated axial anchors. A mutual-nearest candidate pair is then moved to two
+# TIFF-derived compact peaks only when the unclipped contrast contains a deep
+# valley and both moves are bounded by the pair's measured ellipsoid size.
+
+base_config: POS1_v042_neighbor_adaptive_z_radius_20260727.yaml
+
+cell_lumen:
+  finalDistinctPeakReanchorEnabled: true
+  finalDistinctPeakReanchorUnclippedContrastEnabled: true
+  finalDistinctPeakReanchorMaxCandidateDistance: 6.0
+  finalDistinctPeakReanchorMinPeakSeparation: 8.0
+  finalDistinctPeakReanchorMinSeparationGain: 1.5
+  finalDistinctPeakReanchorMinPeakBalance: 0.20
+  finalDistinctPeakReanchorMaxValleyRatio: 0.30
+  finalDistinctPeakReanchorMaxMoveScaled: 12.0
+  finalDistinctPeakReanchorMaxMoveRadiusScale: 0.75
+  finalDistinctPeakReanchorMinOtherDistance: 4.0
+  finalDistinctPeakReanchorBlend: 1.0

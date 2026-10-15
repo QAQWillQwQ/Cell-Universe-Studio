@@ -1,0 +1,10 @@
+# Preserve broad neighboring lobes as temporal evidence, while applying the
+# compact EXP033 bounds only to nodes entering the output candidate pool.
+# This changes stage ordering without changing the rounded operating point.
+base_config: EXP033_Miss2_ExtraEst+6040_compact_residual_lobes.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  minimum_component_voxels: 12
+  maximum_component_voxels: 200000
+  output_minimum_component_voxels: 100
+  output_maximum_component_voxels: 250

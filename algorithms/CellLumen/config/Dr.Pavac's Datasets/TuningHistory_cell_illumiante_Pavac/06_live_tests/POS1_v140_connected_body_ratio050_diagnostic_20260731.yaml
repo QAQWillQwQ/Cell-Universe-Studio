@@ -1,0 +1,17 @@
+base_config: ../01_best_history/🟣POS1_best_20260730.2113.yaml
+
+# Diagnostic threshold sweep for the remaining frame 25 over-split body.
+cell_lumen:
+  finalConnectedBodyMergeEnabled: true
+  finalConnectedBodyMergeDiagnosticOnly: true
+  finalConnectedBodyMergeMaxLowDensityFractionRatio: 0.60
+  finalConnectedBodyMergeMaxCenterDistanceRatio: 0.80
+  finalConnectedBodyMergeMaxDirectionalDistanceRatio: 1.0
+  finalConnectedBodyMergePeakOwnershipTolerance: 1.0
+  finalConnectedBodyMergeSignalSigmaXY: 2.0
+  finalConnectedBodyMergeSignalSigmaZ: 0.75
+  finalConnectedBodyMergeBackgroundQuantile: 0.25
+  finalConnectedBodyMergeConnectivityRatio: 0.50
+  finalConnectedBodyMergeMinBridgeVoxels: 3
+  finalConnectedBodyMergeCentroidThresholdRatio: 0.65
+  finalConnectedBodyMergeMaxCenterMoveRadiusRatio: 0.65

@@ -1,0 +1,18 @@
+base_config: ../../Pos1/⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Image-only axial doublet rescue. Unlike the earlier count-gated probe, every
+# field is eligible and a candidate is added only when two strict local maxima
+# have balanced support and a normalized interior valley. XY is localized from
+# the accepted candidate slice after evidence passes; GT/frame/count are unused.
+cell_lumen:
+  finalZProfileRescueAddEnabled: true
+  finalZProfileRescueMinCells: -1
+  finalZProfileRescueMaxCells: -1
+  finalZProfileRescueMaxAdded: 4
+  finalZProfileRescueEvidenceBoostEnabled: false
+  finalZProfileRescuePeakPairEvidenceEnabled: true
+  finalZProfileRescuePeakPairMinSliceSeparation: 2
+  finalZProfileRescuePeakPairParentMaxOffsetSlices: 2.0
+  finalZProfileRescuePeakPairMinPeakBalance: 0.50
+  finalZProfileRescuePeakPairMinValleyProminence: 0.22
+  finalZProfileRescuePeakPairRefineXyEnabled: true

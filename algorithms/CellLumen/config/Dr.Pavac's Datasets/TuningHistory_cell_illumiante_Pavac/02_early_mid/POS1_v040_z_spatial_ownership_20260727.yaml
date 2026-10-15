@@ -1,0 +1,11 @@
+# Pavac Pos1 candidate owned Z refinement experiment.
+#
+# Each sampled voxel is assigned to its nearest pre refine candidate in scaled
+# 3D space. This prevents two nearby cells from averaging the same axial
+# brightness lobes while preserving the established aperture for isolated
+# candidates.
+
+base_config: POS1_v033_wide_peak_guard_cluster12_20260727.yaml
+
+cell_lumen:
+  finalZColumnRefineSpatialOwnershipEnabled: true

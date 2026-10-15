@@ -1,0 +1,29 @@
+base_config: config_drosophila_cell_lumen_v006_sparse_boundary.yaml
+
+# Experimental only; not a best config.
+# Raw t000 shows tightly packed bright nuclei on a curved embryo surface.  The
+# v006 1.2 px signal scale preserves texture inside each nucleus (89k local
+# maxima in seq01), so this probe smooths within-body texture and lets a deep
+# valley preserve genuinely adjacent nuclei.  Thresholds stay percentile based
+# and the complete acquired Z range is eligible.  TRA is not used here.
+
+cell_lumen:
+  seededWatershedSignalSigma: 2.4
+  seededWatershedBackgroundSigma: 8.5
+  seededWatershedSeedPercentile: 92.0
+  seededWatershedMaskPercentile: 68.0
+  seededWatershedSeedThresholdFloor: 0.015
+  seededWatershedMaskThresholdFloor: 0.004
+  seededWatershedMinSeedDistance: 15.0
+  seededWatershedCloseSeedMinDistance: 5.5
+  seededWatershedMinValleyDrop: 0.08
+  seededWatershedMaxGrowDistance: 14.0
+  seededWatershedIncludeBoundaryPeaksEnabled: true
+  seededWatershedCenterSeedBlend: 0.65
+  seededWatershedMinVoxels: 65
+  seededWatershedMaxSeeds: 12000
+
+  minComponentVoxels: 65
+  minBiologicalVoxelCount: 65
+  minOutputCenterZScaled: 0.0
+  maxOutputCenterZScaled: 620.0

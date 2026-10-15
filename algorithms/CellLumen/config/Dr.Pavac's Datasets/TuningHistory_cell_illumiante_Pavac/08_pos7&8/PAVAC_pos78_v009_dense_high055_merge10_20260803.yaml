@@ -1,0 +1,8 @@
+base_config: PAVAC_pos78_v002_dense_high055_20260803.yaml
+
+# Dense-candidate cleanup probe. Real close neighbors can veto merging through
+# the existing independent-peak/valley evidence; only the image-derived dense
+# endpoint changes, never a frame-specific branch.
+cell_lumen:
+  signalDensityDenseFinalDuplicateMergeDistance: 10.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 10.0

@@ -1,0 +1,10 @@
+base_config: POS0_f107_v004_connected_body_bridge10_20260731.yaml
+
+cell_lumen:
+  # Require close XY positions, one shared 3D peak, balanced endpoint support,
+  # and a bright axial bridge before merging a duplicated Z candidate.
+  finalAxialDuplicateMergeEnabled: true
+  finalAxialDuplicateMergeMinCells: 0
+  finalAxialDuplicateMergeMaxXyDistance: 3.0
+  finalAxialDuplicateMergeMinZSlices: 1.5
+  finalAxialDuplicateMergeMaxZSlices: 3.2

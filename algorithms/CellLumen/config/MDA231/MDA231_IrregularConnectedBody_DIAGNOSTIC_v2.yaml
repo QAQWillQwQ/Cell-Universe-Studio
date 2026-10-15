@@ -1,0 +1,24 @@
+# MDA231 irregular connected-body reconciliation, diagnostic v2.
+#
+# V1 proved that the optional path preserved every legacy CSV row, but its
+# straight center-to-center bridge test could not follow curved or branched
+# cells. V2 keeps diagnostic-only behavior and evaluates shortest paths through
+# the measured 3D watershed support instead. It still cannot change centers or
+# FineShape output. This file exists only to validate decisions before an apply
+# and full irregular-shape wrapper is released.
+
+base_config: MDA231_IrregularConnectedBody_DIAGNOSTIC_v1.yaml
+
+cell_lumen:
+  irregularBodyReconcileEnabled: true
+  irregularBodyReconcileDiagnosticOnly: true
+  irregularBodyReconcileApply: false
+
+  # Refuse path allocation for an unexpectedly huge connected component. This
+  # is a hard RAM guard and keeps the validated per-seed result for that group.
+  irregularBodyReconcileMaxSupportVoxelsForPath: 250000
+
+  # A curved body may require a longer support path than its endpoint distance.
+  # Very large detours are more consistent with an accidental noise bridge or
+  # several touching cells, so those groups remain split.
+  irregularBodyReconcileMaxBridgePathDetourRatio: 3.0

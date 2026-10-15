@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v033_pos5_watershed_center_normal_20260804.yaml
+
+# A 3D separating sheet can be broad in both in-plane directions. Its defining
+# slit property is large in-plane span relative to across-normal gap width, so
+# do not require the two in-plane spans themselves to be strongly anisotropic.
+cell_lumen:
+  finalImageShapeVerifiedPairValleySheetMinElongation: 1.00

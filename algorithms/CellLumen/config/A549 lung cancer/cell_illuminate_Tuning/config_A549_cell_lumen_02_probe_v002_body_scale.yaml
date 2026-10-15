@@ -1,0 +1,48 @@
+base_config: ../config_A549_lung_cancer_traditional_celluniverse_run1_20260604.yaml
+
+# A549 sequence 02 probe v002: make the configured biological scale match the
+# manually measured single-cell body before changing any detection code.
+#
+# The historical A549 file inherited min radii of 5 px.  Cell Lumen derives
+# its local seed window, seed merge distance, split separation, and dedup scale
+# from that minimum radius, so a roughly 55 px A549 body was analyzed through
+# 15--25 px windows and deterministically fragmented around internal peaks.
+cell:
+  minARadius: 40
+  maxARadius: 70
+  minBRadius: 40
+  maxBRadius: 70
+  minCRadius: 24
+  maxCRadius: 50
+
+cell_lumen:
+  enabled: true
+  seededWatershedEnabled: false
+
+  # Keep the complete percentile set for this diagnostic; reject implausible
+  # whole-volume components using the manual body's approximately 61k raw
+  # voxels as a GT-free scale prior.  The generous 150k cap accommodates halo
+  # and flagellar support but strongly penalizes the 1.4--3.0M voxel failures.
+  maxCandidateMeanVoxelCount: 150000
+  candidateMeanVoxelPenaltyWeight: 8.0
+  candidateCellCountWeight: 0.001
+
+  # Explicit values make this run auditable.  They are close to the profile's
+  # radius-derived defaults for minARadius=40 and use scaled-z distances.
+  minComponentVoxels: 1200
+  minHighSeedVoxels: 20
+  seedMergeDistance: 38.0
+  seedMergeUseScaledZ: true
+  seedSplitSeparation: 46.0
+  seededSplitUseScaled3DSeparation: true
+  seededSplitMinScaled3DSeparation: 46.0
+  seededSplitMinScaledZSeparation: 28.0
+  dedupDistance: 34.0
+  dedupRadiusScale: 0.75
+
+  # This probe isolates scale correction.  All cluster-collapse logic remains
+  # off so a one-cell result must come from correctly suppressing internal
+  # seeds, not from a dataset-specific after-the-fact merge.
+  initialPriorClusterCollapseEnabled: false
+  finalClusterCentroidCollapseEnabled: false
+  finalLowDensityArtifactFilterEnabled: false

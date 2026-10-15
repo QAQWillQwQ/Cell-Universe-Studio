@@ -1,0 +1,11 @@
+base_config: PAVAC_unified_v004_pos5_image_evidence_20260804.yaml
+
+# Diagnostic probe: determine whether the held-out close divisions are lost by
+# the coarse watershed signal scale. The release solution will route scales by
+# measured peak persistence instead of replacing the established broad scale.
+cell_lumen:
+  signalDensitySeededWatershedAdaptationEnabled: false
+  seededWatershedSignalSigma: 1.5
+  seededWatershedMinSeedDistance: 14.0
+  seededWatershedCloseSeedMinDistance: 8.0
+  seededWatershedMinValleyDrop: 0.05

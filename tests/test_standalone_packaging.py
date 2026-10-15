@@ -1,0 +1,273 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+from pathlib import Path
+import sys
+import struct
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(name, relative):
+    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+package = load("studio_package_test", "scripts/package_studio.py")
+launcher = load("studio_launcher_test", "packaging/launcher.py")
+dependencies = load("studio_dependency_test", "packaging/dependencies.py")
+
+
+def macho(library, body=b"code"):
+    name = library.encode() + b"\0"
+    dylib_size = (24 + len(name) + 7) // 8 * 8
+    dylib = struct.pack("<IIIIII", 0xc, dylib_size, 24, 0, 1, 1) + name
+    dylib += bytes(dylib_size - len(dylib))
+    segment = struct.pack("<II16sQQQQiiII", 0x19, 152, b"__TEXT", 0x100000000, 4096, 0, 512 + len(body), 5, 5, 1, 0)
+    section = struct.pack("<16s16sQQIIIIIIII", b"__text", b"__TEXT", 0x100000200, len(body), 512, 2, 0, 0, 0x80000400, 0, 0, 0)
+    header = struct.pack("<IiiIIIII", 0xfeedfacf, 0x100000c, 0, 2, 2, len(segment + section + dylib), 0x200000, 0)
+    content = header + segment + section + dylib
+    return content + bytes(512 - len(content)) + body
+
+
+class StandalonePackagingTests(unittest.TestCase):
+    def test_default_backends_are_required_for_target_platform_and_architecture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "build").mkdir()
+            with self.assertRaisesRegex(RuntimeError, "Missing default native backend"):
+                package.validate_default_backends(root, system="Darwin", machine="arm64")
+            for name in ("celluniverse", "standalone_candidate_ledger_audit"):
+                (root / "build" / name).write_bytes(macho("@rpath/libfoo.dylib"))
+                (root / "build" / (name + ".exe")).write_bytes(macho("@rpath/libfoo.dylib"))
+            self.assertEqual(len(package.validate_default_backends(root, system="Darwin", machine="arm64")), 2)
+            for system, architecture in (("Windows", "arm64"), ("Darwin", "x86_64")):
+                with self.assertRaisesRegex(RuntimeError, "Incompatible default native backend"):
+                    package.validate_default_backends(root, system=system, machine=architecture)
+
+    def test_manifest_ledger_mapping_uses_controller_paths_not_only_source_sha(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, bundled = Path(directory) / "source", Path(directory) / "bundle"
+            source.mkdir(); bundled.mkdir()
+            original = macho("/old/libfoo.dylib")
+            ledger_sha = package.hashlib.sha256(original).hexdigest()
+            controllers = []
+            for label in ("legacy", "g2/deeper"):
+                folder = source / label
+                folder.mkdir(parents=True)
+                (folder / "ledger").write_bytes(original)
+                (folder / "manifest.json").write_text(json.dumps({"schema": "cell_lumen_selection_package_v1", "components": {"ledger": ledger_sha}}))
+                manifest_sha = package.sha256(folder / "manifest.json")
+                controllers.append(f"  - packageManifestPath: celluniverse://{label}/manifest.json\n"
+                                   f"    packageManifestSha256: {manifest_sha}\n"
+                                   f"    ledgerPath: celluniverse://{label}/ledger\n"
+                                   f"    ledgerSha256: {ledger_sha}\n")
+            (source / "preset.yaml").write_text("controllers:\n" + "".join(controllers))
+            shutil.copytree(source, bundled, dirs_exist_ok=True)
+            (bundled / "legacy/ledger").write_bytes(macho("@loader_path/../libfoo.dylib"))
+            (bundled / "g2/deeper/ledger").write_bytes(macho("@loader_path/../../../libfoo.dylib"))
+            result = package.prepare_artifact(source, bundled)
+            identities = []
+            for label in ("legacy", "g2/deeper"):
+                manifest = json.loads((bundled / label / "manifest.json").read_text())
+                identity = package.sha256(bundled / label / "ledger")
+                self.assertEqual(manifest["components"]["ledger"], identity)
+                identities.append(identity)
+            self.assertNotEqual(*identities)
+            self.assertEqual(package.prepare_artifact(source, bundled), result)
+            (source / "preset.yaml").write_text("controllers:\n" + "".join(controllers).replace(ledger_sha, "0" * 64))
+            with self.assertRaisesRegex(RuntimeError, "Controller source SHA256 mismatch"):
+                package.prepare_artifact(source, bundled)
+            (source / "preset.yaml").unlink()
+            (bundled / "preset.yaml").unlink()
+            with self.assertRaisesRegex(RuntimeError, "Ambiguous relocated ledger"):
+                package.prepare_artifact(source, bundled)
+
+    def test_frozen_worker_clears_development_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            executable = base / "Studio"
+            worker = base / ("CellGenesisWorker.exe" if os.name == "nt" else "CellGenesisWorker")
+            worker.write_text("placeholder")
+            with patch.object(sys, "frozen", True, create=True), patch.object(sys, "_MEIPASS", str(base), create=True), \
+                 patch.object(sys, "executable", str(executable)), patch.object(sys, "argv", [str(executable), "--studio-biophysics-adapter", "--test"]), \
+                 patch.dict(os.environ, {"CELL_GENESIS_CELL_LUMEN_BINARY": "/external/backend", "CELL_GENESIS_CPP_ROOT": "/external/cpp"}), \
+                 patch.object(launcher.multiprocessing, "freeze_support"), patch.object(launcher.runpy, "run_module") as run:
+                self.assertEqual(launcher.main(), 0)
+                self.assertNotIn("CELL_GENESIS_CELL_LUMEN_BINARY", os.environ)
+                self.assertEqual(os.environ["CELL_GENESIS_CPP_ROOT"], str(base / "algorithms/CellLumen"))
+                self.assertEqual(os.environ["CELL_GENESIS_ML_PYTHON"], str(worker))
+                run.assert_called_once_with("celluniverse_napari_app.biophysics_script_adapter", run_name="__main__")
+
+    def test_only_runtime_closure_contributes_hidden_imports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "runtime").mkdir()
+            (root / "runtime/worker.py").write_text("import torch\nimport common\n")
+            (root / "runtime/common.py").write_text("from scipy.ndimage import label\n")
+            (root / "unused_training.py").write_text("import tensorflow\nimport training_only_dependency\n")
+            (root / "portable_releases_manifest.json").write_text(json.dumps({"files": {"runtime/worker.py": {}}}))
+            sources, imports = dependencies.runtime_imports(root)
+            self.assertEqual({path.name for path in sources}, {"worker.py", "common.py"})
+            self.assertEqual(imports, {"torch", "scipy.ndimage"})
+
+    def test_relocation_records_identity_and_updates_only_copied_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, bundled = Path(directory) / "source", Path(directory) / "bundle"
+            source.mkdir(); bundled.mkdir()
+            old, relocated = macho("/opt/homebrew/lib/libfoo.dylib"), macho("@rpath/libfoo.dylib")
+            (source / "ledger").write_bytes(old)
+            (bundled / "ledger").write_bytes(relocated)
+            original_sha = package.sha256(source / "ledger")
+            manifest = json.dumps({"schema": "cell_lumen_selection_package_v1", "components": {"ledger": original_sha}})
+            for folder in (source, bundled):
+                (folder / "package_manifest.json").write_text(manifest)
+                (folder / "preset.yaml").write_text("backend: celluniverse://ledger\n")
+            result = package.prepare_artifact(source, bundled)
+            self.assertFalse(result["production_eligible"])
+            self.assertEqual(result["files"]["ledger"]["source_sha256"], original_sha)
+            self.assertEqual(result["files"]["ledger"]["kind"], "dependency_relocation")
+            self.assertEqual(result["files"]["package_manifest.json"]["kind"], "derived_manifest")
+            copied = json.loads((bundled / "package_manifest.json").read_text())
+            self.assertEqual(copied["components"]["ledger"], package.sha256(bundled / "ledger"))
+            self.assertEqual((source / "package_manifest.json").read_text(), manifest)
+            self.assertEqual((source / "preset.yaml").read_bytes(), (bundled / "preset.yaml").read_bytes())
+            self.assertEqual(package.prepare_artifact(source, bundled), result)
+            (bundled / "package_manifest.json").write_text('{"components": {"unexpected": true}}')
+            with self.assertRaisesRegex(RuntimeError, "Unexpected mutation of package manifest"):
+                package.prepare_artifact(source, bundled)
+
+    def test_only_explicit_candidate_is_included_and_provenance_is_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, bundled = Path(directory) / "source", Path(directory) / "bundle"
+            source.mkdir(); bundled.mkdir()
+            first = source / "runtime/platform_macos_first"
+            second = source / "runtime/platform_macos_second"
+            for candidate in (first, second):
+                (candidate / "native").mkdir(parents=True)
+                (candidate / "provenance.json").write_text(json.dumps({"schema": "cell_genesis_platform_candidates_v1", "production_eligible": False}))
+                (candidate / "native/ledger").write_bytes(macho("/old/libfoo.dylib"))
+            # No selected candidate means experiments are not required or shipped.
+            self.assertIsNone(package.prepare_artifact(source, bundled)["selected_platform_candidate"])
+            selected = dependencies.platform_candidate(source, first)
+            self.assertTrue(dependencies.include_resource(Path("runtime/platform_macos_first/native/ledger"), selected))
+            self.assertFalse(dependencies.include_resource(Path("runtime/platform_macos_second/native/ledger"), selected))
+            self.assertFalse(dependencies.include_resource(Path("runtime/platform_macos_first/native/ledger")))
+            with self.assertRaises(ValueError):
+                dependencies.platform_candidate(source, source / "runtime")
+            original_sha = package.sha256(first / "native/ledger")
+            (first / "manifests").mkdir()
+            manifest = {"schema": "cell_lumen_selection_package_v1", "production_eligible": False,
+                        "components": {"ledger": original_sha, "checkpoint": original_sha},
+                        "platform_candidate": {"source_ledger_sha256": original_sha, "source_manifest_sha256": original_sha}}
+            (first / "manifests/abcd.json").write_text(json.dumps(manifest))
+            destination = bundled / first.relative_to(source)
+            shutil.copytree(first, destination)
+            (destination / "native/ledger").write_bytes(macho("@rpath/libfoo.dylib"))
+            result = package.prepare_artifact(source, bundled, platform_candidate=first)
+            copied = json.loads((destination / "manifests/abcd.json").read_text())
+            self.assertEqual(copied["components"]["ledger"], package.sha256(destination / "native/ledger"))
+            self.assertEqual(copied["components"]["checkpoint"], original_sha)
+            self.assertEqual(copied["platform_candidate"], manifest["platform_candidate"])
+            self.assertEqual(result["files"]["runtime/platform_macos_first/manifests/abcd.json"]["kind"], "derived_manifest")
+            with self.assertRaisesRegex(RuntimeError, "Unselected platform experiment"):
+                package.prepare_artifact(source, bundled)
+            self.assertEqual(package.prepare_artifact(source, bundled, platform_candidate=first), result)
+
+    def test_missing_or_mutated_source_is_not_declared_equivalent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, bundled = Path(directory) / "source", Path(directory) / "bundle"
+            source.mkdir(); bundled.mkdir()
+            (source / "runtime.py").write_text("original")
+            with self.assertRaisesRegex(RuntimeError, "Missing bundled"):
+                package.prepare_artifact(source, bundled)
+            (bundled / "runtime.py").write_text("modified")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected mutation"):
+                package.prepare_artifact(source, bundled)
+
+    def test_outer_signing_preserves_and_rechecks_native_and_model_hashes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, bundled = Path(directory) / "source", Path(directory) / "bundle"
+            source.mkdir(); bundled.mkdir()
+            (source / "ledger").write_bytes(macho("/old/libfoo.dylib"))
+            (bundled / "ledger").write_bytes(macho("@rpath/libfoo.dylib"))
+            for folder in (source, bundled):
+                (folder / "checkpoint.pt").write_bytes(b"verified checkpoint")
+            mapping = package.prepare_artifact(source, bundled)
+            with patch.object(sys, "platform", "darwin"), patch.object(package.subprocess, "run") as run:
+                self.assertEqual(package.seal_candidate(bundled, source, bundled, mapping), 2)
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(commands[0], ["/usr/bin/codesign", "--force", "--sign", "-", str(bundled)])
+                self.assertIn("--deep", commands[1])
+                for filename in ("ledger", "checkpoint.pt"):
+                    target = bundled / filename
+                    original = target.read_bytes()
+                    target.write_bytes(original + b"modified after signing")
+                    with self.assertRaisesRegex(RuntimeError, "changed after preparation or signing"):
+                        package.verify_packaged_payload(source, bundled, mapping)
+                    target.write_bytes(original)
+
+    def test_native_code_changes_and_unsupported_formats_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, bundled = Path(directory) / "source", Path(directory) / "bundle"
+            source.mkdir(); bundled.mkdir()
+            (source / "ledger").write_bytes(macho("/old/libfoo.dylib"))
+            (bundled / "ledger").write_bytes(macho("@rpath/libfoo.dylib", b"evil"))
+            with self.assertRaisesRegex(RuntimeError, "Native code or data changed"):
+                package.prepare_artifact(source, bundled)
+            (source / "ledger").write_bytes(b"MZoriginal")
+            (bundled / "ledger").write_bytes(b"MZchanged")
+            with self.assertRaisesRegex(RuntimeError, "no verified relocation rule"):
+                package.prepare_artifact(source, bundled)
+            (source / "ledger").write_bytes(b"\xcf\xfa\xed\xfeoriginal")
+            (bundled / "ledger").write_bytes(b"\xcf\xfa\xed\xfechanged")
+            with self.assertRaisesRegex(RuntimeError, "Truncated Mach-O"):
+                package.prepare_artifact(source, bundled)
+
+    def test_worker_preserves_script_arguments_and_legacy_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "model script.py"
+            script.write_text("pass")
+            with patch.object(launcher.runpy, "run_path") as run, patch.object(sys, "argv", list(sys.argv)), patch.object(sys, "path", list(sys.path)):
+                launcher.run_worker(["-E", "-B", str(script), "--request", "space and 'quotes'.json"], root)
+                self.assertEqual(sys.argv, [str(script.resolve()), "--request", "space and 'quotes'.json"])
+                run.assert_called_once_with(str(script.resolve()), run_name="__main__")
+
+    def test_worker_rejects_external_scripts_and_inline_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "algorithms"
+            root.mkdir()
+            other = Path(directory) / "outside.py"
+            other.write_text("pass")
+            for arguments in (["-E", "-B", "-c", "print(1)"], [str(other)]):
+                with self.assertRaises(ValueError):
+                    launcher.run_worker(arguments, root)
+            link = root / "linked.py"
+            try:
+                link.symlink_to(other)
+            except OSError:
+                return  # Windows symlinks need developer mode or privilege.
+            with self.assertRaises(ValueError):
+                launcher.run_worker([str(link)], root)
+
+    def test_worker_does_not_swallow_algorithm_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "fail.py"
+            script.write_text("raise SystemExit(7)")
+            with patch.object(sys, "argv", list(sys.argv)), patch.object(sys, "path", list(sys.path)):
+                with self.assertRaises(SystemExit) as error:
+                    launcher.run_worker(["--studio-python", str(script)], Path(directory))
+            self.assertEqual(error.exception.code, 7)
+
+
+if __name__ == "__main__":
+    unittest.main()

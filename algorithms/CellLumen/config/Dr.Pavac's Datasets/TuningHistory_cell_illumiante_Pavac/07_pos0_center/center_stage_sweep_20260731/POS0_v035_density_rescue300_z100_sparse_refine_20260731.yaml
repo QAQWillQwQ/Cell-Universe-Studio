@@ -1,0 +1,7 @@
+base_config: POS0_v034_f55_distinct_pair_audit_20260731.yaml
+
+# Smooth density interpolation leaves the f55 sparse endpoint unchanged while
+# expanding neighbor-ranked rescue support as measured occupancy rises.
+cell_lumen:
+  signalDensityDenseLowRescueMaxAdded: 300
+  finalZColumnRefineMaxCells: 100

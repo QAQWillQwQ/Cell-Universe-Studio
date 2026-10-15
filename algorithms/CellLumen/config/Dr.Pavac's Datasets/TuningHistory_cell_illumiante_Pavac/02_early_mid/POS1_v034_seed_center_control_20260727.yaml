@@ -1,0 +1,14 @@
+# Pavac Pos1 watershed seed center control.
+#
+# Compact local maxima are used as candidate centers while the existing image
+# support still decides whether each watershed body is valid. Later centroid
+# refinements are disabled in this control so shared halos cannot pull close
+# candidates back toward a midpoint or a remote axial lobe.
+
+base_config: POS1_v033_wide_peak_guard_cluster12_20260727.yaml
+
+cell_lumen:
+  seededWatershedCenterSeedBlend: 1.0
+  finalLocalRefineBlend: 0.0
+  finalLocalRefineZBlend: 0.0
+  finalZColumnRefineEnabled: false

@@ -1,0 +1,13 @@
+base_config: PAVAC_unified_v036_pos5_sheet_span_40shape_20260804.yaml
+
+# Diagnostic only. This independent fine-scale DoG records compact image peaks
+# missed by the broad detector without changing any center, radius, or count.
+cell_lumen:
+  finalFinePeakRescueEnabled: true
+  finalFinePeakRescueDiagnosticOnly: true
+  finalFinePeakRescueSignalSigma: 0.80
+  finalFinePeakRescueBackgroundSigma: 3.00
+  finalFinePeakRescuePeakPercentile: 99.90
+  finalFinePeakRescueMinCenterDistance: 8.0
+  finalFinePeakRescueNmsDistance: 6.0
+  finalFinePeakRescueMaxCandidatesLogged: 96

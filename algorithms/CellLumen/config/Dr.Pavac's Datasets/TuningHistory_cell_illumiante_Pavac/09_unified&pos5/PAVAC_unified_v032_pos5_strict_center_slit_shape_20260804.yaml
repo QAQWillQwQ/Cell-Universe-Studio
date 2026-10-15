@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v031_pos5_center_aligned_slit_shape_20260804.yaml
+
+# A genuine daughter interface is approximately perpendicular to the line
+# joining the two watershed body centroids. Keep a small angular tolerance for
+# irregular cells while excluding diagonal internal texture profiles.
+cell_lumen:
+  finalImageShapeVerifiedPairValleyAxisMinCenterAlignment: 0.95

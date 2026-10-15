@@ -1,0 +1,15 @@
+# Frame 149 dense seed spacing and valley isolation test.
+#
+# This diagnostic keeps a moderate 16 pixel ordinary spacing and tests a weaker
+# positive valley requirement. It remains isolated from sparse frame settings.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  minTop10MinusShell: -1.0
+  minMeanMinusShell: -1000000.0
+  seededWatershedMinSeedDistance: 16.0
+  seededWatershedCloseSeedMinDistance: 8.0
+  seededWatershedMinValleyDrop: 0.25
+  finalImageShapeRadiusSigmaScale: 1.6

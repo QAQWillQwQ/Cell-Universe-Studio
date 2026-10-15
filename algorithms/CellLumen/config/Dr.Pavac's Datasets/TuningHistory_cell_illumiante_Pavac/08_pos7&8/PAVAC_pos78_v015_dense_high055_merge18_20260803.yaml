@@ -1,0 +1,6 @@
+base_config: PAVAC_pos78_v002_dense_high055_20260803.yaml
+
+# Upper-bound probe; never promote if owned-peak protection loses recall.
+cell_lumen:
+  signalDensityDenseFinalDuplicateMergeDistance: 18.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 18.0

@@ -1,0 +1,8 @@
+base_config: PAVAC_unified_v020_pos5_verified_peak_centers_20260804.yaml
+
+# A strict peak pair defines two independent ownership seeds. The final center
+# comes from each seed's stable connected image support, not from the brightest
+# chromosome voxel. Both pair members must succeed before either center moves.
+cell_lumen:
+  finalImageShapeVerifiedPeakSeedCentroidEnabled: true
+  finalImageShapeVerifiedPeakSeedMaxCentroidShiftRadiusRatio: 0.70

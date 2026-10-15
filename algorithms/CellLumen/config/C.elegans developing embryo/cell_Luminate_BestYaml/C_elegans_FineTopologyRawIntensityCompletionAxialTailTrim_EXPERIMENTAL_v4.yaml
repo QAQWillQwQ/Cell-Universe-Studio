@@ -1,0 +1,13 @@
+# Experimental GT-blind axial-tail cleanup on top of V3 raw completion.
+#
+# The detector, center list, candidate completion and duplicate grouping are
+# inherited unchanged. After competitive ownership has produced a complete 3D
+# label volume, each output instance derives an Otsu split from its own 35-value
+# per-Z area curve. Only the high-area interval connected to that instance's
+# maximum-area slice is retained. The peak slice always survives, so this pass
+# cannot remove a detector instance. No SEG, frame number, data set name or
+# configured area fraction enters the decision.
+base_config: "C_elegans_FineTopologyRawIntensityCompletion_EXPERIMENTAL_v3.yaml"
+
+fine_topology:
+  fineTopologyOwnershipAxialTailTrimEnabled: true

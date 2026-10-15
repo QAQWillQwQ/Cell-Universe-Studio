@@ -1,0 +1,8 @@
+# Diagnostic-only center-placement probe for the permissive EXP012 pool.
+# Candidate masks and seed selection are unchanged; reporting each low-pass
+# component at its seed measures whether intensity-weighted component centroids
+# are hiding valid weak hypotheses near stronger neighbors.
+base_config: EXP012_Miss2_ExtraEst+1075_low_threshold_best_static_base.yaml
+
+cell_lumen:
+  seededWatershedCenterSeedBlend: 1.0

@@ -1,0 +1,13 @@
+base_config: PAVAC_unified_v041_tail_activation_guard_20260805.yaml
+
+# Keep the proven strict close-peak window for ordinary watershed candidates.
+# The bounded fine-body rescue now recovers faint independent cells, so this
+# earlier stage no longer needs to accept short-distance texture peaks with a
+# shallow saddle. Restoring the strict evidence prevents a broad dim cell from
+# changing the downstream connected-body graph through an internal hotspot.
+cell_lumen:
+  seededWatershedLowRescueClosePeakOverflowMinRawDensityRatio: -1.0
+  seededWatershedLowRescueClosePeakOverflowMinDistance: 12.0
+  seededWatershedLowRescueClosePeakOverflowMaxDistance: 14.0
+  seededWatershedLowRescueClosePeakOverflowMaxValleyRatio: 0.20
+  seededWatershedLowRescueClosePeakOverflowMinValleyDrop: 0.50

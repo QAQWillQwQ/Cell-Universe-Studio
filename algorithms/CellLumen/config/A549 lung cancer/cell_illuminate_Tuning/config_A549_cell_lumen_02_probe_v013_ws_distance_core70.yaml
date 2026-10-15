@@ -1,0 +1,12 @@
+base_config: config_A549_cell_lumen_02_candidate_v009_ws_body_prior_no_z_offset.yaml
+
+# A549 sequence 02 probe v013: validate the opt-in distance-core center path.
+# This probe intentionally tests the generic anti-protrusion center estimator
+# at its default core fraction.  It is an implementation smoke test, not a
+# production recommendation: offline whole-sequence analysis predicts that the
+# thick internal bright region is less stable than the full body on A549.
+cell_lumen:
+  seededWatershedDistanceCoreCenterEnabled: true
+  seededWatershedDistanceCoreFraction: 0.70
+  seededWatershedDistanceCoreCenterBlend: 1.0
+

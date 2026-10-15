@@ -1,0 +1,10 @@
+# Frame 149 dense candidate volume isolation test.
+#
+# This test changes only the dense end of the existing image density adapter.
+# Sparse and early frame settings stay in the standalone Pos1 configuration.
+# Human CSV data is never read by Cell Lumen and is used only after the run.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 400

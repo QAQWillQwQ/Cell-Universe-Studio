@@ -1,0 +1,11 @@
+base_config: ../../Pos1/⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Conservative use of the existing image-only axial rescue: add at most the
+# strongest independent upper-Z profile in a sparse result. The count gate is
+# measured from detections, never GT; a future density gate is preferred if
+# this probe proves useful across held-out frames.
+cell_lumen:
+  finalZProfileRescueAddEnabled: true
+  finalZProfileRescueMaxCells: 30
+  finalZProfileRescueMaxAdded: 1
+  finalZProfileRescueEvidenceBoostEnabled: false

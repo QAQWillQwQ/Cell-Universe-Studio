@@ -1,0 +1,6 @@
+base_config: POS0_f107_v002_connected_body_diagnostic_20260731.yaml
+
+cell_lumen:
+  # This experiment applies every connected body proposal so we can measure
+  # which proposals merge a duplicate and which proposals remove a real cell.
+  finalConnectedBodyMergeDiagnosticOnly: false

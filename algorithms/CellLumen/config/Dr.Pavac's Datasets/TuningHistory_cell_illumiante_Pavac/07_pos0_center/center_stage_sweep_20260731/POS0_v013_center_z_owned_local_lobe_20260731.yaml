@@ -1,0 +1,7 @@
+base_config: ../POS0_f107_v009_density_band_valley_shape_once_20260731.yaml
+
+# Combine the two existing image-evidence guards: 3D anchor ownership first,
+# then nearest continuous-lobe selection inside the owned Z profile.
+cell_lumen:
+  finalZColumnRefineSpatialOwnershipEnabled: true
+  finalZColumnRefineLocalLobeEnabled: true

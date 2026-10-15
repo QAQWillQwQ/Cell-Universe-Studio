@@ -1,0 +1,15 @@
+base_config: 🟣PAVAC_v037_shape_stable_support_v019_density_owned_valley_mutual_density_transfer_20260801.yaml
+
+# Experimental shape-only phase. The accepted background-normalized connected
+# support is fitted with its full covariance only when all three PCA axes stay
+# stable across the selected threshold plateau. Ambiguous or nearly symmetric
+# cells keep the established axis-aligned stable-support fit. This changes no
+# center, candidate count, or merge decision. Because this experimental switch
+# is explicit, its standalone CSV also carries theta_x/theta_y/theta_z; every
+# PCA-off legacy YAML keeps the historical eight-column schema byte-for-byte.
+cell_lumen:
+  finalImageShapeStableSupportPcaEnabled: true
+  finalImageShapePcaDiagnosticsEnabled: true
+  finalImageShapePcaMinAdjacentEigenGapFraction: 0.10
+  finalImageShapePcaMinStableAxisDot: 0.94
+  finalImageShapePcaMinStableLevels: 3

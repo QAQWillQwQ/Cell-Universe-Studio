@@ -1,0 +1,7 @@
+# Combine the two-center low rescue with conservative duplicate cleanup.
+base_config: POS1_exp149_v092_lowrescue_d8_5_20260729.yaml
+
+cell_lumen:
+  finalDominatedDuplicateFilterEnabled: true
+  finalDominatedDuplicateFilterMinCells: 300
+  finalDominatedDuplicateFilterMaxCells: 500

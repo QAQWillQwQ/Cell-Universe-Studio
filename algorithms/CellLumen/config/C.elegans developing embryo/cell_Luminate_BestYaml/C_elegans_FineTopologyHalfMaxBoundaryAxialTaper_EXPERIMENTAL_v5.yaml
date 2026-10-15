@@ -1,0 +1,41 @@
+# Experimental CE boundary and cap shaping on top of the V4 axial tail trim.
+#
+# Two independent problems were measured on the five official SEG slices and
+# on the raw volumes, and each new switch answers exactly one of them. Nothing
+# below changes center detection, the detector CSV, the candidate count or any
+# V1 to V4 decision: with both switches off this wrapper is byte identical to
+# V4, which is why they are separate opt-in flags instead of edits in place.
+#
+# 1. Matched cells were drawn too small. Median predicted area over ground
+#    truth area was 0.861 and 36 percent of matched pairs were below 0.8. The
+#    shell triangle rule separates a histogram tail from its mode, so inside a
+#    crowded embryo it lands well above the real membrane. The half maximum
+#    between a candidate's own interior brightness and its own local halo is
+#    the standard edge of a diffraction blurred object, and both operands are
+#    measured from that candidate's own voxels. The rule can only relax: a
+#    candidate whose measured level lands above the triangle threshold keeps
+#    the wider accepted body.
+#
+# 2. Bodies ended with a flat plate. The end slice held 0.418 of the widest
+#    slice area on frame 78 and a third of all caps held more than half. The
+#    taper keeps only voxels at or above the same boundary level the
+#    completion already measured for that cell, applied to the two end slices
+#    only. It is an isosurface rule, so it assumes no sphere or ellipsoid and
+#    also fits an irregular body. Applying it to every slice was measured and
+#    rejected: it lifted matched IoU but cost 20 recalled objects, because a
+#    ground truth slice is usually not the cell's own widest slice.
+base_config: "C_elegans_FineTopologyRawIntensityCompletionAxialTailTrim_EXPERIMENTAL_v4.yaml"
+
+fine_topology:
+  fineTopologyCandidateRawIntensityCompletionHalfMaxEnabled: true
+  fineTopologyCandidateRawIntensityCompletionHalfMaxFraction: 0.45
+  fineTopologyCandidateRawIntensityCompletionCorePercentile: 50.0
+  fineTopologyCandidateRawIntensityCompletionBackgroundPercentile: 25.0
+
+  fineTopologyOwnershipAxialTaperEnabled: true
+  fineTopologyOwnershipAxialTaperAllSlices: false
+
+  # Measured worse on CE and deliberately left off. Otsu over the frame's own
+  # candidate core brightness blocked real dim cells as well as spurious ones:
+  # union Dice 0.742 and 84 of 102 objects against 0.774 and 92 with it off.
+  fineTopologyCandidateAdaptiveEvidenceCoreQualityGateEnabled: false

@@ -1,0 +1,118 @@
+name: Standalone candidates
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "scripts/package_studio.py"
+      - "native/**"
+      - "algorithms/**"
+      - "pyproject.toml"
+      - ".github/workflows/standalone.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  packaging-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install PyYAML
+      - run: python -B -m unittest discover -s tests -p test_standalone_packaging.py -v
+
+  candidate:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            arch: native
+          - os: windows-2022
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install GUI, ML and build dependencies in one environment
+        run: python -m pip install -e ".[g2,packaging]" imageio-ffmpeg
+      - name: Install native libraries on macOS
+        if: runner.os == 'macOS'
+        run: brew install opencv libomp
+      - name: Install native libraries on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install opencv4[core,tiff]:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg failed" }
+      - name: Configure native backend on macOS
+        if: runner.os == 'macOS'
+        run: cmake -S native -B output/native -DCMAKE_BUILD_TYPE=Release -DCELLUNIVERSE_CPP_ROOT="$PWD/algorithms/CellLumen"
+      - name: Configure native backend on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S native -B output/native -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" "-DCELLUNIVERSE_CPP_ROOT=$pwd/algorithms/CellLumen"
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
+      - name: Build native default backends
+        run: cmake --build output/native --config Release --parallel 2
+      - name: Test native subprocess contract
+        run: ctest --test-dir output/native -C Release --output-on-failure
+      - name: Stage native default backends on macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p algorithms/CellLumen/build
+          cp output/native/celluniverse output/native/standalone_candidate_ledger_audit algorithms/CellLumen/build/
+      - name: Stage native default backends on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force algorithms/CellLumen/build
+          Copy-Item output/native/Release/celluniverse.exe,output/native/Release/standalone_candidate_ledger_audit.exe algorithms/CellLumen/build/
+          # PyInstaller finds OpenCV runtime DLLs through this process PATH.
+          "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Test Unicode paths and native detection I/O
+        shell: python
+        run: |
+          import os, subprocess, sys
+          from pathlib import Path
+          root = Path("algorithms/CellLumen")
+          suffix = ".exe" if os.name == "nt" else ""
+          subprocess.run([sys.executable, "scripts/native_portability_smoke.py",
+              "--binary", str(root / "build" / ("celluniverse" + suffix)),
+              "--ledger", str(root / "build" / ("standalone_candidate_ledger_audit" + suffix)),
+              "--config", str(root / "config/Yaml_Cell_Illuminate/🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v3.yaml"),
+              "--output", "output/native-smoke"], check=True)
+      - name: Verify packaging interpreter
+        run: python scripts/package_studio.py --check-environment
+      - name: Build standalone candidate and run bundled runtime probe
+        run: python scripts/package_studio.py --output output/standalone
+      - name: Preserve package evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-candidate-evidence-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            output/standalone/package_report.json
+            output/standalone/frozen_self_test.json
+            output/standalone/work/**/*.txt
+            output/native-smoke/**/receipt.json
+            output/native/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+      - name: Preserve candidate for platform testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-candidate-${{ matrix.os }}-${{ matrix.arch }}
+          path: output/standalone/dist
+          retention-days: 7

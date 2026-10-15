@@ -1,0 +1,11 @@
+# Pavac Pos1 combined local interference experiment.
+#
+# Spatial ownership protects nearby axial identities during Z refinement, and
+# unclipped small scale peak evidence protects real close cores during final
+# cleanup. Both features are default off in code and enabled only here.
+
+base_config: POS1_v033_wide_peak_guard_cluster12_20260727.yaml
+
+cell_lumen:
+  finalZColumnRefineSpatialOwnershipEnabled: true
+  finalMergeDistinctPeakUnclippedContrastEnabled: true

@@ -1,0 +1,62 @@
+base_config: ../config_A549_lung_cancer_traditional_celluniverse_run1_20260604.yaml
+
+# A549 sequence 02 probe v001.
+#
+# The standalone Cell Lumen entry point ignores cell_lumen.enabled, so the
+# historical A549 YAML silently used the default percentile detector and split
+# one large cell body into several local-brightness candidates.  This probe
+# intentionally changes only default-off Cell Lumen post-processing switches.
+# It tests whether the existing image-density cluster model can consolidate
+# those internal peaks before any new production code is introduced.
+
+cell_lumen:
+  enabled: true
+
+  # Annotate contrast against a surrounding shell so isolated low-density
+  # specks can be rejected before the body-fragment cluster is consolidated.
+  signalStatsEnabled: true
+  shellInnerScale: 1.05
+  shellOuterScale: 1.35
+  finalLowDensityArtifactFilterEnabled: true
+  finalLowDensityArtifactFilterMinCells: 2
+  finalLowDensityArtifactFilterMaxCells: 16
+  finalLowDensityArtifactMaxMeanRatio: 0.75
+  finalLowDensityArtifactMaxVoxelRatio: 0.60
+  finalLowDensityArtifactMinNearestDistance: 75.0
+
+  # This legacy switch is used here only as a parameter-only feasibility
+  # probe.  No initial CSV path is supplied, so the fixed link distance below
+  # is used.  A successful probe will be separated into a clearly named,
+  # image-only, default-false switch before the final implementation.
+  initialPriorClusterCollapseEnabled: true
+  initialPriorCsvPath: ""
+  initialPriorClusterCollapseMinCells: 2
+  initialPriorClusterCollapseMaxCells: 16
+  initialPriorClusterCollapseMinClusterSize: 2
+  finalClusterCentroidCollapseLinkDistance: 55.0
+  initialPriorClusterCollapseMaxGroupDiameter: 150.0
+  initialPriorClusterCollapseRadiusScale: 1.0
+  initialPriorClusterCollapseUseSignalWeights: false
+
+  # Estimate the consolidated center and three axis-aligned radii from the
+  # complete above-threshold body support rather than averaging tiny fragments.
+  initialPriorClusterCollapseDensityShapeEnabled: true
+  initialPriorClusterCollapseDensityCentroidEnabled: true
+  initialPriorClusterCollapseDensityMomentRadiiEnabled: true
+  initialPriorClusterCollapseDensityTwoLobeGuardEnabled: false
+  initialPriorClusterCollapseDensityUseFrameThreshold: true
+  initialPriorClusterCollapseDensityFrameQuantile: 0.94
+  initialPriorClusterCollapseDensityPadding: 12.0
+  initialPriorClusterCollapseDensityMinVoxels: 500
+  initialPriorClusterCollapseDensityRadiusSigmaScale: 2.2
+
+  minOutputMajorRadius: 10.0
+  minOutputBRadius: 10.0
+  minOutputMinorRadius: 10.0
+  maxOutputMajorRadius: 90.0
+  maxOutputBRadius: 90.0
+  maxOutputMinorRadius: 70.0
+
+  # Keep the independent watershed experiment disabled in this first probe so
+  # any improvement can be attributed to consolidation, not a changed detector.
+  seededWatershedEnabled: false

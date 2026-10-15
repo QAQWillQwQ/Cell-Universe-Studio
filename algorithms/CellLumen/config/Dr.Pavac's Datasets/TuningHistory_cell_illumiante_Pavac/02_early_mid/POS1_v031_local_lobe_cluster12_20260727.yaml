@@ -1,0 +1,10 @@
+# Pavac Pos1 axial lobe isolation experiment.
+#
+# This control changes only the default off local axial lobe selection on top
+# of the previously measured 12 pixel cleanup. It tests whether wrong slice
+# centers can be repaired without changing candidate generation or merging.
+
+base_config: POS1_v023_bidirectional_z_cluster12_20260727.yaml
+
+cell_lumen:
+  finalZColumnRefineLocalLobeEnabled: true

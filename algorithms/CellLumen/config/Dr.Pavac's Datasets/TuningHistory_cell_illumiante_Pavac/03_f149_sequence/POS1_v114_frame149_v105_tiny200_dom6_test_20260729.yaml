@@ -1,0 +1,6 @@
+# Recall upper bound diagnostic for the dense small body gate.
+
+base_config: ../04_f149_tests/POS1_exp149_v105_tiny400_dom6_diagnostic_20260729.yaml
+
+cell_lumen:
+  minBiologicalVoxelCount: 200

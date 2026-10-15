@@ -1,0 +1,19 @@
+# Pavac Pos1 dense candidate audit.
+#
+# This file tests whether late missing cells come from the large early cell
+# size rules. It changes only image based Cell Lumen parameters. It does not
+# read any manual CSV and it is not a final configuration.
+
+base_config: ../01_best_history/POS1_best_20260726_194748.yaml
+
+cell_lumen:
+  seededWatershedMinVoxels: 800
+  seededWatershedAdaptiveMinVoxelsEnabled: false
+  seededWatershedLowRescueEnabled: false
+
+  finalDuplicateMergeDistance: 12.0
+  finalPostRefineDuplicateMergeDistance: 12.0
+  finalLocalRefineRadius: 14.0
+
+  finalBrightPairMidpointRescueEnabled: false
+  finalClusterCentroidCollapseEnabled: false

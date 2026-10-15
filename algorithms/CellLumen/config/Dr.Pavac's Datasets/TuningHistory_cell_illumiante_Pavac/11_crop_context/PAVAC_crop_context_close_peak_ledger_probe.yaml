@@ -1,0 +1,15 @@
+base_config: "/Users/wangyiding/CellUniverse/C++/config/Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_crop_context/PAVAC_crop_context_edge_evidence_EXPERIMENTAL_v1.yaml"
+cell_lumen:
+  # Diagnostic-only pass through the existing generic low-threshold basin
+  # ledger. Ordinary additions and center refinement stay disabled; nearby
+  # candidates are logged with their two peaks and saddle evidence.
+  signalDensityDisableLowRescueAtBlend: 2.0
+  seededWatershedLowRescueEnabled: true
+  seededWatershedLowRescueRefineEnabled: false
+  seededWatershedLowRescueMaxAdded: 0
+  signalDensityDenseLowRescueMaxAdded: 0
+  seededWatershedLowRescueClosePeakOverflowEnabled: true
+  seededWatershedLowRescueClosePeakOverflowMaxAdded: 0
+  seededWatershedLowRescueClosePeakOverflowDensityRoutingEnabled: false
+  seededWatershedLowRescueClosePeakOverflowMinDistance: 8.0
+  seededWatershedLowRescueClosePeakOverflowMaxDistance: 14.0

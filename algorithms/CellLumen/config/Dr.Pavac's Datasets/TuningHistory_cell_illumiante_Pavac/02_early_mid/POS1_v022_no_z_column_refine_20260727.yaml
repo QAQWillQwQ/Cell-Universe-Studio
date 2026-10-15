@@ -1,0 +1,9 @@
+# Pavac Pos1 watershed Z control experiment.
+#
+# This disables the inherited column correction to measure whether its broad
+# Z search is moving dim cell centers away from their original 3D basins.
+
+base_config: POS1_v020_preserve_watershed_z_20260727.yaml
+
+cell_lumen:
+  finalZColumnRefineEnabled: false

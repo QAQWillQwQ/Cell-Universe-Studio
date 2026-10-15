@@ -1,0 +1,15 @@
+# Pavac Pos1 local Z lobe window experiment.
+#
+# The previous wide Z refinement window can include a second nearby cell and
+# pull two valid watershed anchors toward the same axial midpoint. This
+# experiment keeps the established detector and cleanup behavior, but narrows
+# the image only Z measurement around each pre refine candidate. The optional
+# local lobe selector remains isolated to this Pavac tuning YAML.
+
+base_config: POS1_v033_wide_peak_guard_cluster12_20260727.yaml
+
+cell_lumen:
+  finalZColumnRefineRadiusXY: 8.0
+  finalZColumnRefineHalfWindowScaled: 21.0
+  finalZColumnRefineMaxMoveScaled: 21.0
+  finalZColumnRefineLocalLobeEnabled: true

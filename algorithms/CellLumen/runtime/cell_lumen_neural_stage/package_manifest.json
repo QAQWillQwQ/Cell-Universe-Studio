@@ -1,0 +1,38 @@
+{
+  "schema": "native_neural_package_actual_views_v3",
+  "files": {
+    "audit.py": "54529b6f67b55b28c57f5abb543684a237cd2af7da079bf6bc5da452e347199b",
+    "build_inputs.py": "13c3da0cdd3189620a57dc645c4b7dba0a3bd7281c61f0ac838e2ba2b8376332",
+    "candidate_features.py": "5d1993dd3c21a468dec0e0afbbf84d9726405b206a1d11d8e367c3cd7d31bbf0",
+    "checkpoint_protocol.json": "cc101dc8dfce8b4fd0a107de65dfd374cab2e87bae3dc39fcc72a89600eed0af",
+    "common.py": "2c43bc004ba687c86b9d9656734a68d65f5224468d85ef25fe1e51ca97e9a37e",
+    "decode.py": "036fce744dab70b013ed34b5f32ba655c56f19c30aa5b681be87bad852b316c2",
+    "domain_preflight.py": "ca8e084a5de5dd424e93803edf9362951c70f61d401182ba1fe746f12e063f6d",
+    "endpoint_060.json": "d06122d599c25ac995c47c5ad8a057824982ec2c0c68121f867b832423e40bd7",
+    "epoch_060.pt": "00d1fb3f918f85ec286b9ee4454b3e6fdc82d79166ab91eb0f88da24327998b3",
+    "full_fg_decoder.py": "8c3b00d1ccf0b5f8e14c0d4207b923d17e7750049fb24811bd70c6afd0ebde9b",
+    "gate.py": "4a3c5b1e78460933edde38539bc07b76843dd4b136f8df7d414e8b41294305d6",
+    "ledger_input.py": "9ecf3715e584469d669e91581f281b3ab9e7af0165a9112c020b038c162e5afb",
+    "model.py": "7ed9e75655debe1a71cae9856029f8447da8d54ac81453b4c38502d2bc1cb517",
+    "native_runtime.py": "4381e4c255be87dd9e64c201b603f1a84a54d9b26aa33835eeede9603c0ee2cd",
+    "normalizer.json": "430c069ae1af9acd78fa43bfedf7555639cc49d2567ce3f8d29b6679e05c3ba4",
+    "postprocess.py": "5639b48d4fa05b27b620e82c1f95709e4cec6a713245b3486d1ebc07c5042289",
+    "profile_features.py": "90a606d870af2be1dc9e62b2a7fdbeddf1de472492658a1516f3cb71c231da06",
+    "shape_fit.py": "5eb5b3c088c12b391a6f713dfebf409237495d1e79266bf792da5f55cca1e6aa",
+    "shape_settings.json": "d1897da184cbcd57278faa6781bf62e03417393f03b902d6a780e4b8699aaad2",
+    "training_domain.json": "9f5e3d11277baf9ad0646865be39b9335c3af1f541a909bb4e25b7f69763dec2",
+    "training_domain.py": "165b3fae3382fd619096aebbcc529879cff59cea045943d97ca2662167666f79",
+    "training_domain_bindings.json": "0edc4f41bd45305c11e288257627c27c9568cb8e5556d0f84732e6a31939f9b4",
+    "training_source_freeze.json": "b8e76fcc38f1a9657a0768bde2f0050480e199862b4a2ff49f76badee9830d66",
+    "view_binding.py": "7e83d273749ca814fc46d5cf8c6c49a98a0bf6b6f2370fefa5ed3be011416195",
+    "worker.py": "7614c01af48ce0936943cb9388b0721d6c638cdaa16cd6665b9db417952ddb07"
+  },
+  "deployment_use": "experimental_stage",
+  "production_eligible": false,
+  "model_binding": "Fixed negative-group residual head epoch60 after base300; unchanged original71 normalizer; actual75 feature support.",
+  "training_support": "All19 normalized float32 inclusive bounds; no independent generalization claim.",
+  "authorization": {
+    "kind": "user_requested_stage_visualization",
+    "reference": "User requested current best stage YAML for Cell Genesis Studio visualization before a push; no production or independent accuracy acceptance."
+  }
+}

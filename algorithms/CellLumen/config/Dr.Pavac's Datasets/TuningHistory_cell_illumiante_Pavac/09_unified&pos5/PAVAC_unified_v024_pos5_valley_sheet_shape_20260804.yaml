@@ -1,0 +1,10 @@
+base_config: PAVAC_unified_v023_pos5_valley_normal_shape_20260804.yaml
+
+# A one-dimensional saddle is insufficient for shape correction. Require its
+# dark component to continue as a long narrow sheet across the perpendicular
+# plane before using that plane normal as the pancake short axis.
+cell_lumen:
+  finalImageShapeVerifiedPairValleySheetDarkRiseFraction: 0.35
+  finalImageShapeVerifiedPairValleySheetCrossRadiusScale: 1.00
+  finalImageShapeVerifiedPairValleySheetMinElongation: 1.75
+  finalImageShapeVerifiedPairValleySheetMinContinuity: 0.45

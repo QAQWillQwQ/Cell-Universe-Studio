@@ -42,6 +42,10 @@ def main() -> int:
 
     workspace = args.workspace_root.expanduser().resolve()
     script = args.script.expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        root = (Path(sys._MEIPASS) / "algorithms" / "CellLumen").resolve()
+        if not script.is_relative_to(root):
+            raise ValueError("Packaged biophysics can only run bundled helper scripts")
     if not workspace.is_dir():
         raise FileNotFoundError(workspace)
     if not script.is_file():

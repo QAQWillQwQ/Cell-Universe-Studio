@@ -1,0 +1,224 @@
+{
+  "date": "2026-10-15",
+  "platform": "macOS arm64",
+  "scope": "Migration and execution evidence only. No GT accuracy claim, no Windows execution and no frozen package validation.",
+  "training_started": false,
+  "historical_presets_changed": false,
+  "real_input": "PAVAK_2026 Pos1 SPIMA_t005.tif",
+  "migration": [
+    {
+      "local_report": "output/native_migration_real_f5_g2_verified/report.json",
+      "report_sha256": "1d6be6fc31398bda2a0fb715789ceddcdc29e0428c20617e90aebfb74dc09464",
+      "input_sha256": "c8f3ba0e700e37ebc966436162bab021b7125705f2ddf2e5c1d93900bb2da397",
+      "runs": [
+        {
+          "name": "g2_reference",
+          "binary_sha256": "82d8c28684b0331fdfc4e12bb092e4b92d957348b1093f3cc23341b7b27f241c",
+          "selected_yaml_sha256": "7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7",
+          "output_csv_sha256": "2d8c00aeb8065b9583518d607dcd5b15cd99423faa8266eaed8db0bbfa15da19",
+          "returncode": 0,
+          "worker_forward_calls": [
+            1
+          ],
+          "gt_reads": [
+            0
+          ],
+          "bridge": [
+            {
+              "baseline_count": "14",
+              "final_count": "10",
+              "fine_shape_export": "suppressed",
+              "model_qualified": "false",
+              "output_geometry": "ellipsoid",
+              "rescue_metadata": "measured in raw physical ellipsoid",
+              "status": "applied"
+            }
+          ]
+        },
+        {
+          "name": "g2_studio",
+          "binary_sha256": "82d8c28684b0331fdfc4e12bb092e4b92d957348b1093f3cc23341b7b27f241c",
+          "selected_yaml_sha256": "7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7",
+          "output_csv_sha256": "2d8c00aeb8065b9583518d607dcd5b15cd99423faa8266eaed8db0bbfa15da19",
+          "returncode": 0,
+          "worker_forward_calls": [
+            1
+          ],
+          "gt_reads": [
+            0
+          ],
+          "bridge": [
+            {
+              "baseline_count": "14",
+              "final_count": "10",
+              "fine_shape_export": "suppressed",
+              "model_qualified": "false",
+              "output_geometry": "ellipsoid",
+              "rescue_metadata": "measured in raw physical ellipsoid",
+              "status": "applied"
+            }
+          ]
+        },
+        {
+          "name": "g2_rebuilt_experimental",
+          "binary_sha256": "db3f5f408bdcb33de2ca1da95633283f8b2bbfb5011154d8cd400c6adf29c372",
+          "selected_yaml_sha256": "7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7",
+          "output_csv_sha256": "2d8c00aeb8065b9583518d607dcd5b15cd99423faa8266eaed8db0bbfa15da19",
+          "returncode": 0,
+          "worker_forward_calls": [
+            1
+          ],
+          "gt_reads": [
+            0
+          ],
+          "bridge": [
+            {
+              "baseline_count": "14",
+              "final_count": "10",
+              "fine_shape_export": "suppressed",
+              "model_qualified": "false",
+              "output_geometry": "ellipsoid",
+              "rescue_metadata": "measured in raw physical ellipsoid",
+              "status": "applied"
+            }
+          ]
+        }
+      ],
+      "comparisons": [
+        {
+          "preset": "g2",
+          "kind": "historical_pinned_migration",
+          "matches": true,
+          "differences": [],
+          "difference_count": 0,
+          "data_rows_compared": 10,
+          "columns_compared": 12
+        },
+        {
+          "preset": "g2",
+          "kind": "new_backend_evidence_only",
+          "matches": true,
+          "differences": [],
+          "difference_count": 0,
+          "data_rows_compared": 10,
+          "columns_compared": 12
+        }
+      ]
+    },
+    {
+      "local_report": "output/native_migration_real_f5_brightness/report.json",
+      "report_sha256": "bd51bacb969485a247fb361d4a03a773f8b16a9ef95a8a14eb4c5431f212158e",
+      "input_sha256": "c8f3ba0e700e37ebc966436162bab021b7125705f2ddf2e5c1d93900bb2da397",
+      "runs": [
+        {
+          "name": "brightness_v3_reference",
+          "binary_sha256": "92b231866e187231a76fa5a18160ad190865c95bd82a39732ad1b2773b68231a",
+          "selected_yaml_sha256": "16610aaecc864ae2a255bd0718e0924f516ae45bcabcad03d52884d46f4f2e0e",
+          "output_csv_sha256": "1efe809ed9fe033501c2638538681cabf7d9eed97953bb9bab80243dce903a93",
+          "returncode": 0,
+          "worker_forward_calls": [],
+          "gt_reads": [],
+          "bridge": []
+        },
+        {
+          "name": "brightness_v3_studio",
+          "binary_sha256": "92b231866e187231a76fa5a18160ad190865c95bd82a39732ad1b2773b68231a",
+          "selected_yaml_sha256": "16610aaecc864ae2a255bd0718e0924f516ae45bcabcad03d52884d46f4f2e0e",
+          "output_csv_sha256": "1efe809ed9fe033501c2638538681cabf7d9eed97953bb9bab80243dce903a93",
+          "returncode": 0,
+          "worker_forward_calls": [],
+          "gt_reads": [],
+          "bridge": []
+        },
+        {
+          "name": "brightness_v3_rebuilt_experimental",
+          "binary_sha256": "db3f5f408bdcb33de2ca1da95633283f8b2bbfb5011154d8cd400c6adf29c372",
+          "selected_yaml_sha256": "16610aaecc864ae2a255bd0718e0924f516ae45bcabcad03d52884d46f4f2e0e",
+          "output_csv_sha256": "1efe809ed9fe033501c2638538681cabf7d9eed97953bb9bab80243dce903a93",
+          "returncode": 0,
+          "worker_forward_calls": [],
+          "gt_reads": [],
+          "bridge": []
+        }
+      ],
+      "comparisons": [
+        {
+          "preset": "brightness_v3",
+          "kind": "historical_pinned_migration",
+          "matches": true,
+          "differences": [],
+          "difference_count": 0,
+          "data_rows_compared": 14,
+          "columns_compared": 11
+        },
+        {
+          "preset": "brightness_v3",
+          "kind": "new_backend_evidence_only",
+          "matches": true,
+          "differences": [],
+          "difference_count": 0,
+          "data_rows_compared": 14,
+          "columns_compared": 11
+        }
+      ]
+    }
+  ],
+  "new_backend_and_ledger": {
+    "local_report": "output/native_platform_g2_real_f5/comparison.json",
+    "report_sha256": "032ce9b4b8f4a587dd613ee864a893e9a4d870a1c1a235a034153810d85b5ae4",
+    "comparison": {
+      "matches": true,
+      "differences": [],
+      "difference_count": 0,
+      "data_rows_compared": 10,
+      "columns_compared": 12
+    },
+    "model_forward_calls": 1,
+    "checkpoint_sha256": "3258c35b6b89acd3447f65e3817d512bf06e491857dc4fbbb317f5a49b6aacd0",
+    "status": "UNVERIFIED platform candidate; one frame equivalence only"
+  },
+  "hayes_source_run": {
+    "local_manifest": "output/standalone_hayes_pos1_f1f2_20261015/manifest.json",
+    "status": "complete",
+    "frames": [
+      1,
+      2
+    ],
+    "gt_reads": 0,
+    "events_sha256": "f317b3b48ab7139d54436d7f267a776efeba7fd86cffdbeea6102502ba844b37",
+    "lineage_sha256": "ab6ab450e036f58948980e0cc9d5a99e849ed0f066dc7b416a28339d4f6e7bf6"
+  },
+  "resource_audit": {
+    "presets": 7,
+    "hash_checks": 242,
+    "local_report": "output/standalone_audit/setup_resources_final.json",
+    "required_git_paths_checked": 107,
+    "ignored_required_git_paths": []
+  },
+  "focused_final_tests": {
+    "ui_replay_webgl_startup": {
+      "command": "PYTHONPATH=src:tests QT_QPA_PLATFORM=offscreen python -m unittest test_hayes_dispatch test_replay_display test_replay_responsiveness test_webgl_standalone test_startup_branding -q",
+      "interpreter": "existing napari Python 3.10 environment, GUI regression tests only",
+      "run": 48,
+      "passed": 46,
+      "skipped": 2,
+      "skip_reason": "Sandbox denies loopback socket binding",
+      "failed": 0
+    },
+    "movie_and_packaging": {
+      "command": "PYTHONPATH=src:tests python -m unittest test_movie_encoder test_standalone_packaging -q",
+      "interpreter": "isolated offline repaired T9 Python 3.12 environment",
+      "run": 16,
+      "passed": 16,
+      "failed": 0
+    },
+    "scope": "These are focused source tests, not a frozen application or Windows execution test. No aggregate training or experiment count is implied."
+  },
+  "release_blockers": [
+    "Windows compilation, DLL loading and actual G2 inference are unverified.",
+    "Frozen package was not produced: required PyInstaller, napari and imageio-ffmpeg unavailable in build interpreter, downloads failed DNS.",
+    "Source ML probe used an isolated offline repaired venv, not a clean release environment.",
+    "Distribution licenses, signing identities, Apple sandbox file access and store certification remain unresolved."
+  ],
+  "installed_app_replaced": false
+}

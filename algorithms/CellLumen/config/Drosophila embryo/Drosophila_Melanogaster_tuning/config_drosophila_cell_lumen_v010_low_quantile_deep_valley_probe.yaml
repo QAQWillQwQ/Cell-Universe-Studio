@@ -1,0 +1,22 @@
+base_config: config_drosophila_cell_lumen_v008_dim_complete_nms_probe.yaml
+
+# Experimental only; not a best config.
+# v009 proved that prefer-over-percentile returns before the existing low-rescue
+# stage, so this probe keeps one raw pass.  A low adaptive quantile admits dim
+# bodies, while an 18 px valley-aware envelope removes shallow within-body
+# texture without imposing a target count.
+
+cell_lumen:
+  seededWatershedSeedPercentile: 70.0
+  seededWatershedMaskPercentile: 50.0
+  seededWatershedSeedThresholdFloor: 0.008
+  seededWatershedMaskThresholdFloor: 0.002
+  seededWatershedMinSeedDistance: 18.0
+  seededWatershedCloseSeedMinDistance: 5.5
+  seededWatershedMinValleyDrop: 0.12
+  seededWatershedMaxGrowDistance: 16.0
+  seededWatershedCenterSeedBlend: 0.0
+  seededWatershedMinVoxels: 40
+
+  minComponentVoxels: 40
+  minBiologicalVoxelCount: 40

@@ -1,0 +1,11 @@
+# Pavac Pos1 watershed center control experiment.
+#
+# The inherited centroid refinement can average two nearby dim peaks into one
+# midpoint. This keeps watershed X and Y centers unchanged while retaining the
+# bidirectional image based Z correction for comparison.
+
+base_config: POS1_v021_bidirectional_z_refine_20260727.yaml
+
+cell_lumen:
+  finalLocalRefineBlend: 0.0
+  finalLocalRefineZBlend: 0.0

@@ -1,0 +1,10 @@
+base_config: PAVAC_v037_shape_stable_support_v008_directional_overlap20_20260801.yaml
+
+cell_lumen:
+  # This diagnostic samples one shared 0.25 noise step range. It records the
+  # same local connected component from permissive to strict thresholds so an
+  # adaptive selector can be designed from image evidence instead of frame IDs.
+  finalImageShapeSupportMinNoiseMultiplier: 0.75
+  finalImageShapeSupportMaxNoiseMultiplier: 4.50
+  finalImageShapeSupportThresholdSteps: 16
+  finalImageShapeSupportLevelDiagnosticsEnabled: true

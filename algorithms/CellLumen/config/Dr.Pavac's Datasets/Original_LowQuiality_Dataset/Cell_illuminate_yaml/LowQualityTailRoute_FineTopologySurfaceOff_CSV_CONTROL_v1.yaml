@@ -1,0 +1,10 @@
+# CSV invariance control for the original low-quality FineTopology route.
+#
+# This wrapper changes only Studio surface-display gates. Cell detection,
+# instance ownership and every image-evidence rule remain inherited unchanged.
+base_config: LowQualityTailRoute_FineTopologyContinuousBoundV3_EXPERIMENTAL_v1.yaml
+
+cell_lumen:
+  fineTopologySurfaceEnabled: false
+  fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled: false
+  fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled: false

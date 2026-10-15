@@ -1,0 +1,8 @@
+base_config: PAVAC_v037_shape_stable_support_v015_density_owned_valley_mutual_filter_20260801.yaml
+
+# Reuse exact image separation decisions made before final ellipsoid cleanup.
+# The earlier connected-body stage may prove a real pair either with broad
+# local peaks or with two independently owned peaks separated by a valley.
+# This contains no annotation, frame number, or expected cell count.
+cell_lumen:
+  finalMutualEllipsoidDuplicatePreserveConnectedBodyDistinctPeakPairs: true

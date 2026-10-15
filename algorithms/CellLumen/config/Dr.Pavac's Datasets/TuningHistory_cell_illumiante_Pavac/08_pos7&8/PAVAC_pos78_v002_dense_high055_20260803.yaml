@@ -1,0 +1,6 @@
+base_config: ../../Pos1/⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Stronger endpoint probe for the same continuous image-density adapter. This
+# remains an experiment until held-out Pavac and switch-off regressions pass.
+cell_lumen:
+  signalDensityHighFraction: 0.055

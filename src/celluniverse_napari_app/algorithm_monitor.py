@@ -20,10 +20,10 @@ from .io import load_tif, read_cells, read_gt, resolve_frame_tif
 
 
 PROJECT_ROOT = paths.project_root()
-DEFAULT_REAL_TIF_DIR = PROJECT_ROOT / "C++/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01"
+DEFAULT_REAL_TIF_DIR = paths.data_root()
 DEFAULT_GT_CSV = (
-    PROJECT_ROOT
-    / "C++/config/C.elegans developing embryo/C.elegans_initial/ground_truth/embryo_FixedGroundTruth.csv"
+    paths.cpp_root()
+    / "config/C.elegans developing embryo/C.elegans_initial/ground_truth/embryo_FixedGroundTruth.csv"
 )
 
 CACHE_VERSION = 3

@@ -1,0 +1,22 @@
+base_config: config_drosophila_cell_lumen_v007_raw_smoothed_valley_probe.yaml
+
+# Experimental only; not a best config.
+# Keep the raw-informed 2.4 px scale, admit dim local bodies with a lower
+# percentile, then suppress only nearby peaks whose connecting valley remains
+# shallow.  This is deliberately not capped to an expected cell/GT count.
+
+cell_lumen:
+  seededWatershedSeedPercentile: 85.0
+  seededWatershedMaskPercentile: 60.0
+  seededWatershedSeedThresholdFloor: 0.010
+  seededWatershedMaskThresholdFloor: 0.003
+  seededWatershedMinSeedDistance: 17.0
+  seededWatershedCloseSeedMinDistance: 5.5
+  seededWatershedMinValleyDrop: 0.10
+  seededWatershedMaxGrowDistance: 15.0
+  seededWatershedCenterSeedBlend: 0.25
+  seededWatershedMinVoxels: 50
+  seededWatershedMaxSeeds: 14000
+
+  minComponentVoxels: 50
+  minBiologicalVoxelCount: 50

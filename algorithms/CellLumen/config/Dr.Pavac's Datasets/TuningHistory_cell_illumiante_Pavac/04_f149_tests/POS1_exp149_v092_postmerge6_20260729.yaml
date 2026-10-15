@@ -1,0 +1,6 @@
+# Read-only-style parameter experiment derived from v092.
+# Preserve more close post-refine candidates without changing seed generation.
+base_config: ../03_f149_sequence/POS1_v092_dynamic_density_late_profile_20260729.yaml
+
+cell_lumen:
+  signalDensityDensePostRefineDuplicateMergeDistance: 6.0

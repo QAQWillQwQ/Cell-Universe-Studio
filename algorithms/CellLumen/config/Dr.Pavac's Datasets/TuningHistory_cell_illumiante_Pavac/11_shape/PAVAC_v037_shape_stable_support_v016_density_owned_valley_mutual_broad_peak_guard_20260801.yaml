@@ -1,0 +1,8 @@
+base_config: PAVAC_v037_shape_stable_support_v015_density_owned_valley_mutual_filter_20260801.yaml
+
+# Diagnostic only. A displaced candidate can place the second real image peak
+# just outside its current ellipsoid. This probe lets the established peak
+# separation, balance, and dark valley evidence protect such a pair without
+# requiring both peaks to remain inside the two provisional ellipsoids.
+cell_lumen:
+  finalMutualEllipsoidDuplicateDistinctPeakRequireOwnEllipsoidEnabled: false

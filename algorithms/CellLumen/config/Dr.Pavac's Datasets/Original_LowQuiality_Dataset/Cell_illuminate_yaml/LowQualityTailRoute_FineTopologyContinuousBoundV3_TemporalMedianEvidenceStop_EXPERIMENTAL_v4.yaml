@@ -1,0 +1,26 @@
+# Original low-quality image-only temporal rescue with natural evidence stop.
+#
+# Unlike the v3 recall-ceiling audit, this profile never publishes a fixed
+# top-N list. A proposal must own a distinct fine+coarse peak, remain in the
+# upper coarse-rank tail across neighboring normalized frames, have positive
+# robust raw support, and survive a per-frame median/MAD evidence cutoff.
+# Human centers, frame counts, dataset names, and annotations are never read.
+base_config: ./LowQualityTailRoute_FineTopologyContinuousBoundV3_TemporalMedianRecall_EXPERIMENTAL_v3.yaml
+
+cell_lumen:
+  finalTemporalMedianPeakRescueEvidenceFilterEnabled: true
+  # The legacy caps are ignored while evidence filtering is active. Zero is
+  # written here so run logs cannot be mistaken for fixed quota publication.
+  finalTemporalMedianPeakRescueMaxAdded: 0
+  finalTemporalMedianPeakRescueCoarseMaxAdded: 0
+  finalTemporalMedianPeakRescueCrossScaleMaxDistance: 18.0
+  finalTemporalMedianPeakRescueTemporalRankFraction: 0.03
+  finalTemporalMedianPeakRescueMinPersistentFrameFraction: 0.70
+  finalTemporalMedianPeakRescueExistingOwnershipDistance: 18.0
+  finalTemporalMedianPeakRescueCandidateCompetitionDistance: 24.0
+  finalTemporalMedianPeakRescueSupportThresholdFraction: 0.35
+  finalTemporalMedianPeakRescueAdaptiveScoreMadMultiplier: 2.5
+  finalTemporalMedianPeakRescueAdaptiveScoreMinPool: 8
+  # Diagnostic only: emits every candidate's first rejection reason and image
+  # evidence. It does not change the published candidates or their ordering.
+  finalTemporalMedianPeakRescueAuditCandidateLedger: true

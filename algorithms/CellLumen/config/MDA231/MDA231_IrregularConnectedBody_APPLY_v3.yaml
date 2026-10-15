@@ -1,0 +1,48 @@
+# MDA231 irregular connected-body reconciliation, apply v3 experiment.
+#
+# All decisions use only the current raw volume, watershed support and its
+# image-derived seeds. GT is deliberately absent from this runtime path and is
+# used only by the separate post-run evaluator. This remains experimental until
+# every representative and full-sequence regression has been checked.
+
+base_config: MDA231_IrregularConnectedBody_DIAGNOSTIC_v2.yaml
+
+cell_lumen:
+  # The hybrid must be both applied and selected. Without prefer-over-percentile
+  # the reconciler can report successful groups while bestCells still keeps the
+  # unrelated percentile pool.
+  seededWatershedEnabled: true
+  seededWatershedConnectedBasinMergeEnabled: false
+  seededWatershedPreferOverPercentile: true
+  irregularBodyReconcileEnabled: true
+  irregularBodyReconcileDiagnosticOnly: false
+  irregularBodyReconcileApply: true
+
+  # V3 keeps V2 available but removes its single-global-PCA hard gate for this
+  # profile. Local curved/branched paths are fused at group level. Existing V2
+  # continuity, valley and detour settings become soft evidence targets.
+  irregularBodyReconcileSoftEvidenceV3Enabled: true
+  irregularBodyReconcileSoftEvidenceQuantile: 0.20
+  irregularBodyReconcileSoftEvidenceMaxWeakBridgeFraction: 0.50
+  irregularBodyReconcileSoftEvidenceMaxWeakRunFraction: 0.40
+  irregularBodyReconcileSoftEvidenceMinSupportVoxelsPerTreeLength: 2.0
+  irregularBodyReconcileSoftEvidenceMinBoundingBoxOccupancy: 0.25
+  irregularBodyReconcileSoftEvidenceMinGroupScore: 0.96
+
+  # Persist only an actually applied merged body's exact watershed support.
+  # FineTopology consumes this versioned sidecar instead of clipping that body
+  # back into a PCA ellipsoid. Cells without accepted support keep the existing
+  # measured ellipsoid proposal, and the detector CSV stays unchanged.
+  irregularBodyReconcileSupportMaskSidecarEnabled: true
+  fineTopologyIrregularSupportSidecarEnabled: true
+  # Cells that were not part of an accepted connected merge keep the existing
+  # per-center FineTopology route. If its membrane gate is empty, preserve the
+  # center with the already available conservative geometry instead of making
+  # a high-count frame exit with code 1.
+  fineTopologyCandidateSafeGeometryFallbackEnabled: true
+  fineTopologyCandidateSafeGeometryFallbackScale: 0.60
+
+  # Frame-level no-miss guard inherited from diagnostic v1, repeated here so
+  # an apply experiment cannot silently loosen it through a future base edit.
+  irregularBodyReconcileMaxAppliedGroups: 32
+  irregularBodyReconcileMaxCenterReductionFraction: 0.25

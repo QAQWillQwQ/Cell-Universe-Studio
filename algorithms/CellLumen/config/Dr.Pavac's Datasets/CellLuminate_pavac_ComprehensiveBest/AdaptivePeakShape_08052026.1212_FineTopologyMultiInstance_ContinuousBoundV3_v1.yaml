@@ -1,0 +1,19 @@
+# Opt-in Pavac FineShape Continuous Bound Surface V3 wrapper.
+#
+# The proven detector YAML and V2 surface option remain unchanged. This file
+# enables only a late-frame weak center retry and a continuous display/export
+# mesh. Reconciliation stays diagnostic-only exactly as in the safe V1 base.
+base_config: "AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_SubvoxelSurfaceV2_v1.yaml"
+
+cell_lumen:
+  # Only a candidate rejected by the exact empty axial seed gate retries at the
+  # lower fraction. All other failures still stop the frame, while candidates
+  # that passed 0.30 keep their original evidence and output unchanged.
+  fineTopologyCandidateAxialSeedFallbackEnabled: true
+  fineTopologyCandidateAxialSeedFallbackFraction: 0.20
+
+  # V3 meshes the pre-bound TIFF evidence against the analytic rotated PCA
+  # surface. It changes only the derived triangle mesh and never rewrites the
+  # scientific instance labels, original detector CSV or ownership volume.
+  fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled: true
+

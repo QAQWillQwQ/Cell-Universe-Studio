@@ -1,0 +1,11 @@
+# Pavac Pos1 strict peak ownership cleanup experiment.
+#
+# The broad final merge peak guard was designed for a different clustering
+# stage and preserves too many duplicate basins here. This version requires a
+# stronger double peak, a deep valley, and no third candidate already owning
+# either measured peak before a close pair can bypass ellipsoid cleanup.
+
+base_config: POS1_v049_safe_complete_link_ellipsoid_cleanup_20260728.yaml
+
+cell_lumen:
+  finalMutualEllipsoidDuplicateMaxContainment: 0.90

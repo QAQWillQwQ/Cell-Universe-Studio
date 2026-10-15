@@ -1,0 +1,44 @@
+base_config: ⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Current best entry point for Pavac Pos7 and Pos8. It is stored beside the
+# earlier Pos1 milestone because this folder is the requested best YAML index.
+# It preserves the proven density valley base and enables the recall, density
+# protection, and rotated shape methods verified on all Pos7 and Pos8 GT frames.
+# Pos0 and Pos1 must keep using the earlier 08012026.2254 file because applying
+# these settings globally lost annotated centers in their compatibility run.
+# Every new method remains disabled by default in C++ and is enabled only here.
+cell_lumen:
+  seededWatershedFallbackWhenPercentileEmptyEnabled: true
+  signalDensityHighFraction: 0.057
+  signalDensityDisableLowRescueAtBlend: 0.94
+  signalDensityEnableFinalMutualEllipsoidDuplicateGuardsAtBlend: 2.0
+  signalDensityEnableFinalDominatedDuplicateFilterAtBlend: 2.0
+  signalDensityDisableFinalMutualEllipsoidDeepOverlapAtBlend: 2.0
+  signalDensityDisableFinalZProfileRescueAtBlend: 0.94
+  signalDensityDenseFinalDuplicateMergeDistance: 14.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 14.0
+  finalConnectedBodyMergeMaxCenterDistanceRatio: 1.0
+  finalConnectedBodyMergeMaxDirectionalDistanceRatio: 1.06
+  finalConnectedBodyMergeMinBridgeAreaToSeparationRatio: 0.06
+  finalConnectedBodyMergeMaxLowDensityFractionRatio: 3.0
+  signalDensityFinalConnectedBodyMergeAdaptationEnabled: true
+  signalDensityFinalConnectedBodyMergeMinRawDensityRatio: 1.5
+  signalDensityDenseFinalConnectedBodyMergeMaxDirectionalDistanceRatio: 0.75
+  finalZProfileRescueAddEnabled: true
+  finalZProfileRescueMinCells: -1
+  finalZProfileRescueMaxCells: -1
+  finalZProfileRescueMaxAdded: 4
+  finalZProfileRescueEvidenceBoostEnabled: false
+  finalZProfileRescuePeakPairEvidenceEnabled: true
+  finalZProfileRescuePeakPairMinSliceSeparation: 2
+  finalZProfileRescuePeakPairParentMaxOffsetSlices: 2.0
+  finalZProfileRescuePeakPairMinPeakBalance: 0.50
+  finalZProfileRescuePeakPairMinValleyProminence: 0.22
+  finalZProfileRescuePeakPairRefineXyEnabled: true
+  finalImageShapeStableSupportPcaEnabled: true
+  finalImageShapePcaDiagnosticsEnabled: true
+  finalImageShapePcaMinAdjacentEigenGapFraction: 0.10
+  finalImageShapePcaMinStableAxisDot: 0.94
+  finalImageShapePcaMinStableLevels: 3
+  finalImageShapeStableSupportPcaLongAxisFirstEnabled: true
+  finalImageShapePcaLongAxisMinStableLevelFraction: 0.666667

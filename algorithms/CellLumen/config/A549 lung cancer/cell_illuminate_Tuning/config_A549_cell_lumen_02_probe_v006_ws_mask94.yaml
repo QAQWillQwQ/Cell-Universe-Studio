@@ -1,0 +1,7 @@
+base_config: config_A549_cell_lumen_02_probe_v003_seeded_watershed_single_body.yaml
+
+# Mask-threshold sweep: retain the same single-marker watershed and change only
+# the permissive local-contrast body threshold.
+cell_lumen:
+  seededWatershedMaskPercentile: 94.0
+

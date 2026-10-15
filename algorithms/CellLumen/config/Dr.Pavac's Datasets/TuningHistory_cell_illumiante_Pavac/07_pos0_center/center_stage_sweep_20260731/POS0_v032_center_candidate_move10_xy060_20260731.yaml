@@ -1,0 +1,4 @@
+base_config: POS0_v030_center_candidate_move10_20260731.yaml
+
+cell_lumen:
+  finalLocalRefineBlend: 0.60

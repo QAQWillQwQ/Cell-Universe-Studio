@@ -1,0 +1,13 @@
+base_config: config_drosophila_cell_lumen_v010_low_quantile_deep_valley_probe.yaml
+
+# Experimental only; not a best config.
+# The p70 pass covers dim bodies but sigma 2.4 still leaves many within-nucleus
+# maxima.  Raw nuclei are visibly wider than that blur scale, so this probe
+# increases only the image-derived signal/background scales while preserving
+# the low quantile and valley-aware neighbor rule.
+
+cell_lumen:
+  seededWatershedSignalSigma: 3.5
+  seededWatershedBackgroundSigma: 10.5
+  seededWatershedMinSeedDistance: 18.0
+  seededWatershedMinValleyDrop: 0.10

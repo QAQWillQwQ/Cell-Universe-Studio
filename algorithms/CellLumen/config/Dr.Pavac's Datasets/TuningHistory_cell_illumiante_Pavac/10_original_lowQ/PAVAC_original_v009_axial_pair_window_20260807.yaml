@@ -1,0 +1,8 @@
+base_config: PAVAC_original_v008_z_profile_rescue_20260807.yaml
+
+# A merged parent center can lie halfway between two physically separated axial
+# peaks. Permit the parent peak search to reach that measured half separation;
+# keep a valley prominence above the strongest false pair seen in the audit.
+cell_lumen:
+  finalZProfileRescuePeakPairParentMaxOffsetSlices: 5.0
+  finalZProfileRescuePeakPairMinValleyProminence: 0.12

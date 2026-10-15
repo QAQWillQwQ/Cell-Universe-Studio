@@ -1,0 +1,12 @@
+# Pavac Pos1 seed anchored XY control with image based Z refinement.
+#
+# Watershed seeds preserve separated lateral maxima. The established
+# bidirectional column pass remains active to measure whether it improves or
+# damages the seed supplied axial coordinate.
+
+base_config: POS1_v033_wide_peak_guard_cluster12_20260727.yaml
+
+cell_lumen:
+  seededWatershedCenterSeedBlend: 1.0
+  finalLocalRefineBlend: 0.0
+  finalLocalRefineZBlend: 0.0

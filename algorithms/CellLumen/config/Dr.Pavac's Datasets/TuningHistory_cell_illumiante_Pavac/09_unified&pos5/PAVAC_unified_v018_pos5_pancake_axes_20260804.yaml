@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v016_pos5_valley_sheet_audit_20260804.yaml
+
+# A stable pancake normal is sufficient to admit the support, but its two
+# in-plane covariance axes are still measured separately. This keeps long
+# newly divided daughters elongated instead of turning them into round disks.
+cell_lumen:
+  finalImageShapePcaShortAxisPreserveInPlaneAxesEnabled: true

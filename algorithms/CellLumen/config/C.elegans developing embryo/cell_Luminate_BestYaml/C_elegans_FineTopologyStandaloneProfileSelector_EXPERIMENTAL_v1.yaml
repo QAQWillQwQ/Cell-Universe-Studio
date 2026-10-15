@@ -1,0 +1,68 @@
+# Experimental CE standalone runtime profile selector.
+#
+# The base keeps all existing center and FineTopology settings. This wrapper
+# only opts the one-frame --cell-lumen command into a strict two-pass route:
+# an output-free default-profile pilot, then one final run with the uniquely
+# matched authored profile. Other YAML files remain disabled by default.
+#
+# Every live input is measured from raw image intensity and pilot Cell Lumen
+# candidates. Dataset names, TIFF names, frame numbers, GT coordinates and GT
+# counts are not available to the selector. GT was used only after independent
+# proof runs to report missing/extra centers.
+base_config: "C_elegans_FineTopologySafeGeometryFallback_EXPERIMENTAL_v1.yaml"
+
+# The base wrapper has already been recursively expanded into a normal C++
+# config, so this final direct mapping is the legal opt-in consumed by
+# BaseConfig. The authored runtime profiles remain inherited unchanged.
+standalone_runtime_profile_selector:
+  enabled: true
+  min_raw_feature_rules: 1
+  min_pilot_feature_rules: 2
+  profiles:
+    - profile: F001_084_cell_lumen_v107_density_guarded_no_miss
+      features:
+        - feature: raw_normalized_tail_fraction_10
+          min: 0.0
+          max: 0.18
+        - feature: pilot_candidate_count
+          min: 0
+          max: 100
+        - feature: pilot_median_nn_physical
+          min: 0.0
+          max: 25.999999
+
+    - profile: F085_120_temporal_repair_verified
+      features:
+        - feature: raw_normalized_tail_fraction_10
+          min: 0.15
+          max: 0.20
+        - feature: pilot_candidate_count
+          min: 80
+          max: 158
+        - feature: pilot_median_nn_physical
+          min: 26.0
+          max: 50.0
+
+    - profile: F121_170_deterministic_split_verified
+      features:
+        - feature: raw_normalized_tail_fraction_10
+          min: 0.175
+          max: 0.24
+        - feature: pilot_candidate_count
+          min: 155
+          max: 296
+        - feature: pilot_median_nn_physical
+          min: 30.0
+          max: 50.0
+
+    - profile: F170_174_late_baseline_verified
+      features:
+        - feature: raw_normalized_tail_fraction_10
+          min: 0.215
+          max: 1.0
+        - feature: pilot_candidate_count
+          min: 297
+          max: 1000000000
+        - feature: pilot_median_nn_physical
+          min: 0.0
+          max: 31.5

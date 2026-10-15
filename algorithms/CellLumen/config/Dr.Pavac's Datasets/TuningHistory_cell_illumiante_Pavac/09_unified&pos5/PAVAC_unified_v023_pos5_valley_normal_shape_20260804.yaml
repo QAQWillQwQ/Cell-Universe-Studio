@@ -1,0 +1,12 @@
+base_config: PAVAC_unified_v022_pos5_peak_owned_centroids_20260804.yaml
+
+# The strict daughter pair already has independent peak and saddle evidence.
+# Search nearby 3D directions for its deepest balanced two-lobe profile, then
+# measure each short radius at the same relative half-prominence boundary.
+cell_lumen:
+  finalImageShapeVerifiedPairValleyAxisEnabled: true
+  finalImageShapeVerifiedPairValleyAxisMaxAngleDegrees: 50.0
+  finalImageShapeVerifiedPairValleyAxisHalfProminenceFraction: 0.55
+  finalImageShapeVerifiedPairValleyAxisSearchRadiusScale: 1.60
+  finalImageShapeVerifiedPairValleyAxisMinDropFraction: 0.20
+  finalImageShapeVerifiedPairValleyAxisMinPeakBalance: 0.35

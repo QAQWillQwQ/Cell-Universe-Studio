@@ -1,0 +1,48 @@
+# Final Cell illuminate configuration for Dr. Pavac Pos1.
+#
+# CellLumen reads only the TIFF and this YAML during detection. Manual CSV
+# files were used only after each run to measure center and radius error.
+# Their coordinates and radii never enter the detection process.
+#
+# This file keeps the validated sparse settings for early frames. It gradually
+# changes existing size and merge parameters only when the measured bright
+# voxel fraction shows that the frame has become dense. The known empty right
+# half is removed at the final output stage.
+
+base_config: POS1_best_20260726_194748.yaml
+
+cell_lumen:
+  maxOutputCenterX: 500.0
+
+  signalDensityAdaptationEnabled: true
+  signalDensityIntensityThreshold: 70.0
+  signalDensityLowFraction: 0.020
+  signalDensityHighFraction: 0.070
+  signalDensityDenseMinVoxels: 800
+  signalDensityDenseLowRescueMaxAdded: 200
+  signalDensityDenseLowRescueMinDistance: 12.0
+  signalDensityDenseLowRescueClusterDistance: 12.0
+  signalDensityDenseFinalDuplicateMergeDistance: 12.0
+  signalDensityDenseFinalLocalRefineRadius: 14.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 12.0
+  signalDensityDenseClusterCollapseLinkDistance: 12.0
+  signalDensityDisableLowRescueAtBlend: 0.25
+  signalDensityDisableBrightPairRescueAtBlend: 0.25
+  signalDensityDisableClusterCollapseAtBlend: 0.25
+
+  # The late axial merge remains an experiment because no independent late
+  # ground truth is available to prove that close bright and dim pairs are one
+  # cell. Keeping it off protects real cells from an unsupported merge.
+  finalAxialDuplicateMergeEnabled: false
+
+  # This pass runs after the center list is final and changes only the three
+  # radii. The Z value comes from the Pos1 voxel spacing in the dataset XML.
+  finalImageShapeRefineEnabled: true
+  finalImageShapeOutputVoxelZScale: 4.0
+  finalImageShapeMaskRadiusScale: 1.15
+  finalImageShapeThresholdQuantile: 0.35
+  finalImageShapeWeightExponent: 1.0
+  finalImageShapeRadiusSigmaScale: 2.20
+  finalImageShapeMinVoxels: 50
+  finalImageShapeMinRadiusRatio: 0.30
+  finalImageShapeMaxRadiusRatio: 1.05

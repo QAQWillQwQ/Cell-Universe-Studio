@@ -1,0 +1,12 @@
+# Permit two independently supported Biohub peaks to coexist at closer physical
+# separation.  The inherited C. elegans settings make minValleyDrop=1.0 on a
+# normalized [0,1] contrast map, which behaves almost like a hard 20-pixel NMS.
+# This child profile keeps a hard 6-pixel exclusion but accepts peaks between 6
+# and 14 equivalent-XY pixels when a measurable valley separates them.
+base_config: ../../BIOHUB_KAGGLE_SHADOW_BASELINE.yaml
+
+cell_lumen:
+  seededWatershedMinSeedDistance: 14.0
+  seededWatershedCloseSeedMinDistance: 6.0
+  seededWatershedMinValleyDrop: 0.05
+  seededWatershedMaxSeeds: 3000

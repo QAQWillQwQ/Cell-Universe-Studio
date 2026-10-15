@@ -1,0 +1,6 @@
+base_config: ../../Pos1/⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Intermediate occupancy endpoint probe. This measures whether a broad range,
+# rather than a single tuned endpoint, can recover dense weak cells.
+cell_lumen:
+  signalDensityHighFraction: 0.058

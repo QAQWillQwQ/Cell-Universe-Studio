@@ -1,0 +1,9 @@
+base_config: "/Volumes/T9/🦠Cell Universe/🟣Output/⚡️CellLumen_AllRun🧪/❇️Pavac_Dataset/Diagnostics/20260821_unified_stage_v2_all_gt_regression/frozen/UnifiedPixelDispatch_STAGE_v2.yaml"
+cell_lumen:
+  # Applies only when the configured output ROI reaches an acquisition edge
+  # and that edge remains statistically continuous with its neighboring band.
+  # Full-width SPIMA keeps the historical PAVAC thresholds.
+  seededWatershedCropContextAdaptationEnabled: true
+  seededWatershedCropContextNormalizerQuantile: 0.9890
+  seededWatershedCropContextMaskPercentile: 88.0
+  seededWatershedCropContextMinEdgeContinuity: 0.80

@@ -1,0 +1,7 @@
+base_config: config_A549_cell_lumen_02_candidate_v009_ws_body_prior_no_z_offset.yaml
+
+# Center-estimator sweep: equal blend of contrast-weighted and geometric mask
+# centroids, retaining the same marker, mask, and body-size prior.
+cell_lumen:
+  geometricCenterBlend: 0.5
+

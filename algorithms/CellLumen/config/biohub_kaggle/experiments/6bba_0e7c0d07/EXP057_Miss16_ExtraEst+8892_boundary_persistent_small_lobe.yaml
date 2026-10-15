@@ -1,0 +1,16 @@
+# Sample-only boundary persistence rescue for Biohub sample 6bba_0e7c0d07.
+#
+# A cropped nucleus can expose fewer than 300 foreground voxels even when its
+# center remains temporally supported. This exception does not relax the
+# global component floor: it accepts only lateral-boundary lobes with a
+# conservative size/intensity margin, physical uncovered extent, two-sided
+# support, and mixed lobe/baseline evidence. GEFF is never used by inference.
+base_config: EXP054_Miss18_ExtraEst+8621_foreground7_pruned_branch.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  boundary_small_component_rescue_enabled: true
+  boundary_small_component_minimum_voxels: 32
+  boundary_small_component_maximum_lateral_distance_um: 8.0
+  boundary_small_component_minimum_mean_intensity: 1000.0
+  boundary_small_component_minimum_uncovered_extent_um: 8.0
+  boundary_small_component_require_mixed_temporal_support: true

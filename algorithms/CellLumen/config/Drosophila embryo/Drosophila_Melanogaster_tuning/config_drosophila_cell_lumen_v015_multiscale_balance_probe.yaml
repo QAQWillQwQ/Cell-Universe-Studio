@@ -1,0 +1,11 @@
+base_config: config_drosophila_cell_lumen_v010_low_quantile_deep_valley_probe.yaml
+
+# Experimental only; not a best config.
+# Retain finer evidence for dim/small nuclei, but widen the shallow-valley NMS
+# envelope.  Deep valleys still preserve tightly packed neighboring nuclei.
+
+cell_lumen:
+  seededWatershedSignalSigma: 2.7
+  seededWatershedBackgroundSigma: 9.0
+  seededWatershedMinSeedDistance: 20.0
+  seededWatershedMinValleyDrop: 0.15

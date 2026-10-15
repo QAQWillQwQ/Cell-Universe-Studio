@@ -1,0 +1,15 @@
+base_config: config_A549_cell_lumen_02_candidate_v009_ws_body_prior_no_z_offset.yaml
+
+# A549 sequence 02 candidate v014: preserve the coordinate-specific manual
+# ellipsoid axes.  The supplied manual row has a/x=52.131, b/y=58.0 and
+# c/scaled-z=33.6 at zero rotation.  Earlier candidates silently sorted the
+# equatorial axes, which preserved volume but inflated x and shrank y.
+cell_lumen:
+  preserveOutputXyRadiusOrderEnabled: true
+  minOutputMajorRadius: 52.131
+  maxOutputMajorRadius: 52.131
+  minOutputBRadius: 58.0
+  maxOutputBRadius: 58.0
+  minOutputMinorRadius: 33.6
+  maxOutputMinorRadius: 33.6
+

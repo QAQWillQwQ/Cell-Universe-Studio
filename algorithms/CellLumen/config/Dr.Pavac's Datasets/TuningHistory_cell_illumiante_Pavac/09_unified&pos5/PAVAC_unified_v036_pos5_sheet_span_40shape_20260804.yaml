@@ -1,0 +1,5 @@
+base_config: PAVAC_unified_v034_pos5_sheet_span_normal_20260804.yaml
+
+# Broader relative-isophote comparison for the same image-derived slit normal.
+cell_lumen:
+  finalImageShapeVerifiedPairValleyAxisHalfProminenceFraction: 0.40

@@ -1,0 +1,19 @@
+# Pavac Pos1 size normalized duplicate cleanup experiment.
+#
+# The remaining false centers are mostly repeated brightness basins inside a
+# fitted real cell. Mutual ellipsoid containment scales the cleanup distance by
+# each measured cell body instead of using one fixed pixel distance across all
+# embryo stages. The filter keeps the strongest candidate and never performs a
+# transitive cluster merge, which prevents one weak bridge from joining two
+# nearby real cells.
+
+base_config: POS1_v045_density_gated_artifact_filter_20260727.yaml
+
+cell_lumen:
+  finalMutualEllipsoidDuplicateFilterEnabled: true
+  finalMutualEllipsoidDuplicateMaxContainment: 0.90
+  finalMutualEllipsoidDuplicateOutputVoxelZScale: 4.0
+  # Preserve the exact first experiment. The safer complete link and image
+  # peak protections are evaluated separately in the next tuning file.
+  finalMutualEllipsoidDuplicateCompleteLinkEnabled: false
+  finalMutualEllipsoidDuplicateDistinctPeakGuardEnabled: false

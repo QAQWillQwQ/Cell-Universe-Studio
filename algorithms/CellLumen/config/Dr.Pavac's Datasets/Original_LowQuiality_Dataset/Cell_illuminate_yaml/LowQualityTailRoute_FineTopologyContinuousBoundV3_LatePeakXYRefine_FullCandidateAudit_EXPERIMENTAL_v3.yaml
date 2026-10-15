@@ -1,0 +1,14 @@
+# Offline candidate upper-bound companion for the repaired Original route.
+#
+# This deliberately high-extra audit keeps every single-layer percentile
+# proposal that is spatially distinct from an existing center. It consumes
+# only TIFF evidence; human annotations remain confined to the later validator.
+# The production V2 profile stays unchanged while we determine whether recall
+# is limited by proposal generation or by the normal consensus gate.
+base_config: ./LowQualityTailRoute_FineTopologyContinuousBoundV3_LatePeakXYRefine_EXPERIMENTAL_v2.yaml
+
+cell_lumen:
+  adaptiveAcquisitionBoundaryPercentileConsensusMinSupport: 1
+  adaptiveAcquisitionBoundaryPercentileConsensusClusterDistance: 8.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMinCenterDistance: 7.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMaxAdded: 1000

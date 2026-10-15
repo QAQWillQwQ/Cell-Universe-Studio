@@ -1,0 +1,5 @@
+# Higher-recall rescue control with identical guarded cleanup.
+base_config: POS1_exp149_v105_lowrescue_addonly_d6m30_20260729.yaml
+
+cell_lumen:
+  signalDensityDensePostRefineDuplicateMergeDistance: 10.0

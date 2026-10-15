@@ -1,0 +1,11 @@
+# Pavac Pos1 conservative candidate cleanup experiment.
+#
+# The previous experiment keeps every image supported candidate. This variant
+# restores the existing short cluster cleanup to measure how many duplicate
+# candidates it removes before the new peak valley guard is available.
+
+base_config: POS1_v017_conservative_image_recall_20260727.yaml
+
+cell_lumen:
+  finalClusterCentroidCollapseEnabled: true
+  finalClusterCentroidCollapseLinkDistance: 12.0

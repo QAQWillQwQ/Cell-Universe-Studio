@@ -1,0 +1,19 @@
+# Frame 149 dense seed spacing continuation test.
+#
+# This aggressive diagnostic measures the recall ceiling before the configured
+# maximum seed count. It is not a proposed sparse frame setting.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  minTop10MinusShell: -1.0
+  minMeanMinusShell: -1000000.0
+  seededWatershedMinSeedDistance: 9.0
+  seededWatershedCloseSeedMinDistance: 4.5
+  seededWatershedMinValleyDrop: 0.5
+  signalDensityDenseFinalDuplicateMergeDistance: 8.0
+  signalDensityDenseFinalLocalRefineRadius: 10.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 8.0
+  finalLocalRefineZBlend: 0.75
+  finalImageShapeRadiusSigmaScale: 1.6

@@ -1,0 +1,7 @@
+base_config: PAVAC_pos78_v016_dense_high057_low_rescue_off_only_20260803.yaml
+
+# Cleanup probe requested after v016 reached complete recall. The existing
+# independent peak/valley guard may veto merges between genuine close cells.
+cell_lumen:
+  signalDensityDenseFinalDuplicateMergeDistance: 14.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 14.0

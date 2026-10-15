@@ -1,0 +1,24 @@
+base_config: ../A549_cell_illuminate_Best_20260723.yaml
+
+# A549 sequence 02 AutoShape probe v018.
+#
+# The frozen parent is retained only to keep the already validated count and
+# center detector identical while this probe isolates shape estimation. Unlike
+# that demonstration configuration, this file explicitly removes every fixed
+# output radius. The new default-off AutoBodyShape branch derives axis ratios
+# from local-contrast weighted basin moments and derives their common scale from
+# the measured foreground volume. The manual CSV is evaluation-only and is not
+# passed to Cell Lumen at runtime.
+cell_lumen:
+  seededWatershedAutoBodyShapeEnabled: true
+  seededWatershedAutoBodyShapeMinVoxels: 1000
+
+  # Disable the historical exact manual-size clamps. AutoBodyShape writes the
+  # image-derived radii after the legacy fallback estimate, so no dataset-sized
+  # minimum, maximum, or scale is used by the selected path.
+  minOutputMajorRadius: -1.0
+  maxOutputMajorRadius: -1.0
+  minOutputBRadius: -1.0
+  maxOutputBRadius: -1.0
+  minOutputMinorRadius: -1.0
+  maxOutputMinorRadius: -1.0

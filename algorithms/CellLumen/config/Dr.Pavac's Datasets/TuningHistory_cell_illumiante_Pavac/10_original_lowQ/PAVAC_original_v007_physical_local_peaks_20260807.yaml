@@ -1,0 +1,13 @@
+base_config: PAVAC_original_v006_adaptive_boundary_20260807.yaml
+
+# Connected high intensity islands can still contain two axial maxima. Audit
+# the existing physical 3D local maximum path without changing its default.
+cell_lumen:
+  localMaxSeedEnabled: true
+  localMaxSeedMinStrongSeedCount: 1
+  localMaxSeedMinDistance: 18.0
+  localMaxSeedMaxPerFrameFactor: 2.5
+  seedMergeUseScaledZ: true
+  seededSplitUseScaled3DSeparation: true
+  seededSplitMinScaled3DSeparation: 24.0
+  seededSplitMinScaledZSeparation: 18.0

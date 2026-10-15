@@ -1,0 +1,6 @@
+base_config: POS0_v014_center_z_bounded_move14_20260731.yaml
+
+# Isolate the corrected density-band scale from the local-XY blend change.
+cell_lumen:
+  finalConnectedBodyMergeVetoMinRawDensityRatio: 1.0
+  finalConnectedBodyMergeVetoMaxRawDensityRatio: 1.5

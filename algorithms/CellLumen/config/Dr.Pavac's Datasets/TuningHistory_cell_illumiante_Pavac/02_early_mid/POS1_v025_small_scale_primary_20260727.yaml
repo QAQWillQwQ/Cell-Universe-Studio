@@ -1,0 +1,10 @@
+# Pavac Pos1 small scale detector experiment.
+#
+# A narrower signal blur should retain two nearby dim peaks that the inherited
+# four pixel blur joins together. This temporary full pass measures the center
+# quality before the scale is added as a recall only second pass.
+
+base_config: POS1_v021_bidirectional_z_refine_20260727.yaml
+
+cell_lumen:
+  seededWatershedSignalSigma: 1.7

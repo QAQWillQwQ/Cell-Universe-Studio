@@ -1,0 +1,9 @@
+base_config: POS0_v028_center_density300_bounded_z_up_to100_20260731.yaml
+
+# Include the f55 moderate-occupancy image regime (measured ratio 0.926) as
+# well as f86 (1.244).  The owned-peak valley/separation test still decides
+# per pair; this density band only enables that image evidence.  Dense f107
+# (1.802) keeps the established merge path.
+cell_lumen:
+  finalConnectedBodyMergeVetoMinRawDensityRatio: 0.85
+  finalConnectedBodyMergeVetoMaxRawDensityRatio: 1.50

@@ -1,0 +1,40 @@
+# Best high-recall candidate configuration calibrated for Biohub sample
+# 6bba_0c7fa718. This production entry depends only on the shared Biohub
+# baseline; all selected experiment overrides are repeated here explicitly so
+# archived experiment YAMLs can be renamed without changing production use.
+base_config: ../../BIOHUB_KAGGLE_SHADOW_BASELINE.yaml
+
+cell_lumen:
+  rejectTinyBrightArtifacts: false
+  seededWatershedSeedPercentile: 70.0
+  seededWatershedCenterSeedBlend: 0.0
+  seededWatershedIncludeLateralBoundaryPeaksEnabled: true
+
+biohub_temporal_peak_rescue:
+  enabled: true
+  small_sigma_zyx: [0.6153846154, 2.4615384615, 2.4615384615]
+  background_sigma_zyx: [0.9846153846, 3.9384615385, 3.9384615385]
+  local_max_radius_um: 1.0
+  nms_radius_um: 1.0
+  minimum_raw_percentile: 0.0
+  minimum_response_percentile: 50.0
+  novelty_before_peak_limit: true
+  output_dedup_radius_um: 1.0
+
+biohub_temporal_motion_rescue:
+  enabled: true
+  max_acceleration_residual_um: 2.5
+  maximum_response_rank: 150
+  component_quota_per_baseline: 1.5
+
+biohub_temporal_foreground_lobe_rescue:
+  enabled: true
+  output_minimum_component_voxels: 100
+  output_maximum_component_voxels: 250
+  minimum_mean_intensity: 250.0
+  maximum_uncovered_extent_um: 10.0
+  temporal_radius_um: 5.5
+  require_baseline_neighbor: true
+
+biohub_temporal_dropout_peak_rescue:
+  enabled: true

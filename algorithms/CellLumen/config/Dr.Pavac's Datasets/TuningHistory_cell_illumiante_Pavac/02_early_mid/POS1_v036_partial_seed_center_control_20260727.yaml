@@ -1,0 +1,13 @@
+# Pavac Pos1 partial watershed seed center control.
+#
+# Most center weight comes from the compact seed while a small image centroid
+# contribution keeps broad single cells stable. The later Z column average is
+# disabled so it cannot mix neighboring axial lobes.
+
+base_config: POS1_v033_wide_peak_guard_cluster12_20260727.yaml
+
+cell_lumen:
+  seededWatershedCenterSeedBlend: 0.8
+  finalLocalRefineBlend: 0.25
+  finalLocalRefineZBlend: 0.0
+  finalZColumnRefineEnabled: false

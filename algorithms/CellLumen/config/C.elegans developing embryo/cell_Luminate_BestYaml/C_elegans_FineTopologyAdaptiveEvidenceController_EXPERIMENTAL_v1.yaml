@@ -1,0 +1,24 @@
+# Experimental C. elegans candidate-local evidence controller wrapper.
+#
+# The inherited center detector remains unchanged. FineTopology first creates
+# the normal measured proposal for every center, then relaxes only a proposal
+# proven underfilled relative to its own rotated PCA prior. Decisions use no
+# dataset name, SEG image or center GT. A failed/unsafe trial always returns to
+# the inherited proposal, so detector candidates cannot be removed here.
+base_config: "C_elegans_FineTopologySafeGeometryFallback_EXPERIMENTAL_v1.yaml"
+
+fine_topology:
+  # A modestly wider PCA safety envelope lets measured evidence, rather than a
+  # hard ellipsoid crop, decide more of the CE cell boundary. This remains in
+  # the new experimental wrapper and does not change the inherited CE YAML.
+  fineTopologyShrinkableEllipsoidUpperBoundScale: 1.20
+
+  # The percentile ladder is authored in code and finite. These dimensionless
+  # guards decide how far each candidate may descend, then run a final global
+  # overlap QA so simultaneous neighboring expansions can be rolled back.
+  fineTopologyCandidateAdaptiveEvidenceControllerEnabled: true
+  fineTopologyCandidateAdaptiveEvidenceTargetPriorOccupancy: 0.75
+  fineTopologyCandidateAdaptiveEvidenceMinOccupancyGain: 0.03
+  fineTopologyCandidateAdaptiveEvidenceMaxShellLeakage: 0.95
+  fineTopologyCandidateAdaptiveEvidenceMinInteriorContrastSupport: 0.05
+  fineTopologyCandidateAdaptiveEvidenceMaxAddedNeighborOverlap: 0.35

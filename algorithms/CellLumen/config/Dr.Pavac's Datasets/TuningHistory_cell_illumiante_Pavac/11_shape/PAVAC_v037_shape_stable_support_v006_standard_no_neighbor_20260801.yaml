@@ -1,0 +1,6 @@
+base_config: PAVAC_v037_shape_stable_support_v004_overlap20_20260801.yaml
+
+# Diagnostic only. This isolates the stable connected support from the final
+# neighbor overlap guard so late dense cells are not blamed on the wrong stage.
+cell_lumen:
+  finalImageShapeNeighborConstraintEnabled: false

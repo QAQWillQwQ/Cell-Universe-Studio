@@ -1,0 +1,6 @@
+base_config: POS0_v017_center_anchor_no_lowrescue_average_20260731.yaml
+
+# Keep 30% of the 3D watershed XY anchor when fitting the local bright core.
+# The separately configured Z blend remains density-adaptive.
+cell_lumen:
+  finalLocalRefineBlend: 0.70

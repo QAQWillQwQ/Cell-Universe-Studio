@@ -1,0 +1,3 @@
+base_config: PAVAC_original_v016_full_z_center_range_20260807.yaml
+cell_lumen:
+  percentiles: [98.0]

@@ -1,0 +1,126 @@
+# Standalone final candidate-pipeline entry for Biohub sample 6bba_0e7c0d07.
+#
+# Development YAMLs under ../../experiments/6bba_0e7c0d07 are retained only as
+# immutable experiment history. The production runner reads every active
+# branch setting from this file; no probe YAML is a frozen final dependency.
+# GEFF is optional downstream evaluation input and is never used by inference.
+
+biohub_candidate_pipeline:
+  schema: biohub_candidate_pipeline_v1
+  enabled: true
+  sample_name: 6bba_0e7c0d07
+  frame_interval: [0, 99]
+
+  upstream_inputs:
+    shadow_candidate_kind: cell_lumen_shadow
+    base_candidate_kind: temporal_motion_candidate_cells
+    note: >-
+      Supply the frozen shadow and temporal-motion roots on the runner command
+      line. They remain read-only and are never overwritten.
+
+  foreground_branches:
+    - name: foreground4_pruned
+      expected_candidate_count: 44965
+      settings:
+        enabled: true
+        baseline_coverage_radius_um: 4.0
+        minimum_component_voxels: 12
+        maximum_component_voxels: 200000
+        output_minimum_component_voxels: 1000
+        output_maximum_component_voxels: 4000
+        output_minimum_baseline_distance_um: 0.0
+        minimum_mean_intensity: 250.0
+        maximum_uncovered_extent_um: 40.0
+        center_weight_floor: 1.0
+        multi_center_enabled: true
+        multi_center_minimum_component_voxels: 12
+        multi_center_cover_radius_um: 5.0
+        multi_center_max_centers_per_component: 64
+        temporal_radius_um: 7.0
+        minimum_supported_sides: 2
+        require_foreground_lobe_neighbor: false
+        require_baseline_neighbor: false
+        boundary_small_component_rescue_enabled: false
+        boundary_small_component_minimum_voxels: 1
+        boundary_small_component_maximum_lateral_distance_um: 0.0
+        boundary_small_component_minimum_mean_intensity: 0.0
+        boundary_small_component_minimum_uncovered_extent_um: 0.0
+        boundary_small_component_require_mixed_temporal_support: false
+        output_dedup_radius_um: 2.0
+        max_lobes_per_frame: 2000
+        default_radius_voxels: 8.0
+
+    - name: boundary_persistent_foreground7
+      expected_candidate_count: 31359
+      settings:
+        enabled: true
+        baseline_coverage_radius_um: 7.0
+        minimum_component_voxels: 12
+        maximum_component_voxels: 200000
+        output_minimum_component_voxels: 300
+        output_maximum_component_voxels: 2000
+        output_minimum_baseline_distance_um: 0.0
+        minimum_mean_intensity: 250.0
+        maximum_uncovered_extent_um: 40.0
+        center_weight_floor: 1.0
+        multi_center_enabled: true
+        multi_center_minimum_component_voxels: 12
+        multi_center_cover_radius_um: 5.0
+        multi_center_max_centers_per_component: 12
+        temporal_radius_um: 7.0
+        minimum_supported_sides: 2
+        require_foreground_lobe_neighbor: false
+        require_baseline_neighbor: false
+        boundary_small_component_rescue_enabled: true
+        boundary_small_component_minimum_voxels: 32
+        boundary_small_component_maximum_lateral_distance_um: 8.0
+        boundary_small_component_minimum_mean_intensity: 1000.0
+        boundary_small_component_minimum_uncovered_extent_um: 8.0
+        boundary_small_component_require_mixed_temporal_support: true
+        output_dedup_radius_um: 2.0
+        max_lobes_per_frame: 2000
+        default_radius_voxels: 8.0
+
+  merge:
+    source_precedence:
+      - foreground4_pruned
+      - boundary_persistent_foreground7
+    dedup_radius_um: 0.5
+    expected_candidate_count: 48869
+
+  final_temporal_geometry:
+    expected_added_candidate_count: 9095
+    expected_candidate_count: 57964
+    settings:
+      enabled: true
+      midpoint_enabled: true
+      one_sided_extrapolation_enabled: true
+      midpoint_neighbors: 5
+      tracklet_neighbors: 3
+      max_motion_per_frame_um: 10.0
+      max_motion_residual_um: 2.0
+      prediction_novelty_radius_um: 4.0
+      maximum_prediction_to_foreground_um: 7.0
+      project_near_boundary_predictions: true
+      maximum_boundary_projection_um: 1.0
+      output_dedup_radius_um: 2.0
+      default_radius_voxels: 8.0
+
+  frozen_audit:
+    sparse_geff_centers: 209
+    matched_sparse_geff_centers: 209
+    unmatched_sparse_geff_centers: 0
+    sparse_geff_recall: 1.0
+    official_match_radius_um: 7.0
+    estimated_number_of_nodes: 22467
+    candidate_minus_estimate: 35497
+    candidate_to_estimate_ratio: 2.5799617216361774
+    location_independent_candidate_sha256: 18fd5c685d33d5161acfecd1baaff9d8a41664c4446878ce9e0b5d27862276c9
+    reproduced_by_experiments: [59, 63]
+
+  ground_truth_used_for_inference: false
+  legacy_outputs_modified: false
+  important_limitation: >-
+    These are high-recall, mutually competing candidate hypotheses. They are
+    not the final Kaggle node set; temporal graph or ILP selection must reduce
+    the pool before submission.

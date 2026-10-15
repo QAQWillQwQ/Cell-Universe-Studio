@@ -85,7 +85,7 @@ class StartupBrandingTests(unittest.TestCase):
         self.assertIn('LAUNCHER_SCRIPT="${RESOURCES_DIR}/launcher.zsh"', script)
         self.assertIn('cp "${LAUNCHER}" "${helper_launcher}"', script)
         self.assertIn('grep -q "Mach-O"', script)
-        self.assertIn('xattr -cr "${BUNDLE_DIR}"', script)
+        self.assertIn('clear_bundle_metadata "${BUNDLE_DIR}"', script)
         self.assertIn("_NSGetExecutablePath", launcher_source)
         self.assertIn('Resources/launcher.zsh', launcher_source)
 

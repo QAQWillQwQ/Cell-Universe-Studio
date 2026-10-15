@@ -1,0 +1,20 @@
+# Frame 149 dense local brightness neighborhood isolation test.
+#
+# This combines a smaller radius with the high local quantile and half Z shift
+# so each candidate sees less brightness from adjacent dense cells.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  minTop10MinusShell: -1.0
+  minMeanMinusShell: -1000000.0
+  seededWatershedMinSeedDistance: 12.0
+  seededWatershedCloseSeedMinDistance: 6.0
+  seededWatershedMinValleyDrop: 0.5
+  signalDensityDenseFinalDuplicateMergeDistance: 8.0
+  signalDensityDenseFinalLocalRefineRadius: 8.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 8.0
+  finalLocalRefineQuantile: 0.85
+  finalLocalRefineZBlend: 0.5
+  finalImageShapeRadiusSigmaScale: 1.6

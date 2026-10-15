@@ -1,0 +1,14 @@
+{
+  "schema": "cell_genesis_release_gates_v1",
+  "artifact_sha256": null,
+  "licenses_reviewed": false,
+  "model_distribution_rights_reviewed": false,
+  "clean_macos_detection_and_replay_passed": false,
+  "clean_windows_detection_and_replay_passed": false,
+  "all_yaml_backends_validated": false,
+  "signed_with_distribution_identity": false,
+  "mac_sandbox_file_bookmarks_and_helpers_passed": false,
+  "mac_privacy_manifest_reviewed": false,
+  "windows_app_certification_kit_passed": false,
+  "notes": "This is a checklist template, not validation evidence. Each true value requires a saved receipt tied to the artifact."
+}

@@ -1,0 +1,7 @@
+base_config: ../../Pos1/⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Mechanism-isolation probe: retain image-only low-threshold rescue candidates
+# but do not replace every primary watershed center with a weighted average of
+# all rescue basins inside the broad refinement radius.
+cell_lumen:
+  seededWatershedLowRescueRefineEnabled: false

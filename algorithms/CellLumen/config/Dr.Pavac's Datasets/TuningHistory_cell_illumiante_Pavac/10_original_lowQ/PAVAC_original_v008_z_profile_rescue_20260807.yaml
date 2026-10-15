@@ -1,0 +1,6 @@
+base_config: PAVAC_original_v006_adaptive_boundary_20260807.yaml
+
+# Keep the existing axial peak-pair evidence available when a high raw
+# baseline falsely classifies a sparse low-quality frame as fully dense.
+cell_lumen:
+  signalDensityDisableFinalZProfileRescueAtBlend: 2.0

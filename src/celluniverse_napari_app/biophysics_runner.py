@@ -379,7 +379,11 @@ def main() -> int:
     pending_script = scripts / "run_cell_lumen_pending_repair_audit.py"
     exporter = scripts / "export_fine_shape_masks_from_cells.py"
     script_adapter = Path(__file__).with_name("biophysics_script_adapter.py")
-    for required in (rolling_script, pending_script, exporter, script_adapter, args.binary):
+    frozen = bool(getattr(sys, "frozen", False))
+    required_files = (rolling_script, pending_script, exporter, args.binary)
+    if not frozen:
+        required_files += (script_adapter,)
+    for required in required_files:
         if not required.exists():
             raise FileNotFoundError(required)
 
@@ -404,7 +408,7 @@ def main() -> int:
     )
     rolling_command = [
         sys.executable,
-        str(script_adapter),
+        "--studio-biophysics-adapter" if frozen else str(script_adapter),
         "--workspace-root",
         str(work_root),
         "--script",
@@ -438,7 +442,7 @@ def main() -> int:
     baseline_dir = work_root / rolling_name
     pending_command = [
         sys.executable,
-        str(script_adapter),
+        "--studio-biophysics-adapter" if frozen else str(script_adapter),
         "--workspace-root",
         str(work_root),
         "--script",

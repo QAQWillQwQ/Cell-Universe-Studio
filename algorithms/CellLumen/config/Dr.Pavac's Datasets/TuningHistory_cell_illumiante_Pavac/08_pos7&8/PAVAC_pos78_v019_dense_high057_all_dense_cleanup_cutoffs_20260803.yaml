@@ -1,0 +1,9 @@
+base_config: PAVAC_pos78_v005_dense_high057_20260803.yaml
+
+# Combined control probe at the identical continuous density blend. This moves
+# only the existing image-derived cutoffs and remains independent of GT/frame.
+cell_lumen:
+  signalDensityDisableLowRescueAtBlend: 0.94
+  signalDensityEnableFinalMutualEllipsoidDuplicateGuardsAtBlend: 0.94
+  signalDensityEnableFinalDominatedDuplicateFilterAtBlend: 0.94
+  signalDensityDisableFinalMutualEllipsoidDeepOverlapAtBlend: 0.94

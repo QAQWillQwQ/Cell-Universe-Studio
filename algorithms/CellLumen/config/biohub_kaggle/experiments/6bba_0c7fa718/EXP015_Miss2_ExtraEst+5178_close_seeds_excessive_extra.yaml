@@ -1,0 +1,9 @@
+# Final shadow-only seed-density probe for the two remaining dim targets.
+# EXP014 already removes the wider valley gate.  This child changes only the
+# unconditional hard exclusion from 10 to 6 scaled XY pixels, measuring whether
+# a distinct weak peak exists very close to a stronger seed before introducing
+# a separate raw-intensity/temporal rescue mechanism.
+base_config: EXP014_Miss2_ExtraEst+2479_no_valley_more_extra.yaml
+
+cell_lumen:
+  seededWatershedCloseSeedMinDistance: 6.0

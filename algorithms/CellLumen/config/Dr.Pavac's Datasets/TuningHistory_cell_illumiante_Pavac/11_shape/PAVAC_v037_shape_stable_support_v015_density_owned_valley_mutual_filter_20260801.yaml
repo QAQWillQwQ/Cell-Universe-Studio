@@ -1,0 +1,9 @@
+base_config: 🟣PAVAC_v037_shape_stable_support_v014_density_owned_valley_directional20_20260801.yaml
+
+# Low occupancy connected bodies are merged first. This experiment then lets
+# the existing image guarded ellipsoid duplicate filter inspect the remaining
+# fitted candidates. The filter requires image fitted shapes and keeps pairs
+# with independently owned peaks, so ambiguous neighbors remain untouched.
+cell_lumen:
+  finalMutualEllipsoidDuplicateFilterEnabled: true
+  finalMutualEllipsoidDuplicateCompleteLinkEnabled: true

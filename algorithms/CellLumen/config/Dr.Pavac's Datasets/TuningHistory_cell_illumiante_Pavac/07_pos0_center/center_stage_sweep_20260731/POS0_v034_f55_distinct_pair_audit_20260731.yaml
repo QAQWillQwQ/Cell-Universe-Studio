@@ -1,0 +1,8 @@
+base_config: ../POS0_f107_v009_density_band_valley_shape_once_20260731.yaml
+
+# Audit the f55 dual-core pair using the original sparse-center refinement,
+# while enabling the per-pair image valley decision in its measured density.
+cell_lumen:
+  finalConnectedBodyMergeVetoMinRawDensityRatio: 0.85
+  finalConnectedBodyMergeVetoMaxRawDensityRatio: 1.50
+  finalMutualEllipsoidDuplicateFilterEnabled: false

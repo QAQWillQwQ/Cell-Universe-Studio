@@ -1,0 +1,23 @@
+base_config: POS0_f107_v007_adaptive_bridge_20260731.yaml
+
+cell_lumen:
+  # A slightly lower normalized bridge coefficient closes the remaining broad
+  # cell split in sparse frame 25 while staying above the measured bridges
+  # between separate dense frame 107 cells.
+  finalConnectedBodyMergeMinBridgeAreaToSeparationRatio: 0.13
+
+  # Raw image occupancy, rather than a frame number or annotated cell count,
+  # limits the two-cell veto to the moderate-density regime where broad halos
+  # can connect neighboring cells. Sparse broad cells and dense duplicate
+  # basins keep the established connected-body decision.
+  finalConnectedBodyMergeDistinctPeakVetoEnabled: true
+  finalConnectedBodyMergeVetoMinRawDensityRatio: 0.55
+  finalConnectedBodyMergeVetoMaxRawDensityRatio: 0.90
+  finalConnectedBodyMergeOwnedPeakValleyVetoEnabled: true
+  finalConnectedBodyMergeOwnedPeakValleyMaxRatio: 0.70
+  finalConnectedBodyMergeOwnedPeakValleyMinNormalizedSeparation: 0.30
+
+  # A real connected-body merge creates one unfitted representative. Refit
+  # only that cell so every untouched cell keeps its first image-derived axes
+  # instead of shrinking again through a smaller second aperture.
+  finalImageShapePostConnectedBodyMergeMergedOnlyEnabled: true

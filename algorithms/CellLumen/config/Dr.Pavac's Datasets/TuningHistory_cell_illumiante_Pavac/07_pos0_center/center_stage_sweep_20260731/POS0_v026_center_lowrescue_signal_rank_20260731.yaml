@@ -1,0 +1,7 @@
+base_config: POS0_v023_center_recall_mutual_filter_off_20260731.yaml
+
+# Rank qualified low-threshold basins by their measured core-to-shell contrast
+# instead of spending the cap on the farthest basins first. Near-existing
+# candidates still face the inherited physical distance and image cleanup.
+cell_lumen:
+  seededWatershedLowRescueSortByDistance: false

@@ -1,0 +1,5 @@
+base_config: PAVAC_unified_v027_pos5_flank_owned_slit_shape_20260804.yaml
+
+# Diagnostics only for the flank-owned slit experiment.
+cell_lumen:
+  finalImageShapeSupportLevelDiagnosticsEnabled: true

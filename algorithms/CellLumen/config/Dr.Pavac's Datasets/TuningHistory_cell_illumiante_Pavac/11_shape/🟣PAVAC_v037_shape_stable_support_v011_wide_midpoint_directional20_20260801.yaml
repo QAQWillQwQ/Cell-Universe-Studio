@@ -1,0 +1,12 @@
+base_config: PAVAC_v037_shape_stable_support_v008_directional_overlap20_20260801.yaml
+
+# Candidate for the full Pavac regression. It keeps the validated zero-miss
+# center pipeline and selects the middle of the longest stable connected-support
+# run across a wider noise-normalized range. Diagnostics and every experimental
+# adaptive selector stay disabled, so only fitted radii can change.
+cell_lumen:
+  finalImageShapeSupportMinNoiseMultiplier: 0.75
+  finalImageShapeSupportMaxNoiseMultiplier: 4.50
+  finalImageShapeSupportThresholdSteps: 16
+  finalImageShapeSupportLevelDiagnosticsEnabled: false
+  finalImageShapeSupportRelativeSeedContrastEnabled: false

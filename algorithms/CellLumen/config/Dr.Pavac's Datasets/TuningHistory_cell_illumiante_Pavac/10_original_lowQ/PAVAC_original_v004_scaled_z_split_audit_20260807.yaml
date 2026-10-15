@@ -1,0 +1,9 @@
+base_config: PAVAC_original_v002_percentile_selection_20260807.yaml
+
+# Closely stacked cells in anisotropic microscopy can be far apart in physical
+# Z while their raw slice indices remain close. Reuse the existing default-off
+# physical separation gate for this audit instead of lowering the XY split rule.
+cell_lumen:
+  seededSplitUseScaled3DSeparation: true
+  seededSplitMinScaled3DSeparation: 24.0
+  seededSplitMinScaledZSeparation: 18.0

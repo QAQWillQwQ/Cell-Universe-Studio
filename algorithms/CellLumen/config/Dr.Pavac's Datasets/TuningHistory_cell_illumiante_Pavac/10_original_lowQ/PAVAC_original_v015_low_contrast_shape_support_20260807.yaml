@@ -1,0 +1,11 @@
+base_config: PAVAC_original_v014_routed_z_geometry_20260807.yaml
+
+# Dim halos need a larger evidence aperture than the bright core estimate.
+# Connected support, neighbor ownership, boundary, centroid, and PCA stability
+# checks remain mandatory before any larger shape is accepted.
+cell_lumen:
+  adaptiveAcquisitionBoundaryShapeSupportAdaptationEnabled: true
+  adaptiveAcquisitionBoundaryShapeSupportMaskRadiusScale: 3.5
+  adaptiveAcquisitionBoundaryShapeSupportMaxRadiusRatio: 4.5
+  adaptiveAcquisitionBoundaryShapeSupportRelativeSeedContrastFraction: 0.08
+  adaptiveAcquisitionBoundaryShapeSupportMaxApertureRetries: 2

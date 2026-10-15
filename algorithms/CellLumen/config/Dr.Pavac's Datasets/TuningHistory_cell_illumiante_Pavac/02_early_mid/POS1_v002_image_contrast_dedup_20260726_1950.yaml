@@ -1,0 +1,25 @@
+# Pavac Pos1 Frame 2 tuning v002.
+#
+# Image-grounded refinement of v001:
+# - Merge candidates whose scaled 3D centers are within 30 px. The v001 log
+#   shows repeated basins from the same local XY structure separated only
+#   axially, with continuous support and no independent lateral lobe.
+# - Require mean-inside minus local-shell contrast >= 15. The v001 candidate
+#   distribution has a clear low-contrast outlier below this gap while all
+#   coherent foreground bodies remain above it.
+# - Enable the existing relative low-density artifact filter to reject small,
+#   dim and spatially isolated detections in the otherwise blank half-volume.
+#
+# GT is validation-only and is not read by this configuration.
+
+base_config: POS1_v001_full_z_no_column_duplicates_20260726_1942.yaml
+
+cell_lumen:
+  finalDuplicateMergeDistance: 30.0
+  minMeanMinusShell: 15.0
+  finalLowDensityArtifactFilterEnabled: true
+  finalLowDensityArtifactFilterMinCells: 1
+  finalLowDensityArtifactFilterMaxCells: 90
+  finalLowDensityArtifactMaxMeanRatio: 0.62
+  finalLowDensityArtifactMaxVoxelRatio: 0.92
+  finalLowDensityArtifactMinNearestDistance: 40.0

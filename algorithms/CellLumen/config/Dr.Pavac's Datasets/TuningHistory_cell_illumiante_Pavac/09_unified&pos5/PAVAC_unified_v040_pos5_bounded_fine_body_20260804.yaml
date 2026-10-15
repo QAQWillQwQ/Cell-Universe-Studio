@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v039_pos5_fine_body_rescue_20260804.yaml
+
+# One extra axial slice lets a valid thin 3D support close inside the local
+# aperture. Larger apertures are intentionally avoided because a long border
+# structure then stops touching the audit boundary and can mimic a cell.
+cell_lumen:
+  finalFinePeakRescueApertureRadiusZ: 5

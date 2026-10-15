@@ -1,0 +1,9 @@
+# Pruned 4 um foreground pool for Biohub sample 6bba_0e7c0d07.
+#
+# Every foreground hypothesis needed by EXP049 sparse-GT recall belongs to a
+# component of at least 1,191 voxels. A conservative 1,000-voxel output floor
+# removes small residual fragments without changing extraction or coordinates.
+base_config: EXP049_Miss4_ExtraEst+34090_foreground4_unpruned_high_burden.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  output_minimum_component_voxels: 1000

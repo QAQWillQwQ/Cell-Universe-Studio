@@ -1,0 +1,7 @@
+base_config: PAVAC_original_v002_percentile_selection_20260807.yaml
+
+# Seed duplicate distance must use same physical Z geometry as later split
+# evidence. Raw slice distance makes two vertically separated dim cells look
+# like one duplicate peak in this anisotropic acquisition.
+cell_lumen:
+  seedMergeUseScaledZ: true

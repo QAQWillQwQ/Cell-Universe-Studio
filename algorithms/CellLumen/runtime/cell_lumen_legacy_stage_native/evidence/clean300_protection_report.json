@@ -1,0 +1,367 @@
+{
+  "status": "passed",
+  "cases": 9,
+  "profiles": 8,
+  "plan_sha256": "71c3dae8394427f34c9515aed711b0271f8d294dc8e3196df46392460ae25cf3",
+  "explicit_reused_variants": [
+    "baseline/a549_01_f005",
+    "baseline/a549_02_f005",
+    "candidate/a549_01_f005"
+  ],
+  "results": [
+    {
+      "case": "a549_01_f005",
+      "profile": "PAVAC_V3_DEFAULT",
+      "dataset_expected_profile": "A549_V5",
+      "selector_evidence": {
+        "selected_profile": "PAVAC_V3_DEFAULT",
+        "selector_selected_profile": "none",
+        "selector_ambiguous": true,
+        "selector_reason": "soft_evidence_margin_ambiguous"
+      },
+      "archived_selector_evidence_equal": true,
+      "count": 138,
+      "all_existing_csv_bytes_equal": true,
+      "archived_baseline_csv_bytes_equal": true,
+      "archived_baseline_result": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/residual_recall/other_dataset_probe_native_v1/baseline/a549_01_f005/result.json",
+      "baseline_result_sha256": "a2f876b627f6f7d9df21a56ed84496ae5048a55dca271db92d75bca32454a7ba",
+      "candidate_result_sha256": "6de2b1e30089215c31162fa56ead5895eb46fd31d4565a657eae983b51d8a3e9",
+      "added_internal_csv": [
+        "neural_controller/run_0DgrnT/baseline.csv",
+        "neural_controller/run_0DgrnT/fresh_candidates/candidates.csv",
+        "neural_controller/run_0DgrnT/fresh_candidates/consistent_confidence.csv",
+        "neural_controller/run_0DgrnT/fresh_candidates/cores.csv",
+        "neural_controller/run_0DgrnT/fresh_candidates/edge_inputs.csv",
+        "neural_controller/run_0DgrnT/ledger/ledger_summary.csv",
+        "neural_controller/run_0DgrnT/ledger/ledger_summary.entries.csv"
+      ],
+      "read_evidence": {
+        "native_OS_file_opens_traced": false,
+        "process_tree_GT_paths_denied": false,
+        "worker_count": 0,
+        "gt_reads": null,
+        "records": [],
+        "evidence": "domain_abstention_no_model_forward",
+        "model_forward_calls": 0,
+        "response_sha256": "14d7113bdcd635997825d668974712ac3c12b6081f57e92f1ebc6ff94ada9199",
+        "baseline_preservation_evidence": "same_run_baseline_csv_bytes_equal"
+      },
+      "csv_schema": {
+        "count": 138,
+        "header": [
+          "file",
+          "name",
+          "x",
+          "y",
+          "z",
+          "majorRadius",
+          "bRadius",
+          "minorRadius",
+          "theta_x",
+          "theta_y",
+          "theta_z"
+        ],
+        "orientation_fields": [
+          "theta_x",
+          "theta_y",
+          "theta_z"
+        ],
+        "schema_exactly_matches_archive": true
+      }
+    },
+    {
+      "case": "a549_02_f005",
+      "profile": "A549_V5",
+      "dataset_expected_profile": "A549_V5",
+      "selector_evidence": {
+        "selected_profile": "A549_V5",
+        "selector_selected_profile": "A549_V5",
+        "selector_ambiguous": false,
+        "selector_reason": "unique_exact_evidence_match"
+      },
+      "archived_selector_evidence_equal": true,
+      "count": 1,
+      "all_existing_csv_bytes_equal": true,
+      "archived_baseline_csv_bytes_equal": true,
+      "archived_baseline_result": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/residual_recall/other_dataset_probe_native_v1/baseline/a549_02_f005/result.json",
+      "baseline_result_sha256": "f77521299cb729b4672309a56f6ab9164728f35250b541ad460eb9c3c27fbc5a",
+      "candidate_result_sha256": "c2dcfef143d9b2f1d4504e07101a537e4f2674e57cdffd0d43812d4dfbbd64d6",
+      "added_internal_csv": [],
+      "read_evidence": null,
+      "csv_schema": {
+        "count": 1,
+        "header": [
+          "file",
+          "name",
+          "x",
+          "y",
+          "z",
+          "majorRadius",
+          "bRadius",
+          "minorRadius"
+        ],
+        "orientation_fields": [],
+        "schema_exactly_matches_archive": true
+      }
+    },
+    {
+      "case": "mda_01_f005",
+      "profile": "MDA_PAVAC_V3_STAGE",
+      "dataset_expected_profile": "MDA_PAVAC_V3_STAGE",
+      "selector_evidence": {
+        "selected_profile": "MDA_PAVAC_V3_STAGE",
+        "selector_selected_profile": "MDA_PAVAC_V3_STAGE",
+        "selector_ambiguous": false,
+        "selector_reason": "unique_exact_evidence_match"
+      },
+      "archived_selector_evidence_equal": true,
+      "count": 80,
+      "all_existing_csv_bytes_equal": true,
+      "archived_baseline_csv_bytes_equal": true,
+      "archived_baseline_result": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/residual_recall/other_dataset_probe_native_v1/baseline/mda_01_f005/result.json",
+      "baseline_result_sha256": "d8d6fa857961cf97e72cdd020c77c2b5f372b373ee28a88e5d5bba9618fa8373",
+      "candidate_result_sha256": "315ca706e92edb0549790bda5b1d9eb9a3e58d17a34a519c954a81dce66828ff",
+      "added_internal_csv": [],
+      "read_evidence": null,
+      "csv_schema": {
+        "count": 80,
+        "header": [
+          "file",
+          "name",
+          "x",
+          "y",
+          "z",
+          "majorRadius",
+          "bRadius",
+          "minorRadius",
+          "theta_x",
+          "theta_y",
+          "theta_z"
+        ],
+        "orientation_fields": [
+          "theta_x",
+          "theta_y",
+          "theta_z"
+        ],
+        "schema_exactly_matches_archive": true
+      }
+    },
+    {
+      "case": "original_f065",
+      "profile": "ORIGINAL_TAIL_ROUTE_V3",
+      "dataset_expected_profile": "ORIGINAL_TAIL_ROUTE_V3",
+      "selector_evidence": {
+        "selected_profile": "ORIGINAL_TAIL_ROUTE_V3",
+        "selector_selected_profile": "ORIGINAL_TAIL_ROUTE_V3",
+        "selector_ambiguous": false,
+        "selector_reason": "unique_exact_evidence_match"
+      },
+      "archived_selector_evidence_equal": true,
+      "count": 43,
+      "all_existing_csv_bytes_equal": true,
+      "archived_baseline_csv_bytes_equal": true,
+      "archived_baseline_result": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/residual_recall/other_dataset_probe_native_v1/baseline/original_f065/result.json",
+      "baseline_result_sha256": "a611fc8764c54695ad6e2fdde47d0f335119b3b8af7de775c07c824dfd9fa783",
+      "candidate_result_sha256": "f14278fbcab94bb304eec1a1f825e21015bd3e91bea9bc0823ee896e5c03289f",
+      "added_internal_csv": [],
+      "read_evidence": null,
+      "csv_schema": {
+        "count": 43,
+        "header": [
+          "file",
+          "name",
+          "x",
+          "y",
+          "z",
+          "majorRadius",
+          "bRadius",
+          "minorRadius",
+          "theta_x",
+          "theta_y",
+          "theta_z"
+        ],
+        "orientation_fields": [
+          "theta_x",
+          "theta_y",
+          "theta_z"
+        ],
+        "schema_exactly_matches_archive": true
+      }
+    },
+    {
+      "case": "ce_f000",
+      "profile": "F001_084_cell_lumen_v107_density_guarded_no_miss",
+      "dataset_expected_profile": "F001_084_cell_lumen_v107_density_guarded_no_miss",
+      "selector_evidence": {
+        "selected_profile": "F001_084_cell_lumen_v107_density_guarded_no_miss",
+        "selector_selected_profile": "F001_084_cell_lumen_v107_density_guarded_no_miss",
+        "selector_ambiguous": false,
+        "selector_reason": "unique_exact_evidence_match"
+      },
+      "archived_selector_evidence_equal": true,
+      "count": 4,
+      "all_existing_csv_bytes_equal": true,
+      "archived_baseline_csv_bytes_equal": true,
+      "archived_baseline_result": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/residual_recall/other_dataset_probe_native_v1/baseline/ce_f000/result.json",
+      "baseline_result_sha256": "1f28d48a0d53f40ccc22eb9bd0f7f2af09ad7605ae5c0e2348eafdc981c93e79",
+      "candidate_result_sha256": "6ceb4b44dde1816155873de17240089ce8dd3baae3180e47f1a100bdb5d7fcc0",
+      "added_internal_csv": [],
+      "read_evidence": null,
+      "csv_schema": {
+        "count": 4,
+        "header": [
+          "file",
+          "name",
+          "x",
+          "y",
+          "z",
+          "majorRadius",
+          "bRadius",
+          "minorRadius"
+        ],
+        "orientation_fields": [],
+        "schema_exactly_matches_archive": true
+      }
+    },
+    {
+      "case": "ce_f100",
+      "profile": "F085_120_temporal_repair_verified",
+      "dataset_expected_profile": "F085_120_temporal_repair_verified",
+      "selector_evidence": {
+        "selected_profile": "F085_120_temporal_repair_verified",
+        "selector_selected_profile": "F085_120_temporal_repair_verified",
+        "selector_ambiguous": false,
+        "selector_reason": "unique_exact_evidence_match"
+      },
+      "archived_selector_evidence_equal": true,
+      "count": 225,
+      "all_existing_csv_bytes_equal": true,
+      "archived_baseline_csv_bytes_equal": true,
+      "archived_baseline_result": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/residual_recall/other_dataset_probe_native_v1/baseline/ce_f100/result.json",
+      "baseline_result_sha256": "9cb21b13d821ac7e5e532dbf3c78adee11102ccfa38692ccc2ed20ffaf9bfdde",
+      "candidate_result_sha256": "2b31027f1b73871d5e126178f2602803ed9adc0e8af6679f0dfb22cdbb5c21d8",
+      "added_internal_csv": [],
+      "read_evidence": null,
+      "csv_schema": {
+        "count": 225,
+        "header": [
+          "file",
+          "name",
+          "x",
+          "y",
+          "z",
+          "majorRadius",
+          "bRadius",
+          "minorRadius"
+        ],
+        "orientation_fields": [],
+        "schema_exactly_matches_archive": true
+      }
+    },
+    {
+      "case": "ce_f150",
+      "profile": "F121_170_deterministic_split_verified",
+      "dataset_expected_profile": "F121_170_deterministic_split_verified",
+      "selector_evidence": {
+        "selected_profile": "F121_170_deterministic_split_verified",
+        "selector_selected_profile": "F121_170_deterministic_split_verified",
+        "selector_ambiguous": false,
+        "selector_reason": "unique_exact_evidence_match"
+      },
+      "archived_selector_evidence_equal": true,
+      "count": 244,
+      "all_existing_csv_bytes_equal": true,
+      "archived_baseline_csv_bytes_equal": true,
+      "archived_baseline_result": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/residual_recall/other_dataset_probe_native_v1/baseline/ce_f150/result.json",
+      "baseline_result_sha256": "c5bf4116753861adde87436396625e67c40b1eb1b5b0752c17bc44068305883a",
+      "candidate_result_sha256": "f9e1819a3f04ea4ce7e1bd6eb22b4d6e178b5c2aa4985b712692fbc763421873",
+      "added_internal_csv": [],
+      "read_evidence": null,
+      "csv_schema": {
+        "count": 244,
+        "header": [
+          "file",
+          "name",
+          "x",
+          "y",
+          "z",
+          "majorRadius",
+          "bRadius",
+          "minorRadius"
+        ],
+        "orientation_fields": [],
+        "schema_exactly_matches_archive": true
+      }
+    },
+    {
+      "case": "ce_f190",
+      "profile": "F170_174_late_baseline_verified",
+      "dataset_expected_profile": "F170_174_late_baseline_verified",
+      "selector_evidence": {
+        "selected_profile": "F170_174_late_baseline_verified",
+        "selector_selected_profile": "F170_174_late_baseline_verified",
+        "selector_ambiguous": false,
+        "selector_reason": "unique_exact_evidence_match"
+      },
+      "archived_selector_evidence_equal": true,
+      "count": 436,
+      "all_existing_csv_bytes_equal": true,
+      "archived_baseline_csv_bytes_equal": true,
+      "archived_baseline_result": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/residual_recall/other_dataset_probe_native_v1/baseline/ce_f190/result.json",
+      "baseline_result_sha256": "aea82dfa87797ff587801bf29951b76c2251120b2411a0e192c662222bf24b14",
+      "candidate_result_sha256": "0b9df47396cd1b80602cc19e93469d012711a8fea9d3c51de11adf049c0df083",
+      "added_internal_csv": [],
+      "read_evidence": null,
+      "csv_schema": {
+        "count": 436,
+        "header": [
+          "file",
+          "name",
+          "x",
+          "y",
+          "z",
+          "majorRadius",
+          "bRadius",
+          "minorRadius"
+        ],
+        "orientation_fields": [],
+        "schema_exactly_matches_archive": true
+      }
+    },
+    {
+      "case": "dros_01_f000",
+      "profile": "DROS_BEST",
+      "dataset_expected_profile": "DROS_BEST",
+      "selector_evidence": {
+        "selected_profile": "DROS_BEST",
+        "selector_selected_profile": "DROS_BEST",
+        "selector_ambiguous": false,
+        "selector_reason": "unique_exact_evidence_match"
+      },
+      "archived_selector_evidence_equal": true,
+      "count": 8810,
+      "all_existing_csv_bytes_equal": true,
+      "archived_baseline_csv_bytes_equal": true,
+      "archived_baseline_result": "/Volumes/T9/🦠Cell Universe/🟣Output/🎯Goal Set_Cell Lumen Pavac高质量3D Segmentation/neural_brightness_control_v1/residual_recall/other_dataset_probe_native_v1/baseline/dros_01_f000/result.json",
+      "baseline_result_sha256": "fc4fca0c7e4dbd0cdc4e1e485f82f27f59ce29ef5011230691be30355abc1288",
+      "candidate_result_sha256": "4e4b69a8ed49ceb1101c31fca019a42c7c1ffbc15b02a989aa1c6d125e1b563b",
+      "added_internal_csv": [],
+      "read_evidence": null,
+      "csv_schema": {
+        "count": 8810,
+        "header": [
+          "file",
+          "name",
+          "x",
+          "y",
+          "z",
+          "majorRadius",
+          "bRadius",
+          "minorRadius"
+        ],
+        "orientation_fields": [],
+        "schema_exactly_matches_archive": true
+      }
+    }
+  ]
+}

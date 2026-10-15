@@ -1,0 +1,13 @@
+# Pavac Pos1 Frame 2 tuning v003.
+#
+# v002's mean-minus-shell threshold of 15 removed a coherent dim basin that
+# retained >2,000 voxels and strong top-decile local contrast. Lowering only
+# this secondary mean-contrast gate to 10 preserves the broad low-contrast
+# rejection gap while recovering dim, spatially coherent foreground.
+#
+# GT is validation-only and is not read by this configuration.
+
+base_config: POS1_v002_image_contrast_dedup_20260726_1950.yaml
+
+cell_lumen:
+  minMeanMinusShell: 10.0

@@ -1,0 +1,30 @@
+base_config: ../07_pos0_center/center_stage_sweep_20260731/POS0_v028_center_density300_bounded_z_up_to100_20260731.yaml
+
+# This first opt-in shape experiment leaves the verified Pavac center pipeline
+# unchanged. Shape thresholds are expressed as local noise multiples, and the
+# search aperture is proportional to each incoming cell instead of one frame's
+# fixed pixel radius.
+cell_lumen:
+  finalImageShapePostConnectedBodyMergeMergedOnlyEnabled: true
+  finalImageShapeStableConnectedSupportEnabled: true
+  finalImageShapeSupportMaskRadiusScale: 1.60
+  finalImageShapeSupportMinVoxels: 20
+  finalImageShapeSupportMinRadiusRatio: 0.20
+  finalImageShapeSupportMaxRadiusRatio: 2.00
+  finalImageShapeSupportShellInnerRadiusRatio: 0.72
+  finalImageShapeSupportSeedRadiusRatio: 0.25
+  finalImageShapeSupportMinNoiseMultiplier: 0.75
+  finalImageShapeSupportMaxNoiseMultiplier: 3.00
+  finalImageShapeSupportThresholdSteps: 7
+  finalImageShapeSupportMinLargestComponentFraction: 0.35
+  finalImageShapeSupportBoundaryMarginRatio: 0.08
+  finalImageShapeSupportMaxBoundaryFraction: 0.08
+  finalImageShapeSupportMaxStableAxisChange: 0.25
+  finalImageShapeSupportMinStableLevels: 3
+  finalImageShapeSupportMaxCentroidShiftRadiusRatio: 0.35
+  finalImageShapeSupportRadiusSigmaScale: 2.2360679
+  finalImageShapeSupportApertureExpansionRatio: 1.50
+  finalImageShapeSupportMaxApertureRetries: 1
+  finalImageShapeNeighborConstraintEnabled: true
+  finalImageShapeNeighborAllowedOverlapFraction: 0.05
+  finalImageShapeNeighborMinUniformScale: 0.50

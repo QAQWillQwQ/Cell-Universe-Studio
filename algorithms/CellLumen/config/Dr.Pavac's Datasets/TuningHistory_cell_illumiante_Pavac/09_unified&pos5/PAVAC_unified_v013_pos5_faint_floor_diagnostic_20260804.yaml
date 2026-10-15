@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v012_pos5_tiny_rescue_diagnostic_20260804.yaml
+
+# Diagnostic only: test whether the faint held-out body is below the normalized
+# watershed seed floor rather than below the component-volume floor.
+cell_lumen:
+  seededWatershedSeedThresholdFloor: 0.02
+  seededWatershedMaskThresholdFloor: 0.005

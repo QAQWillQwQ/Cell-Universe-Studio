@@ -1,0 +1,11 @@
+# Pavac Pos1 guarded 16 pixel cleanup experiment.
+#
+# Most remaining extras are close duplicate basins. This experiment measures
+# whether the existing image peak guard can safely support a modestly wider
+# final cleanup link. It is a tuning comparison only; any recovered missing
+# center rejects this direction.
+
+base_config: POS1_v045_density_gated_artifact_filter_20260727.yaml
+
+cell_lumen:
+  finalClusterCentroidCollapseLinkDistance: 16.0

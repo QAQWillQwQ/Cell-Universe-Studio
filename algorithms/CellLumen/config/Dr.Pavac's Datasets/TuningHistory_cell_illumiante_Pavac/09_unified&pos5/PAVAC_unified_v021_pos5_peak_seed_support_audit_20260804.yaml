@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v020_pos5_verified_peak_centers_20260804.yaml
+
+# Record the threshold components grown from each verified image peak. This is
+# diagnostics only: it measures whether the peak can seed the full daughter
+# body before the peak itself is replaced by a component-derived centroid.
+cell_lumen:
+  finalImageShapeSupportLevelDiagnosticsEnabled: true

@@ -1,0 +1,22 @@
+# Isolation test for dim nuclei merged into brighter foreground components.
+#
+# EXP023 searched sub-micron XY texture because its Gaussian sigmas were copied
+# in voxel units.  Biohub voxels are anisotropic, so this child config expresses
+# a 1.0 um foreground scale and a 1.6 um background scale in ZYX voxel units.
+# It does not relax Cell Lumen's global foreground or component thresholds.
+# The shared Biohub config remains disabled; only this experiment opts in.
+base_config: EXP023_Miss31_ExtraEst-1345_local_peak_no_recall_gain.yaml
+
+biohub_temporal_peak_rescue:
+  small_sigma_zyx: [0.6153846154, 2.4615384615, 2.4615384615]
+  background_sigma_zyx: [0.9846153846, 3.9384615385, 3.9384615385]
+  local_max_radius_um: 1.0
+  nms_radius_um: 1.0
+
+  # The candidate is already required to lie inside Cell Lumen foreground and
+  # outside the 7 um baseline coverage radius.  A low raw-intensity floor keeps
+  # genuinely dim nuclei eligible; temporal mutual-nearest support supplies the
+  # additional evidence instead of a global brightness relaxation.
+  minimum_raw_percentile: 0.0
+  minimum_response_percentile: 50.0
+  output_dedup_radius_um: 1.0

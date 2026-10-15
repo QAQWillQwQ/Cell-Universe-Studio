@@ -1,0 +1,8 @@
+base_config: PAVAC_unified_v016_pos5_valley_sheet_audit_20260804.yaml
+
+# The directional neighbor constraint can collapse a true close daughter pair
+# far below its image-supported volume. Keep its preferred shrinking direction,
+# but stop once half of the independently measured support volume remains.
+cell_lumen:
+  finalImageShapeNeighborVolumeRetentionGuardEnabled: true
+  finalImageShapeNeighborMinVolumeRetentionFraction: 0.50

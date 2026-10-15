@@ -1,0 +1,7 @@
+base_config: 🟣PAVAC_v037_shape_stable_support_v011_wide_midpoint_directional20_20260801.yaml
+
+# Diagnostic isolation only. The stable connected support fit remains active,
+# but the later physical neighbor constraint is disabled so Pos0 frame 1 can
+# show whether its radius collapse begins before or during neighbor handling.
+cell_lumen:
+  finalImageShapeNeighborConstraintEnabled: false

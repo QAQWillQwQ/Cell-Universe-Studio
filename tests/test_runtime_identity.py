@@ -18,6 +18,7 @@ class RuntimeIdentityTests(unittest.TestCase):
             for path in (old, new, config, ui):
                 path.write_text(path.name)
                 path.chmod(0o755)
+            config.write_text("cell_lumen: {}\n")
             sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
             (root / "cell_lumen_neural_stage_release.json").write_text(json.dumps(dict(
                 yaml=config.name, yaml_sha256=sha(config), binary_relative_path="new", binary_sha256=sha(new),

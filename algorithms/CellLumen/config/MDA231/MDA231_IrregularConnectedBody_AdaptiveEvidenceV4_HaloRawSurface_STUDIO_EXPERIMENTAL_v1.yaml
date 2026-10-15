@@ -1,0 +1,32 @@
+# MD231 connected-body fusion plus raw-intensity irregular surface, Studio v1.
+#
+# The V4 base passed the frozen 24-frame center audit without introducing a
+# miss relative to its exact V3 control.  This wrapper adds only shape/display
+# options: connected fading halo completion and a continuous raw-intensity
+# surface.  Older sphere/ellipsoid YAMLs remain unchanged because every option
+# below is explicit and default-off.
+
+base_config: MDA231_IrregularConnectedBody_AdaptiveEvidenceV4_SAFE_FULL24_v1.yaml
+
+cell_lumen:
+  # Grow from each accepted connected support through its locally measured raw
+  # brightness falloff.  Search extent follows body thickness; no dataset name,
+  # frame number or GT participates in the decision.
+  fineTopologyIrregularSupportHaloCompletionEnabled: true
+  fineTopologyCandidateRawIntensityCompletionXYSigma: 1.20
+  fineTopologyCandidateRawIntensityCompletionZSigma: 0.60
+  fineTopologyCandidateRawIntensityCompletionCloseRadiusPixels: 1
+
+  # Preserve accepted curved/branched evidence instead of clipping the Studio
+  # mesh back into a PCA ellipsoid.  PCA remains only as an overlap ownership
+  # aid and the scientific CSV/labels are not replaced by the rendered mesh.
+  fineTopologyMultiInstanceSurfaceEvidenceOnlyEnabled: true
+
+  # Interpolate the raw core-to-halo scalar field in physical Z before Marching
+  # Cubes.  This reduces slice terraces without pretending that new microscope
+  # observations exist between the original planes.
+  fineTopologyMultiInstanceSurfaceZUpsampleFactor: 8
+  fineTopologyMultiInstanceSurfaceInterpolationOrder: 3
+  fineTopologyMultiInstanceSurfaceSmoothingMicrons: 0.35
+  fineTopologySurfaceStepSize: 1
+  fineTopologySurfaceWireframeEnabled: false

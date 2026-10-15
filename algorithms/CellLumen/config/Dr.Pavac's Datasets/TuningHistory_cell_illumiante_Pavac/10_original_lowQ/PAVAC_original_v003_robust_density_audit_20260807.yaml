@@ -1,0 +1,7 @@
+base_config: PAVAC_original_v002_percentile_selection_20260807.yaml
+
+# Audit whether the absolute intensity density router is the reason that this
+# high background volume receives crowded frame settings. This keeps every
+# detector path unchanged and only removes the invalid density classification.
+cell_lumen:
+  signalDensityAdaptationEnabled: false

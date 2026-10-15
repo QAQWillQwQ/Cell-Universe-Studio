@@ -1,0 +1,14 @@
+# Frame 149 dense seed separation and valley isolation test.
+#
+# This test allows a weaker but still positive valley between nearby dense
+# peaks. It remains a frame 149 experiment until density scoped safety exists.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  minTop10MinusShell: -1.0
+  minMeanMinusShell: -1000000.0
+  seededWatershedCloseSeedMinDistance: 6.0
+  seededWatershedMinValleyDrop: 0.5
+  finalImageShapeRadiusSigmaScale: 1.6

@@ -1,0 +1,6 @@
+base_config: PAVAC_pos78_v016_dense_high057_low_rescue_off_only_20260803.yaml
+
+# Dense-only endpoint sweep; see v030 for the image-density routing rationale.
+cell_lumen:
+  signalDensityDenseFinalDuplicateMergeDistance: 15.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 15.0

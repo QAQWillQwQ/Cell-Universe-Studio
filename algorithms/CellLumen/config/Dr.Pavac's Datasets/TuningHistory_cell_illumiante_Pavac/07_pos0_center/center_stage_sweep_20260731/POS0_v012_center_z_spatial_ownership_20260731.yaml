@@ -1,0 +1,6 @@
+base_config: ../POS0_f107_v009_density_band_valley_shape_once_20260731.yaml
+
+# Assign Z-refinement voxels to their nearest pre-refine 3D anchor so a
+# projected neighbor cannot pull a cell toward its axial lobe.
+cell_lumen:
+  finalZColumnRefineSpatialOwnershipEnabled: true

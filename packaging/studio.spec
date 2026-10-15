@@ -1,0 +1,80 @@
+# PyInstaller builds are platform native: build macOS on macOS, Windows on Windows.
+from pathlib import Path
+import importlib.util
+import os
+import sys
+import imageio_ffmpeg
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+
+ROOT = Path(SPECPATH).parent
+ALGORITHMS = ROOT / "algorithms" / "CellLumen"
+NAME = "Cell Genesis Studio"
+dependency_spec = importlib.util.spec_from_file_location("studio_runtime_dependencies", ROOT / "packaging/dependencies.py")
+dependency_module = importlib.util.module_from_spec(dependency_spec)
+dependency_spec.loader.exec_module(dependency_module)
+runtime_sources, runtime_imports = dependency_module.runtime_imports(ALGORITHMS)
+candidate_path = os.environ.get("CELL_GENESIS_PACKAGE_PLATFORM_CANDIDATE", "")
+selected_candidate = dependency_module.platform_candidate(ALGORITHMS, Path(candidate_path) if candidate_path else None)
+
+def is_native(path):
+    with path.open("rb") as stream:
+        head = stream.read(4)
+    macho = head in {
+        b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+    }
+    # Historical binaries for other OSes remain byte-exact source data. Feeding
+    # them to the host's executable dependency scanner cannot validate them.
+    return (sys.platform == "darwin" and macho) or (sys.platform == "win32" and head[:2] == b"MZ")
+
+datas = collect_data_files("celluniverse_napari_app")
+if (ROOT / "resources/intracktive").is_dir():
+    datas.append((str(ROOT / "resources/intracktive"), "resources/intracktive"))
+binaries = []
+ffmpeg_root = Path(imageio_ffmpeg.__file__).resolve().parent
+for path in ffmpeg_root.rglob("*"):
+    if path.is_file() and path.suffix not in {".py", ".pyc"} and "__pycache__" not in path.parts:
+        destination = str(Path("imageio_ffmpeg") / path.relative_to(ffmpeg_root).parent)
+        (binaries if is_native(path) else datas).append((str(path), destination))
+search_paths = {str(ROOT / "src")}
+hiddenimports = {"torch", "cv2", "yaml", "imageio_ffmpeg", "scipy.ndimage", "scipy.spatial",
+                 "scipy.spatial.transform", "scipy.optimize", "scipy.fft",
+                 "celluniverse_napari_app.biophysics_runner",
+                 "celluniverse_napari_app.biophysics_script_adapter",
+                 "PyQt5.QtWebEngineWidgets", "PyQt5.QtOpenGL"}
+hiddenimports.update(runtime_imports)
+for name in ("napari", "vispy", "magicgui", "npe2", "app_model"):
+    datas += collect_data_files(name)
+    hiddenimports.update(collect_submodules(name))
+for name in ("napari", "torch", "cell-genesis-studio"):
+    datas += copy_metadata(name)
+
+for path in sorted(ALGORITHMS.rglob("*")):
+    relative = path.relative_to(ALGORITHMS)
+    if not path.is_file() or not dependency_module.include_resource(relative, selected_candidate):
+        continue
+    destination = str(Path("algorithms/CellLumen") / path.relative_to(ALGORITHMS).parent)
+    (binaries if is_native(path) else datas).append((str(path), destination))
+
+a = Analysis([str(ROOT / "packaging/launcher.py")], pathex=sorted(search_paths),
+             binaries=binaries, datas=datas, hiddenimports=sorted(hiddenimports),
+             hookspath=[], runtime_hooks=[],
+             excludes=["PySide2", "PySide6", "PyQt6", "IPython", "jupyterlab", "notebook"],
+             noarchive=False, optimize=0)
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=NAME,
+          debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
+          console=False, disable_windowed_traceback=False,
+          argv_emulation=False, target_arch=None, codesign_identity=None)
+worker = EXE(pyz, a.scripts, [], exclude_binaries=True, name="CellGenesisWorker",
+             debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
+             console=True, argv_emulation=False, target_arch=None, codesign_identity=None)
+coll = COLLECT(exe, worker, a.binaries, a.datas, strip=False, upx=False, name=NAME)
+if sys.platform == "darwin":
+    app = BUNDLE(coll, name=NAME + ".app",
+                 bundle_identifier="org.celluniverse.CellGenesisStudio",
+                 version=os.environ.get("CELL_GENESIS_APP_VERSION", "0.1.1"),
+                 info_plist={"CFBundleDisplayName": NAME,
+                             "NSHighResolutionCapable": True,
+                             "LSMinimumSystemVersion": "12.0",
+                             "NSHumanReadableCopyright": "CellUniverse contributors"})

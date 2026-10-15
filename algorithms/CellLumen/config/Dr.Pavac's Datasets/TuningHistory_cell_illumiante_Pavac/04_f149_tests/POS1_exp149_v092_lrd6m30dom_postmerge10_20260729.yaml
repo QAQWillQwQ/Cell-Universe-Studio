@@ -1,0 +1,6 @@
+# Higher-recall frame-149 rescue and dense-only post-refine cleanup.
+# Keeps the inherited mutual-containment threshold unchanged.
+base_config: POS1_exp149_v092_lowrescue_d6_max30_dominated_one6_20260729.yaml
+
+cell_lumen:
+  signalDensityDensePostRefineDuplicateMergeDistance: 10.0

@@ -1,0 +1,5 @@
+base_config: POS0_v017_center_anchor_no_lowrescue_average_20260731.yaml
+
+# Audit the downstream cleanup using unmodified watershed/rescue XY anchors.
+cell_lumen:
+  finalLocalRefineEnabled: false

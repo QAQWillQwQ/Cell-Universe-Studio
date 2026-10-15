@@ -1,0 +1,11 @@
+base_config: config_drosophila_cell_lumen_v010_low_quantile_deep_valley_probe.yaml
+
+# Experimental only; not a best config.
+# Keep v010's fine raw evidence, but use v016's wide shallow-valley suppression
+# to reduce internal texture without blurring small/dim bodies away.
+
+cell_lumen:
+  seededWatershedSignalSigma: 2.4
+  seededWatershedBackgroundSigma: 8.5
+  seededWatershedMinSeedDistance: 21.0
+  seededWatershedMinValleyDrop: 0.17

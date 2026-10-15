@@ -1,0 +1,8 @@
+base_config: PAVAC_unified_v022_pos5_peak_owned_centroids_20260804.yaml
+
+# Use each strict image peak only as a 3D watershed marker. Voxel ownership is
+# decided by the brighter bottleneck path through the image, allowing the dark
+# sheet to override a misleading Euclidean split between chromosome hotspots.
+cell_lumen:
+  finalImageShapeVerifiedPairWatershedOwnershipEnabled: true
+  finalImageShapeVerifiedPairWatershedRadiusScale: 1.80

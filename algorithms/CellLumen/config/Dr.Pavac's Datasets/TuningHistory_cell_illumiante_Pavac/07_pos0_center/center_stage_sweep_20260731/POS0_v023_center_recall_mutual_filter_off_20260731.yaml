@@ -1,0 +1,7 @@
+base_config: POS0_v021_center_density_band_1p0_1p5_20260731.yaml
+
+# Recall audit: the connected-body image veto sees two bodies, but the later
+# fitted-ellipsoid containment pass removes one of them. Keep both to measure
+# whether the second center closes the strict match with only a small extra.
+cell_lumen:
+  finalMutualEllipsoidDuplicateFilterEnabled: false

@@ -1,0 +1,8 @@
+# Diagnostic dense seed-cap test. This overlay is not a final reusable profile.
+
+base_config: POS1_v092_dynamic_density_late_profile_20260729.yaml
+
+cell_lumen:
+  signalDensityDenseSeededWatershedMinSeedDistance: 9.0
+  signalDensityDenseSeededWatershedCloseSeedMinDistance: 4.5
+  seededWatershedMaxSeeds: 1200

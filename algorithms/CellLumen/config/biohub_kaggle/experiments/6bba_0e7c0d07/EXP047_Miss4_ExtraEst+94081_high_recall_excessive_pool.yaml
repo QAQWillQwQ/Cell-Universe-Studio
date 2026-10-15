@@ -1,0 +1,18 @@
+# High-recall upper-bound probe for sample 6bba_0e7c0d07.
+#
+# EXP045/046 proved that several misses occupy large foreground components and
+# that a 12-center cap stops before covering the component. This deliberately
+# broad, sample-only probe asks whether dense physical coverage plus two-sided
+# temporal evidence can make every sparse-GT center reachable. It is not a
+# final operating point; later experiments must prune it without losing recall.
+base_config: EXP046_Miss19_ExtraEst+7774_coverage4_novelty7_regression.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  output_minimum_component_voxels: 12
+  output_maximum_component_voxels: 10000
+  output_minimum_baseline_distance_um: 0.0
+  minimum_mean_intensity: 150.0
+  maximum_uncovered_extent_um: 60.0
+  max_lobes_per_frame: 5000
+  multi_center_cover_radius_um: 3.0
+  multi_center_max_centers_per_component: 32

@@ -1,0 +1,11 @@
+# Pavac Pos1 extended normalized containment cleanup experiment.
+#
+# The size normalized range is extended only when complete link, exact
+# reanchored pair protection, strict TIFF double peak evidence, and local peak
+# ownership are all active. The experiment checks whether the remaining wider
+# duplicate basins can be removed without losing close real cells.
+
+base_config: POS1_v050_strict_peak_owned_ellipsoid_cleanup_20260728.yaml
+
+cell_lumen:
+  finalMutualEllipsoidDuplicateMaxContainment: 1.58

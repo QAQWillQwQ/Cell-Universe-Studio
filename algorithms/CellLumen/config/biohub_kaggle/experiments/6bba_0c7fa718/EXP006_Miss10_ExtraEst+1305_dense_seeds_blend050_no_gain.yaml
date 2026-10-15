@@ -1,0 +1,7 @@
+# Factorial follow-up combining the independent dense-seed proposal with the
+# best conservative center-placement candidate.  It remains a separate config
+# so either behavior can be rejected without editing or replacing the baseline.
+base_config: EXP005_Miss10_ExtraEst+1305_dense_local_seeds_high_burden.yaml
+
+cell_lumen:
+  seededWatershedCenterSeedBlend: 0.5

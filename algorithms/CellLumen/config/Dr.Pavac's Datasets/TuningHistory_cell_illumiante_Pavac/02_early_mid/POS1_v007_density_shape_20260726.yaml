@@ -1,0 +1,42 @@
+# Pavac Pos1 image density and final shape experiment.
+#
+# CellLumen reads only the TIFF and this YAML during detection. Manual CSV files
+# are used after each run only to measure shape error. None of their centers or
+# radii can enter the detector.
+
+base_config: ../01_best_history/POS1_best_20260726_194748.yaml
+
+cell_lumen:
+  # The right half is a fixed empty acquisition area in all 150 Pos1 frames.
+  # This limit also keeps the density measurement denominator fixed over time.
+  maxOutputCenterX: 500.0
+
+  # The fraction of raw voxels at intensity 70 or above rises with cell density.
+  # Smooth interpolation preserves the sparse settings through the early frames.
+  signalDensityAdaptationEnabled: true
+  signalDensityIntensityThreshold: 70.0
+  signalDensityLowFraction: 0.020
+  signalDensityHighFraction: 0.070
+  signalDensityDenseMinVoxels: 800
+  signalDensityDenseLowRescueMaxAdded: 200
+  signalDensityDenseLowRescueMinDistance: 12.0
+  signalDensityDenseLowRescueClusterDistance: 12.0
+  signalDensityDenseFinalDuplicateMergeDistance: 12.0
+  signalDensityDenseFinalLocalRefineRadius: 14.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 12.0
+  signalDensityDenseClusterCollapseLinkDistance: 12.0
+  signalDensityDisableLowRescueAtBlend: 0.25
+  signalDensityDisableBrightPairRescueAtBlend: 0.25
+  signalDensityDisableClusterCollapseAtBlend: 0.25
+
+  # This last pass changes only radii. The value 4 comes from the Pos1 voxel
+  # sizes in the dataset XML: 0.65 Z spacing divided by 0.1625 XY spacing.
+  finalImageShapeRefineEnabled: true
+  finalImageShapeOutputVoxelZScale: 4.0
+  finalImageShapeMaskRadiusScale: 1.15
+  finalImageShapeThresholdQuantile: 0.35
+  finalImageShapeWeightExponent: 1.0
+  finalImageShapeRadiusSigmaScale: 2.20
+  finalImageShapeMinVoxels: 50
+  finalImageShapeMinRadiusRatio: 0.30
+  finalImageShapeMaxRadiusRatio: 1.05

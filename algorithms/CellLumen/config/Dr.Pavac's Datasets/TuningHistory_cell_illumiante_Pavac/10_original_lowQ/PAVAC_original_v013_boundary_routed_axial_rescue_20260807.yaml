@@ -1,0 +1,13 @@
+base_config: PAVAC_original_v006_adaptive_boundary_20260807.yaml
+
+# Apply low-quality axial evidence settings only after the across-Z median
+# image proves that this frame contains persistent acquisition padding.
+cell_lumen:
+  adaptiveAcquisitionBoundaryZProfileAdaptationEnabled: true
+  adaptiveAcquisitionBoundaryZProfileDisableBlend: 2.0
+  adaptiveAcquisitionBoundaryZProfileHalfWindowScaled: 70.0
+  adaptiveAcquisitionBoundaryZProfileMaxShiftScaled: 70.0
+  adaptiveAcquisitionBoundaryZProfileMinScoreFraction: 0.55
+  adaptiveAcquisitionBoundaryZProfileParentMaxOffsetSlices: 5.0
+  adaptiveAcquisitionBoundaryZProfileMinValleyProminence: 0.12
+  adaptiveAcquisitionBoundaryZProfileReanchorParentEnabled: true

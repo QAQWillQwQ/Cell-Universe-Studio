@@ -1,0 +1,22 @@
+base_config: config_drosophila_cell_lumen_v008_dim_complete_nms_probe.yaml
+
+# Experimental only; not a best config.
+# A second lower-percentile raw pass may fill isolated dim gaps left by the
+# main p85 pass.  It cannot move existing centers, is separated from them in
+# physical XYZ, and has a bounded safety budget.  No GT coordinate is consumed
+# by this runtime path.
+
+cell_lumen:
+  seededWatershedLowRescueEnabled: true
+  seededWatershedLowRescueSeedPercentile: 70.0
+  seededWatershedLowRescueMinVoxels: 35
+  seededWatershedLowRescueMinSeedDistance: 12.0
+  seededWatershedLowRescueCloseSeedMinDistance: 5.0
+  seededWatershedLowRescueMinValleyDrop: 0.07
+  seededWatershedLowRescueRefineEnabled: false
+  seededWatershedLowRescueClusterDistance: 0.0
+  seededWatershedLowRescueSortByDistance: true
+  seededWatershedLowRescueMinDistance: 13.0
+  seededWatershedLowRescueMinCandidateVoxels: 35
+  seededWatershedLowRescueMinTop10MinusShell: 4.0
+  seededWatershedLowRescueMaxAdded: 400

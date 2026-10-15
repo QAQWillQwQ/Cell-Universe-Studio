@@ -1,0 +1,8 @@
+base_config: POS0_v023_center_recall_mutual_filter_off_20260731.yaml
+
+# Increase only the dense endpoint of the existing raw-occupancy interpolation.
+# Density-blend-zero sparse frames keep the established add cap of 20, while
+# intermediate images may inspect more independently supported low-threshold
+# basins. The later image cleanup remains unchanged.
+cell_lumen:
+  signalDensityDenseLowRescueMaxAdded: 500

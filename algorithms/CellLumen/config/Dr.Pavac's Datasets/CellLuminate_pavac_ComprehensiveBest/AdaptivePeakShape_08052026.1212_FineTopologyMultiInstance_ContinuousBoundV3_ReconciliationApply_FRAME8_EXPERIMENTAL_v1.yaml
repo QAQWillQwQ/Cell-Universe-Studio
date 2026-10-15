@@ -1,0 +1,14 @@
+# Explicit reconciliation apply review option for Pavac Pos0 frame 8.
+#
+# This separate preset inherits the safe Continuous Bound V3 result, then lets
+# Studio import a new reconciled CSV. It must not become the ten-dataset default
+# until annotated frames check all exact-evidence duplicate groups.
+base_config: "AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_ContinuousBoundV3_v1.yaml"
+
+cell_lumen:
+  # Frame 8 cells 003/004 have identical complete pre-bound evidence: IoU=1.0
+  # and containment=1.0. Mere ellipsoid or triangle contact never triggers this
+  # rule. The original 10-row detector CSV remains untouched beside the new
+  # 9-row reconciled CSV and source provenance.
+  fineTopologyCandidateReconciliationDiagnosticOnly: false
+  fineTopologyCandidateReconciliationApplyEnabled: true

@@ -1,0 +1,36 @@
+# MD231 irregular-body Studio preview, V4 surface on the safe V3 center base.
+#
+# Use this file to inspect connected fading halos, physical Z thickness and the
+# raw-intensity continuous surface now. It deliberately does NOT inherit the
+# rejected AdaptiveEvidenceV4 center-fusion experiment that introduced new
+# misses in the full 24-frame audit. Center reconciliation therefore stays on
+# the previously verified V3 path while the new shape/display options remain
+# isolated and default-off for every older YAML.
+
+base_config: MDA231_IrregularConnectedBody_APPLY_PhysicalFineTopologyZ_EXPERIMENTAL_v3.yaml
+
+cell_lumen:
+  # Grow only the raw-brightness component connected to each accepted support.
+  # Search extent follows measured body thickness and configured physical Z;
+  # no dataset name, frame number or GT enters the threshold calculation.
+  fineTopologyIrregularSupportHaloCompletionEnabled: true
+  fineTopologyCandidateRawIntensityCompletionXYSigma: 1.20
+  fineTopologyCandidateRawIntensityCompletionZSigma: 0.60
+  fineTopologyCandidateRawIntensityCompletionCloseRadiusPixels: 1
+
+  # An accepted curved/branched support is no longer clipped back into a PCA
+  # ellipsoid in the derived Studio mesh. The scientific labels and CSV remain
+  # untouched; PCA is retained only for deterministic overlap ownership.
+  fineTopologyMultiInstanceSurfaceEvidenceOnlyEnabled: true
+
+  # Use the raw core-to-halo intensity falloff as the Marching Cubes scalar
+  # field. Eightfold cubic Z refinement reduces terraces between sparse source
+  # slices without claiming extra microscope resolution.
+  fineTopologyMultiInstanceSurfaceZUpsampleFactor: 8
+  fineTopologyMultiInstanceSurfaceInterpolationOrder: 3
+  fineTopologyMultiInstanceSurfaceSmoothingMicrons: 0.35
+  fineTopologySurfaceStepSize: 1
+
+  # Solid shading makes the actual continuous surface easier to judge. Toggle
+  # this back to true only when inspecting triangle topology is useful.
+  fineTopologySurfaceWireframeEnabled: false

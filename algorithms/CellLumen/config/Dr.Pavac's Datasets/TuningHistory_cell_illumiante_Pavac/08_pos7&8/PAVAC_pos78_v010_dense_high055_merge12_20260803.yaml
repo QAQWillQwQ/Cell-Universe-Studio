@@ -1,0 +1,6 @@
+base_config: PAVAC_pos78_v002_dense_high055_20260803.yaml
+
+# Wider duplicate-distance probe, protected by the same image peak/valley veto.
+cell_lumen:
+  signalDensityDenseFinalDuplicateMergeDistance: 12.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 12.0

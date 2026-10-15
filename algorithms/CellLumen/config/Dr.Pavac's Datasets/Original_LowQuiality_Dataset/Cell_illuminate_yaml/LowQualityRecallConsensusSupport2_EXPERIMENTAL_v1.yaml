@@ -1,0 +1,11 @@
+base_config: ./🟣LowQualityTailRoute_08082026.1822.yaml
+
+# Experimental recall audit only. A weak center must still recur in at least
+# two independently thresholded connected-component results. The smaller
+# cluster radius avoids treating nearby dim cells as one consensus proposal.
+# This file never reads GT and leaves the proven TailRoute YAML unchanged.
+cell_lumen:
+  adaptiveAcquisitionBoundaryPercentileConsensusMinSupport: 2
+  adaptiveAcquisitionBoundaryPercentileConsensusClusterDistance: 12.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMinCenterDistance: 10.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMaxAdded: 100

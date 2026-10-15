@@ -1,0 +1,9 @@
+base_config: PAVAC_unified_v024_pos5_valley_sheet_shape_20260804.yaml
+
+# A pancake separation is a sheet, so its two in-plane spans need not differ
+# greatly. The decisive slit relation is that the connected dark sheet extends
+# much farther along its plane than the half-prominence gap is thick.
+cell_lumen:
+  finalImageShapeVerifiedPairValleySheetMinElongation: 1.20
+  finalImageShapeVerifiedPairValleySheetMinContinuity: 0.45
+  finalImageShapeVerifiedPairValleySheetMinSpanToGapRatio: 2.50

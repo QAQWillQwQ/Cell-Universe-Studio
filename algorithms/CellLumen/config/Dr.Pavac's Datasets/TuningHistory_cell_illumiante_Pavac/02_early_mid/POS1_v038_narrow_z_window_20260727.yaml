@@ -1,0 +1,12 @@
+# Pavac Pos1 narrow Z refinement window experiment.
+#
+# This isolates the aperture change from the existing local lobe selector.
+# The shorter image only window tests whether nearby axial bodies can retain
+# their watershed identities without changing the legacy slice weighting.
+
+base_config: POS1_v033_wide_peak_guard_cluster12_20260727.yaml
+
+cell_lumen:
+  finalZColumnRefineRadiusXY: 8.0
+  finalZColumnRefineHalfWindowScaled: 21.0
+  finalZColumnRefineMaxMoveScaled: 21.0

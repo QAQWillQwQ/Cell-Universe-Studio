@@ -1,0 +1,7 @@
+# Use the local-contrast seed itself as the reported center.  Candidate masks
+# are still preserved for later shape/Ultrack scoring; this experiment changes
+# center placement only and remains isolated to the Biohub child config.
+base_config: ../../BIOHUB_KAGGLE_SHADOW_BASELINE.yaml
+
+cell_lumen:
+  seededWatershedCenterSeedBlend: 1.0

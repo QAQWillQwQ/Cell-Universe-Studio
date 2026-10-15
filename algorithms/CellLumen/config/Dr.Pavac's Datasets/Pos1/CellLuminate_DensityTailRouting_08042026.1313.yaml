@@ -1,0 +1,51 @@
+base_config: ⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# One Pavac configuration for every tested position. The original bright voxel
+# density smoothstep remains the main early to late scheduler. A second smooth
+# image measurement describes whether the upper intensity tail is compact and
+# prominent or broadly elevated. No dataset identifier, frame number, manual
+# coordinate, manual count, or expected detection count enters the detector.
+cell_lumen:
+  seededWatershedFallbackWhenPercentileEmptyEnabled: true
+
+  signalTailRoutingEnabled: true
+  signalTailReferenceQuantile: 0.999
+  signalTailRatioLow: 8.0
+  signalTailRatioHigh: 10.5
+  signalTailDenseHighFraction: 0.057
+  signalTailDenseFinalDuplicateMergeDistance: 14.0
+  signalTailDensePostRefineDuplicateMergeDistance: 14.0
+  signalTailEnableFinalMutualEllipsoidDuplicateGuardsAtBlend: 2.0
+  signalTailEnableFinalDominatedDuplicateFilterAtBlend: 2.0
+  signalTailDisableFinalMutualEllipsoidDeepOverlapAtBlend: 2.0
+  signalTailFinalConnectedBodyMergeMaxLowDensityFractionRatio: 3.0
+  signalTailFinalConnectedBodyMergeMaxCenterDistanceRatio: 1.0
+  signalTailFinalConnectedBodyMergeMaxDirectionalDistanceRatio: 1.06
+  signalTailFinalConnectedBodyMergeMinBridgeAreaToSeparationRatio: 0.06
+  signalTailConnectedBodyAdaptationMinBlend: 0.90
+
+  signalDensityDisableLowRescueAtBlend: 0.94
+  signalDensityDisableFinalZProfileRescueAtBlend: 0.94
+  signalDensityFinalConnectedBodyMergeAdaptationEnabled: true
+  signalDensityFinalConnectedBodyMergeMinRawDensityRatio: 1.5
+  signalDensityDenseFinalConnectedBodyMergeMaxDirectionalDistanceRatio: 0.75
+
+  finalZProfileRescueAddEnabled: true
+  finalZProfileRescueMinCells: -1
+  finalZProfileRescueMaxCells: -1
+  finalZProfileRescueMaxAdded: 4
+  finalZProfileRescueEvidenceBoostEnabled: false
+  finalZProfileRescuePeakPairEvidenceEnabled: true
+  finalZProfileRescuePeakPairMinSliceSeparation: 2
+  finalZProfileRescuePeakPairParentMaxOffsetSlices: 2.0
+  finalZProfileRescuePeakPairMinPeakBalance: 0.50
+  finalZProfileRescuePeakPairMinValleyProminence: 0.22
+  finalZProfileRescuePeakPairRefineXyEnabled: true
+
+  finalImageShapeStableSupportPcaEnabled: true
+  finalImageShapePcaDiagnosticsEnabled: true
+  finalImageShapePcaMinAdjacentEigenGapFraction: 0.10
+  finalImageShapePcaMinStableAxisDot: 0.94
+  finalImageShapePcaMinStableLevels: 3
+  finalImageShapeStableSupportPcaLongAxisFirstEnabled: true
+  finalImageShapePcaLongAxisMinStableLevelFraction: 0.666667

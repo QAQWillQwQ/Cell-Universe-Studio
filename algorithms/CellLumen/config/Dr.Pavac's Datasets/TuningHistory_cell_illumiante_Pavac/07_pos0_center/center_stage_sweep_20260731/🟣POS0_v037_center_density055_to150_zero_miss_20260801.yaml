@@ -1,0 +1,9 @@
+base_config: POS0_v029_center_zero_miss_candidate_20260731.yaml
+
+# Extend the image-evidence veto to moderate occupancy frames such as Pos1
+# frame 50. Its two remaining missing centers are already present before the
+# final connected-body pass, where two pairs with deep owned-peak valleys are
+# merged. Sparse frame 25 remains outside this density band, while frame 107
+# remains above it, so their established cleanup behavior is unchanged.
+cell_lumen:
+  finalConnectedBodyMergeVetoMinRawDensityRatio: 0.55

@@ -1,0 +1,20 @@
+base_config: "/Users/wangyiding/CellUniverse/C++/config/Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_crop_context/PAVAC_crop_context_edge_evidence_EXPERIMENTAL_v1.yaml"
+cell_lumen:
+  # The promotion path is generic and default-off. Pavac enables it only when
+  # the raw acquisition-edge continuity test has already proved cropped image
+  # context; full-width inputs keep exact historical output.
+  finalMultiscaleCandidateRescueEnabled: true
+  finalMultiscaleCandidateRescueRequireCropContext: true
+  finalMultiscaleCandidateRescueMaxAdded: 1
+  # This path restores a peak lost through close-candidate competition. Distant
+  # raw peaks remain diagnostic evidence for a separate whole-body rescue.
+  finalMultiscaleCandidateRescueMaxExistingDistance: 14.0
+standalone_candidate_ledger:
+  enabled: false
+  write_csv: false
+  existing_center_distance: 8.0
+  min_support_voxels: 10
+  min_support_physical_span: 6.0
+  min_persistent_scales: 2
+  ready_dog_prominence: 5.0
+  ready_local_snr: 4.0

@@ -1,0 +1,20 @@
+# Pavac Pos1 image only recall experiment with a medium basin size.
+
+base_config: ../01_best_history/POS1_best_20260727.0323.yaml
+
+cell_lumen:
+  minTop10MinusShell: 10.0
+  seededWatershedLowRescueMinVoxels: 600
+  seededWatershedLowRescueMinCandidateVoxels: 600
+  seededWatershedLowRescueMinTop10MinusShell: 30.0
+  seededWatershedLowRescueMinSeedDistance: 14.0
+  seededWatershedLowRescueCloseSeedMinDistance: 8.0
+  seededWatershedLowRescueMinValleyDrop: 0.5
+  seededWatershedLowRescueMinDistance: 14.0
+  seededWatershedLowRescueClusterDistance: 12.0
+  seededWatershedLowRescueMaxAdded: 20
+  finalDuplicateMergeDistance: 14.0
+  finalLocalRefineRadius: 16.0
+  finalPostRefineDuplicateMergeDistance: 14.0
+  finalClusterCentroidCollapseEnabled: false
+

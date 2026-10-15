@@ -1,0 +1,9 @@
+base_config: PAVAC_v037_shape_stable_support_v015_density_owned_valley_mutual_filter_20260801.yaml
+
+# The connected-body stage can see a broad clipped two-peak valley before a
+# later ellipsoid fit moves both provisional centers toward the brighter peak.
+# Preserve only the exact candidate pair already protected by that earlier
+# image evidence. This avoids reading annotations, frame numbers, or target
+# counts, and the new behavior remains disabled in every default config.
+cell_lumen:
+  finalMutualEllipsoidDuplicatePreserveConnectedBodyDistinctPeakPairs: true

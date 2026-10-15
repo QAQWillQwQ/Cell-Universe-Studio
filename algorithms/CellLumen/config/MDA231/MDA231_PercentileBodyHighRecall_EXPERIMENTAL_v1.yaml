@@ -1,0 +1,18 @@
+# MDA231 percentile-body high-recall audit.
+#
+# The Pavac route forces its much larger seeded-watershed candidate pool for
+# every bright frame. MDA231's own percentile connected components already
+# describe compact body pieces with far fewer internal peaks, so this wrapper
+# lets the normal image score choose that pool. All later image-only recall and
+# duplicate checks remain enabled for this first comparison.
+
+base_config: MDA231_IrregularConnectedBody_DIAGNOSTIC_v1.yaml
+
+cell_lumen:
+  irregularBodyReconcileEnabled: false
+  irregularBodyReconcileDiagnosticOnly: true
+  irregularBodyReconcileApply: false
+  seededWatershedConnectedBasinMergeEnabled: false
+  seededWatershedPreferOverPercentile: false
+  seededWatershedPreferBaseCountMin: -1
+  seededWatershedPreferBaseCountMax: -1

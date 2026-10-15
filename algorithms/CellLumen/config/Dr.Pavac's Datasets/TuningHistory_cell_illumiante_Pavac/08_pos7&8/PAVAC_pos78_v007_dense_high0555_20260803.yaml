@@ -1,0 +1,5 @@
+base_config: ../../Pos1/⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Near-dense image endpoint probe for sensitivity analysis.
+cell_lumen:
+  signalDensityHighFraction: 0.0555

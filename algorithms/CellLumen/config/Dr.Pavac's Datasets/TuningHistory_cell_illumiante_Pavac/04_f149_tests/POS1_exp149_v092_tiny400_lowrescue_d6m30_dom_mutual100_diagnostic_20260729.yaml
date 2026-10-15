@@ -1,0 +1,5 @@
+base_config: POS1_exp149_v092_lowrescue_d6_max30_dominated_one6_20260729.yaml
+
+cell_lumen:
+  minBiologicalVoxelCount: 400
+  finalMutualEllipsoidDuplicateMaxContainment: 1.0

@@ -1,0 +1,7 @@
+# GT-independent local-peak candidate probe for merged/shifted Biohub centers.
+# The shared baseline keeps this method disabled; only this child experiment
+# opts in.  All thresholds are frame-level or physical-unit data parameters.
+base_config: EXP012_Miss2_ExtraEst+1075_low_threshold_best_static_base.yaml
+
+biohub_temporal_peak_rescue:
+  enabled: true

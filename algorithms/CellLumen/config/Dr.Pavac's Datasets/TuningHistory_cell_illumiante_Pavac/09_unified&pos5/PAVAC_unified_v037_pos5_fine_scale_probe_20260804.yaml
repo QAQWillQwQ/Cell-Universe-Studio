@@ -1,0 +1,11 @@
+base_config: PAVAC_unified_v036_pos5_sheet_span_40shape_20260804.yaml
+
+# Diagnostic probe only. Test whether the two remaining small cells become
+# seeds when the DoG signal scale follows their own width. A final solution
+# must combine this scale with broad-cell evidence instead of replacing it.
+cell_lumen:
+  signalDensitySeededWatershedAdaptationEnabled: false
+  seededWatershedSignalSigma: 1.5
+  seededWatershedMinSeedDistance: 14.0
+  seededWatershedCloseSeedMinDistance: 8.0
+  seededWatershedMinValleyDrop: 0.05

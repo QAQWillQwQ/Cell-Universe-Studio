@@ -1,0 +1,13 @@
+base_config: PAVAC_unified_v004_pos5_image_evidence_20260804.yaml
+
+# Diagnostic probe for the existing image-only local 3D peak splitter. This is
+# not a release profile: it measures whether the collapsed Pos5 bodies retain
+# the two peak locations before a stricter valley gate is added in code.
+cell_lumen:
+  finalZPeakSplitEnabled: true
+  finalZPeakSplitMinCells: -1
+  finalZPeakSplitMaxCells: -1
+  finalZPeakSplitMaxAdded: 12
+  finalZPeakSplitMinMajorRadius: 10.0
+  finalZPeakSplitMinSeparationScaled: 8.0
+  finalZPeakSplitMaxSeparationScaled: 40.0

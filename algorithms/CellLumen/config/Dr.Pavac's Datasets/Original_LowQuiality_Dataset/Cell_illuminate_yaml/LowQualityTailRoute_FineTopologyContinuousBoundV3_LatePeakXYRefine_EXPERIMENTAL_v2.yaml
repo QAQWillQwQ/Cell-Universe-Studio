@@ -1,0 +1,12 @@
+# Original-acquisition boundary repair plus image-routed late-peak XY refine.
+#
+# Z-profile rescue runs after the normal final-local-refine pass. Freeze the
+# raw intensity-tail aperture before later center-density routing, then reuse
+# it only for the XY centroid of peak-pair candidates that already passed all
+# profile and valley checks. The profile evidence radius remains unchanged,
+# and the effective XY radius can never be narrower than it. This profile uses
+# no frame number, dataset name, GT coordinate, or expected cell count.
+base_config: ./LowQualityTailRoute_FineTopologyContinuousBoundV3_EXPERIMENTAL_v1.yaml
+
+cell_lumen:
+  finalZProfileRescuePeakPairRefineXyUseSignalTailRadius: true

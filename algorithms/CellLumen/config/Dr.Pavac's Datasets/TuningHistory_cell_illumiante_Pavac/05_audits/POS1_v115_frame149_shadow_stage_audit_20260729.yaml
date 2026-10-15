@@ -1,0 +1,16 @@
+# Static diagnostic copy of the full dense watershed endpoints. It exists only
+# so the shadow exporter can expose prefilter candidates; it is not a final
+# profile and never reads the manual CSV.
+
+base_config: ../03_f149_sequence/POS1_v112_frame149_v105_tiny350_dom6_test_20260729.yaml
+
+cell_lumen:
+  signalDensityAdaptationEnabled: false
+  seededWatershedSignalSigma: 3.0
+  seededWatershedMinSeedDistance: 12.0
+  seededWatershedCloseSeedMinDistance: 6.0
+  seededWatershedMinValleyDrop: 0.5
+  seededWatershedMinVoxels: 250
+  seededWatershedAdaptiveDenseMinVoxels: 250
+  minTop10MinusShell: -1.0
+  minMeanMinusShell: -1000000.0

@@ -1,0 +1,29 @@
+# MD231 irregular cells merged back into one instance per connected body.
+#
+# A seeded watershed cuts a branched or tadpole shaped cell into several
+# centers. The existing irregular body reconciler was already enabled and
+# applying, but its gates describe a straight elongated chain
+# (MinMergedElongation 2.0, MinSeedAxisAlignment 0.8, zero weak bridges
+# allowed), so a near ellipsoid, a three way branch or a two lobe body with
+# flagella never qualified and stayed split.
+#
+# This wrapper turns on the shape free alternative instead: every candidate
+# whose accepted body lands in the same connected foreground component becomes
+# one instance. Nothing is measured about elongation, axis alignment or bridge
+# geometry, and no constant is introduced, so the same rule transfers to any
+# strangely shaped cell.
+#
+# Measured on 02 frame 4 against the 8 hand marked over split groups:
+#   instances 113 -> 55 with the human ground truth at 50
+#   all 8 marked groups collapse to exactly one instance each
+#   extra detections 63 -> 8, misses 0 -> 3, center error 3.6um -> 4.9um
+# The 3 misses are cells physically touching a neighbour inside one connected
+# bright body, which this rule cannot separate by construction. That is why the
+# switch stays out of the unified stage YAML and lives here for review.
+base_config: "MDA231_IrregularConnectedBody_AdaptiveEvidenceV4_HaloRawSurface_STUDIO_EXPERIMENTAL_v1.yaml"
+
+cell_lumen:
+  fineTopologyCandidateReconciliationEnabled: true
+  fineTopologyCandidateReconciliationDiagnosticOnly: false
+  fineTopologyCandidateReconciliationApplyEnabled: true
+  fineTopologyCandidateReconciliationConnectedBodyEnabled: true

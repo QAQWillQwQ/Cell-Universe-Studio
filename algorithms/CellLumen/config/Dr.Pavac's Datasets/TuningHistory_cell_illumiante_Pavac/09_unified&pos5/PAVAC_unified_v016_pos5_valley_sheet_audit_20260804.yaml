@@ -1,0 +1,11 @@
+base_config: PAVAC_unified_v008_pos5_peak_identity_20260804.yaml
+
+# Record the shape of the dark sheet between every close owned-peak rescue.
+# This experiment does not accept or reject a cell from morphology yet. Its
+# first purpose is to measure the difference between a long daughter valley
+# and a local dark texture patch before a general decision boundary is chosen.
+cell_lumen:
+  seededWatershedLowRescueValleySheetAuditEnabled: true
+  seededWatershedLowRescueValleySheetCrossRadius: 14.0
+  seededWatershedLowRescueValleySheetDarkRiseFraction: 0.35
+  seededWatershedLowRescueValleySheetGridHalfSize: 16

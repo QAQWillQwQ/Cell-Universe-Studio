@@ -1,0 +1,9 @@
+base_config: PAVAC_v037_shape_stable_support_v004_overlap20_20260801.yaml
+
+# Diagnostic only. A higher normalized threshold range tests whether the broad
+# halo in Pos0 frame 86 can be excluded without using a frame number or a fixed
+# pixel radius. This file is not a final configuration unless cross frame shape
+# accuracy improves while every verified center remains present.
+cell_lumen:
+  finalImageShapeSupportMinNoiseMultiplier: 1.50
+  finalImageShapeSupportMaxNoiseMultiplier: 4.50

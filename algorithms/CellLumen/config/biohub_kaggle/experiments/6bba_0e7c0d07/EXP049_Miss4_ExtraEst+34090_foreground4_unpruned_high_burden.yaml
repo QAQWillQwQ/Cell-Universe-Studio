@@ -1,0 +1,16 @@
+# Conservative foreground-coverage probe for Biohub sample 6bba_0e7c0d07.
+#
+# Downstream diagnostics showed that the remaining foreground-present misses
+# are bright (mean intensity above 980) but belong to merged regions containing
+# 2,286-3,325 voxels. The previous 2,000-voxel output cap removed them. This
+# sample-only probe preserves the 250 intensity floor, raises that cap to 4,000,
+# and uses physical coverage settings measured on miss-containing frames.
+# GEFF annotations are never read by the inference script.
+base_config: EXP045_Miss16_ExtraEst+13656_multicenter_lobe_probe.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  baseline_coverage_radius_um: 4.0
+  output_maximum_component_voxels: 4000
+  output_minimum_baseline_distance_um: 0.0
+  multi_center_cover_radius_um: 5.0
+  multi_center_max_centers_per_component: 64

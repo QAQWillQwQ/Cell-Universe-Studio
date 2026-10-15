@@ -1,0 +1,13 @@
+base_config: PAVAC_unified_v008_pos5_peak_identity_20260804.yaml
+
+# Diagnostic probe for a collapsed two-lobe body. The existing local 3D peak
+# path is limited to one highest-priority parent so its measured pair can be
+# audited before adding a long-saddle morphology requirement.
+cell_lumen:
+  finalZPeakSplitEnabled: true
+  finalZPeakSplitMinCells: -1
+  finalZPeakSplitMaxCells: -1
+  finalZPeakSplitMaxAdded: 1
+  finalZPeakSplitMinMajorRadius: 14.0
+  finalZPeakSplitMinSeparationScaled: 8.0
+  finalZPeakSplitMaxSeparationScaled: 32.0

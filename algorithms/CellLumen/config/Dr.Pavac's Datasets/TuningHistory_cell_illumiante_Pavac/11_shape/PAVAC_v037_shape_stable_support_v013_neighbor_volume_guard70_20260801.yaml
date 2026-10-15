@@ -1,0 +1,9 @@
+base_config: 🟣PAVAC_v037_shape_stable_support_v011_wide_midpoint_directional20_20260801.yaml
+
+# Keep the validated centers and stable connected image support unchanged.
+# The neighbor projection may still reduce overlap, but it cannot erase more
+# than 30 percent of the image fitted volume. Any remaining overlap is reported
+# as unresolved instead of shrinking a cell to repair duplicate center geometry.
+cell_lumen:
+  finalImageShapeNeighborVolumeRetentionGuardEnabled: true
+  finalImageShapeNeighborMinVolumeRetentionFraction: 0.70

@@ -1,0 +1,27 @@
+# Opt-in Pavac multi-instance Subvoxel Surface V2 review wrapper.
+#
+# This file inherits the safe diagnostic-only multi-instance segmentation. It
+# authorizes Studio to derive one display/export mesh independently from each
+# existing positive label; it does not rerun segmentation, change ownership,
+# reconcile candidates, or rewrite any scientific TIFF/CSV output.
+#
+# The denser triangles and interpolated Z coordinates are a visualization of
+# the same discrete instance labels. They add no microscopy evidence and must
+# not be reported as improved segmentation accuracy or higher source resolution.
+base_config: "AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_v1.yaml"
+
+cell_lumen:
+  # This dedicated multi-instance gate cannot accidentally enable the generic
+  # single-cell surface path. Studio must mesh labels independently so touching
+  # cells retain their competitive-ownership boundary.
+  fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled: true
+
+  # Pavac's Z/XY sampling ratio is four. Linear Z interpolation creates only a
+  # derived review/export surface; the instance label volume remains unchanged.
+  fineTopologyMultiInstanceSurfaceZUpsampleFactor: 4
+  fineTopologyMultiInstanceSurfaceInterpolationOrder: 1
+
+  # 0.08 um is approximately half one Pavac XY voxel (0.1625 um). This small
+  # mesh-only regularization does not modify scientific labels, recover missing
+  # evidence, or justify any claim of improved segmentation accuracy.
+  fineTopologyMultiInstanceSurfaceSmoothingMicrons: 0.08

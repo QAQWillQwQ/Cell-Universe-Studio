@@ -1,0 +1,17 @@
+# MDA231 zero-miss-first capture experiment, v6.
+# STATUS: REJECTED. Post-run validation showed no recall improvement over v5.
+#
+# The full raw-first v5 pass still missed image bodies on frames where either
+# boundary maxima were excluded or many compact watershed components fell just
+# below the inherited Pavac size floor. This probe admits all 3D boundary peaks
+# and lowers that generic evidence floor. It contains no frame IDs, GT values,
+# coordinates or annotation-derived thresholds.
+
+base_config: MDA231_IrregularConnectedBody_ZERO_MISS_CAPTURE_v5.yaml
+
+cell_lumen:
+  seededWatershedIncludeBoundaryPeaksEnabled: true
+  seededWatershedMinVoxels: 30
+  signalDensityDenseMinVoxels: 30
+  minBiologicalVoxelCount: 30
+  signalDensityDenseMinBiologicalVoxelCount: 30

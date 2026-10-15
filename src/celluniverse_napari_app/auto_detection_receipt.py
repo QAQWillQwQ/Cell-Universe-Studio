@@ -174,6 +174,8 @@ def prepare_auto_detection_receipt(binary: Path, config_path: Path, input_tiff: 
         for path in (binary, raw):
             start["pins"][str(path)] = _sha(path)
         document = _yaml(config, start["pins"])
+        if document.get("platform_candidate"):
+            start["platform_candidate"] = document["platform_candidate"]
         if portable_metadata(document) is not None:
             _require(portable_binary(document) == binary, "Backend differs from the selected portable YAML")
             _require(resolved_config_path is not None, "Portable YAML has no resolved config for this run")

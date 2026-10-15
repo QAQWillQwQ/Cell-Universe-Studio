@@ -2631,8 +2631,8 @@ def discover_fine_topology_script(
             Path(bundled_scripts_dir).expanduser() / script_name
         )
     candidates.append(
-        Path(__file__).resolve().parents[3]
-        / f"C++/config/A549 lung cancer/cell_illuminate_Tuning/tools/{script_name}"
+        paths.cpp_root()
+        / f"config/A549 lung cancer/cell_illuminate_Tuning/tools/{script_name}"
     )
     for candidate in candidates:
         resolved = candidate.resolve(strict=False)
@@ -2645,6 +2645,9 @@ def discover_fine_topology_script(
 def discover_fine_topology_python(*, require_pillow: bool = False) -> Path:
     """Find a Python runtime with the dependencies used by the selected prototype."""
 
+    if getattr(sys, "frozen", False):
+        from .portable_config import discover_ml_python
+        return discover_ml_python()
     candidates: list[Path] = []
     override = os.environ.get("CELL_GENESIS_FINE_TOPOLOGY_PYTHON", "").strip()
     if override:
@@ -2670,7 +2673,7 @@ def discover_fine_topology_python(*, require_pillow: bool = False) -> Path:
     attempted: list[str] = []
     seen: set[Path] = set()
     for candidate in candidates:
-        resolved = candidate.resolve(strict=False)
+        resolved = candidate.expanduser().absolute()
         if resolved in seen or not resolved.is_file():
             continue
         seen.add(resolved)
@@ -13526,6 +13529,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _update_auto_detect_config_status(self) -> None:
         config_path = Path(self.auto_config_path.text()).expanduser()
+        try:
+            platform_candidate = bool(_auto_detection_profile_document(config_path).get("platform_candidate"))
+        except Exception:
+            platform_candidate = False
         from .hayes_integration import is_hayes_config
         if is_hayes_config(config_path):
             self.auto_config_status.setText("Cell Lumen + Hayes · continuous frames and saved replay")
@@ -13534,6 +13541,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "Every cost and rejected proposal stays available for review."
             )
             self.auto_runtime_status.setText("Hayes research pipeline · runtime verified before launch")
+            if platform_candidate:
+                self.auto_config_status.setText("Unverified platform candidate · Hayes sequence")
             self.auto_config_path.setStyleSheet("")
             self.auto_detect_button.setText("Run Hayes Demo" if getattr(self, '_hayes_demo_mode', False) else "Run Hayes Sequence")
             self._sync_auto_detection_overlay()
@@ -13606,6 +13615,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             idle_text = "Run Pipeline Frame"
         if self.auto_process is None or self.auto_process.state() == QtCore.QProcess.NotRunning:
             self.auto_detect_button.setText(idle_text)
+        if platform_candidate:
+            self.auto_config_status.setText("Unverified platform candidate · " + self.auto_config_status.text())
+            self.auto_config_status.setToolTip(
+                "This platform build has separate executable bindings. Historical validation "
+                "does not transfer to it. Compare outputs before using it for analysis.\n"
+                + self.auto_config_status.toolTip()
+            )
         self._sync_auto_detection_overlay()
 
     def run_auto_detect_cells(self) -> None:
@@ -13798,7 +13814,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         runner = Path(__file__).with_name("biophysics_runner.py")
         initial_prior = runtime.initial_prior
         scripts_dir = runtime.scripts_dir
-        required = (runner, runtime.binary, initial_prior, scripts_dir)
+        required = (runtime.binary, initial_prior, scripts_dir)
+        if not getattr(sys, "frozen", False):
+            required += (runner,)
         missing = [str(path) for path in required if path is None or not Path(path).exists()]
         if missing:
             self._show_auto_detection_error(
@@ -13863,7 +13881,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for sequence_path in self.volume_paths:
             arguments.extend(("--sequence-tiff", str(sequence_path)))
         process = QtCore.QProcess(self)
-        process.setProgram(sys.executable)
+        if getattr(sys, "frozen", False):
+            from .portable_config import discover_ml_python
+            process.setProgram(str(discover_ml_python()))
+            arguments[0] = "--studio-biophysics"
+        else:
+            process.setProgram(sys.executable)
         process.setArguments(arguments)
         process.setWorkingDirectory(str(output_dir))
         process.setProcessChannelMode(QtCore.QProcess.MergedChannels)

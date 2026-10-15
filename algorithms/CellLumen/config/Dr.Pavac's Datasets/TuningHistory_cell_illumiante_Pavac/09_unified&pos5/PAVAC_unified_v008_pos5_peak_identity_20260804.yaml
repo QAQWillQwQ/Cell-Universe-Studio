@@ -1,0 +1,14 @@
+base_config: PAVAC_unified_v004_pos5_image_evidence_20260804.yaml
+
+# A close rescue is legal only when the candidate and its nearest survivor own
+# separate local peaks with a measured saddle. Their verified pair identity is
+# then preserved through the more strongly smoothed connected-body cleanup.
+cell_lumen:
+  seededWatershedLowRescueClosePeakOverflowMaxAdded: 1
+  seededWatershedLowRescueClosePeakOverflowMinRawDensityRatio: 0.25
+  seededWatershedLowRescueClosePeakOverflowMinDistance: 9.0
+  seededWatershedLowRescueClosePeakOverflowMaxDistance: 11.0
+  seededWatershedLowRescueClosePeakOverflowShallowPeakEnabled: false
+  seededWatershedLowRescueClosePeakOverflowMaxValleyRatio: 0.80
+  seededWatershedLowRescueClosePeakOverflowMinValleyDrop: 0.10
+  finalConnectedBodyMergePreserveReanchoredPairs: true

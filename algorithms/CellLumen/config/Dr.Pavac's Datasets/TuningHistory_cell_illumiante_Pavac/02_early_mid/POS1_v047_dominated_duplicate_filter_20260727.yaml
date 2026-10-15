@@ -1,0 +1,10 @@
+# Pavac Pos1 existing dominated duplicate filter experiment.
+#
+# This enables the established close-pair filter with its conservative default
+# evidence ratios. It is tested as an independent cleanup control before any
+# new mutual-ellipsoid logic is accepted.
+
+base_config: POS1_v045_density_gated_artifact_filter_20260727.yaml
+
+cell_lumen:
+  finalDominatedDuplicateFilterEnabled: true

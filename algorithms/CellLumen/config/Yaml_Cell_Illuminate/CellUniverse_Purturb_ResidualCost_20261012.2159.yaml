@@ -1,0 +1,39 @@
+hayes_demo:
+  schema: celluniverse_hayes_demo_v1
+  status: EXPERIMENTAL_DEMO_NOT_STABLE_SEGMENTATION_RELEASE
+  runtime:
+    path: celluniverse://scripts/hayes_demo_runtime.py
+    sha256: 0d4f14d27b16b4a31d29957403fb74941110ad552e70211a8a3551c3c2a7cae9
+  binary:
+    path: celluniverse://runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse
+    sha256: 82d8c28684b0331fdfc4e12bb092e4b92d957348b1093f3cc23341b7b27f241c
+  source_config:
+    path: celluniverse://config/Yaml_Cell_Illuminate/Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml
+    sha256: 7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7
+  spacing_xyz:
+  - 1.0
+  - 1.0
+  - 4.0
+  optimization:
+    roi_extent_multiplier: 1.5
+    screen_voxels: 4096
+    step_fractions:
+    - 0.2
+    - 0.08
+    minimum_axis: 0.5
+    search_radius_multiplier: 2.5
+    extra_body_penalty: 0.03
+    motion_weight: 0.01
+    volume_weight: 0.01
+    birth_cost: 0.6
+    disappearance_cost: 1.05
+    unobserved_penalty: 0.15
+  notes:
+  - 'Native Cell Lumen brightness only: all neuralController enabled flags overridden
+    to false in separate run config.'
+  - Fitted foreground/background levels on a common full voxel ROI; search sampled,
+    final alternatives fully recomputed.
+  - Every center, axis and rotation perturbation is recorded. Generic penalties are
+    explicit experimental priors, not trained or GT tuned.
+  - Sequential global assignment, not a multi-frame ensemble or a claim of reliable
+    complete lineage.

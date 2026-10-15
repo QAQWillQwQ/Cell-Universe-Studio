@@ -1,0 +1,9 @@
+# Diagnostic: re-enable low-rescue beyond the old density cutoff while
+# preserving every inherited sparse low-rescue setting at density blend 0.
+base_config: ../03_f149_sequence/POS1_v092_dynamic_density_late_profile_20260729.yaml
+
+cell_lumen:
+  signalDensityDisableLowRescueAtBlend: -1.0
+  signalDensityDenseLowRescueClusterDistance: 0.0
+  signalDensityDenseLowRescueMaxAdded: 20
+  signalDensityDenseLowRescueMinDistance: 12.0

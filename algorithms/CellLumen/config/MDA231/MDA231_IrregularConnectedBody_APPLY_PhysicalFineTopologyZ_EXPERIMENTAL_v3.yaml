@@ -1,0 +1,12 @@
+# MDA231 irregular connected-body model-space physical-Z calibration, v3.
+#
+# Center detection intentionally keeps the proven APPLY_v3 Z geometry. Only
+# FineTopology receives the acquisition spacing 6.0/1.242, so the rendered
+# support mask is measured in the correct physical coordinate system without
+# changing center candidates, cleanup, reconciliation, CSV or raw labels.
+# This is opt-in until a full 80-instance Studio smoke passes.
+
+base_config: MDA231_IrregularConnectedBody_APPLY_v3.yaml
+
+cell_lumen:
+  fineTopologyZScale: 4.8309178744

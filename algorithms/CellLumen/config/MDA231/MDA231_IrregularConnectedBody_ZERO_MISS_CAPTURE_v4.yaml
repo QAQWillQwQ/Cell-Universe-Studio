@@ -1,0 +1,37 @@
+# MDA231 zero-miss-first capture experiment, v4.
+#
+# Raw-run diagnostics show that the watershed already carries a much larger
+# image-derived candidate pool, but Pavac's dense cleanup collapses dozens of
+# nearby MDA231 peaks after local refinement, and its fixed X<=500 crop removes
+# valid bright support from a 512-wide frame. This wrapper preserves candidates
+# first; V3 connected-body evidence remains the only intentional multi-seed
+# reconciliation. GT is not available to any runtime decision.
+
+base_config: MDA231_IrregularConnectedBody_APPLY_v3.yaml
+
+cell_lumen:
+  # MDA231 input width is measured as 512. Do not inherit Pavac's acquisition-
+  # specific X crop; ordinary image bounds still protect every center.
+  maxOutputCenterX: -1.0
+
+  # Keep close raw-image candidates until V3 can establish one connected body.
+  # Zero is the existing API's disabled value for both distance cleanups.
+  finalDuplicateMergeDistance: 0.0
+  finalPostRefineDuplicateMergeDistance: 0.0
+  signalDensityDenseFinalDuplicateMergeDistance: 0.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 0.0
+  signalTailDenseFinalDuplicateMergeDistance: 0.0
+  signalTailDensePostRefineDuplicateMergeDistance: 0.0
+
+  # Dense Pavac adaptation otherwise re-enables both late filters at blend=1.
+  # V3 uses the raw connected support before these ellipsoid-overlap heuristics,
+  # so disabling them here avoids deleting real adjacent irregular bodies.
+  signalDensityFinalDuplicateCleanupAdaptationEnabled: false
+  signalDensityEnableFinalMutualEllipsoidDuplicateGuardsAtBlend: 2.0
+  signalDensityEnableFinalDominatedDuplicateFilterAtBlend: 2.0
+  signalTailEnableFinalMutualEllipsoidDuplicateGuardsAtBlend: 2.0
+  signalTailEnableFinalDominatedDuplicateFilterAtBlend: 2.0
+  finalDominatedDuplicateFilterEnabled: false
+  finalMutualEllipsoidDuplicateFilterEnabled: false
+  finalConnectedBodyMergeEnabled: false
+  finalAxialDuplicateMergeEnabled: false

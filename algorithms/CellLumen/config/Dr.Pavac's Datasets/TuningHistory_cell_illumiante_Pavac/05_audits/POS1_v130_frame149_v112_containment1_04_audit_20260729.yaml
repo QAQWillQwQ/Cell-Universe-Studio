@@ -1,0 +1,4 @@
+# Boundary sweep for zero missing ellipsoid duplicate cleanup.
+base_config: ../03_f149_sequence/POS1_v112_frame149_v105_tiny350_dom6_test_20260729.yaml
+cell_lumen:
+  finalMutualEllipsoidDuplicateMaxContainment: 1.04

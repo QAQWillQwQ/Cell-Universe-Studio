@@ -1,0 +1,7 @@
+# Factorial control for EXP007 and EXP008. Both inherited behaviors remain
+# available in all legacy configs; only this opt-in Biohub experiment disables them.
+base_config: EXP002_Miss11_ExtraEst+502_center_seed_blend000_no_gain.yaml
+
+cell_lumen:
+  rejectTinyBrightArtifacts: false
+  finalLocalRefineEnabled: false

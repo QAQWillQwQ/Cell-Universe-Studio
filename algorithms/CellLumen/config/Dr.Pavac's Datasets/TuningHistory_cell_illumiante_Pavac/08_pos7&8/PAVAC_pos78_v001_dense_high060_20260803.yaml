@@ -1,0 +1,7 @@
+base_config: ../../Pos1/⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Read-only tuning probe for newly annotated Pos7/Pos8 frames. The only change
+# moves the fully-dense endpoint of the existing image-occupancy interpolation;
+# no frame number, GT coordinate, or expected cell count enters detection.
+cell_lumen:
+  signalDensityHighFraction: 0.060

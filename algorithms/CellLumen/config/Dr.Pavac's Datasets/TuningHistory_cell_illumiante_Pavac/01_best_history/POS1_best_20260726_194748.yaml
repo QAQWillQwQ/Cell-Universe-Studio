@@ -1,0 +1,40 @@
+# Final Cell illuminate configuration for Dr. Pavac Pos1, validated on
+# SPIMA_t002.tif (Frame 2) on 2026-07-26.
+#
+# Design for this low-quality volume:
+# - cover the full 50-slice Z range instead of the C. elegans depth cap;
+# - retain dim cells through local contrast plus coherent 3D support;
+# - merge repeated axial basins before and after center refinement;
+# - reject small, dim, isolated detections from the blank half-volume;
+# - disable C. elegans-specific initial-prior and add-only axial split paths.
+#
+# Ground truth is not read at runtime. It is used only for offline validation.
+
+base_config: ../../../C.elegans developing embryo/Concentrated/C_elegans_DensityAuto_Best.yaml
+
+cell_lumen:
+  maxOutputCenterZScaled: 360.0
+
+  finalZPeakSplitEnabled: false
+  finalZProfileRescueAddEnabled: false
+  initialPriorClusterCollapseEnabled: false
+
+  minMeanMinusShell: 10.0
+
+  finalDuplicateMergeDistance: 30.0
+  finalPostRefineDuplicateMergeDistance: 30.0
+
+  finalLowDensityArtifactFilterEnabled: true
+  finalLowDensityArtifactFilterMinCells: 1
+  finalLowDensityArtifactFilterMaxCells: 90
+  finalLowDensityArtifactMaxMeanRatio: 0.62
+  finalLowDensityArtifactMaxVoxelRatio: 0.92
+  finalLowDensityArtifactMinNearestDistance: 40.0
+
+  finalClusterCentroidCollapseEnabled: true
+  finalClusterCentroidCollapseMinCells: 1
+  finalClusterCentroidCollapseMaxCells: 90
+  finalClusterCentroidCollapseMinClusterSize: 2
+  finalClusterCentroidCollapseLinkDistance: 30.0
+  finalClusterCentroidCollapseRadiusScale: 1.0
+  finalClusterCentroidCollapseUseSignalWeights: true

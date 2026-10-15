@@ -1,0 +1,19 @@
+# Pavac Pos1 Frame 2 tuning v005.
+#
+# The remaining duplicate pair only becomes close after Z-column refinement,
+# which occurs later than the ordinary duplicate merge. Collapse final
+# image-supported clusters linked within 30 scaled pixels after that refinement.
+# Other surviving bodies are separated beyond this link distance.
+#
+# GT is validation-only and is not read by this configuration.
+
+base_config: POS1_v004_post_refine_dedup_20260726_2004.yaml
+
+cell_lumen:
+  finalClusterCentroidCollapseEnabled: true
+  finalClusterCentroidCollapseMinCells: 1
+  finalClusterCentroidCollapseMaxCells: 90
+  finalClusterCentroidCollapseMinClusterSize: 2
+  finalClusterCentroidCollapseLinkDistance: 30.0
+  finalClusterCentroidCollapseRadiusScale: 1.0
+  finalClusterCentroidCollapseUseSignalWeights: true

@@ -1,0 +1,11 @@
+# Opt-in multi-frame motion scoring for dim local-peak hypotheses.
+#
+# EXP027 exposed weak novel peaks but adjacent-frame mutual-nearest matching
+# rejected many real nuclei merged into brighter neighbors. This experiment
+# retains only peaks that agree with constant-velocity anchors on both sides,
+# then caps each connected foreground component in proportion to the number of
+# already detected cells it contains. No threshold in Cell Lumen is changed.
+base_config: EXP027_Miss14_ExtraEst+1615_novelty_before_limit_recovery.yaml
+
+biohub_temporal_motion_rescue:
+  enabled: true

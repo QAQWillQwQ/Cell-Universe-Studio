@@ -1,0 +1,10 @@
+# Second-sample probe separating foreground extraction from output novelty.
+# A 4 um carve-out preserves more of a dim neighboring nucleus, while the
+# independent 7 um output distance prevents hypotheses already represented by
+# an existing Cell Lumen or temporal-motion center from entering the pool.
+base_config: EXP045_Miss16_ExtraEst+13656_multicenter_lobe_probe.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  baseline_coverage_radius_um: 4.0
+  output_minimum_baseline_distance_um: 7.0
+  multi_center_cover_radius_um: 4.0

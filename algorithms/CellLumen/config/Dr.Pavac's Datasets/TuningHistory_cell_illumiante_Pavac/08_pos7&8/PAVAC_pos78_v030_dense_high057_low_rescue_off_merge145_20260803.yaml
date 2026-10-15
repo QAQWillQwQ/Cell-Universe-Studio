@@ -1,0 +1,8 @@
+base_config: PAVAC_pos78_v016_dense_high057_low_rescue_off_only_20260803.yaml
+
+# Dense-only endpoint sweep. Both distances are reached continuously from the
+# established sparse values through measured bright-voxel occupancy; no frame
+# identifier or expected cell count participates in the detector.
+cell_lumen:
+  signalDensityDenseFinalDuplicateMergeDistance: 14.5
+  signalDensityDensePostRefineDuplicateMergeDistance: 14.5

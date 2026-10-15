@@ -1,0 +1,12 @@
+# Pavac Pos1 Frame 2 tuning v004.
+#
+# v003 leaves one pair that originates farther apart before local refinement
+# but converges onto the same image-supported XY body afterwards. Apply the
+# same 30 px scaled-3D duplicate merge once more after local refinement.
+#
+# GT is validation-only and is not read by this configuration.
+
+base_config: POS1_v003_dim_cell_recall_20260726_1958.yaml
+
+cell_lumen:
+  finalPostRefineDuplicateMergeDistance: 30.0

@@ -1,0 +1,18 @@
+# Pavac Pos1 conservative late axial duplicate experiment.
+#
+# The detector still reads only the TIFF and YAML. This pass is limited to
+# dense outputs and merges a pair only when both points find the same smoothed
+# 3D brightness peak and the signal bridge between them stays bright.
+
+base_config: POS1_v007_density_shape_20260726.yaml
+
+cell_lumen:
+  finalAxialDuplicateMergeEnabled: true
+  finalAxialDuplicateMergeMinCells: 120
+  finalAxialDuplicateMergeMaxXyDistance: 3.0
+  finalAxialDuplicateMergeMinZSlices: 2.0
+  finalAxialDuplicateMergeMaxZSlices: 3.2
+  finalAxialDuplicateMergeMinBridgeRatio: 0.80
+  finalAxialDuplicateMergeMinEndpointBalance: 0.65
+  finalAxialDuplicateMergePeakRadiusXY: 4
+  finalAxialDuplicateMergePeakRadiusZ: 3

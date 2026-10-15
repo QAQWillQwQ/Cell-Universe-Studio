@@ -1,0 +1,7 @@
+base_config: PAVAC_pos78_v030_dense_high057_low_rescue_off_merge145_20260803.yaml
+
+# Apply the existing peak/valley-protected connected-body merge in dense fields.
+# This is an image-only ablation of the 19 pairs reported by v034.
+cell_lumen:
+  finalConnectedBodyMergeDiagnosticOnly: false
+  finalConnectedBodyMergeMaxLowDensityFractionRatio: 3.0

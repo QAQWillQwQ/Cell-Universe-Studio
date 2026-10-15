@@ -1,0 +1,6 @@
+base_config: ../POS0_f107_v009_density_band_valley_shape_once_20260731.yaml
+
+# Select the qualified axial lobe nearest each image-derived watershed anchor
+# instead of averaging every bright slice in the broad Z search window.
+cell_lumen:
+  finalZColumnRefineLocalLobeEnabled: true

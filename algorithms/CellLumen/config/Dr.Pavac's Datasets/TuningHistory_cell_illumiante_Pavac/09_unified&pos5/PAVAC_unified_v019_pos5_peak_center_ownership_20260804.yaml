@@ -1,0 +1,8 @@
+base_config: PAVAC_unified_v018_pos5_pancake_axes_20260804.yaml
+
+# A verified close pair can begin farther apart than the old duplicate-only
+# search radius. Reanchor both candidates to their separately owned image peaks
+# before shape fitting, using the same strict separation and saddle evidence.
+cell_lumen:
+  finalDistinctPeakReanchorMaxCandidateDistance: 11.0
+  finalDistinctPeakReanchorMaxMoveRadiusScale: 2.0

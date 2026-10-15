@@ -1,0 +1,12 @@
+# Frozen MDA231 center-fusion profile after the 24-frame, two-sequence audit.
+#
+# Runtime decisions use only current-image raw intensity, connected support,
+# local endpoint thickness and peak topology. Ground truth is absent from this
+# configuration and was read only after all outputs had been written. Against
+# the exact V3 control this profile introduced zero new misses, recovered three
+# old misses and removed 21 extras (largest-component TRA interpretation).
+#
+# Keep this thin wrapper stable so Cell Genesis Studio and downstream surface
+# profiles can point to one reviewed center-fusion base.
+
+base_config: MDA231_IrregularConnectedBody_AdaptiveEvidenceV4_APPLY_EXPERIMENTAL.yaml

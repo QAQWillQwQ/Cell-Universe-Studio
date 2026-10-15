@@ -1,0 +1,16 @@
+base_config: POS0_f107_v001_keep_low_rescue_20260731.yaml
+
+cell_lumen:
+  # Moderate density frames may still contain one broad cell split into several
+  # candidates, so allow the local image test instead of stopping at the sparse
+  # frame density gate.
+  finalConnectedBodyMergeDiagnosticOnly: false
+  finalConnectedBodyMergeMaxLowDensityFractionRatio: 2.0
+
+  # Use a scale independent bridge test. The bridge support is divided by the
+  # local fitted cross section, while larger center separation requires a
+  # proportionally stronger bridge. The legacy fixed voxel test stays active
+  # at its harmless minimum and remains unchanged for every default config.
+  finalConnectedBodyMergeMinBridgeVoxels: 1
+  finalConnectedBodyMergeAdaptiveBridgeGateEnabled: true
+  finalConnectedBodyMergeMinBridgeAreaToSeparationRatio: 0.14

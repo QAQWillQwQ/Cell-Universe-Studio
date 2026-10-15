@@ -1,0 +1,6 @@
+base_config: POS0_v014_center_z_bounded_move14_20260731.yaml
+
+# Retain part of each watershed XY anchor while still using the local bright
+# core. Density adaptation may increase this toward its inherited dense value.
+cell_lumen:
+  finalLocalRefineBlend: 0.80

@@ -1,0 +1,8 @@
+base_config: config_A549_cell_lumen_02_candidate_v008_ws_mask94_body_prior.yaml
+
+# A549 sequence 02 candidate v009.
+# The 94th-percentile body mask itself removed the z bias observed with the
+# looser v003 mask.  Disable v008's one-slice correction instead of carrying a
+# compensation that would over-shift the tighter, selected support.
+cell_lumen:
+  zCenterOffsetScaled: 0.0

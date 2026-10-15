@@ -1,0 +1,11 @@
+base_config: PAVAC_v037_shape_stable_support_v004_overlap20_20260801.yaml
+
+# Keep the validated center list and stable connected image support unchanged.
+# This experiment replaces only the uniform A/B/C neighbor shrink with a
+# direction-aware projection. Axes perpendicular to the conflicting neighbor
+# direction retain more of their image-fitted extent, while the same 20 percent
+# center-line overlap limit and 40 percent per-axis floor remain in force.
+cell_lumen:
+  finalImageShapeDirectionalNeighborConstraintEnabled: true
+  finalImageShapeDirectionalNeighborMaxIterations: 300
+  finalImageShapeDirectionalNeighborTolerance: 0.00000001

@@ -1,0 +1,11 @@
+base_config: PAVAC_pos78_v022_dense_high057_low_rescue_off_merge14_20260803.yaml
+
+# Combined image-only candidate. Sparse fields may add the single strongest
+# independent axial peak, while high-occupancy fields preserve primary
+# watershed centers and use peak/valley-protected duplicate cleanup. The count
+# gate is based only on frozen detections; no annotation enters the pipeline.
+cell_lumen:
+  finalZProfileRescueAddEnabled: true
+  finalZProfileRescueMaxCells: 30
+  finalZProfileRescueMaxAdded: 1
+  finalZProfileRescueEvidenceBoostEnabled: false

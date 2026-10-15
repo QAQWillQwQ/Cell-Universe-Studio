@@ -1,0 +1,15 @@
+# Pavac Pos1 neighbor adaptive Z aperture experiment.
+#
+# Isolated cells retain the established 12 pixel aperture. A candidate uses an
+# 8 pixel aperture only when another image-derived candidate overlaps its XY
+# projection while occupying a clearly separated Z anchor. This targets axial
+# cross contamination without applying a frame-wide smaller window.
+
+base_config: POS1_v033_wide_peak_guard_cluster12_20260727.yaml
+
+cell_lumen:
+  finalZColumnRefineNeighborAdaptiveRadiusEnabled: true
+  finalZColumnRefineNeighborAdaptiveRadiusXY: 8.0
+  finalZColumnRefineNeighborMaxXYDistance: 14.0
+  finalZColumnRefineNeighborMinZSeparationScaled: 21.0
+  finalZColumnRefineNeighborMaxZSeparationScaled: 84.0

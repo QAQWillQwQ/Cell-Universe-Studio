@@ -1,0 +1,4 @@
+base_config: POS1_exp149_v105_lradd_d6m30_dom6_20260729.yaml
+
+cell_lumen:
+  finalDominatedDuplicateFilterDistance: 7.0

@@ -1,0 +1,7 @@
+base_config: PAVAC_unified_v025_pos5_slit_span_shape_20260804.yaml
+
+# Exclude ordinary dark background from the slit sheet. A dark plane sample is
+# owned by the daughter-pair valley only when corresponding samples toward both
+# independently measured lobe peaks remain above their relative backgrounds.
+cell_lumen:
+  finalImageShapeVerifiedPairValleySheetFlankContrastFraction: 0.25

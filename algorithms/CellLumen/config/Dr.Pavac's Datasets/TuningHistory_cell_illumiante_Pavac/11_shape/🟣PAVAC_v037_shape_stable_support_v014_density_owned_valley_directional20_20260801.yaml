@@ -1,0 +1,10 @@
+base_config: 🟣PAVAC_v037_shape_stable_support_v011_wide_midpoint_directional20_20260801.yaml
+
+# Candidate for regression. Below one measured sparse occupancy unit, broad
+# cells use a real owned-peak dark valley instead of the broad distinct-peak
+# veto. Moderate and dense images keep the validated v037 center decisions.
+# The switch is dataset specific and remains false in every default config.
+cell_lumen:
+  finalConnectedBodyMergeLowDensityOwnedValleyModeEnabled: true
+  finalConnectedBodyMergeLowDensityOwnedValleyMaxRawDensityRatio: 1.00
+  finalConnectedBodyMergeOwnedPeakValleyMaxRatio: 0.78

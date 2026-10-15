@@ -1,0 +1,6 @@
+base_config: POS0_f107_v003_connected_body_apply_all_20260731.yaml
+
+cell_lumen:
+  # This diagnostic threshold separates the thin halo bridge between two real
+  # neighbors from the thicker interior bridges produced by one split cell.
+  finalConnectedBodyMergeMinBridgeVoxels: 10

@@ -1,0 +1,16 @@
+# Compact residual-lobe hypotheses after the EXP031 motion candidate pool.
+#
+# This stage targets small pieces of foreground left just outside candidate
+# coverage. It does not lower image thresholds and does not use frame numbers
+# or annotation coordinates. Requiring a stable baseline neighbor on at least
+# one side prevents self-propagating chains made entirely from residual lobes.
+base_config: EXP031_Miss3_ExtraEst+5940_round_motion_operating_point.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  enabled: true
+  minimum_component_voxels: 100
+  maximum_component_voxels: 250
+  minimum_mean_intensity: 250.0
+  maximum_uncovered_extent_um: 10.0
+  temporal_radius_um: 5.5
+  require_baseline_neighbor: true

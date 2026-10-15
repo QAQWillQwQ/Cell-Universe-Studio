@@ -1,0 +1,22 @@
+# Sample-only temporal dropout rescue for Biohub sample 6bba_0e7c0d07.
+#
+# EXP050 leaves three centers whose target-frame foreground is weak or absent,
+# while neighboring frames contain smooth candidate tracklets. The calibrated
+# 2 um motion residual and 7 um foreground-distance limits recover this failure
+# mode without lowering any Cell Lumen image threshold. The inference script
+# does not accept GEFF annotations.
+base_config: EXP049_Miss4_ExtraEst+34090_foreground4_unpruned_high_burden.yaml
+
+biohub_temporal_geometry_rescue:
+  enabled: true
+  midpoint_enabled: true
+  one_sided_extrapolation_enabled: true
+  midpoint_neighbors: 5
+  tracklet_neighbors: 3
+  max_motion_per_frame_um: 10.0
+  max_motion_residual_um: 2.0
+  prediction_novelty_radius_um: 4.0
+  maximum_prediction_to_foreground_um: 7.0
+  project_near_boundary_predictions: true
+  maximum_boundary_projection_um: 1.0
+  output_dedup_radius_um: 2.0

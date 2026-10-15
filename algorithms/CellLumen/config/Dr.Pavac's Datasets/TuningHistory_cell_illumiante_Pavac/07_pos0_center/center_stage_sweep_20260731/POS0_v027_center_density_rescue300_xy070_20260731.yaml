@@ -1,0 +1,6 @@
+base_config: POS0_v025_center_density_rescue300_20260731.yaml
+
+# Preserve more of each rescued watershed anchor when the broad Z stage is
+# skipped by image/candidate density.
+cell_lumen:
+  finalLocalRefineBlend: 0.70

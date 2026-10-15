@@ -1,0 +1,14 @@
+base_config: "/Users/wangyiding/CellUniverse/C++/config/Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_crop_context/PAVAC_crop_context_edge_evidence_EXPERIMENTAL_v1.yaml"
+cell_lumen:
+  # Diagnostic-only expansion of the generic fine-scale peak ledger. This
+  # records local image peaks without changing the frozen center output.
+  finalFinePeakRescueEnabled: true
+  finalFinePeakRescueDiagnosticOnly: true
+  finalFinePeakRescuePeakPercentile: 99.5
+  finalFinePeakRescueMinCenterDistance: 8.0
+  finalFinePeakRescueMaxCandidatesLogged: 256
+  finalFinePeakRescueMinContrastThresholdRatio: 1.0
+  finalFinePeakRescueMinRawSnr: 1.5
+  finalFinePeakRescueSupportNoiseMultiplier: 1.25
+  finalFinePeakRescueMinSupportVoxels: 5
+  finalFinePeakRescueMinPhysicalSpan: 2.0

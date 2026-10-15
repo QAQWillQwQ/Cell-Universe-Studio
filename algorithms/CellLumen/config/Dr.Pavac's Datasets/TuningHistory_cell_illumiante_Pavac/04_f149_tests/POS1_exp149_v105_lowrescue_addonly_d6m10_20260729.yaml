@@ -1,0 +1,7 @@
+# Rank-bound control immediately before the independently supported SPIMA 080
+# rescue candidate observed at rescue rank 11.
+base_config: POS1_exp149_v105_lowrescue_addonly_d12_20260729.yaml
+
+cell_lumen:
+  signalDensityDenseLowRescueMaxAdded: 10
+  signalDensityDenseLowRescueMinDistance: 6.0

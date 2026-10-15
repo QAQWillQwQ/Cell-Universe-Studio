@@ -1,17 +1,8 @@
-"""Resolve the project locations that differ between development machines.
+"""Resolve standalone Studio resources and optional development overrides.
 
-The macOS development tree keeps working exactly as before. Every resolver
-here ends at the original hardcoded default, so an unconfigured macOS
-checkout produces the same paths it produced when those literals lived in
-``local_app``, ``algorithm_monitor``, ``webgl_tracks`` and ``dataset_gallery``.
-A candidate is only accepted when it exists on disk, which keeps the macOS
-layout winning on the first probe instead of drifting to a Windows guess.
-
-Order for every resolver:
-
-1. an explicit ``CELL_GENESIS_*`` environment variable,
-2. a layout probe relative to this checkout,
-3. the original macOS literal.
+The frozen payload and this checkout's algorithms take priority over sibling
+repositories. Existing data drives are reused when available; user documents
+provide writable defaults on machines without that drive.
 """
 
 from __future__ import annotations
@@ -65,8 +56,13 @@ def _first_existing(candidates) -> Path | None:
 
 
 def _candidate_cpp_roots(studio_root: Path):
-    """Yield plausible CellUniverse ``C++`` trees, macOS layout first."""
+    """Yield bundled algorithms first, then legacy development layouts."""
 
+    # A single Studio checkout owns its algorithm. Explicit overrides still win.
+    frozen = getattr(sys, "_MEIPASS", None)
+    if frozen:
+        yield Path(frozen) / "algorithms" / "CellLumen"
+    yield studio_root / "algorithms" / "CellLumen"
     parent = studio_root.parent
     # The macOS layout: ~/CellUniverse/{Cell_Genesis_Studio,C++}
     yield parent / "C++"
@@ -144,8 +140,10 @@ def project_root() -> Path:
         return override
     located = _located_cpp_root()
     if located is not None:
+        if located.name == "CellLumen" and located.parent.name == "algorithms":
+            return located.parent.parent
         return located.parent
-    return LEGACY_PROJECT_ROOT
+    return STUDIO_ROOT
 
 
 @functools.lru_cache(maxsize=None)
@@ -155,7 +153,7 @@ def data_root() -> Path:
     override = _from_environment(ENV_DATA_ROOT)
     if override is not None:
         return override
-    return LEGACY_DATA_ROOT
+    return LEGACY_DATA_ROOT if LEGACY_DATA_ROOT.is_dir() else Path.home() / "Documents" / "Cell Genesis Studio" / "Data"
 
 
 @functools.lru_cache(maxsize=None)
@@ -165,7 +163,7 @@ def output_root() -> Path:
     override = _from_environment(ENV_OUTPUT_ROOT)
     if override is not None:
         return override
-    return LEGACY_OUTPUT_ROOT
+    return LEGACY_OUTPUT_ROOT if LEGACY_OUTPUT_ROOT.is_dir() else Path.home() / "Documents" / "Cell Genesis Studio" / "Output"
 
 
 @functools.lru_cache(maxsize=None)

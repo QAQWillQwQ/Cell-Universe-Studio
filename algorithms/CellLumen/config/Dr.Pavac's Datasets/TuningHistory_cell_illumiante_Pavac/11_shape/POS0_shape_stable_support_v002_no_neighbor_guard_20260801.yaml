@@ -1,0 +1,6 @@
+base_config: POS0_shape_stable_support_v001_20260801.yaml
+
+# Diagnostic isolation only. It measures the normalized connected support
+# before the independent physical neighbor guard changes any fitted radius.
+cell_lumen:
+  finalImageShapeNeighborConstraintEnabled: false

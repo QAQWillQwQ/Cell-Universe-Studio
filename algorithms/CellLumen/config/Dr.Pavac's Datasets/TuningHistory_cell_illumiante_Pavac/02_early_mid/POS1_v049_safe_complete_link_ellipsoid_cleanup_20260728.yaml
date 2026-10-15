@@ -1,0 +1,21 @@
+# Pavac Pos1 recall safe ellipsoid duplicate cleanup experiment.
+#
+# Every removed candidate must be deeply contained by the survivor and by all
+# other removed members of that survivor group. TIFF derived double peaks and
+# the exact two members of a successful peak reanchor remain protected. This
+# conservative mode trades a few remaining false centers for lower risk on
+# unannotated close cell pairs.
+
+base_config: POS1_v048_mutual_ellipsoid_cleanup_20260728.yaml
+
+cell_lumen:
+  finalMutualEllipsoidDuplicateCompleteLinkEnabled: true
+  finalMutualEllipsoidDuplicateRequireImageFitted: true
+  finalMutualEllipsoidDuplicatePreserveReanchoredPairs: true
+  finalMutualEllipsoidDuplicateDistinctPeakGuardEnabled: true
+  finalMutualEllipsoidDuplicateUnclippedContrastEnabled: true
+  finalMutualEllipsoidDuplicateDistinctPeakMinSeparation: 8.0
+  finalMutualEllipsoidDuplicateDistinctPeakMinBalance: 0.20
+  finalMutualEllipsoidDuplicateDistinctPeakMaxValleyRatio: 0.30
+  finalMutualEllipsoidDuplicateDistinctPeakMinValleyDrop: 0.0
+  finalMutualEllipsoidDuplicateDistinctPeakMinOtherDistance: 4.0

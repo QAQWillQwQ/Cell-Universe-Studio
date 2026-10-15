@@ -1,0 +1,43 @@
+base_config: config_A549_cell_lumen_02_probe_v002_body_scale.yaml
+
+# A549 sequence 02 probe v003: marker-controlled local-contrast watershed.
+# The old percentile path builds its permissive mask as 0.5 * absolute raw
+# intensity; on this sequence that falls below the roughly 470-count camera
+# background and can turn most of the volume into one oversized component.
+# Local background subtraction avoids that offset while preserving the legacy
+# detector behind its existing default-false switch.
+
+cell_lumen:
+  seededWatershedEnabled: true
+
+  # Probe-only direct selection exposes the watershed result without the known
+  # broken raw-percentile candidate winning the score.  The final production
+  # path will not use this early-return switch because it bypasses final guards.
+  seededWatershedPreferOverPercentile: true
+  seededWatershedRescueEnabled: false
+  seededWatershedLowRescueEnabled: false
+
+  # Smooth subcellular peaks and estimate background on a scale wider than the
+  # approximately 55 px cell body radius.
+  seededWatershedSignalSigma: 4.0
+  seededWatershedBackgroundSigma: 35.0
+  seededWatershedSeedPercentile: 99.0
+  seededWatershedMaskPercentile: 60.0
+  seededWatershedSeedThresholdFloor: 0.05
+  seededWatershedMaskThresholdFloor: 0.012
+
+  # One A549 body may contain many local maxima.  Suppress markers across a
+  # full-body diameter, while leaving peaks farther than 130 scaled pixels as
+  # independent hypotheses that still must satisfy the voxel-support floor.
+  seededWatershedMinSeedDistance: 130.0
+  seededWatershedCloseSeedMinDistance: 90.0
+  seededWatershedMinValleyDrop: 1.0
+  seededWatershedMaxSeeds: 50
+  seededWatershedMaxGrowDistance: 95.0
+  seededWatershedMinVoxels: 5000
+
+  seededWatershedUseDistanceTransform: true
+  seededWatershedDistancePriorityWeight: 0.20
+  seededWatershedContrastPriorityWeight: 1.0
+  seededWatershedSeedDistancePenaltyWeight: 0.005
+  seededWatershedCenterSeedBlend: 0.0

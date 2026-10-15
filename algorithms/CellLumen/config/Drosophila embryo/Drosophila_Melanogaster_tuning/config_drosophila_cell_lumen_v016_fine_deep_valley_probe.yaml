@@ -1,0 +1,12 @@
+base_config: config_drosophila_cell_lumen_v010_low_quantile_deep_valley_probe.yaml
+
+# Experimental only; not a best config.
+# Preserve slightly finer dim-body evidence than v015, while suppressing a
+# wider set of shallow within-nucleus peak pairs.  True close neighbors remain
+# eligible whenever the raw contrast path contains a deep valley.
+
+cell_lumen:
+  seededWatershedSignalSigma: 2.6
+  seededWatershedBackgroundSigma: 8.8
+  seededWatershedMinSeedDistance: 21.0
+  seededWatershedMinValleyDrop: 0.17

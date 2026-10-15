@@ -1,0 +1,14 @@
+# REJECTED DIAGNOSTIC ONLY. Do not use this file as a best configuration.
+# Pos0 frame 86 regressed to one accepted18 missing cell (M003) because its
+# two real close cells require the low normalized-separation peak protection.
+# The experimental configuration field was removed from the C++ runtime after
+# this failed test; the file remains only to preserve the experiment history.
+base_config: 🟣POS0_v037_center_density055_to150_zero_miss_20260801.yaml
+
+# A true neighboring-cell pair keeps a meaningful fraction of the two fitted
+# directional radii between its centers. Nearly coincident duplicate basins can
+# otherwise borrow distant internal peaks from one broad cell and incorrectly
+# block the connected-body merge. This scale-free threshold uses cell geometry
+# instead of a frame number or a fixed pixel distance.
+cell_lumen:
+  finalConnectedBodyMergeDistinctPeakVetoMinNormalizedSeparation: 0.30

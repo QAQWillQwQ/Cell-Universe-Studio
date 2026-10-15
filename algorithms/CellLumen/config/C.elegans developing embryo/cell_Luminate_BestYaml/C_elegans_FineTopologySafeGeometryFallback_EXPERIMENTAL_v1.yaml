@@ -1,0 +1,59 @@
+# Experimental C. elegans FineTopology V3 wrapper.
+#
+# Center detection and density-profile routing come only from the proven
+# C_elegans_DensityAuto_Best base below. FineTopology is separate Studio
+# metadata: the C++ density loader expands the same CE default profile and does
+# not feed this mapping into center detection. All new behavior is explicit and
+# remains isolated from A549, Pavac and the CE base YAML.
+base_config: "C_elegans_DensityAuto_Best.yaml"
+
+fine_topology:
+  fineTopologyPrototypeEnabled: true
+  fineTopologyPrototypeName: cell_lumen_multi_instance_fine_shape_v1
+  fineTopologyV2Enabled: true
+  fineTopologyMultiInstanceEnabled: true
+  fineTopologyCompetitiveOwnershipEnabled: true
+
+  # Keep duplicate reconciliation diagnostic-only. This records overlapping
+  # evidence but cannot delete or merge a CE detector center.
+  fineTopologyCandidateReconciliationEnabled: true
+  fineTopologyCandidateReconciliationDiagnosticOnly: true
+  fineTopologyCandidateReconciliationApplyEnabled: false
+  fineTopologyReconciliationMinEvidenceIoU: 0.95
+  fineTopologyReconciliationMinEvidenceContainment: 0.98
+
+  # These values describe the CE acquisition and the conservative measured-body
+  # reconstruction. They do not replace any detector/profile parameter.
+  fineTopologyZScale: 4.0
+  fineTopologyUseViewerVoxelSpacing: true
+  fineTopologySignalSigma: 1.0
+  fineTopologyBackgroundSigma: 12.0
+  fineTopologyHighPercentile: 97.0
+  fineTopologyLowPercentile: 92.0
+  fineTopologyShrinkableEllipsoidUpperBoundScale: 1.0
+  fineTopologyCenterBodyCloseRadiusPixels: 2
+  fineTopologyCenterBodyMinSliceArea: 20
+  fineTopologyCenterBodySeedTolerancePixels: 20.0
+  fineTopologyCenterBodyPropagationDilationPixels: 3
+  fineTopologyCenterBodyMinOverlap: 0.12
+  fineTopologyCenterBodyMinAreaRatio: 0.15
+  fineTopologyCenterBodyMaxAreaRatio: 4.0
+  fineTopologyCenterBodyMinAxialEvidenceFraction: 0.30
+
+  # First retry only the exact empty axial gate at a lower measured-evidence
+  # fraction. A remaining known failure receives the smaller rotated PCA prior
+  # and is marked low confidence in FineTopology audit CSVs.
+  fineTopologyCandidateAxialSeedFallbackEnabled: true
+  fineTopologyCandidateAxialSeedFallbackFraction: 0.20
+  fineTopologyCandidateSafeGeometryFallbackEnabled: true
+  fineTopologyCandidateSafeGeometryFallbackScale: 0.60
+
+  # V3 is display/export metadata derived after scientific instance ownership.
+  # It cannot rewrite centers, the detector CSV or integer ownership labels.
+  fineTopologySurfaceEnabled: true
+  fineTopologySurfaceWireframeEnabled: true
+  fineTopologyMultiInstanceSurfaceSubvoxelV2Enabled: true
+  fineTopologyMultiInstanceSurfaceContinuousBoundV3Enabled: true
+  fineTopologyMultiInstanceSurfaceZUpsampleFactor: 4
+  fineTopologyMultiInstanceSurfaceInterpolationOrder: 1
+  fineTopologyMultiInstanceSurfaceSmoothingMicrons: 0.08

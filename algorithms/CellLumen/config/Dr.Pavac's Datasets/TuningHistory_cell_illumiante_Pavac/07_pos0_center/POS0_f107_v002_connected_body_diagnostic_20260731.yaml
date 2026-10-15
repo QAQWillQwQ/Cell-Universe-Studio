@@ -1,0 +1,7 @@
+base_config: POS0_f107_v001_keep_low_rescue_20260731.yaml
+
+# Diagnostic only. Let the connected body stage inspect this intermediate
+# density frame while keeping its saved centers unchanged.
+cell_lumen:
+  finalConnectedBodyMergeDiagnosticOnly: true
+  finalConnectedBodyMergeMaxLowDensityFractionRatio: 2.0

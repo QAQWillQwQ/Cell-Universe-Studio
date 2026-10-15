@@ -1,0 +1,8 @@
+base_config: PAVAC_pos78_v030_dense_high057_low_rescue_off_merge145_20260803.yaml
+
+# Diagnostic only: allow the connected-body stage to inspect a genuinely dense
+# field, but preserve every center. This measures whether image connectivity
+# can explain residual duplicates after the high-recall density path.
+cell_lumen:
+  finalConnectedBodyMergeDiagnosticOnly: true
+  finalConnectedBodyMergeMaxLowDensityFractionRatio: 3.0

@@ -1,0 +1,10 @@
+# Diagnostic: offset the narrow tiny-gate relaxation with local dominance
+# cleanup while retaining the v105 guarded containment pass.
+base_config: POS1_exp149_v105_tiny400_diagnostic_20260729.yaml
+
+cell_lumen:
+  finalDominatedDuplicateFilterEnabled: true
+  finalDominatedDuplicateFilterMinCells: 300
+  finalDominatedDuplicateFilterMaxCells: 500
+  finalDominatedDuplicateFilterDistance: 6.0
+  finalDominatedDuplicateFilterRequireTwoSignals: false

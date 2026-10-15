@@ -1,0 +1,7 @@
+base_config: POS0_v015_center_stage_pre_refine_high_recall_audit_20260731.yaml
+
+# Earlier observation point: do not average established watershed anchors over
+# the denser low-threshold candidate set. Low-rescue candidates may still be
+# added from the image using the inherited evidence thresholds.
+cell_lumen:
+  seededWatershedLowRescueRefineEnabled: false

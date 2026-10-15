@@ -1,0 +1,9 @@
+# GT-independent foreground coverage-lobe probe.
+#
+# Unlike global threshold relaxation, this only considers foreground farther
+# than the official 7 um match radius from every existing EXP012 center, then
+# requires support on both adjacent frames.  The shared default stays disabled.
+base_config: EXP012_Miss2_ExtraEst+1075_low_threshold_best_static_base.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  enabled: true

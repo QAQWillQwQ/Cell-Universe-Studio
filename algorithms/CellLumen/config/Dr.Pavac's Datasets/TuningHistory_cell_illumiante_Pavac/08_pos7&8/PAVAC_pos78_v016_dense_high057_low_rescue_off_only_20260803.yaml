@@ -1,0 +1,10 @@
+base_config: PAVAC_pos78_v005_dense_high057_20260803.yaml
+
+# Mechanism-isolation probe: keep the same continuous image-density blend as
+# v005, but disable only the low-rescue/refinement path. No annotation, frame
+# number, or expected cell count participates in detection.
+cell_lumen:
+  signalDensityDisableLowRescueAtBlend: 0.94
+  signalDensityEnableFinalMutualEllipsoidDuplicateGuardsAtBlend: 2.0
+  signalDensityEnableFinalDominatedDuplicateFilterAtBlend: 2.0
+  signalDensityDisableFinalMutualEllipsoidDeepOverlapAtBlend: 2.0

@@ -1,0 +1,4 @@
+base_config: POS0_v035_density_rescue300_z100_sparse_refine_20260731.yaml
+
+cell_lumen:
+  finalZColumnRefineMaxMoveScaled: 14.0

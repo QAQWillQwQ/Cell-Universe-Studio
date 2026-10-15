@@ -1,0 +1,38 @@
+# Pavac Pos1 image driven late density profile candidate.
+#
+# The detector never reads a frame number, a prior cell count, or a manual CSV.
+# The existing bright voxel fraction supplies a smooth density blend. A sparse
+# frame keeps every inherited 0705 value, while dense image evidence gradually
+# reaches the endpoints below.
+
+base_config: ../01_best_history/🟣POS1_best_20260728.0705.yaml
+
+cell_lumen:
+  signalDensityDenseMinVoxels: 250
+  signalDensityDenseFinalDuplicateMergeDistance: 8.0
+  signalDensityDenseFinalLocalRefineRadius: 10.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 8.0
+
+  # Dense cells need independent peaks closer than the sparse embryo spacing.
+  signalDensitySeededWatershedAdaptationEnabled: true
+  signalDensityDenseSeededWatershedMinSeedDistance: 12.0
+  signalDensityDenseSeededWatershedCloseSeedMinDistance: 6.0
+  signalDensityDenseSeededWatershedMinValleyDrop: 0.5
+
+  # Frame 149 statistics showed that fixed shell contrast gates removed valid
+  # candidates. These sentinels disable them only at full dense blend.
+  signalDensityBiologicalContrastAdaptationEnabled: true
+  signalDensityDenseMinTop10MinusShell: -1.0
+  signalDensityDenseMinMeanMinusShell: -1000000.0
+
+  # Dense local refinement keeps the established XY centroid and adds a
+  # restrained axial correction without changing sparse frame behavior.
+  signalDensityFinalLocalRefineAdaptationEnabled: true
+  signalDensityDenseFinalLocalRefineQuantile: 0.75
+  signalDensityDenseFinalLocalRefineBlend: 1.0
+  signalDensityDenseFinalLocalRefineZBlend: 0.75
+
+  # This last pass changes radii only. The dense endpoint is small enough to
+  # remove center containment while the sparse 2.2 scale remains inherited.
+  signalDensityFinalImageShapeAdaptationEnabled: true
+  signalDensityDenseFinalImageShapeRadiusSigmaScale: 1.2

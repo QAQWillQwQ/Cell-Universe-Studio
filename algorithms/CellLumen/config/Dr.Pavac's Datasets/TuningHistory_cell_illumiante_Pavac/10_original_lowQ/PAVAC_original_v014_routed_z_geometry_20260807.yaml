@@ -1,0 +1,7 @@
+base_config: PAVAC_original_v013_boundary_routed_axial_rescue_20260807.yaml
+
+# The original acquisition uses seven physical XY units per Z slice. Route the
+# two final geometry stages together only for the padded acquisition evidence.
+cell_lumen:
+  adaptiveAcquisitionBoundaryFinalImageShapeOutputVoxelZScale: 7.0
+  adaptiveAcquisitionBoundaryFinalMutualDuplicateOutputVoxelZScale: 7.0

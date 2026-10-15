@@ -1,0 +1,7 @@
+base_config: PAVAC_pos78_v035_dense_f132_connected_body_apply_20260803.yaml
+
+# Extend the existing owned-peak/valley veto across the same dense image band
+# in which connected-body merging is now allowed. Independent peaks can then
+# protect true touching cells without restoring the count-based density gate.
+cell_lumen:
+  finalConnectedBodyMergeVetoMaxRawDensityRatio: 3.0

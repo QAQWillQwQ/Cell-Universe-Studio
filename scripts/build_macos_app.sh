@@ -32,7 +32,7 @@ ICON_SOURCE="${APP_DIR}/src/celluniverse_napari_app/resources/CellGenesisStudio.
 WORKSPACE_ENERGY_ICON_SOURCE="${APP_DIR}/src/celluniverse_napari_app/resources/WorkspaceEnergyPod.png"
 WORKSPACE_RING_ICON_SOURCE="${APP_DIR}/src/celluniverse_napari_app/resources/WorkspaceOrganicRing.png"
 LOG_FILE="/tmp/cell_genesis_studio.log"
-CPP_ROOT="${CELLUNIVERSE_CPP_ROOT:-${PROJECT_ROOT}/C++}"
+CPP_ROOT="${CELLUNIVERSE_CPP_ROOT:-${APP_DIR}/algorithms/CellLumen}"
 NATIVE_BUILD_DIR="${CELL_GENESIS_NATIVE_BUILD_DIR:-${APP_DIR}/.native-build-cell-lumen}"
 MACOS_DEPLOYMENT_TARGET="${CELL_GENESIS_MACOS_DEPLOYMENT_TARGET:-15.0}"
 
@@ -233,6 +233,10 @@ python3 "${APP_DIR}/scripts/bundle_cell_lumen_releases.py" \
   --cpp-root "${CPP_ROOT}" \
   --destination "${CELL_LUMEN_RESOURCES_DIR}"
 cp -R "${APP_DIR}/src" "${APP_PAYLOAD_DIR}/src"
+if [[ -d "${APP_DIR}/resources/intracktive" ]]; then
+  mkdir -p "${APP_PAYLOAD_DIR}/resources"
+  cp -R "${APP_DIR}/resources/intracktive" "${APP_PAYLOAD_DIR}/resources/intracktive"
+fi
 cp "${ICON_SOURCE}" "${RESOURCES_DIR}/CellGenesisStudio.png"
 find "${APP_PAYLOAD_DIR}" -type d -name '__pycache__' -prune -exec rm -rf {} +
 find "${APP_PAYLOAD_DIR}" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete

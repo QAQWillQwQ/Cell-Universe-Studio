@@ -1,0 +1,7 @@
+base_config: POS0_f107_v007_adaptive_bridge_20260731.yaml
+
+cell_lumen:
+  # A thick low frequency bridge can come from two neighboring cell halos.
+  # Keep both candidates when independent compact peaks and a dark valley are
+  # present. This new connected body veto is opt in and uses no annotations.
+  finalConnectedBodyMergeDistinctPeakVetoEnabled: true

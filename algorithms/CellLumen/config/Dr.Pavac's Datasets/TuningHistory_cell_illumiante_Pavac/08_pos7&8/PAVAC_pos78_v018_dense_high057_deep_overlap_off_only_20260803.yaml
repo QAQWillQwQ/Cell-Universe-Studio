@@ -1,0 +1,9 @@
+base_config: PAVAC_pos78_v005_dense_high057_20260803.yaml
+
+# Mechanism-isolation probe: disable only expanded mutual-ellipsoid overlap at
+# this image density; low rescue and dominated-filter behavior stay unchanged.
+cell_lumen:
+  signalDensityDisableLowRescueAtBlend: 2.0
+  signalDensityEnableFinalMutualEllipsoidDuplicateGuardsAtBlend: 2.0
+  signalDensityEnableFinalDominatedDuplicateFilterAtBlend: 2.0
+  signalDensityDisableFinalMutualEllipsoidDeepOverlapAtBlend: 0.94

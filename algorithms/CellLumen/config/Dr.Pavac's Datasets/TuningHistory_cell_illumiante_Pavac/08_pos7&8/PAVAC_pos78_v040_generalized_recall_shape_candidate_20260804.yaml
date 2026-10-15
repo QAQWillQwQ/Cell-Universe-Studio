@@ -1,0 +1,65 @@
+base_config: ../../Pos1/⚜️CellLuminate_DensityValleySupport_08012026.2254.yaml
+
+# Generalized Pos7/Pos8 candidate assembled from independent image-only
+# regressions. Every added code path is default-off in ConfigTypes and is
+# enabled here explicitly. Detection never receives a GT path, expected count,
+# or frame identifier; all gates use continuous image evidence or image-derived
+# signal density.
+cell_lumen:
+  # If percentile pruning removes every component, retain the already-computed
+  # seeded-watershed candidates instead of terminating with code 6. This path
+  # activates only for an otherwise empty result.
+  seededWatershedFallbackWhenPercentileEmptyEnabled: true
+
+  # Dense fields use a slightly earlier continuous-density transition. At the
+  # measured dense-halo regime, low-rescue refinement is disabled because it
+  # can collapse distinct watershed seeds. Final duplicate distances scale in
+  # image pixels and remain protected by the established independent-peak and
+  # owned-valley guards.
+  signalDensityHighFraction: 0.057
+  signalDensityDisableLowRescueAtBlend: 0.94
+  signalDensityDisableFinalZProfileRescueAtBlend: 0.94
+  signalDensityEnableFinalMutualEllipsoidDuplicateGuardsAtBlend: 2.0
+  signalDensityEnableFinalDominatedDuplicateFilterAtBlend: 2.0
+  signalDensityDisableFinalMutualEllipsoidDeepOverlapAtBlend: 2.0
+  signalDensityDenseFinalDuplicateMergeDistance: 14.0
+  signalDensityDensePostRefineDuplicateMergeDistance: 14.0
+
+  # Merge only image-connected fragments that also satisfy normalized
+  # distance, directional, bridge-area, owned-valley, and complete-link tests.
+  # The ratios were selected from a protected sparse regression rather than
+  # from any frame-specific branch.
+  finalConnectedBodyMergeMaxCenterDistanceRatio: 1.0
+  finalConnectedBodyMergeMaxDirectionalDistanceRatio: 1.06
+  finalConnectedBodyMergeMinBridgeAreaToSeparationRatio: 0.06
+  finalConnectedBodyMergeMaxLowDensityFractionRatio: 3.0
+  signalDensityFinalConnectedBodyMergeAdaptationEnabled: true
+  signalDensityFinalConnectedBodyMergeMinRawDensityRatio: 1.5
+  signalDensityDenseFinalConnectedBodyMergeMaxDirectionalDistanceRatio: 0.75
+
+  # Rescue an axial doublet only when the image itself contains two strict,
+  # balanced Z maxima separated by a sufficiently deep interior valley. The
+  # optional XY refinement runs only after that evidence has passed.
+  finalZProfileRescueAddEnabled: true
+  finalZProfileRescueMinCells: -1
+  finalZProfileRescueMaxCells: -1
+  finalZProfileRescueMaxAdded: 4
+  finalZProfileRescueEvidenceBoostEnabled: false
+  finalZProfileRescuePeakPairEvidenceEnabled: true
+  finalZProfileRescuePeakPairMinSliceSeparation: 2
+  finalZProfileRescuePeakPairParentMaxOffsetSlices: 2.0
+  finalZProfileRescuePeakPairMinPeakBalance: 0.50
+  finalZProfileRescuePeakPairMinValleyProminence: 0.22
+  finalZProfileRescuePeakPairRefineXyEnabled: true
+
+  # Fit a full rotated ellipsoid only when all PCA axes are stable. When only
+  # the principal axis is trustworthy, preserve that long axis and use a
+  # volume-preserving circular transverse section. Near-spherical cells keep
+  # the established axis-aligned fit.
+  finalImageShapeStableSupportPcaEnabled: true
+  finalImageShapePcaDiagnosticsEnabled: true
+  finalImageShapePcaMinAdjacentEigenGapFraction: 0.10
+  finalImageShapePcaMinStableAxisDot: 0.94
+  finalImageShapePcaMinStableLevels: 3
+  finalImageShapeStableSupportPcaLongAxisFirstEnabled: true
+  finalImageShapePcaLongAxisMinStableLevelFraction: 0.666667

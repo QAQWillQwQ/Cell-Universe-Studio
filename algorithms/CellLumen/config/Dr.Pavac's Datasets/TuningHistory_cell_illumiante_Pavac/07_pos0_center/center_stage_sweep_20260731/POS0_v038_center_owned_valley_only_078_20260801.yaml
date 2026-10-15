@@ -1,0 +1,12 @@
+base_config: 🟣POS0_v037_center_density055_to150_zero_miss_20260801.yaml
+
+# The broad distinct-peak veto preserves many internal brightness fragments in
+# sparse and moderate-density cells. Keep only the stronger evidence that each
+# candidate owns a peak and that the signal between the peaks contains a real
+# valley. The 0.78 ratio also retains the measured Pos1 frame 55 dual-core pair
+# while the image-density gate keeps very dense frame 107 on its established
+# connected-body merge path.
+cell_lumen:
+  finalConnectedBodyMergeDistinctPeakVetoEnabled: false
+  finalConnectedBodyMergeOwnedPeakValleyVetoEnabled: true
+  finalConnectedBodyMergeOwnedPeakValleyMaxRatio: 0.78

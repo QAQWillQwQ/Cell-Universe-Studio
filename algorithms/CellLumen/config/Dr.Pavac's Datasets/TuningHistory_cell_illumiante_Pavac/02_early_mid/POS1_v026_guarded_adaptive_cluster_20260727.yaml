@@ -1,0 +1,20 @@
+# Pavac Pos1 guarded adaptive cleanup experiment.
+#
+# The detector keeps close dim candidates, then decides the final cluster link
+# from the current candidate sizes and spacing. Two candidates are never joined
+# when the local contrast image contains two separated peaks with a valley.
+# The Z correction follows only the closest continuous axial brightness lobe.
+
+base_config: POS1_v021_bidirectional_z_refine_20260727.yaml
+
+cell_lumen:
+  finalMergeDistinctPeakGuardEnabled: true
+  finalClusterCollapseDistinctPeakGuardEnabled: true
+  finalZColumnRefineLocalLobeEnabled: true
+
+  finalClusterCentroidCollapseEnabled: true
+  finalAdaptiveClusterDistanceEnabled: true
+  finalAdaptiveClusterDistanceMin: 8.0
+  finalAdaptiveClusterDistanceMax: 20.0
+  finalAdaptiveClusterDistanceRadiusScale: 0.90
+  finalAdaptiveClusterDistanceNearestNeighborScale: 0.65

@@ -1,0 +1,6 @@
+base_config: POS0_v030_center_candidate_move10_20260731.yaml
+
+# Nearest-anchor ownership prevents a projected neighbor from contributing to
+# this center's Z profile in close image pairs.
+cell_lumen:
+  finalZColumnRefineSpatialOwnershipEnabled: true

@@ -1,0 +1,10 @@
+base_config: 🟣PAVAC_v037_shape_stable_support_v011_wide_midpoint_directional20_20260801.yaml
+
+# Diagnostic isolation only. This tests whether sparse Pos0 frame 1 duplicate
+# candidates become one connected image body when the broad distinct-peak veto
+# is replaced by the stricter requirement for a real owned-peak intensity
+# valley. It is not a final profile and is not density limited yet.
+cell_lumen:
+  finalConnectedBodyMergeDistinctPeakVetoEnabled: false
+  finalConnectedBodyMergeOwnedPeakValleyVetoEnabled: true
+  finalConnectedBodyMergeOwnedPeakValleyMaxRatio: 0.78

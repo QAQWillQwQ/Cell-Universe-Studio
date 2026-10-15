@@ -1,0 +1,10 @@
+# Add future-frame-supported hypotheses without changing EXP012 detections.
+#
+# This stage does not use GEFF coordinates and does not classify interpolated
+# centers as final cells.  It proposes centers only when permissive EXP012
+# endpoints are stable outside the gap, survive the normal final detector, are
+# absent from the conservative EXP011 pool, and leave an otherwise empty gap.
+base_config: EXP012_Miss2_ExtraEst+1075_low_threshold_best_static_base.yaml
+
+biohub_temporal_gap_rescue:
+  enabled: true

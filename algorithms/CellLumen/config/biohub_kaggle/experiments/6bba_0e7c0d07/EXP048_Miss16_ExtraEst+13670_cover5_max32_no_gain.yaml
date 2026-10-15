@@ -1,0 +1,10 @@
+# Sample-only capacity probe for Biohub sample 6bba_0e7c0d07.
+#
+# EXP045 showed that a 5 um physical cover radius is appropriate, but several
+# large merged foreground regions reached the 12-center capacity before they
+# were covered. This probe changes only that per-component capacity. It does
+# not lower an image threshold, alter the legacy detector, or read GEFF data.
+base_config: EXP045_Miss16_ExtraEst+13656_multicenter_lobe_probe.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  multi_center_max_centers_per_component: 32

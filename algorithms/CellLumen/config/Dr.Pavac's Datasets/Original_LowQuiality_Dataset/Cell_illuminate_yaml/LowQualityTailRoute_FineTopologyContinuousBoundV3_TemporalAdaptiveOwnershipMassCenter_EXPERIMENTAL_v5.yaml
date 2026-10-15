@@ -1,0 +1,19 @@
+# Original low-quality image-only temporal rescue v5.
+#
+# This keeps the v4 temporal persistence and cross-scale evidence, but removes
+# three rigid failure modes found in the frozen candidate ledger:
+# - ownership distance adapts to the fitted body's own radius;
+# - accepted peaks are localized at the connected support mass centroid;
+# - a frame-distribution distance tail and a robust-SNR fine-only tail can add
+#   evidence outliers without any fixed per-frame quota.
+# Human centers, frame numbers, and dataset names are not read at runtime.
+base_config: ./LowQualityTailRoute_FineTopologyContinuousBoundV3_TemporalMedianEvidenceStop_EXPERIMENTAL_v4.yaml
+
+cell_lumen:
+  finalTemporalMedianPeakRescueAdaptiveOwnershipBySupportRadius: true
+  finalTemporalMedianPeakRescueAdaptiveOwnershipRadiusFraction: 0.40
+  finalTemporalMedianPeakRescueSupportMassRelocalization: true
+  finalTemporalMedianPeakRescueSupplementalDistanceMadMultiplier: 1.0
+  finalTemporalMedianPeakRescueSupplementalSupportDensityMadMultiplier: 0.0
+  finalTemporalMedianPeakRescueFineOnlySnrMadMultiplier: 3.5
+  finalTemporalMedianPeakRescueTargetTrackScoreMadMultiplier: 2.5

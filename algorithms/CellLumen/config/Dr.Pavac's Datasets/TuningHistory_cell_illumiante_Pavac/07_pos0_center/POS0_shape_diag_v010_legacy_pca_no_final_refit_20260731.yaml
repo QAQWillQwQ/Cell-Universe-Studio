@@ -1,0 +1,8 @@
+base_config: POS0_f107_v009_density_band_valley_shape_once_20260731.yaml
+
+cell_lumen:
+  # Diagnostic only. This keeps the same autonomous center pipeline while
+  # exposing its legacy watershed and PCA radii before final image covariance
+  # fitting. Spatial comparison with the manual CSV can then identify cells
+  # whose ellipsoids were clearly resized by hand without reading GT at run time.
+  finalImageShapeRefineEnabled: false

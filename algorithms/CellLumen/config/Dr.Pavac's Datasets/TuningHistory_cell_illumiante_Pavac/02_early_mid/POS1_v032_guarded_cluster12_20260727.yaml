@@ -1,0 +1,14 @@
+# Pavac Pos1 guarded 12 pixel cleanup experiment.
+#
+# This control uses the corrected direction aware peak guard with its default
+# evidence thresholds. The fixed 12 pixel distance is retained to separate the
+# effect of peak evidence from the adaptive distance estimator.
+
+base_config: POS1_v021_bidirectional_z_refine_20260727.yaml
+
+cell_lumen:
+  finalMergeDistinctPeakGuardEnabled: true
+  finalClusterCollapseDistinctPeakGuardEnabled: true
+
+  finalClusterCentroidCollapseEnabled: true
+  finalClusterCentroidCollapseLinkDistance: 12.0

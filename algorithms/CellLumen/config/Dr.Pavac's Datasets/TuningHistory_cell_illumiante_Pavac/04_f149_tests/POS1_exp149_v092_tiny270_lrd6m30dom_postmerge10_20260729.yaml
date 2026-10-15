@@ -1,0 +1,6 @@
+# Diagnostic upper-bound composition using the narrow M069 tiny-gate boundary.
+base_config: POS1_exp149_v092_lowrescue_d6_max30_dominated_one6_20260729.yaml
+
+cell_lumen:
+  minBiologicalVoxelCount: 270
+  signalDensityDensePostRefineDuplicateMergeDistance: 10.0

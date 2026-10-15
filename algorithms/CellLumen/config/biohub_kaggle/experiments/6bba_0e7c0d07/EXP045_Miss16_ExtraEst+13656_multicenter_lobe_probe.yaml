@@ -1,0 +1,23 @@
+# Dataset-specific high-recall probe for Biohub sample 6bba_0e7c0d07.
+#
+# The transferred 6bba_0c7fa718 configuration leaves foreground around 18 of
+# 19 sparse-GT misses, but one intensity centroid per connected component is
+# often displaced by a brighter neighbor. This opt-in layer retains the legacy
+# detector and temporal candidates, then represents large or elongated
+# uncovered components with deterministic physical-space coverage hypotheses.
+# It never reads GEFF annotations during inference.
+base_config: ../../Best/6bba_0c7fa718/6bba_0c7fa718_Best_EXP036_Miss0_Extra44.82Pct_dropout_peak_repro.yaml
+
+biohub_temporal_foreground_lobe_rescue:
+  enabled: true
+  output_minimum_component_voxels: 12
+  output_maximum_component_voxels: 2000
+  maximum_uncovered_extent_um: 40.0
+  temporal_radius_um: 7.0
+  minimum_supported_sides: 2
+  require_baseline_neighbor: false
+  max_lobes_per_frame: 2000
+  multi_center_enabled: true
+  multi_center_minimum_component_voxels: 12
+  multi_center_cover_radius_um: 5.0
+  multi_center_max_centers_per_component: 12

@@ -1,0 +1,108 @@
+# Experimental low-quality acquisition route with Pavac multi-instance V3.
+#
+# This wrapper preserves the generic V3 center and FineTopology pipeline, then
+# enables the already verified camera-padding logic only when the TIFF itself
+# contains stable padded edges on at least two sides. No dataset name, folder,
+# frame number or GT annotation participates in this decision.
+base_config: ../../CellLuminate_pavac_ComprehensiveBest/AdaptivePeakShape_08052026.1212_FineTopologyMultiInstance_ContinuousBoundV3_v1.yaml
+
+cell_lumen:
+  seededWatershedPreferOverPercentile: false
+
+  # Infer persistent acquisition padding from the across-Z median image. A
+  # single dark optical side is not enough to activate this route because that
+  # pattern can also occur in normal Pavac positions.
+  adaptiveAcquisitionBoundaryEnabled: true
+  adaptiveAcquisitionBoundaryLowQuantile: 0.05
+  adaptiveAcquisitionBoundaryThresholdBlend: 0.50
+  adaptiveAcquisitionBoundaryMinStableRun: 3
+  adaptiveAcquisitionBoundaryMinDetectedSides: 2
+  adaptiveAcquisitionBoundaryInsetSigmaScale: 1.0
+  adaptiveAcquisitionBoundaryDisableCountWatershedPreference: true
+
+  # These axial changes remain dormant unless the same image-derived boundary
+  # detector fires. This protects normal Pavac/A549-style full-field inputs.
+  adaptiveAcquisitionBoundaryZProfileAdaptationEnabled: true
+  adaptiveAcquisitionBoundaryZProfileDisableBlend: 2.0
+  adaptiveAcquisitionBoundaryZProfileHalfWindowScaled: 70.0
+  adaptiveAcquisitionBoundaryZProfileMaxShiftScaled: 70.0
+  adaptiveAcquisitionBoundaryZProfileMinScoreFraction: 0.55
+  adaptiveAcquisitionBoundaryZProfileParentMaxOffsetSlices: 5.0
+  adaptiveAcquisitionBoundaryZProfileMinValleyProminence: 0.12
+  adaptiveAcquisitionBoundaryZProfileReanchorParentEnabled: true
+  adaptiveAcquisitionBoundaryZProfileAddParentCopyEnabled: false
+  adaptiveAcquisitionBoundaryLateZProfileParentCopyEnabled: false
+  adaptiveAcquisitionBoundaryLateZProfileMinValleyProminence: 0.009
+  adaptiveAcquisitionBoundaryMinOutputCenterZScaled: 0.0
+
+  # Require a peak to repeat across several independently measured percentile
+  # layers instead of lowering one global threshold for the whole noisy frame.
+  adaptiveAcquisitionBoundaryPercentileConsensusRescueEnabled: true
+  adaptiveAcquisitionBoundaryPercentileConsensusMinSupport: 3
+  adaptiveAcquisitionBoundaryPercentileConsensusClusterDistance: 18.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMinCenterDistance: 18.0
+  adaptiveAcquisitionBoundaryPercentileConsensusMaxAdded: 20
+
+  # Choose local refinement and axial settings from measured intensity-tail and
+  # live candidate-density evidence. These values copy the verified TailRoute;
+  # this wrapper only reconnects them with the V3 FineTopology chain.
+  adaptiveAcquisitionBoundaryLocalRefineTailRoutingEnabled: true
+  adaptiveAcquisitionBoundaryLocalRefineLowTailRadius: 10.0
+  adaptiveAcquisitionBoundaryLocalRefineHighTailRadius: 40.0
+  adaptiveAcquisitionBoundaryCenterDensityRoutingEnabled: true
+  adaptiveAcquisitionBoundaryCenterDensityLowPerMegapixel: 125.0
+  adaptiveAcquisitionBoundaryCenterDensityHighPerMegapixel: 140.0
+  adaptiveAcquisitionBoundarySparseZProfileMinValleyProminence: 0.12
+  adaptiveAcquisitionBoundaryDenseZProfileMinValleyProminence: 0.009
+  adaptiveAcquisitionBoundaryLocalPeakSnapEnabled: false
+  adaptiveAcquisitionBoundaryLocalPeakSnapRadiusXY: 45.0
+  adaptiveAcquisitionBoundaryLocalPeakSnapHalfWindowScaled: 70.0
+  adaptiveAcquisitionBoundaryLocalPeakSnapCentroidRadiusXY: 12.0
+  adaptiveAcquisitionBoundaryLocalPeakSnapCentroidHalfWindowScaled: 14.0
+  adaptiveAcquisitionBoundaryLocalPeakSnapMinMoveScaled: 10.0
+  adaptiveAcquisitionBoundaryLocalPeakSnapMaxMoveScaled: 60.0
+
+  # The old global late split produced many weak extras, so it stays disabled.
+  # Missing-center work is handled by a separate default-off generic ledger.
+  adaptiveAcquisitionBoundaryFinalZPeakSplitEnabled: false
+  finalZPeakSplitMinCells: -1
+  finalZPeakSplitMaxCells: -1
+  finalZPeakSplitMaxAdded: 2
+  finalZPeakSplitRadiusXY: 40.0
+  finalZPeakSplitMinSeparationScaled: 30.0
+  finalZPeakSplitMaxSeparationScaled: 70.0
+  finalZPeakSplitMaxCenterShiftXY: 45.0
+  finalZPeakSplitContrastNeighborPriorityEnabled: true
+  finalZPeakSplitContrastNeighborRequired: true
+  finalZPeakSplitContrastNeighborHighRatio: 3.0
+  finalZPeakSplitContrastNeighborMaxDistance: 70.0
+  finalZPeakSplitContrastNeighborMinPeakDistance: 18.0
+  finalZPeakSplitContrastNeighborPriorityBoost: 100.0
+
+  # Correct an existing measured peak only near axial boundaries or for a close
+  # XY pair with strong Z separation. Isolated normal centers remain unchanged.
+  adaptiveAcquisitionBoundaryRelationalPeakReanchorEnabled: true
+  adaptiveAcquisitionBoundaryRelationalPeakRadiusXy: 12.0
+  adaptiveAcquisitionBoundaryRelationalPeakRadiusZSlices: 3
+  adaptiveAcquisitionBoundaryRelationalPeakBoundaryMarginSlices: 5.0
+  adaptiveAcquisitionBoundaryRelationalPeakPairMaxXy: 12.0
+  adaptiveAcquisitionBoundaryRelationalPeakPairMinZScaled: 30.0
+  adaptiveAcquisitionBoundaryRelationalPeakPairMaxZScaled: 60.0
+  adaptiveAcquisitionBoundaryRelationalPeakMaxMoveScaled: 20.0
+
+  # A strong camera edge can dominate the frame-wide FineTopology percentile
+  # even after Cell Lumen correctly rejects that edge as a center source. Retry
+  # only a failed candidate with contrast measured inside its rotated PCA
+  # neighborhood, while keeping the same connected-slice and ownership gates.
+  fineTopologyCandidateLocalEvidenceFallbackEnabled: true
+  fineTopologyCandidateLocalEvidenceRoiScale: 1.50
+  fineTopologyCandidateLocalEvidenceLowPercentile: 65.0
+  fineTopologyCandidateLocalEvidenceHighPercentile: 90.0
+  fineTopologyCandidateLocalEvidenceMinPositiveVoxels: 8
+  fineTopologyCandidateLocalEvidenceMinSliceAreaFraction: 0.08
+
+  # Preserve every detector center when both global and candidate-local TIFF
+  # evidence remain empty. This final route is explicitly marked low confidence
+  # in the instance audit and never overwrites the measured center CSV.
+  fineTopologyCandidateSafeGeometryFallbackEnabled: true
+  fineTopologyCandidateSafeGeometryFallbackScale: 0.60

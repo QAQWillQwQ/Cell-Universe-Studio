@@ -1,0 +1,7 @@
+base_config: ../POS0_f107_v009_density_band_valley_shape_once_20260731.yaml
+
+# Stage audit: retain the watershed/local-XY centers and skip the broad
+# 42-scaled-unit Z-column search. Human coordinates are used only afterward by
+# the validator; detection remains image-only.
+cell_lumen:
+  finalZColumnRefineEnabled: false

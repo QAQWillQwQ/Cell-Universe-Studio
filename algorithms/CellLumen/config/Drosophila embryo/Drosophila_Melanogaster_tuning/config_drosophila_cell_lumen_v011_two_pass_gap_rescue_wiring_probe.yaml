@@ -1,0 +1,32 @@
+base_config: config_drosophila_cell_lumen_v008_dim_complete_nms_probe.yaml
+
+# Experimental only; not a best config.
+# `seededWatershedPreferOverPercentile: true` returns before low rescue in the
+# current detector.  This config exercises the existing downstream path with a
+# single percentile ledger pass, then selects the uncapped main watershed and
+# adds only far, dim-body candidates from a second raw pass.  Counts are never
+# compared with GT or a dataset-specific expected number.
+
+cell_lumen:
+  percentiles:
+  - 99.8
+  seededWatershedPreferOverPercentile: false
+  seededWatershedPreferBaseCountMin: 1
+  seededWatershedPreferBaseCountMax: 1000000
+  seededWatershedMaskPercentile: 50.0
+  seededWatershedMaskThresholdFloor: 0.002
+  seededWatershedCenterSeedBlend: 0.0
+
+  seededWatershedLowRescueEnabled: true
+  seededWatershedLowRescueSeedPercentile: 70.0
+  seededWatershedLowRescueMinVoxels: 40
+  seededWatershedLowRescueMinSeedDistance: 18.0
+  seededWatershedLowRescueCloseSeedMinDistance: 5.5
+  seededWatershedLowRescueMinValleyDrop: 0.12
+  seededWatershedLowRescueRefineEnabled: false
+  seededWatershedLowRescueClusterDistance: 0.0
+  seededWatershedLowRescueSortByDistance: true
+  seededWatershedLowRescueMinDistance: 13.0
+  seededWatershedLowRescueMinCandidateVoxels: 40
+  seededWatershedLowRescueMinTop10MinusShell: 4.0
+  seededWatershedLowRescueMaxAdded: 250

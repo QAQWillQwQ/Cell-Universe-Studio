@@ -1,0 +1,5 @@
+# Tested CPU inference dependencies with Python 3.12.
+numpy==1.26.4
+scipy==1.13.1
+opencv-python-headless==4.10.0.84
+torch==2.10.0

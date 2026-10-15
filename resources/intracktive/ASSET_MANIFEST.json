@@ -1,0 +1,118 @@
+{
+  "schema": "studio_intracktive_assets_v1",
+  "upstream_repository": "https://github.com/royerlab/inTRACKtive",
+  "upstream_checkout_commit": "9b205610c1a8b49f641c094e1a3e202c51f1d7d3",
+  "provenance": "Imported existing local dist with clean upstream source checkout. No claim that dist was independently rebuilt from this commit.",
+  "changes": [
+    "Removed Google Fonts requests from entry HTML; system fonts remain available."
+  ],
+  "license": "MIT",
+  "third_party_notice_packages": 491,
+  "limitations": [
+    "Browser GPU and Zarr loading need real platform verification.",
+    "The original frontend default demo requests remote CZ Biohub data when opened without local data.",
+    "Documentation pages may load external documentation scripts."
+  ],
+  "files": {
+    "Biohub_logo_60x60.png": {
+      "sha256": "c868522fb26129bb66714f92ae24c0c53270eb71fc92028537eb875ed9f43c01",
+      "size": 1772
+    },
+    "LICENSE": {
+      "sha256": "ec35f7aed11ec85a8e87d7b9cf21af7aad6ab06bd0cfd9dabc508d250ca8d78a",
+      "size": 1083
+    },
+    "THIRD_PARTY_NOTICES.txt": {
+      "sha256": "f4804942bc5c80a4b5154599ee6369f281c554a3499d4b4cfee66f190b54fbae",
+      "size": 1298187
+    },
+    "assets/index-3tFKGWso.css": {
+      "sha256": "402a777284789863e4edaae3ff2910469ee9fa89d5102f3f73a5c5b1aa34de15",
+      "size": 28213
+    },
+    "assets/index-n7S5VmhK.js": {
+      "sha256": "3accc684580eda103df782f1d2b346e30fa9340862129f393d130e171c7fdc0c",
+      "size": 2020857
+    },
+    "assets/mp4-muxer-C_01P7qC.js": {
+      "sha256": "beb0756f1a9c5387f3bd60321cb1fcac04dd90590be6c02fed082a97bdbb1529",
+      "size": 31438
+    },
+    "docs/.nojekyll": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "docs/README.md": {
+      "sha256": "8d2620b0d8f2fabb99770ffa9f0e21b0ff2498113f7f769a22dc9251cbfd13dd",
+      "size": 1192
+    },
+    "docs/_sidebar.md": {
+      "sha256": "4c18fa7ae7d20588760fe4e145e045ee3a4e7e50443956e8451f36a48f4f4e12",
+      "size": 98
+    },
+    "docs/architecture.md": {
+      "sha256": "5b087285c9297ca735a2b829d5e131cc06f371337ac00848a3c762f7cbf42f1c",
+      "size": 4439
+    },
+    "docs/file_format.md": {
+      "sha256": "4da88cf3679b88e52adc4074fc508a9d76a071972a184709563f3d0f4e3bc763",
+      "size": 8098
+    },
+    "docs/images/UI_overview.png": {
+      "sha256": "55de9f8ebc23a9273b45ee9fc13a538714575d70dc75af3d16860782fd1226bb",
+      "size": 1138413
+    },
+    "docs/images/napari_widget.png": {
+      "sha256": "75c3f49c4e22dd37933e109554ceb64a3045b0fb6568ba2e59c50f577083ed43",
+      "size": 60559
+    },
+    "docs/images/tracklets-selected-0.svg": {
+      "sha256": "3afc768d41a84ae5e82988e225660ecdff3eb61db180254044395b69db84fb95",
+      "size": 182583
+    },
+    "docs/images/tracklets-selected-1.svg": {
+      "sha256": "1f789cdfc5db0724f8f72bbda9dd10b035958eabf90728d4f9ae87790246ab14",
+      "size": 182725
+    },
+    "docs/images/tracklets.svg": {
+      "sha256": "ffa4987e5e0dc981138b0402261dc5df6b954003541f16b247e945a2a94a9c36",
+      "size": 181371
+    },
+    "docs/images/tracks-to-tracks.svg": {
+      "sha256": "6dfe8ea07557d111c843643847b520b4f5ca54758be37687d2bc00957dbcdc35",
+      "size": 35999
+    },
+    "docs/index.html": {
+      "sha256": "42016e4280a27d49b5717ba3f65fdcc6cdd4e6ea222b4d2c79e1d054c79346dd",
+      "size": 920
+    },
+    "docs/videos.md": {
+      "sha256": "576b36516af7248942f4945e993f8347ade673971fd225ad6d94959d49e02f97",
+      "size": 581
+    },
+    "icon_zebrafish.png": {
+      "sha256": "7b9a5c3a9fabaa99de79ab5a2ff368feb7df8257b954319de21b2426dfc795d5",
+      "size": 2236008
+    },
+    "index.html": {
+      "sha256": "8f05cb5105a5fb95b1827c1e48399c0ab8e16aee6f31a4635af081764b0771a1",
+      "size": 467
+    },
+    "spark1.png": {
+      "sha256": "f79341aaf44ea6c1a912cf5b29e8bd1fc045376f77b8bde8637e07b179a7d67e",
+      "size": 1788
+    },
+    "upstream-package-lock.json": {
+      "sha256": "78484e2029cf616a8de6c4fa341a5dbac516ccb21e68784cda6dcfc05d31886d",
+      "size": 261885
+    },
+    "upstream-package.json": {
+      "sha256": "299f7aa8338489dc053ff6cd290aa44bd7b47b4fef6cffbef429010412854da1",
+      "size": 1905
+    },
+    "zebrahub-favicon-60x60.png": {
+      "sha256": "d9120d60a5f81ed39e65df7a92c819ce65cd00e63f3f9b1b7d9b830c88ca1967",
+      "size": 8619
+    }
+  }
+}

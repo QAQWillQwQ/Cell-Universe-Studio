@@ -1,0 +1,15 @@
+base_config: PAVAC_v037_shape_stable_support_v020_full_pca_phase1_20260801.yaml
+
+# Default-off Pavac experiment. The established full-basis PCA gate remains
+# unchanged and wins whenever all three axes are demonstrably stable. If the
+# transverse eigenvectors are ambiguous but the principal eigenvalue is
+# separated and its direction stays stable across the normalized threshold
+# plateau, preserve that long axis with a volume-preserving circular transverse
+# section. Near-spherical cells still retain the zero-rotation stable-support
+# result because they have no separated principal axis.
+cell_lumen:
+  finalImageShapeStableSupportPcaLongAxisFirstEnabled: true
+  # Require a two-thirds supermajority of every PCA-valid support level. This
+  # tolerates isolated threshold noise but rejects near-spherical cells whose
+  # principal gap appears only sporadically.
+  finalImageShapePcaLongAxisMinStableLevelFraction: 0.666667

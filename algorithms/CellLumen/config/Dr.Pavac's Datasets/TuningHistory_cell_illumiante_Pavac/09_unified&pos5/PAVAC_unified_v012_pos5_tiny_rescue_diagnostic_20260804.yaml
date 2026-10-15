@@ -1,0 +1,8 @@
+base_config: PAVAC_unified_v011_pos5_low_rescue_diagnostic_20260804.yaml
+
+# Diagnostic only: lower the independent watershed body floor to determine
+# whether the held-out faint compact centers exist in its native candidate set.
+cell_lumen:
+  seededWatershedLowRescueMinVoxels: 50
+  seededWatershedLowRescueMinCandidateVoxels: 50
+  seededWatershedLowRescueMinTop10MinusShell: 15.0

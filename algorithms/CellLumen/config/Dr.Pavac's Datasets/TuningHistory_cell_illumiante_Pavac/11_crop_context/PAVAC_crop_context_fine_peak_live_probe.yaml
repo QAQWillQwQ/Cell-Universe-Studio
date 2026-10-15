@@ -1,0 +1,6 @@
+base_config: "/Users/wangyiding/CellUniverse/C++/config/Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_crop_context/PAVAC_crop_context_fine_peak_ledger_probe.yaml"
+cell_lumen:
+  # Experimental sink output only: let the same image gates build candidate
+  # bodies so their support/SNR ledger can be inspected. Not for Studio use.
+  finalFinePeakRescueDiagnosticOnly: false
+  finalFinePeakRescueMaxAdded: 200

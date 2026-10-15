@@ -1,0 +1,6 @@
+base_config: config_A549_cell_lumen_02_candidate_v009_ws_body_prior_no_z_offset.yaml
+
+# Center-estimator sweep: pure local-contrast weight centroid.
+cell_lumen:
+  geometricCenterBlend: 0.0
+

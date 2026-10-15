@@ -1,0 +1,13 @@
+base_config: PAVAC_v037_shape_stable_support_v008_directional_overlap20_20260801.yaml
+
+cell_lumen:
+  # Sample one wide normalized range, then select a legal stable support whose
+  # threshold is closest to 15 percent of this cell's own seed contrast.
+  # This adapts to Pavac's large within-frame brightness range without GT,
+  # frame numbers, or a fixed absolute intensity threshold.
+  finalImageShapeSupportMinNoiseMultiplier: 0.75
+  finalImageShapeSupportMaxNoiseMultiplier: 4.50
+  finalImageShapeSupportThresholdSteps: 16
+  finalImageShapeSupportRelativeSeedContrastEnabled: true
+  finalImageShapeSupportRelativeSeedContrastFraction: 0.15
+  finalImageShapeSupportLevelDiagnosticsEnabled: false

@@ -1,0 +1,14 @@
+# MDA231 connected-basin upper-bound audit.
+#
+# This is a GT-blind experiment. It asks the existing seeded watershed for one
+# center per face-connected bright body so we can measure whether fragmented
+# internal peaks are the main source of extra centers. The established Pavac
+# and irregular-body configurations remain unchanged.
+
+base_config: MDA231_IrregularConnectedBody_DIAGNOSTIC_v1.yaml
+
+cell_lumen:
+  irregularBodyReconcileEnabled: false
+  irregularBodyReconcileDiagnosticOnly: true
+  irregularBodyReconcileApply: false
+  seededWatershedConnectedBasinMergeEnabled: true

@@ -1,0 +1,7 @@
+base_config: ../../Pos1/CellLuminate_DensityTailRouting_08042026.1313.yaml
+
+# Diagnostic ablation for sparse fields. Keep every center that reaches the
+# image-connected-body stage so the removed groups can be compared with local
+# peak and valley evidence. Detection still receives no annotation.
+cell_lumen:
+  finalConnectedBodyMergeDiagnosticOnly: true
