@@ -17,6 +17,17 @@ Current validation policy:
 - Keep `/Users/wangyiding/CellUniverse/C++/config/embryo/ground_truth/embryo_FixedGroundTruth_changes.csv` as the delayed split correction record.
 - Do not mark frame 173 as verified until the suspected delayed split case is visually checked.
 
+## Native action buttons
+
+The Auto Detect, config dropdown, Clean Auto Detect and saved algorithm demo
+buttons use a native Qt adaptation of Marcelo Dolza's
+[Uiverse Join Button](https://uiverse.io/marcelodolza/stupid-vampirebat-24).
+Purple, cyan and amber keep detection, replay and cleanup visually distinct.
+Hover and press effects run for at most 850 ms; idle, disabled and hidden buttons
+have no animation timer. No browser or volume refresh is used. Set
+`CELL_GENESIS_REDUCE_MOTION=1` before launch for static buttons.
+The original MIT notice ships in `resources/notices/UiverseJoinButton.txt`.
+
 ## Editing imported lineage CSVs
 
 Choose annotations can load multiple CSVs without removing earlier imports. Each

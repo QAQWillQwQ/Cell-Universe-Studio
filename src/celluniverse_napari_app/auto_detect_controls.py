@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from PyQt5 import QtCore, QtGui, QtWidgets
+from .sculpted_buttons import SculptedActionButton
 
 
 def make_open_algorithm_demo_button(callback):
-    button = QtWidgets.QPushButton("Open saved algorithm demo")
+    button = SculptedActionButton("Open saved algorithm demo", tone='cyan')
     button.setObjectName("OpenAlgorithmDemoButton")
-    button.setMinimumHeight(38)
+    button.setMinimumHeight(46)
     button.setCursor(QtCore.Qt.PointingHandCursor)
     button.setToolTip("Replay a saved algorithm run without running detection again")
     # Draw at double resolution so the film and play icon stays sharp on Retina.
@@ -23,16 +24,6 @@ def make_open_algorithm_demo_button(callback):
     painter.end()
     button.setIcon(QtGui.QIcon(pixmap))
     button.setIconSize(QtCore.QSize(24, 24))
-    button.setStyleSheet('''
-        QPushButton#OpenAlgorithmDemoButton {
-            color: #f0fdff; border: 1px solid #41bcd4; border-radius: 8px;
-            background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #126b85,stop:1 #10485f);
-            padding: 5px 14px; font-weight: 600;
-        }
-        QPushButton#OpenAlgorithmDemoButton:hover { background: #177a94; }
-        QPushButton#OpenAlgorithmDemoButton:pressed { background: #103d53; }
-        QPushButton#OpenAlgorithmDemoButton:focus { border: 2px solid #adf3ff; }
-    ''')
     button.clicked.connect(callback)
     return button
 
@@ -43,15 +34,17 @@ def make_auto_detect_split(action: QtWidgets.QPushButton,
     frame.setObjectName("AutoDetectSplit")
     frame.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
     layout = QtWidgets.QHBoxLayout(frame)
-    layout.setContentsMargins(1, 1, 1, 1)
+    layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(0)
-    action.setMinimumHeight(42)
+    action.setMinimumHeight(46)
+    action.split_edge = 'left'
+    menu.split_edge = 'right'
     action.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
     menu.setObjectName("AutoDetectConfigMenu")
     menu.setText("")
     menu.setArrowType(QtCore.Qt.DownArrow)
     menu.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-    menu.setFixedSize(40, 42)
+    menu.setFixedSize(40, 46)
     menu.setAccessibleName("Auto detection modes and configuration")
     menu.setToolTip("Detection mode and configuration")
     menu.setFocusPolicy(QtCore.Qt.StrongFocus)
@@ -61,9 +54,7 @@ def make_auto_detect_split(action: QtWidgets.QPushButton,
     # whose generic button rules otherwise turn the menu into a black square.
     frame.setStyleSheet("""
         QFrame#AutoDetectSplit {
-            background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-                stop:0 #823fe5, stop:1 #6026bf);
-            border: 1px solid #aa76ec; border-radius: 9px;
+            background: transparent; border: 0;
         }
         QFrame#AutoDetectSplit QPushButton#AutoDetectButton,
         QFrame#AutoDetectSplit QToolButton#AutoDetectConfigMenu {

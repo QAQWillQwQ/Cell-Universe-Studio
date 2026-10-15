@@ -30,6 +30,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from . import paths
 from .auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
+from .sculpted_buttons import SculptedActionButton, SculptedMenuButton
 from .biohub_best_runtime import (
     BiohubBestError,
     BiohubSampleMismatchError,
@@ -7263,17 +7264,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         choose_auto_config.clicked.connect(self.choose_auto_config)
         auto_config_row.addWidget(self.auto_config_path, 1)
         auto_config_row.addWidget(choose_auto_config)
-        self.auto_detect_button = QtWidgets.QPushButton("Auto Detect(Cell Lumen)")
+        self.auto_detect_button = SculptedActionButton("Auto Detect(Cell Lumen)")
         self.auto_detect_button.setObjectName("AutoDetectButton")
         self.auto_detect_button.setMinimumHeight(34)
         self.auto_detect_button.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.auto_detect_button.clicked.connect(self.run_auto_detect_cells)
-        self.clean_auto_button = QtWidgets.QPushButton("Clean Auto Detect")
+        self.clean_auto_button = SculptedActionButton("Clean Auto Detect", tone='amber', glyph='')
         self.clean_auto_button.setObjectName("CleanAutoButton")
         self.clean_auto_button.setMinimumHeight(34)
         self.clean_auto_button.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         self.clean_auto_button.clicked.connect(self.clean_auto_detected_cells)
-        self.auto_detect_config_button = QtWidgets.QToolButton()
+        self.auto_detect_config_button = SculptedMenuButton()
         self.auto_detect_config_button.setObjectName("AutoDetectConfigMenu")
         self.auto_detect_config_button.setText("▼")
         self.auto_detect_config_button.setToolTip("Pick an auto-detect config")
@@ -7740,14 +7741,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         overlay_action_row = QtWidgets.QHBoxLayout()
         overlay_action_row.setContentsMargins(0, 0, 0, 0)
         overlay_action_row.setSpacing(6)
-        self.overlay_auto_detect_button = QtWidgets.QPushButton()
+        self.overlay_auto_detect_button = SculptedActionButton()
         self.overlay_auto_detect_button.setObjectName("AutoDetectButton")
         self.overlay_auto_detect_button.clicked.connect(self.run_auto_detect_cells)
-        self.overlay_auto_config_menu_button = QtWidgets.QToolButton()
+        self.overlay_auto_config_menu_button = SculptedMenuButton()
         self.overlay_auto_config_menu_button.setText("▼")
         self.overlay_auto_config_menu_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.overlay_auto_config_menu_button.setFixedWidth(32)
-        self.overlay_clean_auto_button = QtWidgets.QPushButton("Clean Auto Detect")
+        self.overlay_clean_auto_button = SculptedActionButton("Clean Auto Detect", tone='amber', glyph='')
         self.overlay_clean_auto_button.setObjectName("CleanAutoButton")
         self.overlay_clean_auto_button.clicked.connect(self.clean_auto_detected_cells)
         self.overlay_auto_detect_split = make_auto_detect_split(
