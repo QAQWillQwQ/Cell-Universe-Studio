@@ -45,7 +45,9 @@ hiddenimports = {"torch", "cv2", "yaml", "imageio_ffmpeg", "scipy.ndimage", "sci
 hiddenimports.update(runtime_imports)
 for name in ("napari", "vispy", "magicgui", "npe2", "app_model"):
     datas += collect_data_files(name)
-    hiddenimports.update(collect_submodules(name))
+    hiddenimports.update(collect_submodules(name, filter=lambda module:
+        not any(part in {"tests", "_tests", "benchmarks"} for part in module.split("."))
+        and module != "napari.utils.settings"))
 for name in ("napari", "torch", "cell-genesis-studio"):
     datas += copy_metadata(name)
 
@@ -58,8 +60,13 @@ for path in sorted(ALGORITHMS.rglob("*")):
 
 a = Analysis([str(ROOT / "packaging/launcher.py")], pathex=sorted(search_paths),
              binaries=binaries, datas=datas, hiddenimports=sorted(hiddenimports),
-             hookspath=[], runtime_hooks=[],
-             excludes=["PySide2", "PySide6", "PyQt6", "IPython", "jupyterlab", "notebook"],
+             hookspath=[str(ROOT / "packaging/hooks")], runtime_hooks=[],
+             # These optional integrations come from the build machine's Conda
+             # installation, not Studio or its verified algorithm entry points.
+             excludes=["PySide2", "PySide6", "PyQt6", "IPython", "jupyterlab", "notebook",
+                       "panel", "plotly", "bokeh", "altair", "streamlit", "statsmodels",
+                       "astropy", "torchvision", "torchaudio", "tensorflow", "tensorboard",
+                       "conda", "conda_env", "pip", "pytest"],
              noarchive=False, optimize=0)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=NAME,
@@ -69,12 +76,16 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=NAME,
 worker = EXE(pyz, a.scripts, [], exclude_binaries=True, name="CellGenesisWorker",
              debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
              console=True, argv_emulation=False, target_arch=None, codesign_identity=None)
-coll = COLLECT(exe, worker, a.binaries, a.datas, strip=False, upx=False, name=NAME)
 if sys.platform == "darwin":
-    app = BUNDLE(coll, name=NAME + ".app",
+    # Assemble directly from the analysis TOCs. A preceding COLLECT creates an
+    # unnecessary second full payload alongside the .app on macOS.
+    app = BUNDLE(exe, [(Path(worker.name).name, worker.name, "EXECUTABLE")],
+                 worker.dependencies, a.binaries, a.datas, name=NAME + ".app",
                  bundle_identifier="org.celluniverse.CellGenesisStudio",
                  version=os.environ.get("CELL_GENESIS_APP_VERSION", "0.1.1"),
                  info_plist={"CFBundleDisplayName": NAME,
                              "NSHighResolutionCapable": True,
                              "LSMinimumSystemVersion": "12.0",
                              "NSHumanReadableCopyright": "CellUniverse contributors"})
+else:
+    coll = COLLECT(exe, worker, a.binaries, a.datas, strip=False, upx=False, name=NAME)

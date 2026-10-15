@@ -35,7 +35,9 @@ receipts must be prepared before packaging. A historical Mac binary is not a
 verified Windows binary. Cross platform equivalence must be measured; failing
 backend identity checks must never be changed into a silent fallback.
 
-`packaging/studio.spec` uses PyInstaller in directory mode. The GUI executable has
+`packaging/studio.spec` uses PyInstaller in directory mode on Windows. On macOS
+it assembles the App directly, avoiding a second full payload directory during
+the build. Temporary native library processing still uses disk space. The GUI executable has
 no console. `CellGenesisWorker` is a console executable using the same bundled
 Python libraries; native ML subprocesses communicate with it through stdin and
 stdout. It accepts historical `-E -B bundled_script.py` calls and the explicit
@@ -46,6 +48,12 @@ The worker's `--studio-self-test` imports scientific dependencies and exercises
 Torch/NumPy exchange, checkpoint serialization, SciPy operations and OpenCV.
 This is a runtime smoke test, not a claim of algorithm accuracy. The packager
 clears external Python and algorithm environment overrides before this test.
+
+The local NumPy hook is based on PyInstaller 6.22.3, with its license header
+preserved. It only uses `conda_support` in a pure Conda environment, where
+PyInstaller actually exports that helper. A venv layered over Conda still uses
+native dependency scanning; the final library audit and runtime probe remain
+required. Test and benchmark modules are excluded from broad GUI module discovery.
 
 ## Resource identity
 

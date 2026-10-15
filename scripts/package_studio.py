@@ -350,7 +350,13 @@ def audit_macos_dependencies(bundle: Path) -> dict:
                     errors.append(f"{path.relative_to(bundle)} -> missing {dependency}")
             elif dependency.startswith(("@rpath/", "@executable_path/")):
                 if Path(dependency).name not in names:
-                    errors.append(f"{path.relative_to(bundle)} -> absent {dependency}")
+                    # otool -L also prints LC_ID_DYLIB. Rust extension modules
+                    # can use an install name different from their filename.
+                    identity = subprocess.run(["/usr/bin/otool", "-D", str(path)],
+                                              text=True, capture_output=True, check=True).stdout
+                    own_ids = {line.strip() for line in identity.splitlines()[1:]}
+                    if dependency not in own_ids:
+                        errors.append(f"{path.relative_to(bundle)} -> absent {dependency}")
             else:
                 errors.append(f"{path.relative_to(bundle)} -> unresolved {dependency}")
     return {"checked_native_files": checked, "errors": errors,
@@ -417,6 +423,17 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
         raise RuntimeError("Frozen worker or algorithm payload is missing")
     validate_default_backends(resources)
     mapping = prepare_artifact(source, resources, platform_candidate=platform_candidate)
+    if sys.platform == "darwin":
+        # New data must follow PyInstaller's Resources + Frameworks symlink
+        # layout, otherwise codesign treats the JSON as an unsigned code object.
+        data_root = bundle / "Contents/Resources/algorithms/CellLumen"
+        data_root.mkdir(parents=True, exist_ok=True)
+        index = resources / "bundle_artifacts.json"
+        target = data_root / index.name
+        if index != target and not index.is_symlink():
+            target.write_bytes(index.read_bytes())
+            index.unlink()
+            index.symlink_to(os.path.relpath(target, index.parent))
     licenses = inventory_dependencies()
     (bundle / ("Contents/Resources" if sys.platform == "darwin" else "_internal") / "python_dependencies.json").write_text(
         json.dumps(licenses, indent=2) + "\n", encoding="utf-8")

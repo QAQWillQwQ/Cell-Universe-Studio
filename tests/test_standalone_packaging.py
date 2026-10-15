@@ -145,6 +145,30 @@ class StandalonePackagingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Unexpected mutation of package manifest"):
                 package.prepare_artifact(source, bundled)
 
+    def test_native_audit_distinguishes_install_id_from_missing_dependency(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "module.so").write_bytes(b"native")
+            def run(command, **kwargs):
+                if command[1] == "-D":
+                    return SimpleNamespace(stdout="module.so:\n@rpath/package.module.so\n")
+                return SimpleNamespace(stdout="module.so:\n\t@rpath/package.module.so (compatibility version 0)\n\t@rpath/missing.dylib (compatibility version 0)\n")
+            with patch.object(package, "native_kind", return_value="macho"), patch.object(package.subprocess, "run", side_effect=run):
+                result = package.audit_macos_dependencies(root)
+            self.assertEqual(result["errors"], ["module.so -> absent @rpath/missing.dylib"])
+
+    def test_finder_metadata_is_not_required_in_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, bundled = Path(directory) / "source", Path(directory) / "bundle"
+            source.mkdir(); bundled.mkdir()
+            (source / ".DS_Store").write_bytes(b"Finder metadata")
+            (source / "._checkpoint.pt").write_bytes(b"AppleDouble metadata")
+            package.prepare_artifact(source, bundled)
+            (source / "checkpoint.pt").write_bytes(b"required model")
+            with self.assertRaisesRegex(RuntimeError, "Missing bundled algorithm resource"):
+                package.prepare_artifact(source, bundled)
+
     def test_only_explicit_candidate_is_included_and_provenance_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             source, bundled = Path(directory) / "source", Path(directory) / "bundle"

@@ -36,7 +36,7 @@ def platform_candidate(root: Path, candidate: Path | None) -> Path | None:
 
 def include_resource(relative: Path, candidate: Path | None = None) -> bool:
     parts = relative.parts
-    if any(part in {".git", "__pycache__"} or part.startswith(".platform_prepare_") for part in parts) or relative.suffix in {".pyc", ".pyo"}:
+    if any(part in {".git", "__pycache__", ".DS_Store"} or part.startswith((".platform_prepare_", "._")) for part in parts) or relative.suffix in {".pyc", ".pyo"}:
         return False
     if len(parts) >= 2 and parts[0] == "runtime" and parts[1].startswith("platform_"):
         return candidate is not None and relative.is_relative_to(candidate)
