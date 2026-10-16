@@ -1,0 +1,64 @@
+"""Keep C++ dependency versions separate from Python wheels with equal names."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+
+
+def isolate_native_dependencies(bundle, algorithm_root, bundled_root, native_sources):
+    from PyInstaller.depend.bindepend import get_imports
+    destination = bundle / 'Contents/Frameworks/CellLumenLibraries'
+    graph, locations, hashes = {}, {}, {}
+
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def visit(source, target=None):
+        source = source.resolve()
+        if source in graph:
+            return
+        hashes[source] = digest(source)
+        locations[source] = target or destination / source.name
+        graph[source] = []
+        for name, resolved in sorted(get_imports(str(source))):
+            if name.startswith(('/usr/lib/', '/System/Library/')):
+                continue
+            if resolved is None:
+                raise RuntimeError(f'Unresolved native dependency: {source} -> {name}')
+            dependency = Path(resolved).resolve()
+            if str(dependency).startswith(('/usr/lib/', '/System/Library/')):
+                continue
+            graph[source].append((name, dependency))
+            visit(dependency, destination / Path(name).name)
+
+    for source in native_sources:
+        visit(source, (bundled_root / source.relative_to(algorithm_root)).resolve())
+    if len(set(locations.values())) != len(locations):
+        raise RuntimeError('Native dependency closure has conflicting library names')
+    if destination.exists():
+        shutil.rmtree(destination)
+    for source, target in locations.items():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Start from the verified original, so retries do not compound edits.
+        target.unlink(missing_ok=True)
+        shutil.copy2(source, target)
+        target.chmod(target.stat().st_mode | 0o200)
+    for source, target in locations.items():
+        command = ['/usr/bin/install_name_tool']
+        for name, dependency in graph[source]:
+            command += ['-change', name, '@loader_path/' + os.path.relpath(locations[dependency], target.parent)]
+        identity = subprocess.run(['/usr/bin/otool', '-D', str(target)], capture_output=True, text=True, check=True).stdout.splitlines()[1:]
+        if any(line.strip() and not line.endswith(':') for line in identity):
+            command += ['-id', '@rpath/' + target.name]
+        if len(command) > 1:
+            result = subprocess.run([*command, str(target)], capture_output=True, text=True)
+            if result.returncode:
+                raise RuntimeError(f'Cannot relocate {source}: {result.stderr}')
+        subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(target)], check=True, capture_output=True)
+    receipt = [{'source': str(source), 'source_sha256': hashes[source],
+                'bundled_path': str(target.relative_to(bundle)), 'bundled_sha256': digest(target)}
+               for source, target in locations.items()]
+    (bundle / 'Contents/Resources/native_dependency_versions.json').write_text(json.dumps(receipt, indent=2))
+    return receipt

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shutil
+import shlex
 import sys
 import tempfile
 import unittest
@@ -147,10 +148,13 @@ class PortableConfigTests(unittest.TestCase):
         (fake_modules / "scipy" / "spatial" / "__init__.py").write_text(
             "raise ValueError('numpy.dtype size changed: incompatible compiled module')\n")
         wrapper = self.root / "incompatible_python"
-        wrapper.write_text(
-            f"#!{sys.executable}\nimport sys\n"
-            f"sys.path.insert(0, {str(fake_modules)!r})\n"
-            "exec(sys.argv[-1])\n")
+        # A shebang cannot name an interpreter whose path contains spaces.
+        payload = self.root / "incompatible_probe.py"
+        payload.write_text("import sys\n" +
+                           f"sys.path.insert(0, {str(fake_modules)!r})\n" +
+                           "exec(sys.argv[-1])\n")
+        wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " " +
+                           shlex.quote(str(payload)) + ' "$@"\n')
         wrapper.chmod(0o755)
         info = wrapper.stat()
         ok, detail = _probe_python(str(wrapper), info.st_mtime_ns, info.st_size)

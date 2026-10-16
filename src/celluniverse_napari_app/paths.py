@@ -185,3 +185,42 @@ def executable_name(stem: str) -> str:
     """Return a platform correct executable filename for a bare stem."""
 
     return f"{stem}.exe" if sys.platform == "win32" else stem
+
+
+def annotation_config_roots() -> tuple[Path, ...]:
+    """Find optional user annotation trees independently of bundled algorithms.
+
+    Legacy annotations stay external and writable; discovering them never
+    changes the backend selected by cpp_root(). Missing trees are harmless on
+    standalone installations, where the dataset Save folder is authoritative.
+    """
+    candidates = []
+    project = _from_environment(ENV_PROJECT_ROOT)
+    explicit = _from_environment(ENV_CPP_ROOT)
+    if project is not None:
+        candidates.append(project / "C++" / "config")
+    if explicit is not None:
+        candidates.append(explicit / "config")
+    candidates.extend(root / "config" for root in _candidate_cpp_roots(STUDIO_ROOT)
+                      if root.name != "CellLumen")
+    candidates.append(LEGACY_PROJECT_ROOT / "C++" / "config")
+    result = []
+    for candidate in candidates:
+        if candidate.is_dir() and candidate not in result:
+            result.append(candidate)
+    return tuple(result)
+
+
+def algorithm_resource_roots(root: Path) -> tuple[Path, ...]:
+    """Allow only PyInstaller's two algorithm trees inside this frozen Mac App."""
+    root = root.resolve()
+    result = [root]
+    base = Path(getattr(sys, "_MEIPASS", "/nonexistent")).resolve()
+    if (getattr(sys, "frozen", False) and sys.platform == "darwin"
+            and base.name == "Frameworks" and base.parent.name == "Contents"):
+        contents = base.parent.resolve()
+        peers = [(contents / folder / "algorithms/CellLumen").resolve()
+                 for folder in ("Frameworks", "Resources")]
+        if root in peers and all(p.is_relative_to(contents) for p in peers):
+            result.extend(p for p in peers if p not in result)
+    return tuple(result)

@@ -88,7 +88,7 @@ class OutputSwitchTests(unittest.TestCase):
             inputs[pos].parent.mkdir(parents=True)
             inputs[pos].touch()
         e = self.editor
-        with (patch('celluniverse_napari_app.initial_state_tool.paths.cpp_root', return_value=cpp),
+        with (patch('celluniverse_napari_app.initial_state_tool.paths.annotation_config_roots', return_value=(cpp / 'config',)),
               patch.object(e, '_confirm_workspace_replacement', return_value=True),
               patch.object(e, 'open_napari_adjuster'),
               patch.object(e, '_prefetch_sequence_previews')):
@@ -109,6 +109,26 @@ class OutputSwitchTests(unittest.TestCase):
         e = self.editor
         e.output_dir.setText(str(self.root / 'Pos7/Human'))
         e.volume_source_path = self.root / 'unknown_sequence'
-        with patch('celluniverse_napari_app.initial_state_tool.paths.cpp_root', return_value=self.root / 'missing_cpp'):
+        with patch('celluniverse_napari_app.initial_state_tool.paths.annotation_config_roots', return_value=()):
             e._update_dataset_output_dir()
         self.assertNotEqual(e.output_dir.text(), str(self.root / 'Pos7/Human'))
+
+
+class FrozenAnnotationRootsTests(unittest.TestCase):
+    def test_frozen_algorithm_root_does_not_hide_external_annotations(self):
+        from celluniverse_napari_app import paths
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / "App/Contents/Frameworks"
+            (bundle / "algorithms/CellLumen/config").mkdir(parents=True)
+            legacy = root / "legacy"
+            human = legacy / "C++/config/Dr.Pavac's Datasets/Pos0/Human"
+            human.mkdir(parents=True)
+            source = root / "PAVAK_2026/Pos0/SPIMA/t010.tif"
+            with patch.object(paths.sys, "_MEIPASS", str(bundle), create=True), patch.object(paths, "STUDIO_ROOT", bundle), patch.object(paths, "LEGACY_PROJECT_ROOT", legacy), patch.dict(os.environ, {}, clear=True):
+                algorithm = paths.resolve_cpp_root(bundle)
+                roots = paths.annotation_config_roots()
+                self.assertEqual(algorithm, bundle / "algorithms/CellLumen")
+                self.assertIn(legacy / "C++/config", roots)
+                self.assertNotIn(algorithm / "config", roots)
+                self.assertEqual(discover_annotation_directory(source, roots[0]), human)

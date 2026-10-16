@@ -105,7 +105,7 @@ def resolve_resource(value: str, cpp_root: Path) -> Path:
         raise ValueError(f"Resource path cannot leave Cell Lumen tree: {value}")
     root = cpp_root.resolve()
     candidate = (root / relative).resolve()
-    if not candidate.is_relative_to(root):
+    if not any(candidate.is_relative_to(allowed) for allowed in paths.algorithm_resource_roots(root)):
         raise ValueError(f"Resource path cannot leave Cell Lumen tree: {value}")
     if not candidate.is_file():
         raise FileNotFoundError(f"Cell Lumen resource is missing: {value}\nLooked in: {candidate}")
@@ -136,7 +136,10 @@ def artifact_digest(resource: Path, expected: str, cpp_root: Path) -> str:
         raise ValueError(f"Resource checksum differs from this YAML: {resource}")
     try:
         manifest = json.loads((root / "bundle_artifacts.json").read_text(encoding="utf-8"))
-        binding = manifest["files"][resource.resolve().relative_to(root).as_posix()]
+        relative = next(resource.resolve().relative_to(allowed)
+                        for allowed in paths.algorithm_resource_roots(root)
+                        if resource.resolve().is_relative_to(allowed))
+        binding = manifest["files"][relative.as_posix()]
         valid = (
             manifest["schema"] == "cell_genesis_bundle_artifacts_v1"
             and manifest["platform"] == sys.platform
@@ -145,7 +148,7 @@ def artifact_digest(resource: Path, expected: str, cpp_root: Path) -> str:
             and binding["source_sha256"] == expected
             and binding["packaged_sha256"] == actual
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
         valid = False
     if not valid:
         raise ValueError(f"Packaged resource checksum differs from this YAML: {resource}")

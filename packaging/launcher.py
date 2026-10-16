@@ -25,8 +25,14 @@ def run_worker(arguments: list[str], root: Path) -> int:
     if not args or args[0].startswith("-"):
         raise ValueError("A bundled algorithm script is required")
     script = Path(args.pop(0)).resolve(strict=True)
-    if not script.is_relative_to(root.resolve()) or script.suffix != ".py":
+    from celluniverse_napari_app.paths import algorithm_resource_roots
+    if not any(script.is_relative_to(allowed) for allowed in algorithm_resource_roots(root)) or script.suffix != ".py":
         raise ValueError("Algorithm workers can only run bundled Python scripts")
+    if getattr(sys, "frozen", False):
+        # Pinned ML runtimes install a strict data-read guard. Complete lazy
+        # scientific imports and checkpoint loader initialization first, while
+        # the frozen loader may still read its own executable archive.
+        self_test(root)
     sys.dont_write_bytecode = True
     # -u is useful for the JSON protocol even when the original command omitted it.
     for stream in (sys.stdout, sys.stderr):

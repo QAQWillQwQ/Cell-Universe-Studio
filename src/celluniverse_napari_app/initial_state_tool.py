@@ -12812,7 +12812,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if source is None:
             return
         chosen = str(self.settings.value(dataset_output_key(source), "") or "").strip()
-        target = Path(chosen).expanduser() if chosen else discover_annotation_directory(source, paths.cpp_root() / "config")
+        targets = {target for root in paths.annotation_config_roots()
+                   if (target := discover_annotation_directory(source, root)) is not None}
+        # Local dataset annotations work even without an external config tree.
+        local = discover_annotation_directory(source, None)
+        target = Path(chosen).expanduser() if chosen else (local or (next(iter(targets)) if len(targets) == 1 else None))
         if target is None:
             target = output_root(self.settings) / MANUAL_FOLDER_NAME
         self.output_dir.setText(str(target))
@@ -12827,7 +12831,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not hasattr(self, '_gt_inventory'):
             self._gt_inventory = GTInventory(self)
             self._gt_inventory.changed.connect(self._refresh_existing_gt_notice)
-        self._gt_inventory.configure(search_roots(source, paths.cpp_root() / 'config', self.output_dir.text()))
+        roots = set(search_roots(source, None, self.output_dir.text()))
+        for config_root in paths.annotation_config_roots():
+            roots.update(search_roots(source, config_root, self.output_dir.text()))
+        self._gt_inventory.configure(tuple(sorted(roots)))
 
     def _refresh_existing_gt_notice(self):
         inventory = getattr(self, '_gt_inventory', None)

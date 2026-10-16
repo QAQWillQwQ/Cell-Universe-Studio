@@ -15,7 +15,7 @@ def search_roots(source, config_root, output_dir):
         roots.add(dataset)
     context = set().union(*(words(p.name) for p in list(dataset.parents)[:3]))
     context -= {'users', 'volumes', 'data', 'datasets', 'config', 'cell', 'universe', 'celluniverse'}
-    for provider in directories(Path(config_root)):
+    for provider in (directories(Path(config_root)) if config_root is not None else []):
         shared = {w for w in words(provider.name) & context if len(w) >= 3 and not w.isdigit()}
         if not shared:
             continue

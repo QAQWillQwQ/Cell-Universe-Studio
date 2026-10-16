@@ -266,6 +266,16 @@ class StandalonePackagingTests(unittest.TestCase):
                 self.assertEqual(sys.argv, [str(script.resolve()), "--request", "space and 'quotes'.json"])
                 run.assert_called_once_with(str(script.resolve()), run_name="__main__")
 
+    def test_frozen_worker_initializes_runtime_before_script_guard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "algorithm.py"
+            script.write_text("pass")
+            calls = []
+            with patch.object(sys, "frozen", True, create=True), patch.object(sys, "argv", list(sys.argv)), patch.object(sys, "path", list(sys.path)), patch.object(launcher, "self_test", side_effect=lambda root: calls.append("initialize")), patch.object(launcher.runpy, "run_path", side_effect=lambda *a, **k: calls.append("algorithm")):
+                launcher.run_worker([str(script)], root)
+            self.assertEqual(calls, ["initialize", "algorithm"])
+
     def test_worker_rejects_external_scripts_and_inline_code(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "algorithms"

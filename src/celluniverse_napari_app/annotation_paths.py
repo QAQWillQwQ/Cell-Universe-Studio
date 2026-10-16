@@ -67,7 +67,7 @@ def discover_annotation_directory(source, config_root):
     context = set().union(*(words(p.name) for p in (dataset, *list(dataset.parents)[:3])))
     context -= {"users", "volumes", "data", "datasets", "dataset", "config", "clean", "spima", "pos", "dr", "s"}
     pos = position(dataset.name)
-    roots = directories(Path(config_root))
+    roots = (directories(Path(config_root)) if config_root is not None else [])
     candidates = roots + [p for root in roots for p in directories(root)]
     ranked = []
     for candidate in candidates:

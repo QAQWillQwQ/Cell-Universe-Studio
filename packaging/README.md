@@ -55,6 +55,16 @@ PyInstaller actually exports that helper. A venv layered over Conda still uses
 native dependency scanning; the final library audit and runtime probe remain
 required. Test and benchmark modules are excluded from broad GUI module discovery.
 
+On macOS, the native C++ dependency closure is copied into
+`Contents/Frameworks/CellLumenLibraries` and linked with explicit relative paths.
+This keeps its TIFF/OpenCV versions separate from similarly named Python wheel
+libraries. Preparation records original and packaged library hashes in
+`native_dependency_versions.json`; conflicting names inside the native closure
+stop the build. Both Resources and Frameworks algorithm trees are recognized
+inside the same frozen App, while external symlink targets remain rejected.
+A frozen Python import test is insufficient: run real TIFF detection and verify
+ML receipts before calling a preset usable in the packaged application.
+
 ## Resource identity
 
 PyInstaller rewrites native dependency paths to use packaged libraries. That

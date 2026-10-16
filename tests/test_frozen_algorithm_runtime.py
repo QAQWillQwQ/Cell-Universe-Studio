@@ -103,3 +103,24 @@ class FrozenAlgorithmRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MacBundleResourceTests(unittest.TestCase):
+    def test_internal_data_link_allowed_but_external_link_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            frameworks = base / 'Studio.app/Contents/Frameworks'
+            root = frameworks / 'algorithms/CellLumen'
+            resources = base / 'Studio.app/Contents/Resources/algorithms/CellLumen'
+            root.mkdir(parents=True); resources.mkdir(parents=True)
+            target = resources / 'script.py'; target.write_text('pass')
+            (root / 'script.py').symlink_to(target)
+            outside = base / 'outside.py'; outside.write_text('pass')
+            (resources / 'escape.py').symlink_to(outside)
+            (root / 'escape.py').symlink_to(resources / 'escape.py')
+            with patch.multiple(sys, frozen=True, _MEIPASS=str(frameworks), create=True), patch.object(sys, 'platform', 'darwin'):
+                self.assertEqual(portable.resolve_resource('celluniverse://script.py', root), target)
+                with self.assertRaisesRegex(ValueError, 'cannot leave'):
+                    portable.resolve_resource('celluniverse://escape.py', root)
+            with self.assertRaisesRegex(ValueError, 'cannot leave'):
+                portable.resolve_resource('celluniverse://script.py', root)

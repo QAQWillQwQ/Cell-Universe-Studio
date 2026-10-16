@@ -327,10 +327,11 @@ def seal_candidate(bundle: Path, source_root: Path, bundled_root: Path, mapping:
 
 def audit_macos_dependencies(bundle: Path) -> dict:
     """Reject external Homebrew/Conda libraries and absent bundled dependencies."""
+    bundle = bundle.resolve()
     files = [path for path in bundle.rglob("*") if path.is_file()]
     names = {path.name for path in files}
     errors, checked = [], 0
-    for path in files:
+    for path in sorted({path.resolve() for path in files}):
         if native_kind(path) != "macho":
             continue
         checked += 1
@@ -422,6 +423,27 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
     if not worker.is_file() or not resources.is_dir():
         raise RuntimeError("Frozen worker or algorithm payload is missing")
     validate_default_backends(resources)
+    if sys.platform == "darwin":
+        previous_index = resources / "bundle_artifacts.json"
+        if previous_index.is_file():
+            previous = json.loads(previous_index.read_text())
+            for relative, record in previous.get("files", {}).items():
+                if record.get("kind") != "derived_manifest":
+                    continue
+                rel = Path(relative)
+                if rel.is_absolute() or ".." in rel.parts:
+                    raise RuntimeError("Invalid previous resource mapping")
+                original, copied = source / rel, resources / rel
+                if sha256(original) != record["source_sha256"] or sha256(copied) not in {record["packaged_sha256"], record["source_sha256"]}:
+                    raise RuntimeError(f"Previously derived manifest changed: {relative}")
+                copied.write_bytes(original.read_bytes())
+        native_spec = importlib.util.spec_from_file_location("studio_native_isolation", ROOT / "packaging/macos_native.py")
+        native_module = importlib.util.module_from_spec(native_spec)
+        native_spec.loader.exec_module(native_module)
+        native_sources = [path for path in source.rglob("*") if path.is_file()
+                          and _dependencies.include_resource(path.relative_to(source), selected)
+                          and native_kind(path) == "macho"]
+        native_module.isolate_native_dependencies(bundle, source, resources, native_sources)
     mapping = prepare_artifact(source, resources, platform_candidate=platform_candidate)
     if sys.platform == "darwin":
         # New data must follow PyInstaller's Resources + Frameworks symlink
