@@ -46,4 +46,11 @@ cell-genesis-studio = "celluniverse_napari_app:napari.yaml"
 where = ["src"]
 
 [tool.setuptools.package-data]
-celluniverse_napari_app = ["napari.yaml", "resources/*.png"]
+celluniverse_napari_app = [
+  "napari.yaml",
+  "resources/*.png",
+  "resources/notices/*.txt",
+  "resources/cell_background/*.gif",
+  "resources/cell_background/*.mp4",
+  "resources/cell_background/gallery/*.gif",
+]

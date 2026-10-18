@@ -14,7 +14,7 @@ environment with napari but without torch cannot produce a standalone build.
 ```sh
 python -m pip install -e ".[g2,packaging]"
 python scripts/package_studio.py --check-environment
-python scripts/package_studio.py --output output/standalone
+python scripts/package_studio.py --output output/packages/PLATFORM_BUILD_ID
 ```
 
 Generated `algorithms/CellLumen/runtime/platform_*` directories are excluded by

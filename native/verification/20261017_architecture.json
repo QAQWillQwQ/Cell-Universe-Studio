@@ -1,0 +1,71 @@
+{
+  "schema": "studio_architecture_organization_audit_v1",
+  "date": "2026-10-17",
+  "scope": "Source and release architecture audit, evidence organization, and one packaged G2 execution regression. No training, tuning, GUI installation or store submission.",
+  "portable_resources": {
+    "passed": true,
+    "hash_checks": 242,
+    "receipt": {
+      "path": "output/audits/20261017_architecture/portable_resources.json",
+      "sha256": "313806b4fdd93e24d814e2f12d6c9d54c466b5609d25b18ffab6577a7bfcd446"
+    }
+  },
+  "archive": {
+    "status": "verified",
+    "entries": 107,
+    "files": 995,
+    "bytes_preserved": 581710093,
+    "manifest": {
+      "path": "output/experiments/archive_20261017/manifest.json",
+      "sha256": "3dcc4badcbd7bb53bb8a306fa003c13b8cde8a37bbf18b11f8d536cb18d68cf6"
+    },
+    "deletions": 0
+  },
+  "packaged_g2_probe": {
+    "passed": true,
+    "ml_applied": true,
+    "detections": 10,
+    "reference_comparison": {
+      "matches": true,
+      "differences": [],
+      "difference_count": 0,
+      "data_rows_compared": 10,
+      "columns_compared": 12
+    },
+    "csv_sha256": "2d8c00aeb8065b9583518d607dcd5b15cd99423faa8266eaed8db0bbfa15da19",
+    "receipt": {
+      "path": "output/validation/20261017_g2_packaged_probe/runs/SPIMA_t005_8dd33bf1c255/report.json",
+      "sha256": "258e2125694cd8102617a1e2fbc6b7527e98af87276b77501a362aa51b20e7a7"
+    },
+    "training_overlap": "Pos1 f5 is a previously used training frame. This is packaging reproducibility, not held-out accuracy."
+  },
+  "wheel_assets": {
+    "passed": true,
+    "assets_checked": 24,
+    "receipt": {
+      "path": "output/audits/20261017_architecture/wheel_assets.json",
+      "sha256": "2add07a22d6c2ef5efa28e596e71844789891b1fa9c9a369e71205178cd5d928"
+    }
+  },
+  "automated_tests": {
+    "research_tools": 7,
+    "standalone_packaging": 15,
+    "passed": true,
+    "receipts": [
+      {
+        "path": "output/audits/20261017_architecture/research_tools_tests.log",
+        "sha256": "c43e5669a303a8025f6fb4d453adeb77d7efebf5075129cf6e75afe6d757c2c1"
+      },
+      {
+        "path": "output/audits/20261017_architecture/standalone_packaging_tests.log",
+        "sha256": "5a4c8bf5db3bdc12f211e609c84597b4fc159db4e803940a2ad11ec28cc79092"
+      }
+    ]
+  },
+  "limits": [
+    "Installed Dist app remains the local launcher; no app was replaced.",
+    "Windows packaged inference and clean-machine GUI acceptance are not verified.",
+    "Mac App Store sandbox, owner signing, license approval and store acceptance remain pending.",
+    "The archived unseen 29-frame batch is incomplete; its results were not promoted."
+  ]
+}

@@ -1586,6 +1586,8 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertIsNone(self.editor._fine_topology_mask_path)
 
     def test_fine_topology_layer_is_independent_and_visibility_can_toggle(self) -> None:
+        from napari.components import Dims
+
         class FakeLayer:
             def __init__(self, data, name, **kwargs):
                 self.data = data
@@ -1603,6 +1605,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         class FakeViewer:
             def __init__(self):
                 self.layers = FakeLayers()
+                self.dims = Dims(ndim=3, ndisplay=3)
 
             def add_labels(self, data, **kwargs):
                 layer = FakeLayer(data, kwargs.pop("name"), **kwargs)

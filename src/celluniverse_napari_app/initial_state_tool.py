@@ -31,6 +31,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from . import paths
 from .auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
 from .sculpted_buttons import SculptedActionButton, SculptedMenuButton
+from .holographic_toggle import HolographicToggle
 from .biohub_best_runtime import (
     BiohubBestError,
     BiohubSampleMismatchError,
@@ -3154,72 +3155,8 @@ class MeasuredIntegerSlider(DatasetGammaSlider):
         return f"{value:.{self._display_decimals}f}"
 
 
-class LiquidDisplayToggle(QtWidgets.QPushButton):
-    """Small glass switch with an explicit green/red state."""
-
-    def __init__(
-        self,
-        checked: bool = True,
-        parent: QtWidgets.QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setObjectName("LiquidDisplayToggle")
-        self.setCheckable(True)
-        self.setChecked(bool(checked))
-        self.setFixedSize(78, 32)
-        self.setCursor(QtCore.Qt.PointingHandCursor)
-        self.setFocusPolicy(QtCore.Qt.StrongFocus)
-
-    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        del event
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        bounds = QtCore.QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
-        on = self.isChecked()
-        state_color = QtGui.QColor("#19A85B" if on else "#E13B22")
-        if not self.isEnabled():
-            # Keep the ON/OFF meaning visible even before a layer is available.
-            # Disabled controls are quieter, but OFF must still read as red.
-            state_color.setAlpha(145)
-        fill = QtGui.QColor(state_color)
-        fill.setAlpha(54 if self.isEnabled() else 25)
-        painter.setPen(QtGui.QPen(state_color, 2.0))
-        painter.setBrush(fill)
-        painter.drawRoundedRect(bounds, bounds.height() / 2.0, bounds.height() / 2.0)
-
-        knob_radius = 11.0
-        knob_x = bounds.right() - 13.0 if on else bounds.left() + 13.0
-        knob_gradient = QtGui.QRadialGradient(
-            QtCore.QPointF(knob_x - 3.0, bounds.center().y() - 4.0),
-            knob_radius * 1.5,
-        )
-        knob_gradient.setColorAt(0.0, QtGui.QColor(255, 255, 255, 235))
-        edge = QtGui.QColor(state_color)
-        edge.setAlpha(215)
-        knob_gradient.setColorAt(1.0, edge)
-        painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 175), 1.0))
-        painter.setBrush(knob_gradient)
-        painter.drawEllipse(
-            QtCore.QPointF(knob_x, bounds.center().y()),
-            knob_radius,
-            knob_radius,
-        )
-
-        font = QtGui.QFont(self.font())
-        font.setBold(True)
-        font.setPointSizeF(max(8.5, font.pointSizeF() - 0.5))
-        painter.setFont(font)
-        painter.setPen(
-            QtGui.QColor(255, 255, 255, 235 if self.isEnabled() else 190)
-        )
-        text_rect = QtCore.QRectF(bounds)
-        if on:
-            text_rect.setRight(knob_x - knob_radius - 1.0)
-            text = "ON"
-        else:
-            text_rect.setLeft(knob_x + knob_radius + 1.0)
-            text = "OFF"
-        painter.drawText(text_rect, QtCore.Qt.AlignCenter, text)
+class LiquidDisplayToggle(HolographicToggle):
+    """Shared display switch, retaining the existing editor and replay API."""
 
 
 class DisplayColorSwatchButton(QtWidgets.QToolButton):

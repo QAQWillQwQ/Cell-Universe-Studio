@@ -4,6 +4,10 @@ This package provides a local Python desktop app for CellUniverse manual initial
 
 For the current single repository setup, resource verification and macOS/Windows limitations, see [STANDALONE.md](STANDALONE.md). Older paths below describe the original local research workflow.
 
+Auto Detect dispatch, model migration and store release boundaries are documented
+in [ARCHITECTURE.md](ARCHITECTURE.md). Historical experiments and the reusable
+packaged detection probe are in [DEVELOPMENT_OUTPUT.md](DEVELOPMENT_OUTPUT.md).
+
 Main goals:
 
 - Load CellUniverse `cells.csv`, real tif, synth tif, and fixed GT in one place.
@@ -29,6 +33,13 @@ Hover and press effects run for at most 850 ms; idle, disabled and hidden button
 have no animation timer. No browser or volume refresh is used. Set
 `CELL_GENESIS_REDUCE_MOTION=1` before launch for static buttons.
 The original MIT notice ships in `resources/notices/UiverseJoinButton.txt`.
+
+ON/OFF display switches use reglobby's holographic design: blue OFF, green ON,
+a luminous core, recessed track and a scan highlight. Click, Space and dragging
+all keep native toggle behavior. Transitions last 360 ms; there are no continuous
+idle animations or graphics effects on the 3D canvas. The same reduced motion
+environment setting disables switch motion. The design notice ships beside the
+button notice as `UiverseHolographicToggle.txt`.
 
 ## Editing imported lineage CSVs
 
@@ -144,9 +155,13 @@ The Finder launched app writes its runtime log to:
 tail -f /tmp/cell_genesis_studio.log
 ```
 
-## Bundled Cell Lumen backend
+## Local macOS launcher build
 
-Cell Lumen stays in C++. It is not rewritten in Python. The Studio build reads the existing CellUniverse C++ sources, builds a small Cell Lumen executable outside the C++ project, and places that executable inside the app. The YAML files are also kept unchanged and are still read by `yaml-cpp` in the C++ backend.
+Cell Lumen stays in C++. The local launcher build reads the imported sources in
+`algorithms/CellLumen` by default, builds a native executable in a separate build
+directory, and places it inside the app. `CELLUNIVERSE_CPP_ROOT` is an explicit
+developer override. YAML files stay unchanged and are read by `yaml-cpp` in the
+backend. Portable historical presets keep their separately pinned backends.
 
 The build script checks the C++ source hash before and after the complete build. It stops if any source file changes. It checks the known SHA256 values for the default YAML, fallback YAML, and initial prior CSV, copies them byte for byte, collects the required native libraries, changes only the copied library paths, and signs the finished app. The original `C++` directory is never written by this process.
 
@@ -167,7 +182,10 @@ python3 scripts/verify_cell_lumen_backend.py \
   --relative-tolerance 0
 ```
 
-This build embeds the Cell Lumen executable, its YAML resources, and its native libraries. The full Studio app still uses the local Python, Qt, and napari environment. A later Store release must also package that application runtime and use the required Apple or Microsoft signing setup.
+This build embeds native executables, presets and algorithm resources, but uses
+the local Python, Qt and napari environment. The separate
+[PyInstaller route](packaging/README.md) also packages that application runtime;
+its candidates still require the platform acceptance described there.
 
 ### Biohub Best configs
 
