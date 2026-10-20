@@ -46,18 +46,16 @@ DEFAULT_LINEAGE_CSV = (
 )
 DEFAULT_GT_CSV = paths.cpp_root() / "config/embryo/ground_truth/embryo_FixedGroundTruth.csv"
 DEFAULT_VIDEO_OUTPUT = (
-    paths.output_root()
-    / "Visualization"
-    / "demo_videos"
-    / "embryo_showcase_app_export.mp4"
+    output_root() / "Videos" / "cell_showcase.mp4"
 )
 
 
 class VideoExportPanel(QtWidgets.QWidget):
     """Small GUI wrapper around the existing OpenCV showcase script."""
 
-    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+    def __init__(self, parent: QtWidgets.QWidget | None = None, *, settings: QtCore.QSettings | None = None) -> None:
         super().__init__(parent)
+        self.settings = settings if settings is not None else QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
         self.process: QtCore.QProcess | None = None
         self._build_ui()
 
@@ -67,19 +65,27 @@ class VideoExportPanel(QtWidgets.QWidget):
         form_box = QtWidgets.QGroupBox("Showcase MP4 export")
         form_box.setObjectName("VideoExportFormSurface")
         form = QtWidgets.QFormLayout(form_box)
-        self.tif_dir = self._path_line(DEFAULT_TIF_DIR)
-        self.lineage_csv = self._path_line(DEFAULT_LINEAGE_CSV)
-        self.gt_csv = self._path_line(DEFAULT_GT_CSV)
-        self.output_mp4 = self._path_line(DEFAULT_VIDEO_OUTPUT)
+        self.tif_dir = self._input_path_line("tif_dir", DEFAULT_TIF_DIR, folder=True)
+        self.lineage_csv = self._input_path_line("lineage_csv", DEFAULT_LINEAGE_CSV)
+        self.gt_csv = self._input_path_line("gt_csv", DEFAULT_GT_CSV)
+        destination = str(self.settings.value("video_export/output_mp4", "") or "").strip()
+        self.output_mp4 = self._path_line(Path(destination).expanduser() if destination else output_root(self.settings) / "Videos" / "cell_showcase.mp4")
+        self.tif_dir.setPlaceholderText("Choose the TIFF folder you want to export")
+        self.lineage_csv.setPlaceholderText("Choose your multi-frame lineage CSV")
+        self.gt_csv.setPlaceholderText("Choose the GT CSV used for this showcase export")
+        self.output_mp4.setPlaceholderText("Choose where to save the exported MP4")
         form.addRow("tif folder", self._path_picker(self.tif_dir, folder=True))
         form.addRow("lineage csv", self._path_picker(self.lineage_csv))
         form.addRow("fixed GT csv", self._path_picker(self.gt_csv))
         form.addRow("output mp4", self._path_picker(self.output_mp4, save=True))
 
         frame_row = QtWidgets.QHBoxLayout()
-        self.first_frame = self._spin(0, 9999, 1)
-        self.last_frame = self._spin(0, 9999, 171)
-        self.display_last_frame = self._spin(0, 9999, 171)
+        self.first_frame = self._spin(0, 9999, self._stored_frame("first_frame", 1))
+        # A fresh user has not selected the historical 171-frame embryo demo.
+        legacy_demo = self.tif_dir.text() == str(DEFAULT_TIF_DIR) and self.lineage_csv.text() == str(DEFAULT_LINEAGE_CSV)
+        initial_last = 171 if legacy_demo else 1
+        self.last_frame = self._spin(0, 9999, self._stored_frame("last_frame", initial_last))
+        self.display_last_frame = self._spin(0, 9999, self._stored_frame("display_last_frame", initial_last))
         frame_row.addWidget(QtWidgets.QLabel("first"))
         frame_row.addWidget(self.first_frame)
         frame_row.addWidget(QtWidgets.QLabel("last"))
@@ -139,8 +145,23 @@ class VideoExportPanel(QtWidgets.QWidget):
         output_layout.addWidget(self.log, 1)
         main.addWidget(output_surface, 1)
 
-    def _path_line(self, path: Path) -> QtWidgets.QLineEdit:
-        line = QtWidgets.QLineEdit(str(path))
+    def _input_path_line(self, key: str, default: Path, *, folder: bool = False) -> QtWidgets.QLineEdit:
+        setting = "video_export/" + key
+        if self.settings.contains(setting):
+            saved = str(self.settings.value(setting, "") or "").strip()
+            # Keep a user's choice visible even while their drive is offline.
+            return self._path_line(Path(saved).expanduser() if saved else None)
+        existing = default.is_dir() if folder else default.is_file()
+        return self._path_line(default if existing else None)
+
+    def _stored_frame(self, key: str, default: int) -> int:
+        try:
+            return max(0, min(9999, int(self.settings.value("video_export/" + key, default))))
+        except (TypeError, ValueError):
+            return default
+
+    def _path_line(self, path: Path | None) -> QtWidgets.QLineEdit:
+        line = QtWidgets.QLineEdit(str(path) if path is not None else "")
         line.setMinimumWidth(520)
         return line
 
@@ -240,9 +261,25 @@ class VideoExportPanel(QtWidgets.QWidget):
     def run_export(self) -> None:
         if self.process is not None:
             return
+        missing = []
+        for label, field, folder in (("TIFF folder", self.tif_dir, True), ("lineage CSV", self.lineage_csv, False), ("GT CSV", self.gt_csv, False)):
+            text = field.text().strip()
+            candidate = Path(text).expanduser() if text else None
+            if candidate is None or not (candidate.is_dir() if folder else candidate.is_file()):
+                missing.append(label)
+        if not self.output_mp4.text().strip():
+            missing.append("output MP4")
+        if missing:
+            QtWidgets.QMessageBox.warning(self, "Choose export files", "Choose valid paths before exporting:\n" + "\n".join(missing))
+            return
         if not SHOWCASE_SCRIPT.is_file():
             QtWidgets.QMessageBox.critical(self, "Missing script", f"Cannot find:\n{SHOWCASE_SCRIPT}")
             return
+        for key in ("tif_dir", "lineage_csv", "gt_csv", "output_mp4"):
+            self.settings.setValue("video_export/" + key, getattr(self, key).text().strip())
+        for key in ("first_frame", "last_frame", "display_last_frame"):
+            self.settings.setValue("video_export/" + key, getattr(self, key).value())
+        self.settings.sync()
         command = self.build_command()
         self.log.appendPlainText("$ " + " ".join(command))
         self.process = QtCore.QProcess(self)
@@ -1405,6 +1442,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             prepared_paths=list(prepared.tiff_paths),
             prepared_first_volume=prepared.first_volume,
             autoplay=False,
+            dataset_reference_hint=f"{record.dataset_id} {record.title}",
         )
         if serial != self._gallery_request_serial:
             return

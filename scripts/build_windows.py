@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXES = ("celluniverse.exe", "standalone_candidate_ledger_audit.exe")
 TESTS = ("test_windows_build.py", "test_standalone_packaging.py", "test_windows_distribution.py",
          "test_frozen_distribution_acceptance.py", "test_selected_platform_presets.py",
-         "test_macos_compatibility.py", "test_source_snapshot.py")
+         "test_macos_compatibility.py", "test_source_snapshot.py", "test_reference_gt_library.py")
 
 
 def digest(path: Path) -> str:

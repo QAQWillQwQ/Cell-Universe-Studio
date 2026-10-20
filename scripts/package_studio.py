@@ -48,6 +48,16 @@ def sha256(path: Path) -> str:
     return value.hexdigest()
 
 
+def verify_reference_gt_payload(source: Path, bundled: Path) -> dict:
+    """Require the full byte-exact reference library in the finished bundle."""
+    from celluniverse_napari_app.ground_truth_library import verify_library
+    source_report = verify_library(source)
+    bundle_report = verify_library(bundled)
+    if sha256(source / "manifest.json") != sha256(bundled / "manifest.json") or source_report != bundle_report:
+        raise RuntimeError("Bundled reference GT library does not match the source snapshot")
+    return bundle_report
+
+
 def native_kind(path: Path) -> str | None:
     with path.open("rb") as stream:
         head = stream.read(4)
@@ -416,6 +426,9 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
     environment_check = check_environment(build_environment)
     if environment_check["errors"]:
         raise RuntimeError("The packaging interpreter must contain every dependency:\n" + "\n".join(environment_check["errors"]))
+    from celluniverse_napari_app.ground_truth_library import verify_library
+    reference_source = ROOT / "src/celluniverse_napari_app/resources/ground_truth"
+    verify_library(reference_source)
     source = ROOT / "algorithms/CellLumen"
     selected = _dependencies.platform_candidate(source, platform_candidate)
     for directory in ("src", "includes", "runtime", "config"):
@@ -501,6 +514,7 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
                 link.symlink_to(os.path.relpath(receipt, link.parent))
     licenses = inventory_dependencies()
     metadata_root = bundle / ("Contents/Resources" if sys.platform == "darwin" else "_internal")
+    reference_report = verify_reference_gt_payload(reference_source, metadata_root / "celluniverse_napari_app/resources/ground_truth")
     (metadata_root / "python_dependencies.json").write_text(
         json.dumps(licenses, indent=2) + "\n", encoding="utf-8")
     (metadata_root / "source_snapshot.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
@@ -543,6 +557,7 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
               "production_eligible": False, "native_dependencies": native_audit,
               "default_native_backends": default_native,
               "relocated_artifacts": len(mapping["files"]),
+              "reference_ground_truth": reference_report,
               "final_resource_hashes_verified": verified_resources,
               "self_test": json.loads(report_path.read_text(encoding="utf-8")),
               "gui_self_test": json.loads(gui_report_path.read_text(encoding="utf-8")),

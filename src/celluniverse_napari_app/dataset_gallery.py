@@ -30,6 +30,7 @@ DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
 LAST_LOCAL_DATASET_KEY = "dataset_gallery/last_local_dataset_directory"
 PREVIEW_CACHE_VERSION = 3
 SMOOTH_PREVIEW_ROOT = Path(__file__).resolve().parent / "resources/cell_background/gallery"
+MISSING_DATASET_HINT = "Dataset folder is not connected. Choose your TIFF folder."
 
 DATA_ROOT = paths.data_root()
 ZEBRAFISH_ROOT = (
@@ -249,7 +250,10 @@ class DatasetRegistry:
                 for item in json.loads(saved_text):
                     record = DatasetRecord(**item)
                     default = remaining.get(record.dataset_id)
-                    if default is not None:
+                    # Extra resources belong to the original sample, not to a
+                    # user's replacement folder. Never restore its old Zarr,
+                    # GEFF or fixed frame count after a card was remapped.
+                    if default is not None and record.tiff_path == default.tiff_path:
                         record = replace(
                             record,
                             geff_path=record.geff_path or default.geff_path,
@@ -284,15 +288,20 @@ class DatasetRegistry:
         self.settings.sync()
 
     def update_tiff_directory(self, dataset_id: str, directory: Path) -> DatasetRecord:
+        selected_root = Path(directory).expanduser()
+        discoveries = discover_local_datasets(selected_root)
         records = self.records()
         updated: DatasetRecord | None = None
         for index, record in enumerate(records):
             if record.dataset_id != dataset_id:
                 continue
-            selected = Path(directory).expanduser()
-            geff_path = record.geff_path
-            source_zarr = record.source_zarr
-            ground_truth_path = record.ground_truth_path
+            discovery = discoveries[0]
+            grouped = len(discoveries) > 1
+            selected = selected_root if grouped else discovery.tiff_directory
+            unchanged = not grouped and selected.resolve() == record.tiff_path.resolve()
+            geff_path = str(discovery.geff_path or "") if not grouped else ""
+            source_zarr = record.source_zarr if unchanged else ""
+            ground_truth_path = str(discovery.ground_truth_path or "") if not grouped else ""
             tif_root = next(
                 (
                     candidate
@@ -301,7 +310,7 @@ class DatasetRegistry:
                 ),
                 None,
             )
-            if tif_root is not None and (record.geff_path or record.source_zarr):
+            if not grouped and tif_root is not None and (record.geff_path or record.source_zarr):
                 archive = (
                     tif_root.parent
                     / "_archive"
@@ -319,11 +328,9 @@ class DatasetRegistry:
                 tiff_directory=str(selected),
                 geff_path=geff_path,
                 source_zarr=source_zarr,
-                ground_truth_path=(
-                    str(find_ground_truth_path(selected) or "")
-                    if not geff_path
-                    else ground_truth_path
-                ),
+                ground_truth_path=ground_truth_path,
+                source_root=str(selected_root) if grouped else "",
+                expected_frames=record.expected_frames if unchanged else 0,
             )
             records[index] = updated
             break
@@ -777,7 +784,7 @@ class PreviewGenerationTask(QtCore.QRunnable):
                 self.signals.missing.emit(
                     self.record.dataset_id,
                     self.request_id,
-                    "Local Path Lost, Please Choose",
+                    MISSING_DATASET_HINT,
                 )
                 return
             ground_truth = self.record.ground_truth
@@ -1225,7 +1232,7 @@ class DatasetCard(NativeGlassDatasetCard):
         lost_layout = QtWidgets.QVBoxLayout(self.lost_widget)
         lost_layout.setContentsMargins(30, 30, 30, 30)
         lost_layout.addStretch(1)
-        self.lost_label = QtWidgets.QLabel("Local Path Lost, Please Choose")
+        self.lost_label = QtWidgets.QLabel(MISSING_DATASET_HINT)
         self.lost_label.setObjectName("DatasetPathLost")
         self.lost_label.setAlignment(QtCore.Qt.AlignCenter)
         self.lost_label.setWordWrap(True)
@@ -1290,6 +1297,8 @@ class DatasetCard(NativeGlassDatasetCard):
 
     def contextMenuEvent(self, event: QtGui.QContextMenuEvent) -> None:
         menu = QtWidgets.QMenu(self)
+        change_folder = menu.addAction("Change dataset folder...")
+        menu.addSeparator()
         pin = menu.addAction("Place at top")
         remove = menu.addAction("Delete local dataset card")
         remove.setEnabled(self.record.dataset_id.startswith("local_"))
@@ -1301,7 +1310,9 @@ class DatasetCard(NativeGlassDatasetCard):
         for entry in synchronized:
             entry.setEnabled(self.path_available is not False)
         action = menu.exec_(event.globalPos())
-        if action in synchronized:
+        if action is change_folder:
+            self.choosePathRequested.emit(self.record.dataset_id)
+        elif action in synchronized:
             self.synchronizedRequested.emit(self.record, synchronized[action])
         elif action is pin:
             page = self.window().findChild(DatasetGalleryPage)
@@ -1335,7 +1346,7 @@ class DatasetCard(NativeGlassDatasetCard):
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.title_label.raise_()
 
-    def set_path_missing(self, reason: str = "Local Path Lost, Please Choose") -> None:
+    def set_path_missing(self, reason: str = MISSING_DATASET_HINT) -> None:
         self.path_available = False
         self.lost_label.setText(reason)
         self.preview_stack.setCurrentWidget(self.lost_widget)
@@ -1401,6 +1412,7 @@ class DatasetGroupCard(NativeGlassDatasetCard):
 
     activated = QtCore.pyqtSignal(object)
     synchronizedRequested = QtCore.pyqtSignal(object, int)
+    choosePathRequested = QtCore.pyqtSignal(str)
 
     def __init__(
         self,
@@ -1455,6 +1467,10 @@ class DatasetGroupCard(NativeGlassDatasetCard):
         self.title_label.move(12, 12)
         self.title_label.raise_()
         host.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.choose_button = QtWidgets.QPushButton("Change dataset folder...")
+        self.choose_button.setToolTip("Reconnect this card after moving or copying its TIFF folders.")
+        self.choose_button.clicked.connect(lambda: self.choosePathRequested.emit(self.record.dataset_id))
+        layout.addWidget(self.choose_button, 0, QtCore.Qt.AlignRight)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -1476,6 +1492,8 @@ class DatasetGroupCard(NativeGlassDatasetCard):
 
     def contextMenuEvent(self, event: QtGui.QContextMenuEvent) -> None:
         menu = QtWidgets.QMenu(self)
+        change_folder = menu.addAction("Change dataset folder...")
+        menu.addSeparator()
         pin = menu.addAction("Place at top")
         remove = menu.addAction("Delete local dataset card")
         remove.setEnabled(self.record.dataset_id.startswith("local_"))
@@ -1485,6 +1503,9 @@ class DatasetGroupCard(NativeGlassDatasetCard):
             for count in (2, 4)
         }
         action = menu.exec_(event.globalPos())
+        if action is change_folder:
+            self.choosePathRequested.emit(self.record.dataset_id)
+            return
         if action in synchronized:
             self.synchronizedRequested.emit(self.record, synchronized[action])
             return
@@ -1565,7 +1586,7 @@ class CreateDatasetCard(QtWidgets.QFrame):
         label.setAlignment(QtCore.Qt.AlignCenter)
         label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         hint = QtWidgets.QLabel(
-            "Choose a folder containing TIFF frames. Ground truth data will be detected automatically."
+            "Choose your existing TIFF folder. This creates a saved shortcut, not a copy of your image data."
         )
         hint.setObjectName("CreateDatasetHint")
         hint.setAlignment(QtCore.Qt.AlignCenter)
@@ -1697,6 +1718,13 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
 
     def _build_ui(self) -> None:
         self.gallery_content, layout = self._new_content("Dataset Gallery")
+        self.setup_hint = QtWidgets.QLabel(
+            "First time here? Choose a TIFF folder on a sample card, or use Create New Local Dataset below. "
+            "Studio remembers your folders on this computer. Image datasets are not included with the app."
+        )
+        self.setup_hint.setObjectName("DatasetGallerySetupHint")
+        self.setup_hint.setWordWrap(True)
+        layout.addWidget(self.setup_hint)
         self.grid = QtWidgets.QGridLayout()
         self.grid.setHorizontalSpacing(20)
         self.grid.setVerticalSpacing(20)
@@ -1720,8 +1748,8 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         else:
             card = DatasetCard(record)
             card.activated.connect(self._validate_and_request_dataset)
-            card.choosePathRequested.connect(self.choose_dataset_path)
             self._preview_targets[record.dataset_id] = (card, record)
+        card.choosePathRequested.connect(self.choose_dataset_path)
         card.synchronizedRequested.connect(self._request_synchronized_dataset)
         index = len(self.cards)
         self.cards[record.dataset_id] = card
@@ -1930,11 +1958,11 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
                 if isinstance(target, DatasetCard):
                     if target.path_available is not False or target.movie is not None:
                         target.clear_preview()
-                        target.set_path_missing("Local Path Lost, Please Choose")
+                        target.set_path_missing(MISSING_DATASET_HINT)
                 else:
                     if dataset_id in target.movies:
                         target.clear_preview(record)
-                    target.set_missing(record, "Local Path Lost, Please Choose")
+                    target.set_missing(record, MISSING_DATASET_HINT)
                 continue
             if previous_availability is not False:
                 continue
@@ -1975,9 +2003,9 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
                 self._directory_availability[dataset_id] = False
                 self._missing_preview_ids.add(dataset_id)
                 if isinstance(target, DatasetCard):
-                    target.set_path_missing("Local Path Lost, Please Choose")
+                    target.set_path_missing(MISSING_DATASET_HINT)
                 else:
-                    target.set_missing(record, "Local Path Lost, Please Choose")
+                    target.set_missing(record, MISSING_DATASET_HINT)
                 continue
             if isinstance(target, DatasetCard) and target.movie is not None:
                 continue
@@ -2075,7 +2103,7 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
     @QtCore.pyqtSlot(str)
     def choose_dataset_path(self, dataset_id: str) -> None:
         card = self.cards.get(dataset_id)
-        if not isinstance(card, DatasetCard):
+        if not isinstance(card, (DatasetCard, DatasetGroupCard)):
             return
         current = card.record.tiff_path
         start = current if current.is_dir() else next((p for p in current.parents if p.is_dir()), Path.home())
@@ -2088,11 +2116,10 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
         if not selected:
             return
         try:
-            discovery = discover_local_dataset(Path(selected))
+            self.registry.update_tiff_directory(dataset_id, Path(selected))
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "No TIFF frames", str(exc))
             return
-        updated = self.registry.update_tiff_directory(dataset_id, discovery.tiff_directory)
-        card.update_record(updated)
-        self._preview_targets[dataset_id] = (card, updated)
-        self.start_missing_previews()
+        # A chosen root can switch between a single sequence and a group. Build
+        # the correct card type and discard no-longer-relevant preview requests.
+        self._rebuild_gallery_cards()

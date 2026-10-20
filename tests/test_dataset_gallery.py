@@ -37,6 +37,7 @@ from celluniverse_napari_app.dataset_gallery import (
     existing_preview_path,
     dataset_sequence_records,
     tiff_files,
+    default_dataset_records,
 )
 from celluniverse_napari_app.dataset_ground_truth import (
     discover_local_dataset,
@@ -143,6 +144,107 @@ class DatasetGalleryTests(unittest.TestCase):
 
         self.assertEqual(cancelled, [record])
         self.assertEqual(failed, [])
+
+    def test_replacing_sample_folder_drops_machine_specific_extras_and_frame_limit(self) -> None:
+        registry = DatasetRegistry(self.settings)
+        sample = next(record for record in default_dataset_records() if record.dataset_id == "zebrafish_embryo")
+        self.assertEqual(sample.expected_frames, 100)
+        selected = self.root / "my_fish"
+        selected.mkdir()
+        tifffile.imwrite(selected / "t001.tif", np.zeros((3, 8, 9), dtype=np.uint16))
+
+        updated = registry.update_tiff_directory(sample.dataset_id, selected)
+        restored = next(record for record in DatasetRegistry(self.settings).records() if record.dataset_id == sample.dataset_id)
+
+        for record in (updated, restored):
+            self.assertEqual(record.tiff_path, selected)
+            self.assertEqual(record.expected_frames, 0)
+            self.assertEqual(record.geff_path, "")
+            self.assertEqual(record.source_zarr, "")
+            self.assertEqual(record.ground_truth_path, "")
+        task = DatasetPreparationTask(restored)
+        finished, failed = [], []
+        task.signals.finished.connect(finished.append)
+        task.signals.failed.connect(lambda _record, detail: failed.append(detail))
+        task.run()
+        self.assertEqual(len(finished), 1)
+        self.assertEqual(failed, [])
+
+    def test_remapped_card_can_switch_to_multiple_sequences_and_back(self) -> None:
+        registry = DatasetRegistry(self.settings)
+        sample = registry.records()[0]
+        group = self.root / "Experiment"
+        for sequence in ("Pos1", "Pos2"):
+            folder = group / sequence / "images"
+            folder.mkdir(parents=True)
+            tifffile.imwrite(folder / "t001.tif", np.zeros((3, 8, 9), dtype=np.uint16))
+        updated = registry.update_tiff_directory(sample.dataset_id, group)
+        self.assertEqual(updated.source_root, str(group))
+        self.assertEqual(len(dataset_sequence_records(updated)), 2)
+        single = registry.update_tiff_directory(sample.dataset_id, group / "Pos2/images")
+        self.assertEqual(single.source_root, "")
+        self.assertEqual(single.tiff_path, group / "Pos2/images")
+        self.assertEqual(len(dataset_sequence_records(single)), 1)
+
+    def test_folder_change_replaces_previous_ctc_ground_truth_not_only_tiffs(self) -> None:
+        registry = DatasetRegistry(self.settings)
+        sample = registry.records()[0]
+        for name in ("old", "new"):
+            frames = self.root / name / "01"
+            gt = self.root / name / "01_GT/TRA"
+            frames.mkdir(parents=True)
+            gt.mkdir(parents=True)
+            tifffile.imwrite(frames / "t001.tif", np.zeros((3, 8, 9), dtype=np.uint16))
+            tifffile.imwrite(gt / "man_track001.tif", np.ones((3, 8, 9), dtype=np.uint16))
+        registry.update_tiff_directory(sample.dataset_id, self.root / "old")
+        changed = registry.update_tiff_directory(sample.dataset_id, self.root / "new")
+        self.assertEqual(changed.ground_truth, self.root / "new/01_GT")
+
+    def test_empty_folder_selection_preserves_saved_card(self) -> None:
+        registry = DatasetRegistry(self.settings)
+        original = registry.records()[0]
+        empty = self.root / "empty"
+        empty.mkdir()
+        with self.assertRaises(FileNotFoundError):
+            registry.update_tiff_directory(original.dataset_id, empty)
+        restored = next(record for record in registry.records() if record.dataset_id == original.dataset_id)
+        self.assertEqual(restored, original)
+
+    def test_available_card_has_context_action_to_reconnect_its_folder(self) -> None:
+        card = DatasetCard(DatasetRecord("choose", "Choose", str(self.root)))
+        chosen = []
+        card.choosePathRequested.connect(chosen.append)
+        card.set_path_available()
+        try:
+            def select_change(menu, _position):
+                return next(action for action in menu.actions() if action.text() == "Change dataset folder...")
+            with patch.object(QtWidgets.QMenu, "exec_", new=select_change):
+                card.contextMenuEvent(QtGui.QContextMenuEvent(QtGui.QContextMenuEvent.Mouse, QtCore.QPoint()))
+            self.assertEqual(chosen, ["choose"])
+        finally:
+            card.close()
+
+    def test_group_card_has_a_visible_reconnect_button(self) -> None:
+        record = DatasetRecord("group", "Group", str(self.root))
+        card = DatasetGroupCard(record, [
+            DatasetRecord("one", "One", str(self.root)),
+            DatasetRecord("two", "Two", str(self.root)),
+        ])
+        chosen = []
+        card.choosePathRequested.connect(chosen.append)
+        try:
+            card.choose_button.click()
+            self.assertEqual(chosen, ["group"])
+        finally:
+            card.close()
+
+    def test_first_run_guidance_explains_dataset_files_are_not_bundled(self) -> None:
+        page = DatasetGalleryPage(self.settings)
+        try:
+            self.assertIn("Image datasets are not included", page.setup_hint.text())
+            self.assertIn("remembers your folders", page.setup_hint.text())
+        finally:
+            page.close()
 
     def test_missing_dataset_card_shows_the_path_recovery_view(self) -> None:
         record = DatasetRecord("missing", "Missing sample", str(self.root / "gone"))

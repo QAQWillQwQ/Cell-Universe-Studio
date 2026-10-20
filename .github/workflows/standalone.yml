@@ -18,6 +18,10 @@ on:
       - "scripts/*windows*"
       - "*Windows.cmd"
       - "tests/test_windows_build.py"
+      - "scripts/sync_reference_gt.py"
+      - "src/celluniverse_napari_app/ground_truth_library.py"
+      - "src/celluniverse_napari_app/resources/ground_truth/**"
+      - "tests/test_reference_gt_library.py"
       - "tests/test_windows_distribution.py"
       - "native/**"
       - "algorithms/**"
@@ -46,6 +50,7 @@ jobs:
       - run: python -B -m unittest discover -s tests -p test_standalone_packaging.py -v
       - run: python -B -m unittest discover -s tests -p test_windows_distribution.py -v
       - run: python -B -m unittest discover -s tests -p test_windows_build.py -v
+      - run: python -B -m unittest discover -s tests -p test_reference_gt_library.py -v
       - run: python -B -m unittest discover -s tests -p test_frozen_distribution_acceptance.py -v
       - run: python -B -m unittest discover -s tests -p test_selected_platform_presets.py -v
       - run: python -B -m unittest discover -s tests -p test_macos_compatibility.py -v

@@ -4,6 +4,11 @@ This package provides a local Python desktop app for CellUniverse manual initial
 
 For the current single repository setup, resource verification and macOS/Windows limitations, see [STANDALONE.md](STANDALONE.md). Older paths below describe the original local research workflow.
 
+New users can start with [portable datasets and GT references](PORTABILITY.md).
+Private TIFF images are chosen in Dataset Gallery; the reference CSV snapshot
+ships inside Studio, including clearly marked unfinished work. No second
+repository is needed for those references or the bundled algorithm.
+
 Auto Detect dispatch, model migration and store release boundaries are documented
 in [ARCHITECTURE.md](ARCHITECTURE.md). Historical experiments and the reusable
 packaged detection probe are in [DEVELOPMENT_OUTPUT.md](DEVELOPMENT_OUTPUT.md).
@@ -17,10 +22,11 @@ Main goals:
 - Export separate overlay files only for quick 2D or slice review without changing the original algorithm outputs.
 - Provide a base for MP4 and GIF export.
 
-Current validation policy:
+Historical research validation notes (not first-run requirements):
 
-- Use `/Users/wangyiding/CellUniverse/C++/config/embryo/ground_truth/embryo_FixedGroundTruth.csv` for review.
-- Keep `/Users/wangyiding/CellUniverse/C++/config/embryo/ground_truth/embryo_FixedGroundTruth_changes.csv` as the delayed split correction record.
+- The developing embryo reference and delayed split change record are retained
+  in the bundled CSV snapshot under `C.elegan_Developing_Embryo/ground_truth`.
+  Choose the reference appropriate to the loaded images, not an author's path.
 - Do not mark frame 173 as verified until the suspected delayed split case is visually checked.
 
 ## Native action buttons

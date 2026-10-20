@@ -26,6 +26,16 @@ DEFAULT_GT_CSV = (
     / "config/C.elegans developing embryo/C.elegans_initial/ground_truth/embryo_FixedGroundTruth.csv"
 )
 
+
+def _preferred_input(settings: QtCore.QSettings, key: str, default: Path | None, *, folder: bool = False) -> Path | None:
+    """Keep chosen paths; do not prefill missing developer demo resources."""
+    if settings.contains(key):
+        saved = str(settings.value(key, "") or "").strip()
+        return Path(saved).expanduser() if saved else None
+    if default is not None and (default.is_dir() if folder else default.is_file()):
+        return default
+    return None
+
 CACHE_VERSION = 3
 MONITOR_LAYER_PREFIX = "Algorithm Monitor"
 REAL_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} real frame"
@@ -280,14 +290,17 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         source_group = QtWidgets.QGroupBox("Step 1: Monitor source")
         source_form = QtWidgets.QFormLayout(source_group)
         self.output_dir = self._path_line(
-            Path(str(self.settings.value("algorithm_monitor/output_dir", ""))) if self.settings.value("algorithm_monitor/output_dir") else None
+            _preferred_input(self.settings, "algorithm_monitor/output_dir", None, folder=True)
         )
         self.real_tif_dir = self._path_line(
-            Path(str(self.settings.value("algorithm_monitor/real_tif_dir", str(DEFAULT_REAL_TIF_DIR))))
+            _preferred_input(self.settings, "algorithm_monitor/real_tif_dir", DEFAULT_REAL_TIF_DIR, folder=True)
         )
         self.gt_csv = self._path_line(
-            Path(str(self.settings.value("algorithm_monitor/gt_csv", str(DEFAULT_GT_CSV))))
+            _preferred_input(self.settings, "algorithm_monitor/gt_csv", DEFAULT_GT_CSV)
         )
+        self.output_dir.setPlaceholderText("Choose an algorithm run output folder")
+        self.real_tif_dir.setPlaceholderText("Choose the matching TIFF folder")
+        self.gt_csv.setPlaceholderText("Optional: choose matching GT CSV for comparison")
         source_form.addRow("output folder", self._path_picker(self.output_dir, "Choose algorithm output folder", folder=True))
         source_form.addRow("real TIFF folder", self._path_picker(self.real_tif_dir, "Choose real TIFF folder", folder=True))
         source_form.addRow("ground truth CSV", self._path_picker(self.gt_csv, "Choose GT CSV"))
@@ -451,7 +464,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def start_monitoring(self) -> None:
         run_dir = self._run_dir()
-        if not run_dir.is_dir():
+        if not self.output_dir.text().strip() or not run_dir.is_dir():
             QtWidgets.QMessageBox.warning(self, "Missing output folder", "Choose a valid algorithm output folder first.")
             return
         self._store_settings()

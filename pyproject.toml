@@ -49,8 +49,14 @@ where = ["src"]
 celluniverse_napari_app = [
   "napari.yaml",
   "resources/*.png",
+  "resources/*.svg",
   "resources/notices/*.txt",
   "resources/cell_background/*.gif",
   "resources/cell_background/*.mp4",
   "resources/cell_background/gallery/*.gif",
+  "resources/ground_truth/**/*.csv",
+  "resources/ground_truth/**/*.CSV",
+  "resources/ground_truth/**/.*/**/*.csv",
+  "resources/ground_truth/**/.*/**/*.CSV",
+  "resources/ground_truth/manifest.json",
 ]

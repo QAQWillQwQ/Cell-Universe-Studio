@@ -107,7 +107,7 @@ def run_worker(arguments: list[str], root: Path) -> int:
     return 0
 
 
-def self_test(root: Path) -> dict:
+def self_test(root: Path, *, include_reference_gt: bool = False) -> dict:
     import io
     import cv2
     import numpy as np
@@ -146,11 +146,17 @@ def self_test(root: Path) -> dict:
                for module in (cv2, np, torch, tifffile, yaml)}
     if getattr(sys, "frozen", False) and not all(_in_bundle(Path(value)) for value in origins.values()):
         raise RuntimeError("Scientific modules were loaded outside the application bundle")
+    # Worker prewarm is part of inference, not annotation review. Never read GT
+    # there, even before a controller's GT-read instrumentation is installed.
+    reference_gt = None
+    if include_reference_gt:
+        from celluniverse_napari_app.ground_truth_library import verify_library
+        reference_gt = verify_library()
     return {"status": "passed", "frozen": bool(getattr(sys, "frozen", False)),
             "executable": sys.executable, "algorithms": str(root),
             "torch": torch.__version__, "numpy": np.__version__,
             "opencv": cv2.__version__, "yaml": yaml.__version__, "tifffile": tifffile.__version__,
-            "module_origins": origins}
+            "module_origins": origins, "reference_ground_truth": reference_gt}
 
 
 @contextmanager
@@ -343,7 +349,7 @@ def main() -> int:
         runpy.run_module(module, run_name="__main__")
         return 0
     if args and args[0] == "--studio-self-test":
-        report = self_test(root)
+        report = self_test(root, include_reference_gt=True)
         text = json.dumps(report, indent=2)
         if len(args) == 3 and args[1] == "--report":
             Path(args[2]).write_text(text + "\n", encoding="utf-8")

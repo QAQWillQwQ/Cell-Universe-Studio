@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from pathlib import Path
@@ -131,6 +132,28 @@ class DiagnosticReport:
         }
 
 
+def _user_data_directory(
+    *, environ: dict[str, str] | None = None, system: str | None = None,
+    home: Path | None = None,
+) -> Path:
+    """Choose durable per-user state without assuming macOS on every host."""
+    env = os.environ if environ is None else environ
+    host = sys.platform if system is None else system
+    user_home = Path.home() if home is None else Path(home)
+    if host == "win32":
+        configured = env.get("LOCALAPPDATA", "").strip() or env.get("APPDATA", "").strip()
+        base = Path(configured).expanduser() if configured else user_home / "AppData" / "Local"
+    elif host == "darwin":
+        base = user_home / "Library" / "Application Support"
+    else:
+        configured = env.get("XDG_DATA_HOME", "").strip()
+        candidate = Path(configured).expanduser() if configured else None
+        # XDG defines relative directory values as invalid. Never turn them
+        # into an accidental dependency on the application's working folder.
+        base = candidate if candidate is not None and candidate.is_absolute() else user_home / ".local" / "share"
+    return base / "Cell Genesis Studio"
+
+
 def diagnostics_root() -> Path:
     """Where reports live. Beside the other durable app state."""
 
@@ -141,9 +164,14 @@ def diagnostics_root() -> Path:
     if recovery:
         return Path(recovery).expanduser().parent / "diagnostics"
     project_root = Path(__file__).resolve().parents[2]
-    if (project_root / "pyproject.toml").is_file():
-        return project_root / ".diagnostics"
-    return Path.home() / "Library" / "Application Support" / "Cell Genesis Studio" / "diagnostics"
+    source_target = project_root / ".diagnostics"
+    # Preserve the established source-workflow location when writable. Frozen
+    # apps must never try to save reports into their installed resource tree.
+    if (not getattr(sys, "frozen", False)
+            and (project_root / "pyproject.toml").is_file()
+            and os.access(source_target if source_target.exists() else project_root, os.W_OK)):
+        return source_target
+    return _user_data_directory() / "diagnostics"
 
 
 def report_filename(dataset_name: str, config_name: str, frame_number: int) -> str:

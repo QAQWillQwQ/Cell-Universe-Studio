@@ -1,6 +1,7 @@
 # PyInstaller builds are platform native: build macOS on macOS, Windows on Windows.
 from pathlib import Path
 import importlib.util
+import json
 import os
 import sys
 import imageio_ffmpeg
@@ -29,6 +30,16 @@ def is_native(path):
     return (sys.platform == "darwin" and macho) or (sys.platform == "win32" and head[:2] == b"MZ")
 
 datas = collect_data_files("celluniverse_napari_app")
+# Build from the explicit manifest as well as normal package-data discovery:
+# hidden historical CSV backup folders must not disappear from the snapshot.
+gt_root = ROOT / "src/celluniverse_napari_app/resources/ground_truth"
+gt_manifest = json.loads((gt_root / "manifest.json").read_text(encoding="utf-8"))
+for name in ["manifest.json", *(item["path"] for item in gt_manifest["files"])]:
+    relative = Path(name)
+    source = gt_root / relative
+    if relative.is_absolute() or ".." in relative.parts or not source.resolve().is_relative_to(gt_root.resolve()):
+        raise ValueError("Invalid reference GT resource path")
+    datas.append((str(source), str(Path("celluniverse_napari_app/resources/ground_truth") / relative.parent)))
 if (ROOT / "resources/intracktive").is_dir():
     datas.append((str(ROOT / "resources/intracktive"), "resources/intracktive"))
 binaries = []

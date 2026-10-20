@@ -499,7 +499,8 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         if vite is None:
             self._log("inTRACKtive JavaScript dependencies are missing or incomplete.")
             self._log("Click Install npm deps, or run this in Terminal:")
-            self._log(f"cd {root} && npm ci --cache /tmp/cell_genesis_npm_cache --logs-dir /tmp/cell_genesis_npm_logs")
+            self._log(f'Change directory to: {root}')
+            self._log(f'npm ci --cache "{Path(tempfile.gettempdir()) / "cell_genesis_npm_cache"}" --logs-dir "{Path(tempfile.gettempdir()) / "cell_genesis_npm_logs"}"')
             return
         if self.viewer_process is not None:
             self._log("Viewer process is already running; reloading the embedded page.")

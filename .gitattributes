@@ -3,5 +3,6 @@
 # Release manifests bind exact bytes, including Python and YAML resources.
 # Windows core.autocrlf must not rewrite a signed or hashed runtime file.
 algorithms/** -text
+src/celluniverse_napari_app/resources/ground_truth/** -text
 # Explorer entry points use the native batch file line ending.
 *.cmd text eol=crlf

@@ -111,8 +111,8 @@ from .output_storage import (
     result_basename,
 )
 
-os.environ.setdefault("XDG_CACHE_HOME", "/tmp/celluniverse_local_python_app_cache")
-os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/celluniverse_local_python_app_numba_cache")
+os.environ.setdefault("XDG_CACHE_HOME", str(Path(tempfile.gettempdir()) / "celluniverse_local_python_app_cache"))
+os.environ.setdefault("NUMBA_CACHE_DIR", str(Path(tempfile.gettempdir()) / "celluniverse_local_python_app_numba_cache"))
 
 
 def _redirect_napari_appdirs_to_tmp() -> None:
@@ -123,7 +123,7 @@ def _redirect_napari_appdirs_to_tmp() -> None:
     if getattr(appdirs, "_celluniverse_redirected", False):
         return
 
-    base = Path("/tmp/celluniverse_local_python_app_napari")
+    base = Path(tempfile.gettempdir()) / "celluniverse_local_python_app_napari"
     base.mkdir(parents=True, exist_ok=True)
     original = {
         "user_cache_dir": appdirs.user_cache_dir,
@@ -6604,6 +6604,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
         load_layout.addLayout(frame_path_row)
         load_layout.addLayout(input_buttons_layout)
         load_layout.addLayout(compact_action_layout)
+        from .ground_truth_library import choices
+        reference_row = QtWidgets.QHBoxLayout()
+        reference_row.addWidget(QtWidgets.QLabel("Reference GT"))
+        self.reference_gt_combo = QtWidgets.QComboBox()
+        self.reference_gt_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.reference_gt_combo.setMinimumContentsLength(14)
+        reference_arrow = (Path(__file__).resolve().parent / "resources/reference_dropdown.svg").as_posix().replace('"', '\\"')
+        self.reference_gt_combo.setStyleSheet(
+            "QComboBox { padding-right: 28px; border: 1px solid #536273; border-radius: 6px; }"
+            "QComboBox::drop-down { width: 24px; border-left: 1px solid #536273; }"
+            f'QComboBox::down-arrow {{ image: url("{reference_arrow}"); width: 14px; height: 10px; }}'
+        )
+        self.reference_gt_combo.addItem("Auto match dataset", "")
+        self.reference_gt_combo.addItem("No reference library", "none")
+        for reference in choices():
+            self.reference_gt_combo.addItem(reference.title, reference.key)
+        self.reference_gt_combo.setToolTip("Built-in CSV references, including unfinished work. Auto matching requires a dataset identity, not just a frame number. If your folder was renamed, choose its reference here. TIFF images are not bundled. References are read only; save edits to your own folder.")
+        self.reference_gt_combo.currentIndexChanged.connect(self._reference_gt_changed)
+        reference_row.addWidget(self.reference_gt_combo, 1)
+        load_layout.addLayout(reference_row)
         self.gt_existing_notice = QtWidgets.QLabel()
         self.gt_existing_notice.setWordWrap(True)
         self.gt_existing_notice.setStyleSheet("QLabel { color: #70e0ca; background: rgba(24, 100, 85, 55); padding: 8px; border-radius: 7px; }")
@@ -8413,20 +8433,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if (
             os.environ.get("CELL_GENESIS_USE_TMP_NAPARI_DIRS") != "1"
             and not os.environ.get("CELL_GENESIS_APP_CONTENTS")
+            and not getattr(sys, "frozen", False)
             and (project_root / "pyproject.toml").is_file()
         ):
-            return (
-                project_root
-                / ".recovery"
-                / f"initializer_unsaved_{self._workspace_id}.json"
-            )
+            candidate = project_root / ".recovery"
+            try:
+                candidate.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryFile(dir=candidate):
+                    pass
+                return candidate / f"initializer_unsaved_{self._workspace_id}.json"
+            except OSError:
+                pass  # Read-only source checkout: use the user's data folder.
         app_data = QtCore.QStandardPaths.writableLocation(
             QtCore.QStandardPaths.AppDataLocation
         )
         if app_data:
             base = Path(app_data)
         else:
-            base = Path.home() / "Library" / "Application Support"
+            if sys.platform == "win32":
+                base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local")))
+            elif sys.platform == "darwin":
+                base = Path.home() / "Library/Application Support"
+            else:
+                base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))
+            base = base / "Cell Genesis Studio"
         # PyQt can return the generic Application Support directory when the
         # widget is constructed before app metadata is available. Never create
         # a bare ``Application Support/recovery`` folder.
@@ -10197,6 +10227,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         prepared_paths: list[Path] | None = None,
         prepared_first_volume: np.ndarray | None = None,
         autoplay: bool = False,
+        dataset_reference_hint: str = "",
     ) -> bool:
         directory = Path(tiff_directory).expanduser()
         self._stop_sequence_playback(restore_full=False)
@@ -10208,12 +10239,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     reset_voxel_calibration=True,
                     prepared_first_volume=prepared_first_volume,
                     paths_prevalidated=True,
+                    dataset_reference_hint=dataset_reference_hint,
                 )
             else:
                 loaded = self.load_tiff_folder(
                     directory,
                     reset_voxel_calibration=True,
                 )
+                if loaded and dataset_reference_hint:
+                    self._dataset_reference_hint = dataset_reference_hint
+                    self._update_dataset_output_dir()
             if not loaded:
                 return False
         except Exception as exc:
@@ -10800,6 +10835,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         reset_voxel_calibration: bool = False,
         prepared_first_volume: np.ndarray | None = None,
         paths_prevalidated: bool = False,
+        dataset_reference_hint: str = "",
     ) -> bool:
         files = sorted(
             {
@@ -10878,6 +10914,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.current_volume_index = 0
         self.volume_source_path = resolved_source
         self.volume_path = files[0]
+        self._dataset_reference_hint = dataset_reference_hint
+        self._gt_reference_flags = {}
         self._update_dataset_output_dir()
         self.volume = first_volume
         self._load_dataset_display_profile(first_volume)
@@ -12732,6 +12770,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.output_dir.text(),
         )
         if path:
+            from .ground_truth_library import is_reference_path
+            if is_reference_path(Path(path)):
+                QtWidgets.QMessageBox.warning(self, "Read-only reference library", "Built-in GT is a read-only reference. Choose a folder outside the application to save your edits.")
+                return
             self.output_dir.setText(path)
             self._remember_dataset_output_dir(path)
 
@@ -12745,23 +12787,43 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _update_dataset_output_dir(self):
         from .annotation_paths import dataset_output_key, discover_annotation_directory
+        from .ground_truth_library import is_reference_path, reference_for, writable_dataset_directory
         source = self.volume_source_path or self.volume_path
         if source is None:
             return
         chosen = str(self.settings.value(dataset_output_key(source), "") or "").strip()
+        selection = str(self.settings.value(dataset_output_key(source) + "/reference", "") or "")
+        if hasattr(self, 'reference_gt_combo'):
+            combo_index = self.reference_gt_combo.findData(selection)
+            self.reference_gt_combo.blockSignals(True)
+            self.reference_gt_combo.setCurrentIndex(max(0, combo_index))
+            self.reference_gt_combo.blockSignals(False)
+        self._reference_gt_dataset = reference_for(source, selection, getattr(self, '_dataset_reference_hint', ''))
+        if hasattr(self, 'reference_gt_combo'):
+            automatic = self._reference_gt_dataset.title if self._reference_gt_dataset is not None else 'not identified'
+            self.reference_gt_combo.setItemText(0, f"Auto match: {automatic}" if not selection else "Auto match dataset")
         targets = {target for root in paths.annotation_config_roots()
                    if (target := discover_annotation_directory(source, root)) is not None}
         # Local dataset annotations work even without an external config tree.
         local = discover_annotation_directory(source, None)
         target = Path(chosen).expanduser() if chosen else (local or (next(iter(targets)) if len(targets) == 1 else None))
-        if target is None:
-            target = output_root(self.settings) / MANUAL_FOLDER_NAME
+        if target is None or is_reference_path(target):
+            target = writable_dataset_directory(output_root(self.settings), source, self._reference_gt_dataset)
         self.output_dir.setText(str(target))
         self.output_dir.setToolTip("Save folder for this dataset. Choose folder overrides only this dataset.\n" + str(target))
         self._start_gt_inventory()
 
+    def _reference_gt_changed(self, _index):
+        from .annotation_paths import dataset_output_key
+        source = self.volume_source_path or self.volume_path
+        if source is None:
+            return
+        self.settings.setValue(dataset_output_key(source) + "/reference", self.reference_gt_combo.currentData() or "")
+        self._update_dataset_output_dir()
+
     def _start_gt_inventory(self):
         from .gt_availability import GTInventory, search_roots
+        from .ground_truth_library import search_directories
         source = self.volume_source_path or self.volume_path
         if source is None:
             return
@@ -12771,6 +12833,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         roots = set(search_roots(source, None, self.output_dir.text()))
         for config_root in paths.annotation_config_roots():
             roots.update(search_roots(source, config_root, self.output_dir.text()))
+        roots.update(search_directories(getattr(self, '_reference_gt_dataset', None)))
         self._gt_inventory.configure(tuple(sorted(roots)))
 
     def _refresh_existing_gt_notice(self):
@@ -12780,12 +12843,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
         index = self.current_volume_index
         frame = _frame_number_from_path(self.volume_paths[index], index) if 0 <= index < len(self.volume_paths) else self.frame_spin.value()
         files = inventory.files(frame)
+        unfinished = tuple(getattr(inventory, 'unfinished_files', lambda _frame: ())(frame))
+        finished = tuple(path for path in files if path not in unfinished)
         errors = getattr(inventory, 'errors', ())
         self.gt_existing_notice.setVisible(bool(files) or inventory.pending or bool(errors))
         self.gt_existing_button.setVisible(bool(files))
         if files:
-            self.gt_existing_notice.setText(f'GT already exists for frame {frame}: {len(files)} CSV file(s).\nImport existing GT to review or edit instead of creating it again.')
-            self.gt_existing_button.setText(f'GT available · {len(files)}')
+            if unfinished and not finished:
+                self.gt_existing_notice.setText(f'Unfinished GT available for frame {frame}: {len(unfinished)} CSV file(s).\nResume and check the existing annotations instead of starting again. This frame is not marked complete.')
+                self.gt_existing_button.setText(f'Unfinished GT Available · {len(unfinished)}')
+            elif unfinished:
+                self.gt_existing_notice.setText(f'GT already exists for frame {frame}: {len(finished)} reference CSV(s), {len(unfinished)} unfinished CSV(s).\nImport or compare these versions before creating more annotations.')
+                self.gt_existing_button.setText(f'GT · {len(finished)} | Unfinished · {len(unfinished)}')
+            else:
+                self.gt_existing_notice.setText(f'GT already exists for frame {frame}: {len(files)} CSV file(s).\nImport existing GT to review or edit instead of creating it again.')
+                self.gt_existing_button.setText(f'GT available · {len(files)}')
+            color, border = ('#ffd58a', '#ba863c') if unfinished else ('#70e0ca', '#3c9683')
+            self.gt_existing_button.setStyleSheet(f"QPushButton {{ color: {color}; border: 1px solid {border}; border-radius: 8px; padding: 5px 8px; }}")
+            self.gt_existing_notice.setStyleSheet(f"QLabel {{ color: {color}; background: rgba(70, 70, 70, 45); padding: 8px; border-radius: 7px; }}")
+            self.gt_existing_notice.setToolTip('\n'.join(str(p) for p in files))
             self.gt_existing_button.setToolTip('\n'.join(str(p) for p in files))
         elif inventory.pending:
             self.gt_existing_notice.setText('Checking existing GT in the background...')
@@ -12801,8 +12877,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         frame = _frame_number_from_path(self.volume_paths[index], index) if 0 <= index < len(self.volume_paths) else self.frame_spin.value()
         files = inventory.files(frame)
         menu = QtWidgets.QMenu(self)
+        from .gt_availability import is_unfinished
+        from .ground_truth_library import is_reference_path
         for path in files:
-            action = menu.addAction('Import ' + path.name)
+            status = '[Unfinished] ' if is_unfinished(path) else ''
+            origin = '[Built-in] ' if is_reference_path(path) else ''
+            action = menu.addAction(status + origin + 'Import ' + path.name)
             action.setToolTip(str(path))
             action.triggered.connect(lambda checked=False, source=path: self._import_existing_gt(source))
         if len(files) > 1:
@@ -19692,7 +19772,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if hasattr(self, "workspace_status"):
                 self.workspace_status.setText(
                     "Napari layer sync failed. The volume viewer is still kept alive.\n"
-                    "Check /tmp/celluniverse_local_python_app.log for the full traceback."
+                    f"Check {Path(tempfile.gettempdir()) / 'celluniverse_local_python_app.log'} for the full traceback."
                 )
             return False
 
@@ -21663,7 +21743,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _log_napari_error(self, context: str, error: object) -> None:
         message = str(error)
         try:
-            with Path("/tmp/celluniverse_local_python_app.log").open("a", encoding="utf-8") as handle:
+            with (Path(tempfile.gettempdir()) / "celluniverse_local_python_app.log").open("a", encoding="utf-8") as handle:
                 handle.write(f"\n[NAPARI ERROR] {context}\n{message}\n")
         except Exception:
             pass
@@ -21679,7 +21759,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         sources = "; ".join(selected_values[axis][1] for axis in ("x", "y", "z"))
         try:
-            with Path("/tmp/celluniverse_local_python_app.log").open("a", encoding="utf-8") as handle:
+            with (Path(tempfile.gettempdir()) / "celluniverse_local_python_app.log").open("a", encoding="utf-8") as handle:
                 handle.write(
                     "\n[VOXEL SCALE] "
                     f"generation={self._sequence_load_generation} mode={resolution_mode}\n"
@@ -22426,6 +22506,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._mark_initializer_dirty(immediate=True)
         else:
             self._mark_initializer_saved(clear_recovery_draft=True)
+        # The first save can create a directory that no file watcher could
+        # observe yet. Refresh only after a save, never while moving frames.
+        inventory = getattr(self, '_gt_inventory', None)
+        if inventory is not None and callable(getattr(inventory, 'refresh', None)):
+            output = Path(self.output_dir.text()).expanduser()
+            if output not in getattr(inventory, 'roots', ()):
+                self._start_gt_inventory()
+            else:
+                inventory.refresh()
 
     def _detect_gallery_lineage_capability(self) -> tuple[bool, str]:
         if not self._gallery_result_cells:
@@ -22516,7 +22605,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if len(owners) == 1:
                 self.multi_frame_save_source_label.setText(f"Frame {frame} source: {owners[0].name}")
                 self.multi_frame_save_source_label.setToolTip(str(owners[0]))
-        needs_output_folder = not self._editing_annotations()
+        needs_output_folder = not self._editing_annotations() or bool(self._read_only_gt_sources())
         self.output_dir.setEnabled(needs_output_folder)
         self.choose_output_button.setEnabled(needs_output_folder)
 
@@ -22638,6 +22727,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     @staticmethod
     def _atomic_write_bytes(path: Path, encoded: bytes) -> None:
+        from .ground_truth_library import is_reference_path
+        if is_reference_path(path):
+            raise ValueError("Built-in GT references cannot be overwritten. Use Save New and choose a writable folder outside the application. Your edits remain open.")
         save_file = QtCore.QSaveFile(str(path))
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -22653,6 +22745,25 @@ class InitialStateBuilder(QtWidgets.QWidget):
             except (AttributeError, RuntimeError):
                 pass
             raise
+
+    def _read_only_gt_sources(self, frame_source=None) -> tuple[Path, ...]:
+        from .ground_truth_library import is_reference_path
+        if frame_source is not None:
+            candidates = (frame_source,)
+        else:
+            indices = self._lineage_save_component()
+            candidates = {owner for row, (owner, _local) in self._gallery_row_sources.items()
+                          if self._gallery_source_row_frame_index.get(row) in indices}
+            candidates.update(source for source, index in getattr(self, '_empty_gt_source_frames', {}).items() if index in indices)
+        # UI mode updates also run on frame changes. Resolve a source's origin
+        # once per workspace; the actual writer still checks the live path.
+        flags = getattr(self, '_gt_reference_flags', None)
+        if flags is None:
+            flags = self._gt_reference_flags = {}
+        for path in candidates:
+            if path not in flags:
+                flags[path] = is_reference_path(path)
+        return tuple(path for path in candidates if flags[path])
 
     def _read_current_gallery_source(self) -> tuple[list[str], list[dict[str, str]]]:
         if len(self._gallery_csv_sources) > 1:
@@ -22956,6 +23067,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _overwrite_gt_component(self, modified, details):
         """Commit one connected GT group and keep every other source unchanged."""
         indices, primary, merged = details
+        from .ground_truth_library import is_reference_path
+        if is_reference_path(primary):
+            raise ValueError("Built-in GT references cannot be overwritten. Use Save New to save this connected group outside the application.")
         owner_rows = {row for row, index in self._gallery_source_row_frame_index.items() if index in indices}
         owners = {self._gallery_row_sources[row][0] for row in owner_rows if row in self._gallery_row_sources}
         owners.update(source for source, index in getattr(self, "_empty_gt_source_frames", {}).items() if index in indices)
@@ -23061,6 +23175,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 records.append((self._updated_gallery_source_row(cell, base, output_fields), cell))
             saved_rows = self._csv_rows_as_written(output_fields, [row for row, _cell in records])
             plans[path] = (output_fields, [(row, cell) for row, (_planned, cell) in zip(saved_rows, records)])
+        from .ground_truth_library import is_reference_path
+        if any(is_reference_path(path) and (fields, [row for row, _cell in records]) != self._gallery_csv_sources[path]
+               for path, (fields, records) in plans.items()):
+            raise ValueError("Built-in GT references cannot be overwritten. Use Save New. No source files were changed.")
         committed = []
         try:
             for path, (fields, records) in plans.items():
@@ -23772,8 +23890,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         primary = dialog.addButton("Use Default" if location else "Save New", QtWidgets.QMessageBox.AcceptRole)
         alternate = dialog.addButton("Choose Location…" if location else "Overwrite", QtWidgets.QMessageBox.ActionRole)
         cancel = dialog.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+        protected = self._read_only_gt_sources(frame_source) if not location else ()
+        if protected:
+            alternate.setEnabled(False)
+            dialog.setInformativeText(
+                "This group includes a built-in reference GT CSV. The reference library is read only.\n\n"
+                "Save New writes your edited result to your selected writable folder and keeps the built-in reference unchanged.\n\n"
+                f"Suggested new file:\n{default}"
+            )
         primary.setToolTip("Save a new CSV without changing the imported files")
-        alternate.setToolTip("Choose a folder and filename" if location else "Replace saved data in the imported CSV file(s)")
+        alternate.setToolTip("Built-in references are read only; choose Save New" if protected else "Choose a folder and filename" if location else "Replace saved data in the imported CSV file(s)")
         cancel.setToolTip("Keep editing without saving")
         for button, base, hover in ((primary, "#1765ba", "#247bda"),
                                     (alternate, "#7256a8" if location else "#a84816", "#8669bf" if location else "#c25c25"),
@@ -23827,6 +23953,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if any(b != a + 1 for a, b in zip(numbers, numbers[1:])):
             frame_label = "_".join(map(str, numbers)) if len(numbers) <= 6 else f"{len(numbers)}_selected_frames"
             default = source.parent / f"f{frame_label}_{dataset}.csv"
+        from .ground_truth_library import is_reference_path
+        if is_reference_path(default):
+            default = Path(self.output_dir.text()).expanduser() / default.name
         stem, suffix = default.stem, 2
         while default.exists():
             default = default.with_name(f"{stem}_{suffix}.csv")
@@ -23943,6 +24072,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QMessageBox.information(self, "No cells", "No manual cells to save.")
             return
         output_dir = Path(self.output_dir.text()).expanduser()
+        from .ground_truth_library import is_reference_path
+        if is_reference_path(output_dir):
+            raise ValueError("Built-in GT references are read only. Choose an output folder outside the application.")
         output_dir.mkdir(parents=True, exist_ok=True)
         frame = self.frame_spin.value()
         z_scale = self.z_display_scale()

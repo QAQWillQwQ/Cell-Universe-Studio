@@ -203,10 +203,12 @@ def find_geff_path(
     root_depth = len(root.parts)
     matches: list[Path] = []
     visited = 0
+    truncated = False
     for current, directories, _files in os.walk(root):
         path = Path(current)
         depth = len(path.parts) - root_depth
         if depth > max_depth or visited > 800:
+            truncated = truncated or visited > 800
             directories[:] = []
             continue
         visited += 1
@@ -219,16 +221,45 @@ def find_geff_path(
             for name in directories
             if not name.startswith(".") and not name.casefold().endswith(".geff")
         ]
-    if not matches:
+    if not matches or truncated:
         return None
-    image_name = Path(tiff_directory).name.casefold()
-    matches.sort(
-        key=lambda path: (
-            path.stem.casefold() != image_name,
-            _natural_parts(str(path)),
-        )
-    )
-    return matches[0]
+    image_dir = Path(tiff_directory).expanduser()
+    image_name = image_dir.name.casefold()
+
+    def sequence_keys(parts: tuple[str, ...]) -> dict[str, set[int]]:
+        result: dict[str, set[int]] = {}
+        for part in parts:
+            position = re.fullmatch(r"pos(?:ition)?[_ -]*(\d+)", part, re.I)
+            if position is not None:
+                result.setdefault("position", set()).add(int(position.group(1)))
+            elif part.isdigit():
+                result.setdefault("sequence", set()).add(int(part))
+        return result
+
+    try:
+        image_parts = image_dir.relative_to(root).parts
+    except ValueError:
+        image_parts = ()
+    requested = sequence_keys((*image_parts, image_dir.name))
+    compatible: list[Path] = []
+    associated: list[Path] = []
+    for candidate in matches:
+        keys = sequence_keys((*candidate.relative_to(root).parent.parts, candidate.stem))
+        # Even one GEFF is unsafe when it explicitly belongs to another Pos
+        # or numbered sequence. Do not attach 02 truth to 01 images.
+        if any(not values.intersection(keys[kind]) for kind, values in requested.items() if kind in keys):
+            continue
+        compatible.append(candidate)
+        if any(values.intersection(keys.get(kind, set())) for kind, values in requested.items()):
+            associated.append(candidate)
+    exact = [candidate for candidate in compatible if candidate.stem.casefold() == image_name]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    if associated:
+        return associated[0] if len(associated) == 1 else None
+    # Keep the normal demo with one GEFF and no sequence ambiguity. A root
+    # with multiple unmatched files must never pick an arbitrary first entry.
+    return compatible[0] if len(matches) == len(compatible) == 1 else None
 
 
 def title_from_dataset_path(selected_root: Path, tiff_directory: Path) -> str:

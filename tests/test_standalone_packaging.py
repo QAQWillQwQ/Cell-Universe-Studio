@@ -312,6 +312,16 @@ class StandalonePackagingTests(unittest.TestCase):
                 launcher.run_worker([str(script)], root)
             self.assertEqual(calls, ["initialize", "algorithm"])
 
+    def test_reference_gt_verification_is_opt_in_not_worker_warmup(self):
+        import inspect
+        self.assertIs(inspect.signature(launcher.self_test).parameters["include_reference_gt"].default, False)
+        with patch.object(sys, "argv", ["worker", "--studio-self-test"]), \
+             patch.object(launcher, "configure_frozen_environment"), \
+             patch.object(launcher, "algorithm_root", return_value=Path("algorithms")), \
+             patch.object(launcher, "self_test", return_value={"status": "passed"}) as probe:
+            self.assertEqual(launcher.main(), 0)
+        probe.assert_called_once_with(Path("algorithms"), include_reference_gt=True)
+
     def test_worker_rejects_external_scripts_and_inline_code(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "algorithms"

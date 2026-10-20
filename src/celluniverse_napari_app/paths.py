@@ -206,8 +206,11 @@ def annotation_config_roots() -> tuple[Path, ...]:
     candidates.append(LEGACY_PROJECT_ROOT / "C++" / "config")
     result = []
     for candidate in candidates:
-        if candidate.is_dir() and candidate not in result:
-            result.append(candidate)
+        # User annotations may have been consolidated without changing the
+        # algorithm root. Treat that library as an optional external data tree.
+        for data_root in (candidate / "Cell_Datasets_Ground_Truth", candidate):
+            if data_root.is_dir() and data_root not in result:
+                result.append(data_root)
     return tuple(result)
 
 
