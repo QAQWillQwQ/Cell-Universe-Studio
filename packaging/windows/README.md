@@ -52,8 +52,10 @@ The app is at:
 
 **Distribute the entire `Cell Genesis Studio` folder**, including `_internal`
 and `CellGenesisWorker.exe`, not just the main EXE. After building, recipients
-need neither this repository nor Python/Visual Studio. TIFF and private GT CSV
-datasets are separate user files and are not bundled.
+need neither this repository nor Python/Visual Studio. The 255 reference CSVs,
+including A549 and unfinished work, are bundled. TIFF images and new private
+annotations remain separate user files. The reference library is a versioned
+snapshot, not automatic online team synchronization.
 
 Each attempt keeps `build_report.json` and step logs. Dependency setup has a
 `setup-*.log` in the chosen folder. Send those logs when reporting a failure.

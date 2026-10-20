@@ -34,6 +34,30 @@ class StandaloneResourcesTests(unittest.TestCase):
         checkpoint = self.root / "runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/selection300_relation300.pt"
         self.assertEqual(setup.sha256(checkpoint), "3258c35b6b89acd3447f65e3817d512bf06e491857dc4fbbb317f5a49b6aacd0")
 
+    def test_two_primary_presets_keep_exact_original_identity_and_distinct_backends(self):
+        folder = self.root / 'config/Yaml_Cell_Illuminate'
+        expected = {
+            '🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v3.yaml':
+                ('16610aaecc864ae2a255bd0718e0924f516ae45bcabcad03d52884d46f4f2e0e',
+                 'celluniverse://runtime/cell_lumen_legacy_stage_native/celluniverse'),
+            'Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml':
+                ('7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7',
+                 'celluniverse://runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse'),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            for index, (name, (digest, backend)) in enumerate(expected.items()):
+                with self.subTest(preset=name):
+                    preset = folder / name
+                    self.assertEqual(setup.sha256(preset), digest)
+                    document = yaml.safe_load(preset.read_text(encoding='utf-8'))
+                    self.assertEqual(document['studio_runtime']['binaryPath'], backend)
+                    controller = document['cell_lumen'].get('neuralController', {})
+                    self.assertEqual(bool(controller.get('enabled')), 'G2Geometry' in name)
+                    moved = Path(temporary) / f'renamed independent preset {index}.yaml'
+                    moved.write_bytes(preset.read_bytes())
+                    report = setup.check_preset(moved, self.root)
+                    self.assertTrue(report['passed'], report['errors'])
+
     def test_copied_resource_tree_and_moved_g2_do_not_need_parent_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

@@ -32,6 +32,7 @@ REFERENCE_DATASETS = tuple(
     ReferenceDataset("pavac_original", "Pavac - original low quality dataset", "Dr.Pavac's Datasets/Original_LowQuiality_Dataset"),
     ReferenceDataset("c_elegans_embryo", "C. elegans developing embryo - sequence 01", "C.elegan_Developing_Embryo", "01"),
     ReferenceDataset("drosophila_embryo", "Drosophila embryo - sequence 02", "Drosophila embryo", "02"),
+    ReferenceDataset("a549", "A549 lung cancer - sequence 01", "A549 lung cancer", "01"),
     ReferenceDataset("hl60", "HL60 - sequence unconfirmed (manual association)", "HL60"),
 )
 
@@ -118,6 +119,10 @@ def infer_reference(source: Path, hint: str = "") -> ReferenceDataset | None:
         key = "c_elegans_embryo"
     elif "drosophila" in compact or "melanogaster" in compact:
         key = "drosophila_embryo"
+    elif "a549" in compact:
+        # The original A549 audit explicitly identifies the supplied manual
+        # center CSV as sequence 01, not the sequence 02 evaluation input.
+        key = "a549"
     # The source CSVs do not identify HL60's image sequence. The owner has
     # explicitly left that identity unconfirmed, so only a manual association
     # may enable these references; a matching frame number is insufficient.
@@ -144,7 +149,7 @@ def search_directories(reference: ReferenceDataset | None) -> tuple[Path, ...]:
     # Manifest lists each CSV; use exact leaf directories, not a recursive scan
     # of all providers. Historical analysis/support CSVs remain in the snapshot
     # but cannot become misleading "GT exists" notices.
-    excluded = {"other", "diagnostics", "tuninghistory", "backup", "history", "recovery"}
+    excluded = {"other", "diagnostics", "tuning", "reports", "backup", "history", "recovery"}
     parents = set()
     for record in manifest().get("files", ()):
         relative = Path(record.get("path", ""))

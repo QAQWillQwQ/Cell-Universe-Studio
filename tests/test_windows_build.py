@@ -22,6 +22,13 @@ def pe(machine=0x8664):
 
 
 class WindowsBuildTests(unittest.TestCase):
+    def test_both_primary_presets_are_required_before_packaging(self):
+        with self.assertRaisesRegex(RuntimeError, 'preset copies are missing'):
+            build.require_primary_presets({'candidates': {build.PRIMARY_PRESETS[1]: 'G2 only'}})
+        self.assertEqual(build.require_primary_presets({
+            'candidates': dict.fromkeys(build.PRIMARY_PRESETS, 'generated Windows YAML')
+        }), list(build.PRIMARY_PRESETS))
+
     def test_no_cross_compile_claim(self):
         if sys.platform == "win32":
             self.skipTest("Runs on the actual target")
@@ -182,7 +189,8 @@ class WindowsBuildTests(unittest.TestCase):
 
             self_outer = self
             selected = repo / "algorithms/CellLumen/runtime/platform_windows_x86_64_fixture"
-            prepare = mock.Mock(return_value={"directory": str(selected)})
+            prepare = mock.Mock(return_value={"directory": str(selected),
+                                             "candidates": dict.fromkeys(build.PRIMARY_PRESETS, 'generated Windows YAML')})
             args = SimpleNamespace(output_root=output, vcpkg_root=vcpkg, visual_studio=vs, jobs=2, acceptance_manifest=None)
             with mock.patch.object(build, "ROOT", repo), mock.patch.object(build, "Runner", FakeRunner), \
                  mock.patch.object(build.sys, "platform", "win32"), mock.patch.object(build.sys, "version_info", (3, 11)), \

@@ -24,7 +24,17 @@ ROOT = Path(__file__).resolve().parents[1]
 EXES = ("celluniverse.exe", "standalone_candidate_ledger_audit.exe")
 TESTS = ("test_windows_build.py", "test_standalone_packaging.py", "test_windows_distribution.py",
          "test_frozen_distribution_acceptance.py", "test_selected_platform_presets.py",
-         "test_macos_compatibility.py", "test_source_snapshot.py", "test_reference_gt_library.py")
+         "test_macos_compatibility.py", "test_source_snapshot.py", "test_reference_gt_library.py",
+         "test_standalone_resources.py")
+PRIMARY_PRESETS = ("🦠CellLumen_CurrentBest_UnifiedPixelDispatch_STAGE_v3.yaml",
+                   "Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml")
+
+
+def require_primary_presets(candidate: dict) -> list[str]:
+    missing = [name for name in PRIMARY_PRESETS if name not in candidate.get("candidates", {})]
+    if missing:
+        raise RuntimeError("Required Windows preset copies are missing: " + ", ".join(missing))
+    return list(PRIMARY_PRESETS)
 
 
 def digest(path: Path) -> str:
@@ -202,6 +212,7 @@ def build(args) -> Path:
         # Late import: the bootstrap installs PyYAML before this script starts.
         from prepare_platform_presets import prepare
         candidate = prepare(algorithm, algorithm / "build" / EXES[0], algorithm / "build" / EXES[1])
+        report["primary_presets"] = require_primary_presets(candidate)
         (output / "native-platform.json").write_text(json.dumps(candidate, indent=2) + "\n", encoding="utf-8")
         runner.run("package", [py, "-B", str(ROOT / "scripts/package_studio.py"), "--output", str(output / "package"),
                               "--platform-candidate", candidate["directory"]])

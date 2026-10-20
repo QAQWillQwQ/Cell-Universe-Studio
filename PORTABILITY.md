@@ -24,7 +24,7 @@ The reference snapshot lives inside the Studio package at:
 src/celluniverse_napari_app/resources/ground_truth/
 ```
 
-It contains **250 original CSV files (6,559,407 bytes)** copied byte for byte
+It contains **255 original CSV files (6,672,279 bytes)** copied byte for byte
 from the selected `Cell_Datasets_Ground_Truth` tree, with a SHA256 manifest.
 Original relative provider/position folders, Unicode names, labels, geometry,
 lineage columns, CSV precision, historical support files and hidden CSV backups
@@ -44,6 +44,9 @@ At Frame input, **Reference GT** defaults to automatic identity matching:
 - Pavac/PAVAK identity plus the actual Pos0-Pos8 position is required. Pos1 alone
   cannot identify a provider. The original low-quality dataset is separate.
 - C. elegans and Drosophila references are kept separate by image sequence.
+- The supplied A549 manual CSV belongs to sequence 01, as documented in its
+  original audit. Sequence 02 never inherits that manual center. Its four old
+  evaluation CSVs are preserved as records, not shown as GT frame coverage.
 - If folders have generic or renamed labels, explicitly choose the correct
   reference in the dropdown. This association is remembered only for that TIFF
   dataset; **No reference library** disables the bundled association.
@@ -90,6 +93,14 @@ rebuild/distribute or pull that version to share it. Copying an old app does not
 update its reference library automatically.
 
 ## Build validation and update boundary
+
+The two primary presets remain distinct and byte-identical to their source
+releases: UnifiedPixelDispatch stage v3 uses its pinned traditional backend;
+G2GeometrySelectionRelation uses its pinned G2 backend and Pavac neural model.
+Windows derives native copies for both and refuses packaging if either is
+missing. Historical Mac pins are not overwritten or silently downgraded.
+Passing runtime checks is not a claim that G2 is equally accurate on other
+datasets, or that the unified stage was scientifically verified on every frame.
 
 The regular Python package and native app build include every manifest-listed
 CSV, including hidden historical backup folders. Packaging compares all CSV

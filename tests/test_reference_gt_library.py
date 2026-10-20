@@ -21,14 +21,14 @@ package_spec.loader.exec_module(package)
 
 
 class BundledReferenceTests(unittest.TestCase):
-    def test_snapshot_contains_all_250_csvs_and_four_unfinished_sources(self):
+    def test_snapshot_contains_all_255_csvs_and_four_unfinished_sources(self):
         root = library.reference_root()
         document = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
         self.assertEqual(document['schema'], 'studio_reference_gt_v1')
-        self.assertEqual(document['csv_files'], 250)
+        self.assertEqual(document['csv_files'], 255)
         self.assertEqual(document['unfinished_csv_files'], 4)
         records = document['files']
-        self.assertEqual(len(records), 250)
+        self.assertEqual(len(records), 255)
         total = 0
         for record in records:
             with self.subTest(path=record['path']):
@@ -53,7 +53,7 @@ class BundledReferenceTests(unittest.TestCase):
         self.assertTrue(any('/149_' in path for path in drafts))
         verified = library.verify_library()
         self.assertIs(verified['passed'], True)
-        self.assertEqual(verified['csv_files'], 250)
+        self.assertEqual(verified['csv_files'], 255)
         self.assertEqual(verified['unfinished_csv_files'], 4)
 
     def test_pavac_provider_and_position_are_both_required(self):
@@ -69,10 +69,12 @@ class BundledReferenceTests(unittest.TestCase):
             ('/data/C.elegans/01', 'c_elegans_embryo'),
             ('/data/Fluo-N3DH-CE/01', 'c_elegans_embryo'),
             ('/data/Drosophila/02', 'drosophila_embryo'),
+            ('/data/A549 lung cancer/01', 'a549'),
+            ('/data/Fluo-C3DH-A549/01', 'a549'),
         ):
             with self.subTest(source=source):
                 self.assertEqual(library.infer_reference(Path(source)).key, expected)
-        for source in ('/data/C.elegans/02', '/data/Fluo-N3DH-CE/02', '/data/Drosophila/01', '/data/HL60/01', '/data/HL60/02'):
+        for source in ('/data/C.elegans/02', '/data/Fluo-N3DH-CE/02', '/data/Drosophila/01', '/data/A549/02', '/data/HL60/01', '/data/HL60/02'):
             with self.subTest(wrong_sequence=source):
                 self.assertIsNone(library.infer_reference(Path(source)))
 
@@ -85,6 +87,16 @@ class BundledReferenceTests(unittest.TestCase):
         self.assertIsNone(library.reference_for(unknown, hint='HL60'))
         self.assertEqual(library.reference_for(unknown, 'hl60').key, 'hl60')
         self.assertEqual(library.reference_for(unknown, hint='Drosophila embryo').key, 'drosophila_embryo')
+
+    def test_a549_manual_gt_is_available_without_tuning_reports_or_sequence_02(self):
+        reference = library.reference_for(Path('/new-user/A549/01'))
+        self.assertIsNotNone(reference)
+        directories = library.search_directories(reference)
+        self.assertEqual(directories, (library.reference_root() / 'A549 lung cancer',))
+        records = [item for item in library.manifest()['files'] if item['path'].startswith('A549 lung cancer/')]
+        self.assertEqual(len(records), 5)
+        self.assertTrue(any(item['path'].endswith('initial_A549_000_manual_shapes_scaledZ_for_CellUniverse.csv') for item in records))
+        self.assertIsNone(library.reference_for(Path('/new-user/A549/02')))
 
     def test_search_uses_only_selected_dataset_and_keeps_unfinished(self):
         reference = library.reference_for(Path('/data/Pavac/Pos1/SPIMA'))
@@ -267,7 +279,7 @@ class ReferencePackagingTests(unittest.TestCase):
     def test_packager_verifies_every_bundled_csv_and_exact_source_manifest(self):
         report = package.verify_reference_gt_payload(self.source, self.bundled)
         self.assertIs(report['passed'], True)
-        self.assertEqual(report['csv_files'], 250)
+        self.assertEqual(report['csv_files'], 255)
         self.assertEqual(report['unfinished_csv_files'], 4)
 
     def test_packager_rejects_modified_payload_even_if_manifest_is_unchanged(self):
