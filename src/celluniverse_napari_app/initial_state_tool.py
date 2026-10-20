@@ -13393,6 +13393,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if resolved.exists() and str(resolved) not in seen:
                 seen.add(str(resolved))
                 ordered.append(resolved)
+        if self._cell_lumen_runtime.platform_candidate_configs:
+            # The build explicitly selected these unverified native presets.
+            # Historical presets may bind a different operating system; keep
+            # them unchanged on disk, but do not mix them into this menu.
+            return ordered
         config_folders = [self._cell_lumen_runtime.default_config.parent]
         try:
             from .portable_config import locate_cpp_root
@@ -13411,15 +13416,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return ordered
 
     def _saved_auto_detect_config_path(self) -> Path:
+        def usable(candidate: Path) -> bool:
+            if not candidate.is_file() or candidate.suffix.lower() not in {".yaml", ".yml"}:
+                return False
+            if self._cell_lumen_runtime.platform_candidate_configs:
+                try:
+                    # Settings can travel from another computer. A saved Mac
+                    # binding must not displace this Windows build's default.
+                    runtime_for_config(self._cell_lumen_runtime, candidate)
+                except Exception:
+                    return False
+            return True
+
         requested = os.environ.get("CELL_GENESIS_AUTO_CONFIG", "").strip()
         if requested:
             candidate = Path(requested).expanduser().resolve(strict=False)
-            if candidate.is_file() and candidate.suffix.lower() in {".yaml", ".yml"}:
+            if usable(candidate):
                 return candidate
         saved = str(self.settings.value(AUTO_CONFIG_SETTINGS_KEY, "")).strip()
         if saved:
             candidate = Path(saved).expanduser().resolve(strict=False)
-            if candidate.is_file() and candidate.suffix.lower() in {".yaml", ".yml"}:
+            if usable(candidate):
                 return candidate
         return self._cell_lumen_runtime.default_config
 

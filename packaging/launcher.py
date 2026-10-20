@@ -7,6 +7,69 @@ import os
 from pathlib import Path
 import runpy
 import sys
+from contextlib import contextmanager
+
+
+def bundle_roots() -> tuple[Path, ...]:
+    """Code and data may be peers after PyInstaller's macOS relocation."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])).resolve()
+    if sys.platform == "darwin" and base.name == "Frameworks" and base.parent.name == "Contents":
+        return (base, (base.parent / "Resources").resolve())
+    return (base,)
+
+
+def _in_bundle(path: Path) -> bool:
+    resolved = path.resolve()
+    return any(resolved.is_relative_to(base) for base in bundle_roots())
+
+
+def configure_frozen_environment(root: Path) -> None:
+    """Never inherit a developer interpreter or an alternate algorithm in a release.
+
+    User data, output, diagnostics and recovery locations are intentionally kept.
+    PyInstaller's own Qt plugin paths are kept only when they stay in this bundle.
+    """
+    if not getattr(sys, "frozen", False):
+        return
+    for variable in (
+        "CELL_GENESIS_APP_CONTENTS", "CELL_GENESIS_CELL_LUMEN_BINARY",
+        "CELL_GENESIS_CELL_LUMEN_DEFAULT_CONFIG", "CELL_GENESIS_CELL_LUMEN_FALLBACK_CONFIG",
+        "CELL_GENESIS_CELL_LUMEN_INITIAL_PRIOR", "CELLUNIVERSE_CPP_ROOT",
+        "CELL_GENESIS_AUTO_CONFIG", "PYTHONHOME", "PYTHONPATH", "PYTHONOPTIMIZE",
+        "PYTHONUSERBASE", "PYTHONSTARTUP", "PYTHONEXECUTABLE", "VIRTUAL_ENV",
+        "CONDA_PREFIX", "CONDA_DEFAULT_ENV", "IMAGEIO_FFMPEG_EXE",
+    ):
+        os.environ.pop(variable, None)
+    for variable in tuple(os.environ):
+        if variable.startswith("CELL_GENESIS_FINE_TOPOLOGY_") and variable.endswith("_SCRIPT"):
+            os.environ.pop(variable, None)
+    for variable in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML2_IMPORT_PATH"):
+        candidates = os.environ.get(variable, "").split(os.pathsep)
+        retained = [value for value in candidates if value and _in_bundle(Path(value))]
+        if retained:
+            os.environ[variable] = os.pathsep.join(retained)
+        else:
+            os.environ.pop(variable, None)
+    # qtpy must not select an unrelated PySide installation from the shell.
+    os.environ["QT_API"] = "pyqt5"
+    os.environ["PYTHONNOUSERSITE"] = "1"
+    os.environ["CELL_GENESIS_CPP_ROOT"] = str(root)
+    worker = Path(sys.executable).with_name("CellGenesisWorker" + (".exe" if os.name == "nt" else ""))
+    if not worker.is_file():
+        raise RuntimeError("Bundled algorithm worker is missing")
+    os.environ["CELL_GENESIS_ML_PYTHON"] = str(worker)
+    os.environ["CELL_GENESIS_FINE_TOPOLOGY_PYTHON"] = str(worker)
+    os.environ["CELL_GENESIS_FROZEN_WORKER"] = "1"
+    # movie_pipeline also supports a development PATH encoder. Explicitly bind
+    # the shipped encoder here so another computer's PATH cannot change it.
+    import imageio_ffmpeg
+    encoder = Path(imageio_ffmpeg.get_ffmpeg_exe())
+    if not encoder.is_file() or not _in_bundle(encoder):
+        raise RuntimeError("Bundled FFmpeg encoder is missing; external encoders are not used")
+    os.environ["IMAGEIO_FFMPEG_EXE"] = str(encoder)
+    # CELL_GENESIS_APP_CONTENTS identifies the older launcher with helper .apps.
+    # A frozen distribution opens extra workspaces using this executable, not
+    # nonexistent launcher helpers, so do not derive that legacy switch here.
 
 
 def algorithm_root() -> Path:
@@ -79,30 +142,199 @@ def self_test(root: Path) -> dict:
     torch.save({"probe": tensor}, buffer)
     buffer.seek(0)
     torch.load(buffer, map_location="cpu", weights_only=True)
+    origins = {module.__name__: str(Path(module.__file__).resolve())
+               for module in (cv2, np, torch, tifffile, yaml)}
+    if getattr(sys, "frozen", False) and not all(_in_bundle(Path(value)) for value in origins.values()):
+        raise RuntimeError("Scientific modules were loaded outside the application bundle")
     return {"status": "passed", "frozen": bool(getattr(sys, "frozen", False)),
             "executable": sys.executable, "algorithms": str(root),
             "torch": torch.__version__, "numpy": np.__version__,
-            "opencv": cv2.__version__, "yaml": yaml.__version__, "tifffile": tifffile.__version__}
+            "opencv": cv2.__version__, "yaml": yaml.__version__, "tifffile": tifffile.__version__,
+            "module_origins": origins}
+
+
+@contextmanager
+def isolated_gui_preferences(output_parent: Path):
+    """Only the explicit diagnostic command redirects napari's preferences.
+
+    Do not load user plugins, change real preferences or fill the user's cache
+    during a package acceptance probe. Normal application startup is unchanged.
+    """
+    import appdirs
+    import tempfile
+
+    variables = ("NUMBA_CACHE_DIR", "XDG_CACHE_HOME", "NAPARI_CONFIG")
+    previous_environment = {key: os.environ.get(key) for key in variables}
+    names = ("user_cache_dir", "user_config_dir", "user_data_dir", "user_state_dir", "user_log_dir")
+    previous_functions = {name: getattr(appdirs, name) for name in names if hasattr(appdirs, name)}
+    with tempfile.TemporaryDirectory(prefix="studio_gui_preferences_", dir=output_parent) as temporary:
+        directory = Path(temporary)
+        def redirected(name, original):
+            def location(appname=None, *arguments, **keywords):
+                if appname == "napari":
+                    destination = directory / name
+                    destination.mkdir(parents=True, exist_ok=True)
+                    return str(destination)
+                return original(appname, *arguments, **keywords)
+            return location
+        try:
+            os.environ["NUMBA_CACHE_DIR"] = str(directory / "numba")
+            os.environ["XDG_CACHE_HOME"] = str(directory / "cache")
+            os.environ["NAPARI_CONFIG"] = str(directory / "napari-settings.yaml")
+            for name, original in previous_functions.items():
+                setattr(appdirs, name, redirected(name, original))
+            yield directory
+        finally:
+            for name, original in previous_functions.items():
+                setattr(appdirs, name, original)
+            for key, value in previous_environment.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
+def gui_self_test(output_parent: Path) -> dict:
+    with isolated_gui_preferences(output_parent):
+        return _gui_self_test(output_parent)
+
+
+def _gui_self_test(output_parent: Path) -> dict:
+    """Finite, synthetic Qt and napari check; no user data or editor is opened.
+
+    This checks package closure, not real driver rendering or clean-machine
+    acceptance. The caller must enforce a process timeout for native failures.
+    """
+    import csv
+    import io
+    import tempfile
+    from types import SimpleNamespace
+    import numpy as np
+    import napari
+    import qtpy
+    import vispy
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    from celluniverse_napari_app.annotation_metadata import (
+        apply_cell_label, cell_labels_json, parse_cell_labels,
+    )
+    from celluniverse_napari_app.holographic_toggle import HolographicToggle
+    from celluniverse_napari_app.sculpted_buttons import SculptedActionButton
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
+    app.setQuitOnLastWindowClosed(False)
+    original_dpi = vispy.config["dpi"]
+    # A hidden diagnostic canvas has no real screen on an offscreen runner.
+    # Use Vispy's documented DPI option, not a fabricated OS display probe.
+    vispy.config["dpi"] = 96
+    viewer = None
+    widgets = []
+    try:
+        toggle = HolographicToggle(False)
+        toggle.setMotionEnabled(False)
+        button = SculptedActionButton("Auto Detect", tone="purple")
+        button.setMotionEnabled(False)
+        widgets.extend((toggle, button))
+        events = []
+        toggle.toggled.connect(events.append)
+        toggle.click()
+        if not toggle.isChecked() or events != [True]:
+            raise RuntimeError("Bundled switch did not deliver a toggle")
+        if toggle.grab().isNull() or button.grab().isNull():
+            raise RuntimeError("Bundled controls could not paint")
+        # Qt's offscreen/minimal backends do not support QOpenGLWidget. Asking
+        # Vispy to construct that canvas can segfault before Python can report
+        # an error, so distinguish model closure from native canvas acceptance.
+        model_only = app.platformName().lower() in {"offscreen", "minimal"}
+        if model_only:
+            from napari.components import ViewerModel
+            viewer = ViewerModel(ndisplay=2)
+        else:
+            viewer = napari.Viewer(show=False, ndisplay=2)
+        image = viewer.add_image(np.arange(5 * 12 * 12, dtype=np.float32).reshape(5, 12, 12),
+                                 name="Acceptance image", colormap="viridis")
+        points = viewer.add_points(np.array([[2., 4., 6.]], dtype=np.float32),
+                                   name="Acceptance centers", size=2)
+        viewer.dims.set_current_step(0, 2)
+        viewer.dims.ndisplay = 3
+        points.data = np.array([[3., 5., 7.]], dtype=np.float32)
+        app.processEvents(QtCore.QEventLoop.AllEvents, 100)
+        if viewer.dims.ndisplay != 3 or image.data.shape != (5, 12, 12) or not np.array_equal(points.data, [[3., 5., 7.]]):
+            raise RuntimeError("Bundled napari layers did not update")
+
+        cell = SimpleNamespace(frame=1, cell_labels=(), label_pair_id="")
+        labels = ("Extremely Bright Cell", 'Custom, "标签"\n🧬')
+        for label in labels:
+            apply_cell_label([cell], label)
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=("file", "name", "cellLabels"))
+        writer.writeheader()
+        writer.writerow({"file": "t001.tif", "name": "probe", "cellLabels": cell_labels_json(cell)})
+        with tempfile.TemporaryDirectory(prefix="studio_acceptance_", dir=output_parent) as temporary:
+            destination = Path(temporary) / "labels.csv"
+            encoded = buffer.getvalue().encode("utf-8")
+            save = QtCore.QSaveFile(str(destination))
+            if not save.open(QtCore.QIODevice.WriteOnly) or save.write(encoded) != len(encoded) or not save.commit():
+                raise RuntimeError("Bundled Qt atomic CSV save failed: " + save.errorString())
+            with destination.open(newline="", encoding="utf-8-sig") as handle:
+                rows = list(csv.DictReader(handle))
+            if len(rows) != 1 or parse_cell_labels(rows[0]["cellLabels"]) != labels:
+                raise RuntimeError("Unicode CSV label roundtrip changed annotations")
+
+        valid = False
+        if not model_only:
+            context = QtGui.QOpenGLContext()
+            valid = bool(context.create() and context.isValid())
+        return {"schema": "cell_genesis_gui_acceptance_v1", "status": "passed",
+                "frozen": bool(getattr(sys, "frozen", False)), "executable": sys.executable,
+                "qt": QtCore.QT_VERSION_STR, "qt_binding": qtpy.API_NAME,
+                "napari": napari.__version__, "platform_plugin": app.platformName(),
+                "controls": "painted and toggled", "napari_layers": "updated in 2D and 3D",
+                "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
+                "csv_labels": "Unicode codec and QSaveFile roundtrip passed",
+                "opengl_context_created": valid, "gpu_rendering_verified": False,
+                "clean_machine_verified": False,
+                "diagnostic_canvas_dpi": 96,
+                "preferences": "Diagnostic uses temporary napari config and cache beside report; normal startup unchanged",
+                "limitations": ["Synthetic hidden viewer; no real GPU rendering or screenshot comparison",
+                                "CSV check exercises label codec and Qt atomic writer, not full editor export",
+                                "No real dataset, algorithm inference, OS installer, or clean-machine check"]}
+    finally:
+        if viewer is not None:
+            close = getattr(viewer, "close", None)
+            if callable(close):
+                close()
+        for widget in widgets:
+            widget.close()
+            widget.deleteLater()
+        app.processEvents(QtCore.QEventLoop.AllEvents, 100)
+        vispy.config["dpi"] = original_dpi
+
+
+def run_gui_self_test(arguments: list[str]) -> int:
+    if len(arguments) != 3 or arguments[1] != "--report":
+        raise ValueError("Expected --studio-gui-self-test --report PATH")
+    report_path = Path(arguments[2]).expanduser().absolute()
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        report = gui_self_test(report_path.parent)
+    except Exception as exc:
+        report = {"schema": "cell_genesis_gui_acceptance_v1", "status": "failed",
+                  "error_type": type(exc).__name__, "error": str(exc),
+                  "clean_machine_verified": False, "gpu_rendering_verified": False}
+    text = json.dumps(report, indent=2, ensure_ascii=False)
+    report_path.write_text(text + "\n", encoding="utf-8")
+    if sys.stdout is not None:
+        print(text, flush=True)
+    return 0 if report["status"] == "passed" else 1
 
 
 def main() -> int:
     multiprocessing.freeze_support()
     root = algorithm_root()
-    if getattr(sys, "frozen", False):
-        # A packaged app always uses its own payload, never a development checkout.
-        for variable in ("CELL_GENESIS_APP_CONTENTS", "CELL_GENESIS_CELL_LUMEN_BINARY",
-                         "CELL_GENESIS_CELL_LUMEN_DEFAULT_CONFIG", "CELL_GENESIS_CELL_LUMEN_FALLBACK_CONFIG",
-                         "CELL_GENESIS_CELL_LUMEN_INITIAL_PRIOR", "CELLUNIVERSE_CPP_ROOT"):
-            os.environ.pop(variable, None)
-        os.environ["CELL_GENESIS_CPP_ROOT"] = str(root)
-        worker = Path(sys.executable).with_name("CellGenesisWorker" + (".exe" if os.name == "nt" else ""))
-        if not worker.is_file():
-            raise RuntimeError("Bundled algorithm worker is missing")
-        os.environ["CELL_GENESIS_ML_PYTHON"] = str(worker)
-        os.environ["CELL_GENESIS_FINE_TOPOLOGY_PYTHON"] = str(worker)
-        os.environ["CELL_GENESIS_FROZEN_WORKER"] = "1"
-        os.environ["PYTHONNOUSERSITE"] = "1"
+    configure_frozen_environment(root)
     args = sys.argv[1:]
+    if args and args[0] == "--studio-gui-self-test":
+        return run_gui_self_test(args)
     modules = {"--studio-biophysics": "celluniverse_napari_app.biophysics_runner",
                "--studio-biophysics-adapter": "celluniverse_napari_app.biophysics_script_adapter"}
     if args and args[0] in modules:

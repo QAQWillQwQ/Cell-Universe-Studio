@@ -39,6 +39,37 @@ def macho(library, body=b"code"):
 
 
 class StandalonePackagingTests(unittest.TestCase):
+    def test_windows_requires_explicit_native_preset_selection_before_building(self):
+        with patch.object(package.sys, "platform", "win32"), patch.object(package, "check_environment") as check:
+            with self.assertRaisesRegex(RuntimeError, "explicit --platform-candidate"):
+                package.build(Path("unused-output"))
+        check.assert_not_called()
+
+    def test_only_immediate_default_backend_dlls_are_included(self):
+        for name in ("build/opencv_core.dll", "build/tiff.DLL", "build/celluniverse.exe",
+                     "build/standalone_candidate_ledger_audit.exe"):
+            self.assertTrue(dependencies.include_resource(Path(name)), name)
+        for name in ("build/Release/opencv_core.dll", "research/build/opencv_core.dll", "build/runtime.pdb",
+                     "build/opencv_core.lib", "build/CMakeCache.txt", "build/model.pt", "build/._opencv_core.dll"):
+            self.assertFalse(dependencies.include_resource(Path(name)), name)
+
+    def test_default_native_dll_is_required_and_final_bytes_are_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, bundled = Path(directory) / "source", Path(directory) / "bundle"
+            (source / "build").mkdir(parents=True)
+            (bundled / "build").mkdir(parents=True)
+            original = b"MZ" + bytes(100) + b"exact native dependency"
+            (source / "build/opencv_core.dll").write_bytes(original)
+            with self.assertRaisesRegex(RuntimeError, "Missing bundled algorithm resource: build/opencv_core.dll"):
+                package.prepare_artifact(source, bundled)
+            (bundled / "build/opencv_core.dll").write_bytes(original)
+            mapping = package.prepare_artifact(source, bundled)
+            self.assertEqual(package.verify_packaged_payload(source, bundled, mapping), 1)
+            self.assertEqual((source / "build/opencv_core.dll").read_bytes(), original)
+            (bundled / "build/opencv_core.dll").write_bytes(original + b"changed")
+            with self.assertRaisesRegex(RuntimeError, "Bundled resource changed"):
+                package.verify_packaged_payload(source, bundled, mapping)
+
     def test_default_backends_are_required_for_target_platform_and_architecture(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -97,9 +128,14 @@ class StandalonePackagingTests(unittest.TestCase):
             executable = base / "Studio"
             worker = base / ("CellGenesisWorker.exe" if os.name == "nt" else "CellGenesisWorker")
             worker.write_text("placeholder")
+            encoder = base / "imageio_ffmpeg/binaries/ffmpeg"
+            encoder.parent.mkdir(parents=True)
+            encoder.write_text("placeholder")
+            from types import SimpleNamespace
             with patch.object(sys, "frozen", True, create=True), patch.object(sys, "_MEIPASS", str(base), create=True), \
                  patch.object(sys, "executable", str(executable)), patch.object(sys, "argv", [str(executable), "--studio-biophysics-adapter", "--test"]), \
                  patch.dict(os.environ, {"CELL_GENESIS_CELL_LUMEN_BINARY": "/external/backend", "CELL_GENESIS_CPP_ROOT": "/external/cpp"}), \
+                 patch.dict(sys.modules, {"imageio_ffmpeg": SimpleNamespace(get_ffmpeg_exe=lambda: str(encoder))}), \
                  patch.object(launcher.multiprocessing, "freeze_support"), patch.object(launcher.runpy, "run_module") as run:
                 self.assertEqual(launcher.main(), 0)
                 self.assertNotIn("CELL_GENESIS_CELL_LUMEN_BINARY", os.environ)

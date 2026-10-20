@@ -9,6 +9,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy
 ROOT = Path(SPECPATH).parent
 ALGORITHMS = ROOT / "algorithms" / "CellLumen"
 NAME = "Cell Genesis Studio"
+ICON = ROOT / "src/celluniverse_napari_app/resources/CellGenesisStudio.png"
 dependency_spec = importlib.util.spec_from_file_location("studio_runtime_dependencies", ROOT / "packaging/dependencies.py")
 dependency_module = importlib.util.module_from_spec(dependency_spec)
 dependency_spec.loader.exec_module(dependency_module)
@@ -43,6 +44,9 @@ hiddenimports = {"torch", "cv2", "yaml", "imageio_ffmpeg", "scipy.ndimage", "sci
                  "celluniverse_napari_app.biophysics_script_adapter",
                  "PyQt5.QtWebEngineWidgets", "PyQt5.QtOpenGL"}
 hiddenimports.update(runtime_imports)
+# Keep every Studio module, including CLI/plugin entry points not statically
+# imported by the main window. The final bytecode audit rejects omissions.
+hiddenimports.update(collect_submodules("celluniverse_napari_app"))
 for name in ("napari", "vispy", "magicgui", "npe2", "app_model"):
     datas += collect_data_files(name)
     hiddenimports.update(collect_submodules(name, filter=lambda module:
@@ -67,9 +71,16 @@ a = Analysis([str(ROOT / "packaging/launcher.py")], pathex=sorted(search_paths),
                        "panel", "plotly", "bokeh", "altair", "streamlit", "statsmodels",
                        "astropy", "torchvision", "torchaudio", "tensorflow", "tensorboard",
                        "conda", "conda_env", "pip", "pytest"],
+             # Numba's cache locator needs a real source filename. PYZ-only
+             # functions fail at import before any napari canvas can open.
+             module_collection_mode={
+                 "napari.utils.colormaps._accelerated_cmap": "py",
+                 "napari.layers.shapes._accelerated_triangulate_numba": "py",
+             },
              noarchive=False, optimize=0)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=NAME,
+          icon=str(ICON) if ICON.is_file() else None,
           debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
           console=False, disable_windowed_traceback=False,
           argv_emulation=False, target_arch=None, codesign_identity=None)
@@ -81,6 +92,7 @@ if sys.platform == "darwin":
     # unnecessary second full payload alongside the .app on macOS.
     app = BUNDLE(exe, [(Path(worker.name).name, worker.name, "EXECUTABLE")],
                  worker.dependencies, a.binaries, a.datas, name=NAME + ".app",
+                 icon=str(ICON) if ICON.is_file() else None,
                  bundle_identifier="org.celluniverse.CellGenesisStudio",
                  version=os.environ.get("CELL_GENESIS_APP_VERSION", "0.1.1"),
                  info_plist={"CFBundleDisplayName": NAME,

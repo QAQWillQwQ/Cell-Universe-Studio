@@ -4,8 +4,9 @@ import os
 import sys
 import hashlib
 import json
+import platform
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Mapping
 
 from . import paths
@@ -33,10 +34,12 @@ class CellLumenRuntime:
     source: str
     biophysics_config: Path | None = None
     scripts_dir: Path | None = None
+    platform_candidate_configs: tuple[Path, ...] = ()
 
     @property
     def preset_configs(self) -> tuple[Path, ...]:
-        ordered = (self.default_config, self.biophysics_config, self.fallback_config)
+        ordered = (self.default_config, self.biophysics_config, self.fallback_config,
+                   *self.platform_candidate_configs)
         ordered = tuple(path for path in ordered if path is not None)
         return tuple(path for index, path in enumerate(ordered) if path not in ordered[:index])
 
@@ -112,6 +115,72 @@ def runtime_for_config(runtime: CellLumenRuntime, config_path: Path) -> CellLume
 
 def _normalized_path(path: Path) -> Path:
     return path.expanduser().resolve(strict=False)
+
+
+def _selected_platform_runtime(runtime: CellLumenRuntime, cpp_root: Path) -> CellLumenRuntime:
+    """Use only the explicit build selection, never scan arbitrary experiments.
+
+    Historical presets retain their original bindings. A Windows package can
+    instead select separately generated, visibly unverified native candidates.
+    Invalid selection metadata fails closed rather than falling back to a
+    historical executable for another operating system.
+    """
+    receipt_path = cpp_root / "selected_platform_candidate.json"
+    if not receipt_path.is_file():
+        return runtime
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    if receipt.get("schema") != "cell_genesis_selected_platform_candidate_v1":
+        raise ValueError("Unsupported packaged platform selection schema")
+    directory = receipt.get("directory")
+    if not isinstance(directory, str):
+        raise ValueError("Packaged platform selection needs a relative directory")
+    relative = PurePosixPath(directory)
+    if (relative.is_absolute() or "\\" in directory or len(relative.parts) != 2
+            or relative.parts[0] != "runtime" or not relative.name.startswith("platform_")
+            or any(part in (".", "..") for part in directory.split("/"))):
+        raise ValueError("Packaged platform selection escapes the algorithm tree")
+    root = cpp_root.resolve()
+    selected = (root / relative).resolve()
+    if not selected.is_relative_to(root):
+        raise ValueError("Packaged platform selection escapes the algorithm tree")
+    provenance = json.loads((selected / "provenance.json").read_text(encoding="utf-8"))
+    machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(
+        platform.machine().lower(), platform.machine().lower())
+    system = {"win32": "windows", "darwin": "macos"}.get(sys.platform, sys.platform)
+    target = f"{system}_{machine}"
+    if (provenance.get("schema") != "cell_genesis_platform_candidates_v1"
+            or provenance.get("status") != "UNVERIFIED_PLATFORM_CANDIDATE"
+            or provenance.get("production_eligible") is not False
+            or provenance.get("target") != target):
+        raise ValueError("Packaged platform candidate status or target is invalid")
+    candidates: dict[str, Path] = {}
+    for source_name, entry in provenance.get("candidates", {}).items():
+        uri = entry.get("path", "")
+        prefix = "celluniverse://" + relative.as_posix() + "/presets/"
+        if not isinstance(uri, str) or not uri.startswith(prefix):
+            raise ValueError("Packaged platform preset is outside the selected directory")
+        preset_relative = PurePosixPath(uri[len("celluniverse://"):])
+        if "\\" in uri or any(part in (".", "..") for part in uri.split("/")):
+            raise ValueError("Packaged platform preset escapes its selected directory")
+        preset = (root / preset_relative).resolve()
+        if not preset.is_relative_to(selected / "presets") or preset.suffix.lower() not in {".yaml", ".yml"}:
+            raise ValueError("Packaged platform preset escapes its selected directory")
+        if (entry.get("status") != "UNVERIFIED_PLATFORM_CANDIDATE"
+                or hashlib.sha256(preset.read_bytes()).hexdigest() != entry.get("sha256")):
+            raise ValueError("Packaged platform preset hash or status is invalid")
+        document = read_document(preset)
+        metadata = document.get("platform_candidate", {})
+        if (metadata.get("target") != target or metadata.get("production_eligible") is not False
+                or metadata.get("status") != "UNVERIFIED_PLATFORM_CANDIDATE"):
+            raise ValueError("Packaged YAML lost its unverified platform status")
+        candidates[source_name] = preset
+    default = candidates.get(receipt.get("default_source_preset"))
+    if default is None:
+        raise ValueError("Packaged platform selection has no valid default preset")
+    return replace(runtime, default_config=default, fallback_config=default,
+                   biophysics_config=None, initial_prior=None,
+                   source="unverified selected platform candidate",
+                   platform_candidate_configs=tuple(candidates.values()))
 
 
 def _runtime_from_app_contents(contents: Path) -> CellLumenRuntime:
@@ -193,7 +262,7 @@ def discover_cell_lumen_runtime(
         )
 
     if getattr(sys, "frozen", False):
-        return runtime
+        return _selected_platform_runtime(runtime, runtime.binary.parent.parent)
 
     replacements: dict[str, object] = {}
     path_overrides = {

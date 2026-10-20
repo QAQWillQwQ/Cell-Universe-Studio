@@ -42,7 +42,11 @@ def include_resource(relative: Path, candidate: Path | None = None) -> bool:
         return candidate is not None and relative.is_relative_to(candidate)
     default_backend = len(parts) == 2 and parts[0] == "build" and relative.name in {
         "celluniverse", "celluniverse.exe", "standalone_candidate_ledger_audit", "standalone_candidate_ledger_audit.exe"}
-    return "build" not in parts or default_backend
+    # Windows native targets need their exact app-local OpenCV/TIFF closure.
+    # Keep only the staged immediate DLL siblings, not CMake/Release trees or
+    # unrelated build artifacts. PyInstaller preserves this relative directory.
+    default_native_dll = len(parts) == 2 and parts[0] == "build" and relative.suffix.lower() == ".dll"
+    return "build" not in parts or default_backend or default_native_dll
 
 
 def imports(path: Path) -> tuple[set[str], set[str]]:

@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import subprocess
 import struct
 import sys
@@ -30,6 +31,12 @@ _dependencies_spec.loader.exec_module(_dependencies)
 _setup_spec = importlib.util.spec_from_file_location("studio_packaging_setup", ROOT / "scripts/setup_standalone.py")
 _setup = importlib.util.module_from_spec(_setup_spec)
 _setup_spec.loader.exec_module(_setup)
+_workspace_spec = importlib.util.spec_from_file_location("studio_build_workspace", ROOT / "packaging/build_workspace.py")
+_workspace = importlib.util.module_from_spec(_workspace_spec)
+_workspace_spec.loader.exec_module(_workspace)
+_snapshot_spec = importlib.util.spec_from_file_location("studio_source_snapshot", ROOT / "packaging/source_snapshot.py")
+_snapshot = importlib.util.module_from_spec(_snapshot_spec)
+_snapshot_spec.loader.exec_module(_snapshot)
 PACKAGE_SCHEMAS = {"native_neural_package_actual_views_v3", "cell_lumen_selection_package_v1"}
 
 
@@ -370,14 +377,15 @@ def inventory_dependencies() -> list[dict]:
                    for dist in importlib.metadata.distributions()], key=lambda row: row["name"].lower())
 
 
-def check_environment() -> dict:
+def check_environment(environment: dict | None = None) -> dict:
     modules = ("PyInstaller", "napari", "PyQt5.QtWebEngineWidgets", "torch", "cv2", "numpy", "yaml",
                "scipy.ndimage", "scipy.spatial", "scipy.optimize", "scipy.fft", "tifffile", "imageio_ffmpeg")
     errors = []
     if sys.version_info < (3, 11):
         errors.append("Python 3.11 or later is required by the frozen G2 runtime")
     for module in modules:
-        probe = subprocess.run([sys.executable, "-c", f"import {module}"], capture_output=True, text=True)
+        probe = subprocess.run([sys.executable, "-c", f"import {module}"], capture_output=True, text=True,
+                               env=environment, timeout=120)
         if probe.returncode:
             errors.append(f"{module}: {probe.stderr.strip().splitlines()[-1] if probe.stderr.strip() else 'import failed'}")
     return {"python": sys.executable, "version": sys.version, "errors": errors}
@@ -394,7 +402,18 @@ def artifact_paths(destination: Path) -> tuple[Path, Path, Path]:
 def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path | None = None) -> dict:
     if sys.platform not in {"darwin", "win32"}:
         raise RuntimeError("Build on native macOS or Windows; cross compilation is not supported")
-    environment_check = check_environment()
+    if sys.platform == "win32" and platform_candidate is None:
+        raise RuntimeError("Windows needs an explicit --platform-candidate generated from its native EXEs; historical Mac bindings are not a Windows release.")
+    output = output.expanduser().resolve()
+    installed = (ROOT / "Dist").resolve()
+    if output == installed or output.is_relative_to(installed) or installed.is_relative_to(output):
+        raise RuntimeError("Prepare outside Dist; the installed app must stay intact")
+    destination = output / "dist"
+    if not prepare_only and destination.exists() and any(destination.iterdir()):
+        raise RuntimeError("Build destination already contains files. Choose a fresh --output; existing apps were not changed.")
+    workspace = _workspace.workspace_plan(output, prepare_only=prepare_only)
+    build_environment = _workspace.build_environment(workspace)
+    environment_check = check_environment(build_environment)
     if environment_check["errors"]:
         raise RuntimeError("The packaging interpreter must contain every dependency:\n" + "\n".join(environment_check["errors"]))
     source = ROOT / "algorithms/CellLumen"
@@ -403,20 +422,30 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
         if not (source / directory).is_dir():
             raise RuntimeError(f"Missing vendored algorithm directory: {directory}")
     default_native = validate_default_backends(source)
-    output = output.resolve()
-    installed = (ROOT / "Dist").resolve()
-    if output == installed or output.is_relative_to(installed) or installed.is_relative_to(output):
-        raise RuntimeError("Prepare outside Dist; the installed app must stay intact")
-    destination = output / "dist"
+    (output / "package_report.json").write_text(json.dumps({
+        "schema": "cell_genesis_package_candidate_v1", "status": "building",
+        "production_eligible": False, "artifact": str(artifact_paths(destination)[0]),
+    }, indent=2) + "\n", encoding="utf-8")
+    input_record = output / "build_source_snapshot.json"
+    if prepare_only and input_record.is_file():
+        provenance = json.loads(input_record.read_text(encoding="utf-8"))
+        _snapshot.verify_unchanged(ROOT, provenance)
+    else:
+        # For old outputs, never pretend that a snapshot taken now was observed
+        # before their build. Their actual bytecode still must match below.
+        provenance = _snapshot.capture(ROOT, captured_before_freeze=not prepare_only)
+        if not prepare_only:
+            input_record.write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
     if not prepare_only:
-        build_environment = dict(os.environ)
         build_environment.pop("CELL_GENESIS_PACKAGE_PLATFORM_CANDIDATE", None)
         if selected is not None:
             build_environment["CELL_GENESIS_PACKAGE_PLATFORM_CANDIDATE"] = str(source / selected)
         subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                         "--distpath", str(destination), "--workpath", str(output / "work"),
                         str(ROOT / "packaging/studio.spec")], cwd=ROOT, env=build_environment, check=True)
+    source_unchanged = _snapshot.verify_unchanged(ROOT, provenance)
     bundle, resources, worker = artifact_paths(destination)
+    python_source_audit = _snapshot.verify_frozen_python(bundle, ROOT)
     # PyInstaller relocates resources into Resources and links Frameworks entries.
     if sys.platform == "darwin" and not resources.is_dir():
         resources = bundle / "Contents/Resources/algorithms/CellLumen"
@@ -456,28 +485,67 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
             target.write_bytes(index.read_bytes())
             index.unlink()
             index.symlink_to(os.path.relpath(target, index.parent))
+    if selected is not None:
+        selection = {"schema": "cell_genesis_selected_platform_candidate_v1",
+                     "directory": selected.as_posix(),
+                     "default_source_preset": "Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml"}
+        # This is an explicit build choice, not permission to enable whichever
+        # experimental folder happens to be present on a developer machine.
+        selection_root = (bundle / "Contents/Resources/algorithms/CellLumen") if sys.platform == "darwin" else resources
+        selection_root.mkdir(parents=True, exist_ok=True)
+        receipt = selection_root / "selected_platform_candidate.json"
+        receipt.write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
+        if sys.platform == "darwin" and resources != selection_root:
+            link = resources / receipt.name
+            if not link.exists():
+                link.symlink_to(os.path.relpath(receipt, link.parent))
     licenses = inventory_dependencies()
-    (bundle / ("Contents/Resources" if sys.platform == "darwin" else "_internal") / "python_dependencies.json").write_text(
+    metadata_root = bundle / ("Contents/Resources" if sys.platform == "darwin" else "_internal")
+    (metadata_root / "python_dependencies.json").write_text(
         json.dumps(licenses, indent=2) + "\n", encoding="utf-8")
+    (metadata_root / "source_snapshot.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+    (metadata_root / "frozen_python_source.json").write_text(json.dumps(python_source_audit, indent=2) + "\n", encoding="utf-8")
     native_audit = audit_macos_dependencies(bundle) if sys.platform == "darwin" else {
         "errors": [], "note": "Windows dependency closure requires the clean runner smoke and native detection tests."}
     if native_audit["errors"]:
         raise RuntimeError("External native dependencies remain:\n" + "\n".join(native_audit["errors"][:30]))
+    compatibility = None
+    if sys.platform == "darwin":
+        compatibility_spec = importlib.util.spec_from_file_location("studio_macos_compatibility", ROOT / "packaging/macos_compatibility.py")
+        compatibility_module = importlib.util.module_from_spec(compatibility_spec)
+        compatibility_spec.loader.exec_module(compatibility_module)
+        compatibility = compatibility_module.audit_bundle(bundle)
+        if compatibility["errors"] or not compatibility["minimum_system_version"]:
+            raise RuntimeError("macOS compatibility audit failed: " + repr(compatibility))
+        plist_path = bundle / "Contents/Info.plist"
+        document = plistlib.loads(plist_path.read_bytes())
+        document["LSMinimumSystemVersion"] = compatibility["minimum_system_version"]
+        plist_path.write_bytes(plistlib.dumps(document))
+        (metadata_root / "macos_compatibility.json").write_text(json.dumps(compatibility, indent=2) + "\n", encoding="utf-8")
     # Local candidate only. Developer ID or App Store signing happens later.
     verified_resources = seal_candidate(bundle, source, resources, mapping, platform_candidate=platform_candidate)
     report_path = output / "frozen_self_test.json"
-    environment = {key: value for key, value in os.environ.items()
+    environment = {key: value for key, value in build_environment.items()
                    if key not in {"PYTHONPATH", "PYTHONHOME", "CONDA_PREFIX", "VIRTUAL_ENV", "CELL_GENESIS_CPP_ROOT", "CELL_GENESIS_ML_PYTHON"}}
     environment["PYTHONNOUSERSITE"] = "1"
     subprocess.run([str(worker), "--studio-self-test", "--report", str(report_path)],
                    env=environment, check=True, timeout=180)
+    gui_report_path = output / "frozen_gui_self_test.json"
+    gui_environment = {**environment, "QT_QPA_PLATFORM": "offscreen"}
+    subprocess.run([str(worker), "--studio-gui-self-test", "--report", str(gui_report_path)],
+                   env=gui_environment, check=True, timeout=180)
     result = {"schema": "cell_genesis_package_candidate_v1", "artifact": str(bundle),
+              "status": "completed",
               "platform": sys.platform, "machine": platform.machine(),
+              "macos_compatibility": compatibility,
+              "workspace": workspace, "source_snapshot_files": len(provenance["files"]),
+              "source_inputs": source_unchanged, "frozen_python_source": python_source_audit,
               "production_eligible": False, "native_dependencies": native_audit,
               "default_native_backends": default_native,
               "relocated_artifacts": len(mapping["files"]),
               "final_resource_hashes_verified": verified_resources,
               "self_test": json.loads(report_path.read_text(encoding="utf-8")),
+              "gui_self_test": json.loads(gui_report_path.read_text(encoding="utf-8")),
               "pending": ["All preset detection and replay checks on clean macOS and Windows",
                           "Distribution license approval including Qt and model rights",
                           "Real distribution signing and platform submission review",
@@ -491,8 +559,13 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=ROOT / "output/standalone")
     parser.add_argument("--prepare-existing", action="store_true", help="Finalize an existing PyInstaller output; no rebuild")
     parser.add_argument("--check-environment", action="store_true", help="Check a single interpreter has GUI, ML and packaging dependencies")
+    parser.add_argument("--plan", action="store_true", help="Read only disk estimate; no imports, build or files created")
     parser.add_argument("--platform-candidate", type=Path, help="Explicit runtime/platform_* experiment to include; all are excluded by default")
     args = parser.parse_args()
+    if args.plan:
+        result = _workspace.workspace_plan(args.output, prepare_only=args.prepare_existing)
+        print(json.dumps(result, indent=2))
+        return 0 if result["space_ok"] else 1
     if args.check_environment:
         result = check_environment()
         print(json.dumps(result, indent=2))

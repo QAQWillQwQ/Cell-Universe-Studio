@@ -2,10 +2,20 @@ name: Standalone candidates
 
 on:
   workflow_dispatch:
+    inputs:
+      windows_acceptance_manifest:
+        description: "Optional tracked JSON with hashed Windows TIFF and reference CSV cases; no fixtures means scientific acceptance stays pending"
+        required: false
+        type: string
+        default: ""
   pull_request:
     paths:
       - "packaging/**"
       - "scripts/package_studio.py"
+      - "scripts/prepare_platform_presets.py"
+      - "scripts/verify_packaged_detection.py"
+      - "scripts/native_portability_smoke.py"
+      - "tests/test_windows_distribution.py"
       - "native/**"
       - "algorithms/**"
       - "pyproject.toml"
@@ -17,6 +27,10 @@ permissions:
 jobs:
   packaging-tests:
     runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src:${{ github.workspace }}/tests
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,8 +38,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install PyYAML
+      - run: python -m pip install PyYAML pytest
       - run: python -B -m unittest discover -s tests -p test_standalone_packaging.py -v
+      - run: python -B -m unittest discover -s tests -p test_windows_distribution.py -v
+      - run: python -B -m unittest discover -s tests -p test_frozen_distribution_acceptance.py -v
+      - run: python -B -m unittest discover -s tests -p test_selected_platform_presets.py -v
+      - run: python -B -m unittest discover -s tests -p test_macos_compatibility.py -v
+      - run: python -B -m unittest discover -s tests -p test_source_snapshot.py -v
+      - run: python -B -m pytest tests/test_packaging_workspace.py -q
 
   candidate:
     if: github.event_name == 'workflow_dispatch'
@@ -45,8 +65,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install CPU ML runtime on Windows
+        if: runner.os == 'Windows'
+        # Avoid accidentally packaging multiple GB of unused CUDA libraries.
+        run: python -m pip install "torch>=2.5,<3" --index-url https://download.pytorch.org/whl/cpu
       - name: Install GUI, ML and build dependencies in one environment
-        run: python -m pip install -e ".[g2,packaging]" imageio-ffmpeg
+        run: python -m pip install -e ".[g2,packaging]"
       - name: Install native libraries on macOS
         if: runner.os == 'macOS'
         run: brew install opencv libomp
@@ -56,6 +80,7 @@ jobs:
         run: |
           & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install opencv4[core,tiff]:x64-windows
           if ($LASTEXITCODE -ne 0) { throw "vcpkg failed" }
+          "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Configure native backend on macOS
         if: runner.os == 'macOS'
         run: cmake -S native -B output/native -DCMAKE_BUILD_TYPE=Release -DCELLUNIVERSE_CPP_ROOT="$PWD/algorithms/CellLumen"
@@ -63,7 +88,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cmake -S native -B output/native -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" "-DCELLUNIVERSE_CPP_ROOT=$pwd/algorithms/CellLumen"
+          cmake -S native -B output/native -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" "-DCELLUNIVERSE_CPP_ROOT=$pwd/algorithms/CellLumen" -DVCPKG_APPLOCAL_DEPS=ON
           if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
       - name: Build native default backends
         run: cmake --build output/native --config Release --parallel 2
@@ -80,8 +105,24 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force algorithms/CellLumen/build
           Copy-Item output/native/Release/celluniverse.exe,output/native/Release/standalone_candidate_ledger_audit.exe algorithms/CellLumen/build/
-          # PyInstaller finds OpenCV runtime DLLs through this process PATH.
-          "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          # Keep the actual app-local OpenCV/TIFF closure beside both EXEs.
+          $nativeDlls = @(Get-ChildItem output/native/Release -Filter *.dll -File)
+          if (!$nativeDlls.Count) { throw "vcpkg app-local runtime DLLs are missing" }
+          $nativeDlls | Copy-Item -Destination algorithms/CellLumen/build/
+      - name: Prepare explicit experimental Windows preset copies
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("scripts").resolve()))
+          from prepare_platform_presets import prepare
+          root = Path("algorithms/CellLumen").resolve()
+          report = prepare(root, root / "build/celluniverse.exe", root / "build/standalone_candidate_ledger_audit.exe")
+          Path("output/native-platform.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
+              stream.write("WINDOWS_PLATFORM_CANDIDATE=" + report["directory"] + "\n")
+              stream.write("WINDOWS_PLATFORM_RELATIVE=" + Path(report["directory"]).relative_to(root).as_posix() + "\n")
       - name: Test Unicode paths and native detection I/O
         shell: python
         run: |
@@ -97,7 +138,36 @@ jobs:
       - name: Verify packaging interpreter
         run: python scripts/package_studio.py --check-environment
       - name: Build standalone candidate and run bundled runtime probe
-        run: python scripts/package_studio.py --output output/standalone
+        shell: python
+        run: |
+          import os, subprocess, sys
+          command = [sys.executable, "scripts/package_studio.py", "--output", "output/standalone"]
+          if os.name == "nt":
+              command += ["--platform-candidate", os.environ["WINDOWS_PLATFORM_CANDIDATE"]]
+          subprocess.run(command, check=True)
+      - name: Test Windows runtime without developer PATH
+        if: runner.os == 'Windows'
+        env:
+          ACCEPTANCE_MANIFEST: ${{ inputs.windows_acceptance_manifest }}
+        shell: python
+        run: |
+          import os, subprocess, sys
+          from pathlib import Path
+          command = [sys.executable, "packaging/windows/verify_candidate.py",
+              "--bundle", "output/standalone/dist/Cell Genesis Studio",
+              "--candidate-relative", os.environ["WINDOWS_PLATFORM_RELATIVE"],
+              "--output", "output/windows-runtime-probe"]
+          requested = os.environ.get("ACCEPTANCE_MANIFEST", "").strip()
+          if requested:
+              path = Path(requested).resolve(strict=True)
+              root = Path.cwd().resolve()
+              if not path.is_relative_to(root) or not path.is_file():
+                  raise ValueError("Acceptance manifest must be a file inside this checkout")
+              tracked = subprocess.check_output(["git", "ls-files", "--", str(path.relative_to(root))], text=True).strip()
+              if not tracked:
+                  raise ValueError("Acceptance manifest must be tracked, not an arbitrary local input")
+              command += ["--acceptance-manifest", str(path)]
+          subprocess.run(command, check=True)
       - name: Preserve package evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -106,8 +176,11 @@ jobs:
           path: |
             output/standalone/package_report.json
             output/standalone/frozen_self_test.json
+            output/standalone/frozen_gui_self_test.json
             output/standalone/work/**/*.txt
             output/native-smoke/**/receipt.json
+            output/native-platform.json
+            output/windows-runtime-probe/**
             output/native/Testing/Temporary/LastTest.log
           if-no-files-found: warn
       - name: Preserve candidate for platform testing
