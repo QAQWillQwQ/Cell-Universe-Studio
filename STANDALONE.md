@@ -48,6 +48,14 @@ Auto Detect run must still complete on the target machine.
 
 ## Windows developer setup
 
+For the Windows 11 x64 local build, after pulling **this Studio repository**,
+double click **`Build Studio Windows.cmd`**. The complete instructions, storage
+requirements, dependency setup and test limitations are in
+[Windows packaging](packaging/windows/README.md#double-click-build-on-windows-11-x64).
+After a successful build, **`Run Studio Windows.cmd`** opens that checked app.
+No parent CellUniverse repository is required. These helpers do not pull Git or
+replace `Dist`; save work before closing any previously running app.
+
 Use a Python 3.11+ x64 environment and a matching C++ toolchain. From PowerShell:
 
 ```powershell

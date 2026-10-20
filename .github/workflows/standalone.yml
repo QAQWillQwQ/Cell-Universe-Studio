@@ -15,10 +15,14 @@ on:
       - "scripts/prepare_platform_presets.py"
       - "scripts/verify_packaged_detection.py"
       - "scripts/native_portability_smoke.py"
+      - "scripts/*windows*"
+      - "*Windows.cmd"
+      - "tests/test_windows_build.py"
       - "tests/test_windows_distribution.py"
       - "native/**"
       - "algorithms/**"
       - "pyproject.toml"
+      - ".gitattributes"
       - ".github/workflows/standalone.yml"
 
 permissions:
@@ -41,6 +45,7 @@ jobs:
       - run: python -m pip install PyYAML pytest
       - run: python -B -m unittest discover -s tests -p test_standalone_packaging.py -v
       - run: python -B -m unittest discover -s tests -p test_windows_distribution.py -v
+      - run: python -B -m unittest discover -s tests -p test_windows_build.py -v
       - run: python -B -m unittest discover -s tests -p test_frozen_distribution_acceptance.py -v
       - run: python -B -m unittest discover -s tests -p test_selected_platform_presets.py -v
       - run: python -B -m unittest discover -s tests -p test_macos_compatibility.py -v
