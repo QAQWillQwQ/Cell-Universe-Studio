@@ -136,13 +136,23 @@ cd /Users/wangyiding/CellUniverse/Cell_Genesis_Studio
 PYTHONPATH=src python3 -m celluniverse_napari_app.local_app
 ```
 
-Build a clickable macOS app bundle:
+The installed self contained macOS app opens from the stable path:
+
+```bash
+open "Dist/Cell Genesis Studio.app"
+```
+
+Use `scripts/package_studio.py --output <fresh-build-folder>` with the documented
+GUI, ML and packaging dependencies to prepare a standalone candidate outside
+`Dist`. Verify it, replace the fixed installed path while every editor is closed,
+then remove duplicate executable bundles. Do not pin dated candidates in the Dock.
+
+Legacy developer launcher only (requires an external Python environment):
 
 ```bash
 cd /Users/wangyiding/CellUniverse/Cell_Genesis_Studio
 chmod +x scripts/build_macos_app.sh
-scripts/build_macos_app.sh
-open "Dist/Cell Genesis Studio.app"
+CELL_GENESIS_BUNDLE_DIR="$PWD/output/developer-launcher/Cell Genesis Studio.app" scripts/build_macos_app.sh
 ```
 
 If the app should always use a specific Python interpreter, set `CELLUNIVERSE_PYTHON` before opening it from Terminal:
@@ -151,8 +161,7 @@ If the app should always use a specific Python interpreter, set `CELLUNIVERSE_PY
 cd /Users/wangyiding/CellUniverse/Cell_Genesis_Studio
 conda activate napari
 export CELLUNIVERSE_PYTHON="$(which python)"
-scripts/build_macos_app.sh
-open "Dist/Cell Genesis Studio.app"
+CELL_GENESIS_BUNDLE_DIR="$PWD/output/developer-launcher/Cell Genesis Studio.app" scripts/build_macos_app.sh
 ```
 
 The Finder launched app writes its runtime log to:
@@ -257,13 +266,13 @@ celluniverse-review review --frame 168 --run "/Volumes/T9/🦠Cell Universe/🟣
 The installed app has one stable path: `Dist/Cell Genesis Studio.app`. Keep this
 app pinned in the Dock, not an app from `output/builds`.
 
-Normal builds are prepared in `output/builds`, verified, then published to the
-stable path. An explicit `CELL_GENESIS_BUNDLE_DIR` produces a staging build only.
+Self contained candidates are prepared outside `Dist`, verified, then moved to
+the stable path. Keep only one installed full app, not an external-drive symlink.
+An explicit `CELL_GENESIS_BUNDLE_DIR` produces a legacy development staging build only.
 Publishing refuses to proceed while Studio is running; it never stops an editor.
-Save your work and quit all Studio windows, then double click
-`Update Cell Genesis Studio.command` to publish the newest signed build matching
-the current Python source. This also refreshes the Dock bookmark and removes old
-Studio app copies after successful installation. Unique historical source is
+The old `Update Cell Genesis Studio.command` publishes legacy launcher builds;
+it now refuses to replace an installed self contained app with a launcher that
+depends on external Python. It is not the standalone updater. Unique historical source is
 archived under `output/install-records`, without preserving old executable apps.
 Installation evidence and a backup of the Dock preferences are kept there too.
 

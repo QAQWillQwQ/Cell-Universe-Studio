@@ -23,6 +23,19 @@ class LatestAppTests(unittest.TestCase):
         (bundle / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': app_id}))
         return bundle
 
+    def test_legacy_publisher_cannot_replace_a_self_contained_app(self):
+        target = self.bundle('Dist', self.target.name)
+        worker = target / 'Contents/MacOS/CellGenesisWorker'
+        worker.parent.mkdir()
+        worker.write_bytes(b'installed standalone worker')
+        with (patch.object(publisher, 'select_build') as select,
+              patch.object(publisher.installer, 'install') as install):
+            with self.assertRaisesRegex(RuntimeError, 'legacy launcher publisher'):
+                publisher.publish(self.root)
+        select.assert_not_called()
+        install.assert_not_called()
+        self.assertEqual(worker.read_bytes(), b'installed standalone worker')
+
     def test_only_studio_top_level_bundles_are_cleanup_targets(self):
         target = self.bundle('Dist', self.target.name)
         old = self.bundle('output/builds')

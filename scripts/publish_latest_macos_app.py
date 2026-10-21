@@ -154,6 +154,12 @@ def finish_publication(root, target, stamp):
 
 def publish(root=ROOT):
     target = root / 'Dist' / 'Cell Genesis Studio.app'
+    if (target / 'Contents/MacOS/CellGenesisWorker').is_file():
+        raise RuntimeError(
+            'Dist contains the self contained Studio app. This legacy launcher publisher '
+            'cannot replace it with a build needing external Python. Prepare a standalone '
+            'candidate with scripts/package_studio.py and verify it before replacing Dist.'
+        )
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:8]
     # Repeated clicks after successful installation should not require the
     # staging copy that cleanup intentionally removed.
