@@ -47,6 +47,27 @@ idle animations or graphics effects on the 3D canvas. The same reduced motion
 environment setting disables switch motion. The design notice ships beside the
 button notice as `UiverseHolographicToggle.txt`.
 
+## Loading indicators
+
+Loading dialogs use a shared native Qt animation based on andrew-manzyk's
+Uiverse orb. This version is a CPU reconstruction, not a pixel-identical browser
+render. The original HTML/CSS is retained in `resources/loader/orb.html`; its
+polygon motion, negative delays, mask blur/contrast changes and six-second hue
+cycle are preserved. The renderer and fidelity limits are recorded in the
+bundled metadata and `resources/notices/UiverseOrbLoader.txt`.
+
+The app plays 360 transparent PNG frames at a target 60 fps, sharing one clock
+and a 12-frame decoded cache (about 7.7 MB). It does not start Chromium, build an
+OpenGL surface or rerender TIFF data for this effect. Hidden loaders stop
+requesting frames. The moving bar is indeterminate when a job has no measured
+total; numeric percentages are shown only for an actual bounded progress range.
+Existing stage messages, logs and cancellation remain part of the loading UI.
+
+Qt paints on the GUI thread. A synchronous layer import or GPU upload can pause
+the animation briefly; the animation is not a promise that those operations are
+asynchronous. Frame selection uses elapsed time, so it resumes at the current
+phase rather than replaying a backlog of missed frames.
+
 ## Editing imported lineage CSVs
 
 Choose annotations can load multiple CSVs without removing earlier imports. Each

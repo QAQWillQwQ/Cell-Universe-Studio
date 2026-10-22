@@ -24,6 +24,7 @@ from .native_glass import (
     set_native_glass_state,
 )
 from .ui_activity import ui_activity_monitor
+from .loading_indicators import LoadingIndicator
 
 
 DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
@@ -1227,6 +1228,18 @@ class DatasetCard(NativeGlassDatasetCard):
         self.preview_label.setAlignment(QtCore.Qt.AlignCenter)
         self.preview_label.setWordWrap(True)
         self.preview_stack.addWidget(self.preview_label)
+        self.preview_loading = LoadingIndicator(self.preview_label, compact=True)
+        self.preview_loading.setMaximumWidth(220)
+        loading_layout = QtWidgets.QVBoxLayout(self.preview_label)
+        loading_layout.addStretch(1)
+        loading_layout.addWidget(self.preview_loading, 0, QtCore.Qt.AlignCenter)
+        loading_layout.addStretch(1)
+        self._preview_pending = False
+        self._preview_animation_enabled = True
+        self._preview_loading_timer = QtCore.QTimer(self)
+        self._preview_loading_timer.setSingleShot(True)
+        self._preview_loading_timer.setInterval(120)
+        self._preview_loading_timer.timeout.connect(self._show_preview_loading)
 
         self.lost_widget = QtWidgets.QWidget()
         lost_layout = QtWidgets.QVBoxLayout(self.lost_widget)
@@ -1333,7 +1346,8 @@ class DatasetCard(NativeGlassDatasetCard):
         self.path_available = None
         self.preview_stack.setCurrentWidget(self.preview_label)
         self.title_label.setVisible(True)
-        self.preview_label.setText("Checking local dataset…")
+        self.preview_label.setText("")
+        self._set_preview_loading(True, "Checking local dataset…")
         self.preview_host.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, False)
         self.setCursor(QtCore.Qt.ArrowCursor)
         self.title_label.raise_()
@@ -1347,6 +1361,7 @@ class DatasetCard(NativeGlassDatasetCard):
         self.title_label.raise_()
 
     def set_path_missing(self, reason: str = MISSING_DATASET_HINT) -> None:
+        self._set_preview_loading(False)
         self.path_available = False
         self.lost_label.setText(reason)
         self.preview_stack.setCurrentWidget(self.lost_widget)
@@ -1372,9 +1387,11 @@ class DatasetCard(NativeGlassDatasetCard):
     def set_generating(self) -> None:
         self.set_path_available()
         if self.movie is None:
-            self.preview_label.setText("Generating preview…")
+            self.preview_label.setText("")
+            self._set_preview_loading(True, "Generating preview…")
 
     def set_preview(self, path: Path, *, start: bool) -> None:
+        self._set_preview_loading(False)
         if self.movie is not None:
             self.movie.stop()
             self.movie.deleteLater()
@@ -1392,10 +1409,14 @@ class DatasetCard(NativeGlassDatasetCard):
         self.title_label.raise_()
 
     def set_preview_error(self) -> None:
+        self._set_preview_loading(False)
         if self.preview_stack.currentWidget() is self.preview_label:
             self.preview_label.setText("Preview unavailable\nClick to open the dataset")
 
     def set_animation_running(self, running: bool) -> None:
+        self._preview_animation_enabled = bool(running)
+        if self._preview_pending:
+            self._set_preview_loading(True)
         if self.movie is None:
             return
         if running:
@@ -1405,6 +1426,21 @@ class DatasetCard(NativeGlassDatasetCard):
                 self.movie.start()
         elif self.movie.state() == QtGui.QMovie.Running:
             self.movie.setPaused(True)
+
+    def _set_preview_loading(self, active, text=""):
+        self._preview_pending = bool(active)
+        self._preview_loading_timer.stop()
+        self.preview_loading.setBusy(False)
+        if text:
+            self.preview_loading.setLabelText(text)
+            self.preview_label.setAccessibleName(text)
+        if active and self._preview_animation_enabled:
+            self._preview_loading_timer.start()
+
+    def _show_preview_loading(self):
+        if self._preview_pending and self._preview_animation_enabled:
+            self.preview_loading.setRange(0, 0)
+            self.preview_loading.setBusy(True)
 
 
 class DatasetGroupCard(NativeGlassDatasetCard):
@@ -1426,6 +1462,9 @@ class DatasetGroupCard(NativeGlassDatasetCard):
         self.preview_sequences = sequences[:1] if record.source_root else sequences
         self.movies: dict[str, QtGui.QMovie] = {}
         self.preview_labels: dict[str, QtWidgets.QLabel] = {}
+        self.preview_loading = {}
+        self._preview_pending = set()
+        self._preview_animation_enabled = True
         self.setObjectName("DatasetCard")
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setMinimumSize(420, 270)
@@ -1457,6 +1496,24 @@ class DatasetGroupCard(NativeGlassDatasetCard):
             tile_layout.addWidget(badge, 0)
             preview_layout.addWidget(tile, 1)
             self.preview_labels[sequence.dataset_id] = label
+            indicator = LoadingIndicator(label, compact=True)
+            indicator.setMaximumWidth(220)
+            indicator.setLabelText("Checking local dataset…")
+            label.setText("")
+            label.setAccessibleName("Checking local dataset…")
+            busy_layout = QtWidgets.QVBoxLayout(label)
+            busy_layout.addStretch(1)
+            busy_layout.addWidget(indicator, 0, QtCore.Qt.AlignCenter)
+            busy_layout.addStretch(1)
+            self.preview_loading[sequence.dataset_id] = indicator
+        self._preview_loading_timer = QtCore.QTimer(self)
+        self._preview_loading_timer.setSingleShot(True)
+        self._preview_loading_timer.setInterval(120)
+        self._preview_loading_timer.timeout.connect(self._show_preview_loading)
+        for sequence in self.preview_sequences:
+            self._preview_pending.add(sequence.dataset_id)
+        if self._preview_pending:
+            self._preview_loading_timer.start()
         layout.addWidget(host, 1)
         self.title_label = DatasetGlassTitle(" ".join(record.title.split()), host)
         if self.preview_sequences:
@@ -1516,9 +1573,11 @@ class DatasetGroupCard(NativeGlassDatasetCard):
             page.remove_dataset(self.record.dataset_id)
 
     def set_generating(self, sequence: DatasetRecord) -> None:
-        self.preview_labels[sequence.dataset_id].setText("Generating preview…")
+        self.preview_labels[sequence.dataset_id].setText("")
+        self._set_preview_loading(sequence, True, "Generating preview…")
 
     def set_preview(self, sequence: DatasetRecord, path: Path, *, start: bool) -> None:
+        self._set_preview_loading(sequence, False)
         old = self.movies.pop(sequence.dataset_id, None)
         if old is not None:
             old.stop()
@@ -1544,14 +1603,22 @@ class DatasetGroupCard(NativeGlassDatasetCard):
         self.preview_labels[sequence.dataset_id].clear()
 
     def set_missing(self, sequence: DatasetRecord, reason: str) -> None:
+        self._set_preview_loading(sequence, False)
         self.preview_labels[sequence.dataset_id].setText(reason)
         self.title_label.raise_()
 
     def set_error(self, sequence: DatasetRecord) -> None:
+        self._set_preview_loading(sequence, False)
         self.preview_labels[sequence.dataset_id].setText("Preview unavailable")
         self.title_label.raise_()
 
     def set_animation_running(self, running: bool) -> None:
+        self._preview_animation_enabled = bool(running)
+        self._preview_loading_timer.stop()
+        for indicator in self.preview_loading.values():
+            indicator.setBusy(False)
+        if running and self._preview_pending:
+            self._preview_loading_timer.start()
         for movie in self.movies.values():
             if running:
                 if movie.state() == QtGui.QMovie.Paused:
@@ -1560,6 +1627,28 @@ class DatasetGroupCard(NativeGlassDatasetCard):
                     movie.start()
             elif movie.state() == QtGui.QMovie.Running:
                 movie.setPaused(True)
+
+    def _set_preview_loading(self, sequence, active, text=""):
+        key = sequence.dataset_id
+        indicator = self.preview_loading[key]
+        if text:
+            indicator.setLabelText(text)
+            self.preview_labels[key].setAccessibleName(text)
+        if active:
+            self._preview_pending.add(key)
+            if self._preview_animation_enabled:
+                self._preview_loading_timer.start()
+        else:
+            self._preview_pending.discard(key)
+            indicator.setBusy(False)
+            if not self._preview_pending:
+                self._preview_loading_timer.stop()
+
+    def _show_preview_loading(self):
+        if self._preview_animation_enabled:
+            for key in self._preview_pending:
+                self.preview_loading[key].setRange(0, 0)
+                self.preview_loading[key].setBusy(True)
 
 
 class CreateDatasetCard(QtWidgets.QFrame):

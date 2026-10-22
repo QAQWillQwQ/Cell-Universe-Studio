@@ -427,8 +427,11 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
     if environment_check["errors"]:
         raise RuntimeError("The packaging interpreter must contain every dependency:\n" + "\n".join(environment_check["errors"]))
     from celluniverse_napari_app.ground_truth_library import verify_library
+    from celluniverse_napari_app.loader_assets import verify_loader_assets, verify_loader_payload
     reference_source = ROOT / "src/celluniverse_napari_app/resources/ground_truth"
     verify_library(reference_source)
+    loader_source = ROOT / "src/celluniverse_napari_app/resources/loader"
+    verify_loader_assets(loader_source)
     source = ROOT / "algorithms/CellLumen"
     selected = _dependencies.platform_candidate(source, platform_candidate)
     for directory in ("src", "includes", "runtime", "config"):
@@ -538,6 +541,7 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
         (metadata_root / "macos_compatibility.json").write_text(json.dumps(compatibility, indent=2) + "\n", encoding="utf-8")
     # Local candidate only. Developer ID or App Store signing happens later.
     verified_resources = seal_candidate(bundle, source, resources, mapping, platform_candidate=platform_candidate)
+    loader_report = verify_loader_payload(loader_source, metadata_root / "celluniverse_napari_app/resources/loader")
     report_path = output / "frozen_self_test.json"
     environment = {key: value for key, value in build_environment.items()
                    if key not in {"PYTHONPATH", "PYTHONHOME", "CONDA_PREFIX", "VIRTUAL_ENV", "CELL_GENESIS_CPP_ROOT", "CELL_GENESIS_ML_PYTHON"}}
@@ -558,6 +562,7 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
               "default_native_backends": default_native,
               "relocated_artifacts": len(mapping["files"]),
               "reference_ground_truth": reference_report,
+              "loading_animation": loader_report,
               "final_resource_hashes_verified": verified_resources,
               "self_test": json.loads(report_path.read_text(encoding="utf-8")),
               "gui_self_test": json.loads(gui_report_path.read_text(encoding="utf-8")),

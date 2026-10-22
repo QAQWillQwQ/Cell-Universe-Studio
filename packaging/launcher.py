@@ -226,6 +226,7 @@ def _gui_self_test(output_parent: Path) -> dict:
     from celluniverse_napari_app.holographic_toggle import HolographicToggle
     from celluniverse_napari_app.sculpted_buttons import SculptedActionButton
     from celluniverse_napari_app.glow_save_button import GlowSaveButton
+    from celluniverse_napari_app.loading_indicators import OrbProgressDialog, frame_store
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
@@ -255,6 +256,28 @@ def _gui_self_test(output_parent: Path) -> dict:
             raise RuntimeError("Bundled save button did not deliver a click")
         if toggle.grab().isNull() or button.grab().isNull() or save_button.grab().isNull():
             raise RuntimeError("Bundled controls could not paint")
+        loader = OrbProgressDialog("Checking bundled loading animation", "Cancel", 0, 100)
+        widgets.append(loader)
+        loader.setAutoClose(False)
+        loader.setAutoReset(False)
+        loader.setValue(62)
+        loader.show()
+        app.processEvents()
+        frames = frame_store()
+        if (frames.image(0).isNull() or frames.image(3.6).isNull()
+                or loader._orb_bar.progress_fraction() != .62
+                or loader._orb_bar.orb_widget.asset_error):
+            raise RuntimeError("Bundled loading animation could not decode or paint")
+        if not loader.grab().save(str(output_parent / "loading_animation_probe.png")):
+            raise RuntimeError("Could not save the bundled loader paint probe")
+        loader.setRange(0, 0)
+        if loader._orb_bar.progress_fraction() is not None:
+            raise RuntimeError("Unknown loading progress was shown as a percentage")
+        cancelled = []
+        loader.canceled.connect(lambda: cancelled.append(True))
+        loader.findChild(QtWidgets.QPushButton).click()
+        if cancelled != [True] or not loader.wasCanceled():
+            raise RuntimeError("Bundled loader cancel action did not fire")
         # Qt's offscreen/minimal backends do not support QOpenGLWidget. Asking
         # Vispy to construct that canvas can segfault before Python can report
         # an error, so distinguish model closure from native canvas acceptance.
@@ -303,6 +326,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "qt": QtCore.QT_VERSION_STR, "qt_binding": qtpy.API_NAME,
                 "napari": napari.__version__, "platform_plugin": app.platformName(),
                 "controls": "painted and toggled", "napari_layers": "updated in 2D and 3D",
+                "loading_animation": "native frames decoded and painted; real progress and cancellation passed",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
                 "csv_labels": "Unicode codec and QSaveFile roundtrip passed",
                 "opengl_context_created": valid, "gpu_rendering_verified": False,

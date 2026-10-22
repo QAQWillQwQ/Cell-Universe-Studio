@@ -20,6 +20,8 @@ from .geometry import make_cell_rings
 from .annotation_metadata import (annotation_color, OBJECT_CATEGORY_CHOICES,
     populate_cell_label_menu, cell_labels_json, sync_abnormal_markers, is_abnormal_spheroid)
 from .liquid_glass import paint_liquid_glass
+from .loading_indicators import LoadingIndicator
+from .native_glass import prepare_canvas_overlay
 
 
 CAMERA_FIELDS = ("center", "angles", "zoom", "perspective", "orientation")
@@ -362,6 +364,41 @@ class ReviewPane(QtWidgets.QWidget):
         display_scroll.hide()
         display.toggled.connect(display_scroll.setVisible)
         layout.addWidget(self.viewer_widget, 1)
+        self.loading_indicator = LoadingIndicator(self.viewer_widget, compact=True)
+        prepare_canvas_overlay(self.loading_indicator)
+        self.loading_indicator.setFixedSize(150, 116)
+        self.loading_indicator.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self._loading_timer = QtCore.QTimer(self)
+        self._loading_timer.setSingleShot(True)
+        self._loading_timer.setInterval(120)
+        self._loading_timer.timeout.connect(self._show_pending_loading)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._position_loading()
+
+    def _position_loading(self):
+        if not hasattr(self, "loading_indicator"):
+            return
+        self.loading_indicator.move(
+            max(0, (self.viewer_widget.width() - self.loading_indicator.width()) // 2),
+            max(0, (self.viewer_widget.height() - self.loading_indicator.height()) // 2),
+        )
+        self.loading_indicator.raise_()
+
+    def set_loading(self, active):
+        self._loading_timer.stop()
+        self.loading_indicator.setBusy(False)
+        if active and self.frame_index is not None:
+            self._loading_timer.start()
+
+    def _show_pending_loading(self):
+        if self.frame_index is not None:
+            self._position_loading()
+            self.loading_indicator.setRange(0, 0)
+            # The pane header already keeps the exact frame/status readable.
+            self.loading_indicator.setLabelText("")
+            self.loading_indicator.setBusy(True)
 
     def _apply_image_display(self, *_args):
         low, high, gamma = (self.image_controls[key].value()
@@ -430,6 +467,7 @@ class ReviewPane(QtWidgets.QWidget):
         self.viewer.layers.selection.active = self.image
 
     def clear(self, frame_index: int | None, text: str) -> None:
+        self.set_loading(False)
         self.frame_index = frame_index
         self.cells = []
         self.centers = None
@@ -445,6 +483,7 @@ class ReviewPane(QtWidgets.QWidget):
     def prepare_frame(self, frame_index, text):
         # Keep GPU/model objects, but never display/select the previous frame's
         # cells while a new TIFF is loading (or after a read fails).
+        self.set_loading(False)
         self.frame_index = frame_index
         self.cells = []
         self.label.setText(text)
@@ -452,6 +491,7 @@ class ReviewPane(QtWidgets.QWidget):
             layer.visible = False
 
     def set_volume(self, data: np.ndarray, scale, contrast, gamma) -> None:
+        self.set_loading(False)
         kwargs = dict(name="TIFF", scale=scale, colormap="viridis", rendering="mip",
                       gamma=float(gamma or 1), blending="translucent")
         if contrast is not None:
@@ -599,6 +639,7 @@ class ReviewPane(QtWidgets.QWidget):
     def close_renderer(self) -> None:
         from napari.utils.events import disconnect_events
 
+        self.set_loading(False)
         self.viewer.mouse_drag_callbacks.remove(self._shift_click)
         # Mirror napari.Viewer.close: QtViewer.close alone does not stop the
         # model's slice executor. Only small in-memory 3D arrays are sliced.
@@ -920,6 +961,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 if cached is not None:
                     self._loaded(generation, index, cached, "")
                     continue
+                pane.set_loading(True)
                 job = self._executor.submit(self.store.load, index)
                 signals = self._signals
 
@@ -946,6 +988,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if pane is None:
             return
         if error:
+            pane.set_loading(False)
             pane.label.setText(f"Frame {self._frame_numbers_by_index[index]} · Could not load TIFF")
             self.status.setText(f"{self.paths[index].name}: {error}")
             return

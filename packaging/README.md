@@ -124,6 +124,23 @@ launcher in both executables against current source; missing or changed modules
 fail packaging. Only embedded filename metadata is normalized. This prevents
 calling an older executable current just because its filename was updated.
 
+The loading orb's original HTML, metadata and transparent PNG ZIP are package
+data, including in wheels and frozen Windows builds. The packager verifies all
+360 PNG checksums, dimensions, RGBA headers and pixel stream structure, plus
+the HTML and complete ZIP hashes before freezing. After sealing it requires
+all three bundled files to be byte-identical to the source snapshot. Missing,
+truncated or stale animation assets fail the build instead of silently falling
+back to another visual. These checks are offline build gates, never frame
+navigation or rendering work.
+
+Current metadata explicitly says `native_css_reconstruction`: the user approved
+an approximation after browser capture was unavailable on the build host.
+`scripts/render_orb_loader_native.py` regenerates it using Pillow and NumPy;
+`scripts/render_orb_loader.py` retains the deterministic browser capture route
+for a host where isolated Chrome can run. Neither script is used by the shipped
+loader and no new browser dependency is required. GUI-thread imports and GPU
+uploads may still pause native animation temporarily.
+
 ## macOS distribution
 
 PyInstaller signs nested code before the resource mapping is prepared. The

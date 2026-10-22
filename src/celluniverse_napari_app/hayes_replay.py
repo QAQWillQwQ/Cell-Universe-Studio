@@ -22,6 +22,8 @@ from qtpy import QtCore, QtGui, QtWidgets
 from .replay_explain import term_info, summary
 from .replay_review import GTReview, COLORS
 from .replay_display import set_if_changed
+from .loading_indicators import LoadingIndicator, OrbProgressDialog
+from .native_glass import prepare_canvas_overlay
 
 TRACE_SCHEMA = "celluniverse_hayes_demo_v1"
 ROLE_COLORS = {"previous": "#94a3b8", "proposed": "#42c9ea", "accepted": "#b79bff"}
@@ -472,6 +474,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self._signals.failed.connect(self._worker_failed)
         self._generation = {"trace": 0, "image": 0, "residual": 0, "review": 0}
         self._pending_futures = {}
+        self._loading_jobs = {}
         self._cancelled = threading.Event()
         self._image_cache = OrderedDict()
         self._image_frame = None
@@ -673,11 +676,39 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.status = QtWidgets.QLabel("The editor's TIFF, manual cells and annotations stay unchanged.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        # Overlay the scene instead of growing/shrinking its layout on every
+        # asynchronous TIFF read during playback.
+        self.loading_indicator = LoadingIndicator(self.display.host, compact=True)
+        prepare_canvas_overlay(self.loading_indicator)
+        self.loading_indicator.setFixedSize(240, 154)
+        self.display.host.resized.connect(self._position_loading)
         self._set_playback_enabled(False)
 
     def _set_playback_enabled(self, enabled):
         for widget in (self.play_button, self.back_button, self.next_button, self.slider):
             widget.setEnabled(enabled)
+
+    def _sync_loading_jobs(self):
+        labels = {"trace": "Reading saved replay", "image": "Loading TIFF", "review": "Comparing GT",
+                  "residual": "Reconstructing pixel residual"}
+        self.loading_indicator.setRange(0, 0)
+        self.loading_indicator.setLabelText(" · ".join(labels[kind] for kind in self._loading_jobs))
+        self._position_loading()
+        self.loading_indicator.setBusy(bool(self._loading_jobs) and not self._closed)
+
+    def _position_loading(self):
+        self.loading_indicator.move(
+            max(0, (self.display.host.width() - self.loading_indicator.width()) // 2),
+            max(0, (self.display.host.height() - self.loading_indicator.height()) // 2),
+        )
+        self.loading_indicator.raise_()
+
+    def _finish_loading_job(self, kind, generation=None):
+        if kind not in self._loading_jobs:
+            return
+        if generation is None or self._loading_jobs.get(kind) == generation:
+            self._loading_jobs.pop(kind, None)
+            self._sync_loading_jobs()
 
     def _submit(self, kind: str, function):
         self._generation[kind] += 1
@@ -686,7 +717,13 @@ class HayesReplayWindow(QtWidgets.QDialog):
         if previous is not None:
             previous.cancel()  # A slider drag must not queue many obsolete TIFF reads.
         signals = weakref.ref(self._signals)
-        future = self._executor.submit(function)
+        self._loading_jobs[kind] = generation
+        self._sync_loading_jobs()
+        try:
+            future = self._executor.submit(function)
+        except Exception:
+            self._finish_loading_job(kind, generation)
+            raise
         self._pending_futures[kind] = future
         def completed(result):
             emitter = signals()
@@ -724,6 +761,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
     def _worker_ready(self, kind, generation, result):
         if self._closed or generation != self._generation[kind]:
             return
+        self._finish_loading_job(kind, generation)
         if kind == "review":
             self.review = result
             self.review_mode_changed()
@@ -751,6 +789,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
     def _worker_failed(self, kind, generation, message):
         if self._closed or generation != self._generation[kind]:
             return
+        self._finish_loading_job(kind, generation)
         self.pause()
         self.status.setText(f"Cannot load {kind}: {message}")
         self.log.appendPlainText(self.status.text())
@@ -767,9 +806,11 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self._gt_geometry_key = None
         self.review = None
         self._generation["review"] += 1
+        self._finish_loading_job("review")
         self.error_list.clear()
         self.review_status.setText("No GT loaded. No cell is marked correct or wrong.")
         self._generation["image"] += 1
+        self._finish_loading_job("image")
         self._image_cache.clear()
         self._image_frame = self._requested_image_frame = None
         self._image_verified = False
@@ -1095,6 +1136,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
             return
         try:
             self._generation["residual"] += 1
+            self._finish_loading_job("residual")
             self._residual_data = None
             self.residual_visible.setChecked(False)
             self.residual_visible.setEnabled(False)
@@ -1199,12 +1241,14 @@ class HayesReplayWindow(QtWidgets.QDialog):
         if frame == self._image_frame:
             if self._requested_image_frame != frame:
                 self._generation['image'] += 1
+                self._finish_loading_job("image")
                 self._requested_image_frame = frame
             if 'raw' in self.layers:
                 set_if_changed(self.layers['raw'], 'visible', True)
             return
         if frame in self._image_cache:
             self._generation['image'] += 1
+            self._finish_loading_job("image")
             self._requested_image_frame = frame
             self._apply_image(frame, *self._image_cache[frame])
             return
@@ -1369,6 +1413,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         if folder:
             self._image_root = Path(folder)
             self._generation["image"] += 1
+            self._finish_loading_job("image")
             self._image_cache.clear()
             self._image_frame = self._requested_image_frame = None
             self.render_event()
@@ -1453,7 +1498,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         process.readyReadStandardOutput.connect(self._read_stdout)
         process.finished.connect(self._run_finished)
         process.errorOccurred.connect(self._run_error)
-        self._progress = QtWidgets.QProgressDialog("Starting sequence run...", "Cancel run", 0, 0, self)
+        self._progress = OrbProgressDialog("Starting sequence run...", "Cancel run", 0, 0, self)
         self._progress.setWindowTitle("Recording perturbations")
         self._progress.setAutoClose(False)
         self._progress.setAutoReset(False)
@@ -1563,6 +1608,8 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.pause()
         self._render_timer.stop()
         self._closed = True
+        self._loading_jobs.clear()
+        self._sync_loading_jobs()
         self._view_sync.close()
         self._cancelled.set()
         self._generation = {key: value + 1 for key, value in self._generation.items()}
@@ -1580,6 +1627,8 @@ class HayesReplayWindow(QtWidgets.QDialog):
     def shutdown(self):
         """Parent/application shutdown hook: reap the runner before Qt teardown."""
         self._view_sync.close()
+        self._loading_jobs.clear()
+        self.loading_indicator.setBusy(False)
         self.pause()
         self._render_timer.stop()
         self._cancelled.set()

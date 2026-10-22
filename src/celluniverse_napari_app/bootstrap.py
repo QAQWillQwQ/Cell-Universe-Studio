@@ -142,6 +142,16 @@ def create_startup_splash(icon_path: Path | None) -> QtWidgets.QSplashScreen | N
         QtCore.Qt.WindowStaysOnTopHint | QtCore.Qt.FramelessWindowHint,
     )
     splash.setWindowIcon(QtGui.QIcon(str(icon_path)))
+    # Preserve the startup icon and the 240 px splash contract. Only its lower
+    # half carries a compact busy visual, with no invented startup percentage.
+    from .loading_indicators import LoadingIndicator
+
+    splash.loading_indicator = LoadingIndicator(splash, compact=True)
+    splash.loading_indicator.setFixedSize(160, 108)
+    splash.loading_indicator.move((pixmap.width() - 160) // 2, max(0, pixmap.height() - 112))
+    splash.loading_indicator.setRange(0, 0)
+    splash.loading_indicator.setAccessibleName("Opening Cell Genesis Studio")
+    splash.loading_indicator.setBusy(True)
     return splash
 
 
@@ -172,6 +182,8 @@ def run_app() -> int:
         app.processEvents()
 
     # Keep the large Napari application imports after the splash is visible.
+    # These imports still run on the GUI thread; the busy visual can pause
+    # while Python imports or native initialization occupy that thread.
     from .local_app import CellUniverseLocalApp
     from .dialog_glass import install_dialog_glass
     from .theme import apply_theme

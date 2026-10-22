@@ -1,0 +1,14 @@
+Loading orb visual reference
+
+Uiverse.io by andrew-manzyk. Original HTML and CSS supplied by the Studio user.
+The supplied source is preserved in resources/loader/orb.html.
+
+Studio currently uses an offline CPU reconstruction of this design, exported as
+transparent PNG frames. Polygon points, rotation origins and directions,
+negative delays, blur/contrast keyframes and the hue rotation cycle follow that
+source. The reconstruction is not a browser screenshot and is not claimed to
+match browser pixels exactly. Gaussian kernels, mask edge blending and image
+scaling can differ between rendering engines.
+
+No browser is started by the loading indicator. Author attribution does not
+replace the separate distribution license review for the full application.

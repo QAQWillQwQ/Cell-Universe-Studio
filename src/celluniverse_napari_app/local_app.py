@@ -10,6 +10,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .file_dialog_history import choose_directory, choose_open_file, choose_save_file
 from .liquid_glass import paint_liquid_glass, widget_uses_dark_glass
+from .loading_indicators import LoadingIndicator, OrbProgressDialog
 from .native_glass import (
     apply_macos_vibrancy,
     remove_macos_vibrancy,
@@ -138,6 +139,10 @@ class VideoExportPanel(QtWidgets.QWidget):
         buttons.addWidget(self.stop_btn)
         buttons.addStretch(1)
         output_layout.addLayout(buttons)
+
+        self.export_loading = LoadingIndicator(output_surface, compact=True)
+        self.export_loading.setLabelText("Exporting video…")
+        output_layout.addWidget(self.export_loading)
 
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -289,14 +294,18 @@ class VideoExportPanel(QtWidgets.QWidget):
         self.process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._read_process_output)
         self.process.finished.connect(self._process_finished)
+        self.process.errorOccurred.connect(self._process_error)
         self.run_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
+        self.export_loading.setRange(0, 0)
+        self.export_loading.setBusy(True)
         self.process.start()
 
     def stop_export(self) -> None:
         if self.process is None:
             return
         self.log.appendPlainText("[APP] stopping export process")
+        self.export_loading.setLabelText("Stopping export…")
         self.process.terminate()
         QtCore.QTimer.singleShot(3000, self._force_kill_if_running)
 
@@ -317,6 +326,18 @@ class VideoExportPanel(QtWidgets.QWidget):
             self._read_process_output()
         self.log.appendPlainText(f"[APP] export finished exit={exit_code} status={status}")
         self.process = None
+        self.export_loading.setBusy(False)
+        self.export_loading.setLabelText("Exporting video…")
+        self.run_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+
+    def _process_error(self, error) -> None:
+        if error != QtCore.QProcess.FailedToStart:
+            return  # A running process still finishes through the normal slot.
+        details = self.process.errorString() if self.process is not None else "Could not start export"
+        self.log.appendPlainText(f"[APP] export failed to start: {details}")
+        self.process = None
+        self.export_loading.setBusy(False)
         self.run_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
 
@@ -1018,7 +1039,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._initializer_windows: set[InitializerWindow] = set()
         self._dataset_preparation_task = None
         self._dataset_preparation_request_serial = 0
-        self._dataset_progress_dialog: QtWidgets.QProgressDialog | None = None
+        self._dataset_progress_dialog: OrbProgressDialog | None = None
         self._dataset_cancel_requested_serial = 0
         self._gallery_request_serial = 0
         self._pending_gallery_record = None
@@ -1321,7 +1342,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             return
         from .dataset_gallery import DatasetPreparationTask
 
-        dialog = QtWidgets.QProgressDialog(
+        dialog = OrbProgressDialog(
             f"Opening {record.title.replace(chr(10), ' ')}…\nReading TIFF data from storage.",
             "",
             0,
@@ -1340,7 +1361,11 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._dataset_progress_dialog = dialog
 
         task = DatasetPreparationTask(record)
-        task.signals.progress.connect(self._dataset_preparation_progress)
+        task.signals.progress.connect(
+            lambda current, total, serial=request_serial: self._dataset_preparation_progress(
+                current, total, request_serial=serial
+            )
+        )
         task.signals.finished.connect(self._dataset_preparation_finished)
         task.signals.failed.connect(self._dataset_preparation_failed)
         task.signals.cancelled.connect(self._dataset_preparation_cancelled)
@@ -1380,7 +1405,12 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             self._start_gallery_dataset_request(pending, self._gallery_request_serial)
 
     @QtCore.pyqtSlot(int, int)
-    def _dataset_preparation_progress(self, current: int, total: int) -> None:
+    def _dataset_preparation_progress(self, current: int, total: int, *, request_serial=None) -> None:
+        if request_serial is not None and (
+            request_serial != self._dataset_preparation_request_serial
+            or request_serial != self._gallery_request_serial
+        ):
+            return
         dialog = self._dataset_progress_dialog
         if dialog is None:
             return

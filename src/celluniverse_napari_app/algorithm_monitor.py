@@ -15,8 +15,10 @@ from . import paths
 from .colors import ERROR_COLOR, GT_COLOR, frame_color_plan
 from .file_dialog_history import choose_directory, choose_open_file
 from .geometry import cell_center_zyx, make_all_rings
-from .initial_state_tool import COLORMAP_OPTIONS, native_contrast_limits
+from .initial_state_tool import COLORMAP_OPTIONS, ViewerHostFrame, native_contrast_limits
 from .io import load_tif, read_cells, read_gt, resolve_frame_tif
+from .loading_indicators import LoadingIndicator
+from .native_glass import prepare_canvas_overlay
 
 
 PROJECT_ROOT = paths.project_root()
@@ -377,11 +379,15 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.workspace_status.setAlignment(QtCore.Qt.AlignCenter)
         self.workspace_status.setWordWrap(True)
         self.workspace_status.setObjectName("WorkspaceStatus")
-        self.viewer_host = QtWidgets.QFrame()
+        self.viewer_host = ViewerHostFrame()
         self.viewer_host.setObjectName("ViewerHost")
         self.viewer_host_layout = QtWidgets.QVBoxLayout(self.viewer_host)
         self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
         self.viewer_host_layout.addWidget(self.workspace_status, 1)
+        self.loading_indicator = LoadingIndicator(self.viewer_host, compact=True)
+        prepare_canvas_overlay(self.loading_indicator)
+        self.loading_indicator.setFixedSize(240, 154)
+        self.viewer_host.resized.connect(self._position_loading)
 
         slider_row = QtWidgets.QHBoxLayout()
         self.frame_label = QtWidgets.QLabel("Frame: none")
@@ -397,6 +403,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         workspace_layout.addWidget(self.viewer_host, 1)
         workspace_layout.addLayout(slider_row)
         main.addWidget(workspace, 1)
+
+    def _position_loading(self):
+        self.loading_indicator.move(
+            max(0, (self.viewer_host.width() - self.loading_indicator.width()) // 2),
+            max(0, (self.viewer_host.height() - self.loading_indicator.height()) // 2),
+        )
+        self.loading_indicator.raise_()
 
     def _path_line(self, path: Path | None) -> QtWidgets.QLineEdit:
         line = QtWidgets.QLineEdit(str(path) if path is not None else "")
@@ -566,6 +579,10 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             return
         self._rendering = True
         try:
+            self.loading_indicator.setRange(0, 0)
+            self.loading_indicator.setLabelText(f"Preparing frame {frame}…")
+            self._position_loading()
+            self.loading_indicator.setBusy(True)
             self._append_log(f"Frame {frame}: render requested from {reason}.")
             if scan_driven and not self._monitor_can_refresh():
                 return
@@ -574,6 +591,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             synth_tif = resolve_frame_tif(self._run_dir(), frame, "synth")
             if real_tif is None:
                 self._append_log(f"Frame {frame}: real TIFF not found in {self._real_dir()}.")
+            self.loading_indicator.setLabelText(f"Reading geometry for frame {frame}…")
             data = self._load_or_build_visual_data(frame)
             # Log updates process Qt events. The user may have switched pages
             # while geometry was loading; do not upload hidden TIFFs/layers.
@@ -583,6 +601,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
                 self._append_log(
                     f"Frame {frame}: cells.csv has no prediction cells for this frame, so prediction outlines cannot be drawn yet."
                 )
+            self.loading_indicator.setLabelText(f"Drawing frame {frame}…")
+            self._position_loading()  # A newly embedded viewer is now a sibling.
             self._replace_layers(frame, real_tif, synth_tif, data)
             self._current_frame = frame
             self._rendered_frames.add(frame)
@@ -603,6 +623,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._append_log(details)
             QtWidgets.QMessageBox.critical(self, "Render failed", details[-1800:])
         finally:
+            self.loading_indicator.setBusy(False)
             self._rendering = False
 
     def _ensure_viewer(self) -> None:

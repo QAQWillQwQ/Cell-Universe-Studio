@@ -9,14 +9,16 @@ import sys
 import threading
 import tempfile
 import urllib.parse
+import weakref
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 
 from . import paths
 
 from .file_dialog_history import choose_directory, choose_open_file
+from .loading_indicators import LoadingIndicator
 
 PROJECT_ROOT = paths.project_root()
 def bundled_frontend_root() -> Path | None:
@@ -128,6 +130,19 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         self.data_server: ThreadingHTTPServer | None = None
         self.data_server_thread: threading.Thread | None = None
         self.data_server_root: Path | None = None
+        self._viewer_document_requested = False
+        self._viewer_loading_generation = 0
+        self._page_loading = False
+        self._page_progress = 0
+        self._dataset_loading = False
+        self._viewer_start_pending = False
+        self._install_pending = False
+        self._loading_message = ""
+        self._web_loading_query_pending = False
+        self._closing_webgl = False
+        self._web_loading_timer = QtCore.QTimer(self)
+        self._web_loading_timer.setInterval(300)
+        self._web_loading_timer.timeout.connect(self._poll_web_loading)
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -251,6 +266,14 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         title = QtWidgets.QLabel("Embedded WebGL Track Workspace")
         title.setObjectName("WorkflowLabel")
         viewer_layout.addWidget(title)
+        self.loading_indicator = LoadingIndicator(self, compact=True)
+        self.loading_indicator.hide()
+        viewer_layout.addWidget(self.loading_indicator)
+        self.loading_status = QtWidgets.QLabel()
+        self.loading_status.setTextFormat(QtCore.Qt.PlainText)
+        self.loading_status.setWordWrap(True)
+        self.loading_status.hide()
+        viewer_layout.addWidget(self.loading_status)
 
         qt_webengine_widgets, webengine_error = import_qt_webengine_widgets()
         if qt_webengine_widgets is None:
@@ -275,6 +298,8 @@ class WebGLTracksPanel(QtWidgets.QWidget):
                 attribute = getattr(qt_webengine_widgets.QWebEngineSettings, attribute_name, None)
                 if attribute is not None:
                     settings.setAttribute(attribute, True)
+            self.web_view.loadStarted.connect(self._web_view_load_started)
+            self.web_view.loadProgress.connect(self._web_view_load_progress)
             self.web_view.loadFinished.connect(self._web_view_load_finished)
             self.web_view.setHtml(self._placeholder_html("Select local Zarr data or an online demo, then click Start embedded viewer."))
             viewer_layout.addWidget(self.web_view, 1)
@@ -444,7 +469,11 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         self.install_process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         self.install_process.readyReadStandardOutput.connect(self._read_install_output)
         self.install_process.finished.connect(self._install_finished)
+        self.install_process.errorOccurred.connect(self._install_process_error)
         self.install_btn.setEnabled(False)
+        self._install_pending = True
+        self._install_caption = "Installing viewer dependencies…"
+        self._refresh_loading_indicator()
         self.install_process.start()
 
     def install_pyqt_webengine(self) -> None:
@@ -464,7 +493,11 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         self.install_process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         self.install_process.readyReadStandardOutput.connect(self._read_install_output)
         self.install_process.finished.connect(self._install_finished)
+        self.install_process.errorOccurred.connect(self._install_process_error)
         self.install_webengine_btn.setEnabled(False)
+        self._install_pending = True
+        self._install_caption = "Installing the embedded browser…"
+        self._refresh_loading_indicator()
         self.install_process.start()
 
     def start_viewer(self) -> None:
@@ -521,12 +554,17 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         self.viewer_process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         self.viewer_process.readyReadStandardOutput.connect(self._read_viewer_output)
         self.viewer_process.finished.connect(self._viewer_finished)
+        self.viewer_process.errorOccurred.connect(self._viewer_process_error)
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
+        self._viewer_start_pending = True
+        self._refresh_loading_indicator()
         self.viewer_process.start()
-        QtCore.QTimer.singleShot(2500, self.load_viewer)
+        process = self.viewer_process
+        QtCore.QTimer.singleShot(2500, lambda: self._load_started_viewer(process))
 
     def stop_viewer(self) -> None:
+        WebGLTracksPanel._stop_browser_loading(self, "Viewer stopped.")
         if self.viewer_server is not None:
             self.viewer_server.shutdown()
             self.viewer_server.server_close()
@@ -550,14 +588,154 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         url = self._viewer_url()
         self._log(f"[APP] loading {url}")
         if self.web_view is None:
+            self._viewer_start_pending = False
+            self._loading_message = "Embedded browser unavailable. Use Open in browser."
+            self._refresh_loading_indicator()
             return
+        self._viewer_document_requested = True
+        self._viewer_start_pending = False
         self.web_view.load(QtCore.QUrl(url))
 
+    def _load_started_viewer(self, process) -> None:
+        # A delayed startup callback must not reopen a viewer the user stopped
+        # or accidentally load a replacement server's URL.
+        try:
+            if (self._viewer_start_pending and self.viewer_process is process
+                    and process.state() != QtCore.QProcess.NotRunning):
+                self.load_viewer()
+        except RuntimeError:
+            pass
+
+    def _refresh_loading_indicator(self) -> None:
+        indicator = getattr(self, "loading_indicator", None)
+        if indicator is None:
+            return
+        if getattr(self, "_install_pending", False):
+            message = getattr(self, "_install_caption", "Installing dependencies…")
+            known = False
+        elif getattr(self, "_viewer_start_pending", False):
+            message, known = "Starting the local WebGL viewer…", False
+        elif getattr(self, "_page_loading", False):
+            message = f"Opening WebGL page: {self._page_progress}%"
+            known = True
+        elif getattr(self, "_dataset_loading", False):
+            message, known = "Loading track data…", False
+        else:
+            indicator.setBusy(False)
+            indicator.hide()
+            self.loading_status.setText(getattr(self, "_loading_message", ""))
+            self.loading_status.setVisible(bool(self.loading_status.text()))
+            return
+        self.loading_status.hide()
+        indicator.setBusy(True)
+        indicator.setLabelText(message)
+        if known:
+            indicator.setRange(0, 100)
+            indicator.setValue(self._page_progress)
+        else:
+            indicator.setRange(0, 0)
+        indicator.show()
+
+    def _web_view_load_started(self) -> None:
+        if not self._viewer_document_requested or self._closing_webgl:
+            return
+        self._viewer_loading_generation += 1
+        self._page_loading = True
+        self._page_progress = 0
+        self._dataset_loading = False
+        self._web_loading_query_pending = False
+        self._web_loading_timer.stop()
+        self._refresh_loading_indicator()
+
+    def _web_view_load_progress(self, percent: int) -> None:
+        if not self._viewer_document_requested or not self._page_loading or self._closing_webgl:
+            return
+        self._page_progress = max(0, min(100, percent))
+        self._refresh_loading_indicator()
+
     def _web_view_load_finished(self, ok: bool) -> None:
+        if not self._viewer_document_requested or self._closing_webgl:
+            return
+        self._page_loading = False
         if ok:
             self._log("[APP] embedded WebGL page loaded.")
+            # Chromium's 100% only describes HTML/assets, not the asynchronous
+            # Zarr reads. The viewer already exposes their actual loading flag.
+            self._dataset_loading = True
+            self._loading_message = "WebGL page opened. Waiting for track data."
+            if self.isVisible():
+                self._web_loading_timer.start()
+                self._poll_web_loading()
         else:
             self._log("[APP] embedded WebGL page failed to load. Use Open in browser to separate WebGL from napari.")
+            self._dataset_loading = False
+            self._loading_message = "WebGL page could not open. Check the runtime log or use Open in browser."
+            self._web_loading_timer.stop()
+        self._refresh_loading_indicator()
+
+    def _poll_web_loading(self) -> None:
+        if (not self.isVisible() or self.web_view is None or self._closing_webgl
+                or not self._viewer_document_requested or self._page_loading or self._web_loading_query_pending):
+            return
+        generation = self._viewer_loading_generation
+        self._web_loading_query_pending = True
+        script = """(() => ({
+            reported: typeof window.__intracktive_loading === 'boolean',
+            loading: window.__intracktive_loading === true,
+            frames: Number(window.__intracktive_numTimes) || 0
+        }))()"""
+        reference = weakref.ref(self)
+        def complete(state):
+            panel = reference()
+            if panel is not None and not sip.isdeleted(panel):
+                panel._web_loading_state(state, generation)
+        try:
+            self.web_view.page().runJavaScript(script, complete)
+        except RuntimeError:
+            self._web_loading_query_pending = False
+            self._web_loading_timer.stop()
+
+    def _web_loading_state(self, state, generation: int) -> None:
+        if generation != self._viewer_loading_generation or self._closing_webgl or not self._viewer_document_requested:
+            return
+        self._web_loading_query_pending = False
+        if not isinstance(state, dict) or not state.get("reported"):
+            self._dataset_loading = True
+        else:
+            self._dataset_loading = bool(state.get("loading"))
+            if not self._dataset_loading:
+                self._loading_message = ("Track data ready." if state.get("frames", 0) > 0 else
+                                         "Viewer is open; no track data is ready yet.")
+        self._refresh_loading_indicator()
+
+    def _stop_browser_loading(self, message: str = "") -> None:
+        self._viewer_document_requested = False
+        self._viewer_loading_generation = getattr(self, "_viewer_loading_generation", 0) + 1
+        self._page_loading = self._dataset_loading = self._viewer_start_pending = False
+        self._web_loading_query_pending = False
+        self._loading_message = message
+        timer = getattr(self, "_web_loading_timer", None)
+        if timer is not None:
+            timer.stop()
+        WebGLTracksPanel._refresh_loading_indicator(self)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._viewer_document_requested and not self._page_loading and not self._closing_webgl:
+            self._web_loading_timer.start()
+
+    def hideEvent(self, event) -> None:
+        self._web_loading_timer.stop()
+        super().hideEvent(event)
+
+    def _viewer_process_error(self, error) -> None:
+        if error == QtCore.QProcess.FailedToStart:
+            self._loading_message = "Could not start the local viewer. See the runtime log."
+            self._viewer_finished(-1, QtCore.QProcess.CrashExit)
+
+    def _install_process_error(self, error) -> None:
+        if error == QtCore.QProcess.FailedToStart:
+            self._install_finished(-1, QtCore.QProcess.CrashExit)
 
     def open_external_browser(self) -> None:
         if self.viewer_process is None and self.viewer_server is None:
@@ -619,6 +797,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
     def _viewer_finished(self, exit_code: int, status: QtCore.QProcess.ExitStatus) -> None:
         self._log(f"[APP] inTRACKtive viewer stopped exit={exit_code} status={status}")
         self.viewer_process = None
+        self._stop_browser_loading("Viewer stopped." if exit_code == 0 else "Local viewer stopped with an error. See the runtime log.")
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.viewer_port.setEnabled(True)
@@ -626,6 +805,10 @@ class WebGLTracksPanel(QtWidgets.QWidget):
     def _install_finished(self, exit_code: int, status: QtCore.QProcess.ExitStatus) -> None:
         self._log(f"[APP] install process finished exit={exit_code} status={status}")
         self.install_process = None
+        self._install_pending = False
+        self._loading_message = ("Dependencies installed. Restart Studio if the browser was updated." if exit_code == 0 else
+                                 "Dependency installation failed. See the runtime log.")
+        self._refresh_loading_indicator()
         self.install_btn.setEnabled(True)
         self.install_webengine_btn.setEnabled(True)
 
@@ -634,6 +817,8 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        self._closing_webgl = True
+        self._web_loading_timer.stop()
         self.stop_data_server()
         self.stop_viewer()
         super().closeEvent(event)

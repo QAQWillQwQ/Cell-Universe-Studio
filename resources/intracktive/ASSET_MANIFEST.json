@@ -4,7 +4,8 @@
   "upstream_checkout_commit": "9b205610c1a8b49f641c094e1a3e202c51f1d7d3",
   "provenance": "Imported existing local dist with clean upstream source checkout. No claim that dist was independently rebuilt from this commit.",
   "changes": [
-    "Removed Google Fonts requests from entry HTML; system fonts remain available."
+    "Removed Google Fonts requests from entry HTML; system fonts remain available.",
+    "Local loader adapter uses original Uiverse CSS while keeping real recording progress and cancel controls. Upstream JS unchanged."
   ],
   "license": "MIT",
   "third_party_notice_packages": 491,
@@ -95,8 +96,8 @@
       "size": 2236008
     },
     "index.html": {
-      "sha256": "8f05cb5105a5fb95b1827c1e48399c0ab8e16aee6f31a4635af081764b0771a1",
-      "size": 467
+      "sha256": "b903f5af542731792b112b4e81e64b8a062e1b1573731eca2f3f92ce04202226",
+      "size": 519
     },
     "spark1.png": {
       "sha256": "f79341aaf44ea6c1a912cf5b29e8bd1fc045376f77b8bde8637e07b179a7d67e",
@@ -113,6 +114,10 @@
     "zebrahub-favicon-60x60.png": {
       "sha256": "d9120d60a5f81ed39e65df7a92c819ce65cd00e63f3f9b1b7d9b830c88ca1967",
       "size": 8619
+    },
+    "studio-loader.js": {
+      "sha256": "363ec53e2618372902a15e91dc73624b1dc101bf2a602eed285865dbd8d6129f",
+      "size": 13096
     }
   }
 }

@@ -33,6 +33,7 @@ from .auto_detect_controls import make_auto_detect_split, make_open_algorithm_de
 from .sculpted_buttons import SculptedActionButton, SculptedMenuButton
 from .glow_save_button import GlowSaveButton
 from .holographic_toggle import HolographicToggle
+from .loading_indicators import GlowProgressBar, LoadingIndicator
 from .biohub_best_runtime import (
     BiohubBestError,
     BiohubSampleMismatchError,
@@ -3386,6 +3387,14 @@ class SequencePlayButton(QtWidgets.QPushButton):
         self.setFixedSize(54, 54)
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self._sync_accessibility()
+        self.loading_bar = GlowProgressBar(self, with_orb=True, orb_size=42)
+        self.loading_bar.setMinimumWidth(0)
+        self.loading_bar.setFixedSize(50, 50)
+        self.loading_bar.move(2, 1)
+        self.loading_bar.setRange(0, 0)
+        self.loading_bar.setTextVisible(False)
+        self.loading_bar.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.loading_bar.hide()
 
     def setText(self, text: str) -> None:
         lowered = str(text).strip().lower()
@@ -3402,6 +3411,8 @@ class SequencePlayButton(QtWidgets.QPushButton):
         self._playback_state = state
         visible_text = {"play": "Play", "pause": "Pause", "loading": "Loading..."}[state]
         QtWidgets.QPushButton.setText(self, visible_text)
+        if hasattr(self, "loading_bar"):
+            self.loading_bar.setVisible(state == "loading")
         self._sync_accessibility()
         self.update()
 
@@ -3454,8 +3465,7 @@ class SequencePlayButton(QtWidgets.QPushButton):
             painter.drawRoundedRect(QtCore.QRectF(cx - 9.0, cy - 12.0, 6.0, 24.0), 2.0, 2.0)
             painter.drawRoundedRect(QtCore.QRectF(cx + 3.0, cy - 12.0, 6.0, 24.0), 2.0, 2.0)
         elif self._playback_state == "loading":
-            for offset in (-8.0, 0.0, 8.0):
-                painter.drawEllipse(QtCore.QPointF(cx + offset, cy), 2.6, 2.6)
+            pass  # The native animated orb child replaces the old three dots.
         else:
             painter.drawPolygon(
                 QtGui.QPolygonF(
@@ -6334,6 +6344,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._last_auto_import_total_rows = 0
         self._last_auto_import_matched_rows = 0
         self._busy_dialog: QtWidgets.QDialog | None = None
+        self._busy_loading_indicator: LoadingIndicator | None = None
         self._busy_log_widget: QtWidgets.QPlainTextEdit | None = None
         self._busy_status_label: QtWidgets.QLabel | None = None
         self._busy_title_label: QtWidgets.QLabel | None = None
@@ -8109,6 +8120,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_controls,
             self.sequence_overlay_toggle,
         )
+        # An overlay does not resize the scientific canvas on every frame.
+        self.sequence_loading_indicator = LoadingIndicator(self.viewer_host, compact=True)
+        prepare_canvas_overlay(self.sequence_loading_indicator)
+        self.sequence_loading_indicator.setFixedSize(240, 145)
+        self._sequence_loading_key = None
+        self._sequence_loading_timer = QtCore.QTimer(self)
+        self._sequence_loading_timer.setSingleShot(True)
+        self._sequence_loading_timer.setInterval(120)
+        self._sequence_loading_timer.timeout.connect(self._show_sequence_loading)
+        self.viewer_host.resized.connect(self._position_sequence_loading)
         self.workspace_layout.addWidget(self.viewer_host, 1)
         main.addWidget(self.workspace_panel, 1)
 
@@ -9361,6 +9382,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._pending_sequence_loads.clear()
         self._pending_sequence_preview_loads.clear()
         self._sequence_frame_request_timer.stop()
+        if hasattr(self, "_sequence_loading_timer"):
+            self._sequence_loading_timer.stop()
+            self._sequence_loading_key = None
+            self.sequence_loading_indicator.setBusy(False)
         self._sequence_thread_pool.clear()
         self._sequence_preview_thread_pool.clear()
         self._stop_sequence_playback(restore_full=False)
@@ -12207,6 +12232,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _update_sequence_frame_label(self) -> None:
         self._refresh_existing_gt_notice()
+        if hasattr(self, "sequence_loading_indicator"):
+            self._sync_sequence_loading()
         count = len(self.volume_paths)
         if count == 0:
             self.sequence_frame_label.setText("No TIFF frames")
@@ -12228,6 +12255,39 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_slider.update()
         self.sequence_previous_button.setEnabled(index > 0)
         self.sequence_next_button.setEnabled(index < count - 1)
+
+    def _position_sequence_loading(self) -> None:
+        indicator = self.sequence_loading_indicator
+        indicator.move(12, max(0, self.viewer_host.height() - self.sequence_controls.height() - indicator.height() - 12))
+        indicator.raise_()
+
+    def _sync_sequence_loading(self) -> None:
+        indicator = self.sequence_loading_indicator
+        pending = self._sequence_restore_request
+        if pending is not None:
+            key = ("frame", pending)
+            indicator.setRange(0, 0)
+            indicator.setLabelText("Loading full resolution frame…")
+        elif self._gallery_cache_warm_pending:
+            key = ("cache", self._gallery_cache_warm_total)
+            total = max(1, self._gallery_cache_warm_total)
+            ready = max(0, total - len(self._gallery_cache_warm_pending))
+            indicator.setRange(0, total)
+            indicator.setValue(ready)
+            indicator.setLabelText(f"Preparing GT cache {ready}/{total}")
+        else:
+            key = None
+        if key != self._sequence_loading_key:
+            self._sequence_loading_timer.stop()
+            indicator.setBusy(False)
+            self._sequence_loading_key = key
+            if key is not None:
+                self._sequence_loading_timer.start()
+
+    def _show_sequence_loading(self) -> None:
+        if self._sequence_loading_key is not None:
+            self._position_sequence_loading()
+            self.sequence_loading_indicator.setBusy(True)
 
     def step_sequence_backward(self) -> None:
         if self.current_volume_index <= 0:
@@ -14209,6 +14269,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_status_label = QtWidgets.QLabel(message)
         self._busy_status_label.setWordWrap(True)
         glass_layout.addWidget(self._busy_status_label)
+        self._busy_loading_indicator = LoadingIndicator(glass)
+        self._busy_loading_indicator.progress_bar.setFixedHeight(212)
+        self._busy_loading_indicator.orb_widget.setFixedSize(176, 176)
+        self._busy_loading_indicator.setRange(0, 0)
+        self._busy_loading_indicator.setBusy(True)
+        glass_layout.addWidget(self._busy_loading_indicator)
         report = self._auto_ml_receipt or self._auto_ml_start
         self._busy_ml_summary = None
         self._busy_ml_details = None
@@ -14221,13 +14287,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._busy_ml_details = QtWidgets.QPlainTextEdit(report["details"])
             self._busy_ml_details.setObjectName("AutoDetectMLDetails")
             self._busy_ml_details.setReadOnly(True)
-            self._busy_ml_details.setMaximumHeight(170)
+            self._busy_ml_details.setMaximumHeight(100)
             glass_layout.addWidget(self._busy_ml_details)
         self._busy_log_widget = QtWidgets.QPlainTextEdit()
         self._busy_log_widget.setObjectName("AutoDetectBusyLog")
         self._busy_log_widget.setReadOnly(True)
-        self._busy_log_widget.setMinimumHeight(250)
-        self._busy_log_widget.setMaximumHeight(340)
+        self._busy_log_widget.setMinimumHeight(100)
+        self._busy_log_widget.setMaximumHeight(180)
         glass_layout.addWidget(self._busy_log_widget)
         cancel_row = QtWidgets.QHBoxLayout()
         cancel_row.addStretch(1)
@@ -14241,6 +14307,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._busy_log_widget.setPlainText("\n".join(self._auto_detect_log_lines))
             self._busy_log_widget.moveCursor(QtGui.QTextCursor.End)
         self._busy_dialog = dialog
+        screen = dialog.screen() or QtWidgets.QApplication.primaryScreen()
+        if screen is not None:
+            dialog.resize(700, min(dialog.sizeHint().height(), screen.availableGeometry().height() - 60))
         self._busy_stage_index = -1
         self._set_busy_stage(0, message)
         self._append_auto_log(message)
@@ -14325,6 +14394,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._busy_dialog.deleteLater()
             self._busy_dialog = None
         self._busy_log_widget = None
+        self._busy_loading_indicator = None
         self._busy_status_label = None
         self._busy_title_label = None
         self._busy_stage_labels = []
