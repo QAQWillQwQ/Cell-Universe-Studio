@@ -3,6 +3,7 @@
 param(
     [string]$OutputRoot = '',
     [string]$AcceptanceManifest = '',
+    [string]$DatasetReadCases = '',
     [ValidateRange(1, 32)][int]$Jobs = 2,
     [switch]$NoLaunch,
     [switch]$NonInteractive
@@ -159,6 +160,7 @@ try {
     Write-Host '[3/4] Building native backend and full standalone app; logs show every step.'
     $buildArguments = @('-B',(Join-Path $repo 'scripts\build_windows.py'),'--output-root',$OutputRoot,'--vcpkg-root',$vcpkg,'--visual-studio',$visualStudio,'--jobs',[string]$Jobs)
     if ($AcceptanceManifest) { $buildArguments += @('--acceptance-manifest',[IO.Path]::GetFullPath($AcceptanceManifest)) }
+    if ($DatasetReadCases) { $buildArguments += @('--dataset-cases',[IO.Path]::GetFullPath($DatasetReadCases)) }
     Invoke-Checked $buildPython $buildArguments
     Write-Host '[4/4] Build checks passed. Windows scientific and normal GUI acceptance still need your testing.' -ForegroundColor Green
     if (!$NoLaunch -and !$NonInteractive -and (Read-Host 'Open the new app? [Y/n]') -notmatch '^[Nn]') {

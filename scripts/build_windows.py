@@ -214,8 +214,11 @@ def build(args) -> Path:
         candidate = prepare(algorithm, algorithm / "build" / EXES[0], algorithm / "build" / EXES[1])
         report["primary_presets"] = require_primary_presets(candidate)
         (output / "native-platform.json").write_text(json.dumps(candidate, indent=2) + "\n", encoding="utf-8")
-        runner.run("package", [py, "-B", str(ROOT / "scripts/package_studio.py"), "--output", str(output / "package"),
-                              "--platform-candidate", candidate["directory"]])
+        package_command = [py, "-B", str(ROOT / "scripts/package_studio.py"), "--output", str(output / "package"),
+                           "--platform-candidate", candidate["directory"]]
+        if getattr(args, "dataset_cases", None):
+            package_command += ["--dataset-cases", str(args.dataset_cases.resolve(strict=True))]
+        runner.run("package", package_command)
         command = [py, str(ROOT / "packaging/windows/verify_candidate.py"), "--bundle",
                    str(output / "package/dist/Cell Genesis Studio"), "--candidate-relative",
                    Path(candidate["directory"]).relative_to(algorithm).as_posix(), "--output", str(output / "runtime-probe")]
@@ -240,6 +243,7 @@ def main() -> int:
     parser.add_argument("--visual-studio", type=Path)
     parser.add_argument("--check-paths", action="store_true", help="Only check long file paths; no dependencies or build")
     parser.add_argument("--acceptance-manifest", type=Path)
+    parser.add_argument("--dataset-cases", type=Path, help="Read-only image and GT cases to compare before and after packaging")
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args()
     if args.jobs < 1:

@@ -45,29 +45,19 @@ def _decode_chunk_bytes(raw: bytes, metadata: dict[str, object]) -> bytes:
     decoded = raw
     for codec in reversed(metadata.get("codecs", [])):
         name = codec.get("name")
-        configuration = codec.get("configuration", {})
         if name == "bytes":
             continue
         if name == "zstd":
-            from numcodecs import Zstd
+            from imagecodecs import zstd_decode
 
-            decoded = Zstd().decode(decoded)
+            decoded = zstd_decode(decoded)
             continue
         if name == "blosc":
-            from numcodecs import Blosc
+            from imagecodecs import blosc_decode
 
-            shuffle_name = str(configuration.get("shuffle", "noshuffle"))
-            shuffle = {
-                "noshuffle": Blosc.NOSHUFFLE,
-                "shuffle": Blosc.SHUFFLE,
-                "bitshuffle": Blosc.BITSHUFFLE,
-            }.get(shuffle_name, Blosc.NOSHUFFLE)
-            decoded = Blosc(
-                cname=str(configuration.get("cname", "zstd")),
-                clevel=int(configuration.get("clevel", 1)),
-                shuffle=shuffle,
-                blocksize=int(configuration.get("blocksize", 0)),
-            ).decode(decoded)
+            # The Blosc frame contains dtype/shuffle/compressor information.
+            # Decode its actual header; encoder configuration is not needed.
+            decoded = blosc_decode(decoded)
             continue
         raise ValueError(f"Unsupported Zarr v3 codec: {name}")
     return bytes(decoded)

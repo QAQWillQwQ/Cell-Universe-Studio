@@ -12,7 +12,7 @@ os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
 
 import numpy as np
 import tifffile
-from numcodecs import Blosc, Zstd
+import imagecodecs
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
 from celluniverse_napari_app.biohub_data import (
@@ -54,13 +54,14 @@ def write_v3_array(
     path.mkdir(parents=True, exist_ok=True)
     values = np.ascontiguousarray(values)
     if codec == "zstd":
-        compressor = Zstd(level=1)
+        encoded = imagecodecs.zstd_encode(values.tobytes(), level=1)
         codec_metadata = {
             "name": "zstd",
             "configuration": {"level": 1, "checksum": False},
         }
     else:
-        compressor = Blosc(cname="zstd", clevel=1, shuffle=Blosc.BITSHUFFLE)
+        encoded = imagecodecs.blosc_encode(values.tobytes(), level=1, compressor="zstd",
+                                          shuffle=2, typesize=values.dtype.itemsize)
         codec_metadata = {
             "name": "blosc",
             "configuration": {
@@ -92,7 +93,7 @@ def write_v3_array(
     (path / "zarr.json").write_text(json.dumps(metadata), encoding="utf-8")
     chunk = path / "c" / Path(*(str(0) for _ in values.shape))
     chunk.parent.mkdir(parents=True, exist_ok=True)
-    chunk.write_bytes(compressor.encode(values.tobytes()))
+    chunk.write_bytes(encoded)
 
 
 class DatasetGalleryTests(unittest.TestCase):

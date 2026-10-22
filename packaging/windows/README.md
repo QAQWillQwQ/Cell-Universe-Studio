@@ -163,3 +163,20 @@ No certificate, Partner Center identity or Store approval is fabricated here.
 The default manifest minimum is Windows 10 version 2004 (build 19041), not every
 historical Windows 10 release. Windows ARM64 and Linux are not validated by this
 x64 pipeline.
+# Compressed data acceptance
+
+Windows builds run the same mandatory LZW, Deflate, PackBits, Zstd and Blosc
+decode checks as Mac builds. Studio no longer needs numcodecs for its own Zarr
+reader; imagecodecs native modules are explicitly collected. The tested reader
+is pinned to tifffile 2023.4.12 with NumPy 1.x compatible imagecodecs builds.
+
+For real local datasets, pass `-DatasetReadCases C:\data\cases.json` to
+`scripts/build_windows.ps1`. Prepare the JSON with
+`python scripts/prepare_dataset_acceptance.py --output C:\data\cases.json`
+after configuring Gallery, or provide an explicit cases file. The source and
+frozen worker must decode identical pixels and GT values. This does not replace
+native Windows UI, WACK, install/uninstall or Store certification checks.
+
+See [desktop Store requirements](../STORE_READINESS.md) for official policies,
+typical review timing, and current blockers. Neither the MSIX script nor a
+passing portable build means Microsoft or Apple has approved the application.

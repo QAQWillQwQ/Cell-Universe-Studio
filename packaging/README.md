@@ -143,6 +143,30 @@ uploads may still pause native animation temporarily.
 
 ## macOS distribution
 
+### Required codec and dataset checks
+
+Studio uses imagecodecs for TIFF LZW, Deflate and PackBits and for Zarr Zstd and
+Blosc. The reader is pinned to tifffile 2023.4.12, tested with NumPy 1.x codec
+builds; an import-only check cannot detect incompatible codec APIs. Build
+preflight and the frozen self test now decode real in-memory compressed samples,
+and the frozen test verifies loaded native codec modules come from the bundle.
+The spec explicitly collects imagecodecs native submodules loaded by name.
+No separate numcodecs install is needed by Studio's Zarr reader.
+
+Create explicit read-only cases from this machine's Gallery settings:
+
+```bash
+PYTHONPATH=src python scripts/prepare_dataset_acceptance.py --output /path/to/cases.json
+PYTHONPATH=src python scripts/package_studio.py --output /path/to/new-build --dataset-cases /path/to/cases.json
+```
+
+Paths remain in external test inputs, never hard coded into the app. Each case
+fully reads its chosen image and label TIFF, computes label centers, and reads
+all GEFF node arrays. Source and frozen pixel hashes, shapes, IDs and centers
+must match. This is not an assertion that every frame or the real GPU UI was
+tested. A tester on another Mac or Windows can supply their own cases JSON.
+Never install a release with a failed codec, source-identity or dataset report.
+
 PyInstaller signs nested code before the resource mapping is prepared. The
 packager then signs only the outer app and verifies every bundled algorithm
 resource, including model checkpoints, against its expected checksum. Signing

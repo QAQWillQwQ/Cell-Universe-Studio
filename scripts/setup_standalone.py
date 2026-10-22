@@ -25,13 +25,13 @@ PREFIX = "celluniverse://"
 PYTHON_URI = PREFIX + "python/ml"
 PYTHON_MODULES = (
     "numpy", "scipy", "torch", "cv2", "yaml", "tifffile", "PIL", "dask",
-    "napari", "qtpy", "PyQt5", "PyQt5.QtWebEngineWidgets", "imageio", "skimage", "numcodecs",
+    "napari", "qtpy", "PyQt5", "PyQt5.QtWebEngineWidgets", "imageio", "skimage", "imagecodecs",
 )
 FUNCTIONAL_PROBE = """
 import hashlib, io, json, sys
 assert sys.version_info >= (3, 11), 'Python 3.11 or newer required'
 assert __debug__, 'Assertions must remain enabled'
-import cv2, numpy as np, scipy, torch, tifffile, yaml
+import cv2, numpy as np, scipy, torch, tifffile, yaml, imagecodecs
 from scipy.optimize import milp
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
@@ -45,6 +45,13 @@ assert milp(np.array([1.]), integrality=np.array([1])).success
 cKDTree(x).query(x); Rotation.identity().as_matrix(); ndimage.label(x)
 cv2.GaussianBlur(x, (3, 3), 1.)
 assert hashlib.file_digest(io.BytesIO(b'probe'), 'sha256').hexdigest()
+pixels=np.arange(72,dtype=np.uint16).reshape(2,6,6)
+for compression in ('lzw','deflate','packbits'):
+    stream=io.BytesIO(); tifffile.imwrite(stream,pixels,compression=compression,photometric='minisblack')
+    stream.seek(0); assert np.array_equal(tifffile.imread(stream),pixels)
+raw=pixels.tobytes()
+assert imagecodecs.zstd_decode(imagecodecs.zstd_encode(raw)) == raw
+assert imagecodecs.blosc_decode(imagecodecs.blosc_encode(raw)) == raw
 print(json.dumps({'numpy':np.__version__, 'scipy':scipy.__version__,
                   'torch':torch.__version__, 'opencv':cv2.__version__,
                   'qt':QtCore.QT_VERSION_STR}))

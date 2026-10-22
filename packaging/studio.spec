@@ -58,12 +58,18 @@ hiddenimports.update(runtime_imports)
 # Keep every Studio module, including CLI/plugin entry points not statically
 # imported by the main window. The final bytecode audit rejects omissions.
 hiddenimports.update(collect_submodules("celluniverse_napari_app"))
+# TIFF codecs are imported lazily by name, not through static Python imports.
+# Include the installed native codec modules on both platforms, not just the
+# imagecodecs Python facade. Newer releases split LZW out of _imcd.
+hiddenimports.update(collect_submodules("imagecodecs", filter=lambda module:
+    not any(part in {"tests", "_tests"} for part in module.split("."))
+    and module != "imagecodecs.numcodecs"))
 for name in ("napari", "vispy", "magicgui", "npe2", "app_model"):
     datas += collect_data_files(name)
     hiddenimports.update(collect_submodules(name, filter=lambda module:
         not any(part in {"tests", "_tests", "benchmarks"} for part in module.split("."))
         and module != "napari.utils.settings"))
-for name in ("napari", "torch", "cell-genesis-studio"):
+for name in ("napari", "torch", "imagecodecs", "cell-genesis-studio"):
     datas += copy_metadata(name)
 
 for path in sorted(ALGORITHMS.rglob("*")):

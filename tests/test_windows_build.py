@@ -220,6 +220,8 @@ class WindowsBuildTests(unittest.TestCase):
         self.assertNotIn("Set-ExecutionPolicy", script)
         self.assertNotIn("Remove-Item", script)
         self.assertNotIn("git pull", script)
+        self.assertIn("$DatasetReadCases", script)
+        self.assertIn("--dataset-cases", script)
         for name in ("Build Studio Windows.cmd", "Run Studio Windows.cmd"):
             self.assertIn("%~dp0", (ROOT / name).read_text())
 

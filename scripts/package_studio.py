@@ -389,7 +389,7 @@ def inventory_dependencies() -> list[dict]:
 
 def check_environment(environment: dict | None = None) -> dict:
     modules = ("PyInstaller", "napari", "PyQt5.QtWebEngineWidgets", "torch", "cv2", "numpy", "yaml",
-               "scipy.ndimage", "scipy.spatial", "scipy.optimize", "scipy.fft", "tifffile", "imageio_ffmpeg")
+               "scipy.ndimage", "scipy.spatial", "scipy.optimize", "scipy.fft", "tifffile", "imagecodecs", "imageio_ffmpeg")
     errors = []
     if sys.version_info < (3, 11):
         errors.append("Python 3.11 or later is required by the frozen G2 runtime")
@@ -398,7 +398,16 @@ def check_environment(environment: dict | None = None) -> dict:
                                env=environment, timeout=120)
         if probe.returncode:
             errors.append(f"{module}: {probe.stderr.strip().splitlines()[-1] if probe.stderr.strip() else 'import failed'}")
-    return {"python": sys.executable, "version": sys.version, "errors": errors}
+    codecs = None
+    if not errors:
+        probe = subprocess.run([sys.executable, "-c",
+            "import json; from celluniverse_napari_app.codec_acceptance import verify_codecs; print(json.dumps(verify_codecs()))"],
+            capture_output=True, text=True, env=environment, timeout=120)
+        if probe.returncode:
+            errors.append("Codec decode check failed: " + probe.stderr[-1600:])
+        else:
+            codecs = json.loads(probe.stdout.strip().splitlines()[-1])
+    return {"python": sys.executable, "version": sys.version, "errors": errors, "codecs": codecs}
 
 
 def artifact_paths(destination: Path) -> tuple[Path, Path, Path]:
@@ -409,7 +418,8 @@ def artifact_paths(destination: Path) -> tuple[Path, Path, Path]:
     return bundle, bundle / "_internal/algorithms/CellLumen", bundle / "CellGenesisWorker.exe"
 
 
-def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path | None = None) -> dict:
+def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path | None = None,
+          dataset_cases: Path | None = None) -> dict:
     if sys.platform not in {"darwin", "win32"}:
         raise RuntimeError("Build on native macOS or Windows; cross compilation is not supported")
     if sys.platform == "win32" and platform_candidate is None:
@@ -432,6 +442,13 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
     verify_library(reference_source)
     loader_source = ROOT / "src/celluniverse_napari_app/resources/loader"
     verify_loader_assets(loader_source)
+    dataset_baseline = None
+    if dataset_cases is not None:
+        from celluniverse_napari_app.dataset_acceptance import verify_dataset_reads
+        dataset_cases = dataset_cases.expanduser().resolve(strict=True)
+        dataset_baseline = verify_dataset_reads(json.loads(dataset_cases.read_text(encoding="utf-8")),
+            progress=lambda name: print("[source dataset read] " + name, flush=True))
+        (output / "source_dataset_reads.json").write_text(json.dumps(dataset_baseline, indent=2) + "\n", encoding="utf-8")
     source = ROOT / "algorithms/CellLumen"
     selected = _dependencies.platform_candidate(source, platform_candidate)
     for directory in ("src", "includes", "runtime", "config"):
@@ -552,6 +569,16 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
     gui_environment = {**environment, "QT_QPA_PLATFORM": "offscreen"}
     subprocess.run([str(worker), "--studio-gui-self-test", "--report", str(gui_report_path)],
                    env=gui_environment, check=True, timeout=180)
+    dataset_report = None
+    if dataset_cases is not None:
+        from celluniverse_napari_app.dataset_acceptance import compare_dataset_reads
+        dataset_report_path = output / "frozen_dataset_reads.json"
+        subprocess.run([str(worker), "--studio-dataset-read-test", "--cases", str(dataset_cases),
+                        "--report", str(dataset_report_path)], env=environment, check=True, timeout=600)
+        dataset_report = json.loads(dataset_report_path.read_text(encoding="utf-8"))
+        compare_dataset_reads(dataset_baseline, dataset_report)
+        if not dataset_report.get("frozen"):
+            raise RuntimeError("Dataset acceptance did not run in the packaged worker")
     result = {"schema": "cell_genesis_package_candidate_v1", "artifact": str(bundle),
               "status": "completed",
               "platform": sys.platform, "machine": platform.machine(),
@@ -563,6 +590,8 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
               "relocated_artifacts": len(mapping["files"]),
               "reference_ground_truth": reference_report,
               "loading_animation": loader_report,
+              "dataset_reads": dataset_report,
+              "codec_environment": environment_check["codecs"],
               "final_resource_hashes_verified": verified_resources,
               "self_test": json.loads(report_path.read_text(encoding="utf-8")),
               "gui_self_test": json.loads(gui_report_path.read_text(encoding="utf-8")),
@@ -581,6 +610,7 @@ def main() -> int:
     parser.add_argument("--check-environment", action="store_true", help="Check a single interpreter has GUI, ML and packaging dependencies")
     parser.add_argument("--plan", action="store_true", help="Read only disk estimate; no imports, build or files created")
     parser.add_argument("--platform-candidate", type=Path, help="Explicit runtime/platform_* experiment to include; all are excluded by default")
+    parser.add_argument("--dataset-cases", type=Path, help="Explicit read-only real dataset cases; source and packaged pixels must match")
     args = parser.parse_args()
     if args.plan:
         result = _workspace.workspace_plan(args.output, prepare_only=args.prepare_existing)
@@ -590,7 +620,8 @@ def main() -> int:
         result = check_environment()
         print(json.dumps(result, indent=2))
         return 1 if result["errors"] else 0
-    print(json.dumps(build(args.output, prepare_only=args.prepare_existing, platform_candidate=args.platform_candidate), indent=2))
+    print(json.dumps(build(args.output, prepare_only=args.prepare_existing, platform_candidate=args.platform_candidate,
+                           dataset_cases=args.dataset_cases), indent=2))
     return 0
 
 

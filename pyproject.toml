@@ -11,9 +11,10 @@ requires-python = ">=3.11"
 dependencies = [
   "numpy>=1.26,<2",
   "dask[array]",
-  "tifffile",
+  # Keep the reader compatible with the NumPy 1.x native codec builds.
+  "tifffile==2023.4.12",
+  "imagecodecs>=2023.1.23,<2026",
   "Pillow",
-  "numcodecs",
   "napari>=0.5,<0.7",
   "qtpy",
   "imageio",
