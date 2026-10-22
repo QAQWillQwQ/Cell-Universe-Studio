@@ -38,6 +38,9 @@ from .visual_shell import PageGlassController, SharedWorkspaceSurface
 
 PROJECT_ROOT = paths.project_root()
 NEXT_WORKSPACE_NUMBER_KEY = "multi_window/next_workspace_number"
+# Keep the experimental implementation, but neither navigation nor old page
+# callbacks may initialize Chromium in the scientific editor process.
+ARCHIVED_PAGE_KEYS = frozenset({"webgl_tracks"})
 SHOWCASE_SCRIPT = paths.cpp_root() / "scripts/build_embryo_showcase_mp4.py"
 DEFAULT_TIF_DIR = paths.output_root() / "Visualization" / "ALL_1~171_VISUAL_TIF"
 DEFAULT_LINEAGE_CSV = (
@@ -409,23 +412,15 @@ class HomePage(QtWidgets.QWidget):
         )
         card_grid.addWidget(
             self._card(
-                "WebGL Tracks",
-                "Embed the local inTRACKtive Three.js viewer for smooth GPU cell point cloud and lineage track review.",
-                "Open WebGL Tracks",
-                "webgl_tracks",
-            ),
-            1,
-            0,
-        )
-        card_grid.addWidget(
-            self._card(
                 "Showcase Video Export",
                 "Create MP4 review videos from existing TIFF stacks, lineage CSV files, and fixed ground truth data.",
                 "Open Video Export",
                 "video",
             ),
             1,
+            0,
             1,
+            2,
         )
         layout.addLayout(card_grid)
         layout.addWidget(self._storage_panel())
@@ -1056,7 +1051,6 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             "gallery": self._build_dataset_gallery_panel,
             "initializer": self._build_initializer_panel,
             "monitor": self._build_algorithm_monitor_panel,
-            "webgl_tracks": self._build_webgl_tracks_panel,
             "video": VideoExportPanel,
         }
         self._add_page("home", HomePage(self.open_page, self.settings))
@@ -1111,14 +1105,14 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         return AlgorithmMonitor()
 
     def _build_webgl_tracks_panel(self) -> QtWidgets.QWidget:
-        # QtWebEngine uses Chromium and creates its own OpenGL resources.
-        # Importing it during normal app startup can interfere with napari and
-        # VisPy, so keep the import inside the WebGL page factory.
+        # Archived, external-browser-only panel. No normal navigation factory.
         from .webgl_tracks import WebGLTracksPanel
 
         return WebGLTracksPanel()
 
     def open_page(self, key: str) -> QtWidgets.QWidget | None:
+        if key in ARCHIVED_PAGE_KEYS:
+            return None
         index = self.page_keys.get(key)
         if index is None and key in self.page_factories:
             self._add_page(key, self.page_factories[key]())
@@ -1543,7 +1537,6 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             ("gallery", "Gallery"),
             ("initializer", "Cell Initializer"),
             ("monitor", "Algorithm Monitor"),
-            ("webgl_tracks", "WebGL Tracks"),
             ("video", "Video Export"),
         ]
         for key, label in nav_specs:

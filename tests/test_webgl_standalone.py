@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import builtins
 import hashlib
 import json
 from pathlib import Path
@@ -17,6 +18,32 @@ from celluniverse_napari_app import webgl_tracks as webgl
 
 
 class WebGLStandaloneTests(unittest.TestCase):
+    def test_archived_panel_never_imports_chromium_even_with_shared_gl_enabled(self):
+        # This is a real QWidget construction, not a fake browser. A native
+        # QWebEngine failure cannot be recovered with a Python try/except.
+        app = webgl.QtWidgets.QApplication.instance() or webgl.QtWidgets.QApplication([])
+        original_import = builtins.__import__
+        def guarded(name, *args, **kwargs):
+            fromlist = kwargs.get("fromlist", args[2] if len(args) > 2 else ()) or ()
+            if "QtWebEngine" in name or any("QtWebEngine" in str(item) for item in fromlist):
+                raise AssertionError("Archived panel must not initialize Chromium")
+            return original_import(name, *args, **kwargs)
+        with patch.object(builtins, "__import__", side_effect=guarded):
+            panel = webgl.WebGLTracksPanel()
+            try:
+                self.assertIsNone(panel.web_view)
+                self.assertTrue(any("archived" in item.toPlainText().lower()
+                                    for item in panel.findChildren(webgl.QtWidgets.QPlainTextEdit)))
+                self.assertFalse(panel._web_loading_timer.isActive())
+                self.assertIsNone(panel.viewer_server)
+                self.assertIsNone(panel.data_server)
+                panel.load_viewer()
+                self.assertFalse(panel._web_loading_timer.isActive())
+            finally:
+                panel.close()
+                panel.deleteLater()
+                app.processEvents()
+
     def test_bundled_frontend_and_notice_hashes_match(self):
         root = webgl.bundled_frontend_root()
         self.assertIsNotNone(root)

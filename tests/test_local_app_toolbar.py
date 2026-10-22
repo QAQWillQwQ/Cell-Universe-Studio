@@ -354,7 +354,10 @@ class ExtraWindowTests(unittest.TestCase):
     def make_window(self, number=None):
         from celluniverse_napari_app.local_app import CellUniverseLocalApp
 
-        window = CellUniverseLocalApp(workspace_number=number)
+        # These are shell routing tests. A real editor starts unrelated screen
+        # observers and recovery UI, which must not influence this fixture.
+        with patch.object(CellUniverseLocalApp, "_build_initializer_panel", side_effect=QtWidgets.QWidget):
+            window = CellUniverseLocalApp(workspace_number=number)
         self.addCleanup(window.deleteLater)
         return window
 
@@ -362,7 +365,7 @@ class ExtraWindowTests(unittest.TestCase):
         window = self.make_window(3)
         self.assertEqual(
             set(window.nav_buttons),
-            {"home", "gallery", "initializer", "monitor", "webgl_tracks", "video"},
+            {"home", "gallery", "initializer", "monitor", "video"},
         )
 
     def test_extra_window_can_reach_the_gallery(self) -> None:
@@ -387,7 +390,16 @@ class ExtraWindowTests(unittest.TestCase):
 
         window = self.make_window(3)
         self.assertEqual(set(window.page_keys), {"home", "initializer"})
-        self.assertIn("webgl_tracks", window.page_factories)
+        self.assertNotIn("webgl_tracks", window.page_factories)
+
+    def test_archived_webgl_cannot_be_opened_by_an_old_callback(self) -> None:
+        window = self.make_window()
+        with patch.object(window, "_build_webgl_tracks_panel", side_effect=AssertionError("Must stay archived")):
+            window.page_factories["webgl_tracks"] = window._build_webgl_tracks_panel
+            self.assertIsNone(window.open_page("webgl_tracks"))
+        self.assertNotIn("webgl_tracks", window.page_keys)
+        home = window.pages.widget(window.page_keys["home"])
+        self.assertFalse(any("WebGL" in button.text() for button in home.findChildren(QtWidgets.QPushButton)))
 
 
 class HomePageImportTests(unittest.TestCase):

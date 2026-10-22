@@ -231,6 +231,8 @@ def _gui_self_test(output_parent: Path) -> dict:
     from celluniverse_napari_app.sculpted_buttons import SculptedActionButton
     from celluniverse_napari_app.glow_save_button import GlowSaveButton
     from celluniverse_napari_app.loading_indicators import OrbProgressDialog, frame_store
+    from celluniverse_napari_app.webgl_tracks import WebGLTracksPanel
+    from celluniverse_napari_app.local_app import CellUniverseLocalApp
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
@@ -241,6 +243,13 @@ def _gui_self_test(output_parent: Path) -> dict:
     viewer = None
     widgets = []
     try:
+        browser_modules_before = {name for name in sys.modules if name.startswith("PyQt5.QtWebEngine")}
+        archived = WebGLTracksPanel()
+        widgets.append(archived)
+        if archived.web_view is not None or CellUniverseLocalApp.open_page(SimpleNamespace(), "webgl_tracks") is not None:
+            raise RuntimeError("Archived WebGL page still enables embedded rendering or navigation")
+        if {name for name in sys.modules if name.startswith("PyQt5.QtWebEngine")} != browser_modules_before:
+            raise RuntimeError("Archived track panel imported Chromium")
         toggle = HolographicToggle(False)
         toggle.setMotionEnabled(False)
         button = SculptedActionButton("Auto Detect", tone="purple")
@@ -331,6 +340,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "napari": napari.__version__, "platform_plugin": app.platformName(),
                 "controls": "painted and toggled", "napari_layers": "updated in 2D and 3D",
                 "loading_animation": "native frames decoded and painted; real progress and cancellation passed",
+                "webgl_archive": "old navigation blocked; retained panel constructed without importing Chromium",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
                 "csv_labels": "Unicode codec and QSaveFile roundtrip passed",
                 "opengl_context_created": valid, "gpu_rendering_verified": False,

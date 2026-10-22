@@ -45,18 +45,14 @@ DEFAULT_REMOTE_ZARR = "https://public.czbiohub.org/royerlab/zoo/Zebrafish/tracks
 
 
 def import_qt_webengine_widgets():
-    """Load QtWebEngine only when the WebGL page is actually opened.
+    """Do not initialize the retired embedded browser in the editor process.
 
-    QtWebEngine embeds Chromium and initializes separate OpenGL resources. If
-    this import happens during normal app startup, it can corrupt napari/VisPy
-    rendering in the Cell Initializer page on some macOS setups. Keeping the
-    import lazy lets the scientific napari workflow start with a clean GL stack.
+    QWebEngineView creation can terminate the process inside native Qt/OpenGL,
+    beyond Python exception handling. Import success is not a safety probe.
+    Static serving and external browsing remain available for future work;
+    the embedding and loading implementation below is retained, not enabled.
     """
-    try:
-        from PyQt5 import QtWebEngineWidgets
-    except Exception as exc:  # pragma: no cover - depends on the local Qt install.
-        return None, exc
-    return QtWebEngineWidgets, None
+    return None, RuntimeError("Embedded WebGL viewer is archived. Use an external browser for track review.")
 
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
@@ -187,7 +183,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         viewer_buttons = QtWidgets.QGridLayout()
         self.install_btn = QtWidgets.QPushButton("Install npm deps")
         self.install_webengine_btn = QtWidgets.QPushButton("Install PyQtWebEngine")
-        self.start_btn = QtWidgets.QPushButton("Start embedded viewer")
+        self.start_btn = QtWidgets.QPushButton("Start local viewer server")
         self.reload_btn = QtWidgets.QPushButton("Reload viewer")
         self.external_btn = QtWidgets.QPushButton("Open in browser")
         self.stop_btn = QtWidgets.QPushButton("Stop viewer")
@@ -206,7 +202,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         viewer_buttons.addWidget(self.stop_btn, 2, 1)
         viewer_form.addRow(viewer_buttons)
         self.install_btn.setVisible(not getattr(sys, "frozen", False))
-        self.install_webengine_btn.setVisible(not getattr(sys, "frozen", False))
+        self.install_webengine_btn.hide()  # Installing it cannot enable the archived embedding.
         if bundled_frontend_root() is not None:
             self.install_btn.setToolTip("Bundled viewer needs no npm installation. This is only for a custom source checkout.")
         controls_layout.addWidget(viewer_box)
@@ -263,7 +259,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         viewer_layout = QtWidgets.QVBoxLayout(viewer_panel)
         viewer_layout.setContentsMargins(12, 12, 12, 12)
         viewer_layout.setSpacing(8)
-        title = QtWidgets.QLabel("Embedded WebGL Track Workspace")
+        title = QtWidgets.QLabel("Archived WebGL Track Workspace")
         title.setObjectName("WorkflowLabel")
         viewer_layout.addWidget(title)
         self.loading_indicator = LoadingIndicator(self, compact=True)
@@ -280,15 +276,12 @@ class WebGLTracksPanel(QtWidgets.QWidget):
             self.web_view = None
             fallback = QtWidgets.QPlainTextEdit()
             fallback.setReadOnly(True)
-            instruction = (
-                "This app was built without a working embedded browser. Reinstall a complete Studio package."
-                if getattr(sys, "frozen", False) else
-                "Install PyQtWebEngine in the Studio Python environment, then restart Studio."
-            )
             fallback.setPlainText(
-                f"Embedded browser unavailable.\n\n{instruction}\n\n"
-                f"Import error:\n{webengine_error}\n\n"
-                "Open in browser still works with the bundled viewer."
+                "This experimental page is archived and hidden from Studio navigation.\n\n"
+                f"{webengine_error}\n\n"
+                "The bundled track viewer and local Zarr server are retained. "
+                "Open in browser keeps browser rendering outside the cell editor. "
+                "Reinstalling PyQtWebEngine does not enable embedded rendering."
             )
             viewer_layout.addWidget(fallback, 1)
         else:
