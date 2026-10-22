@@ -100,6 +100,7 @@ from .output_calibration import (
     verified_reconciled_scale,
 )
 from .ui_activity import ui_activity_monitor
+from .visual_style import fancy_effects_enabled, visual_style_controller
 from .output_storage import (
     MANUAL_FOLDER_NAME,
     PendingAutoResult,
@@ -2942,9 +2943,12 @@ class DatasetContrastRangeSlider(QtWidgets.QWidget):
         )
         for rect, text in ((low_rect, low_text), (high_rect, high_text)):
             painter.setPen(QtCore.Qt.NoPen)
-            painter.setBrush(QtGui.QColor(7, 11, 18, 150))
-            painter.drawRoundedRect(rect, 5.0, 5.0)
-            painter.setPen(QtGui.QColor(240, 244, 249, 240))
+            if fancy_effects_enabled():
+                painter.setBrush(QtGui.QColor(7, 11, 18, 150))
+                painter.drawRoundedRect(rect, 5.0, 5.0)
+                painter.setPen(QtGui.QColor(240, 244, 249, 240))
+            else:
+                painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
             painter.drawText(rect, QtCore.Qt.AlignCenter, text)
 
 
@@ -3061,6 +3065,23 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         value_x = self._position_for_value(self._value)
         track = QtGui.QColor(151, 163, 180, 95)
         active = self.accentColor()
+
+        if not fancy_effects_enabled():
+            # The accent still identifies the scientific layer this slider controls.
+            widget_painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Mid), 3.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+            widget_painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y))
+            widget_painter.setPen(QtGui.QPen(active, 3.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+            widget_painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(value_x, track_y))
+            widget_painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.WindowText), 1.0))
+            widget_painter.setBrush(self.palette().color(QtGui.QPalette.Base))
+            widget_painter.drawEllipse(QtCore.QPointF(value_x, track_y), 6.0, 6.0)
+            label_font = QtGui.QFont(self.font())
+            label_font.setPointSizeF(max(8.0, label_font.pointSizeF() - 1.0))
+            widget_painter.setFont(label_font)
+            label_width = max(50.0, float(widget_painter.fontMetrics().horizontalAdvance(self._format_value())) + 10.0)
+            label_left = float(np.clip(value_x - label_width / 2.0, 0.0, self.width() - label_width))
+            widget_painter.drawText(QtCore.QRectF(label_left, 25.0, label_width, 16.0), QtCore.Qt.AlignCenter, self._format_value())
+            return
 
         # Same idea as the timeline: the coloured track goes onto its own
         # layer so the handle has something real to bend. A radial gradient
@@ -3193,6 +3214,17 @@ class DisplayColorSwatchButton(QtWidgets.QToolButton):
         color = QtGui.QColor(self._swatch_color)
         if not self.isEnabled():
             color.setAlpha(85)
+
+        if not fancy_effects_enabled():
+            # Color is data here: remove the material, never the selected color.
+            widget_painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Mid), 1.0))
+            widget_painter.setBrush(color)
+            widget_painter.drawRoundedRect(QtCore.QRectF(6.0, 6.0, self.width() - 12.0, self.height() - 12.0), 4.0, 4.0)
+            if self.hasFocus():
+                widget_painter.setBrush(QtCore.Qt.NoBrush)
+                widget_painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Highlight), 1.5))
+                widget_painter.drawRoundedRect(QtCore.QRectF(3.0, 3.0, self.width() - 6.0, self.height() - 6.0), 5.0, 5.0)
+            return
 
         # The colour disc goes to its own layer so the glass above it has
         # something real to bend, same as the timeline knob. The old version
@@ -3779,15 +3811,18 @@ class SequenceTimelineSlider(WheelSafeSlider):
         painter.setFont(knob_font)
         # Dark glass stays translucent, so the number needs a legible shadow
         # rather than a solid plate behind it.
-        painter.setPen(QtGui.QColor(0, 0, 0, 120 if dark else 46))
-        painter.drawText(
-            body.adjusted(0.0, 1.0, 0.0, 1.0),
-            QtCore.Qt.AlignCenter,
-            self._bubble_text,
-        )
-        painter.setPen(
-            QtGui.QColor(255, 255, 255, 246) if dark else QtGui.QColor(23, 32, 51)
-        )
+        if fancy_effects_enabled():
+            painter.setPen(QtGui.QColor(0, 0, 0, 120 if dark else 46))
+            painter.drawText(
+                body.adjusted(0.0, 1.0, 0.0, 1.0),
+                QtCore.Qt.AlignCenter,
+                self._bubble_text,
+            )
+            painter.setPen(
+                QtGui.QColor(255, 255, 255, 246) if dark else QtGui.QColor(23, 32, 51)
+            )
+        else:
+            painter.setPen(self.palette().color(QtGui.QPalette.ButtonText))
         painter.drawText(body, QtCore.Qt.AlignCenter, self._bubble_text)
 
 
@@ -4013,7 +4048,8 @@ class PanelHeightResizeHandle(QtWidgets.QWidget):
         del event
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        color = QtGui.QColor(235, 241, 249, 155 if self._drag_start_y is not None else 90)
+        color = (QtGui.QColor(235, 241, 249, 155 if self._drag_start_y is not None else 90)
+                 if fancy_effects_enabled() else self.palette().color(QtGui.QPalette.WindowText))
         painter.setPen(QtCore.Qt.NoPen)
         painter.setBrush(color)
         width = min(74.0, max(34.0, float(self.width()) * 0.18))
@@ -4227,7 +4263,8 @@ class FullscreenToolButton(QtWidgets.QToolButton):
         glass_painter.end()
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        color = QtGui.QColor(self.property("toolAccent") or "#34D399")
+        color = (QtGui.QColor(self.property("toolAccent") or "#34D399")
+                 if fancy_effects_enabled() else self.palette().color(QtGui.QPalette.ButtonText))
         if not self.isEnabled():
             color.setAlpha(110)
         pen = QtGui.QPen(color, 1.8, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
@@ -4270,7 +4307,8 @@ class CameraViewToolButton(QtWidgets.QToolButton):
 
         enabled = self.isEnabled()
         active = self.isChecked()
-        accent = QtGui.QColor("#33C7FF")
+        accent = (QtGui.QColor("#33C7FF") if fancy_effects_enabled()
+                  else self.palette().color(QtGui.QPalette.ButtonText))
         if not enabled:
             accent.setAlpha(90)
         elif active:
@@ -4317,7 +4355,8 @@ class NapariToolsButton(QtWidgets.QToolButton):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
 
-        color = QtGui.QColor(self.property("toolAccent") or "#FBBF24")
+        color = (QtGui.QColor(self.property("toolAccent") or "#FBBF24")
+                 if fancy_effects_enabled() else self.palette().color(QtGui.QPalette.ButtonText))
         color.setAlpha(220 if self.isChecked() else 155)
         if not self.isEnabled():
             color.setAlpha(90)
@@ -4366,7 +4405,8 @@ class DiagnosticModeToolButton(QtWidgets.QToolButton):
             plate = QtCore.QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
             corner = min(11.0, plate.height() / 2.0)
             painter.setPen(QtCore.Qt.NoPen)
-            accent = QtGui.QColor(self.property("toolAccent") or "#F97316")
+            accent = (QtGui.QColor(self.property("toolAccent") or "#F97316")
+                      if fancy_effects_enabled() else self.palette().color(QtGui.QPalette.Highlight))
             accent.setAlpha(248)
             painter.setBrush(accent)
             painter.drawRoundedRect(plate, corner, corner)
@@ -4374,12 +4414,14 @@ class DiagnosticModeToolButton(QtWidgets.QToolButton):
             painter.setBrush(QtCore.Qt.NoBrush)
             painter.drawRoundedRect(plate, corner, corner)
 
-        color = QtGui.QColor(self.property("toolAccent") or "#F97316")
+        color = (QtGui.QColor(self.property("toolAccent") or "#F97316")
+                 if fancy_effects_enabled() else self.palette().color(QtGui.QPalette.ButtonText))
         if not self.isEnabled():
             color.setAlpha(90)
         elif on:
             # Dark glass over the green, so the lens reads as cut out of it.
-            color = QtGui.QColor(12, 30, 20, 255)
+            color = (QtGui.QColor(12, 30, 20, 255) if fancy_effects_enabled()
+                     else self.palette().color(QtGui.QPalette.HighlightedText))
         else:
             color.setAlpha(190)
         center = QtCore.QPointF(self.width() / 2.0 - 1.5, self.height() / 2.0 - 1.5)
@@ -4417,7 +4459,8 @@ class OverlayVisibilityButton(QtWidgets.QToolButton):
         glass_painter.end()
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        color = QtGui.QColor(self.property("toolAccent") or "#A78BFA")
+        color = (QtGui.QColor(self.property("toolAccent") or "#A78BFA")
+                 if fancy_effects_enabled() else self.palette().color(QtGui.QPalette.ButtonText))
         color.setAlpha(235 if self._observation_mode else 175)
         if not self.isEnabled():
             color.setAlpha(90)
@@ -6473,6 +6516,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self._ui_activity = ui_activity_monitor()
         self._ui_activity.activityChanged.connect(self._sync_idle_resources)
+        visual_style_controller().styleChanged.connect(self._refresh_visual_style)
+        self._refresh_visual_style()
         app = QtWidgets.QApplication.instance()
         if app is not None:
             self._recovery_application = app
@@ -8194,6 +8239,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         super().resizeEvent(event)
         self._position_control_panel_toggle()
 
+    def changeEvent(self, event: QtCore.QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.PaletteChange:
+            self._refresh_existing_gt_notice()
+
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
         self._sync_idle_resources()
@@ -8234,6 +8284,73 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if idle:
             # Only derived rings are discarded; editable cells remain intact.
             self._gallery_ring_cache_by_index.clear()
+
+    def _refresh_visual_style(self, *_args) -> None:
+        """Restyle the existing editor without rebuilding controls or editing data."""
+
+        fancy = fancy_effects_enabled()
+        for name in ("multi_frame_save_widget", "overlay_save_widget"):
+            panel = getattr(self, name, None)
+            if panel is not None:
+                if not hasattr(panel, "_fancy_visual_stylesheet"):
+                    panel._fancy_visual_stylesheet = panel.styleSheet()
+                panel.setStyleSheet(
+                    panel._fancy_visual_stylesheet if fancy else
+                    f"QFrame#{panel.objectName()} {{ background: palette(window); "
+                    "border: 1px solid palette(mid); border-radius: 5px; }"
+                )
+        feedback = getattr(self, "rotation_mode_feedback", None)
+        if feedback is not None:
+            if not hasattr(feedback, "_fancy_visual_stylesheet"):
+                feedback._fancy_visual_stylesheet = feedback.styleSheet()
+            feedback.setStyleSheet(feedback._fancy_visual_stylesheet if fancy else (
+                "QLabel { background: palette(window); color: palette(window-text); "
+                "border: 1px solid palette(mid); border-radius: 4px; padding: 7px 17px; }"
+            ))
+        for button in self.findChildren(DisplayColorSwatchButton):
+            menu = button.menu()
+            if menu is not None:
+                for action in menu.actions():
+                    color = action.data()
+                    if isinstance(color, str) and QtGui.QColor(color).isValid():
+                        action.setIcon(self._display_color_icon(color))
+        self._refresh_busy_visual_style()
+        self._refresh_existing_gt_notice()
+        self.refresh_native_glass_materials()
+        for child in self.findChildren(QtWidgets.QWidget):
+            child.update()
+        self.update()
+
+    def _refresh_busy_visual_style(self) -> None:
+        dialog = getattr(self, "_busy_dialog", None)
+        if dialog is None:
+            return
+        glass = dialog.findChild(QtWidgets.QFrame, "AutoDetectGlassPanel")
+        if glass is None:
+            return
+        if not hasattr(glass, "_fancy_visual_stylesheet"):
+            glass._fancy_visual_stylesheet = glass.styleSheet()
+        fancy = fancy_effects_enabled()
+        dialog.setStyleSheet(
+            "QDialog#AutoDetectBusyDialog { background: transparent; }" if fancy else
+            "QDialog#AutoDetectBusyDialog { background: palette(window); }"
+        )
+        glass.setStyleSheet(glass._fancy_visual_stylesheet if fancy else (
+            "QFrame#AutoDetectGlassPanel { background: palette(window); "
+            "border: 1px solid palette(mid); border-radius: 6px; } "
+            "QLabel { background: transparent; color: palette(window-text); border: 0; } "
+            "QLabel#AutoDetectDialogTitle { font-size: 18px; font-weight: 600; } "
+            "QLabel#AutoStageChip { padding: 5px 8px; border: 1px solid palette(mid); border-radius: 4px; } "
+            "QLabel#AutoStageChip[active='true'] { background: palette(highlight); color: palette(highlighted-text); } "
+            "QPlainTextEdit#AutoDetectBusyLog { background: palette(base); color: palette(text); "
+            "border: 1px solid palette(mid); border-radius: 4px; }"
+        ))
+        indicator = getattr(self, "_busy_loading_indicator", None)
+        if indicator is not None:
+            indicator.progress_bar.setFixedHeight(212 if fancy else 36)
+        remove_macos_vibrancy(glass)
+        if fancy and dialog.isVisible():
+            apply_macos_vibrancy(glass)
 
     def _bind_display_change_signal(self) -> None:
         top_window = self.window()
@@ -12941,8 +13058,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.gt_existing_notice.setText(f'GT already exists for frame {frame}: {len(files)} CSV file(s).\nImport existing GT to review or edit instead of creating it again.')
                 self.gt_existing_button.setText(f'GT available · {len(files)}')
             color, border = ('#ffd58a', '#ba863c') if unfinished else ('#70e0ca', '#3c9683')
+            if not fancy_effects_enabled() and not self._uses_dark_theme():
+                color, border = ('#805f00', '#a0833a') if unfinished else ('#176f5c', '#3c9683')
             self.gt_existing_button.setStyleSheet(f"QPushButton {{ color: {color}; border: 1px solid {border}; border-radius: 8px; padding: 5px 8px; }}")
-            self.gt_existing_notice.setStyleSheet(f"QLabel {{ color: {color}; background: rgba(70, 70, 70, 45); padding: 8px; border-radius: 7px; }}")
+            background = "rgba(70, 70, 70, 45)" if fancy_effects_enabled() else "palette(window)"
+            self.gt_existing_notice.setStyleSheet(f"QLabel {{ color: {color}; background: {background}; padding: 8px; border-radius: 7px; }}")
             self.gt_existing_notice.setToolTip('\n'.join(str(p) for p in files))
             self.gt_existing_button.setToolTip('\n'.join(str(p) for p in files))
         elif inventory.pending:
@@ -14269,9 +14389,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._busy_status_label = QtWidgets.QLabel(message)
         self._busy_status_label.setWordWrap(True)
         glass_layout.addWidget(self._busy_status_label)
-        self._busy_loading_indicator = LoadingIndicator(glass)
-        self._busy_loading_indicator.progress_bar.setFixedHeight(212)
-        self._busy_loading_indicator.orb_widget.setFixedSize(176, 176)
+        self._busy_loading_indicator = LoadingIndicator(glass, orb_size=176)
         self._busy_loading_indicator.setRange(0, 0)
         self._busy_loading_indicator.setBusy(True)
         glass_layout.addWidget(self._busy_loading_indicator)
@@ -14307,6 +14425,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._busy_log_widget.setPlainText("\n".join(self._auto_detect_log_lines))
             self._busy_log_widget.moveCursor(QtGui.QTextCursor.End)
         self._busy_dialog = dialog
+        self._refresh_busy_visual_style()
         screen = dialog.screen() or QtWidgets.QApplication.primaryScreen()
         if screen is not None:
             dialog.resize(700, min(dialog.sizeHint().height(), screen.availableGeometry().height() - 60))
@@ -14315,7 +14434,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._append_auto_log(message)
         dialog.show()
         QtWidgets.QApplication.processEvents()
-        glass_result = apply_macos_vibrancy(glass)
+        glass_result = apply_macos_vibrancy(glass) if fancy_effects_enabled() else 0
         if glass_result == 2:
             self._append_auto_log(
                 "Native glass result=2: macOS NSGlassEffectView Liquid Glass is active."
@@ -14324,7 +14443,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._append_auto_log(
                 "Native glass result=1: NSVisualEffectView compatibility blur is active."
             )
-        else:
+        elif fancy_effects_enabled():
             self._append_auto_log(
                 "ERROR: Native glass result=0: installation failed; see the launcher log."
             )
@@ -18855,6 +18974,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _install_voxel_display_native_glass(self, allow_hidden: bool = False) -> None:
         """Attach packaged macOS glass after the native overlay has a parent view."""
 
+        if not fancy_effects_enabled():
+            return
         panel = getattr(self, "voxel_display_panel", None)
         if panel is not None and panel.property("qtCanvasOverlay"):
             return
@@ -18901,6 +19022,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         control: QtWidgets.QWidget,
         allow_hidden: bool = False,
     ) -> None:
+        if not fancy_effects_enabled():
+            return
         result, attempts = self._native_glass_controls.get(control, (0, 0))
         if result in (1, 2) or attempts >= 3:
             return
@@ -18966,6 +19089,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         tint: tuple[float, float, float, float],
         allow_hidden: bool = False,
     ) -> None:
+        if not fancy_effects_enabled():
+            return
         if panel.property("qtCanvasOverlay"):
             return
         if (
@@ -19038,7 +19163,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def prepare_native_glass_before_show(self) -> None:
         """Attach native hosts while this stacked page is still hidden."""
 
-        if not os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+        if not fancy_effects_enabled() or not os.environ.get("CELL_GENESIS_APP_CONTENTS"):
             return
         self._install_voxel_display_native_glass(allow_hidden=True)
         self._install_dataset_display_native_glass(allow_hidden=True)
@@ -19105,7 +19230,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._remove_native_glass_controls()
 
         def install_visible() -> None:
-            if not self.isVisible():
+            if not fancy_effects_enabled() or not self.isVisible():
                 return
             if self.voxel_display_panel.isVisible():
                 self._install_voxel_display_native_glass()
@@ -20251,6 +20376,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         swatch = QtGui.QColor(color)
         painter = QtGui.QPainter(layer)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        if not fancy_effects_enabled():
+            painter.setPen(QtGui.QPen(QtGui.QColor(128, 128, 128), 1.0))
+            painter.setBrush(swatch)
+            painter.drawRoundedRect(body, 3.0, 3.0)
+            painter.end()
+            return QtGui.QIcon(QtGui.QPixmap.fromImage(layer))
         disc = QtGui.QRadialGradient(
             QtCore.QPointF(body.center().x() - 2.4, body.center().y() - 2.8),
             body.width(),

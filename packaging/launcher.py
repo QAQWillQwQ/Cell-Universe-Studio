@@ -233,9 +233,13 @@ def _gui_self_test(output_parent: Path) -> dict:
     from celluniverse_napari_app.loading_indicators import OrbProgressDialog, frame_store
     from celluniverse_napari_app.webgl_tracks import WebGLTracksPanel
     from celluniverse_napari_app.local_app import CellUniverseLocalApp
+    from celluniverse_napari_app.dataset_gallery import DatasetCard, DatasetRecord
+    from celluniverse_napari_app.visual_style import apply_visual_style, fancy_effects_enabled
+    from celluniverse_napari_app.theme import apply_theme
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
+    apply_visual_style(app, "fancy")
     original_dpi = vispy.config["dpi"]
     # A hidden diagnostic canvas has no real screen on an offscreen runner.
     # Use Vispy's documented DPI option, not a fabricated OS display probe.
@@ -269,6 +273,34 @@ def _gui_self_test(output_parent: Path) -> dict:
             raise RuntimeError("Bundled save button did not deliver a click")
         if toggle.grab().isNull() or button.grab().isNull() or save_button.grab().isNull():
             raise RuntimeError("Bundled controls could not paint")
+        card = DatasetCard(DatasetRecord("acceptance", "Dataset card acceptance", ""))
+        widgets.append(card)
+        card.resize(680, 280)
+        card.set_path_available()
+        card.show()
+        app.processEvents()
+        card.clearFocus()
+        card._glow_animation.stop()
+        card._set_glow_progress(0.0)
+        resting = card.grab().toImage()
+        card.enterEvent(QtCore.QEvent(QtCore.QEvent.Enter))
+        card._glow_animation.setCurrentTime(600)
+        hovered = card.grab().toImage()
+        if resting.isNull() or hovered.isNull() or resting == hovered:
+            raise RuntimeError("Bundled gallery hover did not paint a changed gradient")
+        opens, folders = [], []
+        card.activated.connect(opens.append)
+        card.choosePathRequested.connect(folders.append)
+        card.mouseReleaseEvent(QtGui.QMouseEvent(
+            QtCore.QEvent.MouseButtonRelease, QtCore.QPointF(60, 60),
+            QtCore.Qt.LeftButton, QtCore.Qt.NoButton, QtCore.Qt.NoModifier))
+        card.set_path_missing()
+        card.choose_button.click()
+        card.set_animation_running(False)
+        if (opens != [card.record] or folders != ["acceptance"]
+                or card._glow_animation.state() != QtCore.QAbstractAnimation.Stopped):
+            raise RuntimeError("Bundled gallery card input or pause failed")
+        card.hide()
         loader = OrbProgressDialog("Checking bundled loading animation", "Cancel", 0, 100)
         widgets.append(loader)
         loader.setAutoClose(False)
@@ -283,6 +315,23 @@ def _gui_self_test(output_parent: Path) -> dict:
             raise RuntimeError("Bundled loading animation could not decode or paint")
         if not loader.grab().save(str(output_parent / "loading_animation_probe.png")):
             raise RuntimeError("Could not save the bundled loader paint probe")
+        original_record = card.record
+        for color in ("dark", "light"):
+            apply_theme(app, color)
+            for style in ("minimal", "fancy"):
+                apply_visual_style(app, style)
+                app.processEvents()
+                if (toggle.isChecked() is not True or card.record is not original_record
+                        or loader._orb_bar.progress_fraction() != .62
+                        or loader.wasCanceled() or saves != [True]):
+                    raise RuntimeError("Visual style switch changed functional state")
+                if style == "minimal" and (
+                        fancy_effects_enabled() or loader._orb_bar.orb_widget.isVisible()
+                        or loader._orb_bar.height() != 36):
+                    raise RuntimeError("Minimal style retained its loading orb")
+                if any(widget.grab().isNull() for widget in (toggle, button, save_button, card, loader)):
+                    raise RuntimeError("A visual style could not paint in the packaged runtime")
+        apply_theme(app, "dark")
         loader.setRange(0, 0)
         if loader._orb_bar.progress_fraction() is not None:
             raise RuntimeError("Unknown loading progress was shown as a percentage")
@@ -341,6 +390,8 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "controls": "painted and toggled", "napari_layers": "updated in 2D and 3D",
                 "loading_animation": "native frames decoded and painted; real progress and cancellation passed",
                 "webgl_archive": "old navigation blocked; retained panel constructed without importing Chromium",
+                "gallery_glow": "native gradient rim and hover painted; card input and pause passed",
+                "visual_styles": "Fancy and Minimal painted in dark and light; controls and progress preserved",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
                 "csv_labels": "Unicode codec and QSaveFile roundtrip passed",
                 "opengl_context_created": valid, "gpu_rendering_verified": False,

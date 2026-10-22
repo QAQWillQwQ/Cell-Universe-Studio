@@ -30,7 +30,8 @@ def prepare_canvas_overlay(widget: QtWidgets.QWidget) -> None:
 def glass_effects_enabled() -> bool:
     """Allow deterministic A/B profiling without changing the shipped UI."""
 
-    return os.environ.get(GLASS_DISABLE_ENV, "").strip().lower() not in {
+    from .visual_style import fancy_effects_enabled
+    return fancy_effects_enabled() and os.environ.get(GLASS_DISABLE_ENV, "").strip().lower() not in {
         "1",
         "true",
         "yes",

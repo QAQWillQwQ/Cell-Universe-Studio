@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 
 from PyQt5 import QtCore, QtGui, QtWidgets
+from .visual_style import fancy_effects_enabled, visual_style_controller
 
 
 class GlowSaveButton(QtWidgets.QPushButton):
@@ -27,6 +28,11 @@ class GlowSaveButton(QtWidgets.QPushButton):
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         # Global QPushButton styles must not paint a square behind our corners.
         self.setStyleSheet("QPushButton { background: transparent; border: none; padding: 0; }")
+        visual_style_controller().styleChanged.connect(self._visual_style_changed)
+
+    def _visual_style_changed(self, *_args):
+        self._animate_to_target()
+        self.update()
 
     @QtCore.pyqtProperty(float)
     def hoverProgress(self):
@@ -44,6 +50,9 @@ class GlowSaveButton(QtWidgets.QPushButton):
     def _animate_to_target(self):
         target = float(self.isEnabled() and (self._hovered or self._keyboard_focus))
         self._animation.stop()
+        if not fancy_effects_enabled():
+            self.hoverProgress = 0.0
+            return
         if not self._motion_enabled or not self.isVisible():
             self.hoverProgress = target
             return
@@ -115,6 +124,9 @@ class GlowSaveButton(QtWidgets.QPushButton):
         painter.drawEllipse(center, radius, radius)
 
     def paintEvent(self, event):
+        if not fancy_effects_enabled():
+            self._paint_minimal()
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         rect = QtCore.QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
@@ -162,3 +174,32 @@ class GlowSaveButton(QtWidgets.QPushButton):
         underline_y = baseline + 2.5 + 2 * progress
         painter.drawLine(QtCore.QPointF(left, underline_y),
                          QtCore.QPointF(left + metrics.horizontalAdvance(label), underline_y))
+
+    def _paint_minimal(self):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        group = QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled
+        # Inline Fancy QSS can override a widget's text palette; the app's
+        # theme palette remains the source of truth for Minimal contrast.
+        palette = QtWidgets.QApplication.palette()
+        fill = palette.color(group, QtGui.QPalette.Button)
+        ink = palette.color(group, QtGui.QPalette.ButtonText)
+        if self.isDown() or self.isChecked():
+            fill = palette.color(group, QtGui.QPalette.Highlight)
+            ink = palette.color(group, QtGui.QPalette.HighlightedText)
+        elif self.isEnabled() and (self._hovered or self._keyboard_focus):
+            fill = fill.lighter(112) if fill.lightness() < 128 else fill.darker(104)
+        rect = QtCore.QRectF(self.rect()).adjusted(.75, .75, -.75, -.75)
+        painter.setPen(QtGui.QPen(palette.color(group, QtGui.QPalette.Mid), 1))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(rect, 6, 6)
+        font = QtGui.QFont(self.font())
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(ink)
+        label = QtGui.QFontMetrics(font).elidedText(self.text(), QtCore.Qt.ElideRight, max(0, int(rect.width() - 28)))
+        painter.drawText(rect.adjusted(14, 0, -14, 0), QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, label)
+        if self.hasFocus():
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.setPen(QtGui.QPen(ink, 1, QtCore.Qt.DotLine))
+            painter.drawRoundedRect(rect.adjusted(4, 4, -4, -4), 4, 4)

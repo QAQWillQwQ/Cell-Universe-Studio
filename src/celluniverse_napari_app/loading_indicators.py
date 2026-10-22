@@ -15,6 +15,7 @@ import weakref
 import zipfile
 
 from PyQt5 import QtCore, QtGui, QtWidgets
+from .visual_style import fancy_effects_enabled, visual_style_controller
 
 RESOURCE_ROOT = Path(__file__).resolve().parent / "resources/loader"
 _STORE = None
@@ -68,6 +69,9 @@ class _AnimationClock(QtCore.QObject):
         return time.monotonic() - self.epoch
 
     def watch(self, widget):
+        if not fancy_effects_enabled():
+            self.unwatch(widget)
+            return
         key = id(widget)
         if key not in self.widgets:
             self.widgets[key] = weakref.ref(widget)
@@ -80,6 +84,10 @@ class _AnimationClock(QtCore.QObject):
             self.timer.stop()
 
     def tick(self):
+        if not fancy_effects_enabled():
+            self.widgets.clear()
+            self.timer.stop()
+            return
         for key, reference in tuple(self.widgets.items()):
             widget = reference()
             try:
@@ -109,7 +117,7 @@ def animation_clock():
 
 def _watch(widget, active):
     clock = animation_clock()
-    if active:
+    if active and fancy_effects_enabled():
         clock.watch(widget)
     else:
         clock.unwatch(widget)
@@ -141,11 +149,21 @@ def _hue(seconds):
 class OrbWidget(QtWidgets.QWidget):
     def __init__(self, parent=None, size=160):
         super().__init__(parent)
-        self.setFixedSize(size, size)
+        self._orb_size = size
+        self.setFixedSize(size if fancy_effects_enabled() else 0, size if fancy_effects_enabled() else 0)
         self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground)
         self.setAccessibleName("Animated loading orb")
         self.asset_error = ""
+        visual_style_controller().styleChanged.connect(self._visual_style_changed)
+
+    def _visual_style_changed(self, *_args):
+        fancy = fancy_effects_enabled()
+        size = self._orb_size if fancy else 0
+        self.setFixedSize(size, size)
+        _watch(self, fancy and self.isVisible())
+        self.updateGeometry()
+        self.update()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -156,6 +174,8 @@ class OrbWidget(QtWidgets.QWidget):
         super().hideEvent(event)
 
     def paintEvent(self, event):
+        if not fancy_effects_enabled():
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
         try:
@@ -174,10 +194,30 @@ class GlowProgressBar(QtWidgets.QProgressBar):
     def __init__(self, parent=None, with_orb=False, orb_size=160):
         super().__init__(parent)
         self.setTextVisible(True)
+        self._orb_size = orb_size
         self.orb_widget = OrbWidget(self, size=orb_size) if with_orb else None
         self.setFixedHeight(orb_size + 36 if with_orb else 36)
         self.setMinimumWidth(100)
         self.setAccessibleName("Loading progress")
+        visual_style_controller().styleChanged.connect(self._visual_style_changed)
+        self._visual_style_changed()
+
+    def _visual_style_changed(self, *_args):
+        fancy = fancy_effects_enabled()
+        if self.orb_widget is not None:
+            self.orb_widget.setVisible(fancy)
+        self.setFixedHeight(self._orb_size + 36 if fancy and self.orb_widget is not None else 36)
+        # The native busy animation remains functional without the shared
+        # decorative orb/hue clock. Explicit solid colors avoid platform gloss.
+        self.setStyleSheet("" if fancy else """
+            QProgressBar { background: palette(base); color: palette(text);
+                border: 1px solid palette(mid); border-radius: 3px;
+                padding: 0; text-align: center; }
+            QProgressBar::chunk { background: palette(highlight); border-radius: 2px; }
+        """)
+        _watch(self, fancy and self.isVisible())
+        self.updateGeometry()
+        self.update()
 
     def sizeHint(self):
         return QtCore.QSize(320, self.height())
@@ -201,6 +241,9 @@ class GlowProgressBar(QtWidgets.QProgressBar):
         return max(0., min(1., (self.value() - self.minimum()) / (self.maximum() - self.minimum())))
 
     def paintEvent(self, event):
+        if not fancy_effects_enabled():
+            super().paintEvent(event)
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         seconds = animation_clock().seconds()
@@ -235,14 +278,15 @@ class GlowProgressBar(QtWidgets.QProgressBar):
 
 
 class LoadingIndicator(QtWidgets.QWidget):
-    def __init__(self, parent=None, compact=False):
+    def __init__(self, parent=None, compact=False, *, orb_size=None):
         super().__init__(parent)
         self.setObjectName("StudioLoadingIndicator")
         self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.progress_bar = GlowProgressBar(self, with_orb=True, orb_size=72 if compact else 160)
+        size = (72 if compact else 160) if orb_size is None else int(orb_size)
+        self.progress_bar = GlowProgressBar(self, with_orb=True, orb_size=size)
         self.orb_widget = self.progress_bar.orb_widget
         layout.addWidget(self.progress_bar)
         self.label = QtWidgets.QLabel()
@@ -284,6 +328,12 @@ class OrbProgressDialog(QtWidgets.QProgressDialog):
         if label is not None:
             label.setTextFormat(QtCore.Qt.PlainText)
             label.setWordWrap(True)
+        visual_style_controller().styleChanged.connect(self._visual_style_changed)
+
+    def _visual_style_changed(self, *_args):
+        self._fit_contents()
+        if not fancy_effects_enabled():
+            self.resize(self.width(), self.minimumHeight())
 
     def _fit_contents(self):
         """Qt's native dialog assumes a short bar and a native-height button.

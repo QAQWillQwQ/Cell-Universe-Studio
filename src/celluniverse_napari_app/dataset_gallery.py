@@ -25,6 +25,8 @@ from .native_glass import (
 )
 from .ui_activity import ui_activity_monitor
 from .loading_indicators import LoadingIndicator
+from .gallery_card_surface import GradientCardSurface
+from .visual_style import fancy_effects_enabled, visual_style_controller
 
 
 DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
@@ -963,6 +965,7 @@ class NativeGlassDatasetCard(QtWidgets.QFrame):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._glass_requested = False
+        self._glass_viewport_requested = False
         self._glass_result = 0
         self._glass_attempts = 0
         self._glass_pending = False
@@ -971,9 +974,16 @@ class NativeGlassDatasetCard(QtWidgets.QFrame):
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         self.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
         self.setAutoFillBackground(False)
+        visual_style_controller().styleChanged.connect(self._visual_style_changed)
+
+    @QtCore.pyqtSlot(str)
+    def _visual_style_changed(self, _style) -> None:
+        self.set_native_glass_active(self._glass_viewport_requested)
+        self.update()
 
     def set_native_glass_active(self, active: bool) -> None:
-        active = bool(active)
+        self._glass_viewport_requested = bool(active)
+        active = bool(active) and fancy_effects_enabled()
         if active == self._glass_requested:
             if not active and self._glass_result == 0 and not self._glass_pending:
                 return
@@ -999,7 +1009,8 @@ class NativeGlassDatasetCard(QtWidgets.QFrame):
 
     def _install_native_glass(self) -> None:
         self._glass_pending = False
-        if not self._glass_requested or not self.isVisible() or self._glass_result in (1, 2):
+        if (not fancy_effects_enabled() or not self._glass_requested
+                or not self.isVisible() or self._glass_result in (1, 2)):
             return
         if self._glass_attempts >= 2:
             return
@@ -1040,6 +1051,15 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
         self._frosted_cache_key: tuple[object, ...] | None = None
         self._frosted_cache: QtGui.QPixmap | None = None
 
+    @QtCore.pyqtSlot(str)
+    def _visual_style_changed(self, style) -> None:
+        self._frosted_cache_key = None
+        self._frosted_cache = None
+        super()._visual_style_changed(style)
+        # Minimal and Fancy use different type sizes. The card itself need
+        # not resize during a hot switch, so refresh this fixed-height label.
+        self.setFixedHeight(max(46, self.heightForWidth(self.width())))
+
     def setText(self, text: str) -> None:
         self.label.setText(text)
 
@@ -1056,7 +1076,7 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
         self.refresh_backdrop()
 
     def refresh_backdrop(self, *_args) -> None:
-        if bool(self.property("nativeGlassActive")):
+        if not fancy_effects_enabled() or bool(self.property("nativeGlassActive")):
             return
         self._frosted_cache_key = None
         self._frosted_cache = None
@@ -1161,6 +1181,12 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
         rect = QtCore.QRectF(self.rect()).adjusted(0.6, 0.6, -0.6, -0.6)
         path = QtGui.QPainterPath()
         path.addRoundedRect(rect, 9.0, 9.0)
+        if not fancy_effects_enabled():
+            painter.fillPath(path, self.palette().color(QtGui.QPalette.Window))
+            painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Mid), 1.0))
+            painter.drawPath(path)
+            painter.end()
+            return
         painter.setClipPath(path)
         backdrop = (
             self._frosted_backdrop()
@@ -1191,7 +1217,7 @@ class DatasetGlassTitle(NativeGlassDatasetCard):
         return 11.0, 0.08, 0.12, 0.22, 0.08
 
 
-class DatasetCard(NativeGlassDatasetCard):
+class DatasetCard(GradientCardSurface):
     activated = QtCore.pyqtSignal(object)
     synchronizedRequested = QtCore.pyqtSignal(object, int)
     choosePathRequested = QtCore.pyqtSignal(str)
@@ -1211,7 +1237,8 @@ class DatasetCard(NativeGlassDatasetCard):
         )
 
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        margin = self.CONTENT_MARGIN
+        layout.setContentsMargins(margin, margin, margin, margin)
         self.preview_host = QtWidgets.QFrame(self)
         self.preview_host.setObjectName("DatasetPreviewHost")
         if sys.platform == "darwin":
@@ -1414,6 +1441,7 @@ class DatasetCard(NativeGlassDatasetCard):
             self.preview_label.setText("Preview unavailable\nClick to open the dataset")
 
     def set_animation_running(self, running: bool) -> None:
+        self.setMotionEnabled(running)
         self._preview_animation_enabled = bool(running)
         if self._preview_pending:
             self._set_preview_loading(True)
@@ -1443,7 +1471,7 @@ class DatasetCard(NativeGlassDatasetCard):
             self.preview_loading.setBusy(True)
 
 
-class DatasetGroupCard(NativeGlassDatasetCard):
+class DatasetGroupCard(GradientCardSurface):
     """Gallery card that previews several independent sequences side by side."""
 
     activated = QtCore.pyqtSignal(object)
@@ -1470,7 +1498,8 @@ class DatasetGroupCard(NativeGlassDatasetCard):
         self.setMinimumSize(420, 270)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        margin = self.CONTENT_MARGIN
+        layout.setContentsMargins(margin, margin, margin, margin)
         host = QtWidgets.QFrame()
         host.setObjectName("DatasetPreviewHost")
         if sys.platform == "darwin":
@@ -1531,8 +1560,9 @@ class DatasetGroupCard(NativeGlassDatasetCard):
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
-        width = min(self.title_label.sizeHint().width() + 24, max(180, self.width() - 40))
-        self.title_label.setFixedSize(width, max(46, self.title_label.sizeHint().height() + 16))
+        host_width = self.title_label.parentWidget().width()
+        width = min(380, max(180, host_width - 28), self.title_label.sizeHint().width() + 24)
+        self.title_label.setFixedSize(width, max(46, self.title_label.heightForWidth(width)))
         for dataset_id, movie in self.movies.items():
             label = self.preview_labels[dataset_id]
             size = QtCore.QSize(640, 360)
@@ -1613,6 +1643,7 @@ class DatasetGroupCard(NativeGlassDatasetCard):
         self.title_label.raise_()
 
     def set_animation_running(self, running: bool) -> None:
+        self.setMotionEnabled(running)
         self._preview_animation_enabled = bool(running)
         self._preview_loading_timer.stop()
         for indicator in self.preview_loading.values():
@@ -1738,9 +1769,11 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             self._schedule_card_glass_refresh()
         return super().eventFilter(watched, event)
 
-    def _glass_cards(self, root=None) -> list[NativeGlassDatasetCard]:
+    def _glass_cards(self, root=None) -> list[NativeGlassDatasetCard | GradientCardSurface]:
         root = root or self.widget()
-        return root.findChildren(NativeGlassDatasetCard) if root is not None else []
+        if root is None:
+            return []
+        return [*root.findChildren(NativeGlassDatasetCard), *root.findChildren(GradientCardSurface)]
 
     def _schedule_card_glass_refresh(self, *_args) -> None:
         self._glass_refresh_timer.start()

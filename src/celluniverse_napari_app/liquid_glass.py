@@ -10,6 +10,7 @@ import time
 
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
+from .visual_style import fancy_effects_enabled, visual_style_controller
 
 
 def _image_to_array(image: QtGui.QImage) -> np.ndarray:
@@ -133,6 +134,15 @@ def paint_liquid_glass(
     it is exactly what reads as plastic.
     """
 
+    if not fancy_effects_enabled():
+        palette = QtWidgets.QApplication.palette()
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        painter.setBrush(palette.color(QtGui.QPalette.Midlight if pressed else QtGui.QPalette.Button))
+        painter.setPen(QtGui.QPen(palette.color(QtGui.QPalette.Mid), 1))
+        painter.drawRoundedRect(body, min(4.0, radius), min(4.0, radius))
+        painter.restore()
+        return
     path = QtGui.QPainterPath()
     path.addRoundedRect(body, radius, radius)
 
@@ -260,7 +270,7 @@ def paint_liquid_glass(
     painter.restore()
 
 
-class GlassDragDeformation:
+class GlassDragDeformation(QtCore.QObject):
     """Track drag speed so a handle can stretch the way a real one does.
 
     Apple's sliders let the knob lag and stretch along the direction it is
@@ -270,12 +280,21 @@ class GlassDragDeformation:
     """
 
     def __init__(self, owner: QtWidgets.QWidget) -> None:
+        super().__init__(owner)
         self._owner = owner
         self._amount = 0.0
         self._last_x: float | None = None
         self._timer = QtCore.QTimer(owner)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._settle)
+        visual_style_controller().styleChanged.connect(self._style_changed)
+
+    def _style_changed(self, *_args):
+        if not fancy_effects_enabled():
+            self._timer.stop()
+            self._amount = 0.0
+            self._last_x = None
+            self._owner.update()
 
     @property
     def amount(self) -> float:
@@ -285,6 +304,8 @@ class GlassDragDeformation:
         self._last_x = float(x)
 
     def track(self, x: float) -> None:
+        if not fancy_effects_enabled():
+            return
         x = float(x)
         if self._last_x is None:
             self._last_x = x
@@ -336,6 +357,16 @@ def paint_glass_tool_button(
 
     dark = widget_uses_dark_glass(button)
     body = QtCore.QRectF(button.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+    if not fancy_effects_enabled():
+        palette = button.palette()
+        checked = button.isCheckable() and button.isChecked()
+        painter.save()
+        painter.setBrush(palette.color(QtGui.QPalette.Midlight if button.isDown() else QtGui.QPalette.Button))
+        border = palette.color(QtGui.QPalette.Highlight if checked or button.hasFocus() else QtGui.QPalette.Mid)
+        painter.setPen(QtGui.QPen(border, 2 if checked or button.hasFocus() else 1))
+        painter.drawRoundedRect(body, 4, 4)
+        painter.restore()
+        return
     if body.width() <= 2.0 or body.height() <= 2.0:
         return
     corner = radius if radius is not None else min(11.0, body.height() / 2.0)

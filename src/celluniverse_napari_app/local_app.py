@@ -26,6 +26,10 @@ from .output_storage import (
     set_output_root,
 )
 from .theme import apply_theme
+from .visual_style import (
+    VISUAL_STYLE_SETTING, apply_visual_style, fancy_effects_enabled,
+    normalize_visual_style, visual_style_controller,
+)
 from .ui_activity import ui_activity_monitor
 from .workspace_process import (
     cancel_workspace_reservation,
@@ -865,6 +869,8 @@ class GlassNavButton(QtWidgets.QPushButton):
         return font
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        if not fancy_effects_enabled():
+            return super().paintEvent(event)
         del event
         widget_painter = QtGui.QPainter(self)
         widget_painter.setRenderHint(QtGui.QPainter.Antialiasing)
@@ -951,6 +957,8 @@ class GlassTitleLabel(QtWidgets.QLabel):
         return QtCore.QSize(metrics.horizontalAdvance(self.text()) + 12, 34)
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        if not fancy_effects_enabled():
+            return super().paintEvent(event)
         del event
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
@@ -1029,6 +1037,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         )
         self.resize(1680, 1040)
         self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        apply_visual_style(QtWidgets.QApplication.instance(), self.settings.value(VISUAL_STYLE_SETTING, "fancy"))
         self.settings.setValue(NEXT_WORKSPACE_NUMBER_KEY, 2)
         self.settings.sync()
         self._initializer_windows: set[InitializerWindow] = set()
@@ -1266,6 +1275,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
     def _install_top_navigation_glass(self) -> None:
         self._top_native_glass_install_pending = False
+        if not fancy_effects_enabled():
+            return
         toolbar = getattr(self, "appearance_toolbar", None)
         if toolbar is None or not self.isVisible() or not toolbar.isVisible():
             return
@@ -1581,11 +1592,27 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.theme_combo.setCurrentIndex(max(0, saved_index))
         self.theme_combo.currentIndexChanged.connect(self._theme_changed)
 
+        self.visual_style_combo = QtWidgets.QComboBox()
+        self.visual_style_combo.setObjectName("VisualStyleCombo")
+        self.visual_style_combo.setAccessibleName("Visual style")
+        self.visual_style_combo.setToolTip("Fancy: glow, glass and motion. Professional Minimal: plain controls, same functions.")
+        self.visual_style_combo.addItem("Fancy", "fancy")
+        self.visual_style_combo.addItem("Minimal", "minimal")
+        self.visual_style_combo.setMinimumWidth(88)
+        self.visual_style_combo.setMaximumWidth(100)
+        self.visual_style_combo.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
+        self.visual_style_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+        self.visual_style_combo.setCurrentIndex(self.visual_style_combo.findData(
+            normalize_visual_style(self.settings.value(VISUAL_STYLE_SETTING, "fancy"))))
+        self.visual_style_combo.currentIndexChanged.connect(self._visual_style_changed)
+        visual_style_controller().styleChanged.connect(self._sync_visual_style)
+
         appearance_area = QtWidgets.QWidget()
         appearance_area.setObjectName("AppearanceControls")
         appearance_layout = QtWidgets.QHBoxLayout(appearance_area)
         appearance_layout.setContentsMargins(0, 0, 0, 0)
         appearance_layout.setSpacing(6)
+        appearance_layout.addWidget(self.visual_style_combo)
         appearance_layout.addWidget(appearance_label)
         appearance_layout.addWidget(self.theme_combo)
 
@@ -1593,6 +1620,18 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         toolbar.addWidget(spacer)
         toolbar.addWidget(appearance_area)
         self.addToolBar(QtCore.Qt.TopToolBarArea, toolbar)
+
+    def _visual_style_changed(self, *_args) -> None:
+        style = normalize_visual_style(self.visual_style_combo.currentData())
+        self.settings.setValue(VISUAL_STYLE_SETTING, style)
+        self.settings.sync()
+        apply_visual_style(QtWidgets.QApplication.instance(), style)
+
+    def _sync_visual_style(self, style) -> None:
+        with QtCore.QSignalBlocker(self.visual_style_combo):
+            self.visual_style_combo.setCurrentIndex(self.visual_style_combo.findData(style))
+        if hasattr(self, "pages"):
+            self._refresh_all_glass_materials()
 
     def _theme_changed(self) -> None:
         mode = str(self.theme_combo.currentData() or "system")

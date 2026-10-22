@@ -10,6 +10,7 @@ import math
 import os
 
 from PyQt5 import QtCore, QtGui, QtWidgets
+from .visual_style import fancy_effects_enabled, visual_style_controller
 
 
 PALETTES = {
@@ -37,6 +38,12 @@ class _SculptedMotion:
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.setMinimumHeight(46)
         self.pressed.connect(lambda: self._start_motion('click'))
+        visual_style_controller().styleChanged.connect(self._visual_style_changed)
+
+    def _visual_style_changed(self, *_args):
+        if not fancy_effects_enabled():
+            self._stop_motion()
+        self.update()
 
     def setMotionEnabled(self, enabled):
         self._motion_enabled = bool(enabled)
@@ -44,7 +51,7 @@ class _SculptedMotion:
             self._stop_motion()
 
     def _start_motion(self, effect):
-        if not self._motion_enabled or not self.isEnabled() or not self.isVisible():
+        if not fancy_effects_enabled() or not self._motion_enabled or not self.isEnabled() or not self.isVisible():
             return
         self._effect = effect
         self._clock.start()
@@ -57,7 +64,7 @@ class _SculptedMotion:
         self.update()
 
     def _motion_tick(self):
-        if not self.isVisible() or not self.isEnabled() or self._clock.elapsed() >= 850:
+        if not fancy_effects_enabled() or not self.isVisible() or not self.isEnabled() or self._clock.elapsed() >= 850:
             self._stop_motion()
         else:
             self.update()  # Only this small QWidget is invalidated.
@@ -117,6 +124,9 @@ class _SculptedMotion:
         return path.simplified()
 
     def paintEvent(self, event):
+        if not fancy_effects_enabled():
+            self._paint_minimal()
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         colors = PALETTES[self.tone] if self.isEnabled() else (
@@ -182,6 +192,32 @@ class _SculptedMotion:
             painter.drawPath(self._face_path(face.adjusted(3, 3, -3, -3)))
         painter.end()
 
+    def _paint_minimal(self):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        # Fancy split-button QSS intentionally fixes white text. Use the app's
+        # semantic palette here so that old inline styles cannot make the
+        # professional light theme draw white text on a white face.
+        palette = QtWidgets.QApplication.palette()
+        group = QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled
+        fill = palette.color(group, QtGui.QPalette.Button)
+        ink = palette.color(group, QtGui.QPalette.ButtonText)
+        border = palette.color(group, QtGui.QPalette.Mid)
+        if self.isDown() or self.isChecked():
+            fill = palette.color(group, QtGui.QPalette.Highlight)
+            ink = palette.color(group, QtGui.QPalette.HighlightedText)
+        elif self._hovered and self.isEnabled():
+            fill = fill.lighter(112) if fill.lightness() < 128 else fill.darker(104)
+        face = QtCore.QRectF(self.rect()).adjusted(.75, 3.75, -.75, -3.75)
+        painter.setPen(QtGui.QPen(border, 1))
+        painter.setBrush(fill)
+        painter.drawPath(self._face_path(face))
+        self._paint_content(painter, face, ink, 0)
+        if self.hasFocus():
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.setPen(QtGui.QPen(ink, 1, QtCore.Qt.DotLine))
+            painter.drawPath(self._face_path(face.adjusted(3, 3, -3, -3)))
+
     def _paint_content(self, painter, face, ink, progress):
         if self.glyph == 'menu':
             center = face.center()
@@ -205,7 +241,17 @@ class _SculptedMotion:
             icon_rect = QtCore.QRect(int(x), int(area.center().y() - self.iconSize().height() / 2),
                                     self.iconSize().width(), self.iconSize().height())
             mode = QtGui.QIcon.Normal if self.isEnabled() else QtGui.QIcon.Disabled
-            self.icon().paint(painter, icon_rect, QtCore.Qt.AlignCenter, mode)
+            if fancy_effects_enabled():
+                self.icon().paint(painter, icon_rect, QtCore.Qt.AlignCenter, mode)
+            else:
+                # The bundled replay icon is pale cyan for its Fancy face.
+                # Keep its alpha/shape but use the same readable ink as text.
+                icon = self.icon().pixmap(self.iconSize(), mode).copy()
+                tint = QtGui.QPainter(icon)
+                tint.setCompositionMode(QtGui.QPainter.CompositionMode_SourceIn)
+                tint.fillRect(icon.rect(), ink)
+                tint.end()
+                painter.drawPixmap(icon_rect, icon)
             x += icon_width
         painter.save()
         painter.setClipRect(area)
@@ -218,8 +264,9 @@ class _SculptedMotion:
             point = QtCore.QPointF(x + metrics.horizontalAdvance(text[:i]), baseline + bounce)
             shadow = QtGui.QColor(PALETTES[self.tone][3])
             shadow.setAlpha(120 if self.isEnabled() else 0)
-            painter.setPen(shadow)
-            painter.drawText(point + QtCore.QPointF(0, 1), character)
+            if fancy_effects_enabled():
+                painter.setPen(shadow)
+                painter.drawText(point + QtCore.QPointF(0, 1), character)
             painter.setPen(ink)
             painter.drawText(point, character)
         if glyph_width:

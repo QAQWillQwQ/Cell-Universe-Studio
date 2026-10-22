@@ -6,6 +6,7 @@ from PyQt5 import QtCore, QtWidgets
 
 from .liquid_glass import widget_uses_dark_glass
 from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy, set_native_glass_state
+from .visual_style import fancy_effects_enabled, visual_style_controller
 
 
 class DialogGlassManager(QtCore.QObject):
@@ -15,6 +16,20 @@ class DialogGlassManager(QtCore.QObject):
     so without this it stays a flat opaque plate sitting on top of a window
     that is otherwise all glass.
     """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        visual_style_controller().styleChanged.connect(self._style_changed)
+
+    def _style_changed(self, *_args):
+        for popup in QtWidgets.QApplication.allWidgets():
+            if (isinstance(popup, (QtWidgets.QDialog, QtWidgets.QMenu))
+                    and not isinstance(popup, QtWidgets.QFileDialog)):
+                self._remove(popup)
+                if fancy_effects_enabled() and popup.isVisible():
+                    self._prepare(popup)
+                    self._install(popup)
+                popup.update()
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         if not isinstance(watched, (QtWidgets.QDialog, QtWidgets.QMenu)):
@@ -36,6 +51,8 @@ class DialogGlassManager(QtCore.QObject):
 
     @staticmethod
     def _prepare(popup: QtWidgets.QWidget) -> None:
+        if not fancy_effects_enabled():
+            return
         if popup.property("appLiquidGlass"):
             return
         popup.setProperty("appLiquidGlass", True)
@@ -72,6 +89,8 @@ class DialogGlassManager(QtCore.QObject):
 
     @staticmethod
     def _install(popup: QtWidgets.QWidget) -> None:
+        if not fancy_effects_enabled():
+            return
         if int(popup.property("nativeGlassResult") or 0) in (1, 2):
             return
         menu = isinstance(popup, QtWidgets.QMenu)

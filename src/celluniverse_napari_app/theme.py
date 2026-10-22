@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from PyQt5 import QtGui, QtWidgets
 
@@ -92,6 +93,9 @@ def _palette(theme: Theme) -> QtGui.QPalette:
 
 
 def stylesheet(theme: Theme) -> str:
+    from .visual_style import fancy_effects_enabled
+    if not fancy_effects_enabled():
+        return minimal_stylesheet(theme)
     if theme.name == "light":
         workspace_wash = (
             "qlineargradient(x1:0, y1:0, x2:1, y2:1, "
@@ -437,13 +441,11 @@ def stylesheet(theme: Theme) -> str:
 
     QFrame#DatasetCard {{
         background: transparent;
-        border: 1px solid {theme.border_strong};
-        border-radius: 12px;
+        border: 0;
     }}
 
     QFrame#DatasetCard:hover {{
-        border-color: {theme.accent};
-        background: rgba(120, 76, 190, 18);
+        background: transparent;
     }}
 
     QFrame#CreateDatasetCard {{
@@ -1209,6 +1211,74 @@ def stylesheet(theme: Theme) -> str:
         border-radius: 6px;
         padding: 6px;
     }}
+    """
+
+
+def minimal_stylesheet(theme: Theme) -> str:
+    """Opaque, quiet surfaces; color reserved for selection and real status."""
+    icons = (Path(__file__).resolve().parent / "resources" / "ui").as_posix()
+    return f"""
+    QWidget {{ color: {theme.text}; font-size: 13px; }}
+    QMainWindow, QDialog, QMenu, QToolBar, QDockWidget,
+    QWidget#SharedWorkspaceSurface, QFrame#SharedBackdropWash {{ background: {theme.window}; }}
+    QLabel {{ background: transparent; border: 0; }}
+    QLabel#AppTitle {{ font-size: 16px; font-weight: 600; }}
+    QLabel#HomeTitle, QLabel#DatasetGalleryTitle {{ font-size: 24px; font-weight: 600; }}
+    QLabel#MutedLabel, QLabel#DatasetGallerySetupHint, QLabel#CreateDatasetHint {{ color: {theme.muted}; }}
+    QFrame#HomeCard, QFrame#CreateDatasetCard, QFrame#StorageManagerCard,
+    QWidget[pageGlassSurface="true"], QWidget[qtCanvasOverlay="true"] {{
+        background: {theme.panel}; border: 1px solid {theme.border}; border-radius: 5px;
+    }}
+    QFrame#DatasetCard {{ background: transparent; border: 0; }}
+    QFrame#DatasetPreviewHost, QLabel#DatasetPreview {{ background: #05070b; border: 0; color: #d5d8de; }}
+    QFrame#DatasetGlassTitle {{ background: {theme.panel}; border: 1px solid {theme.border}; border-radius: 4px; }}
+    QLabel#DatasetCardTitle {{ color: {theme.text}; font-weight: 600; font-size: 15px; }}
+    QLabel#DatasetSequenceBadge {{ background: {theme.panel_alt}; color: {theme.text}; padding: 5px; }}
+    QLabel#CreateDatasetTitle {{ font-size: 17px; font-weight: 600; }}
+    QLabel#CreateDatasetPlus {{ font-size: 28px; }}
+    QPushButton, QToolButton {{ background: {theme.button}; border: 1px solid {theme.border_strong};
+        border-radius: 4px; padding: 6px 10px; color: {theme.text}; }}
+    QPushButton:hover, QToolButton:hover {{ background: {theme.button_hover}; }}
+    QToolButton {{ padding: 2px; }}
+    QPushButton:pressed, QToolButton:pressed {{ background: {theme.panel_alt}; }}
+    QPushButton:checked, QToolButton:checked {{ background: {theme.accent}; color: #ffffff; }}
+    QPushButton:focus, QToolButton:focus, QComboBox:focus, QLineEdit:focus {{ border: 1px solid {theme.accent}; }}
+    QPushButton:disabled, QToolButton:disabled {{ color: {theme.faint}; border-color: {theme.border}; }}
+    QPushButton#NavButton {{ border: 0; padding: 4px 9px; }}
+    QPushButton#NavButton:checked {{ border-bottom: 2px solid {theme.accent}; background: {theme.panel_alt}; color: {theme.text}; }}
+    QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{ background: {theme.input_bg}; color: {theme.text};
+        border: 1px solid {theme.border_strong}; border-radius: 4px; padding: 5px 7px; }}
+    QComboBox QAbstractItemView, QMenu {{ background: {theme.panel}; color: {theme.text};
+        border: 1px solid {theme.border}; selection-background-color: {theme.accent}; }}
+    QMenu::item {{ padding: 5px 20px; }}
+    QMenu::item:selected {{ background: {theme.accent}; color: #ffffff; }}
+    QMenu::separator {{ height: 1px; background: {theme.border}; margin: 4px; }}
+    QTextEdit, QPlainTextEdit, QListView, QTreeView, QTableView {{ background: {theme.input_bg};
+        color: {theme.text}; border: 1px solid {theme.border}; selection-background-color: {theme.accent}; }}
+    QHeaderView::section {{ background: {theme.panel_alt}; color: {theme.text}; border: 0; padding: 5px; }}
+    QGroupBox {{ background: {theme.panel}; border: 1px solid {theme.border}; border-radius: 4px;
+        margin-top: 14px; padding-top: 8px; }}
+    QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 0 4px; }}
+    QCheckBox {{ spacing: 7px; }}
+    QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {theme.border_strong};
+        border-radius: 3px; background: {theme.input_bg}; }}
+    QCheckBox::indicator:checked {{ background: {theme.accent}; border-color: {theme.accent}; image: url("{icons}/check.svg"); }}
+    QCheckBox::indicator:indeterminate {{ background: {theme.accent}; border-color: {theme.accent}; image: url("{icons}/dash.svg"); }}
+    QCheckBox::indicator:disabled {{ border-color: {theme.border}; }}
+    QTabWidget::pane {{ border: 1px solid {theme.border}; }}
+    QTabBar::tab {{ background: {theme.panel}; padding: 7px 12px; }}
+    QTabBar::tab:selected {{ background: {theme.panel_alt}; border-bottom: 2px solid {theme.accent}; }}
+    QProgressBar {{ background: {theme.panel_alt}; border: 1px solid {theme.border};
+        border-radius: 3px; text-align: center; color: {theme.text}; }}
+    QProgressBar::chunk {{ background: {theme.accent}; border-radius: 2px; }}
+    QSlider::groove:horizontal {{ background: {theme.border}; height: 4px; }}
+    QSlider::handle:horizontal {{ background: {theme.text}; width: 12px; margin: -5px 0; border-radius: 3px; }}
+    QScrollArea {{ background: transparent; border: 0; }}
+    QScrollBar:vertical {{ background: {theme.window}; width: 10px; }}
+    QScrollBar:horizontal {{ background: {theme.window}; height: 10px; }}
+    QScrollBar::handle {{ background: {theme.border_strong}; border-radius: 4px; min-height: 22px; min-width: 22px; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+    QToolTip {{ background: {theme.panel}; color: {theme.text}; border: 1px solid {theme.border_strong}; padding: 5px; }}
     """
 
 

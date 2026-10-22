@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from PyQt5 import QtCore, QtGui, QtWidgets
 from .liquid_glass import widget_uses_dark_glass
+from .visual_style import fancy_effects_enabled, visual_style_controller
 
 
 class HolographicToggle(QtWidgets.QPushButton):
@@ -30,6 +31,14 @@ class HolographicToggle(QtWidgets.QPushButton):
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.setAccessibleDescription('Blue OFF, green ON. Click, drag, or press Space to toggle.')
+        visual_style_controller().styleChanged.connect(self._visual_style_changed)
+        self._visual_style_changed()
+
+    def _visual_style_changed(self, *_args):
+        if not fancy_effects_enabled():
+            self._settle()
+        self.setAccessibleDescription('Click, drag, or press Space to toggle ON or OFF.')
+        self.update()
 
     def setFixedSize(self, *args):
         self._preferred_size = QtCore.QSize(args[0]) if len(args) == 1 else QtCore.QSize(*args)
@@ -71,7 +80,7 @@ class HolographicToggle(QtWidgets.QPushButton):
 
     def _state_changed(self, checked):
         self._animation.stop()
-        if self._motion_enabled and self.isVisible() and self.isEnabled():
+        if fancy_effects_enabled() and self._motion_enabled and self.isVisible() and self.isEnabled():
             self._animation.setStartValue(self._knob_position)
             self._animation.setEndValue(float(checked))
             self._animation.start()
@@ -145,6 +154,9 @@ class HolographicToggle(QtWidgets.QPushButton):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
+        if not fancy_effects_enabled():
+            self._paint_minimal()
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         dark = widget_uses_dark_glass(self)
@@ -244,3 +256,42 @@ class HolographicToggle(QtWidgets.QPushButton):
             painter.setPen(QtGui.QPen(accent.lighter(140), 1., QtCore.Qt.DotLine))
             painter.drawRoundedRect(track.adjusted(2., 2., -2., -2.), radius - 2, radius - 2)
         painter.end()
+
+    def _paint_minimal(self):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        dark = widget_uses_dark_glass(self)
+        if not self.isEnabled():
+            painter.setOpacity(.48)
+        track = QtCore.QRectF(2, 2, self.width() - 4, self.height() - 4)
+        checked = self.isChecked()
+        fill = QtGui.QColor(('#245e48' if dark else '#d9ece2') if checked
+                           else ('#34373d' if dark else '#e3e7ed'))
+        if self.isDown():
+            fill = fill.darker(115)
+        elif self._hovered:
+            fill = fill.lighter(110)
+        border = QtGui.QColor('#94a3b8' if dark else '#68778b')
+        painter.setPen(QtGui.QPen(border, 1))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
+        diameter = self.height() - 10
+        x = 5 + self._knob_position * (self.width() - 10 - diameter)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor('#f5f7fa' if dark else '#3d4a5d'))
+        painter.drawEllipse(QtCore.QRectF(x, 5, diameter, diameter))
+        text_rect = QtCore.QRectF(track)
+        if checked:
+            text_rect.setRight(self.width() - diameter - 8)
+        else:
+            text_rect.setLeft(diameter + 8)
+        font = QtGui.QFont(self.font())
+        font.setBold(True)
+        font.setPixelSize(max(9, min(12, round(self.height() * .32))))
+        painter.setFont(font)
+        painter.setPen(QtGui.QColor('#f3f5f7' if dark else '#182033'))
+        painter.drawText(text_rect, QtCore.Qt.AlignCenter, 'ON' if checked else 'OFF')
+        if self.hasFocus():
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.setPen(QtGui.QPen(border, 1, QtCore.Qt.DotLine))
+            painter.drawRoundedRect(track.adjusted(2, 2, -2, -2), 10, 10)

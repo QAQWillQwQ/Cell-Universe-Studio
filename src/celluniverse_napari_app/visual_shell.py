@@ -12,6 +12,7 @@ from .native_glass import (
     synchronize_macos_vibrancy,
 )
 from .ui_activity import ui_activity_monitor
+from .visual_style import fancy_effects_enabled, visual_style_controller
 
 
 BACKGROUND_DIR = Path(__file__).resolve().parent / "resources" / "cell_background"
@@ -69,7 +70,12 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._fallback = QtWidgets.QLabel(self)
         self._fallback.setAlignment(QtCore.Qt.AlignCenter)
         self._fallback.setScaledContents(True)
+        visual_style_controller().styleChanged.connect(self._style_changed)
         self._start_media()
+
+    def _style_changed(self, *_args):
+        self._fallback.setVisible(fancy_effects_enabled())
+        self._synchronize_playback()
 
     def _start_media(self) -> None:
         # QVideoWidget becomes a separate native surface on macOS. That surface
@@ -107,7 +113,8 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
 
     def _synchronize_playback(self) -> None:
         should_run = (
-            self._running_requested
+            fancy_effects_enabled()
+            and self._running_requested
             and self.isVisible()
             and self._activity_monitor.active
             and not self.window().isMinimized()
@@ -168,6 +175,7 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
     def __init__(self, pages: QtWidgets.QStackedWidget, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("SharedWorkspaceSurface")
+        self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         self.backdrop = AnimatedCellBackdrop(self)
         self.wash = QtWidgets.QFrame(self)
         self.wash.setObjectName("SharedBackdropWash")
@@ -185,7 +193,18 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         self.pages.setAutoFillBackground(False)
         self.pages.currentChanged.connect(self._synchronize_backdrop_playback)
         self._glass_result = 0
+        visual_style_controller().styleChanged.connect(self._style_changed)
+        self._style_changed()
         self._synchronize_backdrop_playback(self.pages.currentIndex())
+
+    def _style_changed(self, *_args):
+        fancy = fancy_effects_enabled()
+        self.backdrop.setVisible(fancy)
+        self.wash.setVisible(fancy)
+        self.glass.setVisible(fancy)
+        self.refresh_glass_material()
+        self._synchronize_backdrop_playback(self.pages.currentIndex())
+        self.update()
 
     def _synchronize_backdrop_playback(self, index: int) -> None:
         page = self.pages.widget(index) if index >= 0 else None
@@ -219,7 +238,8 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
 
     def _install_glass(self) -> None:
         if (
-            self._glass_result in (1, 2)
+            not fancy_effects_enabled()
+            or self._glass_result in (1, 2)
             or not self.isVisible()
             or not os.environ.get("CELL_GENESIS_APP_CONTENTS")
         ):
@@ -268,13 +288,24 @@ class PageGlassController(QtCore.QObject):
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
         super().__init__(parent)
         self._results: dict[QtWidgets.QWidget, int] = {}
+        visual_style_controller().styleChanged.connect(self._style_changed)
+
+    def _style_changed(self, *_args):
+        self.remove_all()
 
     def prepare_page(self, page: QtWidgets.QWidget) -> None:
         for widget in page.findChildren(QtWidgets.QWidget):
             if widget.objectName() not in self.SURFACE_NAMES:
                 continue
-            if widget not in self._results:
+            # This describes the panel's role, not whether Cocoa glass is on.
+            # Fresh Minimal pages need the same opaque stylesheet surface.
+            if not widget.property("pageGlassSurface"):
                 widget.setProperty("pageGlassSurface", True)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+            if not fancy_effects_enabled():
+                continue
+            if widget not in self._results:
                 if os.environ.get("CELL_GENESIS_APP_CONTENTS"):
                     widget.setAttribute(QtCore.Qt.WA_NativeWindow, True)
                     widget.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)

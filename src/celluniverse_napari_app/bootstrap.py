@@ -176,6 +176,10 @@ def run_app() -> int:
     icon_path = application_icon_path()
     configure_application(app, icon_path, workspace_number=workspace_number)
 
+    from .visual_style import VISUAL_STYLE_SETTING, apply_visual_style
+    settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+    apply_visual_style(app, settings.value(VISUAL_STYLE_SETTING, "fancy"))
+
     splash = None if workspace_number is not None else create_startup_splash(icon_path)
     if splash is not None:
         splash.show()
