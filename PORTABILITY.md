@@ -24,16 +24,19 @@ The reference snapshot lives inside the Studio package at:
 src/celluniverse_napari_app/resources/ground_truth/
 ```
 
-It contains **255 original CSV files (6,672,279 bytes)** copied byte for byte
+The audited snapshot contains **238 GT CSV files (6,236,788 bytes)** copied byte for byte
 from the selected `Cell_Datasets_Ground_Truth` tree, with a SHA256 manifest.
+Future explicit saves to a source library update this manifest and its totals.
 Original relative provider/position folders, Unicode names, labels, geometry,
-lineage columns, CSV precision, historical support files and hidden CSV backups
+lineage columns, CSV precision and genuine annotation backups
 are preserved. The source library was not moved or deleted. Experimental YAML,
 algorithm code, caches and tuning executables were not copied into this library.
 The algorithm source/model package is separate and keeps its original pins.
 
-Some copied CSVs are diagnostics or historical support, not editable GT. Those
-are preserved as records, not automatically shown as proof that a frame has GT.
+Seventeen diagnostic, metrics, index and change log CSVs were removed from the
+Studio snapshot, including the four A549 tuning reports. Their original C++
+files are unchanged and a small non-runnable archive is kept in Studio output.
+The reference library contains annotation CSVs, not tuning reports.
 Inventory entries require actual coordinate rows, or a valid coordinate header
 and an explicitly saved empty single-frame filename such as `12_0cells...csv`.
 An ordinary header-only placeholder does not count. A notice means that a CSV
@@ -45,8 +48,7 @@ At Frame input, **Reference GT** defaults to automatic identity matching:
   cannot identify a provider. The original low-quality dataset is separate.
 - C. elegans and Drosophila references are kept separate by image sequence.
 - The supplied A549 manual CSV belongs to sequence 01, as documented in its
-  original audit. Sequence 02 never inherits that manual center. Its four old
-  evaluation CSVs are preserved as records, not shown as GT frame coverage.
+  original audit. Sequence 02 never inherits that manual center.
 - If folders have generic or renamed labels, explicitly choose the correct
   reference in the dropdown. This association is remembered only for that TIFF
   dataset; **No reference library** disables the bundled association.
@@ -72,11 +74,34 @@ explicit acceptance check, **not part of algorithm inference**.
 
 ## Saving safely
 
-The built-in snapshot is **read only**, including when Studio runs from source.
-Its Overwrite option is disabled. **Save New** writes edits and connected lineage
-to the user's selected writable folder and adopts that saved CSV as the new edit
-source. The original reference is unchanged. An application resource path cannot
-be used to bypass this protection through another CSV save entry point.
+The packaged App's built-in snapshot is **read only**. Its Overwrite option is
+disabled. **Save New** exports edits to a writable external folder. A source
+checkout's `src/celluniverse_napari_app/resources/ground_truth` is writable only
+when explicitly selected as a save root. The App can also update that external
+source checkout; its manifest is updated in the same transaction as the CSV.
+
+Click **Save locations…**, any Save button, or Ctrl/Command+S to open the save
+sheet. Nothing is written until its Save button is clicked. For a single folder,
+leave sync off. For one or more dataset libraries, turn sync on and **Add root
+folder…** for each top level folder containing datasets. Choosing `resources`
+uses its existing `ground_truth` child. Every resolved full CSV path is shown.
+The selected roots become defaults after a successful save, until changed.
+
+Dataset switching resolves existing provider, position and Human folder names.
+An optional relative dataset folder allows explicit mapping or saving drafts in
+`Unfinished`; it is remembered separately for that dataset. Unknown datasets
+have distinct identities rather than sharing a generic folder name. HL60's
+unconfirmed reference association is never guessed.
+
+All selected locations receive the same filename and bytes. A missing drive,
+conflicting copy, read-only folder or ordinary write error prevents acceptance
+as saved; already written files are restored and edits/recovery remain open.
+New-file replacement lists all existing copies for confirmation. Overwrite
+refuses a divergent mirror for manual comparison. A lineage rename also updates
+its primary mirror names, while unrelated original CSVs are retained. Abrupt
+power loss across separate disks is not a distributed crash-safe transaction;
+if automatic rollback encounters an external writer, original recovery file
+paths are reported instead of overwriting that writer's changes.
 
 Existing local human annotation folders and explicit per-dataset save overrides
 are preserved. If none exists, the default is a dataset-specific folder under
@@ -86,11 +111,10 @@ Use Choose folder to change it. Recovery and diagnostics use writable user
 locations when the source checkout is read only; cache and temporary log paths
 use the current platform's temporary directory, not a fixed Mac /tmp directory.
 
-Each machine has its own editable results. **The bundled library is a versioned
-snapshot, not automatic online team synchronization.** Collect new/updated team
-GT into the canonical library, review conflicts, update the Studio snapshot, and
-rebuild/distribute or pull that version to share it. Copying an old app does not
-update its reference library automatically.
+Multiple save roots synchronize local folders, not other computers over the
+internet. **The bundled library remains a versioned snapshot.** Share updated
+source GT with your normal version control/review workflow and rebuild for a
+new embedded snapshot. Copying an old app does not update its embedded library.
 
 ## Build validation and update boundary
 

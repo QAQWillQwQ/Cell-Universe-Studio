@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import csv
 import importlib.util
 import json
 from pathlib import Path
@@ -21,14 +22,16 @@ package_spec.loader.exec_module(package)
 
 
 class BundledReferenceTests(unittest.TestCase):
-    def test_snapshot_contains_all_255_csvs_and_four_unfinished_sources(self):
+    def test_snapshot_declares_every_gt_csv_and_its_unfinished_status(self):
         root = library.reference_root()
         document = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
         self.assertEqual(document['schema'], 'studio_reference_gt_v1')
-        self.assertEqual(document['csv_files'], 255)
-        self.assertEqual(document['unfinished_csv_files'], 4)
         records = document['files']
-        self.assertEqual(len(records), 255)
+        self.assertTrue(records)
+        self.assertEqual(document['csv_files'], len(records))
+        actual = {path.relative_to(root).as_posix() for path in root.rglob('*')
+                  if path.is_file() and path.suffix.casefold() == '.csv' and not path.name.startswith('.')}
+        self.assertEqual(actual, {record['path'] for record in records})
         total = 0
         for record in records:
             with self.subTest(path=record['path']):
@@ -40,21 +43,22 @@ class BundledReferenceTests(unittest.TestCase):
                 data = target.read_bytes()
                 self.assertEqual(hashlib.sha256(data).hexdigest(), record['sha256'])
                 self.assertEqual(len(data), record['bytes'])
+                with target.open(encoding='utf-8-sig', newline='') as stream:
+                    fields = next(csv.reader(stream), [])
+                self.assertFalse(sync._audit.diagnostic_reason(fields))
                 total += len(data)
         self.assertEqual(total, document['csv_bytes'])
         self.assertFalse(list(root.rglob('*.yaml')))
         self.assertFalse(list(root.rglob('*.yml')))
         self.assertFalse(list(root.rglob('*.py')))
         drafts = {record['path'] for record in records if record['status'] == 'unfinished'}
-        self.assertEqual(len(drafts), 4)
-        self.assertTrue(any(path.endswith('/107_98cells_pos0.csv') for path in drafts))
-        self.assertTrue(any('/92_' in path for path in drafts))
-        self.assertTrue(any('/93_' in path for path in drafts))
-        self.assertTrue(any('/149_' in path for path in drafts))
+        self.assertEqual(document['unfinished_csv_files'], len(drafts))
+        self.assertEqual(drafts, {record['path'] for record in records
+                                 if sync._audit._unfinished(Path(record['path']))})
         verified = library.verify_library()
         self.assertIs(verified['passed'], True)
-        self.assertEqual(verified['csv_files'], 255)
-        self.assertEqual(verified['unfinished_csv_files'], 4)
+        self.assertEqual(verified['csv_files'], len(records))
+        self.assertEqual(verified['unfinished_csv_files'], len(drafts))
 
     def test_pavac_provider_and_position_are_both_required(self):
         for number in range(9):
@@ -92,10 +96,12 @@ class BundledReferenceTests(unittest.TestCase):
         reference = library.reference_for(Path('/new-user/A549/01'))
         self.assertIsNotNone(reference)
         directories = library.search_directories(reference)
-        self.assertEqual(directories, (library.reference_root() / 'A549 lung cancer',))
+        self.assertTrue(directories)
+        self.assertTrue(all(path.is_relative_to(library.reference_root() / 'A549 lung cancer') for path in directories))
+        self.assertFalse(any('tuning' in str(path).casefold() for path in directories))
         records = [item for item in library.manifest()['files'] if item['path'].startswith('A549 lung cancer/')]
-        self.assertEqual(len(records), 5)
-        self.assertTrue(any(item['path'].endswith('initial_A549_000_manual_shapes_scaledZ_for_CellUniverse.csv') for item in records))
+        self.assertTrue(records)
+        self.assertFalse(any('/cell_illuminate_Tuning/' in item['path'] for item in records))
         self.assertIsNone(library.reference_for(Path('/new-user/A549/02')))
 
     def test_search_uses_only_selected_dataset_and_keeps_unfinished(self):
@@ -167,6 +173,22 @@ class ReferenceCopyTests(unittest.TestCase):
             sync.copy_library(self.source, self.destination)
         self.assertEqual(old.read_bytes(), b'keep old data')
         self.assertFalse((self.destination / 'a-new.csv').exists())
+
+    def test_migration_ignores_metrics_even_when_they_have_xyz_columns(self):
+        self.write('Dataset/1.csv', b'file,x,y,z\nt001.tif,1,2,3\n')
+        self.write('Dataset/reports/frame_metrics.csv', b'frame,prediction_csv,detected,matched,miss\n1,output.csv,2,1,1\n')
+        self.write('Dataset/diagnostics/matching.csv', b'cell,x,y,z,assigned_gt,assigned_distance,nearest_gt\na,1,2,3,b,1,b\n')
+        report = sync.copy_library(self.source, self.destination)
+        self.assertEqual(report['csv_files'], 1)
+        self.assertFalse((self.destination / 'Dataset/reports').exists())
+        self.assertFalse((self.destination / 'Dataset/diagnostics').exists())
+
+    def test_migration_refuses_unknown_csv_without_guessing_or_partial_copy(self):
+        self.write('Dataset/1.csv', b'file,x,y,z\nt001.tif,1,2,3\n')
+        self.write('Dataset/unknown.csv', b'mystery,value\na,1\n')
+        with self.assertRaisesRegex(ValueError, 'Unknown CSV schema'):
+            sync.copy_library(self.source, self.destination)
+        self.assertFalse(self.destination.exists())
 
     def test_source_destination_overlap_is_refused(self):
         self.write('1.csv', b'x,y,z\n1,2,3\n')
@@ -279,8 +301,9 @@ class ReferencePackagingTests(unittest.TestCase):
     def test_packager_verifies_every_bundled_csv_and_exact_source_manifest(self):
         report = package.verify_reference_gt_payload(self.source, self.bundled)
         self.assertIs(report['passed'], True)
-        self.assertEqual(report['csv_files'], 255)
-        self.assertEqual(report['unfinished_csv_files'], 4)
+        manifest = json.loads((self.source / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(report['csv_files'], manifest['csv_files'])
+        self.assertEqual(report['unfinished_csv_files'], manifest['unfinished_csv_files'])
 
     def test_packager_rejects_modified_payload_even_if_manifest_is_unchanged(self):
         manifest = json.loads((self.bundled / 'manifest.json').read_text(encoding='utf-8'))

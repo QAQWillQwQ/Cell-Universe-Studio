@@ -7412,11 +7412,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.choose_output_button.clicked.connect(self.choose_output_dir)
         self.normal_save_button = GlowSaveButton("Save Full Initial CSV")
         self.normal_save_button.setToolTip("Save Auto Detect / manual cells for the current frame. Ctrl/Command+S opens save confirmation.")
-        self.normal_save_button.clicked.connect(self.save_csv)
+        self.normal_save_button.clicked.connect(lambda: self.show_save_confirmation())
         save_path_row = QtWidgets.QHBoxLayout()
         save_path_row.addWidget(self.output_dir, 1)
         save_path_row.addWidget(self.choose_output_button)
         save_layout.addLayout(save_path_row)
+        self.save_locations_button = QtWidgets.QPushButton("Save locations…")
+        self.save_locations_button.setToolTip("Choose one or more top level GT folders; dataset folders switch automatically.")
+        self.save_locations_button.clicked.connect(lambda: self.show_save_confirmation())
+        save_layout.addWidget(self.save_locations_button)
         self.normal_save_button_row = QtWidgets.QWidget()
         normal_save_layout = QtWidgets.QHBoxLayout(self.normal_save_button_row)
         normal_save_layout.setContentsMargins(0, 0, 0, 0)
@@ -7448,7 +7452,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.multi_frame_save_description.setObjectName("MutedLabel")
         self.multi_frame_save_description.setWordWrap(True)
         self.multi_frame_save_button = GlowSaveButton("Save current frame")
-        self.multi_frame_save_button.clicked.connect(self.save_multi_frame_gt)
+        self.multi_frame_save_button.clicked.connect(lambda: self.show_save_confirmation())
         lineage_row = QtWidgets.QHBoxLayout()
         lineage_row.setContentsMargins(0, 0, 0, 0)
         self.lineage_repair_status = QtWidgets.QLabel("Lineage repair unavailable")
@@ -12776,7 +12780,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if path:
             from .ground_truth_library import is_reference_path
-            if is_reference_path(Path(path)):
+            if self._gt_path_read_only(Path(path)):
                 QtWidgets.QMessageBox.warning(self, "Read-only reference library", "Built-in GT is a read-only reference. Choose a folder outside the application to save your edits.")
                 return
             self.output_dir.setText(path)
@@ -12814,6 +12818,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         target = Path(chosen).expanduser() if chosen else (local or (next(iter(targets)) if len(targets) == 1 else None))
         if target is None or is_reference_path(target):
             target = writable_dataset_directory(output_root(self.settings), source, self._reference_gt_dataset)
+        from .gt_save_roots import load_roots, load_relative_directory, resolve_directories
+        try:
+            roots = load_roots(self.settings)
+            if roots:
+                target = resolve_directories(roots, source, reference=self._reference_gt_dataset,
+                    relative_subdirectory=load_relative_directory(self.settings, source) or None)[0]
+        except ValueError as exc:
+            self._append_auto_log(f"GT save folder needs attention: {exc}")
         self.output_dir.setText(str(target))
         self.output_dir.setToolTip("Save folder for this dataset. Choose folder overrides only this dataset.\n" + str(target))
         self._sync_save_overlay()
@@ -12840,6 +12852,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for config_root in paths.annotation_config_roots():
             roots.update(search_roots(source, config_root, self.output_dir.text()))
         roots.update(search_directories(getattr(self, '_reference_gt_dataset', None)))
+        try:
+            roots.update(self._gt_sync_directories())
+        except ValueError:
+            pass  # Save UI reports missing/ambiguous roots; rendering never waits for them.
         self._gt_inventory.configure(tuple(sorted(roots)))
 
     def _refresh_existing_gt_notice(self):
@@ -13144,8 +13160,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         path_row.addWidget(self.overlay_output_dir, 1)
         path_row.addWidget(self.overlay_choose_output_button)
         save_layout.addLayout(path_row)
+        self.overlay_save_locations_button = QtWidgets.QPushButton("Save locations…")
+        self.overlay_save_locations_button.clicked.connect(lambda: self.show_save_confirmation())
+        save_layout.addWidget(self.overlay_save_locations_button)
         self.overlay_normal_save_button = GlowSaveButton()
-        self.overlay_normal_save_button.clicked.connect(self.save_csv)
+        self.overlay_normal_save_button.clicked.connect(lambda: self.show_save_confirmation())
         save_layout.addWidget(self.overlay_normal_save_button)
 
         self.overlay_multi_frame_save_widget = QtWidgets.QWidget()
@@ -13168,7 +13187,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         lineage_row.addWidget(self.overlay_lineage_repair_undo_button)
         multi_layout.addLayout(lineage_row)
         self.overlay_multi_frame_save_button = GlowSaveButton()
-        self.overlay_multi_frame_save_button.clicked.connect(self.save_multi_frame_gt)
+        self.overlay_multi_frame_save_button.clicked.connect(lambda: self.show_save_confirmation())
         multi_layout.addWidget(self.overlay_multi_frame_save_button)
         multi_layout.addWidget(self.overlay_multi_frame_save_description)
         save_layout.addWidget(self.overlay_multi_frame_save_widget)
@@ -22818,7 +22837,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     @staticmethod
     def _atomic_write_bytes(path: Path, encoded: bytes) -> None:
         from .ground_truth_library import is_reference_path
-        if is_reference_path(path):
+        if is_reference_path(path) or any(part.casefold().endswith(".app") for part in Path(path).parts):
             raise ValueError("Built-in GT references cannot be overwritten. Use Save New and choose a writable folder outside the application. Your edits remain open.")
         save_file = QtCore.QSaveFile(str(path))
         try:
@@ -22836,6 +22855,135 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 pass
             raise
 
+    def _gt_sync_roots(self):
+        from .gt_save_roots import load_roots, ROOTS_SETTING
+        if hasattr(self, "_pending_gt_save_roots"):
+            return self._pending_gt_save_roots
+        raw = self.settings.value(ROOTS_SETTING, "")
+        cache = getattr(self, "_gt_save_roots_cache", None)
+        if cache is None or cache[0] != raw:
+            cache = self._gt_save_roots_cache = (raw, load_roots(self.settings))
+        return cache[1]
+
+    def _gt_sync_directories(self):
+        from .gt_save_roots import resolve_directories, load_relative_directory
+        roots = self._gt_sync_roots()
+        source = self.volume_source_path or self.volume_path
+        if not roots or source is None:
+            return ()
+        relative = (self._pending_gt_save_relative if hasattr(self, "_pending_gt_save_relative")
+                    else load_relative_directory(self.settings, source))
+        return resolve_directories(roots, source, reference=getattr(self, "_reference_gt_dataset", None),
+                                   relative_subdirectory=relative or None)
+
+    def _gt_path_read_only(self, path):
+        from .ground_truth_library import is_reference_path
+        if any(part.casefold().endswith(".app") for part in Path(path).parts):
+            return True
+        return is_reference_path(path) and not self._gt_library_writable()
+
+    def _gt_library_writable(self):
+        from .ground_truth_library import reference_root
+        from .gt_save_roots import normalize_root
+        try:
+            roots = self._gt_sync_roots()
+        except ValueError:
+            return False
+        if not roots:
+            return False
+        # Selecting this source library is explicit authorization, not a new
+        # user's default. normalize_root rejects every installed/frozen bundle.
+        key = tuple(map(str, roots))
+        cached = getattr(self, "_gt_library_permission", None)
+        if cached is None or cached[0] != key:
+            try:
+                allowed = reference_root().resolve() in tuple(normalize_root(root) for root in roots)
+            except ValueError:
+                allowed = False
+            cached = self._gt_library_permission = (key, allowed)
+        return cached[1]
+
+    def _gt_output_targets(self, target):
+        """Preview the exact same names the writer will commit."""
+        target = Path(target).expanduser().resolve()
+        directories = self._gt_sync_directories()
+        if not directories:
+            return (target,)
+        # Existing source subdirectories (including Unfinished) are mirrored,
+        # rather than accidentally promoting unfinished work to completed GT.
+        from .gt_save_roots import normalize_root, resolve_directories
+        source = self.volume_source_path or self.volume_path
+        from .gt_save_roots import load_relative_directory
+        override = (self._pending_gt_save_relative if hasattr(self, "_pending_gt_save_relative")
+                    else load_relative_directory(self.settings, source))
+        if override:
+            return tuple(dict.fromkeys((target, *(directory / target.name for directory in directories))))
+        relative, tail = None, None
+        for root, directory in zip(self._gt_sync_roots(), directories):
+            root = normalize_root(root)
+            if target.is_relative_to(root):
+                relative = target.parent.relative_to(root)
+                if target.parent.is_relative_to(directory):
+                    tail = target.parent.relative_to(directory)
+                break
+        if tail is not None:
+            directories = tuple(directory / tail for directory in directories)
+        elif relative is not None:
+            source = self.volume_source_path or self.volume_path
+            directories = resolve_directories(self._gt_sync_roots(), source, relative_subdirectory=relative.as_posix())
+        return tuple(dict.fromkeys((target, *(directory / target.name for directory in directories))))
+
+    def _persist_gt_outputs(self, writes, *, removals=(), expected=None):
+        """Commit CSVs and their source manifest before accepting any edit baseline."""
+        from .gt_save_transaction import save_files
+        from .ground_truth_library import reference_root
+        from .gt_save_roots import normalize_root
+        expected = {Path(path).resolve(): data for path, data in (expected or {}).items()}
+        approved = getattr(self, "_approved_gt_save_targets", {})
+        payloads, deletes = {}, set()
+        for original, data in writes.items():
+            original = Path(original).resolve()
+            baseline = expected.get(original, original.read_bytes() if original.is_file() else None)
+            for path in self._gt_output_targets(original):
+                if self._gt_path_read_only(path):
+                    raise ValueError(f"Built-in GT is read only. Choose an external folder: {path}")
+                if path in payloads and payloads[path] != data:
+                    raise ValueError(f"Two source CSVs map to the same save filename: {path}")
+                payloads[path] = data
+                if path in approved:
+                    expected.setdefault(path, approved[path])
+                elif path != original:
+                    current = path.read_bytes() if path.is_file() else None
+                    if current is not None and current not in (baseline, data):
+                        raise ValueError(f"A synchronized CSV differs from its source. Compare it before overwriting:\n{path}")
+                    expected.setdefault(path, current)
+        for original in removals:
+            original = Path(original).resolve()
+            before = expected.get(original, original.read_bytes() if original.is_file() else None)
+            for path in self._gt_output_targets(original):
+                if self._gt_path_read_only(path):
+                    raise ValueError(f"Built-in GT is read only: {path}")
+                current = path.read_bytes() if path.is_file() else None
+                if current is not None and current != before:
+                    raise ValueError(f"A synchronized source changed. No files were saved:\n{path}")
+                if current is not None:
+                    deletes.add(path)
+                expected.setdefault(path, current)
+        # The running App's library is read only, but a selected *external*
+        # Studio checkout needs its own manifest updated for the next build.
+        manifests = tuple(root for root in (normalize_root(value) for value in self._gt_sync_roots())
+                          if root.parts[-4:] == ("src", "celluniverse_napari_app", "resources", "ground_truth")
+                          and any(path.is_relative_to(root) for path in (*payloads, *deletes)))
+        paths_saved = save_files(payloads, removals=deletes, expected=expected, manifest_roots=manifests)
+        self._last_gt_save_paths = paths_saved
+        return paths_saved
+
+    def _persist_gt_csv_rows(self, path, fields, rows, *, expected=None):
+        if self._gt_sync_roots():
+            self._persist_gt_outputs({path: self._encode_csv_rows(fields, rows)}, expected=expected)
+        else:
+            self._atomic_write_csv_rows(path, fields, rows)
+
     def _read_only_gt_sources(self, frame_source=None) -> tuple[Path, ...]:
         from .ground_truth_library import is_reference_path
         if frame_source is not None:
@@ -22852,8 +23000,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             flags = self._gt_reference_flags = {}
         for path in candidates:
             if path not in flags:
-                flags[path] = is_reference_path(path)
-        return tuple(path for path in candidates if flags[path])
+                flags[path] = is_reference_path(path) or any(part.casefold().endswith(".app") for part in path.parts)
+        allowed = self._gt_library_writable()
+        return tuple(path for path in candidates if flags[path] and
+                     (not allowed or any(part.casefold().endswith(".app") for part in path.parts)))
 
     def _read_current_gallery_source(self) -> tuple[list[str], list[dict[str, str]]]:
         if len(self._gallery_csv_sources) > 1:
@@ -23158,7 +23308,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """Commit one connected GT group and keep every other source unchanged."""
         indices, primary, merged = details
         from .ground_truth_library import is_reference_path
-        if is_reference_path(primary):
+        if self._gt_path_read_only(primary):
             raise ValueError("Built-in GT references cannot be overwritten. Use Save New to save this connected group outside the application.")
         owner_rows = {row for row, index in self._gallery_source_row_frame_index.items() if index in indices}
         owners = {self._gallery_row_sources[row][0] for row in owner_rows if row in self._gallery_row_sources}
@@ -23180,25 +23330,35 @@ class InitialStateBuilder(QtWidgets.QWidget):
         elif target.parent != primary.parent or (not merged and target != primary):
             raise ValueError("An overwrite must use the original source folder and its frame range filename.")
         renamed = None
-        try:
-            self._atomic_write_csv_rows(primary, fields, [row for row, _cell, _old in records])
-            if merged:
-                if target.exists():
-                    raise FileExistsError(f"Save target already exists: {target}")
-                primary.rename(target)
-                renamed = target
-        except Exception as exc:
-            try:
-                self._atomic_write_bytes(primary, originals[primary])
-            except Exception as rollback_exc:
-                raise OSError(f"Save failed; could not restore {primary}: {rollback_exc}") from exc
-            raise
+        if self._gt_sync_roots():
+            if merged and target.exists():
+                raise FileExistsError(f"Save target already exists: {target}")
+            self._persist_gt_outputs({target: self._encode_csv_rows(fields, [row for row, _cell, _old in records])},
+                                     removals=(primary,) if merged else (), expected=originals)
+            renamed = target if merged else None
+        else:
+            self._commit_legacy_gt_component(primary, target, merged, fields, records, originals)
+            renamed = target if merged else None
         changed = sum(cell.source_csv_row >= 0 for cell in modified if cell.frame in {
             _frame_number_from_path(self.volume_paths[i], i) for i in indices})
         added = sum(cell is not None and old is None for _row, cell, old in records)
         deleted = len(self._gallery_deleted_source_rows & owner_rows)
         self._adopt_saved_gt_component(indices, target, fields, records)
         return changed, added, deleted, renamed
+
+    def _commit_legacy_gt_component(self, primary, target, merged, fields, records, originals):
+        try:
+            self._atomic_write_csv_rows(primary, fields, [row for row, _cell, _old in records])
+            if merged:
+                if target.exists():
+                    raise FileExistsError(f"Save target already exists: {target}")
+                primary.rename(target)
+        except Exception as exc:
+            try:
+                self._atomic_write_bytes(primary, originals[primary])
+            except Exception as rollback_exc:
+                raise OSError(f"Save failed; could not restore {primary}: {rollback_exc}") from exc
+            raise
 
     def _overwrite_gallery_sources(self, modified: list[ManualCell]) -> tuple[int, int, int, Path | None]:
         """Route edits by source provenance, validating all files before writing.
@@ -23269,9 +23429,32 @@ class InitialStateBuilder(QtWidgets.QWidget):
             saved_rows = self._csv_rows_as_written(output_fields, [row for row, _cell in records])
             plans[path] = (output_fields, [(row, cell) for row, (_planned, cell) in zip(saved_rows, records)])
         from .ground_truth_library import is_reference_path
-        if any(is_reference_path(path) and (fields, [row for row, _cell in records]) != self._gallery_csv_sources[path]
+        if any(self._gt_path_read_only(path) and (fields, [row for row, _cell in records]) != self._gallery_csv_sources[path]
                for path, (fields, records) in plans.items()):
             raise ValueError("Built-in GT references cannot be overwritten. Use Save New. No source files were changed.")
+        if self._gt_sync_roots():
+            writes = {path: self._encode_csv_rows(fields, [row for row, _cell in records])
+                      for path, (fields, records) in plans.items()}
+            removals = ()
+            if extended_target is not None:
+                source = next(iter(plans))
+                if extended_target.exists():
+                    raise FileExistsError(f"Save target already exists: {extended_target}")
+                writes[extended_target] = writes.pop(source)
+                removals = (source,)
+            self._persist_gt_outputs(writes, removals=removals, expected=originals)
+        else:
+            self._commit_legacy_gallery_plans(plans, originals, extended_target)
+        if extended_target is not None:
+            source = next(iter(plans))
+            plans[extended_target] = plans.pop(source)
+            self._gallery_csv_sources.pop(source)
+            self._gallery_result_source = extended_target
+            self._set_annotation_source_path(extended_target, persist=True)
+        self._rebase_gallery_save_plans(plans)
+        return len(changes), sum(map(len, additions.values())), len(deleted), extended_target
+
+    def _commit_legacy_gallery_plans(self, plans, originals, extended_target):
         committed = []
         try:
             for path, (fields, records) in plans.items():
@@ -23294,12 +23477,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if rollback_errors:
                 raise OSError("Save failed; could not restore these sources: " + "; ".join(rollback_errors)) from exc
             raise
-        if extended_target is not None:
-            source = next(iter(plans))
-            plans[extended_target] = plans.pop(source)
-            self._gallery_csv_sources.pop(source)
-            self._gallery_result_source = extended_target
-            self._set_annotation_source_path(extended_target, persist=True)
+    def _rebase_gallery_save_plans(self, plans):
         self._gallery_result_csv_rows = []
         self._gallery_result_csv_fieldnames = []
         self._gallery_row_sources = {}
@@ -23324,7 +23502,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._lineage_repair_undo_stack.clear()
         self._lineage_columns_need_save = False
         self._refresh_lineage_repair_ui()
-        return len(changes), sum(map(len, additions.values())), len(deleted), extended_target
 
     def _overwrite_multi_frame_source(
         self,
@@ -23392,7 +23569,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 base["isTrash"] = "0"
             output_rows.append(self._updated_gallery_source_row(new_cell, base, fieldnames))
         output_rows = self._csv_rows_as_written(fieldnames, output_rows)
-        self._atomic_write_csv_rows(source, fieldnames, output_rows)
+        self._persist_gt_csv_rows(source, fieldnames, output_rows)
         self._gallery_result_csv_fieldnames = fieldnames
         self._gallery_result_csv_rows = [dict(row) for row in output_rows]
 
@@ -23484,6 +23661,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         output_dir = Path(self.output_dir.text()).expanduser()
         output_dir.mkdir(parents=True, exist_ok=True)
         outputs: list[Path] = []
+        writes = {}
         for frame_index in sorted(set(frame_indices)):
             frame_cells = self._sequence_editable_cells_by_index.get(frame_index, [])
             rows = self._single_frame_gallery_rows(
@@ -23499,8 +23677,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
             output = output_dir / self._single_frame_csv_name(
                 frame, frame_cells, timestamp, cell_count=len(rows))
-            self._atomic_write_csv_rows(output, fieldnames, rows)
+            if self._gt_sync_roots():
+                writes[output] = self._encode_csv_rows(fieldnames, rows)
+            else:
+                self._atomic_write_csv_rows(output, fieldnames, rows)
             outputs.append(output)
+        if writes:
+            self._persist_gt_outputs(writes)
         return outputs
 
     def _merged_lineage_rows(self, frame_indices=None) -> tuple[list[str], list[dict[str, str]]]:
@@ -23558,6 +23741,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         node = parents.get(node, "")
         self._assign_gallery_lineage_ages()
         fields: list[str] = []
+        source_bytes = {}
         for source, (expected_fields, expected_rows) in self._gallery_csv_sources.items():
             if source not in selected_sources:
                 continue
@@ -23566,10 +23750,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # Existing changed sources still require review; overwrite keeps
             # its separate, strict source integrity check.
             if source.exists():
-                with source.open(newline="", encoding="utf-8-sig") as handle:
-                    reader = csv.DictReader(handle)
-                    if list(reader.fieldnames or ()) != expected_fields or list(reader) != expected_rows:
-                        raise ValueError(f"Source CSV changed outside Studio: {source}. No files were saved.")
+                source_bytes[source] = source.read_bytes()
+                reader = csv.DictReader(io.StringIO(source_bytes[source].decode("utf-8-sig"), newline=""))
+                if list(reader.fieldnames or ()) != expected_fields or list(reader) != expected_rows:
+                    raise ValueError(f"Source CSV changed outside Studio: {source}. No files were saved.")
             fields = list(dict.fromkeys(fields + expected_fields))
         if not fields:
             raise ValueError("Import GT CSV files first.")
@@ -23631,6 +23815,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 output.append((index, canonical_row(index, cell, base, local_fields), cell, None))
         serialized = self._csv_rows_as_written(fields, [row for _index, row, _cell, _old in sorted(output, key=lambda item: item[0])])
         records = [(row, cell, old) for row, (_i, _planned, cell, old) in zip(serialized, sorted(output, key=lambda item: item[0]))]
+        self._merged_lineage_expected_sources = source_bytes
         return fields, records
 
     def _adopt_saved_gt_component(self, indices, target, fields, records) -> None:
@@ -23709,7 +23894,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if target in self._gallery_csv_sources:
             raise ValueError("Choose a new file for the merged CSV; original sources are preserved.")
         fields, records = self._merged_lineage_records(frame_indices)
-        self._atomic_write_csv_rows(target, fields, [row for row, _cell, _old in records])
+        self._persist_gt_csv_rows(target, fields, [row for row, _cell, _old in records],
+                                  expected=getattr(self, "_merged_lineage_expected_sources", None))
         if adopt:
             indices = set(self._sequence_editable_cells_by_index) if frame_indices is None else set(frame_indices)
             owners = {source for row, (source, _local) in self._gallery_row_sources.items()
@@ -23805,14 +23991,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             from .manual_lineage import validate_lineage
             validate_lineage({index: frame_cells})
         fields, rows = self._gallery_csv_sources[source]
+        expected_source = None
         target = source if target is None else Path(target).expanduser().resolve(strict=False)
         if target != source and target in self._gallery_csv_sources:
             raise ValueError("Choose a new filename, not another imported frame's CSV.")
         if target == source or source.exists():
             try:
-                with source.open(newline="", encoding="utf-8-sig") as handle:
-                    reader = csv.DictReader(handle)
-                    current = (list(reader.fieldnames or ()), list(reader))
+                expected_source = source.read_bytes()
+                reader = csv.DictReader(io.StringIO(expected_source.decode("utf-8-sig"), newline=""))
+                current = (list(reader.fieldnames or ()), list(reader))
             except FileNotFoundError as exc:
                 raise ValueError(f"This frame's source was moved or renamed:\n{source}\nUse Save New to keep the edits in a new CSV.") from exc
             if current != (fields, rows):
@@ -23840,7 +24027,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if "isTrash" in base:
                 base["isTrash"] = "0"
             records.append((self._updated_gallery_source_row(cell, base, output_fields), cell, None))
-        self._atomic_write_csv_rows(target, output_fields, [row for row, _cell, _old in records])
+        self._persist_gt_csv_rows(target, output_fields, [row for row, _cell, _old in records],
+                                  expected={source: expected_source} if expected_source is not None else None)
         self._adopt_saved_gt_frame(source, target, index, output_fields, records)
         self._finish_source_save("annotations", partial=True)
         self._refresh_multi_frame_save_visibility()
@@ -24184,7 +24372,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         output_dir = Path(target).expanduser().resolve(strict=False).parent if target is not None else Path(self.output_dir.text()).expanduser()
         from .ground_truth_library import is_reference_path
-        if is_reference_path(output_dir):
+        if self._gt_path_read_only(output_dir):
             raise ValueError("Built-in GT references are read only. Choose an output folder outside the application.")
         output_dir.mkdir(parents=True, exist_ok=True)
         frame = self.frame_spin.value()
@@ -24274,6 +24462,26 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 }
             )
         encoded = buffer.getvalue().encode("utf-8")
+        if self._gt_sync_roots():
+            self._persist_gt_outputs({initial_output: encoded})
+        else:
+            self._commit_working_csv_bytes(initial_output, encoded)
+        if all_frames:
+            for index, frame_cells in self._working_cells_by_index.items():
+                self._working_saved_fingerprints[index] = self._working_frame_fingerprint(frame_cells)
+        self._finish_source_save("working")
+        saved_paths = getattr(self, "_last_gt_save_paths", (initial_output,)) if self._gt_sync_roots() else (initial_output,)
+        message = (
+            "Saved complete Initial CSV to:\n" + "\n".join(map(str, saved_paths)) + "\n\n"
+            "It contains C++ ready Z values and radii together with the raw 3D display values, "
+            "voxel calibration, rotations, pair information, completion state, and notes.\n\n"
+            "The current 3D workspace remains open so you can continue reviewing or save another frame."
+        )
+        QtWidgets.QMessageBox.information(self, "Saved", message)
+        self._append_auto_log(f"Saved Initial CSV without clearing the current 3D workspace: {initial_output}")
+
+    @staticmethod
+    def _commit_working_csv_bytes(initial_output, encoded):
         save_file = QtCore.QSaveFile(str(initial_output))
         try:
             if not save_file.open(QtCore.QIODevice.WriteOnly):
@@ -24288,18 +24496,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             except (AttributeError, RuntimeError):
                 pass
             raise
-        if all_frames:
-            for index, frame_cells in self._working_cells_by_index.items():
-                self._working_saved_fingerprints[index] = self._working_frame_fingerprint(frame_cells)
-        self._finish_source_save("working")
-        message = (
-            f"Saved one complete Initial CSV:\n{initial_output}\n\n"
-            "It contains C++ ready Z values and radii together with the raw 3D display values, "
-            "voxel calibration, rotations, pair information, completion state, and notes.\n\n"
-            "The current 3D workspace remains open so you can continue reviewing or save another frame."
-        )
-        QtWidgets.QMessageBox.information(self, "Saved", message)
-        self._append_auto_log(f"Saved Initial CSV without clearing the current 3D workspace: {initial_output}")
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
         cell = self.selected_cell

@@ -69,6 +69,8 @@ class SaveOverlayTests(unittest.TestCase):
         e.output_dir.setText(str(self.root / "saved"))
         with patch.object(QtWidgets.QMessageBox, "information"):
             e.overlay_normal_save_button.click()
+            self.assertFalse((self.root / "saved").exists())
+            e._save_confirmation_dialog.save_button.click()
         saved = list((self.root / "saved").glob("*.csv"))
         self.assertEqual(len(saved), 1)
         self.assertEqual(len(self.read(saved[0])[1]), 1)
@@ -92,9 +94,11 @@ class SaveOverlayTests(unittest.TestCase):
         # Overlay GT action invokes the canonical handler once, not the Auto Detect save.
         e.set_sequence_index(3)
         other_source_before = self.secondary.read_bytes()
-        with patch.object(e, "_ask_csv_save_action", return_value=QtWidgets.QMessageBox.No), patch.object(
-                QtWidgets.QMessageBox, "information"):
+        with patch.object(QtWidgets.QMessageBox, "information"):
             e.overlay_multi_frame_save_button.click()
+            dialog = e._save_confirmation_dialog
+            dialog.mode.setCurrentIndex(1)
+            dialog.save_button.click()
         self.assertFalse(self.primary.exists())
         self.assertEqual(len(self.read(e._gallery_result_source)[1]), 6)
         self.assertEqual(self.secondary.read_bytes(), other_source_before)

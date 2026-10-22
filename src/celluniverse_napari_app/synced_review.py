@@ -713,7 +713,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         detach.clicked.connect(self.detach_selected)
         toolbar.addWidget(detach)
         save = QtWidgets.QPushButton("Save…")
-        save.clicked.connect(self.save)
+        save.clicked.connect(lambda: self.save(confirm=True))
         toolbar.addWidget(save)
         close = QtWidgets.QPushButton("Return to editor")
         close.clicked.connect(self.close)

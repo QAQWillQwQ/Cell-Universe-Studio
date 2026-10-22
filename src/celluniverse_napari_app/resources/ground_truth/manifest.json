@@ -1,42 +1,18 @@
 {
   "schema": "studio_reference_gt_v1",
   "source_directory_name": "Cell_Datasets_Ground_Truth",
-  "note": "Reference snapshot, not an assertion that every CSV is finished or reviewed. Tuning YAML and code excluded; diagnostics kept as source data but not automatically treated as GT.",
-  "csv_files": 255,
-  "csv_bytes": 6672279,
+  "note": "Reference GT annotations only, including unfinished drafts. Algorithm metrics, diagnostics, change logs, tuning YAML and code are excluded.",
+  "csv_files": 238,
+  "csv_bytes": 6236788,
   "unfinished_csv_files": 4,
   "providers": {
-    "A549 lung cancer": 5,
-    "C.elegan_Developing_Embryo": 82,
-    "Dr.Pavac's Datasets": 165,
+    "A549 lung cancer": 1,
+    "C.elegan_Developing_Embryo": 78,
+    "Dr.Pavac's Datasets": 156,
     "Drosophila embryo": 1,
     "HL60": 2
   },
   "files": [
-    {
-      "path": "A549 lung cancer/cell_illuminate_Tuning/reports/run009/frame_metrics.csv",
-      "sha256": "8234a99595396197c844eedf2564b080c8ab7e53ef10074d9fb4a9b1f9ee6aab",
-      "bytes": 28348,
-      "status": "reference"
-    },
-    {
-      "path": "A549 lung cancer/cell_illuminate_Tuning/reports/run016/frame_metrics.csv",
-      "sha256": "6469205990b22f78f26eb2d4c4e6a0036024e042502decb0fd3b092c4d7ef2df",
-      "bytes": 28321,
-      "status": "reference"
-    },
-    {
-      "path": "A549 lung cancer/cell_illuminate_Tuning/reports/run020_final_seq02/frame_metrics.csv",
-      "sha256": "365949ed52c931797f4851bdc91fa344aed8160f5e5f9a8e847eba5f7475fb3b",
-      "bytes": 28051,
-      "status": "reference"
-    },
-    {
-      "path": "A549 lung cancer/cell_illuminate_Tuning/reports/run021_seq01/frame_metrics.csv",
-      "sha256": "f12368e5aa18eec4f34b520b98cadf5bf176fab0baf320e106519069b51f4cf7",
-      "bytes": 27982,
-      "status": "reference"
-    },
     {
       "path": "A549 lung cancer/initial_A549_000_manual_shapes_scaledZ_for_CellUniverse.csv",
       "sha256": "21982d8bd8f8958f731a757034b9864435d14cdc8a075f4e180beeb278211b3f",
@@ -47,30 +23,6 @@
       "path": "C.elegan_Developing_Embryo/Initial_18_YidingManual.csv",
       "sha256": "846d8e80363734abeb307070da6235aa73365445dba11fef0d70ab12d8c1b318",
       "bytes": 3327,
-      "status": "reference"
-    },
-    {
-      "path": "C.elegan_Developing_Embryo/Other/Embryo80_GT_vs_CellUniverse_distance_check.csv",
-      "sha256": "349be87bf4ea77c55b0edd85626d580b6d8063f0ded05a4973233874d8f709d3",
-      "bytes": 6710,
-      "status": "reference"
-    },
-    {
-      "path": "C.elegan_Developing_Embryo/Other/Embryo80_missing_and_4_neighbors_points.csv",
-      "sha256": "70aaf857b7fb942bee2e4b902ff0f3bd409a45138f75623804e36a83f0fcfe19",
-      "bytes": 732,
-      "status": "reference"
-    },
-    {
-      "path": "C.elegan_Developing_Embryo/Other/Embryo80_missing_candidate_and_neighbors_points.csv",
-      "sha256": "2bd7e9fb08de00d4f0cbc64cffad70e6b6b59bbb7185258bb81124ec4afa1ba4",
-      "bytes": 902,
-      "status": "reference"
-    },
-    {
-      "path": "C.elegan_Developing_Embryo/ground_truth/C.elegan_FixedGroundTruth_changes.csv",
-      "sha256": "cc5440f0876f2069444f6157fa2b9161d2dd347923cc613440f277d98e9174f2",
-      "bytes": 2254,
       "status": "reference"
     },
     {
@@ -1469,60 +1421,6 @@
       "path": "Dr.Pavac's Datasets/Pos8/Human_Annotation/9_6cells_0div_09262026.1925.csv",
       "sha256": "d90670433e5dc9e093b20c0fe1debe84a3f9feaca174a6622d256158fc86d938",
       "bytes": 2360,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_shape/diagnostics/NEAR_CENTER_CONFLICT_AUDIT_F149_V015_20260801.csv",
-      "sha256": "a8a983f7851e441b034ec4f50ded900b71111e601a16f97ae7d8c1d9dd74dbd3",
-      "bytes": 33043,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_shape/diagnostics/NEAR_CENTER_CONFLICT_F86_V007_PAIR_20260801.csv",
-      "sha256": "0d6a303044f4fee772297f39bd28825ef82a0a772974fd2cffd36d6304663d48",
-      "bytes": 805,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_shape/diagnostics/PAVAC_22_TARGET_THRESHOLD_FEATURES_20260801.csv",
-      "sha256": "0b982e24a45a9df1c5d9ccab160b9f5b34634c3d0c319c893175161a837ac8f1",
-      "bytes": 9797,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_shape/diagnostics/PAVAC_DIRECTIONAL_NEIGHBOR_SUMMARY_20260801.csv",
-      "sha256": "eb6280846e52cd4b30ae07e2c7573c149b9b11d45088439561124918b4e0df4e",
-      "bytes": 4838,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/11_shape/diagnostics/PAVAC_DIRECTIONAL_NEIGHBOR_TARGETS_20260801.csv",
-      "sha256": "abcf18eac05fe7321af7f5ce10c289f069808fda098cbbdeb0d51bf080a9145a",
-      "bytes": 21071,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/ACTIVE_YAML_OUTPUT_MANIFEST.csv",
-      "sha256": "f1e4bc678de2f149fb887d73b493d6fd262b47cc8bfacaa5611809fa07a461fd",
-      "bytes": 67429,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/OUTPUT_INDEX.csv",
-      "sha256": "d06e96fa9520c5242a57bf556de00f5f9b61cf8deb1e6401c8ec922c42091439",
-      "bytes": 118616,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/RESULTS_INDEX.csv",
-      "sha256": "659230a8fde6dde0349cf5fcae52e81e9cf857300234b25a7c8918ee080ed941",
-      "bytes": 53456,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/TuningHistory_cell_illumiante_Pavac/VERIFIED_ACTIVE_RESULTS.csv",
-      "sha256": "34bb93eeb49ce31cf8a947441fd34d22494d10f1d0febd149e7bde1c7f0b6f53",
-      "bytes": 3136,
       "status": "reference"
     },
     {

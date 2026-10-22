@@ -110,6 +110,11 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   versions in a promoted frame require saving before unloading, never replacement.
 - A new CSV can use the suggested path or a custom folder/name. Ctrl+C still
   copies; paste creates a cell only in the current frame, not future tracks.
+- Save buttons and Ctrl/Command+S open the same confirmation sheet. **Save
+  locations…** configures one or more remembered GT roots and previews each full
+  target path. Dataset folders follow the active dataset. CSV copies and a
+  selected Studio source library's manifest commit together; a write failure
+  rolls back and keeps unsaved edits. Packaged App resources stay read only.
 
 For one-frame-late repair, the preceding mother and the next two daughters must
 already be annotated. Other ambiguous lineage conflicts are reported for manual

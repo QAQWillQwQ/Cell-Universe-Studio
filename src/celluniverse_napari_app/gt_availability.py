@@ -171,7 +171,13 @@ class _Scan(QtCore.QRunnable):
             # An error in a background QRunnable must reach the UI, not escape
             # through Qt's thread boundary and abort the application.
             result = ({}, {}, set(self.roots), [f'GT scan failed: {exc}'])
-        self.signals.done.emit(self.generation, result)
+        try:
+            self.signals.done.emit(self.generation, result)
+        except RuntimeError:
+            # Closing an editor can destroy its QObject signal owners while
+            # this read-only worker finishes. No UI remains to receive it;
+            # never let that normal lifecycle race escape a Qt thread.
+            pass
 
 
 class GTInventory(QtCore.QObject):

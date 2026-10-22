@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -16,6 +17,9 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 DESTINATION = ROOT / "src/celluniverse_napari_app/resources/ground_truth"
+_audit_spec = importlib.util.spec_from_file_location("studio_reference_gt_audit", Path(__file__).with_name("audit_reference_gt.py"))
+_audit = importlib.util.module_from_spec(_audit_spec)
+_audit_spec.loader.exec_module(_audit)
 
 
 def sha256(path: Path) -> str:
@@ -33,6 +37,18 @@ def copy_library(source: Path, destination: Path) -> dict:
     files = sorted(p for p in source.rglob("*") if p.is_file() and not p.name.startswith(".") and p.suffix.casefold() == ".csv")
     if not files:
         raise ValueError("No CSV files found; existing snapshot was not changed")
+    candidates = []
+    for path in files:
+        if path.is_symlink() or not path.resolve().is_relative_to(source):
+            raise ValueError(f"Linked CSV is outside the requested copy scope: {path}")
+        item = _audit.inspect_csv(path, source)
+        if item["kind"] == "unknown":
+            raise ValueError(f"Unknown CSV schema needs review before migration: {path.relative_to(source)}")
+        if item["kind"] == "gt":
+            candidates.append(path)
+    files = candidates
+    if not files:
+        raise ValueError("No GT annotation CSV files found; diagnostics were not copied")
     records = []
     names = set()
     for path in files:
@@ -60,7 +76,7 @@ def copy_library(source: Path, destination: Path) -> dict:
             raise RuntimeError(f"Source or copy changed during migration: {relative}")
     # Absolute author machine paths deliberately do not enter the portable file.
     report = {"schema": "studio_reference_gt_v1", "source_directory_name": source.name,
-              "note": "Reference snapshot, not an assertion that every CSV is finished or reviewed. Tuning YAML and code excluded; diagnostics kept as source data but not automatically treated as GT.",
+              "note": "Reference GT annotations only, including unfinished drafts. Algorithm metrics, diagnostics, change logs, tuning YAML and code are excluded.",
               "csv_files": len(records), "csv_bytes": sum(item["bytes"] for item in records),
               "unfinished_csv_files": sum(item["status"] == "unfinished" for item in records),
               "providers": dict(sorted(Counter(Path(item["path"]).parts[0] for item in records).items())),
