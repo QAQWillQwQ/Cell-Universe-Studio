@@ -7411,7 +7411,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.choose_output_button.setMaximumWidth(118)
         self.choose_output_button.clicked.connect(self.choose_output_dir)
         self.normal_save_button = GlowSaveButton("Save Full Initial CSV")
-        self.normal_save_button.setToolTip("Save Auto Detect / manual cells for the current frame. Ctrl/Command+S also saves.")
+        self.normal_save_button.setToolTip("Save Auto Detect / manual cells for the current frame. Ctrl/Command+S opens save confirmation.")
         self.normal_save_button.clicked.connect(self.save_csv)
         save_path_row = QtWidgets.QHBoxLayout()
         save_path_row.addWidget(self.output_dir, 1)
@@ -9693,6 +9693,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # The separate review workspace owns its camera/selection keys.
             # Never edit cells or toggle the hidden editor's fullscreen state.
             return super().eventFilter(watched, event)
+        if QtWidgets.QApplication.activeModalWidget() is not None:
+            # A save sheet owns Escape/Return and must not pass movement or
+            # fullscreen keys back into the underlying editor.
+            return super().eventFilter(watched, event)
         if (event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
                 and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right)
                 and not event.modifiers() and self.isVisible()
@@ -10017,7 +10021,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
         if ctrl_like and key == QtCore.Qt.Key_S:
             if not event.isAutoRepeat():
-                self.save_csv()
+                self.show_save_confirmation()
             return True
         if ctrl_like and key == QtCore.Qt.Key_Z and not isinstance(QtWidgets.QApplication.focusWidget(), (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)):
             if not event.isAutoRepeat():
@@ -22659,7 +22663,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _refresh_multi_frame_save_mode_ui(self, _index: int = -1) -> None:
         if not hasattr(self, "multi_frame_save_mode_combo"):
             return
-        self.multi_frame_save_description.setText("Save only the current GT frame or its connected lineage group. Other frame edits are kept. Ctrl/Command+S also saves.")
+        self.multi_frame_save_description.setText("Save only the current GT frame or its connected lineage group. Other frame edits are kept. Ctrl/Command+S opens save confirmation.")
         self.multi_frame_save_button.setText("Save edited GT…")
         details = self._gt_component_save_details() if self._editing_annotations() else None
         if details is not None:
@@ -22683,7 +22687,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             frame = _frame_number_from_path(self.volume_paths[self.current_volume_index], self.current_volume_index)
             self.multi_frame_save_button.setText(f"Save frame {frame} GT…")
             self.multi_frame_save_description.setText(
-                f"Non-consecutive single-frame CSVs. Save only frame {frame}; other frames stay unchanged. Ctrl/Command+S also saves."
+                f"Non-consecutive single-frame CSVs. Save only frame {frame}; other frames stay unchanged. Ctrl/Command+S opens save confirmation."
             )
             owners = [path for path, index in independent.items() if index == self.current_volume_index]
             if len(owners) == 1:
@@ -23150,7 +23154,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             suffix += 1
         return target
 
-    def _overwrite_gt_component(self, modified, details):
+    def _overwrite_gt_component(self, modified, details, *, target: Path | None = None):
         """Commit one connected GT group and keep every other source unchanged."""
         indices, primary, merged = details
         from .ground_truth_library import is_reference_path
@@ -23171,7 +23175,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if (list(reader.fieldnames or ()), list(reader)) != self._gallery_csv_sources[source]:
                 raise ValueError(f"Source CSV changed outside Studio: {source}. No files were saved.")
         fields, records = self._merged_lineage_records(indices)
-        target = self._lineage_component_save_path(indices, primary) if merged else primary
+        if target is None:
+            target = self._lineage_component_save_path(indices, primary) if merged else primary
+        elif target.parent != primary.parent or (not merged and target != primary):
+            raise ValueError("An overwrite must use the original source folder and its frame range filename.")
         renamed = None
         try:
             self._atomic_write_csv_rows(primary, fields, [row for row, _cell, _old in records])
@@ -24135,6 +24142,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtWidgets.QMessageBox.information(self._synced_review_window or self, "Multi frame GT saved", "\n\n".join(result_lines))
         self._append_auto_log("Multi frame GT save completed. " + " ".join(result_lines))
 
+    def show_save_confirmation(self, *, parent=None) -> None:
+        from .csv_save_confirmation import CsvSaveConfirmation
+        existing = getattr(self, "_save_confirmation_dialog", None)
+        if existing is not None:
+            existing.raise_()
+            existing.activateWindow()
+            return
+        self._stop_sequence_playback()
+        try:
+            dialog = CsvSaveConfirmation(self, parent=parent)
+        except ValueError as exc:
+            QtWidgets.QMessageBox.information(parent or self, "Cannot prepare CSV save", str(exc))
+            return
+        self._save_confirmation_dialog = dialog
+        dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        dialog.finished.connect(lambda _result: setattr(self, "_save_confirmation_dialog", None))
+        dialog.open()
+
     def save_csv(self) -> None:
         if self._editing_annotations():
             self.save_multi_frame_gt()
@@ -24150,14 +24175,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "Choose a writable output folder, then save again.",
             )
 
-    def _save_working_csv(self, *, all_frames=False) -> None:
+    def _save_working_csv(self, *, all_frames=False, target: Path | None = None) -> None:
         self._store_sequence_editable_cells()
         cells = [c for _, frame_cells in sorted(self._working_cells_by_index.items()) for c in frame_cells] if all_frames else self.cells
         saved_empty_frame = (not all_frames and self._working_saved_fingerprints.get(self.current_volume_index, "[]") != "[]")
         if not cells and not saved_empty_frame:
             QtWidgets.QMessageBox.information(self, "No cells", "No manual cells to save.")
             return
-        output_dir = Path(self.output_dir.text()).expanduser()
+        output_dir = Path(target).expanduser().resolve(strict=False).parent if target is not None else Path(self.output_dir.text()).expanduser()
         from .ground_truth_library import is_reference_path
         if is_reference_path(output_dir):
             raise ValueError("Built-in GT references are read only. Choose an output folder outside the application.")
@@ -24170,6 +24195,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             frames = sorted({c.frame for c in cells})
             frame_label = '_'.join(map(str, frames)) if len(frames) <= 6 else f"{len(frames)}_selected_frames"
             initial_output = output_dir / f"frames_{frame_label}_{len(cells)}cells_{timestamp}.csv"
+        if target is not None:
+            initial_output = Path(target).expanduser().resolve(strict=False)
         fieldnames = [
             "file",
             "name",

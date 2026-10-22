@@ -171,7 +171,7 @@ class ImportedRepairTests(unittest.TestCase):
 
     def test_standard_save_shortcut_and_undo_are_not_move_or_copy(self):
         self.choose_csv()
-        with patch.object(self.editor, "save_multi_frame_gt") as save, patch.object(self.editor, "undo_synced_review_link") as undo, patch.object(self.editor, "copy_selected_cell") as copied:
+        with patch.object(self.editor, "show_save_confirmation") as save, patch.object(self.editor, "undo_synced_review_link") as undo, patch.object(self.editor, "copy_selected_cell") as copied:
             for key in (QtCore.Qt.Key_S, QtCore.Qt.Key_Z, QtCore.Qt.Key_C):
                 self.editor._handle_edit_key(QtGui.QKeyEvent(QtCore.QEvent.KeyPress, key, QtCore.Qt.ControlModifier))
             save.assert_called_once()

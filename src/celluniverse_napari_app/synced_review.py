@@ -797,12 +797,13 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
                 and isinstance(watched, QtWidgets.QWidget)
                 and watched.window() is self
+                and QtWidgets.QApplication.activeModalWidget() is None
                 and event.key() in (QtCore.Qt.Key_N, QtCore.Qt.Key_S, QtCore.Qt.Key_Z)
                 and event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)):
             event.accept()
             if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
                 if event.key() == QtCore.Qt.Key_S:
-                    self.save()
+                    self.save(confirm=True)
                 elif event.key() == QtCore.Qt.Key_Z:
                     self.undo_link()
             return True
@@ -1220,7 +1221,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.clear_selection()
         self.status.setText(result.message)
 
-    def save(self) -> None:
+    def save(self, *, confirm=False) -> None:
         if self._editor_matches():
             if (not self.annotation_mode.isChecked() and (self.mother or self.children)
                     and tuple(self.selected_objects()) != self._labelled_selection):
@@ -1228,7 +1229,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                     "The selected cells have not been linked yet. Click Link selected cells first, "
                     "or Clear selection to save existing annotations.")
                 return
-            self.editor.save_synced_review_csv()
+            if confirm:
+                self.editor.show_save_confirmation(parent=self)
+            else:
+                self.editor.save_synced_review_csv()
 
     def closeEvent(self, event) -> None:
         if not self._closed:

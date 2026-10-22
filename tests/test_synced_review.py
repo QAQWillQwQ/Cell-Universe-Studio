@@ -51,6 +51,7 @@ def editor_fixture(count=6):
         synced_review_link=lambda *args: calls.append(("link", args)),
         undo_synced_review_link=lambda: calls.append(("undo",)),
         save_synced_review_csv=lambda: calls.append(("save",)), calls=calls,
+        show_save_confirmation=lambda **kwargs: calls.append(("confirm_save",)),
         edit_synced_review_frame=lambda *args: calls.append(("edit", args)),
         synced_review_earlier_division=lambda *args: (calls.append(("earlier", args)), SimpleNamespace(message="Repaired"))[1],
         synced_review_detach=lambda *args: (calls.append(("detach", args)), SimpleNamespace(message="Detached"))[1],
@@ -504,7 +505,7 @@ class SyncedReviewTests(unittest.TestCase):
         child = window.panes[0].viewer_widget
         self.app.processEvents()
         for modifier in (QtCore.Qt.ControlModifier, QtCore.Qt.MetaModifier):
-            for key, call in ((QtCore.Qt.Key_S, "save"), (QtCore.Qt.Key_Z, "undo")):
+            for key, call in ((QtCore.Qt.Key_S, "confirm_save"), (QtCore.Qt.Key_Z, "undo")):
                 event = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, key, modifier)
                 self.assertTrue(window.eventFilter(child, event))
                 self.assertEqual(editor.calls[-1], (call,))

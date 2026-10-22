@@ -1,0 +1,241 @@
+"""Shortcut save sheet: preview first, write only after an explicit button action."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PyQt5 import QtCore, QtWidgets
+
+from .file_dialog_history import choose_directory
+from .glow_save_button import GlowSaveButton
+from .ground_truth_library import is_reference_path
+
+
+class CsvSaveConfirmation(QtWidgets.QDialog):
+    def __init__(self, editor, parent=None):
+        super().__init__(parent or editor.window())
+        from .initial_state_tool import _frame_number_from_path
+
+        self.editor = editor
+        self.annotations = editor._editing_annotations()
+        editor._store_sequence_editable_cells()
+        self.details = editor._gt_component_save_details() if self.annotations else None
+        if self.annotations and self.details is None:
+            raise ValueError("Move to a frame with imported GT or a linked lineage before saving.")
+        self.indices = set(self.details[0]) if self.details else {editor.current_volume_index}
+        self.primary = self.details[1] if self.details else None
+        self.read_only = bool(editor._read_only_gt_sources()) if self.annotations else False
+        self.independent = editor._independent_gt_sources() if self.annotations else None
+        self.frames = sorted(_frame_number_from_path(editor.volume_paths[i], i)
+                             if i < len(editor.volume_paths) else editor.frame_spin.value()
+                             for i in self.indices)
+        self.cells = [cell for i in sorted(self.indices) for cell in
+                      (editor._sequence_editable_cells_by_index.get(i, []) if self.annotations else editor.cells)]
+        stamp = editor._multi_frame_save_timestamp()
+        if self.primary and len(self.indices) > 1:
+            proposed = editor._lineage_component_save_path(self.indices, self.primary)
+        else:
+            folder = self.primary.parent if self.primary else Path(editor.output_dir.text()).expanduser()
+            proposed = folder / editor._single_frame_csv_name(self.frames[0], self.cells, stamp)
+        if self.read_only:
+            proposed = Path(editor.output_dir.text()).expanduser() / proposed.name
+        stem, number = proposed.stem, 2
+        while proposed.exists():
+            proposed = proposed.with_name(f"{stem}_{number}.csv")
+            number += 1
+        self.new_target = proposed
+        self.overwrite_target = (editor._lineage_component_save_path(self.indices, self.primary)
+                                 if self.details and self.details[2] else self.primary)
+        self._snapshot = self._context()
+        self.setWindowTitle("Save CSV")
+        self.setWindowModality(QtCore.Qt.WindowModal)
+        self.setMinimumWidth(440)
+        self.setObjectName("CsvSaveConfirmation")
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+        title = self._label("Save")
+        title.setStyleSheet("font-size: 20px; font-weight: 700;")
+        layout.addWidget(title)
+        frame_text = ", ".join(map(str, self.frames)) if len(self.frames) <= 3 else f"{self.frames[0]}–{self.frames[-1]}"
+        self.summary = self._label(
+            f"Dataset: {editor._output_dataset_short_name()} · Frame(s): {frame_text} · {len(self.cells)} cells\n"
+            + ("Imported GT / connected lineage" if self.annotations else "Auto Detect / manual edits"))
+        layout.addWidget(self.summary)
+        self.mode = QtWidgets.QComboBox()
+        self.mode.addItem("Save a new CSV", "new")
+        if self.annotations:
+            self.mode.addItem("Overwrite source CSV", "overwrite")
+            if self.read_only:
+                self.mode.model().item(1).setEnabled(False)
+                self.mode.setToolTip("Built-in GT is read only. Save a new CSV outside the application.")
+        self.mode.setVisible(self.annotations)
+        layout.addWidget(self.mode)
+        folder_row = QtWidgets.QHBoxLayout()
+        self.folder_edit = QtWidgets.QLineEdit(str(proposed.parent))
+        self.folder_edit.setAccessibleName("Save folder")
+        self.folder_edit.setMinimumWidth(0)
+        self.choose_folder_button = QtWidgets.QPushButton("Choose folder")
+        self.choose_folder_button.setAutoDefault(False)
+        self.choose_folder_button.clicked.connect(self._choose_folder)
+        folder_row.addWidget(self.folder_edit, 1)
+        folder_row.addWidget(self.choose_folder_button)
+        layout.addLayout(folder_row)
+        self.filename_edit = QtWidgets.QLineEdit(proposed.name)
+        self.filename_edit.setAccessibleName("CSV filename")
+        layout.addWidget(self._label("CSV filename"))
+        layout.addWidget(self.filename_edit)
+        self.target_label = self._label("")
+        self.target_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        layout.addWidget(self.target_label)
+        self.note = self._label("")
+        layout.addWidget(self.note)
+        self.save_button = GlowSaveButton("Save Full Initial CSV")
+        self.save_button.setAutoDefault(False)
+        self.save_button.setDefault(False)
+        self.save_button.clicked.connect(self._save)
+        layout.addWidget(self.save_button)
+        self.cancel_button = QtWidgets.QPushButton("Cancel")
+        self.cancel_button.setAutoDefault(False)
+        self.cancel_button.clicked.connect(self.reject)
+        cancel_row = QtWidgets.QHBoxLayout()
+        cancel_row.addStretch(1)
+        cancel_row.addWidget(self.cancel_button)
+        layout.addLayout(cancel_row)
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.folder_edit.textChanged.connect(self._refresh_preview)
+        self.filename_edit.textChanged.connect(self._refresh_preview)
+        self._mode_changed()
+        self.resize(600, self.sizeHint().height())
+
+    @staticmethod
+    def _label(text):
+        label = QtWidgets.QLabel(text)
+        label.setTextFormat(QtCore.Qt.PlainText)
+        label.setWordWrap(True)
+        label.setMinimumWidth(0)
+        return label
+
+    def _context(self):
+        e = self.editor
+        e._store_sequence_editable_cells()
+        cells = [cell for i in sorted(self.indices) for cell in
+                 (e._sequence_editable_cells_by_index.get(i, []) if self.annotations else e.cells)]
+        return (tuple(e.volume_paths), e.volume_source_path, e.current_volume_index,
+                e._editing_annotations(), tuple(e._gallery_csv_sources),
+                tuple(sorted(e._gallery_deleted_source_rows)), e._working_frame_fingerprint(cells))
+
+    def _mode_changed(self):
+        overwrite = self.mode.currentData() == "overwrite"
+        if overwrite:
+            self.new_target = Path(self.folder_edit.text()).expanduser() / self.filename_edit.text()
+        target = self.overwrite_target if overwrite else self.new_target
+        if target is not None:
+            self.folder_edit.setText(str(target.parent))
+            self.filename_edit.setText(target.name)
+        self.folder_edit.setEnabled(not overwrite)
+        self.filename_edit.setEnabled(not overwrite)
+        self.choose_folder_button.setEnabled(not overwrite)
+        self._refresh_preview()
+
+    def _target(self):
+        name = self.filename_edit.text().strip()
+        if not name or name in (".", "..") or any(character in name for character in ("/", "\\")):
+            raise ValueError("Enter a filename only; select the folder above.")
+        if not name.lower().endswith(".csv"):
+            raise ValueError("The filename must end with .csv.")
+        folder = self.folder_edit.text().strip()
+        if not folder:
+            raise ValueError("Choose a save folder.")
+        return (Path(folder).expanduser() / name).resolve(strict=False)
+
+    def _refresh_preview(self):
+        try:
+            target = self._target()
+            self.target_label.setText("CSV path:\n" + str(target))
+            self.target_label.setToolTip(str(target))
+            if is_reference_path(target):
+                raise ValueError("Built-in GT is read only. Choose a folder outside the application.")
+            if self.mode.currentData() == "overwrite" and self.read_only:
+                raise ValueError("Built-in GT cannot be overwritten.")
+            saved_empty = self.editor._working_saved_fingerprints.get(self.editor.current_volume_index, "[]") != "[]"
+            if not self.annotations and not self.cells and not saved_empty:
+                raise ValueError("No cells to save on this frame.")
+        except ValueError as exc:
+            self.note.setText(str(exc))
+            self.save_button.setEnabled(False)
+            return
+        self.save_button.setEnabled(True)
+        self.save_button.setText(self.editor.multi_frame_save_button.text() if self.annotations
+                                 else self.editor.normal_save_button.text())
+        if self.mode.currentData() == "overwrite":
+            self.note.setText(f"Update source: {self.primary}\n"
+                             "Only this frame or connected lineage group will be saved. Other original CSV files are kept.")
+        else:
+            self.note.setText("Save a new CSV here. Other frames and original CSV files stay unchanged.\n"
+                             "Nothing is written until you click the save button.")
+
+    def _choose_folder(self):
+        selected = choose_directory(self, "Choose CSV save folder", "initializer_output", self.folder_edit.text())
+        if selected:
+            self.folder_edit.setText(selected)
+
+    def _save(self):
+        e = self.editor
+        try:
+            if self._context() != self._snapshot:
+                raise ValueError("The dataset, frame or cells changed while this dialog was open. Close it and press Ctrl/Command+S again to review the new result.")
+            target = self._target()
+            overwrite = self.mode.currentData() == "overwrite"
+            if is_reference_path(target) or (overwrite and self.read_only):
+                raise ValueError("Built-in GT is read only. Save a new CSV outside the application.")
+            if not overwrite and target.exists():
+                if target in e._gallery_csv_sources:
+                    raise ValueError("This path is an imported GT source. Choose another filename or use Overwrite source CSV.")
+                answer = QtWidgets.QMessageBox.warning(self, "Replace existing CSV?",
+                    f"Replace this file?\n{target}", QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
+                    QtWidgets.QMessageBox.Cancel)
+                if answer != QtWidgets.QMessageBox.Yes:
+                    return
+            # A native replacement warning runs its own event loop. A detector
+            # can finish there, so recheck the snapshot before the actual write.
+            if self._context() != self._snapshot:
+                raise ValueError("Cells changed while confirming replacement. Reopen Save and review the new result.")
+            if self.annotations:
+                if overwrite and e._gallery_source_restore_conflict:
+                    raise ValueError("The original CSV changed since recovery. Use Save a new CSV.")
+                independent = self.independent and len(self.indices) == 1
+                if independent:
+                    index = next(iter(self.indices))
+                    source = next(path for path, frame in self.independent.items() if frame == index)
+                    e._save_independent_gt_frame(source, index, target=target)
+                elif overwrite:
+                    e._overwrite_gt_component(e._modified_gallery_cells(), self.details, target=target)
+                    e._finish_source_save("annotations", partial=True)
+                else:
+                    e.export_merged_lineage_csv(target, frame_indices=self.indices)
+                QtWidgets.QMessageBox.information(self, "CSV saved", f"Saved:\n{target}\nOther frame edits are kept.")
+            else:
+                e._save_working_csv(target=target)
+            if not overwrite:
+                e.output_dir.setText(str(target.parent))
+                e._remember_dataset_output_dir(str(target.parent))
+            e._append_auto_log(f"Confirmed CSV save: {target}")
+            self.accept()
+        except (OSError, ValueError, RuntimeError) as exc:
+            e._mark_initializer_dirty(immediate=True)
+            QtWidgets.QMessageBox.warning(self, "CSV not saved", str(exc))
+
+    def keyPressEvent(self, event):
+        # Return in a path field or another save chord must never write a CSV.
+        if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def event(self, event):
+        if (event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
+                and event.key() == QtCore.Qt.Key_S
+                and event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)):
+            event.accept()
+            return True
+        return super().event(event)
