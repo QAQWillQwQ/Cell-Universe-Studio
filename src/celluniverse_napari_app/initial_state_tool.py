@@ -31,6 +31,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from . import paths
 from .auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
 from .sculpted_buttons import SculptedActionButton, SculptedMenuButton
+from .glow_save_button import GlowSaveButton
 from .holographic_toggle import HolographicToggle
 from .biohub_best_runtime import (
     BiohubBestError,
@@ -7409,8 +7410,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.choose_output_button = QtWidgets.QPushButton("Choose folder")
         self.choose_output_button.setMaximumWidth(118)
         self.choose_output_button.clicked.connect(self.choose_output_dir)
-        self.normal_save_button = QtWidgets.QPushButton("Save Full Initial CSV")
-        self.normal_save_button.setMaximumWidth(210)
+        self.normal_save_button = GlowSaveButton("Save Full Initial CSV")
+        self.normal_save_button.setToolTip("Save Auto Detect / manual cells for the current frame. Ctrl/Command+S also saves.")
         self.normal_save_button.clicked.connect(self.save_csv)
         save_path_row = QtWidgets.QHBoxLayout()
         save_path_row.addWidget(self.output_dir, 1)
@@ -7419,7 +7420,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.normal_save_button_row = QtWidgets.QWidget()
         normal_save_layout = QtWidgets.QHBoxLayout(self.normal_save_button_row)
         normal_save_layout.setContentsMargins(0, 0, 0, 0)
-        normal_save_layout.addStretch(1)
         normal_save_layout.addWidget(self.normal_save_button)
         save_layout.addWidget(self.normal_save_button_row)
 
@@ -7447,7 +7447,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.multi_frame_save_description = QtWidgets.QLabel("")
         self.multi_frame_save_description.setObjectName("MutedLabel")
         self.multi_frame_save_description.setWordWrap(True)
-        self.multi_frame_save_button = QtWidgets.QPushButton("Save current frame")
+        self.multi_frame_save_button = GlowSaveButton("Save current frame")
         self.multi_frame_save_button.clicked.connect(self.save_multi_frame_gt)
         lineage_row = QtWidgets.QHBoxLayout()
         lineage_row.setContentsMargins(0, 0, 0, 0)
@@ -7741,6 +7741,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.overlay_open_algorithm_demo_button = make_open_algorithm_demo_button(
             lambda: self.open_hayes_demo(saved=True))
         overlay_auto_layout.addWidget(self.overlay_open_algorithm_demo_button)
+        self._build_overlay_save_controls(overlay_auto_layout)
         self.auto_detection_overlay_section.expandedChanged.connect(
             self._schedule_voxel_panel_resize
         )
@@ -12811,6 +12812,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             target = writable_dataset_directory(output_root(self.settings), source, self._reference_gt_dataset)
         self.output_dir.setText(str(target))
         self.output_dir.setToolTip("Save folder for this dataset. Choose folder overrides only this dataset.\n" + str(target))
+        self._sync_save_overlay()
         self._start_gt_inventory()
 
     def _reference_gt_changed(self, _index):
@@ -13110,6 +13112,87 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not hasattr(self, "annotation_match_checkbox"):
             return
         self.annotation_match_checkbox.setChecked(bool(checked))
+
+    def _build_overlay_save_controls(self, layout) -> None:
+        """A second view of the existing save controls, never a second save model."""
+        self.overlay_save_widget = QtWidgets.QFrame()
+        self.overlay_save_widget.setObjectName("OverlaySaveWidget")
+        self.overlay_save_widget.setStyleSheet(
+            "QFrame#OverlaySaveWidget { background-color: rgba(20, 18, 33, 55); "
+            "border: 1px solid rgba(190, 171, 211, 95); border-radius: 9px; }"
+        )
+        save_layout = QtWidgets.QVBoxLayout(self.overlay_save_widget)
+        save_layout.setContentsMargins(10, 9, 10, 10)
+        save_layout.setSpacing(7)
+        title = QtWidgets.QLabel("Save")
+        title.setStyleSheet("font-weight: 650;")
+        save_layout.addWidget(title)
+        path_row = QtWidgets.QHBoxLayout()
+        path_row.setSpacing(6)
+        self.overlay_output_dir = QtWidgets.QLineEdit(self.output_dir.text())
+        self.overlay_output_dir.setAccessibleName("Save folder")
+        self.overlay_output_dir.setMinimumWidth(0)
+        self.overlay_output_dir.textEdited.connect(self._overlay_output_dir_edited)
+        self.output_dir.textChanged.connect(self._sync_save_overlay)
+        self.overlay_choose_output_button = QtWidgets.QPushButton("Choose folder")
+        self.overlay_choose_output_button.setMaximumWidth(118)
+        self.overlay_choose_output_button.clicked.connect(self.choose_output_dir)
+        path_row.addWidget(self.overlay_output_dir, 1)
+        path_row.addWidget(self.overlay_choose_output_button)
+        save_layout.addLayout(path_row)
+        self.overlay_normal_save_button = GlowSaveButton()
+        self.overlay_normal_save_button.clicked.connect(self.save_csv)
+        save_layout.addWidget(self.overlay_normal_save_button)
+
+        self.overlay_multi_frame_save_widget = QtWidgets.QWidget()
+        multi_layout = QtWidgets.QVBoxLayout(self.overlay_multi_frame_save_widget)
+        multi_layout.setContentsMargins(0, 0, 0, 0)
+        multi_layout.setSpacing(6)
+        for name in ("multi_frame_save_source_label", "lineage_repair_status",
+                     "multi_frame_save_description"):
+            label = QtWidgets.QLabel()
+            label.setObjectName("MutedLabel")
+            label.setWordWrap(True)
+            label.setMinimumWidth(0)
+            setattr(self, "overlay_" + name, label)
+        multi_layout.addWidget(self.overlay_multi_frame_save_source_label)
+        lineage_row = QtWidgets.QHBoxLayout()
+        lineage_row.addWidget(self.overlay_lineage_repair_status, 1)
+        self.overlay_lineage_repair_undo_button = QtWidgets.QPushButton("Undo edit")
+        self.overlay_lineage_repair_undo_button.setMaximumWidth(100)
+        self.overlay_lineage_repair_undo_button.clicked.connect(self.undo_last_lineage_repair)
+        lineage_row.addWidget(self.overlay_lineage_repair_undo_button)
+        multi_layout.addLayout(lineage_row)
+        self.overlay_multi_frame_save_button = GlowSaveButton()
+        self.overlay_multi_frame_save_button.clicked.connect(self.save_multi_frame_gt)
+        multi_layout.addWidget(self.overlay_multi_frame_save_button)
+        multi_layout.addWidget(self.overlay_multi_frame_save_description)
+        save_layout.addWidget(self.overlay_multi_frame_save_widget)
+        layout.addWidget(self.overlay_save_widget)
+        self._sync_save_overlay()
+
+    def _overlay_output_dir_edited(self, value) -> None:
+        self.output_dir.setText(value)
+        self._remember_dataset_output_dir(value)
+
+    def _sync_save_overlay(self, *_args) -> None:
+        """Mirror frame sensitive labels, source visibility, folder and undo state."""
+        if not hasattr(self, "overlay_multi_frame_save_button"):
+            return
+        for name in ("output_dir", "normal_save_button", "multi_frame_save_button",
+                     "multi_frame_save_source_label", "multi_frame_save_description",
+                     "lineage_repair_status", "lineage_repair_undo_button",
+                     "choose_output_button"):
+            original, mirror = getattr(self, name), getattr(self, "overlay_" + name)
+            # QLineEdit.setText resets its cursor and undo history even when
+            # the text is unchanged. Do not disturb edits in the mirror.
+            if mirror.text() != original.text():
+                mirror.setText(original.text())
+            mirror.setEnabled(original.isEnabled())
+            mirror.setToolTip(original.toolTip() or original.text())
+        self.overlay_normal_save_button.setVisible(not self.normal_save_button_row.isHidden())
+        self.overlay_multi_frame_save_widget.setVisible(not self.multi_frame_save_widget.isHidden())
+        self._schedule_voxel_panel_resize()
 
     def _sync_auto_detection_overlay(self) -> None:
         """Mirror Auto detection state without duplicating its data model."""
@@ -22571,6 +22654,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.lineage_repair_status.setText(text)
         self.lineage_repair_status.setToolTip(self._gallery_lineage_reason)
         self.lineage_repair_undo_button.setEnabled(bool(self._lineage_repair_undo_stack))
+        self._sync_save_overlay()
 
     def _refresh_multi_frame_save_mode_ui(self, _index: int = -1) -> None:
         if not hasattr(self, "multi_frame_save_mode_combo"):
@@ -22608,6 +22692,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         needs_output_folder = not self._editing_annotations() or bool(self._read_only_gt_sources())
         self.output_dir.setEnabled(needs_output_folder)
         self.choose_output_button.setEnabled(needs_output_folder)
+        self.multi_frame_save_button.setToolTip(self.multi_frame_save_description.text())
+        self._sync_save_overlay()
 
     @staticmethod
     def _gallery_cell_geometry(cell: ManualCell) -> tuple[float, ...]:

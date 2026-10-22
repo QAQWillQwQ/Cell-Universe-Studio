@@ -1,0 +1,5 @@
+Save button visual reference
+
+Uiverse.io by Javierrocadev. Reference HTML and screenshots supplied by the user.
+The native Qt adaptation recreates the dark face, violet and rose soft lights,
+underlined label and 500 ms hover transition without embedding web content.

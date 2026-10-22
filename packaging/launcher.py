@@ -225,6 +225,7 @@ def _gui_self_test(output_parent: Path) -> dict:
     )
     from celluniverse_napari_app.holographic_toggle import HolographicToggle
     from celluniverse_napari_app.sculpted_buttons import SculptedActionButton
+    from celluniverse_napari_app.glow_save_button import GlowSaveButton
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
@@ -239,13 +240,20 @@ def _gui_self_test(output_parent: Path) -> dict:
         toggle.setMotionEnabled(False)
         button = SculptedActionButton("Auto Detect", tone="purple")
         button.setMotionEnabled(False)
-        widgets.extend((toggle, button))
+        save_button = GlowSaveButton("Save Full Initial CSV")
+        save_button.setMotionEnabled(False)
+        widgets.extend((toggle, button, save_button))
         events = []
         toggle.toggled.connect(events.append)
         toggle.click()
         if not toggle.isChecked() or events != [True]:
             raise RuntimeError("Bundled switch did not deliver a toggle")
-        if toggle.grab().isNull() or button.grab().isNull():
+        saves = []
+        save_button.clicked.connect(lambda: saves.append(True))
+        save_button.click()
+        if saves != [True]:
+            raise RuntimeError("Bundled save button did not deliver a click")
+        if toggle.grab().isNull() or button.grab().isNull() or save_button.grab().isNull():
             raise RuntimeError("Bundled controls could not paint")
         # Qt's offscreen/minimal backends do not support QOpenGLWidget. Asking
         # Vispy to construct that canvas can segfault before Python can report
