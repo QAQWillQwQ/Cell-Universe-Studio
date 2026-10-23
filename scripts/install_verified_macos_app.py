@@ -57,23 +57,75 @@ def verify_signature(root: Path) -> None:
     )
 
 
+def _darwin_process_commands() -> list[tuple[int, str]]:
+    """Read executable and argv through macOS APIs when spawning ps is denied.
+
+    Only Python and shell argv need inspection. Environment strings returned by
+    KERN_PROCARGS2 are deliberately not decoded, retained or logged.
+    """
+    if sys.platform != "darwin":
+        raise RuntimeError("Process inspection is unavailable")
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    libc = ctypes.CDLL(None, use_errno=True)
+    pids = (ctypes.c_int * 65536)()
+    count = lib.proc_listpids(1, 0, pids, ctypes.sizeof(pids))
+    if count <= 0:
+        raise RuntimeError("Cannot inspect running Studio processes")
+    commands = []
+    for pid in pids[:count // ctypes.sizeof(ctypes.c_int)]:
+        path_buffer = ctypes.create_string_buffer(4096)
+        if lib.proc_pidpath(pid, path_buffer, len(path_buffer)) <= 0:
+            continue  # Exited or another user's protected system process.
+        path = os.fsdecode(path_buffer.value)
+        if "Cell Genesis Studio.app/Contents/MacOS/" in path:
+            commands.append((pid, path))
+            continue
+        if not (re.fullmatch(r"[Pp]ython(?:\d+(?:\.\d+)*)?", Path(path).name)
+                or Path(path).name in {"zsh", "bash"}):
+            continue
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+        size = ctypes.c_size_t(262144)
+        buffer = ctypes.create_string_buffer(size.value)
+        if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
+            if ctypes.get_errno() == 3:  # ESRCH: process ended between checks.
+                continue
+            raise RuntimeError(f"Cannot inspect Python or shell PID {pid}; installed app was kept")
+        raw = buffer.raw[:size.value]
+        argc = int.from_bytes(raw[:4], sys.byteorder)
+        cursor = raw.find(b"\0", 4) + 1
+        while cursor < len(raw) and raw[cursor] == 0:
+            cursor += 1
+        argv = []
+        for _ in range(argc):
+            end = raw.find(b"\0", cursor)
+            if end < cursor:
+                raise RuntimeError("Incomplete process argv; installed app was kept")
+            argv.append(os.fsdecode(raw[cursor:end]))
+            cursor = end + 1
+        commands.append((pid, " ".join(argv)))
+    return commands
+
+
 def running_studio_processes() -> list[int]:
     # Check all Studio workspaces conservatively. Python's command line does
     # not carry the app path, so checking only the launcher would miss editors.
-    result = subprocess.run(
-        ["/bin/ps", "-axww", "-o", "pid=,command="],
-        check=True, capture_output=True, text=True,
-    )
-    if not result.stdout.strip():
-        raise RuntimeError("Process inspection returned no data; installation is refused.")
+    try:
+        result = subprocess.run(
+            ["/bin/ps", "-axww", "-o", "pid=,command="],
+            check=True, capture_output=True, text=True,
+        )
+        if not result.stdout.strip():
+            raise RuntimeError("Process inspection returned no data; installation is refused.")
+        commands = [(int(fields[0]), fields[1]) for line in result.stdout.splitlines()
+                    if len(fields := line.strip().split(None, 1)) == 2]
+    except (OSError, subprocess.CalledProcessError):
+        commands = _darwin_process_commands()
     running = []
-    for line in result.stdout.splitlines():
-        fields = line.strip().split(None, 1)
-        if len(fields) != 2:
-            continue
-        pid, command = fields
+    for pid, command in commands:
         if (
             "-m celluniverse_napari_app." in command
+            or "Cell Genesis Studio.app/Contents/MacOS/" in command
+            or "Cell Genesis Studio.app/Contents/Resources/local_launcher.py" in command
             or "/MacOS/CellGenesisStudio" in command
             or "/Resources/launcher.zsh" in command and "Cell Genesis Studio" in command
             or re.search(r"(?:^|[\s/])(?:cell-genesis-studio|celluniverse-local-app)(?:\s|$)", command)

@@ -138,6 +138,18 @@ class VerifiedAppInstallTests(unittest.TestCase):
         with patch.object(installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, data, "")):
             self.assertEqual(installer.running_studio_processes(), [12, 13])
 
+    def test_local_python_and_frozen_executable_are_both_detected(self):
+        data = "42 /python -I /repo/Dist/Cell Genesis Studio.app/Contents/Resources/local_launcher.py\n43 /repo/Dist/Cell Genesis Studio.app/Contents/MacOS/Cell Genesis Studio\n44 unrelated\n"
+        with patch.object(installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, data, "")):
+            self.assertEqual(installer.running_studio_processes(), [42, 43])
+
+    def test_mac_api_fallback_preserves_running_editor_detection(self):
+        with patch.object(installer.subprocess, "run", side_effect=PermissionError("ps unavailable")), \
+                patch.object(installer, "_darwin_process_commands", return_value=[
+                    (42, "/python -I /repo/Cell Genesis Studio.app/Contents/Resources/local_launcher.py"),
+                    (43, "/python unrelated.py")]):
+            self.assertEqual(installer.running_studio_processes(), [42])
+
     def test_empty_process_inventory_is_not_treated_as_closed(self):
         with patch.object(installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
             with self.assertRaisesRegex(RuntimeError, "no data"):

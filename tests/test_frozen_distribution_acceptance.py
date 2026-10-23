@@ -54,6 +54,7 @@ class FrozenDistributionAcceptanceTests(unittest.TestCase):
             "QT_API": "pyside6", "CELL_GENESIS_ML_PYTHON": "/external/python",
             "CELL_GENESIS_CPP_ROOT": "/external/algorithm",
             "CELL_GENESIS_APP_CONTENTS": "/external/OldStudio.app/Contents",
+            "CELL_GENESIS_LOCAL_LAUNCHER": "/external/LocalStudio.app/Contents/MacOS/CellGenesisStudio",
             "CELL_GENESIS_FINE_TOPOLOGY_V2_SCRIPT": "/external/prototype.py",
             "CELL_GENESIS_AUTO_CONFIG": "/external/config.yaml",
             "IMAGEIO_FFMPEG_EXE": "/external/ffmpeg",
@@ -71,6 +72,7 @@ class FrozenDistributionAcceptanceTests(unittest.TestCase):
             self.assertEqual(os.environ["CELL_GENESIS_FINE_TOPOLOGY_PYTHON"], str(self.worker))
             self.assertEqual(os.environ["CELL_GENESIS_CPP_ROOT"], str(self.algorithm))
             self.assertNotIn("CELL_GENESIS_APP_CONTENTS", os.environ)
+            self.assertNotIn("CELL_GENESIS_LOCAL_LAUNCHER", os.environ)
             self.assertEqual(os.environ["IMAGEIO_FFMPEG_EXE"], str(self.encoder))
             self.assertEqual(os.environ["CELL_GENESIS_RECOVERY_DIR"], "/drafts")
             self.assertEqual(os.environ["CELL_GENESIS_DATA_ROOT"], "/data")

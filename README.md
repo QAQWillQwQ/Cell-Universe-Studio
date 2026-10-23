@@ -162,11 +162,40 @@ cd /Users/wangyiding/CellUniverse/Cell_Genesis_Studio
 PYTHONPATH=src python3 -m celluniverse_napari_app.local_app
 ```
 
-The installed self contained macOS app opens from the stable path:
+The installed macOS app opens from the stable path:
 
 ```bash
 open "Dist/Cell Genesis Studio.app"
 ```
+
+### Two Mac build modes
+
+Double click `Build Studio Mac.command` to choose a mode. `Local` is the default
+and installs the verified App in `Dist`; `Standalone` prepares a separate App for
+sharing. Both use the same latest Studio features and UI resources.
+
+Local mode copies all Studio code and UI resources, including reference GT, into
+the App, but shares Python, scientific libraries, FFmpeg, algorithms and models.
+It requires this Studio checkout and the selected environment. The verified
+environment currently lives on T9 and also uses `/opt/anaconda3`, so T9 must stay
+connected when running this local App. It is not suitable for copying to a new
+computer. A different complete environment can be selected with `--python`.
+
+Standalone mode uses the existing PyInstaller pipeline to include the runtime,
+algorithms and models. It requires no Studio checkout or development Python on
+the recipient's computer. OS version and processor compatibility still apply;
+Windows packages are built on Windows using the Windows build entry point.
+
+```bash
+python scripts/build_studio_macos.py --mode local --install
+python scripts/build_studio_macos.py --mode standalone
+```
+
+Use the verified shared Python to run these commands. Candidates, scratch files
+and build caches stay under `/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld`.
+Installation refuses while any Studio editor is running. After installed checks
+pass, the old App and candidate are removed; compact source archives and receipts
+stay in `Build_History`. The Dock continues to use `Dist/Cell Genesis Studio.app`.
 
 Use `scripts/package_studio.py --output <fresh-build-folder>` with the documented
 GUI, ML and packaging dependencies to prepare a standalone candidate outside
@@ -292,15 +321,15 @@ celluniverse-review review --frame 168 --run "/Volumes/T9/🦠Cell Universe/🟣
 The installed app has one stable path: `Dist/Cell Genesis Studio.app`. Keep this
 app pinned in the Dock, not an app from `output/builds`.
 
-Self contained candidates are prepared outside `Dist`, verified, then moved to
-the stable path. Keep only one installed full app, not an external-drive symlink.
+Local candidates are prepared outside `Dist`, verified, then installed at
+the stable path. This is a real App bundle with bundled Studio code, not a symlink.
 An explicit `CELL_GENESIS_BUNDLE_DIR` produces a legacy development staging build only.
 Publishing refuses to proceed while Studio is running; it never stops an editor.
-The old `Update Cell Genesis Studio.command` publishes legacy launcher builds;
-it now refuses to replace an installed self contained app with a launcher that
-depends on external Python. It is not the standalone updater. Unique historical source is
-archived under `output/install-records`, without preserving old executable apps.
-Installation evidence and a backup of the Dock preferences are kept there too.
+`Update Cell Genesis Studio.command` and `Install Latest Studio.command` now build
+and install the space saving local mode. Use `Build Studio Mac.command` to choose
+the independent distribution mode instead. Unique historical source and installed
+verification receipts stay under the external build root's `Build_History`,
+without preserving obsolete executable apps.
 
 Important Napari note:
 

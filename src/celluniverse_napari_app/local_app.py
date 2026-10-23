@@ -769,7 +769,10 @@ def launch_initializer_process(settings: QtCore.QSettings) -> bool:
     settings.sync()
     arguments = ["--workspace-only", "--workspace-number", str(number)]
     contents = os.environ.get("CELL_GENESIS_APP_CONTENTS")
-    if contents:
+    local_launcher = os.environ.get("CELL_GENESIS_LOCAL_LAUNCHER")
+    if local_launcher:
+        program = local_launcher
+    elif contents:
         bundle = Path(contents) / "Helpers" / f"Cell Genesis Studio {number}.app"
         if not bundle.is_dir():
             cancel_workspace_reservation(number)
