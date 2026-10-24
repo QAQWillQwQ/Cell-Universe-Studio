@@ -1,34 +1,32 @@
 from __future__ import annotations
 
-import os
-
 from PyQt5 import QtCore, QtWidgets
 
-from .liquid_glass import widget_uses_dark_glass
-from .native_glass import apply_macos_vibrancy, remove_macos_vibrancy, set_native_glass_state
-from .visual_style import fancy_effects_enabled, visual_style_controller
+from .native_glass import remove_macos_vibrancy, set_native_glass_state
+from .theme import theme_notifier
+from .visual_style import visual_style_controller
 
 
 class DialogGlassManager(QtCore.QObject):
-    """Give application owned popups one consistent native glass surface.
+    """Keep popup text and opaque surfaces owned by the same Qt theme.
 
-    Covers menus as well as dialogs. A dropdown is a popup window of its own,
-    so without this it stays a flat opaque plate sitting on top of a window
-    that is otherwise all glass.
+    The public name stays compatible with existing callers. Native transparent
+    popup backgrounds used the macOS window appearance while Qt painted its own
+    text, which could combine a light backing plate with dark-theme white text.
+    Decorative effects belong inside an opaque, readable popup instead.
     """
 
     def __init__(self, parent=None):
         super().__init__(parent)
         visual_style_controller().styleChanged.connect(self._style_changed)
+        theme_notifier().changed.connect(self._style_changed)
 
     def _style_changed(self, *_args):
         for popup in QtWidgets.QApplication.allWidgets():
             if (isinstance(popup, (QtWidgets.QDialog, QtWidgets.QMenu))
                     and not isinstance(popup, QtWidgets.QFileDialog)):
                 self._remove(popup)
-                if fancy_effects_enabled() and popup.isVisible():
-                    self._prepare(popup)
-                    self._install(popup)
+                self._prepare(popup)
                 popup.update()
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
@@ -51,65 +49,21 @@ class DialogGlassManager(QtCore.QObject):
 
     @staticmethod
     def _prepare(popup: QtWidgets.QWidget) -> None:
-        if not fancy_effects_enabled():
-            return
-        if popup.property("appLiquidGlass"):
-            return
-        popup.setProperty("appLiquidGlass", True)
-        popup.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        popup.setAutoFillBackground(False)
-        if isinstance(popup, QtWidgets.QMenu):
-            # Qt drops a square platform shadow behind the popup, which frames
-            # the rounded glass with a hard corner. The glass carries its own.
-            popup.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-            popup.setWindowFlag(QtCore.Qt.NoDropShadowWindowHint, True)
-            popup.setObjectName(popup.objectName() or "AppLiquidGlassMenu")
-            return
-        popup.setObjectName(popup.objectName() or "AppLiquidGlassDialog")
-
-    @staticmethod
-    def _popup_tint_alpha(default: float) -> float:
-        """How milky the glass reads. Tunable by eye without a rebuild.
-
-        There is no public blur radius or thickness on NSGlassEffectView, so
-        the tint is the only real lever for how substantial the material
-        looks. The system HUDs carry a clear grey cast, and that cast is also
-        what keeps their text legible over an arbitrary desktop. Too little
-        and the glass looks thin and the label fights the backdrop, too much
-        and it goes back to being a plate.
-        """
-
-        raw = os.environ.get("CELL_GENESIS_POPUP_TINT", "").strip()
-        if not raw:
-            return default
-        try:
-            return min(1.0, max(0.0, float(raw)))
-        except ValueError:
-            return default
+        popup.setProperty("appLiquidGlass", False)
+        popup.setProperty("themeOwnedPopup", True)
+        popup.setAttribute(QtCore.Qt.WA_TranslucentBackground, False)
+        popup.setAttribute(QtCore.Qt.WA_NoSystemBackground, False)
+        popup.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        popup.setAutoFillBackground(True)
+        popup.setPalette(QtWidgets.QApplication.instance().palette())
+        # A popup can be created while the main window is inactive. Populate
+        # every palette group, not just the active-window text colors.
+        popup.style().unpolish(popup)
+        popup.style().polish(popup)
 
     @staticmethod
     def _install(popup: QtWidgets.QWidget) -> None:
-        if not fancy_effects_enabled():
-            return
-        if int(popup.property("nativeGlassResult") or 0) in (1, 2):
-            return
-        menu = isinstance(popup, QtWidgets.QMenu)
-        dark = widget_uses_dark_glass(popup)
-        # Neutral grey the way the system HUDs are tinted, not the purple the
-        # in window panels use. A coloured cast reads as a filter laid over
-        # the desktop rather than as glass sitting in front of it.
-        tint = (0.10, 0.11, 0.13) if dark else (0.88, 0.90, 0.94)
-        result = apply_macos_vibrancy(
-            popup,
-            corner_radius=12.0 if menu else 16.0,
-            tint_red=tint[0],
-            tint_green=tint[1],
-            tint_blue=tint[2],
-            tint_alpha=DialogGlassManager._popup_tint_alpha(0.14 if menu else 0.17),
-            clear_style=True,
-            behind_window=True,
-        )
-        set_native_glass_state(popup, result)
+        DialogGlassManager._remove(popup)
 
     @staticmethod
     def _remove(popup: QtWidgets.QWidget) -> None:

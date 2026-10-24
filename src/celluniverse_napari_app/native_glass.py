@@ -11,6 +11,13 @@ from PyQt5 import QtGui, QtWidgets
 GLASS_DISABLE_ENV = "CELL_GENESIS_DISABLE_GLASS"
 
 
+def _has_cocoa_window() -> bool:
+    # Offscreen Qt IDs are integers too, but never AppKit NSView pointers.
+    # Both package modes use this guard, including their acceptance runs.
+    app = QtWidgets.QApplication.instance()
+    return sys.platform == "darwin" and app is not None and app.platformName().lower() == "cocoa"
+
+
 def prepare_canvas_overlay(widget: QtWidgets.QWidget) -> None:
     """Keep overlays in the QOpenGLWidget's Qt composition tree.
 
@@ -111,7 +118,7 @@ def system_uses_dark_appearance(widget: QtWidgets.QWidget) -> bool:
 
     bridge = (
         _load_bridge(widget)
-        if sys.platform == "darwin" and os.environ.get("CELL_GENESIS_APP_CONTENTS")
+        if _has_cocoa_window() and os.environ.get("CELL_GENESIS_APP_CONTENTS")
         else None
     )
     if bridge is not None:
@@ -151,7 +158,7 @@ def apply_macos_vibrancy(
     """
 
     if (bool(widget.property("qtCanvasOverlay"))
-            or sys.platform != "darwin" or not glass_effects_enabled()):
+            or not _has_cocoa_window() or not glass_effects_enabled()):
         return 0
     bridge = _load_bridge(widget)
     if bridge is None:
@@ -217,7 +224,7 @@ def set_native_glass_state(widget: QtWidgets.QWidget, result: int) -> None:
 def remove_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
     """Remove a native glass sibling before its Qt host is hidden or deleted."""
 
-    if sys.platform != "darwin":
+    if not _has_cocoa_window():
         return False
     bridge = getattr(_load_bridge, "_bridge", None)
     if bridge is None:
@@ -237,7 +244,7 @@ def remove_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
 def synchronize_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
     """Reattach cached material after Qt changes a native page hierarchy."""
 
-    if sys.platform != "darwin":
+    if not _has_cocoa_window():
         return False
     bridge = getattr(_load_bridge, "_bridge", None)
     if bridge is None:
@@ -266,7 +273,7 @@ def dump_macos_glass_diagnostics(
     if widget.property("qtCanvasOverlay"):
         _report(widget, f"diagnostic reason={reason} composition=qt")
         return False
-    if sys.platform != "darwin":
+    if not _has_cocoa_window():
         return False
     bridge = _load_bridge(widget)
     if bridge is None:

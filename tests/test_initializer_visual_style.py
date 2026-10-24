@@ -153,8 +153,50 @@ class InitializerVisualStyleTests(unittest.TestCase):
                 self.assertEqual(self.editor._busy_status_label.text(), "Building surfaces")
         self.assertTrue(cancel.isEnabled())
         self.assertEqual(indicator.progress_bar.height(), 36)
-        self.assertIn("palette(window)", glass.styleSheet())
+        from celluniverse_napari_app.theme import current_theme
+        self.assertIn(current_theme().panel, glass.styleSheet())
         self.assertFalse(any("installation failed" in line for line in self.editor._auto_detect_log_lines))
+
+    def test_detection_and_csv_sheet_follow_live_color_changes_without_saving(self):
+        from celluniverse_napari_app.theme import apply_theme, current_theme
+        from celluniverse_napari_app.theme_acceptance import contrast_ratio
+        from celluniverse_napari_app.dialog_glass import install_dialog_glass
+        from celluniverse_napari_app.csv_save_confirmation import CsvSaveConfirmation
+        install_dialog_glass(self.app)
+        self.editor.volume = np.zeros((3, 6, 6), dtype=np.uint16)
+        self.editor.cells = [ManualCell("cell1", 0, "mature", 2., 3., 1.)]
+        self.editor.output_dir.setText(str(Path(self.temp.name) / "no files written"))
+        self.editor._auto_ml_start = {"ml_requested": True, "summary": "ML execution pending", "details": "Model checkpoint details"}
+        self.editor._show_busy_dialog("Test detection", "Reading TIFF")
+        indicator = self.editor._busy_loading_indicator
+        indicator.setRange(0, 100)
+        indicator.setValue(37)
+        self.editor._set_busy_stage(2, "Building surfaces")
+        sheet = CsvSaveConfirmation(self.editor)
+        sheet.show()
+        filename = sheet.filename_edit.text()
+        before = self.editor._working_frame_fingerprint(self.editor.cells)
+        with patch.object(self.editor, "_save_working_csv") as writer:
+            for color in ("dark", "light"):
+                apply_theme(self.app, color)
+                for style in ("fancy", "minimal"):
+                    self.controller.set_style(style)
+                    self.app.processEvents()
+                    for text in (self.editor._busy_title_label, self.editor._busy_status_label,
+                                 self.editor._busy_ml_summary, sheet.summary, sheet.note):
+                        self.assertGreaterEqual(contrast_ratio(text.palette().color(QtGui.QPalette.WindowText), current_theme().panel), 7)
+                        self.assertFalse(text.grab().isNull())
+                    for log in (self.editor._busy_log_widget, self.editor._busy_ml_details):
+                        self.assertGreaterEqual(contrast_ratio(log.palette().color(QtGui.QPalette.Text), log.palette().color(QtGui.QPalette.Base)), 7)
+                    self.assertEqual(indicator.progress_bar.value(), 37)
+                    self.assertEqual(sheet.filename_edit.text(), filename)
+                    self.assertEqual(self.editor._working_frame_fingerprint(self.editor.cells), before)
+                    self.assertFalse(self.editor._busy_dialog.testAttribute(QtCore.Qt.WA_TranslucentBackground))
+                    self.assertFalse(sheet.testAttribute(QtCore.Qt.WA_TranslucentBackground))
+            writer.assert_not_called()
+        sheet.reject()
+        sheet.deleteLater()
+        self.assertFalse(Path(self.editor.output_dir.text()).exists())
 
 
 if __name__ == "__main__":

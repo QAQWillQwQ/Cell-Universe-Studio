@@ -137,9 +137,8 @@ exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH -u PYTHONOPTIMIZE -u QT_PLUGIN_PAT
     subprocess.run(["/usr/bin/clang", "-mmacosx-version-min=26.0", str(ROOT / "native/macos_app_launcher.c"),
                     "-o", str(native)], env=env, check=True)
     bridge = frameworks / "libCellGenesisGlass.dylib"
-    subprocess.run(["/usr/bin/clang", "-dynamiclib", "-fobjc-arc", "-mmacosx-version-min=26.0",
-                    "-framework", "AppKit", "-framework", "QuartzCore", "-Wl,-install_name,@rpath/libCellGenesisGlass.dylib",
-                    str(ROOT / "native/macos_glass_bridge.m"), "-o", str(bridge)], env=env, check=True)
+    native_ui = load("local_ui_bridge", ROOT / "packaging/macos_native.py")
+    shutil.copyfile(native_ui.build_glass_bridge(ROOT, output / "native_ui"), bridge)
     # Use the PNG already owned by Studio. Pillow writes ICNS directly, including
     # on exFAT where iconutil may reject otherwise valid iconset directories.
     png = ROOT / "src/celluniverse_napari_app/resources/CellGenesisStudio.png"
@@ -200,7 +199,7 @@ def remove_generated(path):
     if resolved.is_relative_to(BUILD_ROOT.resolve()):
         relative = resolved.relative_to(BUILD_ROOT.resolve())
         external = (len(relative.parts) >= 2 and relative.parts[0] not in {"Required_Build_Resources", "Build_History"}
-                    and path.name in {"Cell Genesis Studio.app", "temp", "clang_cache", "Studio.iconset"})
+                    and path.name in {"Cell Genesis Studio.app", "temp", "clang_cache", "Studio.iconset", "native_ui"})
     if not (staging or external):
         raise ValueError("Not a generated cleanup directory: " + str(path))
     def missing_is_clean(function, filename, error):
@@ -251,7 +250,7 @@ def install_local(report, output, dataset_cases=None):
         if previous:
             remove_generated(staging)
         remove_generated(source)
-        for name in ("temp", "clang_cache", "Studio.iconset"):
+        for name in ("temp", "clang_cache", "Studio.iconset", "native_ui"):
             if (output / name).is_dir():
                 remove_generated(output / name)
         print(json.dumps(receipt, ensure_ascii=False, indent=2), flush=True)

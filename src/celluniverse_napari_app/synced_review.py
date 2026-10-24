@@ -718,13 +718,13 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.setWindowTitle("Cell Genesis Studio · Synchronized lineage review")
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1300, 800)
-        self.setStyleSheet("SynchronizedReviewWindow {background: #171823; color: white;}"
-                           "QLabel {color: #eef0ff; padding: 4px;}"
-                           "QCheckBox {color: #eef0ff; spacing: 6px;}"
-                           "QToolButton, QPushButton {padding: 6px; color: white; background: #34364b; border-radius: 5px;}"
-                           "QPushButton:disabled {color: #888999;}"
-                           "QSplitter::handle {background: #62677d;}"
-                           "QSplitter::handle:hover {background: #a0afd8;}")
+        self.setStyleSheet("SynchronizedReviewWindow {background: palette(window); color: palette(window-text);}"
+                           "QLabel {color: palette(window-text); padding: 4px;}"
+                           "QCheckBox {color: palette(window-text); spacing: 6px;}"
+                           "QToolButton, QPushButton {padding: 6px; color: palette(button-text); background: palette(button); border-radius: 5px;}"
+                           "QPushButton:disabled {color: palette(mid);}"
+                           "QSplitter::handle {background: palette(mid);}"
+                           "QSplitter::handle:hover {background: palette(highlight);}")
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(4)

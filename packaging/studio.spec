@@ -43,6 +43,13 @@ for name in ["manifest.json", *(item["path"] for item in gt_manifest["files"])]:
 if (ROOT / "resources/intracktive").is_dir():
     datas.append((str(ROOT / "resources/intracktive"), "resources/intracktive"))
 binaries = []
+if sys.platform == "darwin":
+    from PyInstaller.config import CONF
+    bridge_spec = importlib.util.spec_from_file_location("studio_ui_bridge", ROOT / "packaging/macos_native.py")
+    bridge_module = importlib.util.module_from_spec(bridge_spec)
+    bridge_spec.loader.exec_module(bridge_module)
+    bridge = bridge_module.build_glass_bridge(ROOT, Path(CONF["workpath"]) / "native_ui")
+    binaries.append((str(bridge), "."))
 ffmpeg_root = Path(imageio_ffmpeg.__file__).resolve().parent
 for path in ffmpeg_root.rglob("*"):
     if path.is_file() and path.suffix not in {".py", ".pyc"} and "__pycache__" not in path.parts:

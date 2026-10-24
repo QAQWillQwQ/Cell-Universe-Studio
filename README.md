@@ -173,6 +173,16 @@ open "Dist/Cell Genesis Studio.app"
 Double click `Build Studio Mac.command` to choose a mode. `Local` is the default
 and installs the verified App in `Dist`; `Standalone` prepares a separate App for
 sharing. Both use the same latest Studio features and UI resources.
+The only difference is where dependencies are loaded from. Both modes include
+the same native UI bridge and support the same extra workspace entry points;
+reducing package size must never disable an application feature.
+
+Dark and Light colors are independent of Fancy and Minimal decoration. Popup
+content uses an opaque Qt themed surface so native macOS backing colors cannot
+turn dark text settings into white text on a white panel. Package GUI acceptance
+paints all four combinations, checks text contrast and preserves open input and
+progress state. Offscreen checks do not certify native file panels or Cocoa
+window appearance; those still need a real desktop check.
 
 Local mode copies all Studio code and UI resources, including reference GT, into
 the App, but shares Python, scientific libraries, FFmpeg, algorithms and models.

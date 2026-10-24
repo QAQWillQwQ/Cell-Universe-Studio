@@ -3,7 +3,25 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from PyQt5 import QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
+
+
+class ThemeNotifier(QtCore.QObject):
+    changed = QtCore.pyqtSignal(str)
+
+
+def theme_notifier():
+    app = QtWidgets.QApplication.instance()
+    notifier = getattr(app, "_studio_theme_notifier", None)
+    if notifier is None:
+        notifier = ThemeNotifier(app)
+        app._studio_theme_notifier = notifier
+    return notifier
+
+
+def current_theme():
+    app = QtWidgets.QApplication.instance()
+    return LIGHT_THEME if app is not None and app.property("cellGenesisTheme") == "light" else DARK_THEME
 
 
 @dataclass(frozen=True)
@@ -89,13 +107,20 @@ def _palette(theme: Theme) -> QtGui.QPalette:
     palette.setColor(QtGui.QPalette.BrightText, QtGui.QColor(theme.danger))
     palette.setColor(QtGui.QPalette.Highlight, QtGui.QColor(theme.accent))
     palette.setColor(QtGui.QPalette.HighlightedText, QtGui.QColor("#ffffff"))
+    palette.setColor(QtGui.QPalette.PlaceholderText, QtGui.QColor(theme.muted))
+    palette.setColor(QtGui.QPalette.Mid, QtGui.QColor(theme.border_strong))
+    palette.setColor(QtGui.QPalette.Midlight, QtGui.QColor(theme.border))
+    palette.setColor(QtGui.QPalette.Light, QtGui.QColor(theme.panel_alt))
+    palette.setColor(QtGui.QPalette.Dark, QtGui.QColor(theme.border_strong))
+    for role in (QtGui.QPalette.WindowText, QtGui.QPalette.Text, QtGui.QPalette.ButtonText):
+        palette.setColor(QtGui.QPalette.Disabled, role, QtGui.QColor(theme.muted))
     return palette
 
 
 def stylesheet(theme: Theme) -> str:
     from .visual_style import fancy_effects_enabled
     if not fancy_effects_enabled():
-        return minimal_stylesheet(theme)
+        return minimal_stylesheet(theme) + popup_stylesheet(theme)
     if theme.name == "light":
         workspace_wash = (
             "qlineargradient(x1:0, y1:0, x2:1, y2:1, "
@@ -1149,57 +1174,17 @@ def stylesheet(theme: Theme) -> str:
         padding: 18px;
     }}
 
-    QDialog[appLiquidGlass="true"],
-    QMessageBox[appLiquidGlass="true"] {{
-        background: rgba(20, 13, 38, 42);
-        color: {theme.text};
-        border: 1px solid rgba(244, 248, 255, 105);
-        border-radius: 16px;
-    }}
-
-    QDialog[appLiquidGlass="true"][nativeGlassActive="true"],
-    QMessageBox[appLiquidGlass="true"][nativeGlassActive="true"] {{
-        /* Nothing at all from Qt once the Cocoa material is up. Even an eight
-           percent fill sits between the glass and the eye and is enough to
-           flatten the refraction the material is doing underneath. */
-        background: transparent;
-        border-color: rgba(255, 255, 255, 90);
-    }}
-
-    QMessageBox[appLiquidGlass="true"] QLabel {{
-        background: transparent;
-        color: {theme.text};
-    }}
-
-    QMessageBox[appLiquidGlass="true"] QPushButton {{
-        background: rgba(35, 42, 57, 92);
-        border: 1px solid rgba(244, 248, 255, 90);
-        border-radius: 8px;
-        padding: 8px 14px;
-    }}
-
-    QMessageBox[appLiquidGlass="true"] QPushButton:hover {{
-        background: rgba(72, 88, 112, 105);
-        border-color: rgba(255, 255, 255, 160);
-    }}
-
-    QDialog#AutoDetectBusyDialog {{
-        background: rgba(31, 17, 54, 42);
-        border: 1px solid #6f3cb6;
-        border-radius: 12px;
-    }}
-
     QLabel#AutoDetectDialogTitle {{
         font-size: 16px;
         font-weight: 700;
-        color: #f5ecff;
+        color: {theme.text};
     }}
 
     QPlainTextEdit#AutoDetectBusyLog {{
-        background: #140a22;
-        border: 1px solid #6f3cb6;
+        background: {theme.log_bg};
+        border: 1px solid {theme.border_strong};
         border-radius: 10px;
-        color: #f6ebff;
+        color: {theme.text};
         font-size: 12px;
         min-height: 220px;
     }}
@@ -1211,6 +1196,52 @@ def stylesheet(theme: Theme) -> str:
         border-radius: 6px;
         padding: 6px;
     }}
+    """ + popup_stylesheet(theme)
+
+
+def popup_stylesheet(theme: Theme) -> str:
+    """A readable base is opaque even when decorative Fancy effects are active."""
+    return f"""
+    QDialog, QMessageBox, QProgressDialog, QInputDialog {{
+        background-color: {theme.panel}; color: {theme.text};
+    }}
+    QDialog QLabel, QDialog QCheckBox, QDialog QRadioButton {{ color: {theme.text}; }}
+    QDialog QScrollArea, QDialog QScrollArea > QWidget > QWidget {{
+        background-color: {theme.panel}; color: {theme.text};
+    }}
+    QDialog QTextEdit, QDialog QPlainTextEdit, QDialog QListWidget,
+    QDialog QLineEdit, QDialog QComboBox {{
+        background-color: {theme.input_bg}; color: {theme.text};
+        selection-background-color: {theme.accent}; selection-color: #ffffff;
+    }}
+    QMenu, QMenu[appLiquidGlass="true"],
+    QMenu[appLiquidGlass="true"][nativeGlassActive="true"],
+    QComboBoxPrivateContainer, QComboBox QAbstractItemView {{
+        background-color: {theme.panel}; color: {theme.text};
+        border: 1px solid {theme.border_strong};
+    }}
+    QLabel[themeTextRole="warning"] {{ color: {theme.danger}; }}
+    """
+
+
+def busy_surface_stylesheet(theme: Theme, fancy: bool) -> str:
+    active_bg = ("#7133ae" if theme.name == "dark" else "#e9dcf8") if fancy else theme.accent
+    active_text = ("#ffffff" if theme.name == "dark" else "#38204e") if fancy else "#ffffff"
+    return f"""
+    QFrame#AutoDetectGlassPanel {{ background: {theme.panel}; color: {theme.text};
+        border: 1px solid {theme.border_strong}; border-radius: {12 if fancy else 6}px; }}
+    QLabel {{ background: transparent; color: {theme.text}; border: 0; }}
+    QLabel#AutoDetectDialogTitle {{ font-size: {20 if fancy else 18}px; font-weight: 700; }}
+    QLabel#AutoStageChip {{ background: {theme.panel_alt}; color: {theme.muted};
+        padding: 5px 8px; border: 1px solid {theme.border}; border-radius: 5px; font-weight: 600; }}
+    QLabel#AutoStageChip[active="true"] {{ background: {active_bg}; color: {active_text}; }}
+    QPlainTextEdit#AutoDetectBusyLog, QPlainTextEdit#AutoDetectMLDetails {{
+        background: {theme.log_bg}; color: {theme.text}; border: 1px solid {theme.border_strong};
+        border-radius: 6px; selection-background-color: {theme.accent}; selection-color: #ffffff; }}
+    QPushButton#CancelAutoDetection {{ background: {"#8f2945" if fancy else theme.button};
+        color: {"#ffffff" if fancy else theme.text}; border: 1px solid {theme.border_strong};
+        border-radius: 6px; padding: 8px 18px; font-weight: 700; }}
+    QPushButton#CancelAutoDetection:disabled {{ color: {theme.faint}; }}
     """
 
 
@@ -1290,3 +1321,4 @@ def apply_theme(app: QtWidgets.QApplication, theme_name: str) -> None:
     app.setStyle("Fusion")
     app.setPalette(_palette(theme))
     app.setStyleSheet(stylesheet(theme))
+    theme_notifier().changed.emit(theme.name)

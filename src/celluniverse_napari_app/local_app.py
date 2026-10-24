@@ -772,6 +772,8 @@ def launch_initializer_process(settings: QtCore.QSettings) -> bool:
     local_launcher = os.environ.get("CELL_GENESIS_LOCAL_LAUNCHER")
     if local_launcher:
         program = local_launcher
+    elif getattr(sys, "frozen", False):
+        program = sys.executable
     elif contents:
         bundle = Path(contents) / "Helpers" / f"Cell Genesis Studio {number}.app"
         if not bundle.is_dir():

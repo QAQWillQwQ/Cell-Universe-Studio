@@ -124,7 +124,11 @@ class StandalonePackagingTests(unittest.TestCase):
 
     def test_frozen_worker_clears_development_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
+            base = Path(directory) / "Studio.app/Contents/MacOS"
+            base.mkdir(parents=True)
+            frameworks = base.parent / "Frameworks"
+            frameworks.mkdir()
+            (frameworks / "libCellGenesisGlass.dylib").write_bytes(b"UI bridge")
             executable = base / "Studio"
             worker = base / ("CellGenesisWorker.exe" if os.name == "nt" else "CellGenesisWorker")
             worker.write_text("placeholder")

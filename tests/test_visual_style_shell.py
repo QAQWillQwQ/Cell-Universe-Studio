@@ -145,7 +145,7 @@ class VisualStyleShellTests(unittest.TestCase):
         apply_visual_style(self.app, "minimal")
         dialog = QtWidgets.QDialog()
         self.widgets.append(dialog)
-        with patch("celluniverse_napari_app.dialog_glass.apply_macos_vibrancy") as install:
+        with patch("celluniverse_napari_app.native_glass.apply_macos_vibrancy") as install:
             dialog.show()
             self.app.processEvents()
             manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Show))

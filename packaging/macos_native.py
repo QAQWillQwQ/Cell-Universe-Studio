@@ -62,3 +62,15 @@ def isolate_native_dependencies(bundle, algorithm_root, bundled_root, native_sou
                for source, target in locations.items()]
     (bundle / 'Contents/Resources/native_dependency_versions.json').write_text(json.dumps(receipt, indent=2))
     return receipt
+
+def build_glass_bridge(root: Path, workspace: Path) -> Path:
+    """Compile the same UI bridge for local and standalone applications."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    temporary = workspace / "temp"
+    temporary.mkdir(exist_ok=True)
+    env = dict(os.environ, TMPDIR=str(temporary), CLANG_MODULE_CACHE_PATH=str(workspace / "clang_cache"))
+    bridge = workspace / "libCellGenesisGlass.dylib"
+    subprocess.run(["/usr/bin/clang", "-dynamiclib", "-fobjc-arc", "-mmacosx-version-min=26.0",
+                    "-framework", "AppKit", "-framework", "QuartzCore", "-Wl,-install_name,@rpath/libCellGenesisGlass.dylib",
+                    str(root / "native/macos_glass_bridge.m"), "-o", str(bridge)], env=env, check=True)
+    return bridge

@@ -6517,6 +6517,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._ui_activity = ui_activity_monitor()
         self._ui_activity.activityChanged.connect(self._sync_idle_resources)
         visual_style_controller().styleChanged.connect(self._refresh_visual_style)
+        from .theme import theme_notifier
+        theme_notifier().changed.connect(self._refresh_busy_visual_style)
+        theme_notifier().changed.connect(self._refresh_existing_gt_notice)
         self._refresh_visual_style()
         app = QtWidgets.QApplication.instance()
         if app is not None:
@@ -8321,36 +8324,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             child.update()
         self.update()
 
-    def _refresh_busy_visual_style(self) -> None:
+    def _refresh_busy_visual_style(self, *_args) -> None:
         dialog = getattr(self, "_busy_dialog", None)
         if dialog is None:
             return
         glass = dialog.findChild(QtWidgets.QFrame, "AutoDetectGlassPanel")
         if glass is None:
             return
-        if not hasattr(glass, "_fancy_visual_stylesheet"):
-            glass._fancy_visual_stylesheet = glass.styleSheet()
+        from .theme import busy_surface_stylesheet, current_theme
         fancy = fancy_effects_enabled()
-        dialog.setStyleSheet(
-            "QDialog#AutoDetectBusyDialog { background: transparent; }" if fancy else
-            "QDialog#AutoDetectBusyDialog { background: palette(window); }"
-        )
-        glass.setStyleSheet(glass._fancy_visual_stylesheet if fancy else (
-            "QFrame#AutoDetectGlassPanel { background: palette(window); "
-            "border: 1px solid palette(mid); border-radius: 6px; } "
-            "QLabel { background: transparent; color: palette(window-text); border: 0; } "
-            "QLabel#AutoDetectDialogTitle { font-size: 18px; font-weight: 600; } "
-            "QLabel#AutoStageChip { padding: 5px 8px; border: 1px solid palette(mid); border-radius: 4px; } "
-            "QLabel#AutoStageChip[active='true'] { background: palette(highlight); color: palette(highlighted-text); } "
-            "QPlainTextEdit#AutoDetectBusyLog { background: palette(base); color: palette(text); "
-            "border: 1px solid palette(mid); border-radius: 4px; }"
-        ))
+        dialog.setStyleSheet("")
+        glass.setStyleSheet(busy_surface_stylesheet(current_theme(), fancy))
         indicator = getattr(self, "_busy_loading_indicator", None)
         if indicator is not None:
             indicator.progress_bar.setFixedHeight(212 if fancy else 36)
         remove_macos_vibrancy(glass)
-        if fancy and dialog.isVisible():
-            apply_macos_vibrancy(glass)
 
     def _bind_display_change_signal(self) -> None:
         top_window = self.window()
@@ -13035,7 +13023,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             pass  # Save UI reports missing/ambiguous roots; rendering never waits for them.
         self._gt_inventory.configure(tuple(sorted(roots)))
 
-    def _refresh_existing_gt_notice(self):
+    def _refresh_existing_gt_notice(self, *_args):
         inventory = getattr(self, '_gt_inventory', None)
         if inventory is None or not hasattr(self, 'gt_existing_button'):
             return
@@ -13058,7 +13046,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.gt_existing_notice.setText(f'GT already exists for frame {frame}: {len(files)} CSV file(s).\nImport existing GT to review or edit instead of creating it again.')
                 self.gt_existing_button.setText(f'GT available · {len(files)}')
             color, border = ('#ffd58a', '#ba863c') if unfinished else ('#70e0ca', '#3c9683')
-            if not fancy_effects_enabled() and not self._uses_dark_theme():
+            if not self._uses_dark_theme():
                 color, border = ('#805f00', '#a0833a') if unfinished else ('#176f5c', '#3c9683')
             self.gt_existing_button.setStyleSheet(f"QPushButton {{ color: {color}; border: 1px solid {border}; border-radius: 8px; padding: 5px 8px; }}")
             background = "rgba(70, 70, 70, 45)" if fancy_effects_enabled() else "palette(window)"
@@ -14329,40 +14317,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.setWindowTitle(title)
         dialog.setMinimumWidth(700)
         dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose, False)
-        dialog.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        dialog.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-        dialog.setAutoFillBackground(False)
+        dialog.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        dialog.setAutoFillBackground(True)
         dialog.setWindowModality(QtCore.Qt.NonModal)
         dialog.setWindowFlags(dialog.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
-        dialog.setStyleSheet(
-            "QDialog#AutoDetectBusyDialog { background: transparent; }"
-        )
         layout = QtWidgets.QVBoxLayout(dialog)
         layout.setContentsMargins(10, 10, 10, 10)
         glass = QtWidgets.QFrame(dialog)
         glass.setObjectName("AutoDetectGlassPanel")
-        glass.setAttribute(QtCore.Qt.WA_NativeWindow, True)
-        glass.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        glass.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-        glass.setAutoFillBackground(False)
-        glass.setStyleSheet(
-            "QFrame#AutoDetectGlassPanel { background: rgba(20, 13, 38, 34); "
-            "border: 1px solid rgba(202, 151, 255, 145); border-radius: 18px; } "
-            "QLabel { background: transparent; color: rgba(250, 247, 255, 242); border: 0; } "
-            "QLabel#AutoDetectDialogTitle { font-size: 20px; font-weight: 700; } "
-            "QLabel#AutoStageChip { background: rgba(111, 76, 150, 105); "
-            "border: 1px solid rgba(224, 205, 255, 58); border-radius: 8px; "
-            "padding: 5px 8px; color: rgba(235, 227, 247, 178); font-weight: 600; } "
-            "QLabel#AutoStageChip[active='true'] { background: rgba(133, 58, 218, 205); "
-            "border-color: rgba(235, 211, 255, 175); color: white; } "
-            "QPlainTextEdit#AutoDetectBusyLog { background: rgba(8, 5, 18, 82); "
-            "color: rgba(247, 244, 255, 235); border: 1px solid rgba(190, 124, 255, 120); "
-            "border-radius: 11px; selection-background-color: rgba(132, 64, 210, 190); } "
-            "QPushButton#CancelAutoDetection { background: rgba(122, 35, 55, 175); "
-            "border: 1px solid rgba(255, 175, 192, 150); border-radius: 10px; "
-            "padding: 8px 18px; color: white; font-weight: 700; } "
-            "QPushButton#CancelAutoDetection:disabled { color: rgba(255,255,255,130); }"
-        )
+        glass.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        glass.setAutoFillBackground(True)
         glass_layout = QtWidgets.QVBoxLayout(glass)
         glass_layout.setContentsMargins(18, 15, 18, 17)
         glass_layout.setSpacing(9)
@@ -14433,20 +14397,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._set_busy_stage(0, message)
         self._append_auto_log(message)
         dialog.show()
-        QtWidgets.QApplication.processEvents()
-        glass_result = apply_macos_vibrancy(glass) if fancy_effects_enabled() else 0
-        if glass_result == 2:
-            self._append_auto_log(
-                "Native glass result=2: macOS NSGlassEffectView Liquid Glass is active."
-            )
-        elif glass_result == 1:
-            self._append_auto_log(
-                "Native glass result=1: NSVisualEffectView compatibility blur is active."
-            )
-        elif fancy_effects_enabled():
-            self._append_auto_log(
-                "ERROR: Native glass result=0: installation failed; see the launcher log."
-            )
         QtWidgets.QApplication.processEvents()
 
     def _set_busy_stage(self, index: int, message: str | None = None) -> None:

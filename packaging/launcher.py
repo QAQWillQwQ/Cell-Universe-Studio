@@ -67,9 +67,11 @@ def configure_frozen_environment(root: Path) -> None:
     if not encoder.is_file() or not _in_bundle(encoder):
         raise RuntimeError("Bundled FFmpeg encoder is missing; external encoders are not used")
     os.environ["IMAGEIO_FFMPEG_EXE"] = str(encoder)
-    # CELL_GENESIS_APP_CONTENTS identifies the older launcher with helper .apps.
-    # A frozen distribution opens extra workspaces using this executable, not
-    # nonexistent launcher helpers, so do not derive that legacy switch here.
+    if sys.platform == "darwin":
+        contents = Path(sys.executable).parent.parent
+        if not (contents / "Frameworks/libCellGenesisGlass.dylib").is_file():
+            raise RuntimeError("Mac UI bridge is missing; both build modes require the same UI features")
+        os.environ["CELL_GENESIS_APP_CONTENTS"] = str(contents)
 
 
 def algorithm_root() -> Path:
@@ -236,9 +238,11 @@ def _gui_self_test(output_parent: Path) -> dict:
     from celluniverse_napari_app.dataset_gallery import DatasetCard, DatasetRecord
     from celluniverse_napari_app.visual_style import apply_visual_style, fancy_effects_enabled
     from celluniverse_napari_app.theme import apply_theme
+    from celluniverse_napari_app.theme_acceptance import popup_paint_acceptance
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
+    popup_contrast = popup_paint_acceptance(output_parent)
     apply_visual_style(app, "fancy")
     original_dpi = vispy.config["dpi"]
     # A hidden diagnostic canvas has no real screen on an offscreen runner.
@@ -392,6 +396,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "webgl_archive": "old navigation blocked; retained panel constructed without importing Chromium",
                 "gallery_glow": "native gradient rim and hover painted; card input and pause passed",
                 "visual_styles": "Fancy and Minimal painted in dark and light; controls and progress preserved",
+                "popup_contrast": popup_contrast,
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
                 "csv_labels": "Unicode codec and QSaveFile roundtrip passed",
                 "opengl_context_created": valid, "gpu_rendering_verified": False,

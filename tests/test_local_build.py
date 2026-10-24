@@ -76,6 +76,20 @@ class LocalBuildTests(unittest.TestCase):
                 spawn.assert_called_once_with("/Local.app/Contents/MacOS/CellGenesisStudio",
                                              ["--workspace-only", "--workspace-number", "2"])
 
+    def test_standalone_workspace_reuses_frozen_entry_with_native_ui_enabled(self):
+        from PyQt5 import QtCore
+        from celluniverse_napari_app import local_app
+        with tempfile.TemporaryDirectory() as temp:
+            settings = QtCore.QSettings(str(Path(temp) / "test.ini"), QtCore.QSettings.IniFormat)
+            with patch.dict(os.environ, {"CELL_GENESIS_APP_CONTENTS": "/Standalone.app/Contents"}, clear=True), \
+                    patch.object(sys, "frozen", True, create=True), \
+                    patch.object(sys, "executable", "/Standalone.app/Contents/MacOS/Studio"), \
+                    patch.object(local_app, "reserve_workspace", return_value=2), \
+                    patch.object(local_app.QtCore.QProcess, "startDetached", return_value=(True, 123)) as spawn:
+                self.assertTrue(local_app.launch_initializer_process(settings))
+                spawn.assert_called_once_with("/Standalone.app/Contents/MacOS/Studio",
+                                             ["--workspace-only", "--workspace-number", "2"])
+
 
 if __name__ == "__main__":
     unittest.main()

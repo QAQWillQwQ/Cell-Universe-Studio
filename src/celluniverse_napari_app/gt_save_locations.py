@@ -58,7 +58,7 @@ class SaveLocations(QtWidgets.QGroupBox):
         if error:
             warning = QtWidgets.QLabel(error + "\nChoose the roots and dataset folder again before saving.")
             warning.setWordWrap(True)
-            warning.setStyleSheet("color: #f4be83;")
+            warning.setProperty("themeTextRole", "warning")
             layout.addWidget(warning)
         self.enabled.toggled.connect(self.changed)
         self.relative.textChanged.connect(self.changed)

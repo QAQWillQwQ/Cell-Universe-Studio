@@ -34,6 +34,7 @@ class FrozenDistributionAcceptanceTests(unittest.TestCase):
         self.executable.parent.mkdir()
         self.worker = self.executable.with_name("CellGenesisWorker" + (".exe" if os.name == "nt" else ""))
         self.worker.write_bytes(b"worker")
+        (self.frameworks / "libCellGenesisGlass.dylib").write_bytes(b"native UI bridge")
         self.encoder = self.frameworks / "imageio_ffmpeg/binaries/ffmpeg"
         self.encoder.parent.mkdir(parents=True)
         self.encoder.write_bytes(b"encoder")
@@ -71,7 +72,7 @@ class FrozenDistributionAcceptanceTests(unittest.TestCase):
             self.assertEqual(os.environ["CELL_GENESIS_ML_PYTHON"], str(self.worker))
             self.assertEqual(os.environ["CELL_GENESIS_FINE_TOPOLOGY_PYTHON"], str(self.worker))
             self.assertEqual(os.environ["CELL_GENESIS_CPP_ROOT"], str(self.algorithm))
-            self.assertNotIn("CELL_GENESIS_APP_CONTENTS", os.environ)
+            self.assertEqual(os.environ["CELL_GENESIS_APP_CONTENTS"], str(self.contents))
             self.assertNotIn("CELL_GENESIS_LOCAL_LAUNCHER", os.environ)
             self.assertEqual(os.environ["IMAGEIO_FFMPEG_EXE"], str(self.encoder))
             self.assertEqual(os.environ["CELL_GENESIS_RECOVERY_DIR"], "/drafts")
@@ -93,6 +94,12 @@ class FrozenDistributionAcceptanceTests(unittest.TestCase):
         self.worker.unlink()
         with self.frozen(), patch.dict(os.environ, {"CELL_GENESIS_ML_PYTHON": sys.executable}, clear=True):
             with self.assertRaisesRegex(RuntimeError, "worker is missing"):
+                launcher.configure_frozen_environment(self.algorithm)
+
+    def test_missing_ui_bridge_cannot_silently_disable_standalone_features(self):
+        (self.frameworks / "libCellGenesisGlass.dylib").unlink()
+        with self.frozen(), self.ffmpeg(), patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "both build modes require the same UI features"):
                 launcher.configure_frozen_environment(self.algorithm)
 
     def test_missing_or_external_encoder_is_not_silently_used(self):
