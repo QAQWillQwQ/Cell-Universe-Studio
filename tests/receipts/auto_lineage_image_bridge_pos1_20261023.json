@@ -1,0 +1,34 @@
+{
+  "schema": "auto_lineage_real_image_bridge_smoke_v1",
+  "status": "passed",
+  "scope": "One real frame TIFF read and bounded local bridge sampling. The first two GT observations are not known daughter sisters; this is not lineage accuracy validation.",
+  "dataset": "Pavac pos1",
+  "image": "SPIMA_t016.tif",
+  "source_csv_sha256": "87481120fe9e0a134b62d7f395efe6bc15999e4ecdfa9640499ce4fe577c7ad4",
+  "frame": 16,
+  "input_cells": 15,
+  "volume_shape_zyx": [
+    50,
+    328,
+    500
+  ],
+  "volume_dtype": "uint16",
+  "voxel_spacing_zyx": [
+    0.65,
+    0.163,
+    0.163
+  ],
+  "method": "calibrated_3d_bridge_cross_sections",
+  "evidence_available": true,
+  "sample_count": 697,
+  "axial_samples": 41,
+  "cross_section_samples": 17,
+  "readonly_volume": true,
+  "volume_reference_preserved": true,
+  "source_csv_hash_unchanged": true,
+  "image_size_mtime_unchanged": true,
+  "image_written": false,
+  "tiff_read_seconds": 0.07511087500097346,
+  "sampling_seconds": 0.0025445840001339093,
+  "elapsed_seconds": 0.6191760000001523
+}

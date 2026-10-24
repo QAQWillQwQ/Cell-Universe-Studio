@@ -1,0 +1,32 @@
+{
+  "schema": "studio_auto_lineage_real_csv_acceptance_v1",
+  "dataset": "Pavac Pos1",
+  "frames": [1, 31],
+  "anchor_frame": 15,
+  "source_count": 17,
+  "tiff_sequence_files": 150,
+  "rows": 494,
+  "seed_rows": 177,
+  "input_selection": "Trusted resource f1~15 lineage CSV, one resource CSV each for f16..30, original C++ GT f31 CSV. Canonical SPIMA_tNNN.tif channel only; auxiliary TIFF crops rejected as ambiguous.",
+  "source_frame31": "C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/31_26cells pos1 10232026.1229.csv",
+  "source_frame31_sha256": "511e4d3be935dc4671bb651cf846ce2a77f94381f2ad5c69b172ad2a45b92a34",
+  "seed_sha256": "c53ebf604986b728939d2cec3ae607a02e59ea8af40ec69010188824729a2893",
+  "candidate_sha256": "13842bd813fc117dd97a4f50fbce9109c9d7007c6c7d0801b4b65f36f509346e",
+  "full_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_auto_lineage_pos1_20261023/acceptance_receipt.json",
+  "events": {"continuation": 258, "division": 7, "ambiguous": 2, "birth": 45, "death": 41},
+  "passed": {
+    "original_sources_unchanged": true,
+    "input_cells_unchanged": true,
+    "trusted_seed_cells_unchanged": true,
+    "trusted_seed_csv_values_unchanged": true,
+    "all_original_geometry_text_preserved": true,
+    "existing_studio_parser_roundtrip": true,
+    "roundtrip_geometry_equal_1e_9": true,
+    "lineage_structure_valid": true,
+    "contiguous_frames": true,
+    "exfat_new_candidate_publication": true
+  },
+  "elapsed_seconds": 0.821,
+  "engine_seconds": 0.15585595900120097,
+  "scope": "Geometry proposal and CSV safety only, not lineage accuracy. No linked GT exists after f15. No training performed; f1..15 are trusted seed history, not independent evaluation. No raw image intensity valley evidence supplied. Scores are assignment costs, not biological probabilities. Output remains NeedsReview."
+}

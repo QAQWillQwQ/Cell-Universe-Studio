@@ -7365,6 +7365,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.compare_gt_button.setToolTip("Read only comparison with per file colors and per frame visibility. Local files are never deleted.")
         self.compare_gt_button.clicked.connect(lambda: self.open_gt_comparison(choose=True))
         auto_layout.addWidget(self.compare_gt_button)
+        self.auto_lineage_button = QtWidgets.QPushButton("Build lineage from GT CSVs...")
+        self.auto_lineage_button.setToolTip("Keep trusted lineage, connect later GT frames, export a new candidate and review every transition.")
+        self.auto_lineage_button.clicked.connect(self.open_auto_lineage)
+        auto_layout.addWidget(self.auto_lineage_button)
         auto_layout.addWidget(self.annotation_source_status)
         auto_layout.addLayout(auto_button_row)
         self.open_algorithm_demo_button = make_open_algorithm_demo_button(
@@ -7799,6 +7803,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.overlay_compare_gt_button = QtWidgets.QPushButton("Compare GT CSV versions...")
         self.overlay_compare_gt_button.clicked.connect(lambda: self.open_gt_comparison(choose=True))
         overlay_auto_layout.addWidget(self.overlay_compare_gt_button)
+        self.overlay_auto_lineage_button = QtWidgets.QPushButton("Build lineage from GT CSVs...")
+        self.overlay_auto_lineage_button.clicked.connect(self.open_auto_lineage)
+        overlay_auto_layout.addWidget(self.overlay_auto_lineage_button)
         overlay_auto_layout.addWidget(self.overlay_annotation_status)
         overlay_auto_layout.addLayout(overlay_action_row)
         self.overlay_open_algorithm_demo_button = make_open_algorithm_demo_button(
@@ -9270,6 +9277,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def prepare_for_application_close(self) -> bool:
         """Give normal close paths a save choice while preserving a crash draft."""
+        lineage_dialog = getattr(self, "_auto_lineage_dialog", None)
+        if lineage_dialog is not None and lineage_dialog.running:
+            lineage_dialog.show()
+            lineage_dialog.raise_()
+            QtWidgets.QMessageBox.information(self, "Lineage construction is running",
+                "Wait for the lineage candidate, or cancel it in its window before closing Studio. Existing cell edits remain open.")
+            return False
         if self._close_approved:
             return True
         self._flush_initializer_recovery_draft(force=True)
@@ -10664,6 +10678,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _start_gallery_sequence_playback(self) -> None:
         if len(self.volume_paths) > 1 and not self._sequence_playback_active:
             self.toggle_sequence_playback()
+
+    def open_auto_lineage(self) -> None:
+        if not self.volume_paths:
+            QtWidgets.QMessageBox.information(self, "Open a TIFF sequence", "Open the dataset TIFF sequence before selecting its trusted and later GT CSVs.")
+            return
+        from .auto_lineage_dialog import AutoLineageDialog
+        dialog = getattr(self, "_auto_lineage_dialog", None)
+        if dialog is not None and (tuple(self.volume_paths) != dialog.volume_paths
+                or tuple(self._layer_scale()) != dialog.scale_zyx):
+            if dialog.running:
+                dialog.show()
+                dialog.raise_()
+                QtWidgets.QMessageBox.information(self, "Previous dataset is still processing",
+                    "Finish or cancel the existing lineage task before starting one for another dataset. No files were changed.")
+                return
+            dialog.close()
+            dialog.deleteLater()
+            dialog = None
+        if dialog is None:
+            dialog = AutoLineageDialog(self)
+            self._auto_lineage_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def open_synced_review(self, pane_count: int) -> None:
         if not self.volume_paths or self._sequence_store is None:

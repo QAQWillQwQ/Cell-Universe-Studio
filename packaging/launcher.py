@@ -239,6 +239,8 @@ def _gui_self_test(output_parent: Path) -> dict:
     from celluniverse_napari_app.visual_style import apply_visual_style, fancy_effects_enabled
     from celluniverse_napari_app.theme import apply_theme
     from celluniverse_napari_app.theme_acceptance import popup_paint_acceptance
+    from celluniverse_napari_app.auto_lineage import propose_lineage
+    from celluniverse_napari_app.auto_lineage_dialog import AutoLineageDialog
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
@@ -251,6 +253,25 @@ def _gui_self_test(output_parent: Path) -> dict:
     viewer = None
     widgets = []
     try:
+        seed = SimpleNamespace(name="founder", source_node_id="founder", source_parent_id="",
+                               lineage_root_id="founder", lineage_color_rgb=(.2, .8, .4),
+                               cell_labels=("founder label",), x=4., y=4., z=2., a=3., b=2., c=2.)
+        observation = SimpleNamespace(**{**seed.__dict__, "name": "independent", "source_node_id": "independent",
+                                         "x": 4.1, "cell_labels": ()})
+        lineage = propose_lineage({1: [seed], 2: [observation]}, anchor_frame=1)
+        if (lineage.cells_by_frame[2][0].source_node_id != "founder"
+                or lineage.cells_by_frame[2][0].cell_labels != ("founder label",)
+                or observation.source_node_id != "independent"):
+            raise RuntimeError("Automatic lineage candidate changed input or lost founder identity")
+        lineage_parent = QtWidgets.QWidget()
+        widgets.append(lineage_parent)
+        lineage_editor = SimpleNamespace(window=lambda: lineage_parent,
+            volume_paths=[Path("t001.tif"), Path("t002.tif")], _layer_scale=lambda: (1., 1., 1.),
+            z_display_scale=lambda: 1., _output_dataset_short_name=lambda: "Acceptance", output_dir=QtWidgets.QLineEdit(str(output_parent)))
+        lineage_dialog = AutoLineageDialog(lineage_editor)
+        widgets.append(lineage_dialog)
+        if lineage_dialog.grab().isNull():
+            raise RuntimeError("Automatic lineage controls could not paint in packaged runtime")
         browser_modules_before = {name for name in sys.modules if name.startswith("PyQt5.QtWebEngine")}
         archived = WebGLTracksPanel()
         widgets.append(archived)
@@ -397,6 +418,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "gallery_glow": "native gradient rim and hover painted; card input and pause passed",
                 "visual_styles": "Fancy and Minimal painted in dark and light; controls and progress preserved",
                 "popup_contrast": popup_contrast,
+                "automatic_lineage": "Synthetic candidate preserved inputs, founder identity and labels; controls painted",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
                 "csv_labels": "Unicode codec and QSaveFile roundtrip passed",
                 "opengl_context_created": valid, "gpu_rendering_verified": False,

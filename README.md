@@ -168,6 +168,36 @@ The installed macOS app opens from the stable path:
 open "Dist/Cell Genesis Studio.app"
 ```
 
+### Automatic lineage candidates
+
+In Cell Initializer, `Build lineage from GT CSVs...` is available in both the
+sidebar and voxel controls. Open the dataset TIFF sequence, choose one trusted
+lineage CSV and the later single or multi frame GT CSVs, then check coverage.
+The trusted file determines the locked anchor. Missing frames, overlapping
+versions, conflicting datasets and ambiguous TIFF frame mappings are rejected.
+
+The adjustable Studio algorithm jointly assigns continuations, two daughter
+divisions and unmatched observations within each adjacent frame transition.
+It uses calibrated ellipsoid displacement, volume, shape, optional consensus
+drift and soft long axis evidence. It is not a trained temporal model or a whole
+movie optimization. CSV ellipsoids are not voxel segmentation masks. Optional
+TIFF sampling measures local 3D bridge contrast, not proof of mitosis; missing or
+unusable image evidence is reported rather than fabricated. Existing G2 models
+solve same frame detection selection, so they are not used as lineage models.
+
+Seed rows and every original shape are retained. Descendants inherit founder
+colors and ordinary labels, never another frame's daughter pair IDs. Ambiguous
+matches remain unlinked and visible for review; costs and margins are not
+probabilities. Export creates a new `Lineage_NeedsReview` CSV and a provenance
+report without changing source GT. The report contains source hashes, options
+and candidate events. Its hash identifies the completed CSV publication.
+
+Open each frame pair in the existing two view editor, correct wrong links and
+save normally. Unsaved editing work blocks replacing the annotation view. The
+checklist can only acknowledge pairs that were opened. A saved review receipt
+hashes the current corrected CSV; after Save As, explicitly select that loaded
+CSV. Neither a checklist nor structural validation certifies biological accuracy.
+
 ### Two Mac build modes
 
 Double click `Build Studio Mac.command` to choose a mode. `Local` is the default
