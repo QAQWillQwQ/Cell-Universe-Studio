@@ -278,6 +278,8 @@ class ReviewPane(QtWidgets.QWidget):
         super().__init__(parent)
         self.frame_index: int | None = None
         self.cells = []
+        self.move_center = None  # Opt in only for a recoverable lineage editor.
+        self.color_for_cell = None
         self.image = None
         self._image_frame_index = None
         self.centers = None
@@ -514,7 +516,8 @@ class ReviewPane(QtWidgets.QWidget):
 
     def set_cells(self, cells, scale, selected=()) -> None:
         sync_abnormal_markers(self.viewer, cells, scale)
-        colors = [_cell_color(cell, index) for index, cell in enumerate(cells)]
+        colors = [(self.color_for_cell(cell, alpha=1.0) if self.color_for_cell else _cell_color(cell, index))
+                  for index, cell in enumerate(cells)]
         linked = [bool(getattr(cell, "manual_lineage_linked", False) or getattr(cell, "object_category", "")) for cell in cells]
         geometry_key = (tuple(scale), tuple(
             (cell.name, cell.x, cell.y, cell.z, cell.a, cell.b, cell.c,
@@ -625,11 +628,36 @@ class ReviewPane(QtWidgets.QWidget):
         frame_index = self.frame_index
         start = np.asarray(event.pos, dtype=float)
         dragged = False
-        yield
-        while event.type == "mouse_move":
-            dragged |= float(np.linalg.norm(np.asarray(event.pos, dtype=float) - start)) >= 5.0
+        moving = callable(self.move_center) and button == 1 and not any(
+            "shift" in str(modifier).lower() for modifier in getattr(event, "modifiers", ()))
+        camera_interactive = (viewer.camera.mouse_pan, viewer.camera.mouse_zoom)
+        origin = np.asarray(self.centers.data_to_world(self.centers.data[picked]), dtype=float)
+        normal = np.asarray(event.view_direction, dtype=float) if moving else None
+        def on_plane():
+            position = np.asarray(event.position, dtype=float)
+            direction = np.asarray(event.view_direction, dtype=float)
+            denominator = float(np.dot(direction, normal))
+            if abs(denominator) < 1e-8:
+                return origin
+            return position + direction * float(np.dot(origin-position, normal)) / denominator
+        first = on_plane() if moving else None
+        started = False
+        if moving:
+            viewer.camera.mouse_pan = viewer.camera.mouse_zoom = False
+        try:
             yield
-        dragged |= float(np.linalg.norm(np.asarray(event.pos, dtype=float) - start)) >= 5.0
+            while event.type == "mouse_move":
+                dragged |= float(np.linalg.norm(np.asarray(event.pos, dtype=float) - start)) >= 5.0
+                if moving and dragged and frame_index == self.frame_index:
+                    center = self.centers.world_to_data(origin + on_plane() - first)
+                    self.move_center(frame_index, picked, center, not started)
+                    started = True
+                yield
+            dragged |= float(np.linalg.norm(np.asarray(event.pos, dtype=float) - start)) >= 5.0
+            if moving and started and frame_index == self.frame_index:
+                self.move_center(frame_index, picked, self.centers.world_to_data(origin + on_plane() - first), False)
+        finally:
+            viewer.camera.mouse_pan, viewer.camera.mouse_zoom = camera_interactive
         if not dragged and frame_index == self.frame_index and frame_index is not None:
             if button == 2:
                 self.annotationRequested.emit(frame_index, picked)
@@ -735,6 +763,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.annotation_mode = QtWidgets.QCheckBox("Select for labels / categories")
         self.annotation_mode.setToolTip("Select any objects for category or description. Link also works for one mother and 1–2 children in the next TIFF frame.")
         self.annotation_mode.toggled.connect(lambda _checked: self.clear_selection())
+        self.move_mode = QtWidgets.QCheckBox("Drag ellipsoid centers")
+        movable = bool(getattr(editor, "supports_review_center_drag", False))
+        self.move_mode.setVisible(movable)
+        self.move_mode.setChecked(movable)
+        self.move_mode.setToolTip("Drag a center in either view to move its ellipsoid; Shift-drag pans. Edit frame opens XYZ shape handles.")
+        self.move_mode.toggled.connect(self._set_center_drag)
         self.link_button = QtWidgets.QPushButton("Link selected cells")
         self.link_button.clicked.connect(self.link_selected)
         self.link_button.setEnabled(False)
@@ -762,6 +796,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         layout.addLayout(toolbar)
         annotation_bar = QtWidgets.QHBoxLayout()
         annotation_bar.addWidget(self.annotation_mode)
+        annotation_bar.addWidget(self.move_mode)
         annotation_bar.addWidget(QtWidgets.QLabel("Right-click a center: Add Label / Category / Description · Pair label: select two daughters in the same frame"), 1)
         layout.addLayout(annotation_bar)
         self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
@@ -785,6 +820,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 pane.expandRequested.connect(self.toggle_pane)
                 row.addWidget(pane)
                 self.panes.append(pane)
+                if movable:
+                    pane.move_center = self._move_center
+                    pane.color_for_cell = editor._rgba_for_cell
             row.setSizes([640, 640])
             self.grid.addWidget(row)
         self.grid.setSizes([400] * len(self.rows))
@@ -821,6 +859,19 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             detach.setEnabled(False)
             hint.setText("Select cells for labels or categories. Save writes all available Auto Detect / manual frames. Import GT to build lineage links.")
         self.show_range(self.timeline.value())
+
+    def _set_center_drag(self, enabled):
+        for pane in self.panes:
+            pane.move_center = self._move_center if enabled else None
+
+    def _move_center(self, frame, index, center, begin):
+        if not self._editor_matches():
+            return
+        try:
+            self.editor.move_review_center(frame, index, center, begin)
+            self.refresh_cells()
+        except (ValueError, OSError, RuntimeError) as exc:
+            self.status.setText("Cannot move ellipsoid: " + str(exc))
 
     def eventFilter(self, watched, event) -> bool:
         if (not self._closed and isinstance(watched, QtWidgets.QWidget) and watched.window() is self

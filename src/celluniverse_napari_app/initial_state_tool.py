@@ -6202,6 +6202,7 @@ class _CanvasPaintProbe(QtCore.QObject):
 
 class InitialStateBuilder(QtWidgets.QWidget):
     newViewerRequested = QtCore.pyqtSignal()
+    lineageCreatorRequested = QtCore.pyqtSignal()
 
     def __init__(
         self,
@@ -10680,6 +10681,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.toggle_sequence_playback()
 
     def open_auto_lineage(self) -> None:
+        if self.receivers(self.lineageCreatorRequested):
+            self.lineageCreatorRequested.emit()
+            return
         if not self.volume_paths:
             QtWidgets.QMessageBox.information(self, "Open a TIFF sequence", "Open the dataset TIFF sequence before selecting its trusted and later GT CSVs.")
             return

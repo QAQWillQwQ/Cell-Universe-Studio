@@ -1064,6 +1064,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.page_factories = {
             "gallery": self._build_dataset_gallery_panel,
             "initializer": self._build_initializer_panel,
+            "lineage_creator": self._build_lineage_creator_panel,
             "monitor": self._build_algorithm_monitor_panel,
             "video": VideoExportPanel,
         }
@@ -1094,7 +1095,16 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             workspace_id=self._workspace_id,
         )
         builder.newViewerRequested.connect(self._open_new_initializer_window)
+        builder.lineageCreatorRequested.connect(self._open_lineage_creator_from_initializer)
         return builder
+
+    def _build_lineage_creator_panel(self):
+        from .lineage_creator import LineageCreatorPage
+        return LineageCreatorPage(settings=self.settings, workspace_id=self._workspace_id,
+                                  initializer=self._existing_initializer)
+
+    def _open_lineage_creator_from_initializer(self):
+        self.open_page("lineage_creator")
 
     @QtCore.pyqtSlot()
     def _open_new_initializer_window(self) -> None:
@@ -1135,7 +1145,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             return
         page = self.pages.widget(index)
         self._page_glass.prepare_page(page)
-        if key == "initializer" and hasattr(page, "prepare_native_glass_before_show"):
+        if key in {"initializer", "lineage_creator"} and hasattr(page, "prepare_native_glass_before_show"):
             page.prepare_native_glass_before_show()
         self.pages.setCurrentIndex(index)
         QtCore.QTimer.singleShot(
@@ -1162,6 +1172,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             # Run after the stacked page and its native glass have really been
             # shown. A refresh sent before this point can be consumed while the
             # Vispy canvas still has no visible backing surface.
+            self._queue_initializer_display_refresh(page, delays=(0, 96))
+        elif self.page_keys.get("lineage_creator") is not None and page is self.pages.widget(self.page_keys["lineage_creator"]):
             self._queue_initializer_display_refresh(page, delays=(0, 96))
 
     def _queue_initializer_display_refresh(
@@ -1233,10 +1245,19 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if initializer is not None and not initializer.prepare_for_application_close():
             event.ignore()
             return
+        lineage_index = self.page_keys.get("lineage_creator")
+        if lineage_index is not None and not self.pages.widget(lineage_index).prepare_for_application_close():
+            self.pages.setCurrentIndex(lineage_index)
+            if initializer is not None:
+                initializer._close_approved = False
+            event.ignore()
+            return
         for window in list(self._initializer_windows):
             if not window.builder.prepare_for_application_close():
                 event.ignore()
                 return
+        if lineage_index is not None:
+            self.pages.widget(lineage_index).editor.close()
         self._remove_top_navigation_glass()
         self._page_glass.remove_all()
         super().closeEvent(event)
@@ -1546,12 +1567,14 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
         title = GlassTitleLabel("Cell Genesis Studio")
         title.setObjectName("AppTitle")
+        self._navigation_title = title
 
         self.nav_buttons: dict[str, QtWidgets.QPushButton] = {}
         nav_specs = [
             ("home", "Home"),
             ("gallery", "Gallery"),
             ("initializer", "Cell Initializer"),
+            ("lineage_creator", "Lineage Creator"),
             ("monitor", "Algorithm Monitor"),
             ("video", "Video Export"),
         ]
@@ -1625,6 +1648,13 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         toolbar.addWidget(spacer)
         toolbar.addWidget(appearance_area)
         self.addToolBar(QtCore.Qt.TopToolBarArea, toolbar)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Preserve all six page buttons and theme controls on laptop screens.
+        # Only the redundant app title disappears; features stay available.
+        if hasattr(self, "_navigation_title"):
+            self._navigation_title.setVisible(self.width() >= 1220)
 
     def _visual_style_changed(self, *_args) -> None:
         style = normalize_visual_style(self.visual_style_combo.currentData())

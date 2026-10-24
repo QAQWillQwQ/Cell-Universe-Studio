@@ -1,0 +1,45 @@
+{
+  "schema": "studio_lineage_creator_acceptance_v1",
+  "date": "2026-10-23",
+  "status": "passed",
+  "installed_local_build": {
+    "status": "installed",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+    "build_and_install_seconds_excluding_probes": 13.908,
+    "candidate_and_installed_probe_seconds": 36.900,
+    "build_install_and_probes_seconds": 50.808,
+    "checks": "Source identity, signature, runtime and offscreen GUI checks passed before and after replacement",
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/lineage_creator_sync_20261023_build.log",
+    "standalone_build_performed": false
+  },
+  "focused_suite": {
+    "passed": 49,
+    "wall_seconds": 59.25,
+    "tests": [
+      "tests/test_lineage_creator.py",
+      "tests/test_auto_lineage_dialog.py",
+      "tests/test_synced_review.py",
+      "tests/test_local_app_toolbar.py::LocalAppToolbarTests::test_lineage_creator_navigation_and_initializer_entry_share_one_page",
+      "tests/test_local_app_toolbar.py::LocalAppToolbarTests::test_toolbar_groups_do_not_overlap_at_1024_pixels"
+    ],
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/lineage_creator_acceptance_20261023.log",
+    "junit": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/lineage_creator_acceptance_20261023.xml"
+  },
+  "scope": [
+    "Independent navigation and workspace namespace; generation opens two adjacent 3D review models without a manual export",
+    "Real synthetic uint16 TIFF stacks and actual Napari image, ellipsoid, point and camera models",
+    "Direct center drag in second synchronized pane; immediate recovery; geometry undo",
+    "Mother and child link repair through synchronized views",
+    "Normal edited CSV save; private baseline and original inputs remain unchanged",
+    "Child process edits geometry then exits with os._exit(37), without close handlers or further event processing; a fresh workspace restores its edits and all three frames",
+    "Recovery write failure remains pending, retries, is visible and blocks normal close",
+    "Restored private candidates cannot be reused as generation input without rechecking selected original files",
+    "Existing synchronized view and lineage dialog behavior; compact toolbar and close guard"
+  ],
+  "limitations": [
+    "Qt offscreen mode with model renderer substitutes only the unavailable GPU canvas",
+    "No native GPU rendering or user dataset visual acceptance was performed",
+    "Abrupt process termination is not a power loss or failed storage test",
+    "Timing is the final focused suite, not compilation time or all earlier repair runs"
+  ]
+}

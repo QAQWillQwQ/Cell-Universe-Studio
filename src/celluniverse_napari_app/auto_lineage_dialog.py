@@ -74,12 +74,20 @@ def _values(widgets):
 class AutoLineageDialog(QtWidgets.QDialog):
     """Explicit inputs -> isolated proposal -> new CSV -> human visual review."""
 
-    def __init__(self, editor):
-        super().__init__(editor.window())
+    candidateReady = QtCore.pyqtSignal(object, object)
+    pairRequested = QtCore.pyqtSignal(object)
+    saveRequested = QtCore.pyqtSignal()
+    stateChanged = QtCore.pyqtSignal()
+
+    def __init__(self, editor, *, parent=None, embedded=False):
+        super().__init__(parent or editor.window())
         from .auto_lineage import LineageOptions
         from .auto_lineage_evidence import ValleyOptions
 
         self.editor = editor
+        self.embedded = embedded
+        if embedded:
+            self.setWindowFlags(QtCore.Qt.Widget)
         self.volume_paths = tuple(editor.volume_paths)
         self.scale_zyx = tuple(editor._layer_scale())
         self.z_scale = editor.z_display_scale()
@@ -237,6 +245,12 @@ class AutoLineageDialog(QtWidgets.QDialog):
         for widget in (*self.option_widgets.values(), *self.valley_widgets.values(), self.use_images):
             signal = widget.toggled if isinstance(widget, QtWidgets.QCheckBox) else widget.valueChanged
             signal.connect(self._invalidate_result)
+        if embedded:
+            self.setMinimumSize(0, 0)
+            self.cancel_button.hide()
+            self.export_button.setText("Save current edited lineage...")
+            self.review_button.setText("Show selected pair in Napari 3D")
+            self.review_note.setText("Generate to open a recoverable 3D editing workspace. No CSV export is required before review.")
 
     @property
     def running(self):
@@ -279,6 +293,7 @@ class AutoLineageDialog(QtWidgets.QDialog):
         self.anchor.setEnabled(False)
         self.inventory.setText("Selection changed. Check frames again before generating.")
         self._invalidate_result()
+        self.stateChanged.emit()
 
     def _invalidate_result(self, *_args):
         if self.running:
@@ -291,7 +306,9 @@ class AutoLineageDialog(QtWidgets.QDialog):
         self.review_tree.clear()
         for button in (self.export_button, self.review_button, self.receipt_button, self.next_button):
             button.setEnabled(False)
-        self.generate_button.setEnabled(self.prepared is not None and not self.prepared.gaps)
+        self.generate_button.setEnabled(self.prepared is not None and not self.prepared.gaps
+                                       and not getattr(self, "prepared_for_review_only", False))
+        self.stateChanged.emit()
 
     def _set_busy(self, busy):
         for widget in (self.tabs, self.generate_button, self.inspect_button):
@@ -360,6 +377,7 @@ class AutoLineageDialog(QtWidgets.QDialog):
                                                    self.scale_zyx, self.dataset_name), self._inputs_ready)
 
     def _inputs_ready(self, prepared):
+        self.prepared_for_review_only = False
         self.prepared = prepared
         seed = Path(self.seed_path.text()).expanduser().resolve()
         seed_frames = prepared.frames_by_source.get(seed, ())
@@ -396,7 +414,7 @@ class AutoLineageDialog(QtWidgets.QDialog):
 
     def generate(self):
         from .auto_lineage import LineageOptions, propose_lineage
-        if self.prepared is None or self.prepared.gaps:
+        if self.prepared is None or self.prepared.gaps or getattr(self, "prepared_for_review_only", False):
             return
         options = LineageOptions(scale_zyx=self.scale_zyx, **_values(self.option_widgets))
         prepared, anchor = self.prepared, self.anchor.value()
@@ -453,9 +471,17 @@ class AutoLineageDialog(QtWidgets.QDialog):
         self._append_log(str(proposal.summary))
         self.export_button.setEnabled(True)
         self.next_button.setEnabled(True)
+        if self.embedded:
+            self.review_button.setEnabled(True)
+            self.result_summary.setText(self.result_summary.text().replace(
+                "Export a new CSV, then review every transition.", "Review and edit directly in Napari 3D; save a new CSV when ready."))
+        self.candidateReady.emit(self.prepared, proposal)
         QtWidgets.QApplication.alert(self, 3000)
 
     def export_candidate(self):
+        if self.embedded:
+            self.saveRequested.emit()
+            return
         from .auto_lineage_io import export_proposal
         if self.proposal is None:
             return
@@ -483,6 +509,9 @@ class AutoLineageDialog(QtWidgets.QDialog):
 
     def open_selected_review(self):
         pair = self._selected_pair()
+        if pair and self.embedded:
+            self.pairRequested.emit(pair)
+            return
         if not pair or not self.exported:
             return
         editor = self.editor
@@ -530,6 +559,7 @@ class AutoLineageDialog(QtWidgets.QDialog):
         else:
             self.reviewed_frames.discard(pair[1])
             item.setText(4, "Unchecked - inspect in 3D")
+        self.stateChanged.emit()
 
     def next_unchecked(self):
         count = self.review_tree.topLevelItemCount()

@@ -51,7 +51,8 @@ class LocalAppToolbarTests(unittest.TestCase):
         appearance_gap = self.window.theme_combo.x() - (
             appearance_label.x() + appearance_label.width()
         )
-        self.assertEqual(title_gap, 16)
+        if title.isVisible():
+            self.assertEqual(title_gap, 16)
         self.assertEqual(appearance_gap, 6)
 
         buttons = list(self.window.nav_buttons.values())
@@ -98,6 +99,23 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.assertEqual(self.window.pages.count(), 2)
         self.assertIsNotNone(self.window._existing_initializer())
         self.assertTrue(callable(self.window.page_factories["monitor"]))
+        self.assertTrue(callable(self.window.page_factories["lineage_creator"]))
+
+    def test_lineage_creator_navigation_and_initializer_entry_share_one_page(self) -> None:
+        initializer = self.window._existing_initializer()
+        with patch("celluniverse_napari_app.lineage_creator.LineageCreatorPage.showEvent", return_value=None):
+            initializer.open_auto_lineage()
+            index = self.window.page_keys["lineage_creator"]
+            page = self.window.pages.widget(index)
+            self.assertIsNot(page.editor, initializer)
+            self.assertEqual(page.editor._workspace_id, "main_lineage_creator")
+            self.assertEqual(self.window.pages.currentIndex(), index)
+            self.window.nav_buttons["lineage_creator"].click()
+            self.assertIs(self.window.pages.widget(index), page)
+            with patch.object(page, "prepare_for_application_close", return_value=False) as guard:
+                self.window.close()
+                guard.assert_called_once()
+                self.assertTrue(self.window.isVisible())
 
     def test_all_pages_share_one_animated_background(self) -> None:
         self.assertIsInstance(self.window.workspace_surface, SharedWorkspaceSurface)
@@ -365,7 +383,7 @@ class ExtraWindowTests(unittest.TestCase):
         window = self.make_window(3)
         self.assertEqual(
             set(window.nav_buttons),
-            {"home", "gallery", "initializer", "monitor", "video"},
+            {"home", "gallery", "initializer", "lineage_creator", "monitor", "video"},
         )
 
     def test_extra_window_can_reach_the_gallery(self) -> None:

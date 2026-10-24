@@ -394,6 +394,23 @@ def _gui_self_test(output_parent: Path) -> dict:
         writer.writeheader()
         writer.writerow({"file": "t001.tif", "name": "probe", "cellLabels": cell_labels_json(cell)})
         with tempfile.TemporaryDirectory(prefix="studio_acceptance_", dir=output_parent) as temporary:
+            from celluniverse_napari_app.lineage_creator import LineageCreatorPage
+            recovery_before = os.environ.get("CELL_GENESIS_RECOVERY_DIR")
+            os.environ["CELL_GENESIS_RECOVERY_DIR"] = str(Path(temporary) / "recovery")
+            try:
+                lineage_page = LineageCreatorPage(settings=QtCore.QSettings(str(Path(temporary) / "settings.ini"),
+                    QtCore.QSettings.IniFormat), workspace_id="packaged_probe")
+                widgets.append(lineage_page)
+                lineage_page.resize(1300, 800)
+                if lineage_page.grab().isNull() or lineage_page.editor._workspace_id != "packaged_probe_lineage_creator":
+                    raise RuntimeError("Independent Lineage Creator page could not paint or isolate its workspace")
+                lineage_page.editor._close_approved = True
+                lineage_page.editor.close()
+            finally:
+                if recovery_before is None:
+                    os.environ.pop("CELL_GENESIS_RECOVERY_DIR", None)
+                else:
+                    os.environ["CELL_GENESIS_RECOVERY_DIR"] = recovery_before
             destination = Path(temporary) / "labels.csv"
             encoded = buffer.getvalue().encode("utf-8")
             save = QtCore.QSaveFile(str(destination))
@@ -419,6 +436,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "visual_styles": "Fancy and Minimal painted in dark and light; controls and progress preserved",
                 "popup_contrast": popup_contrast,
                 "automatic_lineage": "Synthetic candidate preserved inputs, founder identity and labels; controls painted",
+                "lineage_creator": "Independent page imported and painted; recovery workspace isolated",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
                 "csv_labels": "Unicode codec and QSaveFile roundtrip passed",
                 "opengl_context_created": valid, "gpu_rendering_verified": False,

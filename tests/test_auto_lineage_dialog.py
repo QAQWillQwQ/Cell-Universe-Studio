@@ -17,6 +17,8 @@ from celluniverse_napari_app.visual_style import apply_visual_style
 
 
 class EditorStub(QtWidgets.QWidget):
+    lineageCreatorRequested = QtCore.pyqtSignal()
+
     def __init__(self, root):
         super().__init__()
         self.volume_paths = [root / f"t{i:03d}.tif" for i in range(1, 5)]

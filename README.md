@@ -170,8 +170,9 @@ open "Dist/Cell Genesis Studio.app"
 
 ### Automatic lineage candidates
 
-In Cell Initializer, `Build lineage from GT CSVs...` is available in both the
-sidebar and voxel controls. Open the dataset TIFF sequence, choose one trusted
+The main `Lineage Creator` tab owns an independent editable workspace. Cell
+Initializer's `Build lineage from GT CSVs...` opens this tab without replacing
+Initializer edits. Open its TIFF sequence (or copy only the Initializer dataset), choose one trusted
 lineage CSV and the later single or multi frame GT CSVs, then check coverage.
 The trusted file determines the locked anchor. Missing frames, overlapping
 versions, conflicting datasets and ambiguous TIFF frame mappings are rejected.
@@ -188,15 +189,29 @@ solve same frame detection selection, so they are not used as lineage models.
 Seed rows and every original shape are retained. Descendants inherit founder
 colors and ordinary labels, never another frame's daughter pair IDs. Ambiguous
 matches remain unlinked and visible for review; costs and margins are not
-probabilities. Export creates a new `Lineage_NeedsReview` CSV and a provenance
-report without changing source GT. The report contains source hashes, options
+probabilities. Generate keeps a private `Lineage_NeedsReview` CSV and provenance
+report, then immediately opens two synchronized Napari 3D views of adjacent
+real TIFF frames with colored ellipsoids. No manual export is required before
+review. The report contains source hashes, options
 and candidate events. Its hash identifies the completed CSV publication.
 
-Open each frame pair in the existing two view editor, correct wrong links and
-save normally. Unsaved editing work blocks replacing the annotation view. The
+Click a mother and its children to repair links, or drag an ellipsoid center in
+either synchronized pane. Shift-drag still pans. `Edit frame` opens the normal
+Initializer XYZ handles for shape changes; return to the synchronized review
+afterward. Save or Ctrl/Command+S opens the standard CSV confirmation, including
+multiple destinations. The private candidate is read only; save a new corrected
+CSV to a chosen user folder. Unsaved work blocks regenerating over edits. The
 checklist can only acknowledge pairs that were opened. A saved review receipt
 hashes the current corrected CSV; after Save As, explicitly select that loaded
 CSV. Neither a checklist nor structural validation certifies biological accuracy.
+
+Each accepted geometry or lineage edit is immediately written with an atomic
+recovery file, separately from the Initializer workspace. Session recovery also
+keeps the candidate, TIFF paths, generation settings, review checklist and view
+position. Reopening the tab offers recovery, including after abrupt process exit.
+Storage errors are visible and block a normal close until resolved. Keep TIFF
+storage connected. No application can guarantee recovery from failed storage,
+damaged files, or an input event not yet received before a system failure.
 
 ### Two Mac build modes
 
