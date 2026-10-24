@@ -1,0 +1,57 @@
+{
+  "date": "2026-10-24",
+  "base_commit": "7628bd6",
+  "scope": "CSV first Lineage Creator, automatic TIFF matching, existing 2 Sync review and merged save",
+  "focused_tests": {
+    "unique_cases_passed": 26,
+    "selection": 12,
+    "workflow": 5,
+    "merged_save": 2,
+    "existing_edit_and_recovery": 7,
+    "initial_failure": "One gap test observed QThread completion before its queued UI callback. Test waits for the completed UI callback now; only that failed case was rerun.",
+    "pytest_xml_intervals_union_seconds": 73.267,
+    "selection_test_runs_seconds": 3.43,
+    "real_selection_acceptance_seconds": 1.617,
+    "layout_preview_seconds": 6.032,
+    "packaged_runtime_and_gui_probes_seconds": 27.704,
+    "approximate_active_validation_seconds": 112,
+    "timing_note": "Overlapping pytest processes are counted once using JUnit timestamps. Includes affected reruns, excludes development and build time. Helper and layout timings are recorded operation durations."
+  },
+  "real_data": {
+    "dataset": "Pos1",
+    "selected_csv_files": 17,
+    "frames": [1, 31],
+    "trusted_through": 15,
+    "matched_tiff_folder": "/Volumes/T9/🦠Cell Universe/💿Data/PAVAK_2026/Pos1/CleanData_pos1",
+    "matched_tiff_count": 151,
+    "scope": "Read actual CSV metadata and saved Gallery configuration; original GT and TIFF files unchanged."
+  },
+  "verified_behavior": [
+    "CSV selection needs no preloaded TIFF viewer",
+    "Continuity, overlapping versions, dataset identity and trusted prefix are checked automatically",
+    "Ambiguous or missing image identity requires a folder selection",
+    "Generation displays live logs and elapsed time, then opens adjacent TIFF frames with colored ellipsoids in existing 2 Sync views",
+    "Selection changes preserve the previous recovery manifest",
+    "Changed source CSVs are rejected before image loading and before using the trusted anchor",
+    "Cancellation rejects a result delivered after the worker finishes",
+    "Complete merged frame range and Pos1 name are retained when saving from an intermediate frame",
+    "Geometry edits, link repair, undo, failed recovery writes and abrupt process exit remain covered"
+  ],
+  "visual_review": {
+    "appearance": ["dark", "light"],
+    "viewport_widths": [1280, 1024],
+    "screenshots": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/lineage_workflow_preview_20261024",
+    "limitation": "Qt offscreen layout and real napari models were checked; native GPU rendering was not available."
+  },
+  "build": {
+    "status": "installed",
+    "mode": "local",
+    "installed_app": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+    "artifact_bytes": 115429983,
+    "build_and_install_excluding_probes_seconds": 8.347,
+    "build_and_install_total_seconds": 36.052,
+    "report": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261024_lineage_csv_workflow/package_report.json",
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/lineage_csv_workflow_20261024_build.log",
+    "standalone_note": "Application source is shared between modes; no standalone package was built in this task."
+  }
+}

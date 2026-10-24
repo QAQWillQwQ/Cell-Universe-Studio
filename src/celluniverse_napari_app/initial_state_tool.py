@@ -22748,6 +22748,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _output_dataset_short_name(self) -> str:
         """Return the compact dataset name used in saved cell state files."""
+        # Lineage Creator resolves the acquisition from the selected CSVs.
+        # Keep that display name across all save routes instead of deriving a
+        # different name from a temporary or generic TIFF parent directory.
+        declared = getattr(self, "_lineage_dataset_name", "")
+        if declared:
+            cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(declared)).strip(". ")[:80]
+            if cleaned:
+                return cleaned
         source = self.volume_source_path or self.volume_path
         parts = source.parts if source is not None else ()
         for part in reversed(parts):

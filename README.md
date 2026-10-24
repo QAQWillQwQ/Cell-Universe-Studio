@@ -172,10 +172,13 @@ open "Dist/Cell Genesis Studio.app"
 
 The main `Lineage Creator` tab owns an independent editable workspace. Cell
 Initializer's `Build lineage from GT CSVs...` opens this tab without replacing
-Initializer edits. Open its TIFF sequence (or copy only the Initializer dataset), choose one trusted
-lineage CSV and the later single or multi frame GT CSVs, then check coverage.
-The trusted file determines the locked anchor. Missing frames, overlapping
-versions, conflicting datasets and ambiguous TIFF frame mappings are rejected.
+Initializer edits. Click `Choose Files to Build Lineage` and select all GT CSVs
+together. Coverage and the existing trusted prefix are checked automatically.
+Known dataset folders and CSV image references identify the matching TIFF
+sequence; when identity is missing or ambiguous, locate the correct folder.
+Missing frames, overlapping versions and conflicting datasets block generation.
+`Generate Lineage` opens a progress and live log dialog, then switches directly
+to the existing 2 Sync Window. Advanced parameters stay collapsed by default.
 
 The adjustable Studio algorithm jointly assigns continuations, two daughter
 divisions and unmatched observations within each adjacent frame transition.
@@ -200,15 +203,16 @@ either synchronized pane. Shift-drag still pans. `Edit frame` opens the normal
 Initializer XYZ handles for shape changes; return to the synchronized review
 afterward. Save or Ctrl/Command+S opens the standard CSV confirmation, including
 multiple destinations. The private candidate is read only; save a new corrected
-CSV to a chosen user folder. Unsaved work blocks regenerating over edits. The
-checklist can only acknowledge pairs that were opened. A saved review receipt
-hashes the current corrected CSV; after Save As, explicitly select that loaded
-CSV. Neither a checklist nor structural validation certifies biological accuracy.
+CSV to a chosen user folder. Unsaved work blocks regenerating over edits. Saving
+includes the complete merged range, for example
+`🎞️f1~31✅Pos1_Lineage_<timestamp>.csv`, even when reviewing frame 16.
+Structural validation does not certify biological accuracy; inspect every pair.
 
 Each accepted geometry or lineage edit is immediately written with an atomic
 recovery file, separately from the Initializer workspace. Session recovery also
 keeps the candidate, TIFF paths, generation settings, review checklist and view
-position. Reopening the tab offers recovery, including after abrupt process exit.
+position. Reopening the tab shows `Resume unfinished review` when a private
+candidate or unsaved draft exists, including after abrupt process exit.
 Storage errors are visible and block a normal close until resolved. Keep TIFF
 storage connected. No application can guarantee recovery from failed storage,
 damaged files, or an input event not yet received before a system failure.
