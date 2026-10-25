@@ -334,5 +334,52 @@ class ManualLineageTests(unittest.TestCase):
             validate_lineage({0: [Cell("A")], 1: [Cell(name, source_parent_id="A") for name in ("x", "y", "z")]})
 
 
+class ReplaceLineageTests(unittest.TestCase):
+    def test_continuation_becomes_division_and_later_branches_follow(self):
+        from celluniverse_napari_app.manual_lineage import replace_link_cells, LineageConflictError
+        cells = {0: [Cell("M")], 1: [Cell("M"), Cell("new")],
+                 2: [Cell("M0", source_parent_id="M"), Cell("M1", source_parent_id="M"), Cell("new")]}
+        initialize_roots(cells)
+        before = copy.deepcopy(cells)
+        with self.assertRaises(LineageConflictError):
+            link_cells(cells, 0, 0, 1, [0, 1])
+        self.assertEqual(cells, before)
+        result = replace_link_cells(cells, 0, 0, 1, [0, 1])
+        self.assertTrue(result.changed)
+        self.assertEqual([c.source_node_id for c in cells[1]], ["M0", "M1"])
+        self.assertEqual([c.source_node_id for c in cells[2]], ["M00", "M01", "M1"])
+        self.assertEqual([c.source_parent_id for c in cells[2]], ["M0", "M0", "M"])
+        self.assertEqual(cells[0], before[0])
+        self.assertEqual(len({c.lineage_color_rgb for group in cells.values() for c in group}), 1)
+        for frame, group in cells.items():
+            for i, cell in enumerate(group):
+                self.assertEqual((cell.x, cell.y, cell.z, cell.notes),
+                                 (before[frame][i].x, before[frame][i].y, before[frame][i].z, before[frame][i].notes))
+        validate_lineage(cells)
+
+    def test_reassignment_detaches_former_child_without_deleting_observations(self):
+        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        cells = {0: [Cell("A"), Cell("B")], 1: [Cell("A"), Cell("B")], 2: [Cell("A"), Cell("B")]}
+        initialize_roots(cells)
+        original = copy.deepcopy(cells[0])
+        replace_link_cells(cells, 0, 0, 1, [1])
+        self.assertEqual(cells[0], original)
+        self.assertEqual(cells[1][1].source_node_id, "A")
+        self.assertEqual(cells[2][1].source_node_id, "A")
+        self.assertTrue(cells[1][0].source_node_id.startswith("Detached_"))
+        self.assertEqual(cells[1][0].source_node_id, cells[2][0].source_node_id)
+        self.assertEqual([len(group) for group in cells.values()], [2, 2, 2])
+        validate_lineage(cells)
+
+    def test_failed_replacement_never_commits_intermediate_detachments(self):
+        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        cells = {0: [Cell("M")], 1: [Cell("M"), Cell("new"), Cell("M0")]}
+        initialize_roots(cells)
+        before = copy.deepcopy(cells)
+        with self.assertRaises(ValueError):
+            replace_link_cells(cells, 0, 0, 1, [0, 1])
+        self.assertEqual(cells, before)
+
+
 if __name__ == "__main__":
     unittest.main()

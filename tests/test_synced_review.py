@@ -299,6 +299,33 @@ class SyncedReviewTests(unittest.TestCase):
             self.assertEqual(len(pane.viewer.layers["GT ellipsoids"].data[0]), 9 * 39 * 4)
         self.assertEqual(editor.calls, [])
 
+    def test_conflicting_link_requires_explicit_replacement_and_cancel_keeps_selection(self):
+        from celluniverse_napari_app.manual_lineage import LineageConflictError
+        window, editor = self.window()
+        attempts = []
+        def link(*args, **kwargs):
+            attempts.append(kwargs.get("replace_existing", False))
+            if not kwargs.get("replace_existing"):
+                raise LineageConflictError("Existing continuation conflicts with this division.")
+        editor.synced_review_link = link
+        window.select_cell(0, 0)
+        window.select_cell(1, 0)
+        window.select_cell(1, 1)
+        selection = window.selected_objects()
+        def cancel(dialog):
+            self.assertIs(dialog.defaultButton(), dialog.button(QtWidgets.QMessageBox.Cancel))
+            return 0
+        with patch.object(QtWidgets.QMessageBox, "exec_", cancel), patch.object(
+                QtWidgets.QMessageBox, "clickedButton", lambda dialog: dialog.button(QtWidgets.QMessageBox.Cancel)):
+            window.link_selected()
+        self.assertEqual(attempts, [False])
+        self.assertEqual(window.selected_objects(), selection)
+        with patch.object(QtWidgets.QMessageBox, "exec_", return_value=0), patch.object(
+                QtWidgets.QMessageBox, "clickedButton", lambda dialog: next(b for b in dialog.buttons() if b.text() == "Replace connection")):
+            window.link_selected()
+        self.assertEqual(attempts, [False, False, True])
+        self.assertEqual(window.selected_objects(), [])
+
     def test_labels_keep_pending_link_and_save_works_in_both_layouts(self):
         from celluniverse_napari_app.annotation_metadata import apply_cell_label
         for count in (2, 4):

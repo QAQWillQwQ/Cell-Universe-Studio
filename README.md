@@ -92,6 +92,14 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   GPU preloading is needed, and TIFF reads still run in the background.
 - Click a selected center again, or use Ctrl/Command+Z, to undo a mistaken
   selection. After applying a link, undo restores the previous lineage.
+- If `Link selected cells` conflicts with an imported connection, the dialog
+  offers `Replace connection`, with Cancel selected by default. Replacement
+  detaches conflicting next-frame branches and reconnects the chosen cells as
+  one undoable edit. Earlier observations and geometry stay unchanged; later
+  descendants retain their structure and inherit the selected mother's family
+  color. Former children not selected remain as independent branches. Validation
+  failure changes nothing. A recovery draft is written immediately; Save is
+  still required to publish a CSV. Imported links do not require old undo history.
 - Enable `Select for categories` to select multiple ellipsoids across the displayed
   frames. Right-click a center for `Add Category` (including `Unknown Spheroid`
   and custom names) or `Add Description`. The batch stays selected so both can

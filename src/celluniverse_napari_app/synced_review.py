@@ -1240,6 +1240,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                             "Object annotations applied. Recovery draft updated; Save writes the CSV." if changed else "Annotations already match.")
 
     def link_selected(self) -> None:
+        from .manual_lineage import LineageConflictError
         if not self._editor_matches():
             return
         candidate = self._selected_link()
@@ -1249,6 +1250,31 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         try:
             result = self.editor.synced_review_link(*candidate)
             if result is False:
+                return
+        except LineageConflictError as exc:
+            dialog = QtWidgets.QMessageBox(self)
+            dialog.setWindowTitle("Replace existing lineage connection?")
+            dialog.setIcon(QtWidgets.QMessageBox.Warning)
+            dialog.setText(str(exc))
+            dialog.setInformativeText(
+                "Replace the existing connection with the mother and children you selected?\n\n"
+                "Earlier frames and cell shapes stay unchanged. Later branches keep their internal "
+                "relationships and inherit this mother's family color. Former children you did not "
+                "select become independent branches.\n\n"
+                "Undo restores the whole replacement. A recovery draft is saved; the CSV changes only when you Save.")
+            replace_button = dialog.addButton("Replace connection", QtWidgets.QMessageBox.AcceptRole)
+            cancel = dialog.addButton(QtWidgets.QMessageBox.Cancel)
+            dialog.setDefaultButton(cancel)
+            dialog.setEscapeButton(cancel)
+            dialog.exec_()
+            if dialog.clickedButton() is not replace_button:
+                return
+            try:
+                result = self.editor.synced_review_link(*candidate, replace_existing=True)
+                if result is False:
+                    return
+            except (ValueError, RuntimeError) as replacement_error:
+                QtWidgets.QMessageBox.warning(self, "Cannot replace lineage connection", str(replacement_error))
                 return
         except (ValueError, RuntimeError) as exc:
             QtWidgets.QMessageBox.warning(self, "Lineage link", str(exc))

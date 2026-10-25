@@ -10822,13 +10822,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         sequence = {positions[index]: cells for index, cells in self._review_cells_by_index().items() if index in positions}
         return order, positions, sequence
 
-    def synced_review_link(self, mother_frame: int, mother_index: int, child_frame: int, child_indices: list[int]):
-        from .manual_lineage import link_cells
+    def synced_review_link(self, mother_frame: int, mother_index: int, child_frame: int, child_indices: list[int], *, replace_existing: bool = False):
+        from .manual_lineage import link_cells, replace_link_cells
         order, positions, sequence = self._adjacent_review_sequence(mother_frame, child_frame)
         scope = self._lineage_save_component(mother_frame, require_gt=False) | self._lineage_save_component(child_frame, require_gt=False)
         sequence = {positions[i]: sequence[positions[i]] for i in scope if positions[i] in sequence}
         def operation():
-            result = link_cells(sequence, positions[mother_frame], mother_index, positions[child_frame], child_indices)
+            operation_link = replace_link_cells if replace_existing else link_cells
+            result = operation_link(sequence, positions[mother_frame], mother_index, positions[child_frame], child_indices)
             # An explicit successful Link also joins two CSV sources when
             # their track IDs already match, without touching other frames.
             edge = (mother_frame, child_frame)

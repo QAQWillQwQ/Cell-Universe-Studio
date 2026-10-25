@@ -1,0 +1,44 @@
+{
+  "date": "2026-10-24",
+  "base_commit": "655f450",
+  "source_csv": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~32✅pos1_Lineage_10242026.1821.csv",
+  "source_sha256_unchanged": "cb53fd3d126af9e3ccfdc2f3872a9f424c34505d06d8a97a32c59bfee19582fc",
+  "finding": {
+    "mother_frame": 16,
+    "mother_node": "SPIMA_t001_cell_001_10",
+    "next_frame": 17,
+    "existing_continuation": "SPIMA_t001_cell_001_10",
+    "independent_observation": "auto_f17_cell8_1",
+    "mother_color": "#ff922e",
+    "independent_color": "#f2bf35",
+    "structurally_valid": true,
+    "division_recorded_for_selected_mother": false,
+    "biological_division_verified": false
+  },
+  "implementation": "Existing edge conflicts now offer explicit replacement with Cancel as default. Changes are prepared on a private copy and committed only after validation, as one undoable edit. Former children not selected become detached branches; selected descendants retain structure and inherit mother family color. Geometry and earlier observations are preserved. Recovery uses existing immediate draft writer; publishing CSV still requires Save.",
+  "verification": {
+    "pytest_cases_passed": 38,
+    "pytest_seconds": 5.35,
+    "real_csv_editor_acceptance_seconds": 2.4375,
+    "changed_observations_in_isolated_trial": 30,
+    "replacement_daughter_ids": ["SPIMA_t001_cell_001_100", "SPIMA_t001_cell_001_101"],
+    "geometry_and_labels_preserved": true,
+    "earlier_frames_preserved": true,
+    "one_undo_restores_all": true,
+    "recovery_written": true,
+    "export_and_reload_valid": true,
+    "original_csv_unchanged": true,
+    "real_acceptance_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/pos1_lineage_replacement_20261024/acceptance.json",
+    "scope": "Real specified CSV through editor replacement, isolated recovery, export, reimport and undo. Qt offscreen dialog cancellation and confirmation. No TIFF pixel or native GPU validation.",
+    "packaged_acceptance_seconds": 35.494,
+    "total_measured_validation_seconds": 43.2815
+  },
+  "build": {
+    "status": "installed",
+    "mode": "local",
+    "app": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+    "build_and_install_excluding_validation_seconds": 10.021,
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/lineage_replace_20261024_build.log",
+    "note": "Studio processes were absent before installation. Both package modes share this source; standalone was not rebuilt."
+  }
+}

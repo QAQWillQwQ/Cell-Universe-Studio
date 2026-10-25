@@ -28,6 +28,10 @@ class LineageEditResult:
     message: str = ""
 
 
+class LineageConflictError(ValueError):
+    """An existing edge needs explicit replacement, not a blind second link."""
+
+
 _FIELDS = (
     "name", "source_node_id", "source_parent_id", "lineage_root_id",
     "lineage_color_rgb", "manual_lineage_linked",
@@ -343,12 +347,12 @@ def link_cells(
         if _node(cell) == mother_id or str(cell.source_parent_id or "") == mother_id
     }
     if outgoing and outgoing != set(indices):
-        raise ValueError(f"Mother {mother_id!r} already has different linked cells in the next frame. Undo that link first.")
+        raise LineageConflictError(f"Mother {mother_id!r} already has different linked cells in the next frame.")
     existing_ids = tuple(_node(child) for child in children)
     exact = (set(existing_ids) == set(target_ids)
              and all(str(child.source_parent_id or "") == target_parent for child in children))
     if outgoing and not exact:
-        raise ValueError(f"Mother {mother_id!r} already has a different continuation or division. Undo that link first.")
+        raise LineageConflictError(f"Mother {mother_id!r} already has a different continuation or division.")
     if exact:
         mother.manual_lineage_linked = True
         for child in children:
@@ -367,7 +371,7 @@ def link_cells(
         old_id = _node(child)
         old_parent = str(child.source_parent_id or "")
         if old_id in earlier_nodes or old_parent:
-            raise ValueError(f"Cell {old_id!r} already belongs to another incoming lineage. Undo that link first.")
+            raise LineageConflictError(f"Cell {old_id!r} already belongs to another incoming lineage.")
 
     mapping: dict[str, str] = {}
     root_old_ids = set(existing_ids)
@@ -405,6 +409,29 @@ def link_cells(
     action = "Division" if len(children) == 2 else "Continuation"
     message = f"{action}: {mother_id} → {', '.join(target_ids)}; {len(affected)} observation(s) updated."
     return LineageEditResult(bool(changed), changed, mother_id, target_ids, message)
+
+
+def replace_link_cells(cells_by_frame, mother_frame, mother_index, child_frame, child_indices):
+    """Explicit replacement as one transaction, preserving downstream structure.
+
+    Detach conflicting next-frame observations only on a private copy, then
+    reconnect the selected branches. Former children not selected become
+    independent branches. Any validation failure leaves the original untouched.
+    """
+    proposed = copy.deepcopy(cells_by_frame)
+    try:
+        result = link_cells(proposed, mother_frame, mother_index, child_frame, child_indices)
+    except LineageConflictError:
+        mother_id = _node(proposed[mother_frame][mother_index])
+        outgoing = {index for index, cell in enumerate(proposed[child_frame])
+                    if _node(cell) == mother_id or str(cell.source_parent_id or "") == mother_id}
+        for index in sorted(outgoing | set(child_indices)):
+            detach_branch(proposed, child_frame, index)
+        result = link_cells(proposed, mother_frame, mother_index, child_frame, child_indices)
+    validate_lineage(proposed)
+    changed = _commit(cells_by_frame, proposed)
+    return LineageEditResult(bool(changed), changed, result.mother_id, result.child_ids,
+                             "Replaced selected lineage connection. " + result.message)
 
 
 def detach_branch(cells_by_frame, frame: int, index: int) -> LineageEditResult:
