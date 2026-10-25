@@ -1,0 +1,52 @@
+{
+  "status": "passed",
+  "real_source": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/40_29cells pos1 10252026.0055.csv",
+  "source_sha256_unchanged": "03add62537d3a96288923215356aa52a5b012a510928e57052539e426a26c2b7",
+  "old_user_path_missing": true,
+  "verified_rows": 29,
+  "isolated_old_filename": "40 pos1.csv",
+  "final_filename": "40_29cells🧬1 pos1 10252026.audit.csv",
+  "only_one_csv_after_update": true,
+  "geometry_and_label_reloaded": true,
+  "session_adopted_new_source": true,
+  "elapsed_seconds": 1.851,
+  "scope": "Real Frame40 CSV through isolated editor save dialog and reimport, no TIFF or GPU framebuffer test.",
+  "suites": {
+    "tests": {
+      "tests": "47",
+      "failures": "2",
+      "errors": "0",
+      "time": "204.883"
+    },
+    "final": {
+      "tests": "6",
+      "failures": "0",
+      "errors": "0",
+      "time": "8.041"
+    },
+    "independent": {
+      "tests": "1",
+      "failures": "0",
+      "errors": "0",
+      "time": "2.736"
+    }
+  },
+  "scope_detail": "The initial suite had two test fixture assertion errors, corrected and rerun with affected paths. Final real data and affected tests pass. Existing unrelated tests were not rerun.",
+  "changes": [
+    "Visible update imported CSV and save new copy choices for a single frame",
+    "Writable single GT defaults to update with editable refreshed filename",
+    "Original file removal included in synchronized transaction",
+    "Legacy save buttons preserve exact previewed overwrite path",
+    "Other frame baselines and drafts retained"
+  ],
+  "build": {
+    "status": "candidate_completed_install_waiting_for_process_exit",
+    "mode": "local",
+    "candidate_output": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261025_single_gt_overwrite",
+    "runtime_gui_probe_seconds": 26.063,
+    "build_seconds_excluding_probes": 11.143,
+    "running_studio_pid": 63053
+  },
+  "validation_total_seconds": 243.574,
+  "test_timing_note": "JUnit suites and real audit execution intervals did not overlap. Includes the first suite and focused reruns, plus candidate runtime and GUI checks."
+}

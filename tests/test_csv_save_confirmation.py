@@ -1,5 +1,6 @@
 """A save chord opens a sheet; only its explicit save action can write files."""
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from qtpy import QtCore, QtGui, QtTest, QtWidgets
@@ -15,6 +16,115 @@ class CsvSaveConfirmationTests(unittest.TestCase):
     read = staticmethod(fixtures.SyncedLineageSaveTests.read)
     row = staticmethod(fixtures.SyncedLineageSaveTests.row)
     prepare = components.LineageComponentSaveTests.prepare
+
+    def imported_frame40(self):
+        from dataclasses import replace
+        e = self.editor
+        e.volume_paths = [self.root / "SPIMA_t040.tif"]
+        e.volume_source_path = self.root / "pos1"
+        source = self.write("40 pos1.csv", [self.row(40)])
+        e.load_gallery_result_cells_csv(source)
+        e.cells[0].x = 8
+        e.cells[0].cell_labels = ("Diffuse Chromatin",)
+        e.cells.append(replace(e.cells[0], name="extra", source_node_id="extra",
+                               source_parent_id="", lineage_root_id="extra",
+                               source_csv_row=-1, cell_labels=()))
+        e._mark_initializer_dirty(immediate=True)
+        with patch.object(e, "_multi_frame_save_timestamp", return_value="10252026.1000"):
+            e.show_save_confirmation()
+        return e, source, e._save_confirmation_dialog
+
+    def test_single_gt_defaults_to_overwrite_and_renames_to_current_count_and_labels(self):
+        e, source, dialog = self.imported_frame40()
+        self.assertEqual(dialog.mode.currentData(), "overwrite")
+        self.assertTrue(dialog.overwrite_radio.isChecked())
+        self.assertFalse(dialog.new_radio.isChecked())
+        self.assertTrue(dialog.filename_edit.isEnabled())
+        target = dialog._target()
+        self.assertEqual(target.name, "40_2cells🧬1 pos1 10252026.1000.csv")
+        self.assertEqual(target.parent, source.parent)
+        with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        warning.assert_not_called()
+        self.assertFalse(source.exists())
+        rows = self.read(target)[1]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(float(rows[0]["x"]), 8)
+        self.assertEqual(e._gallery_result_source, target)
+        self.assertFalse(e._modified_gallery_cells_by_index())
+        self.assertFalse(e._manual_cell_edits_pending)
+
+    def test_single_gt_save_new_preserves_original_and_cancel_writes_nothing(self):
+        e, source, dialog = self.imported_frame40()
+        original = source.read_bytes()
+        target = dialog._target()
+        dialog.reject()
+        self.assertTrue(source.exists())
+        self.assertFalse(target.exists())
+        e.show_save_confirmation()
+        dialog = e._save_confirmation_dialog
+        dialog.new_radio.click()
+        self.assertEqual(dialog.mode.currentData(), "new")
+        target = dialog._target()
+        with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        warning.assert_not_called()
+        self.assertEqual(source.read_bytes(), original)
+        self.assertTrue(target.exists())
+
+    def test_single_gt_manual_rename_and_existing_target_protection(self):
+        e, source, dialog = self.imported_frame40()
+        before = source.read_bytes()
+        target = source.with_name("40 reviewed.csv")
+        target.write_text("unrelated file")
+        dialog.filename_edit.setText(target.name)
+        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        self.assertTrue(warning.called)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(target.read_text(), "unrelated file")
+        dialog.filename_edit.setText("40 accepted.csv")
+        with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        warning.assert_not_called()
+        self.assertFalse(source.exists())
+        self.assertTrue(source.with_name("40 accepted.csv").exists())
+
+    def test_single_gt_failed_source_removal_rolls_back_file_and_retains_edits(self):
+        e, source, dialog = self.imported_frame40()
+        before = source.read_bytes()
+        target = dialog._target()
+        original_unlink = Path.unlink
+        def fail_source(path, *args, **kwargs):
+            if path == source:
+                raise OSError("source removal failed")
+            return original_unlink(path, *args, **kwargs)
+        with patch.object(Path, "unlink", fail_source), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        self.assertTrue(warning.called)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertFalse(target.exists())
+        self.assertEqual(e._gallery_result_source, source)
+        self.assertTrue(e._manual_cell_edits_pending)
+        self.assertEqual(e.cells[0].x, 8)
+
+    def test_single_gt_overwrite_renames_both_synchronized_sources(self):
+        e, source, dialog = self.imported_frame40()
+        roots = (self.root / "repoA", self.root / "repoB")
+        for root in roots:
+            (root / "pos1").mkdir(parents=True)
+            (root / "pos1" / source.name).write_bytes(source.read_bytes())
+            dialog.locations.roots.addItem(str(root))
+        dialog.locations.relative.setText("pos1")
+        dialog.locations.enabled.setChecked(True)
+        target = dialog._target()
+        with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        warning.assert_not_called()
+        for root in roots:
+            self.assertFalse((root / "pos1" / source.name).exists())
+            self.assertEqual((root / "pos1" / target.name).read_bytes(), target.read_bytes())
+        self.assertFalse(source.exists())
 
     def tearDown(self):
         dialog = getattr(self.editor, "_save_confirmation_dialog", None)

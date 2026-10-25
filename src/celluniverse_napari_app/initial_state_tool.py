@@ -22892,6 +22892,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         label_suffix = f"🧬{labelled}" if labelled else ""
         return f"{frame}_{count}cells{label_suffix} {self._output_dataset_short_name()} {timestamp}.csv"
 
+    def _single_frame_overwrite_path(self, source: Path, index: int) -> Path:
+        """Preview a fresh count/label filename beside the imported source."""
+        frame = _frame_number_from_path(self.volume_paths[index], index)
+        cells = self._sequence_editable_cells_by_index.get(index, [])
+        target = source.with_name(self._single_frame_csv_name(frame, cells, self._multi_frame_save_timestamp()))
+        stem, suffix = target.stem, 2
+        while target != source and target.exists():
+            target = target.with_name(f"{stem}_{suffix}.csv")
+            suffix += 1
+        return target
+
     def _refresh_multi_frame_save_visibility(self) -> None:
         if not hasattr(self, "multi_frame_save_widget"):
             return
@@ -23643,15 +23654,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fields, records = self._merged_lineage_records(indices)
         if target is None:
             target = self._lineage_component_save_path(indices, primary) if merged else primary
-        elif target.parent != primary.parent or (not merged and target != primary):
+        elif target.parent != primary.parent or (not merged and len(indices) != 1 and target != primary):
             raise ValueError("An overwrite must use the original source folder and its frame range filename.")
+        rename_source = target != primary
         renamed = None
-        if self._gt_sync_roots():
-            if merged and target.exists():
+        if self._gt_sync_roots() or (rename_source and len(indices) == 1):
+            if rename_source and target.exists():
                 raise FileExistsError(f"Save target already exists: {target}")
+            if rename_source:
+                originals[target] = None
             self._persist_gt_outputs({target: self._encode_csv_rows(fields, [row for row, _cell, _old in records])},
-                                     removals=(primary,) if merged else (), expected=originals)
-            renamed = target if merged else None
+                                     removals=(primary,) if rename_source else (), expected=originals)
+            renamed = target if rename_source else None
         else:
             self._commit_legacy_gt_component(primary, target, merged, fields, records, originals)
             renamed = target if merged else None
@@ -24249,7 +24263,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         numbers = sorted({_frame_number_from_path(self.volume_paths[i], i) for i in result.values()})
         return result if any(b != a + 1 for a, b in zip(numbers, numbers[1:])) else None
 
-    def _save_independent_gt_frame(self, source: Path, index: int, *, target: Path | None = None) -> Path:
+    def _save_independent_gt_frame(self, source: Path, index: int, *, target: Path | None = None, replace_source: bool = False) -> Path:
         """Save one source and rebase only its baseline, retaining other dirty frames."""
         self._store_sequence_editable_cells()
         independent = self._independent_gt_sources()
@@ -24309,6 +24323,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fields, rows = self._gallery_csv_sources[source]
         expected_source = None
         target = source if target is None else Path(target).expanduser().resolve(strict=False)
+        rename_source = replace_source and target != source
+        if rename_source and (target.parent != source.parent or target.exists()):
+            raise ValueError("Overwrite and rename needs an unused filename in the original source folder.")
         if target != source and target in self._gallery_csv_sources:
             raise ValueError("Choose a new filename, not another imported frame's CSV.")
         if target == source or source.exists():
@@ -24343,8 +24360,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if "isTrash" in base:
                 base["isTrash"] = "0"
             records.append((self._updated_gallery_source_row(cell, base, output_fields), cell, None))
-        self._persist_gt_csv_rows(target, output_fields, [row for row, _cell, _old in records],
-                                  expected={source: expected_source} if expected_source is not None else None)
+        expected = {source: expected_source} if expected_source is not None else {}
+        if rename_source:
+            if expected_source is None:
+                raise ValueError("The original CSV is missing. Use Save New to keep your edits.")
+            expected[target] = None
+            self._persist_gt_outputs({target: self._encode_csv_rows(output_fields, [row for row, _cell, _old in records])},
+                                     removals=(source,), expected=expected)
+        else:
+            self._persist_gt_csv_rows(target, output_fields, [row for row, _cell, _old in records], expected=expected)
         self._adopt_saved_gt_frame(source, target, index, output_fields, records)
         self._finish_source_save("annotations", partial=True)
         self._refresh_multi_frame_save_visibility()
@@ -24429,10 +24453,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         while default.exists():
             default = default.with_name(f"{stem}_{suffix}.csv")
             suffix += 1
-        answer = self._ask_csv_save_action(default, frame_source=source)
+        overwrite_target = self._single_frame_overwrite_path(source, index)
+        answer = self._ask_csv_save_action(default, frame_source=source, overwrite_target=overwrite_target)
         if answer == QtWidgets.QMessageBox.Cancel:
             return
-        target = source
+        target = overwrite_target
         if answer == QtWidgets.QMessageBox.Yes:
             location = self._ask_csv_save_action(default, location=True)
             if location == QtWidgets.QMessageBox.Cancel:
@@ -24446,7 +24471,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if target.exists() and QtWidgets.QMessageBox.warning(self, "Replace existing CSV?", f"Replace {target}?", QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Yes:
                 return
         try:
-            saved = self._save_independent_gt_frame(source, index, target=target)
+            saved = self._save_independent_gt_frame(source, index, target=target,
+                                                     replace_source=answer == QtWidgets.QMessageBox.No)
         except (OSError, RuntimeError, ValueError) as exc:
             self._mark_initializer_dirty(immediate=True)
             self._log_napari_error("save_independent_gt_frame", traceback.format_exc())
@@ -24454,7 +24480,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         QtWidgets.QMessageBox.information(self, "Current frame GT saved", f"Saved only frame {_frame_number_from_path(self.volume_paths[index], index)}:\n{saved}\nOther imported frames were unchanged.")
 
-    def _ask_csv_save_action(self, default: Path, *, location: bool = False, frame_source: Path | None = None):
+    def _ask_csv_save_action(self, default: Path, *, location: bool = False, frame_source: Path | None = None, overwrite_target: Path | None = None):
         dialog = QtWidgets.QMessageBox(self._synced_review_window or self)
         dialog.setWindowTitle("New CSV location" if location else "Save edits and lineage")
         dialog.setTextFormat(QtCore.Qt.PlainText)
@@ -24482,7 +24508,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             dialog.setInformativeText(
                 f"Save New — save frame {frame} to a separate CSV.\n\n"
                 f"Overwrite — update only this frame's original CSV:\n{frame_source}\n\n"
-                f"Other imported frames will not be saved or checked.\nSuggested new filename:\n{default.name}"
+                f"Update its cell count, label summary and filename to:\n"
+                f"{(overwrite_target or self._single_frame_overwrite_path(frame_source, self.current_volume_index)).name}\n\n"
+                f"Other imported frames will not be saved.\nSuggested new filename:\n{default.name}"
             )
         primary = dialog.addButton("Use Default" if location else "Save New", QtWidgets.QMessageBox.AcceptRole)
         alternate = dialog.addButton("Choose Location…" if location else "Overwrite", QtWidgets.QMessageBox.ActionRole)
@@ -24508,7 +24536,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 f"QPushButton:hover {{background-color: {hover};}}"
                 "QPushButton:focus {border-color: #cde6ff;}"
             )
-        dialog.setDefaultButton(primary)
+        dialog.setDefaultButton(alternate if frame_source is not None and not location and not protected else primary)
         dialog.setEscapeButton(cancel)
         dialog.exec_()
         clicked = dialog.clickedButton()
@@ -24557,11 +24585,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
         while default.exists():
             default = default.with_name(f"{stem}_{suffix}.csv")
             suffix += 1
-        answer = self._ask_csv_save_action(default)
+        single_source = source if len(indices) == 1 else None
+        overwrite_target = self._single_frame_overwrite_path(source, next(iter(indices))) if single_source else None
+        answer = self._ask_csv_save_action(default, **({"frame_source": single_source, "overwrite_target": overwrite_target} if single_source else {}))
         if answer == QtWidgets.QMessageBox.Cancel:
             return
         if answer == QtWidgets.QMessageBox.No:
-            self.save_multi_frame_gt(_confirmed=True)
+            if single_source is None:
+                self.save_multi_frame_gt(_confirmed=True)
+            else:
+                try:
+                    target = overwrite_target
+                    self._overwrite_gt_component(self._modified_gallery_cells(), details, target=target)
+                    self._finish_source_save("annotations", partial=True)
+                    QtWidgets.QMessageBox.information(self, "GT saved", f"Updated and renamed source CSV:\n{target}")
+                except (OSError, RuntimeError, ValueError) as exc:
+                    self._mark_initializer_dirty(immediate=True)
+                    QtWidgets.QMessageBox.critical(self, "GT save failed", str(exc))
             return
         location = self._ask_csv_save_action(default, location=True)
         if location == QtWidgets.QMessageBox.Cancel:

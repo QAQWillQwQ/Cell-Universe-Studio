@@ -50,6 +50,9 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         self.new_target = proposed
         self.overwrite_target = (editor._lineage_component_save_path(self.indices, self.primary)
                                  if self.details and self.details[2] else self.primary)
+        self.single_source = self.annotations and len(self.indices) == 1
+        if self.single_source:
+            self.overwrite_target = editor._single_frame_overwrite_path(self.primary, next(iter(self.indices)))
         self._snapshot = self._context()
         self.setWindowTitle("Save CSV")
         self.setWindowModality(QtCore.Qt.WindowModal)
@@ -79,12 +82,22 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         self.mode = QtWidgets.QComboBox()
         self.mode.addItem("Save a new CSV", "new")
         if self.annotations:
-            self.mode.addItem("Overwrite source CSV", "overwrite")
+            self.mode.addItem("Overwrite source and update filename" if self.single_source else "Overwrite source CSV", "overwrite")
             if self.read_only:
                 self.mode.model().item(1).setEnabled(False)
                 self.mode.setToolTip("Built-in GT is read only. Save a new CSV outside the application.")
-        self.mode.setVisible(self.annotations)
+        self.mode.setVisible(self.annotations and not self.single_source)
         layout.addWidget(self.mode)
+        if self.single_source:
+            choices = QtWidgets.QHBoxLayout()
+            self.overwrite_radio = QtWidgets.QRadioButton("Update imported CSV & rename")
+            self.new_radio = QtWidgets.QRadioButton("Save a new copy")
+            self.overwrite_radio.setEnabled(not self.read_only)
+            self.overwrite_radio.clicked.connect(lambda: self.mode.setCurrentIndex(1))
+            self.new_radio.clicked.connect(lambda: self.mode.setCurrentIndex(0))
+            choices.addWidget(self.overwrite_radio)
+            choices.addWidget(self.new_radio)
+            layout.addLayout(choices)
         self.locations = SaveLocations(editor, self)
         layout.addWidget(self.locations)
         folder_row = QtWidgets.QHBoxLayout()
@@ -122,7 +135,10 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         self.folder_edit.textChanged.connect(self._refresh_preview)
         self.filename_edit.textChanged.connect(self._refresh_preview)
         self.locations.changed.connect(self._locations_changed)
-        self._mode_changed()
+        if self.single_source and not self.read_only:
+            self.mode.setCurrentIndex(1)
+        else:
+            self._mode_changed()
         screen = QtWidgets.QApplication.primaryScreen()
         available = screen.availableGeometry() if screen is not None else QtCore.QRect(0, 0, 1000, 900)
         self.resize(min(760, max(440, available.width() - 80)), min(820, max(360, available.height() - 100)))
@@ -146,6 +162,9 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
 
     def _mode_changed(self):
         overwrite = self.mode.currentData() == "overwrite"
+        if self.single_source:
+            self.overwrite_radio.setChecked(overwrite)
+            self.new_radio.setChecked(not overwrite)
         if overwrite:
             self.new_target = Path(self.folder_edit.text()).expanduser() / self.filename_edit.text()
         target = self.overwrite_target if overwrite else self.new_target
@@ -153,7 +172,7 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
             self.folder_edit.setText(str(target.parent))
             self.filename_edit.setText(target.name)
         self.folder_edit.setEnabled(not overwrite)
-        self.filename_edit.setEnabled(not overwrite)
+        self.filename_edit.setEnabled(not overwrite or self.single_source)
         self.choose_folder_button.setEnabled(not overwrite)
         self._refresh_preview()
 
@@ -196,6 +215,8 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
                 self.read_only = bool(self.editor._read_only_gt_sources()) if self.annotations else False
             if self.annotations:
                 self.mode.model().item(1).setEnabled(not self.read_only)
+                if self.single_source:
+                    self.overwrite_radio.setEnabled(not self.read_only)
         except ValueError:
             pass
         self._refresh_preview()
@@ -229,8 +250,10 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         self.save_button.setText(self.editor.multi_frame_save_button.text() if self.annotations
                                  else self.editor.normal_save_button.text())
         if self.mode.currentData() == "overwrite":
+            self.save_button.setText("Overwrite & Rename GT CSV" if self.single_source else "Overwrite GT CSV")
             self.note.setText(f"Update source: {self.primary}\n"
-                             "Only this frame or connected lineage group will be saved. Other original CSV files are kept.")
+                             + ("Save your edits using the filename shown above; the old source filename will be removed after a successful save."
+                                if self.single_source else "Only this connected lineage group will be saved. Other original CSV files are kept."))
         else:
             self.note.setText("Save a new CSV here. Other frames and original CSV files stay unchanged.\n"
                              "Nothing is written until you click the save button.")
@@ -283,7 +306,7 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
                 if independent:
                     index = next(iter(self.indices))
                     source = next(path for path, frame in self.independent.items() if frame == index)
-                    e._save_independent_gt_frame(source, index, target=target)
+                    e._save_independent_gt_frame(source, index, target=target, replace_source=overwrite)
                 elif overwrite:
                     e._overwrite_gt_component(e._modified_gallery_cells(), self.details, target=target)
                     e._finish_source_save("annotations", partial=True)

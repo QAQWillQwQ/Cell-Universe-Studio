@@ -70,6 +70,14 @@ phase rather than replaying a backlog of missed frames.
 
 ## Editing imported lineage CSVs
 
+For an imported single-frame GT, Save shows two visible choices: `Update imported
+CSV & rename` (selected for writable sources) and `Save a new copy`. Updating
+suggests the current frame number, cell count, chromatin label count and save
+timestamp, with an editable filename in the original folder. The old filename
+is removed only as part of the successful save transaction; a failed write or
+removal rolls back the files and keeps edits open. Synchronized locations use
+the same filename and transaction. Save a new copy preserves the original.
+
 Choose annotations can load multiple CSVs without removing earlier imports. Each
 TIFF frame shows its own editable cells, including when a dataset already loaded
 an automatic reference overlay. Unannotated frames show no leftover shells.

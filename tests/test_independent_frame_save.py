@@ -39,7 +39,10 @@ class IndependentFrameSaveTests(unittest.TestCase):
         error.assert_not_called()
         self.assertEqual(ask.call_args.kwargs["frame_source"], self.f28)
         self.assertNotIn("28~70", str(ask.call_args.args[0]))
-        loaded = result_cells_from_csv_for_sequence(self.f28, e.volume_paths, 7)
+        self.assertFalse(self.f28.exists())
+        target = ask.call_args.kwargs["overwrite_target"]
+        self.assertIn("28_1cells", target.name)
+        loaded = result_cells_from_csv_for_sequence(target, e.volume_paths, 7)
         self.assertEqual(loaded[0][1].z, 8)
         self.assertEqual(renamed.read_bytes(), original)
         self.assertFalse(self.f70.exists())
