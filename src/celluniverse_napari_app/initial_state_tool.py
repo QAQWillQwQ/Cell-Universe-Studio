@@ -4875,6 +4875,7 @@ class ManualCell:
     lineage_age: int = 0
     lineage_cell_type: str = ""
     manual_lineage_linked: bool = False
+    lineage_color_mode: str = ""
     object_category: str = ""
     description: str = ""
     cell_labels: tuple[str, ...] = ()
@@ -5106,6 +5107,25 @@ def lineage_metadata_for_csv_rows(
             color = tuple(int(stored_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
         metadata.append((node_id, parent_id, root_id, color))
     return metadata
+
+
+def _csv_lineage_color_mode(row: dict[str, str]) -> str:
+    """Display saved algorithm families without granting manual trust.
+
+    Early prediction exports already contain a family color and algorithm
+    provenance, but predate the explicit display field. Plain independent
+    detections still use the normal unmarked color.
+    """
+    mode = _csv_alias_value(row, ("lineageColorMode",)).lower()
+    if mode:
+        return mode if mode in {"family", "off"} else ""
+    color = _csv_alias_value(row, ("lineageColor", "lineage_color"))
+    if (re.fullmatch(r"#[0-9a-fA-F]{6}", color)
+            and _csv_alias_value(row, ("lineageRoot", "lineage_root"))
+            and _csv_alias_value(row, ("autoLineageStatus",))
+            and _csv_alias_value(row, ("autoLineageSource",))):
+        return "family"
+    return ""
 
 
 def normalize_csv_field(name: str) -> str:
@@ -5457,6 +5477,7 @@ def result_cells_from_csv_for_sequence(
                         lineage_root_id=lineage_data[2],
                         lineage_color_rgb=lineage_data[3],
                         manual_lineage_linked=_csv_alias_value(row, ("manualLineageLinked",)).lower() in {"1", "true", "yes"},
+                        lineage_color_mode=_csv_lineage_color_mode(row),
                         object_category=_csv_alias_value(row, ("objectCategory", "object_category", "annotationCategory")),
                         description=_csv_alias_value(row, ("description", "objectDescription")),
                         cell_labels=parse_cell_labels(_csv_alias_value(row, ("cellLabels", "cell_labels"))),
@@ -9004,6 +9025,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             lineage_age=integer("lineage_age", 0),
             lineage_cell_type=str(row.get("lineage_cell_type", "")),
             manual_lineage_linked=bool(row.get("manual_lineage_linked", False)),
+            lineage_color_mode=row.get("lineage_color_mode") if row.get("lineage_color_mode") in {"family", "off"} else "",
             object_category=str(row.get("object_category", "")),
             description=str(row.get("description", "")),
             cell_labels=parse_cell_labels(row.get("cell_labels", ())),
@@ -16550,6 +16572,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             lineage_root_id=cell.lineage_root_id,
             lineage_color_rgb=cell.lineage_color_rgb,
             manual_lineage_linked=cell.manual_lineage_linked,
+            lineage_color_mode=cell.lineage_color_mode,
             object_category=cell.object_category,
             description=cell.description,
             cell_labels=tuple(label for label in cell.cell_labels if label != PAIR_LABEL),
@@ -22841,7 +22864,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         *,
         alpha: float,
     ) -> tuple[float, float, float, float]:
-        if cell.manual_lineage_linked or self._center_point_color_hex is None:
+        from .annotation_metadata import uses_lineage_color
+        if uses_lineage_color(cell) or self._center_point_color_hex is None:
             return self._rgba_for_cell(cell, alpha=alpha)
         color = QtGui.QColor(self._center_point_color_hex)
         return (color.redF(), color.greenF(), color.blueF(), alpha)
@@ -22852,7 +22876,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         *,
         alpha: float,
     ) -> tuple[float, float, float, float]:
-        if cell.manual_lineage_linked or self._ellipsoid_shell_color_hex is None:
+        from .annotation_metadata import uses_lineage_color
+        if uses_lineage_color(cell) or self._ellipsoid_shell_color_hex is None:
             return self._rgba_for_cell(cell, alpha=alpha)
         color = QtGui.QColor(self._ellipsoid_shell_color_hex)
         return (color.redF(), color.greenF(), color.blueF(), alpha)
@@ -23068,6 +23093,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             cell.lineage_root_id,
             InitialStateBuilder._lineage_color_text(cell),
             cell.manual_lineage_linked,
+            cell.lineage_color_mode,
             cell.object_category,
             cell.description,
             cell.cell_labels,
@@ -23484,6 +23510,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         updated = dict(row)
         field_by_key = {_normalized_csv_key(field): field for field in fieldnames}
         for aliases, value in (
+            (("lineageColorMode",), cell.lineage_color_mode),
             (("objectCategory", "object_category", "annotationCategory"), cell.object_category),
             (("description", "objectDescription"), cell.description),
             (("cellLabels", "cell_labels"), cell_labels_json(cell)),
@@ -23545,6 +23572,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             result.append("cellLabels")
         if "labelpairid" not in normalized:
             result.append("labelPairId")
+        if "lineagecolormode" not in normalized:
+            result.append("lineageColorMode")
         return result
 
     def _validate_gallery_lineage_before_save(self) -> None:
@@ -24770,10 +24799,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "finalized",
             "notes",
         ]
-        writes_lineage = any(cell.manual_lineage_linked or cell.source_parent_id for cell in cells)
+        writes_lineage = any(cell.manual_lineage_linked or cell.source_parent_id or cell.lineage_color_mode == "family" for cell in cells)
         if writes_lineage:
             fieldnames.extend(["nodeId", "parentId", "lineageRoot", "lineageRootId",
-                               "lineageColor", "manualLineageLinked"])
+                               "lineageColor", "manualLineageLinked", "lineageColorMode"])
         buffer = io.StringIO(newline="")
         writer = csv.DictWriter(buffer, fieldnames=fieldnames)
         writer.writeheader()
@@ -24814,6 +24843,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         "lineageRootId": cell.lineage_root_id,
                         "lineageColor": self._lineage_color_text(cell),
                         "manualLineageLinked": "1" if cell.manual_lineage_linked else "0",
+                        "lineageColorMode": cell.lineage_color_mode,
                     } if writes_lineage else {}),
                 }
             )

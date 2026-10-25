@@ -1,0 +1,16 @@
+{
+  "schema": "regenerable_python_bytecode_cleanup_v1",
+  "completed_utc": "2026-10-25T19:32:20.648628+00:00",
+  "root": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Required_Build_Resources/Python_3.12_Studio_And_Algorithms",
+  "scope": "Only .pyc files in __pycache__ with existing corresponding .py source; source SHA256 verified immediately before deleting each cache. No source, shared library, model, environment launcher, result or directory removed.",
+  "inventory_count": 6203,
+  "removed_count": 6203,
+  "allocated_bytes_removed": 818544640,
+  "free_bytes_before": 7733248,
+  "free_bytes_after": 879886336,
+  "inventory_sha256": "24993b482d9f18983f3eb0e87aba14628d24a63c69245b3db0c9d4a1beae6044",
+  "inventory_hash_format": "SHA256 of sorted canonical JSON records with cache relative path, source relative path, source_sha256 and allocated_bytes",
+  "source_files_preserved": true,
+  "cache_paths_remaining": [],
+  "followup": "Run build and numerical Python with PYTHONDONTWRITEBYTECODE=1 to avoid regenerating bytecode on exFAT."
+}

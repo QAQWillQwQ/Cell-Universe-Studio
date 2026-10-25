@@ -40,13 +40,15 @@
     "Other frame baselines and drafts retained"
   ],
   "build": {
-    "status": "candidate_completed_install_waiting_for_process_exit",
+    "status": "installed",
     "mode": "local",
     "candidate_output": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261025_single_gt_overwrite",
     "runtime_gui_probe_seconds": 26.063,
     "build_seconds_excluding_probes": 11.143,
-    "running_studio_pid": 63053
+    "installed_app": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+    "installed_runtime_gui_probe_seconds": 47.535,
+    "install_seconds_excluding_probes": 5.746
   },
-  "validation_total_seconds": 243.574,
+  "validation_total_seconds": 291.109,
   "test_timing_note": "JUnit suites and real audit execution intervals did not overlap. Includes the first suite and focused reruns, plus candidate runtime and GUI checks."
 }

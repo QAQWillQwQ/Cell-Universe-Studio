@@ -124,8 +124,14 @@ def sync_abnormal_markers(viewer, cells, scale, *, visible=True):
     layer.visible = True
 
 
+def uses_lineage_color(cell):
+    """Family color is display metadata, not evidence of a reviewed link."""
+    return bool(getattr(cell, "manual_lineage_linked", False)
+                or getattr(cell, "lineage_color_mode", "") == "family")
+
+
 def annotation_color(cell):
-    if getattr(cell, "manual_lineage_linked", False):
+    if uses_lineage_color(cell):
         color = getattr(cell, "lineage_color_rgb", None)
         if color is not None and len(color) == 3 and all(math.isfinite(v) for v in color):
             return tuple(max(0.0, min(1.0, float(v))) for v in color)

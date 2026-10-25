@@ -1,0 +1,129 @@
+{
+  "schema": "studio_prediction_family_colors_validation_v1",
+  "problem": "Family colors were gated by manualLineageLinked; correctly unreviewed predictions were gray. Parent IDs also incorrectly protected unreviewed proposals as trusted input.",
+  "change": "Explicit family display and legacy algorithm color import are separate from manual trust; proposal review status gates trusted prefix detection.",
+  "source_sha256": {
+    "src/celluniverse_napari_app/annotation_metadata.py": "74f67cbb98461dcf53047dc2bad49a13d05e7f8cb80ccf5945ef4291ce2cec98",
+    "src/celluniverse_napari_app/initial_state_tool.py": "7c920ae342624b0f3ca2a4a98181fca9dbd0c0dbc56573de3669c167726700ef",
+    "src/celluniverse_napari_app/lineage_selection.py": "f6f872b79353e6d5f4fd04c9a88f0741a2c0c6d52c0a06c306998edbbb2b4ed8",
+    "scripts/prepare_prediction_family_colors.py": "1c63371407740615dfad7a2a6852b1fb42348efed335c24a5057fb6550d97d02",
+    "tests/test_prediction_family_colors.py": "f4c11fd7826e9e30533b9f92d7274a744e396eb0376deb481c5ef94a6b08dfa3"
+  },
+  "new_tests": 7,
+  "regression_batch": {
+    "tests": 37,
+    "passed": 36,
+    "failed": 1,
+    "elapsed_seconds": 42.953,
+    "preexisting_failure": "test_object_annotations.ObjectAnnotationTests.test_metadata_only_overwrite_preserves_source_rows_and_clears_draft",
+    "baseline_reproduction": "Same failure with full initial_state_tool.py loaded from git HEAD in memory before fixture import; no repository source reverted",
+    "baseline_head": "833f7b14f29e683bdd02941a9a1f27e7db66e680",
+    "baseline_test_elapsed_seconds": 1.933
+  },
+  "actual_csv": {
+    "schema": "prediction_family_colors_actual_csv_v1",
+    "checks": [
+      {
+        "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/pos1_extension_20261025/Pos1_f1_40_Studio_Review/Pos1_f1_40_PredictedLineage_20261025.csv",
+        "sha256": "0473710d922ab5713e9ebb4d776a0b50507c1375658e53fa276146dfaa08c783",
+        "rows": 741,
+        "edges": 732,
+        "families": 9,
+        "unreviewed": 741,
+        "manual_linked": 0,
+        "trusted_prefix_anchor": 1,
+        "center_and_shell_colors_verified": true,
+        "synced_review_colors_verified": true
+      },
+      {
+        "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/pos1_extension_20261025/Pos1_f1_40_Studio_Review/Pos1_f1_40_PredictedLineage_FamilyColors_20261025.csv",
+        "sha256": "6f1533332a9b9e261fe2a4052eb9e745a6de2736b27a39dcbe040be4541402c6",
+        "rows": 741,
+        "edges": 732,
+        "families": 9,
+        "unreviewed": 741,
+        "manual_linked": 0,
+        "trusted_prefix_anchor": 1,
+        "center_and_shell_colors_verified": true,
+        "synced_review_colors_verified": true
+      }
+    ],
+    "geometry_and_lineage_fields_unchanged": true,
+    "elapsed_seconds": 3.0046073749981588,
+    "gui_scope": "Actual Studio reader and center, shell, synchronized display color functions; no GPU screenshot"
+  },
+  "bundled_csv": {
+    "schema": "prediction_family_colors_actual_csv_v1",
+    "checks": [
+      {
+        "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/pos1_extension_20261025/Pos1_f1_40_Studio_Review/Pos1_f1_40_PredictedLineage_20261025.csv",
+        "sha256": "0473710d922ab5713e9ebb4d776a0b50507c1375658e53fa276146dfaa08c783",
+        "rows": 741,
+        "edges": 732,
+        "families": 9,
+        "unreviewed": 741,
+        "manual_linked": 0,
+        "trusted_prefix_anchor": 1,
+        "center_and_shell_colors_verified": true,
+        "synced_review_colors_verified": true
+      },
+      {
+        "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/pos1_extension_20261025/Pos1_f1_40_Studio_Review/Pos1_f1_40_PredictedLineage_FamilyColors_20261025.csv",
+        "sha256": "6f1533332a9b9e261fe2a4052eb9e745a6de2736b27a39dcbe040be4541402c6",
+        "rows": 741,
+        "edges": 732,
+        "families": 9,
+        "unreviewed": 741,
+        "manual_linked": 0,
+        "trusted_prefix_anchor": 1,
+        "center_and_shell_colors_verified": true,
+        "synced_review_colors_verified": true
+      }
+    ],
+    "tested_studio_source": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261025_prediction_family_colors_final/dist/Cell Genesis Studio.app/Contents/Resources/app/src",
+    "geometry_and_lineage_fields_unchanged": true,
+    "elapsed_seconds": 4.3008746249979595,
+    "gui_scope": "Actual Studio reader and center, shell, synchronized display color functions; no GPU screenshot"
+  },
+  "build": {
+    "mode": "local",
+    "report": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261025_prediction_family_colors_final/package_report.json",
+    "report_sha256": "fd632149517878b47f281cb1d4d8bf8b71a644794f3cdb975114843c7cf17c55",
+    "status": "completed",
+    "runtime": "passed",
+    "gui": "passed",
+    "signature": "verified by official builder",
+    "artifact_bytes": 115462995,
+    "elapsed_seconds_from_output_creation": 20.15000009536743,
+    "installed": true
+  },
+  "limits": "No GPU screenshot. Family colors indicate predicted ancestry, not correctness. No geometry or edge changes in CSV. Installed local App requires shared Python and repository resources including T9.",
+  "final_focused_tests": {
+    "passed": 7,
+    "failed": 0,
+    "elapsed_seconds": 11.228,
+    "includes": "explicit off mode persists through save and recovery"
+  },
+  "superseded_candidate_cleanup": {
+    "source_archive": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/prediction_family_colors_initial_20261025_source.zip",
+    "archive_sha256": "286f5ada68e33a8f13618b6ea7e5c2ada1591d32fa7cee500670f0c573ea18a5",
+    "all_archived_members_compared_to_original": true,
+    "old_generated_app_and_caches_removed": true,
+    "old_reports": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/prediction_family_colors_initial_20261025",
+    "installed_app_unchanged": true
+  },
+  "installation": {
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261025_prediction_family_colors_final_install_485911e4/install_receipt.json",
+    "receipt_sha256": "70aa42bf6d51a4b59d4385ebbc8b58e81b48d7e3f11a3295c994fff01998a9e3",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+    "runtime": "passed",
+    "gui": "passed",
+    "installed_source_sha256": {
+      "src/celluniverse_napari_app/annotation_metadata.py": "74f67cbb98461dcf53047dc2bad49a13d05e7f8cb80ccf5945ef4291ce2cec98",
+      "src/celluniverse_napari_app/initial_state_tool.py": "7c920ae342624b0f3ca2a4a98181fca9dbd0c0dbc56573de3669c167726700ef",
+      "src/celluniverse_napari_app/lineage_selection.py": "f6f872b79353e6d5f4fd04c9a88f0741a2c0c6d52c0a06c306998edbbb2b4ed8"
+    },
+    "mode": "local",
+    "candidate_removed": true
+  }
+}

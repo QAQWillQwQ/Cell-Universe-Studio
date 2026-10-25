@@ -75,7 +75,7 @@ def inspect_csv_selection(paths) -> CsvSelection:
         if not rows or len(set(headers)) != len(headers):
             raise ValueError(f"Empty CSV or duplicate headers: {source.name}")
         evidence.update(_evidence(source))
-        source_frames, linked_frames, track_metadata = set(), set(), {}
+        source_frames, linked_frames, unreviewed_frames, track_metadata = set(), set(), set(), {}
         for index, row in enumerate(rows):
             if None in row or any(value is None for value in row.values()):
                 raise ValueError(f"Malformed CSV row in {source.name}, row {index + 2}")
@@ -117,12 +117,18 @@ def inspect_csv_selection(paths) -> CsvSelection:
             for hint in re.findall(r"(?:source=|[/\\])((?:CleanData[_ -]*pos\d+|SPIMA_original|original_data))(?:__|[/\\])", values.get("notes", ""), re.I):
                 hints.add(_key(hint))
             manual = values.get("manuallineagelinked", "").casefold() in {"1", "true", "yes"}
+            review = values.get("autolineagereviewstatus", "").casefold()
+            unreviewed = review == "not_reviewed" or (
+                values.get("autolineagestatus", "").casefold() == "needs_review"
+                and review != "human_checked")
+            if unreviewed:
+                unreviewed_frames.add(frame)
             node = next((values[key] for key in ("nodeid", "trackid", "cellid", "id") if values.get(key)), "")
             parent = next((values[key] for key in ("parentid", "parenttrackid", "trackparentid", "motherid", "parentname", "predecessor", "parent") if values.get(key)), "")
             parent = parent if parent.casefold() not in {"", "-1", "none", "null", "nan", "no_parent", "noparent"} and parent != node else ""
-            if manual or parent:
+            if (manual or parent) and not unreviewed:
                 linked_frames.add(frame)
-            if node:
+            if node and not unreviewed:
                 root = next((values[key] for key in ("lineageroot", "rootid", "founderid", "familyid", "lineageid") if values.get(key)), "")
                 track_metadata.setdefault(frame, {})[node] = (root, values.get("lineagecolor", ""), values.get("manuallineagelinked", ""))
             try:
@@ -151,7 +157,9 @@ def inspect_csv_selection(paths) -> CsvSelection:
                     linked_frames.update((before, after))
                 else:
                     raise ValueError(f"Repeated cell ID {node!r} in {source.name} has no consistent lineage root. Confirm its existing links before generating.")
-        protected.update(linked_frames)
+        # A predicted relationship is useful for display and review, but cannot
+        # silently lock the frame as a trusted input for another inference run.
+        protected.update(linked_frames - unreviewed_frames)
     frames = tuple(sorted(frame_sources))
     gaps = tuple(frame for frame in range(frames[0], frames[-1] + 1) if frame not in frame_sources)
     anchor = frames[0]
