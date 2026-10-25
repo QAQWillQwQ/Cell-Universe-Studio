@@ -82,6 +82,11 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   with the pane when changing frames. Shells default to 0.15 opacity and width.
   Family/category colors are locked; voxel calibration is shown read-only and
   can be changed in the main editor. Faces/edges preview ellipsoids, not voxel masks.
+- In the main editor, Center Size starts at 2. Right-click the Shell, Faces,
+  Edges or Center Size slider and choose `Set Default` to remember its current
+  value for new workspaces and future launches. Normal slider changes and
+  dismissing the menu do not overwrite saved defaults. The small popup follows
+  Fancy/Minimal and Dark/Light appearance; it keeps an opaque, readable backing.
 - Left/right arrows step through frames in the editor and synchronized review,
   without focusing the timeline first. Text/number inputs keep their normal keys;
   A/D still move the selected cell in edit mode.

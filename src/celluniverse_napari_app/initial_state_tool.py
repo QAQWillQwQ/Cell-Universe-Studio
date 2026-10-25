@@ -195,7 +195,7 @@ DEFAULT_FINE_SHAPE_OPACITY = 0.5
 # Viridis makes the fluorescence body predominantly green.  A vivid purple
 # mesh stays readable against that source volume from both XY and side views.
 DEFAULT_FINE_SHAPE_SURFACE_COLOR = "#D946EF"
-DEFAULT_CENTER_POINT_SIZE = 5
+DEFAULT_CENTER_POINT_SIZE = 2
 DEFAULT_SHELL_CONTROL_COLOR = "#34D6C7"
 DEFAULT_SEGMENTATION_CONTROL_COLOR = "#22C55E"
 DEFAULT_CENTER_CONTROL_COLOR = "#F5C542"
@@ -204,6 +204,12 @@ DISPLAY_COLOR_SETTING_KEYS = {
     "fine_shape": "initializer/display_default_fine_shape_color",
     "segmentation": "initializer/display_default_segmentation_color",
     "center": "initializer/display_default_center_color",
+}
+DISPLAY_VALUE_DEFAULTS = {
+    "shell_opacity": (DEFAULT_ELLIPSOID_OPACITY, 0.0, 1.0),
+    "face_opacity": (DEFAULT_FINE_SHAPE_OPACITY, 0.0, 1.0),
+    "edge_opacity": (0.42, 0.0, 1.0),
+    "center_size": (DEFAULT_CENTER_POINT_SIZE, 1, 10),
 }
 DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 7.0)
 BACKGROUND_RING_SEGMENTS = 24
@@ -6327,7 +6333,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ] = {}
         self._segmentation_gt_cache: OrderedDict[Path, np.ndarray] = OrderedDict()
         self._pending_segmentation_jump: tuple[int, int, int | None] | None = None
-        self._segmentation_gt_opacity = 0.42
+        self._segmentation_gt_opacity = self._saved_display_default_value("edge_opacity")
         self._segmentation_gt_visible = True
         self._mesh_edges_visible = True
         # The Faces row used to own the whole triangle layer, so turning it
@@ -6546,6 +6552,58 @@ class InitialStateBuilder(QtWidgets.QWidget):
         color = QtGui.QColor(text)
         return color.name(QtGui.QColor.HexRgb).upper() if color.isValid() else None
 
+    def _saved_display_default_value(self, kind: str) -> float:
+        default, minimum, maximum = DISPLAY_VALUE_DEFAULTS[kind]
+        try:
+            value = float(self.settings.value(f"initializer/display_default_{kind}", default))
+        except (TypeError, ValueError, OverflowError):
+            return default
+        if not math.isfinite(value) or not minimum <= value <= maximum:
+            return default
+        return int(round(value)) if kind == "center_size" else value
+
+    def _display_value_default_menu(self, slider, kind: str) -> QtWidgets.QMenu:
+        """A small themed popup; an opaque backing keeps all text readable."""
+        from .theme import current_theme
+        menu = QtWidgets.QMenu(slider)
+        menu.setObjectName("DisplayValueDefaultMenu")
+        if fancy_effects_enabled():
+            theme = current_theme()
+            base = QtGui.QColor(theme.panel)
+            sheen = base.lighter(125) if base.lightnessF() < .5 else base.darker(103)
+            menu.setStyleSheet(f"""
+                QMenu#DisplayValueDefaultMenu {{
+                    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                        stop:0 {sheen.name()}, stop:0.45 {base.name()}, stop:1 {base.name()});
+                    color: {theme.text}; border: 1px solid {theme.border};
+                    border-radius: 12px; padding: 6px;
+                }}
+                QMenu#DisplayValueDefaultMenu::item {{ padding: 8px 18px; border-radius: 8px; }}
+                QMenu#DisplayValueDefaultMenu::item:selected {{
+                    background: {theme.accent_soft}; color: {theme.text};
+                }}
+            """)
+        value = slider.value() / slider._display_scale
+        text = slider._format_value()
+        action = menu.addAction(f"Set Default · {text}")
+        action.triggered.connect(lambda: self._save_display_value_default(kind, value, slider))
+        return menu
+
+    def _save_display_value_default(self, kind: str, value: float, slider) -> None:
+        self.settings.setValue(f"initializer/display_default_{kind}", value)
+        self.settings.sync()
+        slider.setAccessibleDescription(f"Default: {slider._format_value()}")
+        self._show_rotation_mode_feedback(f"{slider.accessibleName()} default saved: {slider._format_value()}", 1800)
+
+    def _configure_display_value_default(self, slider, kind: str) -> None:
+        slider.setToolTip((slider.toolTip() + "\nRight-click to set the current value as default.").strip())
+        slider.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        def show(position):
+            menu = self._display_value_default_menu(slider, kind)
+            menu.aboutToHide.connect(menu.deleteLater)
+            menu.popup(slider.mapToGlobal(position))
+        slider.customContextMenuRequested.connect(show)
+
     def _build_ui(self) -> None:
         main = QtWidgets.QHBoxLayout(self)
         main.setContentsMargins(0, 0, 0, 0)
@@ -6710,7 +6768,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.colormap_combo.addItems(COLORMAP_OPTIONS)
         self.colormap_combo.setCurrentText("viridis")
         self.colormap_combo.currentTextChanged.connect(self.apply_colormap_to_volume)
-        self.ellipsoid_opacity = self._double_spin(0.0, 1.0, DEFAULT_ELLIPSOID_OPACITY, 0.02)
+        self.ellipsoid_opacity = self._double_spin(0.0, 1.0, self._saved_display_default_value("shell_opacity"), 0.02)
         self.ellipsoid_opacity.valueChanged.connect(self.set_ellipsoid_opacity_from_spin)
         self.ellipsoid_opacity_slider = MeasuredIntegerSlider(
             display_scale=100.0,
@@ -6719,7 +6777,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self.ellipsoid_opacity_slider.setRange(0, 100)
         self.ellipsoid_opacity_slider.setMaximumWidth(300)
-        self.ellipsoid_opacity_slider.setValue(int(round(DEFAULT_ELLIPSOID_OPACITY * 100)))
+        self.ellipsoid_opacity_slider.setValue(int(round(self.ellipsoid_opacity.value() * 100)))
         self.ellipsoid_opacity_slider.setAccentColor(
             self._ellipsoid_shell_color_hex or DEFAULT_SHELL_CONTROL_COLOR
         )
@@ -6765,7 +6823,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         center_visibility_layout.addWidget(self.center_visibility_button)
         self.center_point_size = WheelSafeSpinBox()
         self.center_point_size.setRange(1, 40)
-        self.center_point_size.setValue(DEFAULT_CENTER_POINT_SIZE)
+        self.center_point_size.setValue(self._saved_display_default_value("center_size"))
         self.center_point_size.setMinimumWidth(96)
         self.center_point_size.setMaximumWidth(120)
         self.center_point_size.valueChanged.connect(self.set_center_point_size_from_spin)
@@ -6776,7 +6834,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self.center_point_size_slider.setRange(1, 10)
         self.center_point_size_slider.setMaximumWidth(300)
-        self.center_point_size_slider.setValue(DEFAULT_CENTER_POINT_SIZE)
+        self.center_point_size_slider.setValue(self.center_point_size.value())
         self.center_point_size_slider.setAccentColor(
             self._center_point_color_hex or DEFAULT_CENTER_CONTROL_COLOR
         )
@@ -6865,7 +6923,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.fine_shape_opacity = self._double_spin(
             0.0,
             1.0,
-            DEFAULT_FINE_SHAPE_OPACITY,
+            self._saved_display_default_value("face_opacity"),
             0.02,
         )
         self.fine_shape_opacity.valueChanged.connect(self.set_fine_shape_opacity_from_spin)
@@ -6876,7 +6934,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self.fine_shape_opacity_slider.setRange(0, 100)
         self.fine_shape_opacity_slider.setMaximumWidth(300)
-        self.fine_shape_opacity_slider.setValue(int(round(DEFAULT_FINE_SHAPE_OPACITY * 100)))
+        self.fine_shape_opacity_slider.setValue(int(round(self.fine_shape_opacity.value() * 100)))
         self.fine_shape_opacity_slider.setAccentColor(
             self._fine_shape_surface_color_hex
         )
@@ -7061,6 +7119,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.center_visibility_button,
             ),
         )
+        for kind, slider in (("shell_opacity", self.ellipsoid_opacity_slider),
+                             ("face_opacity", self.fine_shape_opacity_slider),
+                             ("edge_opacity", self.segmentation_gt_opacity_slider),
+                             ("center_size", self.center_point_size_slider)):
+            self._configure_display_value_default(slider, kind)
         # Outline controls only mean something while a Z plane is on screen,
         # so they live in the same grid and are shown by the mode switch.
         self.outline_opacity_slider = MeasuredIntegerSlider(

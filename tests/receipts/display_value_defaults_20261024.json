@@ -1,0 +1,23 @@
+{
+  "status": "passed",
+  "tests": 4,
+  "failures": 0,
+  "test_seconds": 18.563,
+  "checks": [
+    "Center size built in default 2",
+    "Explicit menu action persists all four values to a fresh QSettings session",
+    "Context menu cancellation preserves current value and stored defaults",
+    "Invalid persisted values fall back to built in defaults",
+    "Fancy and Minimal menus painted in Dark and Light with opaque readable backgrounds",
+    "Existing color defaults still persist"
+  ],
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/display_defaults_20261024",
+  "scope": "Isolated preferences and Qt offscreen UI; no GPU framebuffer or native macOS menu capture.",
+  "build": {
+    "mode": "local",
+    "status": "installed",
+    "runtime_and_gui_probe_seconds": 26.429000000000002,
+    "build_install_seconds_excluding_probes": 7.48
+  },
+  "validation_total_seconds": 44.992
+}
