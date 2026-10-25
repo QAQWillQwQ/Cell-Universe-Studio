@@ -219,6 +219,13 @@ damaged files, or an input event not yet received before a system failure.
 
 ### Frame display diagnostics
 
+Initializer opens imported data and restored edits without selecting a cell.
+Frame navigation and playback clear the selection instead of reusing a row
+number from another frame. Click a cell center or list row to select it; press
+Esc or use `Cell list > Deselect` to hide its editing handles without changing
+geometry or lineage. In fullscreen, Esc clears an active cell selection first;
+a subsequent Esc exits fullscreen. Creating a cell still selects it for editing.
+
 Initializer and synchronized review publish point positions, colors and text
 together, then refresh the displayed indices even when a layer was hidden.
 This prevents stale text indices when abnormal `?` markers disappear in one

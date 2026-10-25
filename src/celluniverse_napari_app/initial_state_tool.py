@@ -7458,8 +7458,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         prev_btn.clicked.connect(lambda: self.select_relative(-1))
         next_btn = QtWidgets.QPushButton("Next")
         next_btn.clicked.connect(lambda: self.select_relative(1))
+        clear_selection_btn = QtWidgets.QPushButton("Deselect")
+        clear_selection_btn.setToolTip("Deselect the cell and hide editing handles (Esc)")
+        clear_selection_btn.clicked.connect(self.clear_cell_selection)
         actions.addWidget(prev_btn)
         actions.addWidget(next_btn)
+        actions.addWidget(clear_selection_btn)
         actions.addWidget(delete_btn)
         list_layout.addLayout(actions)
 
@@ -9257,13 +9261,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if isinstance(last_click, list) and len(last_click) == 3:
                 self._last_world_click_position = tuple(float(value) for value in last_click)
             self._mark_background_rings_dirty()
-            selected_index = int(payload.get("selected_index", 0))
-            restore_selection = (
-                max(0, min(len(self.cells) - 1, selected_index))
-                if self.cells
-                else -1
-            )
-            self._reload_list(select=restore_selection)
+            # Old drafts may contain a selection created by the former default
+            # first-row fallback. Restore edits, but require a fresh user pick.
+            self._reload_list(select=-1)
             self.toggle_ellipsoid_shells()
             self.toggle_cell_centers()
         finally:
@@ -9900,6 +9900,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if event.type() == QtCore.QEvent.KeyPress:
             key = event.key()
             ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
+            if (key == QtCore.Qt.Key_Escape and self.selected_cell is not None
+                    and self.isVisible() and self._belongs_to_initializer(watched)
+                    and QtWidgets.QApplication.activeModalWidget() is None
+                    and QtWidgets.QApplication.activePopupWidget() is None):
+                self.clear_cell_selection()
+                event.accept()
+                return True
             if key == QtCore.Qt.Key_Escape and self._workspace_fullscreen:
                 self.set_workspace_fullscreen(False)
                 return True
@@ -12041,7 +12048,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 divisions[time_index] = divisions.get(time_index, 0) + 1
         self._gallery_result_divisions_by_index = divisions
         self._sequence_selected_cell_by_index = {
-            time_index: self._sequence_selected_cell_by_index.get(time_index, 0)
+            time_index: -1
             for time_index, frame_cells in grouped.items() if frame_cells
         }
         self._editing_source = "annotations"
@@ -12221,14 +12228,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._stop_control_drag()
         self._set_cell_rotation_mode(False, show_feedback=False)
         grouped = self._sequence_editable_cells_by_index if self._editing_annotations() else self._working_cells_by_index
-        selection = self._sequence_selected_cell_by_index if self._editing_annotations() else self._working_selected_by_index
         self.cells = grouped.setdefault(int(index), [])
-        selected = selection.get(int(index), 0 if self.cells else -1)
         # Keep the same Napari Shapes layer alive while playing. Replacing its
         # small data array is much cheaper than deleting and recreating a GPU
         # backed layer for every frame.
         self._mark_background_rings_dirty()
-        self._reload_list(select=selected, refresh=False)
+        # A row number does not identify the same cell in another frame.
+        # Navigation and playback never imply an explicit cell selection.
+        self._reload_list(select=-1, refresh=False)
         self._refresh_multi_frame_save_mode_ui()
 
     def _set_gallery_ground_truth(
@@ -15498,7 +15505,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.cells.extend(imported)
         self._store_sequence_editable_cells()
         self._mark_background_rings_dirty()
-        self._reload_list(select=start_index if imported else min(self.selected_index, len(self.cells) - 1), refresh=False)
+        self._reload_list(select=-1, refresh=False)
         self._append_auto_log(
             f"Prepared {len(imported)} editable cells from {len(indexed_rows)} Cell Lumen rows "
             f"in {time.perf_counter() - started:.3f}s."
@@ -16335,7 +16342,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._cell_counter = len([cell for cell in loaded if cell.category != "split"]) + 1
         self._pair_counter = max(1, len([cell for cell in loaded if cell.category == "split"]) // 2 + 1)
         self._mark_background_rings_dirty()
-        self._reload_list(select=0 if self.cells else -1)
+        self._reload_list(select=-1)
         # An imported CSV becomes the new clean editing baseline, while any
         # separately preserved crash recovery copy remains available.
         if not was_dirty:
@@ -17222,7 +17229,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._editing_annotations() and deleted_cell.source_csv_row >= 0:
             self._gallery_deleted_source_rows.add(deleted_cell.source_csv_row)
         del self.cells[self.selected_index]
-        self.selected_index = min(deleted_index, len(self.cells) - 1)
+        self.selected_index = -1
         self._store_sequence_editable_cells()
         if self._editing_annotations():
             # Keep surviving cached geometry too, otherwise the next selection
@@ -17323,11 +17330,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.select_cell(index)
 
     def select_cell(self, index: int) -> None:
+        index = index if 0 <= index < len(self.cells) else -1
         if index != self.selected_index:
             self._set_cell_rotation_mode(False, show_feedback=False)
         self.selected_index = index
         self._cell_to_controls()
         self.update_napari_edit_layers()
+
+    def clear_cell_selection(self) -> None:
+        """Dismiss editing handles without changing any cell or lineage data."""
+        self._stop_control_drag()
+        with QtCore.QSignalBlocker(self.cell_list):
+            self.cell_list.clearSelection()
+            self.cell_list.setCurrentRow(-1)
+        self.select_cell(-1)
+
 
     def _reload_list(self, select: int = -1, *, refresh: bool = True) -> None:
         self.cell_list.blockSignals(True)
@@ -17351,11 +17368,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.cell_list.addItems(items)
             for index, cell in enumerate(self.cells):
                 self._style_cell_list_item(index, cell)
-            if self.cells:
-                select = max(0, min(len(self.cells) - 1, select))
+            if 0 <= select < len(self.cells):
                 self.cell_list.setCurrentRow(select)
                 self.selected_index = select
             else:
+                self.cell_list.setCurrentRow(-1)
                 self.selected_index = -1
         finally:
             self.cell_list.blockSignals(False)
@@ -20967,6 +20984,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if centers_layer is not None:
                 self._connect_napari_event(centers_layer, "selected_data", self._napari_cell_selection_changed)
         if centers_layer is not None:
+            if self.selected_index < 0:
+                centers_layer.selected_data.clear()
             self._style_high_priority_point_layer(centers_layer)
             self._set_layer_mode(centers_layer, "select")
             self._raise_interaction_point_layers()

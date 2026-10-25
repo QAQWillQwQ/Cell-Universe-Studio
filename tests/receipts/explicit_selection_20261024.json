@@ -1,0 +1,32 @@
+{
+  "base_commit": "4fcaecc",
+  "date": "2026-10-24",
+  "cause": "List reload clamped -1 to row zero; imports and frame navigation defaulted to row zero and restored historical row selections.",
+  "behavior": [
+    "Opening imported cells, restoring drafts and navigating frames leave no cell selected",
+    "List reload preserves a valid explicit selection but never invents one for -1",
+    "Esc and Cell list Deselect remove selected editing handles without changing cells",
+    "Deleting a selected cell leaves no replacement selected; explicitly creating a cell still selects it for editing",
+    "Fullscreen Esc dismisses selection first, then exits fullscreen on another press"
+  ],
+  "tests": {
+    "file": "tests/test_initializer_explicit_selection.py",
+    "passed": 3,
+    "test_seconds": 10.18,
+    "initial_collection_failure_seconds": 7.23,
+    "initial_failure": "Test imported Napari before Studio configured isolated paths, causing a denied user cache write. Corrected import order and reran these three cases.",
+    "scope": "Qt offscreen, Napari ViewerModel, CSV import, frame changes, keyboard and button deselection, geometry preservation and draft restoration. No native GPU framebuffer.",
+    "logs_root": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬",
+    "build_acceptance_seconds": 11.924,
+    "installed_acceptance_seconds": 16.337,
+    "total_measured_validation_seconds": 45.671
+  },
+  "build": {
+    "mode": "local",
+    "status": "installed",
+    "app": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+    "build_and_install_excluding_validation_seconds": 7.772,
+    "candidate_root": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261024_explicit_selection",
+    "note": "User confirmed saving and quitting. Installer checked processes before replacement. Application logic remains shared by local and standalone modes; standalone was not rebuilt."
+  }
+}
