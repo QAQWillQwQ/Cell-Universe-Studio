@@ -22,6 +22,8 @@ from .annotation_metadata import (annotation_color, OBJECT_CATEGORY_CHOICES,
 from .liquid_glass import paint_liquid_glass
 from .loading_indicators import LoadingIndicator
 from .native_glass import prepare_canvas_overlay
+from .napari_updates import update_points as _update_review_points
+from .runtime_diagnostics import record_event
 
 
 CAMERA_FIELDS = ("center", "angles", "zoom", "perspective", "orientation")
@@ -253,19 +255,6 @@ def _create_viewer():
 
 def _cell_color(cell, index: int) -> tuple[float, float, float, float]:
     return (*annotation_color(cell), 1.0)
-
-
-def _update_review_points(layer, positions, **attributes):
-    # Hidden Points layers skip normal slicing. Publishing a shorter color
-    # array before replacing the old slice indices makes Vispy index past its
-    # end. Commit all arrays together, then synchronously refresh even hidden
-    # layers. This also covers selection halos and async slicing preferences.
-    with (layer.events.blocker_all(), layer._face.events.blocker_all(),
-          layer._border.events.blocker_all(), layer.text.events.blocker_all()):
-        layer.data = positions
-        for name, value in attributes.items():
-            setattr(layer, name, value)
-    layer._refresh_sync(data_displayed=True, highlight=True, extent=True, force=True)
 
 
 class ReviewPane(QtWidgets.QWidget):
@@ -515,6 +504,8 @@ class ReviewPane(QtWidgets.QWidget):
         self.viewer.dims.ndisplay = 3
 
     def set_cells(self, cells, scale, selected=()) -> None:
+        record_event("sync_pane_cells", frame_index=self.frame_index, cells=len(cells),
+                     abnormal_markers=sum(is_abnormal_spheroid(cell) for cell in cells))
         sync_abnormal_markers(self.viewer, cells, scale)
         colors = [(self.color_for_cell(cell, alpha=1.0) if self.color_for_cell else _cell_color(cell, index))
                   for index, cell in enumerate(cells)]
@@ -985,6 +976,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return
         self._seek_timer.stop()
         start = min(max(0, start), self.timeline.maximum())
+        record_event("sync_review_range", start=start,
+                     frames=[self._frame_numbers_by_index[index]
+                             for index in self.sequence_indices[start:start+len(self.panes)]])
         if self.timeline.value() != start:
             with QtCore.QSignalBlocker(self.timeline):
                 self.timeline.setValue(start)

@@ -217,6 +217,23 @@ Storage errors are visible and block a normal close until resolved. Keep TIFF
 storage connected. No application can guarantee recovery from failed storage,
 damaged files, or an input event not yet received before a system failure.
 
+### Frame display diagnostics
+
+Initializer and synchronized review publish point positions, colors and text
+together, then refresh the displayed indices even when a layer was hidden.
+This prevents stale text indices when abnormal `?` markers disappear in one
+frame and return with fewer cells in the next (the Pos1 frame 14 failure).
+
+Each startup records timestamped frame requests, TIFF paths, point counts and
+full exception stacks under the application data folder's `runtime_logs`.
+On macOS this is normally
+`~/Library/Application Support/CellUniverse/Cell Genesis Studio/runtime_logs`.
+Unique failure evidence is kept in `incidents`; ordinary session logs rotate.
+A Python error escaping a Qt callback pauses playback, attempts to flush the
+existing recovery draft and shows a nonmodal warning after the callback ends.
+Native process faults may still terminate the app; a separate fault log captures
+available Python stacks. Both package modes use this same protection.
+
 ### Two Mac build modes
 
 Double click `Build Studio Mac.command` to choose a mode. `Local` is the default

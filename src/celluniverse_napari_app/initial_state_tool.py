@@ -34,6 +34,8 @@ from .sculpted_buttons import SculptedActionButton, SculptedMenuButton
 from .glow_save_button import GlowSaveButton
 from .holographic_toggle import HolographicToggle
 from .loading_indicators import GlowProgressBar, LoadingIndicator
+from .napari_updates import update_points
+from .runtime_diagnostics import record_event, record_exception
 from .biohub_best_runtime import (
     BiohubBestError,
     BiohubSampleMismatchError,
@@ -12481,6 +12483,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self.volume_paths:
             return
         target = min(max(0, int(index)), len(self.volume_paths) - 1)
+        record_event("initializer_frame_request", workspace=self._workspace_id,
+                     previous_index=self.current_volume_index, target_index=target,
+                     frame=_frame_number_from_path(self.volume_paths[target], target),
+                     tiff=str(self.volume_paths[target]), playback=self._sequence_playback_active,
+                     csv=str(self._gallery_result_source or ""))
         if target != self.current_volume_index and not self._resolve_pending_auto_result(
             "opening another frame"
         ):
@@ -12619,6 +12626,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _accept_loaded_sequence_frame(self, generation: int, index: int, volume: np.ndarray) -> None:
         if generation != self._sequence_load_generation or index != self.current_volume_index:
             return
+        record_event("initializer_frame_loaded", workspace=self._workspace_id, index=index,
+                     frame=_frame_number_from_path(self.volume_paths[index], index),
+                     generation=generation, shape=volume.shape, cells=len(self.cells))
         if self._sequence_store is not None:
             self._sequence_store.remember_preview(index, volume)
         self.volume = volume
@@ -17896,7 +17906,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if DIAGNOSTIC_SELECTION_LAYER_NAME in layers:
             layer = layers[DIAGNOSTIC_SELECTION_LAYER_NAME]
             try:
-                layer.data = points
+                update_points(layer, points)
                 self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
                 self._set_layer_attr_if_changed(layer, "visible", True)
                 return
@@ -17976,8 +17986,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if DIAGNOSTIC_LABELLED_LAYER_NAME in layers:
             layer = layers[DIAGNOSTIC_LABELLED_LAYER_NAME]
             try:
-                layer.data = data
-                layer.face_color = list(colors)
+                update_points(layer, data, face_color=list(colors))
                 self._set_layer_attr_if_changed(layer, "scale", self._layer_scale())
                 self._set_layer_attr_if_changed(layer, "visible", True)
                 return
@@ -20944,7 +20953,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             centers_layer = self.napari_viewer.layers[MANUAL_CENTER_LAYER_NAME]
             current_centers = np.asarray(centers_layer.data)
             if current_centers.shape != centers.shape or not np.array_equal(current_centers, centers):
-                centers_layer.data = centers
+                update_points(centers_layer, centers, size=np.asarray(sizes, dtype=float),
+                              face_color=self._napari_color_argument(colors), scale=scale)
             self._set_layer_attr_if_changed(centers_layer, "scale", scale)
             self._set_layer_attr_if_changed(centers_layer, "size", np.asarray(sizes, dtype=float))
             self._set_layer_attr_if_changed(
@@ -20975,7 +20985,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             layer = self.napari_viewer.layers[ANNOTATION_CENTER_LAYER_NAME]
             current = np.asarray(layer.data)
             if current.shape != points.shape or not np.array_equal(current, points):
-                layer.data = points
+                update_points(layer, points, size=float(self._center_point_size_value()),
+                              face_color=face_color, border_color=border_color, scale=scale)
             self._set_layer_attr_if_changed(layer, "scale", scale)
             self._set_layer_attr_if_changed(
                 layer,
@@ -21053,7 +21064,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             new_points = np.asarray(points, dtype=np.float32)
             current_points = np.asarray(layer.data)
             if current_points.shape != new_points.shape or not np.array_equal(current_points, new_points):
-                layer.data = new_points
+                update_points(layer, new_points, size=point_sizes,
+                              face_color=self._napari_color_argument(colors), scale=scale)
             self._set_layer_attr_if_changed(layer, "scale", scale)
             self._set_layer_attr_if_changed(layer, "size", point_sizes)
             self._set_layer_attr_if_changed(layer, "face_color", self._napari_color_argument(colors))
@@ -22041,6 +22053,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _log_napari_error(self, context: str, error: object) -> None:
         message = str(error)
+        record_event("initializer_render_error", context=context, workspace=self._workspace_id,
+                     frame_index=self.current_volume_index, tiff=str(self.volume_path or ""),
+                     cells=len(self.cells), playback=self._sequence_playback_active)
+        record_exception(context, message)
         try:
             with (Path(tempfile.gettempdir()) / "celluniverse_local_python_app.log").open("a", encoding="utf-8") as handle:
                 handle.write(f"\n[NAPARI ERROR] {context}\n{message}\n")

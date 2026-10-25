@@ -1,0 +1,64 @@
+{
+  "date": "2026-10-24",
+  "base_commit": "51abf9f",
+  "scope": "Pos1 frame 14 hidden marker crash, shared Points updates, durable Qt exception diagnostics and recovery preservation",
+  "cause": {
+    "observed_crashes_local_time": ["17:26:37", "17:35:06", "17:39:06"],
+    "os_exception": "All three are main thread EXC_CRASH SIGABRT. The last two terminate through sipQOpenGLWidget::paintGL and QtCore abort.",
+    "reproduced": "Actual recovered Pos1 cells have 2 abnormal question marks at f12, 0 at f13 and 1 at f14. The hidden Points layer keeps indices [0, 1]; assigning the shorter text properties raises IndexError on index 1.",
+    "old_code_result": "The sync_abnormal_markers function from base_commit reproduces the same IndexError with the archived real recovery cells and real Vispy callbacks.",
+    "limitation": "Old app log has no event timestamps. The first click related crash cannot be independently assigned to this exact exception from old logs alone."
+  },
+  "fixed_behavior": [
+    "Initializer and synchronized review publish point positions, text, colors and sizes together, followed by a forced synchronous slice even when hidden",
+    "Abnormal markers, cell centers and selection points share the update helper",
+    "Frame requests, TIFF paths, point counts, timestamps and complete exception stacks are written to runtime_logs",
+    "An error escaping a Qt Python callback queues playback pause, a recovery flush attempt and a nonmodal notice instead of invoking the fatal default PyQt hook",
+    "Unique incident evidence is retained separately from ordinary rotating logs"
+  ],
+  "focused_validation": {
+    "unique_pytest_cases_passed": 9,
+    "pytest_union_seconds": 17.099,
+    "timing_note": "Union of the four JUnit intervals includes one affected retention test rerun; no overlaps were counted twice.",
+    "real_marker_replay": {
+      "frames": [1, 32],
+      "updates_passed": 126,
+      "modes": ["forward and backward", "hidden before each update as in synchronized review"],
+      "baseline_operation_seconds": 0.0991,
+      "fixed_operation_seconds": 0.3126,
+      "scope": "Real recovery cells, Napari ViewerModel and Vispy Points callbacks; GL capability query patched, no GPU framebuffer."
+    },
+    "installed_recovery": {
+      "status": "passed",
+      "elapsed_seconds": 10.9582,
+      "restore_work_prompt_present": true,
+      "unsaved_editable_cells": 37,
+      "edited_frames": 23,
+      "frame_links": 3,
+      "total_cells_compared": 520,
+      "sequence_groups_compared": 33,
+      "original_recovery_and_gt_unchanged": true,
+      "scope": "Installed App code, real TIFF and CSV, isolated recovery directory and settings; Qt offscreen and ViewerModel."
+    },
+    "packaged_runtime_and_gui_probes_seconds": 39.602,
+    "approximately_timed_validation_seconds": 68.071,
+    "gpu_rendering_verified": false
+  },
+  "preserved_evidence": {
+    "directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_pos1_crash_evidence_20261024",
+    "recovery_sha256": "29c5e7f05de250a4d5b2a3740a0863bd7c72be7da6135c9fa6fd9eea91c4b58e",
+    "source_gt_sha256": "db2aa2924060ba3016b45d7ef3f14d17cfd6d7e024d9bf031e82db78a0ca5a3c",
+    "note": "The original recovery remains in its normal application data folder. T9 contains an additional copy, three OS reports, old log, replay results and installed recovery acceptance."
+  },
+  "build": {
+    "status": "installed",
+    "mode": "local",
+    "installed_app": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+    "artifact_bytes": 115446152,
+    "build_and_install_total_seconds": 51.110,
+    "build_and_install_excluding_probes_seconds": 11.508,
+    "report": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261024_pos1_frame14_crash_fix/package_report.json",
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/pos1_frame14_crash_fix_20261024_build.log",
+    "standalone_note": "Both modes use the same application code and bootstrap. No standalone package was rebuilt in this task."
+  }
+}

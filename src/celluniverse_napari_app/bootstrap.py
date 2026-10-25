@@ -176,6 +176,9 @@ def run_app() -> int:
     icon_path = application_icon_path()
     configure_application(app, icon_path, workspace_number=workspace_number)
 
+    from .runtime_diagnostics import install_runtime_diagnostics
+    install_runtime_diagnostics(app)
+
     from .visual_style import VISUAL_STYLE_SETTING, apply_visual_style
     settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
     apply_visual_style(app, settings.value(VISUAL_STYLE_SETTING, "fancy"))
@@ -204,6 +207,9 @@ def run_app() -> int:
     if splash is not None:
         splash.finish(window)
         splash.deleteLater()
+    # Studio owns this Qt event loop. Restore our hooks if a lazy GUI import
+    # installed its own while the first viewer/window was being constructed.
+    install_runtime_diagnostics(app)
     exit_code = int(app.exec_())
     if workspace_number is not None:
         print(

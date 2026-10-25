@@ -102,6 +102,10 @@ def sync_abnormal_markers(viewer, cells, scale, *, visible=True):
     layer = viewer.layers[name] if name in viewer.layers else None
     if not len(positions) or not visible:
         if layer is not None:
+            if layer.visible:
+                from .runtime_diagnostics import record_event
+                record_event("abnormal_markers_hidden", previous_count=len(layer.data),
+                             marker_count=len(positions), centers_visible=visible)
             layer.visible = False
         return
     if layer is None:
@@ -114,8 +118,8 @@ def sync_abnormal_markers(viewer, cells, scale, *, visible=True):
         layer.mode = "pan_zoom"
     else:
         if layer.data.shape != positions.shape or not np.array_equal(layer.data, positions):
-            layer.data = positions
-            layer.properties = {"marker": ["?"] * len(positions)}
+            from .napari_updates import update_points
+            update_points(layer, positions, properties={"marker": ["?"] * len(positions)}, scale=scale)
         layer.scale = scale
     layer.visible = True
 
