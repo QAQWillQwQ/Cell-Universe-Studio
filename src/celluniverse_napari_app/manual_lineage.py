@@ -103,10 +103,15 @@ def validate_lineage(cells_by_frame: dict[int, list[ManualCell]], *, nodes=None)
     parents = _parents(cells_by_frame)
     frames: dict[str, list[int]] = {}
     children: dict[str, set[str]] = {}
+    recorded_parents: dict[str, str] = {}
     for frame, _, cell in _locations(cells_by_frame):
-        if str(cell.source_parent_id or "").strip() == _node(cell):
+        node, parent = _node(cell), str(cell.source_parent_id or "").strip()
+        if parent == node:
             raise ValueError(f"Track {_node(cell)!r} cannot be its own parent.")
-        frames.setdefault(_node(cell), []).append(frame)
+        if node in recorded_parents and recorded_parents[node] != parent:
+            raise ValueError(f"Track {node!r} has inconsistent parent IDs across frames, including a missing parent. Resolve its history before linking or saving.")
+        recorded_parents[node] = parent
+        frames.setdefault(node, []).append(frame)
     for child, parent in parents.items():
         children.setdefault(parent, set()).add(child)
         if nodes is not None and child not in nodes and parent not in nodes:
@@ -299,6 +304,34 @@ def _restore_outside_edit(
             proposed[frame][index] = copy.deepcopy(original[frame][index])
 
 
+def _inherit_founder_color(original, proposed, mother_frame, mother_index):
+    """Use the earliest known ancestor's saved color, not a stale middle row.
+
+    Initialization can assign distinct colors to unrelated families that share
+    a color. Linking must not recolor a known family for that unrelated reason.
+    For partial imports, use the oldest available ancestor in the parent chain.
+    """
+    mother = proposed[mother_frame][mother_index]
+    parents = _parents(proposed)
+    ancestors = [_node(mother)]
+    while ancestors[-1] in parents:
+        ancestors.append(parents[ancestors[-1]])
+    for node in reversed(ancestors):
+        for frame, index, candidate in _locations(proposed):
+            if frame > mother_frame or _node(candidate) != node:
+                continue
+            value = original[frame][index].lineage_color_rgb
+            if not isinstance(value, (list, tuple)) or len(value) != 3:
+                continue
+            try:
+                valid = all(math.isfinite(float(c)) and 0 <= float(c) <= 1 for c in value)
+            except (TypeError, ValueError):
+                valid = False
+            if valid:
+                mother.lineage_color_rgb = copy.deepcopy(value)
+                return
+
+
 def link_cells(
     cells_by_frame: dict[int, list[ManualCell]], mother_frame: int, mother_index: int,
     child_frame: int, child_indices: list[int],
@@ -325,17 +358,7 @@ def link_cells(
     proposed = copy.deepcopy(cells_by_frame)
     _initialize(proposed)
     mother = proposed[mother_frame][mother_index]
-    original_color = cells_by_frame[mother_frame][mother_index].lineage_color_rgb
-    if isinstance(original_color, (list, tuple)) and len(original_color) == 3:
-        try:
-            valid_color = all(math.isfinite(float(channel)) and 0 <= float(channel) <= 1
-                              for channel in original_color)
-        except (TypeError, ValueError):
-            valid_color = False
-        if valid_color:
-            # A Link is not a request to recolor an existing family because an
-            # unrelated imported family happens to use the same saved color.
-            mother.lineage_color_rgb = copy.deepcopy(original_color)
+    _inherit_founder_color(cells_by_frame, proposed, mother_frame, mother_index)
     children = [proposed[child_frame][index] for index in indices]
     mother_id = _node(mother)
     target_ids = ((mother_id,) if len(children) == 1 else (mother_id + "0", mother_id + "1"))
@@ -355,14 +378,20 @@ def link_cells(
         raise LineageConflictError(f"Mother {mother_id!r} already has a different continuation or division.")
     if exact:
         mother.manual_lineage_linked = True
-        for child in children:
-            child.manual_lineage_linked = True
-            child.lineage_color_rgb = copy.deepcopy(mother.lineage_color_rgb)
-        _restore_outside_edit(cells_by_frame, proposed,
-                             {(mother_frame, mother_index), *((child_frame, index) for index in indices)})
-        validate_lineage(proposed, nodes={mother_id, *target_ids})
+        descendants = {node for target in target_ids for node in _subtree_suffixes(target, parents)}
+        edited_locations = {(mother_frame, mother_index)}
+        for frame, index, cell in _locations(proposed):
+            if frame >= child_frame and _node(cell) in descendants:
+                cell.manual_lineage_linked = True
+                cell.lineage_root_id = mother.lineage_root_id
+                cell.lineage_color_rgb = copy.deepcopy(mother.lineage_color_rgb)
+                edited_locations.add((frame, index))
+        _restore_outside_edit(cells_by_frame, proposed, edited_locations)
+        validate_lineage(proposed, nodes={mother_id, *descendants})
         changed = _commit(cells_by_frame, proposed)
-        return LineageEditResult(bool(changed), changed, mother_id, target_ids, "These cells are already linked.")
+        message = (f"Connection retained; family metadata repaired in {len(changed)} observation(s)."
+                   if changed else "These cells are already linked.")
+        return LineageEditResult(bool(changed), changed, mother_id, target_ids, message)
 
     earlier_nodes = {
         _node(cell) for frame, _index, cell in _locations(proposed) if frame < child_frame

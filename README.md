@@ -96,8 +96,14 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   offers `Replace connection`, with Cancel selected by default. Replacement
   detaches conflicting next-frame branches and reconnects the chosen cells as
   one undoable edit. Earlier observations and geometry stay unchanged; later
-  descendants retain their structure and inherit the selected mother's family
-  color. Former children not selected remain as independent branches. Validation
+  descendants retain their structure and inherit the founder's saved family
+  color, even if a middle observation has stale color metadata. Saved connections
+  across separately imported CSVs participate in the same edit and save scope;
+  matching names in unlinked single-frame detections do not merge sources.
+  Reconfirming an unchanged connection also repairs family metadata throughout
+  its later descendants. Former children not selected remain as independent
+  branches. Conflicting or missing birth parents across a track's observations
+  block the whole edit, as do cycles and duplicate identities. Validation
   failure changes nothing. A recovery draft is written immediately; Save is
   still required to publish a CSV. Imported links do not require old undo history.
 - Enable `Select for categories` to select multiple ellipsoids across the displayed
@@ -107,7 +113,9 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   one mother and one or two children in the immediately following TIFF frame.
   Editing a category or description never changes the selection mode.
 - Unmarked objects are gray. Linked families inherit their founder's color;
-  categorized objects without a lineage use a stable category color. Category
+  linked shells and centers keep this color even when a uniform display color
+  is selected in the main editor. The override still applies to unlinked cells.
+  Categorized objects without a lineage use a stable category color. Category
   and description are stored in `objectCategory` and `description` CSV columns,
   independently of the biological `cellType` and binary lineage names.
 - Every completed Link, category or description edit writes the workspace's

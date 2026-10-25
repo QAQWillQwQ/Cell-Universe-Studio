@@ -96,6 +96,27 @@ class CameraSyncTests(unittest.TestCase):
 
 
 class SyncedReviewTests(unittest.TestCase):
+    def test_cached_shell_and_center_colors_follow_reparented_descendants(self):
+        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        window, editor = self.window()
+        pane = window.panes[0]
+        orange, blue = (1., .5, .1), (.1, .2, 1.)
+        def cell(node, color, parent=""):
+            return ManualCell(node, 1, "mature", 1, 2, 3, a=2, b=1, c=1,
+                              source_node_id=node, source_parent_id=parent,
+                              lineage_color_rgb=color, manual_lineage_linked=True)
+        cells = {0: [cell("A", orange), cell("B", blue)],
+                 1: [cell("A", orange), cell("B", blue)],
+                 2: [cell("B0", blue, "B"), cell("B1", blue, "B")]}
+        pane.set_cells(cells[2], editor._layer_scale())
+        before_key = pane._geometry_key
+        replace_link_cells(cells, 0, 0, 1, [1])
+        pane.set_cells(cells[2], editor._layer_scale())
+        self.assertNotEqual(pane._geometry_key, before_key)
+        self.assertEqual([c.source_node_id for c in cells[2]], ["A0", "A1"])
+        for colors in (pane.viewer.layers["GT ellipsoids"].vertex_colors, pane.centers.face_color):
+            np.testing.assert_allclose(colors[:, :3], np.tile(orange, (len(colors), 1)))
+
     def test_hidden_layers_resize_with_real_vispy_callbacks(self):
         from napari._vispy.layers.points import VispyPointsLayer
         from napari._vispy.layers.surface import VispySurfaceLayer

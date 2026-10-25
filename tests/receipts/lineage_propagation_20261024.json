@@ -1,0 +1,58 @@
+{
+  "status": "passed",
+  "source_sha256": "cb53fd3d126af9e3ccfdc2f3872a9f424c34505d06d8a97a32c59bfee19582fc",
+  "source_unchanged": true,
+  "input_frames": 32,
+  "isolated_csv_parts": 3,
+  "verified_descendant_observations": 30,
+  "changed_observations": 30,
+  "founder": "SPIMA_t001_cell_001_1",
+  "founder_rgb": [
+    1.0,
+    0.5725490196078431,
+    0.1803921568627451
+  ],
+  "exact_undo": true,
+  "fresh_editor_recovery": true,
+  "export_reload": true,
+  "unrelated_history_geometry_labels_unchanged": true,
+  "elapsed_seconds": 3.9787,
+  "scope": "Real Pos1 CSV with independent descendant mapping, split sources, fresh editor recovery, save and reload; no TIFF or GPU framebuffer verification. Biological selection still requires user review.",
+  "regressions": {
+    "before": {
+      "tests": "5",
+      "failures": "4",
+      "errors": "0",
+      "time": "4.950"
+    },
+    "after": {
+      "tests": "71",
+      "failures": "0",
+      "errors": "0",
+      "time": "49.666"
+    },
+    "parent_validation": {
+      "tests": "40",
+      "failures": "0",
+      "errors": "0",
+      "time": "0.124"
+    }
+  },
+  "changes": [
+    "Founder color inherited from earliest available ancestor",
+    "Idempotent connections repair all loaded descendants",
+    "Saved tracks and divisions join edit and save scope across CSV sources",
+    "Linked shells and centers ignore uniform display overrides",
+    "Missing or conflicting birth parents block mutation"
+  ],
+  "source_data_and_user_recovery": "Original GT and user recovery unchanged; all audit snapshots isolated on T9.",
+  "test_timing_note": "Before and after suites ran sequentially. Final parent validation overlapped the real CSV audit; count that phase once.",
+  "build": {
+    "mode": "local",
+    "installed_app": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+    "runtime_and_gui_probe_seconds": 47.614000000000004,
+    "build_and_install_excluding_probes_seconds": 13.397,
+    "gpu_framebuffer_verified": false
+  },
+  "validation_seconds_total": 106.209
+}

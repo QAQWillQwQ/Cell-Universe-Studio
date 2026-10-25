@@ -20,6 +20,53 @@ class LineageComponentSaveTests(unittest.TestCase):
     read = staticmethod(fixtures.SyncedLineageSaveTests.read)
     row = staticmethod(fixtures.SyncedLineageSaveTests.row)
 
+    def test_middle_replacement_updates_saved_descendants_in_separate_csvs(self):
+        import copy
+        from celluniverse_napari_app.manual_lineage import validate_lineage
+        def linked(frame, node, parent=""):
+            row = self.row(frame, nodeId=node, parentId=parent, lineageRoot="M",
+                           lineageColor="#ff8000", manualLineageLinked="1")
+            row["name"] = node
+            return row
+        first = self.write("first.csv", [linked(1, "M"), linked(2, "M"), self.row(2, 2)])
+        later = self.write("later.csv", [linked(3, "M0", "M"), linked(3, "M1", "M"),
+                                         linked(4, "M0", "M"), linked(4, "M1", "M")])
+        self.editor.load_gallery_result_cells_csv([first, later])
+        before = copy.deepcopy(self.editor._sequence_editable_cells_by_index)
+        self.editor.synced_review_link(0, 0, 1, [0, 1], replace_existing=True)
+        cells = self.editor._sequence_editable_cells_by_index
+        self.assertEqual([c.source_node_id for c in cells[2]], ["M00", "M01"])
+        self.assertEqual([c.source_parent_id for c in cells[3]], ["M0", "M0"])
+        self.assertEqual(self.editor._lineage_save_component(0), {0, 1, 2, 3})
+        validate_lineage(cells)
+        target = self.root / "all_affected.csv"
+        self.editor.export_merged_lineage_csv(target, adopt=False,
+                                            frame_indices=self.editor._lineage_save_component(0))
+        loaded = result_cells_from_csv_for_sequence(target, self.editor.volume_paths, self.editor.z_display_scale())
+        self.assertEqual([c.source_node_id for f, c in loaded if f == 3], ["M00", "M01"])
+        self.editor.undo_synced_review_link()
+        self.assertEqual(self.editor._sequence_editable_cells_by_index, before)
+
+    def test_same_detection_names_do_not_join_unlinked_csv_sources(self):
+        sources = []
+        for frame in (1, 2):
+            row = self.row(frame, nodeId="same", lineageRoot="same", manualLineageLinked="0")
+            row["name"] = "same"
+            sources.append(self.write(f"f{frame}.csv", [row]))
+        self.editor.load_gallery_result_cells_csv(sources)
+        self.assertEqual(self.editor._lineage_save_component(0), {0})
+
+    def test_linked_shell_and_center_use_family_color_despite_uniform_display_override(self):
+        from celluniverse_napari_app.initial_state_tool import ManualCell
+        cell = ManualCell("family", 1, "mature", 1, 2, 3,
+                          lineage_color_rgb=(1., .5, .1), manual_lineage_linked=True)
+        self.editor._ellipsoid_shell_color_hex = "#00FFFF"
+        self.editor._center_point_color_hex = "#00FFFF"
+        self.assertEqual(self.editor._rgba_for_ellipsoid_shell(cell, alpha=.15), (1., .5, .1, .15))
+        self.assertEqual(self.editor._rgba_for_center(cell, alpha=1.), (1., .5, .1, 1.))
+        cell.manual_lineage_linked = False
+        self.assertEqual(self.editor._rgba_for_ellipsoid_shell(cell, alpha=.15), (0., 1., 1., .15))
+
     def prepare(self):
         self.editor.volume_paths = [self.root / f"SPIMA_t{i:03d}.tif" for i in range(1, 31)]
         self.editor.volume_source_path = self.root / "pos1"

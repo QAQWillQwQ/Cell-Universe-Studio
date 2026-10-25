@@ -335,6 +335,51 @@ class ManualLineageTests(unittest.TestCase):
 
 
 class ReplaceLineageTests(unittest.TestCase):
+    def test_missing_parent_in_later_track_observation_blocks_entire_edit(self):
+        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        cells = {0: [Cell("M")], 1: [Cell("M"), Cell("new")],
+                 2: [Cell("M0", source_parent_id="M")], 3: [Cell("M0")]}
+        before = copy.deepcopy(cells)
+        with self.assertRaisesRegex(ValueError, "inconsistent parent IDs"):
+            replace_link_cells(cells, 0, 0, 1, [0, 1])
+        self.assertEqual(cells, before)
+
+    def test_middle_edit_uses_founder_color_even_if_mother_has_stale_color(self):
+        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        orange, stale = (1., .5, .1), (.1, .2, .9)
+        cells = {0: [Cell("F", lineage_color_rgb=orange, manual_lineage_linked=True)],
+                 1: [Cell("F0", source_parent_id="F", lineage_color_rgb=stale)],
+                 2: [Cell("F0", source_parent_id="F"), Cell("new")],
+                 3: [Cell("F00", source_parent_id="F0"), Cell("F01", source_parent_id="F0"), Cell("new")]}
+        before = copy.deepcopy(cells[0])
+        replace_link_cells(cells, 1, 0, 2, [0, 1])
+        self.assertEqual(cells[0], before)
+        for group in cells.values():
+            for cell in group:
+                self.assertEqual(cell.lineage_color_rgb, orange)
+        self.assertEqual([c.source_node_id for c in cells[3]], ["F000", "F001", "F01"])
+        validate_lineage(cells)
+
+    def test_identical_link_repairs_family_metadata_through_later_divisions(self):
+        color = (1., .5, .1)
+        cells = {0: [Cell("F", lineage_color_rgb=color, manual_lineage_linked=True)],
+                 1: [Cell("F", lineage_color_rgb=color, manual_lineage_linked=True)],
+                 2: [Cell("F0", source_parent_id="F"), Cell("F1", source_parent_id="F")],
+                 3: [Cell("F00", source_parent_id="F0"), Cell("F01", source_parent_id="F0"),
+                     Cell("F1", source_parent_id="F"), Cell("unrelated")]}
+        before = copy.deepcopy(cells)
+        result = link_cells(cells, 0, 0, 1, [0])
+        self.assertIn((3, 1), result.changed_cells)
+        for frame, group in cells.items():
+            for index, cell in enumerate(group):
+                if cell.name == "unrelated":
+                    self.assertEqual(cell, before[frame][index])
+                    continue
+                self.assertEqual(cell.lineage_root_id, "F")
+                self.assertEqual(cell.lineage_color_rgb, color)
+                self.assertTrue(cell.manual_lineage_linked)
+        self.assertFalse(link_cells(cells, 0, 0, 1, [0]).changed)
+
     def test_continuation_becomes_division_and_later_branches_follow(self):
         from celluniverse_napari_app.manual_lineage import replace_link_cells, LineageConflictError
         cells = {0: [Cell("M")], 1: [Cell("M"), Cell("new")],

@@ -10770,6 +10770,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     connect(a, b)
         for a, b in self._gt_link_edges:
             connect(a, b)
+        # Saved lineage may be split over several CSVs. Source-file boundaries
+        # must not cut a known track or its descendants out of an edit/save.
+        # Plain single-frame detection IDs are not evidence of a relationship.
+        tracks: dict[str, list[tuple[int, str]]] = {}
+        for frame, cells in self._review_cells_by_index().items():
+            for cell in cells:
+                if cell.manual_lineage_linked:
+                    key = cell.source_node_id or cell.name
+                    tracks.setdefault(key, []).append((frame, cell.source_parent_id))
+        for observations in tracks.values():
+            anchor = observations[0][0]
+            for frame, parent in observations:
+                connect(anchor, frame)
+                parent_track = tracks.get(parent)
+                if parent_track:
+                    connect(frame, parent_track[0][0])
         component, pending = set(), [index]
         while pending:
             current = pending.pop()
@@ -22762,7 +22778,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         *,
         alpha: float,
     ) -> tuple[float, float, float, float]:
-        if self._center_point_color_hex is None:
+        if cell.manual_lineage_linked or self._center_point_color_hex is None:
             return self._rgba_for_cell(cell, alpha=alpha)
         color = QtGui.QColor(self._center_point_color_hex)
         return (color.redF(), color.greenF(), color.blueF(), alpha)
@@ -22773,7 +22789,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         *,
         alpha: float,
     ) -> tuple[float, float, float, float]:
-        if self._ellipsoid_shell_color_hex is None:
+        if cell.manual_lineage_linked or self._ellipsoid_shell_color_hex is None:
             return self._rgba_for_cell(cell, alpha=alpha)
         color = QtGui.QColor(self._ellipsoid_shell_color_hex)
         return (color.redF(), color.greenF(), color.blueF(), alpha)
