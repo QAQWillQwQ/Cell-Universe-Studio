@@ -1,0 +1,44 @@
+{
+  "status": "passed",
+  "real_source": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~32✅pos1_Lineage_10252026.1711.csv",
+  "source_sha256_unchanged": "1b03e6ebc0351f0be282a6f3d9be3657f273e2c55e2de9d9aa4894d04e5f5b94",
+  "frames": 32,
+  "cells": 520,
+  "range_unchanged": true,
+  "old_copy_removed": true,
+  "only_one_csv": true,
+  "lineage_and_labels_preserved": true,
+  "geometry_edit_reloaded": true,
+  "final_filename": "🎞️f1~32✅pos1_Lineage_10252026.audit.csv",
+  "elapsed_seconds": 3.0359,
+  "scope": "Real complete 1-32 lineage CSV through Save dialog overwrite and rename, reimport and structural validation. Isolated copy only; no real TIFF or GPU framebuffer test.",
+  "suites": {
+    "tests": {
+      "tests": "28",
+      "failures": "0",
+      "errors": "0",
+      "time": "115.289"
+    },
+    "visual": {
+      "tests": "1",
+      "failures": "0",
+      "errors": "0",
+      "time": "7.144"
+    }
+  },
+  "changes": [
+    "Two fixed save actions for single and multi frame GT",
+    "Violet and rose Save New; violet and green Overwrite and Rename",
+    "Renaming complete lineage sources without extending frame range",
+    "Cached frosted and refracted Save dialog with opaque theme backing",
+    "Explicit path previews, readonly protection, rollback and compact layout checks"
+  ],
+  "build": {
+    "status": "installed",
+    "mode": "local",
+    "runtime_gui_checks_seconds": 43.756,
+    "build_install_seconds_excluding_probes": 12.897
+  },
+  "validation_total_seconds": 169.225,
+  "test_timing_note": "Related suite, focused visual refinement check, real CSV audit and build checks ran sequentially. No repeated full suite."
+}

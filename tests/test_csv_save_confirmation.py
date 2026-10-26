@@ -34,17 +34,16 @@ class CsvSaveConfirmationTests(unittest.TestCase):
             e.show_save_confirmation()
         return e, source, e._save_confirmation_dialog
 
-    def test_single_gt_defaults_to_overwrite_and_renames_to_current_count_and_labels(self):
+    def test_single_gt_explicit_overwrite_renames_to_current_count_and_labels(self):
         e, source, dialog = self.imported_frame40()
-        self.assertEqual(dialog.mode.currentData(), "overwrite")
-        self.assertTrue(dialog.overwrite_radio.isChecked())
-        self.assertFalse(dialog.new_radio.isChecked())
+        self.assertFalse(dialog.mode.isVisible())
+        self.assertTrue(dialog.overwrite_button.isVisible())
         self.assertTrue(dialog.filename_edit.isEnabled())
         target = dialog._target()
         self.assertEqual(target.name, "40_2cells🧬1 pos1 10252026.1000.csv")
         self.assertEqual(target.parent, source.parent)
         with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
-            dialog.save_button.click()
+            dialog.overwrite_button.click()
         warning.assert_not_called()
         self.assertFalse(source.exists())
         rows = self.read(target)[1]
@@ -63,7 +62,6 @@ class CsvSaveConfirmationTests(unittest.TestCase):
         self.assertFalse(target.exists())
         e.show_save_confirmation()
         dialog = e._save_confirmation_dialog
-        dialog.new_radio.click()
         self.assertEqual(dialog.mode.currentData(), "new")
         target = dialog._target()
         with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
@@ -79,13 +77,13 @@ class CsvSaveConfirmationTests(unittest.TestCase):
         target.write_text("unrelated file")
         dialog.filename_edit.setText(target.name)
         with patch.object(QtWidgets.QMessageBox, "warning") as warning:
-            dialog.save_button.click()
+            dialog.overwrite_button.click()
         self.assertTrue(warning.called)
         self.assertEqual(source.read_bytes(), before)
         self.assertEqual(target.read_text(), "unrelated file")
         dialog.filename_edit.setText("40 accepted.csv")
         with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
-            dialog.save_button.click()
+            dialog.overwrite_button.click()
         warning.assert_not_called()
         self.assertFalse(source.exists())
         self.assertTrue(source.with_name("40 accepted.csv").exists())
@@ -100,7 +98,7 @@ class CsvSaveConfirmationTests(unittest.TestCase):
                 raise OSError("source removal failed")
             return original_unlink(path, *args, **kwargs)
         with patch.object(Path, "unlink", fail_source), patch.object(QtWidgets.QMessageBox, "warning") as warning:
-            dialog.save_button.click()
+            dialog.overwrite_button.click()
         self.assertTrue(warning.called)
         self.assertEqual(source.read_bytes(), before)
         self.assertFalse(target.exists())
@@ -117,14 +115,86 @@ class CsvSaveConfirmationTests(unittest.TestCase):
             dialog.locations.roots.addItem(str(root))
         dialog.locations.relative.setText("pos1")
         dialog.locations.enabled.setChecked(True)
-        target = dialog._target()
+        target = dialog._target(overwrite=True)
         with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
-            dialog.save_button.click()
+            dialog.overwrite_button.click()
         warning.assert_not_called()
         for root in roots:
             self.assertFalse((root / "pos1" / source.name).exists())
             self.assertEqual((root / "pos1" / target.name).read_bytes(), target.read_bytes())
         self.assertFalse(source.exists())
+
+    def lineage_file(self):
+        rows = []
+        for frame in (1, 2, 3):
+            row = self.row(frame, nodeId="Founder", parentId="", lineageRoot="Founder",
+                           lineageColor="#ff8000", manualLineageLinked="1")
+            row["name"] = "Founder"
+            rows.append(row)
+        source = self.write("old_f1~3_lineage.csv", rows)
+        self.editor.load_gallery_result_cells_csv(source)
+        self.editor.cells[0].x = 9
+        self.editor._mark_initializer_dirty(immediate=True)
+        with patch.object(self.editor, "_multi_frame_save_timestamp", return_value="10252026.1701"):
+            self.editor.show_save_confirmation()
+        return source, self.editor._save_confirmation_dialog
+
+    def test_complete_lineage_file_overwrites_and_renames_without_extending_range(self):
+        source, dialog = self.lineage_file()
+        self.assertFalse(dialog.details[2])
+        target = dialog._target(overwrite=True)
+        self.assertIn("f1~3", target.name)
+        self.assertNotEqual(target, source)
+        with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.overwrite_button.click()
+        warning.assert_not_called()
+        self.assertFalse(source.exists())
+        rows = self.read(target)[1]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual([r["nodeId"] for r in rows], ["Founder"] * 3)
+        self.assertEqual(float(rows[0]["x"]), 9)
+        self.assertEqual(self.editor._gallery_result_source, target)
+        self.assertFalse(self.editor._manual_cell_edits_pending)
+
+    def test_complete_lineage_file_save_new_keeps_original(self):
+        source, dialog = self.lineage_file()
+        original = source.read_bytes()
+        dialog.folder_edit.setText(str(self.root / "export"))
+        target = dialog._target(overwrite=False)
+        with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        warning.assert_not_called()
+        self.assertEqual(source.read_bytes(), original)
+        self.assertTrue(target.exists())
+
+    def test_complete_lineage_failed_rename_rolls_back_and_keeps_draft(self):
+        source, dialog = self.lineage_file()
+        original = source.read_bytes()
+        target = dialog._target(overwrite=True)
+        unlink = Path.unlink
+        def fail_source(path, *args, **kwargs):
+            if path == source:
+                raise OSError("source removal failed")
+            return unlink(path, *args, **kwargs)
+        with patch.object(Path, "unlink", fail_source), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.overwrite_button.click()
+        self.assertTrue(warning.called)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertFalse(target.exists())
+        self.assertTrue(self.editor._manual_cell_edits_pending)
+        self.assertTrue(self.editor._initializer_recovery_path().exists())
+
+    def test_both_actions_stay_side_by_side_outside_scroll_at_small_sizes(self):
+        _source, dialog = self.lineage_file()
+        for width in (440, 760):
+            dialog.resize(width, 420)
+            self.app.processEvents()
+            left, right = dialog.save_button, dialog.overwrite_button
+            self.assertEqual(left.y(), right.y())
+            self.assertLess(left.geometry().right(), right.geometry().left())
+            self.assertLessEqual(abs(left.width() - right.width()), 1)
+            self.assertFalse(dialog.scroll_area.isAncestorOf(right))
+            self.assertLess(right.geometry().bottom(), dialog.height())
 
     def tearDown(self):
         dialog = getattr(self.editor, "_save_confirmation_dialog", None)
@@ -215,13 +285,11 @@ class CsvSaveConfirmationTests(unittest.TestCase):
         originals = {path: path.read_bytes() for path in (self.secondary, self.unrelated)}
         e.show_save_confirmation()
         dialog = e._save_confirmation_dialog
-        dialog.mode.setCurrentIndex(1)
-        target = dialog._target()
+        target = dialog._target(overwrite=True)
         self.assertIn("f1~6", target.name)
         self.assertEqual(target.parent, self.primary.parent)
-        self.assertFalse(dialog.folder_edit.isEnabled())
         with patch.object(e, "_multi_frame_save_timestamp", return_value="later"), patch.object(QtWidgets.QMessageBox, "information"):
-            dialog.save_button.click()
+            dialog.overwrite_button.click()
         self.assertTrue(target.exists())
         self.assertFalse(self.primary.exists())
         self.assertEqual(len(self.read(target)[1]), 6)
@@ -253,8 +321,32 @@ class CsvSaveConfirmationTests(unittest.TestCase):
         dialog = e._save_confirmation_dialog
         self.assertFalse(dialog.mode.model().item(1).isEnabled())
         dialog.mode.setCurrentIndex(1)
-        self.assertFalse(dialog.save_button.isEnabled())
+        self.assertFalse(dialog.overwrite_button.isEnabled())
+        self.assertTrue(dialog.save_button.isEnabled())
         self.assertTrue(self.primary.exists())
+
+    def test_save_glass_and_both_buttons_follow_all_themes(self):
+        import os
+        from celluniverse_napari_app.theme import apply_theme, current_theme
+        from celluniverse_napari_app.visual_style import apply_visual_style
+        from celluniverse_napari_app.dialog_glass import install_dialog_glass
+        self.addCleanup(apply_theme, self.app, self.app.property("cellGenesisTheme") or "dark")
+        self.addCleanup(apply_visual_style, self.app, self.app.property("cellGenesisVisualStyle") or "fancy")
+        install_dialog_glass(self.app)
+        _source, dialog = self.lineage_file()
+        for style in ("fancy", "minimal"):
+            for theme in ("dark", "light"):
+                apply_visual_style(self.app, style)
+                apply_theme(self.app, theme)
+                self.app.processEvents()
+                self.assertEqual(dialog.property("saveGlassEffect"), style == "fancy")
+                self.assertFalse(dialog.testAttribute(QtCore.Qt.WA_TranslucentBackground))
+                self.assertIn(current_theme().text, dialog.styleSheet())
+                image = dialog.grab().toImage()
+                self.assertFalse(image.isNull())
+                root = os.environ.get("CELL_GENESIS_TEST_ROOT")
+                if root:
+                    image.save(str(Path(root) / f"save_dialog_{style}_{theme}.png"))
 
     def test_existing_filename_requires_another_explicit_replace_choice(self):
         e = self.working()

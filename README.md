@@ -70,13 +70,18 @@ phase rather than replaying a backlog of missed frames.
 
 ## Editing imported lineage CSVs
 
-For an imported single-frame GT, Save shows two visible choices: `Update imported
-CSV & rename` (selected for writable sources) and `Save a new copy`. Updating
-suggests the current frame number, cell count, chromatin label count and save
-timestamp, with an editable filename in the original folder. The old filename
-is removed only as part of the successful save transaction; a failed write or
-removal rolls back the files and keeps edits open. Synchronized locations use
-the same filename and transaction. Save a new copy preserves the original.
+For imported GT, Save has two equal buttons below the scroll area: `Save New CSV`
+keeps the original, and `Overwrite & Rename` updates its source in the original
+folder. This works for single-frame GT and complete connected lineage CSVs,
+including when their frame range has not changed. The filename field applies to
+both actions; previews show each destination. Single-frame names include cell
+and chromatin label counts, while lineage names include the frame range and
+save timestamp. Failed saves retain edits and roll back the files. Synchronized
+locations use the same filename. Built-in reference CSVs remain read only.
+
+Fancy uses cached frosted glass for this save sheet, with native Qt text on an
+opaque theme-owned backing. The original violet and rose lights remain on Save
+New, while Overwrite uses violet and green. Minimal removes these effects.
 
 Choose annotations can load multiple CSVs without removing earlier imports. Each
 TIFF frame shows its own editable cells, including when a dataset already loaded

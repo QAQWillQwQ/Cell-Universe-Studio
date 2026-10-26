@@ -14,8 +14,11 @@ from .visual_style import fancy_effects_enabled, visual_style_controller
 class GlowSaveButton(QtWidgets.QPushButton):
     """Keep native button actions and accessibility; animate only this face."""
 
-    def __init__(self, text="", parent=None):
+    def __init__(self, text="", parent=None, *, glow_colors=("#a855f7", "#fda4af")):
         super().__init__(text, parent)
+        if len(glow_colors) != 2 or not all(QtGui.QColor(color).isValid() for color in glow_colors):
+            raise ValueError("A glow button needs two valid colors")
+        self._glow_colors = tuple(QtGui.QColor(color).name() for color in glow_colors)
         self._progress = 0.0
         self._hovered = False
         self._keyboard_focus = False
@@ -142,15 +145,15 @@ class GlowSaveButton(QtWidgets.QPushButton):
         light_size = min(max(height, rect.width() * 0.20), height * 1.8)
         self._light(painter, QtCore.QPointF(right - light_size * (0.35 + 1.00 * progress),
                                           rect.top() + height * (0.23 + 0.35 * progress)),
-                    light_size * (1.25 + 0.12 * progress), "#a855f7")
+                    light_size * (1.25 + 0.12 * progress), self._glow_colors[0])
         self._light(painter, QtCore.QPointF(right - light_size * (0.95 - 0.99 * progress),
                                           rect.top() + height * (0.84 - 0.04 * progress)),
-                    light_size * 1.22, "#fda4af")
+                    light_size * 1.22, self._glow_colors[1])
         if self.isDown():
             painter.fillPath(path, QtGui.QColor(0, 0, 0, 40))
         painter.restore()
-        border = self._mix("#d4d4d4", "#fda4af", progress)
-        text_color = self._mix("#fafafa", "#fda4af", progress)
+        border = self._mix("#d4d4d4", self._glow_colors[1], progress)
+        text_color = self._mix("#fafafa", self._glow_colors[1], progress)
         if not self.isEnabled():
             border, text_color = QtGui.QColor("#68656d"), QtGui.QColor("#99969e")
         painter.setPen(QtGui.QPen(border, 1.1))

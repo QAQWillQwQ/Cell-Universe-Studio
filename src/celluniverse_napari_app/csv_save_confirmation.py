@@ -5,11 +5,12 @@ from pathlib import Path
 from contextlib import contextmanager
 import re
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .file_dialog_history import choose_directory
 from .glow_save_button import GlowSaveButton
 from .gt_save_locations import SaveLocations
+from .save_dialog_glass import SaveDialogGlass
 
 
 class CsvSaveConfirmation(QtWidgets.QDialog):
@@ -48,23 +49,22 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
             proposed = proposed.with_name(f"{stem}_{number}.csv")
             number += 1
         self.new_target = proposed
-        self.overwrite_target = (editor._lineage_component_save_path(self.indices, self.primary)
-                                 if self.details and self.details[2] else self.primary)
         self.single_source = self.annotations and len(self.indices) == 1
-        if self.single_source:
-            self.overwrite_target = editor._single_frame_overwrite_path(self.primary, next(iter(self.indices)))
         self._snapshot = self._context()
         self.setWindowTitle("Save CSV")
         self.setWindowModality(QtCore.Qt.WindowModal)
         self.setMinimumWidth(440)
         self.setObjectName("CsvSaveConfirmation")
+        self.glass_surface = SaveDialogGlass(self)
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(18, 16, 18, 16)
         scroll = QtWidgets.QScrollArea()
+        scroll.setObjectName("CsvSaveScroll")
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         body = QtWidgets.QWidget()
+        body.setObjectName("CsvSaveBody")
         layout = QtWidgets.QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 4, 0)
         layout.setSpacing(10)
@@ -86,23 +86,15 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
             if self.read_only:
                 self.mode.model().item(1).setEnabled(False)
                 self.mode.setToolTip("Built-in GT is read only. Save a new CSV outside the application.")
-        self.mode.setVisible(self.annotations and not self.single_source)
-        layout.addWidget(self.mode)
-        if self.single_source:
-            choices = QtWidgets.QHBoxLayout()
-            self.overwrite_radio = QtWidgets.QRadioButton("Update imported CSV & rename")
-            self.new_radio = QtWidgets.QRadioButton("Save a new copy")
-            self.overwrite_radio.setEnabled(not self.read_only)
-            self.overwrite_radio.clicked.connect(lambda: self.mode.setCurrentIndex(1))
-            self.new_radio.clicked.connect(lambda: self.mode.setCurrentIndex(0))
-            choices.addWidget(self.overwrite_radio)
-            choices.addWidget(self.new_radio)
-            layout.addLayout(choices)
+        # Operation state only. Two explicit action buttons replace the picker.
+        self.mode.setParent(self)
+        self.mode.hide()
         self.locations = SaveLocations(editor, self)
         layout.addWidget(self.locations)
         folder_row = QtWidgets.QHBoxLayout()
         self.folder_edit = QtWidgets.QLineEdit(str(proposed.parent))
         self.folder_edit.setAccessibleName("Save folder")
+        self.folder_edit.setToolTip("Folder for Save New. Overwrite keeps the original source folder.")
         self.folder_edit.setMinimumWidth(0)
         self.choose_folder_button = QtWidgets.QPushButton("Choose folder")
         self.choose_folder_button.setAutoDefault(False)
@@ -119,11 +111,23 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         layout.addWidget(self.target_label)
         self.note = self._label("")
         layout.addWidget(self.note)
-        self.save_button = GlowSaveButton("Save Full Initial CSV")
+        self.save_button = GlowSaveButton("Save New CSV")
         self.save_button.setAutoDefault(False)
         self.save_button.setDefault(False)
-        self.save_button.clicked.connect(self._save)
-        outer.addWidget(self.save_button)
+        self.save_button.clicked.connect(lambda: self._save_action(False))
+        self.overwrite_button = GlowSaveButton("Overwrite & Rename", self, glow_colors=("#a855f7", "#6bff45"))
+        self.overwrite_button.setAutoDefault(False)
+        self.overwrite_button.setDefault(False)
+        self.overwrite_button.setVisible(self.annotations)
+        self.overwrite_button.clicked.connect(lambda: self._save_action(True))
+        actions = QtWidgets.QHBoxLayout()
+        actions.setSpacing(10)
+        actions.addWidget(self.save_button, 1)
+        if self.annotations:
+            actions.addWidget(self.overwrite_button, 1)
+        else:
+            self.overwrite_button.setParent(self)
+        outer.addLayout(actions)
         self.cancel_button = QtWidgets.QPushButton("Cancel")
         self.cancel_button.setAutoDefault(False)
         self.cancel_button.clicked.connect(self.reject)
@@ -135,13 +139,21 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         self.folder_edit.textChanged.connect(self._refresh_preview)
         self.filename_edit.textChanged.connect(self._refresh_preview)
         self.locations.changed.connect(self._locations_changed)
-        if self.single_source and not self.read_only:
-            self.mode.setCurrentIndex(1)
-        else:
-            self._mode_changed()
+        self._mode_changed()
         screen = QtWidgets.QApplication.primaryScreen()
         available = screen.availableGeometry() if screen is not None else QtCore.QRect(0, 0, 1000, 900)
         self.resize(min(760, max(440, available.width() - 80)), min(820, max(360, available.height() - 100)))
+        self.glass_surface.refresh()
+
+    def showEvent(self, event):
+        self.glass_surface.capture()
+        super().showEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        self.glass_surface.paint(painter)
+        painter.end()
 
     @staticmethod
     def _label(text):
@@ -161,22 +173,9 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
                 tuple(sorted(e._gallery_deleted_source_rows)), e._working_frame_fingerprint(cells))
 
     def _mode_changed(self):
-        overwrite = self.mode.currentData() == "overwrite"
-        if self.single_source:
-            self.overwrite_radio.setChecked(overwrite)
-            self.new_radio.setChecked(not overwrite)
-        if overwrite:
-            self.new_target = Path(self.folder_edit.text()).expanduser() / self.filename_edit.text()
-        target = self.overwrite_target if overwrite else self.new_target
-        if target is not None:
-            self.folder_edit.setText(str(target.parent))
-            self.filename_edit.setText(target.name)
-        self.folder_edit.setEnabled(not overwrite)
-        self.filename_edit.setEnabled(not overwrite or self.single_source)
-        self.choose_folder_button.setEnabled(not overwrite)
         self._refresh_preview()
 
-    def _target(self):
+    def _target(self, *, overwrite=None):
         name = self.filename_edit.text().strip()
         if not name or name in (".", "..") or any(character in name for character in ("/", "\\")):
             raise ValueError("Enter a filename only; select the folder above.")
@@ -185,8 +184,10 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         if (re.search(r'[<>:"|?*\x00-\x1f]', name) or name.endswith((".", " "))
                 or re.fullmatch(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", name, re.I)):
             raise ValueError("Choose a CSV filename that works on both Mac and Windows (no reserved names or punctuation).")
+        overwrite = self.mode.currentData() == "overwrite" if overwrite is None else overwrite
         directories = self.locations.directories()
-        folder = str(directories[0]) if directories and self.mode.currentData() != "overwrite" else self.folder_edit.text().strip()
+        folder = (str(self.primary.parent) if overwrite and self.primary is not None else
+                  str(directories[0]) if directories else self.folder_edit.text().strip())
         if not folder:
             raise ValueError("Choose a save folder.")
         return (Path(folder).expanduser() / name).resolve(strict=False)
@@ -215,50 +216,57 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
                 self.read_only = bool(self.editor._read_only_gt_sources()) if self.annotations else False
             if self.annotations:
                 self.mode.model().item(1).setEnabled(not self.read_only)
-                if self.single_source:
-                    self.overwrite_radio.setEnabled(not self.read_only)
         except ValueError:
             pass
         self._refresh_preview()
 
     def _refresh_preview(self):
-        try:
-            target = self._target()
-            with self._location_scope():
-                targets = self.editor._gt_output_targets(target)
-                if any(self.editor._gt_path_read_only(path) for path in targets):
-                    raise ValueError("Built-in GT is read only. Choose a folder outside the application.")
-            sync = self.locations.enabled.isChecked()
-            self.folder_edit.setEnabled(not sync and self.mode.currentData() != "overwrite")
-            self.choose_folder_button.setEnabled(not sync and self.mode.currentData() != "overwrite")
-            if sync and self.mode.currentData() != "overwrite" and self.folder_edit.text() != str(target.parent):
-                self.folder_edit.blockSignals(True)
-                self.folder_edit.setText(str(target.parent))
-                self.folder_edit.blockSignals(False)
-            self.target_label.setText(f"CSV path(s) · {len(targets)} location(s):\n" + "\n".join(map(str, targets)))
-            self.target_label.setToolTip("\n".join(map(str, targets)))
-            if self.mode.currentData() == "overwrite" and self.read_only:
-                raise ValueError("Built-in GT cannot be overwritten.")
-            saved_empty = self.editor._working_saved_fingerprints.get(self.editor.current_volume_index, "[]") != "[]"
-            if not self.annotations and not self.cells and not saved_empty:
-                raise ValueError("No cells to save on this frame.")
-        except (ValueError, OSError) as exc:
-            self.note.setText(str(exc))
-            self.save_button.setEnabled(False)
-            return
-        self.save_button.setEnabled(True)
-        self.save_button.setText(self.editor.multi_frame_save_button.text() if self.annotations
-                                 else self.editor.normal_save_button.text())
-        if self.mode.currentData() == "overwrite":
-            self.save_button.setText("Overwrite & Rename GT CSV" if self.single_source else "Overwrite GT CSV")
-            self.note.setText(f"Update source: {self.primary}\n"
-                             + ("Save your edits using the filename shown above; the old source filename will be removed after a successful save."
-                                if self.single_source else "Only this connected lineage group will be saved. Other original CSV files are kept."))
-        else:
-            self.note.setText("Save a new CSV here. Other frames and original CSV files stay unchanged.\n"
-                             "Nothing is written until you click the save button.")
-        if len(targets) > 1:
-            self.note.setText(self.note.text() + "\nAll locations must succeed. On a write failure all changes are rolled back and edits remain unsaved.")
+        previews, errors, synchronized = [], [], False
+        sync = self.locations.enabled.isChecked()
+        self.folder_edit.setEnabled(not sync)
+        self.choose_folder_button.setEnabled(not sync)
+        for overwrite, button, title in ((False, self.save_button, "Save New"),
+                                         (True, self.overwrite_button, "Overwrite & Rename")):
+            if overwrite and not self.annotations:
+                button.setEnabled(False)
+                continue
+            try:
+                if overwrite and self.read_only:
+                    raise ValueError("Built-in GT cannot be overwritten. Use Save New.")
+                target = self._target(overwrite=overwrite)
+                with self._location_scope():
+                    targets = self.editor._gt_output_targets(target)
+                    if any(self.editor._gt_path_read_only(path) for path in targets):
+                        raise ValueError("Built-in GT is read only. Choose a folder outside the application.")
+                saved_empty = self.editor._working_saved_fingerprints.get(self.editor.current_volume_index, "[]") != "[]"
+                if not self.annotations and not self.cells and not saved_empty:
+                    raise ValueError("No cells to save on this frame.")
+                if sync and not overwrite and self.folder_edit.text() != str(target.parent):
+                    with QtCore.QSignalBlocker(self.folder_edit):
+                        self.folder_edit.setText(str(target.parent))
+                text = f"{title} · {len(targets)} location(s):\n" + "\n".join(map(str, targets))
+                previews.append(text)
+                button.setToolTip(text)
+                button.setEnabled(True)
+                synchronized |= len(targets) > 1
+            except (ValueError, OSError) as exc:
+                errors.append(f"{title}: {exc}")
+                button.setToolTip(str(exc))
+                button.setEnabled(False)
+        self.target_label.setText("\n\n".join(previews))
+        self.target_label.setToolTip(self.target_label.text())
+        note = (f"Save New keeps the original CSV. Overwrite updates {self.primary.name} and removes its old filename after a successful save."
+                if self.annotations else "Nothing is written until you click Save New CSV.")
+        if synchronized:
+            note += "\nAll locations must succeed; a write failure rolls back the save and keeps edits open."
+        self.note.setText("\n".join([note, *errors]))
+
+    def _save_action(self, overwrite):
+        # The clicked button defines the operation; no hidden selection decides
+        # whether a destructive save happens.
+        with QtCore.QSignalBlocker(self.mode):
+            self.mode.setCurrentIndex(1 if overwrite else 0)
+        self._save()
 
     def _choose_folder(self):
         selected = choose_directory(self, "Choose CSV save folder", "initializer_output", self.folder_edit.text())

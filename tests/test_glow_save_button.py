@@ -8,6 +8,20 @@ from celluniverse_napari_app.glow_save_button import GlowSaveButton
 
 
 class GlowSaveButtonTests(unittest.TestCase):
+    def test_overwrite_palette_has_green_light_without_changing_default_button(self):
+        other = GlowSaveButton("Overwrite & Rename", glow_colors=("#a855f7", "#6bff45"))
+        other.resize(280, 54)
+        other.setMotionEnabled(False)
+        other.show()
+        self.app.processEvents()
+        image = other.grab().toImage()
+        green = sum(image.pixelColor(x, y).green() > image.pixelColor(x, y).red() + 35
+                    and image.pixelColor(x, y).green() > image.pixelColor(x, y).blue() + 35
+                    for y in range(image.height()) for x in range(image.width()))
+        self.assertGreater(green, 100)
+        self.assertEqual(self.button._glow_colors, ("#a855f7", "#fda4af"))
+        other.close()
+        other.deleteLater()
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

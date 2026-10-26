@@ -23683,11 +23683,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fields, records = self._merged_lineage_records(indices)
         if target is None:
             target = self._lineage_component_save_path(indices, primary) if merged else primary
-        elif target.parent != primary.parent or (not merged and len(indices) != 1 and target != primary):
-            raise ValueError("An overwrite must use the original source folder and its frame range filename.")
+        elif target.parent != primary.parent:
+            raise ValueError("An overwrite must use the original source folder. Use Save New for a different folder.")
         rename_source = target != primary
         renamed = None
-        if self._gt_sync_roots() or (rename_source and len(indices) == 1):
+        if self._gt_sync_roots() or (rename_source and not merged):
             if rename_source and target.exists():
                 raise FileExistsError(f"Save target already exists: {target}")
             if rename_source:
@@ -23696,8 +23696,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                                      removals=(primary,) if rename_source else (), expected=originals)
             renamed = target if rename_source else None
         else:
-            self._commit_legacy_gt_component(primary, target, merged, fields, records, originals)
-            renamed = target if merged else None
+            self._commit_legacy_gt_component(primary, target, rename_source, fields, records, originals)
+            renamed = target if rename_source else None
         changed = sum(cell.source_csv_row >= 0 for cell in modified if cell.frame in {
             _frame_number_from_path(self.volume_paths[i], i) for i in indices})
         added = sum(cell is not None and old is None for _row, cell, old in records)
