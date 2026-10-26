@@ -1025,8 +1025,9 @@ class GlassTitleLabel(QtWidgets.QLabel):
 
 
 class CellUniverseLocalApp(QtWidgets.QMainWindow):
-    def __init__(self, workspace_number: int | None = None) -> None:
+    def __init__(self, workspace_number: int | None = None, *, startup_progress=None) -> None:
         super().__init__()
+        progress = startup_progress if startup_progress is not None else lambda *_: None
         # Extra windows are the same application, not a stripped down editor.
         # They used to be a bare InitialStateBuilder with no navigation, so
         # reaching another dataset meant dragging a TIFF in by hand.
@@ -1058,6 +1059,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._top_native_glass_install_pending = False
         self._effective_theme_name = ""
         self._page_glass = PageGlassController(self)
+        progress(36, "Preparing navigation")
         self._build_appearance_bar()
         self.pages = QtWidgets.QStackedWidget()
         self.page_keys: dict[str, int] = {}
@@ -1069,11 +1071,13 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             "video": VideoExportPanel,
         }
         self._add_page("home", HomePage(self.open_page, self.settings))
+        progress(48, "Preparing the cell editor")
         # Build the main scientific workspace while the startup splash is still
         # covering the window. The Initializer itself stays hidden and Napari is
         # still created only after data is opened, but page navigation no longer
         # pays the full widget construction cost.
         self._add_page("initializer", self._build_initializer_panel())
+        progress(85, "Applying your appearance")
         self.workspace_surface = SharedWorkspaceSurface(self.pages)
         self.setCentralWidget(self.workspace_surface)
         self._appearance_poll_timer = QtCore.QTimer(self)
@@ -1083,6 +1087,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._activity_monitor.activityChanged.connect(self._synchronize_appearance_polling)
         self._apply_selected_theme(force=True)
         self.open_page("home")
+        progress(94, "Workspace ready")
 
     def _add_page(self, key: str, widget: QtWidgets.QWidget) -> None:
         self.page_keys[key] = self.pages.addWidget(widget)

@@ -467,6 +467,16 @@ celluniverse-review review --frame 168 --run "/Volumes/T9/🦠Cell Universe/🟣
 
 ### macOS builds and the Dock
 
+Startup uses the supplied `Cell Universe Studio` glass title and particle background.
+The artwork layers stay unchanged; Qt clips live purple and green liquid, waves and
+bubbles to the title's alpha silhouette. Progress represents completed initialization
+stages, not an estimate of elapsed or remaining time. Only the displayed main window
+entering its event loop can complete the fill to 100%. The presentation runs in a
+separate process so loading Napari cannot freeze its animation; parent failure also
+closes that presentation. Minimal appearance uses a plain title and progress bar.
+Both local and standalone launchers use the same renderer and packaged assets.
+This startup title does not rename the application bundle, Dock identity or user data.
+
 The installed app has one stable path: `Dist/Cell Genesis Studio.app`. Keep this
 app pinned in the Dock, not an app from `output/builds`.
 

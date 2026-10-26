@@ -241,6 +241,7 @@ def _gui_self_test(output_parent: Path) -> dict:
     from celluniverse_napari_app.theme_acceptance import popup_paint_acceptance
     from celluniverse_napari_app.auto_lineage import propose_lineage
     from celluniverse_napari_app.auto_lineage_dialog import AutoLineageDialog
+    from celluniverse_napari_app.startup_splash import StartupSplash
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
@@ -253,6 +254,16 @@ def _gui_self_test(output_parent: Path) -> dict:
     viewer = None
     widgets = []
     try:
+        startup = StartupSplash(style="fancy", theme="dark")
+        widgets.append(startup)
+        if startup.asset_error:
+            raise RuntimeError(startup.asset_error)
+        startup_image = QtGui.QImage(960, 540, QtGui.QImage.Format_ARGB32)
+        startup_painter = QtGui.QPainter(startup_image)
+        startup._paint_scene(startup_painter, QtCore.QRectF(0, 0, 960, 540), 50, 1.0)
+        startup_painter.end()
+        if not startup_image.save(str(output_parent / "startup_artwork_probe.png")):
+            raise RuntimeError("Could not paint bundled startup artwork")
         seed = SimpleNamespace(name="founder", source_node_id="founder", source_parent_id="",
                                lineage_root_id="founder", lineage_color_rgb=(.2, .8, .4),
                                cell_labels=("founder label",), x=4., y=4., z=2., a=3., b=2., c=2.)
@@ -435,6 +446,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "gallery_glow": "native gradient rim and hover painted; card input and pause passed",
                 "visual_styles": "Fancy and Minimal painted in dark and light; controls and progress preserved",
                 "popup_contrast": popup_contrast,
+                "startup_artwork": "Both supplied PNG layers decoded; native liquid and glass painted",
                 "automatic_lineage": "Synthetic candidate preserved inputs, founder identity and labels; controls painted",
                 "lineage_creator": "Independent page imported and painted; recovery workspace isolated",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
@@ -478,9 +490,13 @@ def run_gui_self_test(arguments: list[str]) -> int:
 
 def main() -> int:
     multiprocessing.freeze_support()
+    args = sys.argv[1:]
+    if args and args[0] == "--studio-startup-screen":
+        # This tiny GUI helper must not import algorithms or initialize Napari.
+        from celluniverse_napari_app.startup_splash import run_splash_process
+        return int(run_splash_process(args[1:]))
     root = algorithm_root()
     configure_frozen_environment(root)
-    args = sys.argv[1:]
     if args and args[0] == "--studio-dataset-read-test":
         from celluniverse_napari_app.dataset_acceptance import run_dataset_read_test
         return run_dataset_read_test(args)

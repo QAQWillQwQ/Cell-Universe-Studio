@@ -1,0 +1,8 @@
+{
+  "origin": "User-supplied transparent UI.png and UI_Background.png on 2026-10-25",
+  "composition": "Original PNG bytes preserved. Native Qt liquid uses alpha silhouette inset, moving waves, currents, bubbles and source reflections. No flattened progress frames.",
+  "files": {
+    "background.png": "4ddfba3da1ec85ab7b85b4b2d8eebef9d44af76e765aeecd5a8d494b5f2b2c7b",
+    "glass_title.png": "700471fd658a0430ce69c46da9b7dc3132983908bfc585525b24fd06dfc75769"
+  }
+}

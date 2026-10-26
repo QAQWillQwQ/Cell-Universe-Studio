@@ -1,0 +1,40 @@
+{
+  "schema": "studio_glass_startup_v1",
+  "date": "2026-10-25",
+  "status": "installed",
+  "mode": "local",
+  "target": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+  "artwork": {
+    "origin": "User-supplied transparent UI.png and UI_Background.png on 2026-10-25",
+    "composition": "Original PNG bytes preserved. Native Qt liquid uses alpha silhouette inset, moving waves, currents, bubbles and source reflections. No flattened progress frames.",
+    "files": {
+      "background.png": "4ddfba3da1ec85ab7b85b4b2d8eebef9d44af76e765aeecd5a8d494b5f2b2c7b",
+      "glass_title.png": "700471fd658a0430ce69c46da9b7dc3132983908bfc585525b24fd06dfc75769"
+    }
+  },
+  "implementation": "One transparent title and one background, live Qt waves and bubbles clipped by title alpha, source highlights composited over liquid. Independent presentation process; real startup milestone reports; 100 reserved for window readiness.",
+  "validation": {
+    "unique_tests_passed": 25,
+    "evidence": [
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_glass_20261025/integration_tests.xml",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_glass_20261025/splash_acceptance_isolated.xml",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_glass_20261025/splash_lifecycle_recheck.xml"
+    ],
+    "repair": "Qt SplashScreen close does not imply process quit. Explicit closed signal now stops only the owned helper event loop; failed lifecycle cases passed on focused rerun.",
+    "packaged_dispatch": {
+      "status": "passed",
+      "seconds": 2.1530611670004873,
+      "exit_code": 0,
+      "stderr": "",
+      "scope": "actual candidate executable dispatched startup helper, loaded both assets, accepted completion and exited; offscreen"
+    },
+    "candidate_and_installed_runtime_gui_checks": "passed",
+    "wall_seconds_excluding_parallel_overlap": 78.38435212500113,
+    "timing_scope": "Automated checks including failed plugin setup and EOF diagnosis.17 integration tests overlapped the33.42s rendering run. Artwork previews are separate deliverable rendering.",
+    "scope": "Alpha containment and letter counters, both rows fill, live motion, progress completion, Minimal dark/light contrast, entry parity, helper EOF, package assets/signature/source identity. Offscreen Qt rendering, no live native screen or fresh standalone binary tested."
+  },
+  "build_install_seconds_excluding_checks": 10.13721329100008,
+  "preview": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_glass_20261025/startup_animation_preview.mp4",
+  "build_output": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261025_glass_startup",
+  "preserved": "No GT, datasets, preferences or recovery drafts were changed."
+}

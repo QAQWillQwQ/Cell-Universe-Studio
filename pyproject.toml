@@ -51,6 +51,8 @@ celluniverse_napari_app = [
   "napari.yaml",
   "resources/*.png",
   "resources/*.svg",
+  "resources/startup/*.png",
+  "resources/startup/*.json",
   "resources/notices/*.txt",
   "resources/loader/*.html",
   "resources/loader/*.json",

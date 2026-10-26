@@ -125,33 +125,13 @@ def configure_application(
         app.setWindowIcon(rounded_dock_icon(icon_path))
 
 
-def create_startup_splash(icon_path: Path | None) -> QtWidgets.QSplashScreen | None:
-    if icon_path is None:
-        return None
-    pixmap = QtGui.QPixmap(str(icon_path))
-    if pixmap.isNull():
-        return None
-    pixmap = pixmap.scaled(
-        SPLASH_SIZE,
-        SPLASH_SIZE,
-        QtCore.Qt.KeepAspectRatio,
-        QtCore.Qt.SmoothTransformation,
-    )
-    splash = QtWidgets.QSplashScreen(
-        pixmap,
-        QtCore.Qt.WindowStaysOnTopHint | QtCore.Qt.FramelessWindowHint,
-    )
-    splash.setWindowIcon(QtGui.QIcon(str(icon_path)))
-    # Preserve the startup icon and the 240 px splash contract. Only its lower
-    # half carries a compact busy visual, with no invented startup percentage.
-    from .loading_indicators import LoadingIndicator
+def create_startup_splash(icon_path: Path | None) -> QtWidgets.QWidget:
+    """Preview factory; normal startup renders in an independent helper."""
+    from .startup_splash import StartupSplash
 
-    splash.loading_indicator = LoadingIndicator(splash, compact=True)
-    splash.loading_indicator.setFixedSize(160, 108)
-    splash.loading_indicator.move((pixmap.width() - 160) // 2, max(0, pixmap.height() - 112))
-    splash.loading_indicator.setRange(0, 0)
-    splash.loading_indicator.setAccessibleName("Opening Cell Genesis Studio")
-    splash.loading_indicator.setBusy(True)
+    splash = StartupSplash()
+    if icon_path is not None:
+        splash.setWindowIcon(QtGui.QIcon(str(icon_path)))
     return splash
 
 
@@ -183,30 +163,40 @@ def run_app() -> int:
     settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
     apply_visual_style(app, settings.value(VISUAL_STYLE_SETTING, "fancy"))
 
-    splash = None if workspace_number is not None else create_startup_splash(icon_path)
-    if splash is not None:
-        splash.show()
-        app.processEvents()
+    from .startup_process import StartupProcess
+    splash = None if workspace_number is not None else StartupProcess(
+        style=str(settings.value(VISUAL_STYLE_SETTING, "fancy")),
+        theme=str(settings.value("appearance/mode", "system")),
+    )
+    progress = splash.set_progress if splash is not None else lambda *_: None
+    try:
+        progress(8, "Loading the workspace")
+        # Native Qt and Napari initialization stays on this GUI thread. Only
+        # presentation runs separately, so expensive imports cannot freeze it.
+        from .local_app import CellUniverseLocalApp
+        from .dialog_glass import install_dialog_glass
+        from .theme import apply_theme
+        from .workspace_process import register_workspace_process, release_workspace_process
 
-    # Keep the large Napari application imports after the splash is visible.
-    # These imports still run on the GUI thread; the busy visual can pause
-    # while Python imports or native initialization occupy that thread.
-    from .local_app import CellUniverseLocalApp
-    from .dialog_glass import install_dialog_glass
-    from .theme import apply_theme
-    from .workspace_process import register_workspace_process, release_workspace_process
-
-    apply_theme(app, "dark")
-    install_dialog_glass(app)
-    # Same window class either way. An extra workspace differs only by its
-    # number, which gives it its own draft state and Dock identity.
-    window = CellUniverseLocalApp(workspace_number=workspace_number)
-    if workspace_number is not None:
-        register_workspace_process(workspace_number)
-    window.show()
-    if splash is not None:
-        splash.finish(window)
-        splash.deleteLater()
+        progress(28, "Preparing the interface")
+        apply_theme(app, "dark")
+        install_dialog_glass(app)
+        # The percentages are completed startup milestones, not elapsed-time
+        # guesses; only a ready, displayed main window completes the sequence.
+        window = CellUniverseLocalApp(
+            workspace_number=workspace_number, startup_progress=progress,
+        )
+        if workspace_number is not None:
+            register_workspace_process(workspace_number)
+        progress(97, "Opening Studio")
+        window.show()
+        if splash is not None:
+            QtCore.QTimer.singleShot(0, splash.complete)
+            app.aboutToQuit.connect(splash.abort)
+    except BaseException:
+        if splash is not None:
+            splash.abort()
+        raise
     # Studio owns this Qt event loop. Restore our hooks if a lazy GUI import
     # installed its own while the first viewer/window was being constructed.
     install_runtime_diagnostics(app)

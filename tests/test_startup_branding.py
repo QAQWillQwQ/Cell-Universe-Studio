@@ -10,7 +10,6 @@ from PyQt5 import QtCore, QtWidgets
 
 from celluniverse_napari_app.bootstrap import (
     APP_NAME,
-    SPLASH_SIZE,
     application_icon_path,
     configure_application,
     create_startup_splash,
@@ -28,7 +27,7 @@ class StartupBrandingTests(unittest.TestCase):
         self.assertEqual(icon_path.name, "CellGenesisStudio.png")
         self.assertGreater(icon_path.stat().st_size, 100_000)
 
-    def test_application_and_splash_use_the_same_icon(self) -> None:
+    def test_application_identity_is_kept_with_the_new_wide_splash(self) -> None:
         icon_path = application_icon_path()
         configure_application(self.app, icon_path)
         splash = create_startup_splash(icon_path)
@@ -36,11 +35,13 @@ class StartupBrandingTests(unittest.TestCase):
             self.assertEqual(self.app.applicationName(), APP_NAME)
             self.assertFalse(self.app.windowIcon().isNull())
             self.assertIsNotNone(splash)
-            self.assertFalse(splash.pixmap().isNull())
-            self.assertEqual(splash.pixmap().size(), QtCore.QSize(SPLASH_SIZE, SPLASH_SIZE))
+            self.assertFalse(splash.windowIcon().isNull())
+            self.assertGreater(splash.width(), splash.height())
+            self.assertFalse(splash.grab().isNull())
         finally:
             if splash is not None:
                 splash.close()
+                splash.deleteLater()
 
     def test_build_script_requires_a_complete_mac_icon(self) -> None:
         script = (

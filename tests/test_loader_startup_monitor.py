@@ -11,7 +11,7 @@ from qtpy import QtCore, QtWidgets
 
 from celluniverse_napari_app import algorithm_monitor as module
 from celluniverse_napari_app.algorithm_monitor import AlgorithmMonitor
-from celluniverse_napari_app.bootstrap import SPLASH_SIZE, application_icon_path, create_startup_splash
+from celluniverse_napari_app.bootstrap import application_icon_path, create_startup_splash
 
 
 class StartupMonitorLoaderTests(unittest.TestCase):
@@ -30,21 +30,21 @@ class StartupMonitorLoaderTests(unittest.TestCase):
         widget.close()
         widget.deleteLater()
 
-    def test_splash_keeps_original_240_icon_and_only_unknown_busy_progress(self):
+    def test_splash_uses_title_artwork_and_measured_startup_progress(self):
         splash = create_startup_splash(application_icon_path())
         self.addCleanup(self.dispose, splash)
-        self.assertIsInstance(splash, QtWidgets.QSplashScreen)
-        self.assertEqual(splash.pixmap().size(), QtCore.QSize(SPLASH_SIZE, SPLASH_SIZE))
-        self.assertEqual(splash.size(), QtCore.QSize(SPLASH_SIZE, SPLASH_SIZE))
+        self.assertIsInstance(splash, QtWidgets.QWidget)
+        self.assertGreater(splash.width(), splash.height())
         self.assertFalse(splash.windowIcon().isNull())
-        loader = splash.loading_indicator
-        self.assertIs(loader.parent(), splash)
-        self.assertTrue(splash.rect().contains(loader.geometry()))
-        self.assertEqual((loader.progress_bar.minimum(), loader.progress_bar.maximum()), (0, 0))
-        self.assertFalse(loader.isHidden())
+        self.assertEqual(splash.progress, 0)
+        splash.set_progress(40, "Preparing workspace")
+        self.assertEqual(splash.progress, 40)
+        self.assertFalse(hasattr(splash, "loading_indicator"))
 
-    def test_missing_icon_still_skips_splash_instead_of_creating_empty_window(self):
-        self.assertIsNone(create_startup_splash(None))
+    def test_title_splash_does_not_depend_on_the_dock_icon(self):
+        splash = create_startup_splash(None)
+        self.addCleanup(self.dispose, splash)
+        self.assertFalse(splash.grab().isNull())
 
     def monitor(self):
         monitor = AlgorithmMonitor()
