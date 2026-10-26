@@ -7,6 +7,7 @@ The older, opaque particle composition remains intact in startup_splash.py.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import math
 import os
@@ -316,6 +317,39 @@ class StartupSplash(QtWidgets.QWidget):
         painter.drawRoundedRect(QtCore.QRectF(track.left(), track.top(), track.width() * progress / 100, 8), 4, 4)
 
 
+def _mac_accessory_application(app):
+    """Allow helper windows without registering a second Dock application.
+
+    Qt's foreground-transform opt-out alone can leave a Python worker with the
+    Prohibited activation policy. Accessory explicitly permits visible windows.
+    This is called only in the dedicated startup process, never the editor.
+    """
+    if sys.platform != "darwin" or app.platformName().lower() != "cocoa":
+        return None
+    objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+    objc.objc_getClass.argtypes = [ctypes.c_char_p]
+    objc.objc_getClass.restype = ctypes.c_void_p
+    objc.sel_registerName.argtypes = [ctypes.c_char_p]
+    objc.sel_registerName.restype = ctypes.c_void_p
+    send = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(
+        ("objc_msgSend", objc))
+    set_policy = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long)(
+        ("objc_msgSend", objc))
+    application = send(objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
+    if not set_policy(application, objc.sel_registerName(b"setActivationPolicy:"), 1):
+        raise RuntimeError("macOS refused the startup accessory application policy")
+
+    def present(widget):
+        # Accessory applications do not activate. Order the splash explicitly,
+        # without stealing keyboard focus from the user's current application.
+        window = send(int(widget.winId()), objc.sel_registerName(b"window"))
+        if not window:
+            raise RuntimeError("Startup view has no native macOS window")
+        order_front = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+        order_front(window, objc.sel_registerName(b"orderFrontRegardless"))
+    return present
+
+
 def run_splash_process(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--studio-startup-screen", action="store_true")
@@ -327,6 +361,7 @@ def run_splash_process(arguments=None):
         # construction; setting it after showing the splash causes a Dock flash.
         os.environ["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([TITLE + " startup"])
+    present_native = _mac_accessory_application(app)
     app.setQuitOnLastWindowClosed(True)
     splash = StartupSplash(style=args.style, theme=args.theme)
     splash.closed.connect(app.quit)
@@ -364,6 +399,8 @@ def run_splash_process(arguments=None):
 
     reader = threading.Thread(target=read_input, name="studio-startup-input", daemon=True)
     splash.show()
+    if present_native is not None:
+        present_native(splash)
     reader.start()
     receiver = QtCore.QTimer(splash)
     receiver.setInterval(20)

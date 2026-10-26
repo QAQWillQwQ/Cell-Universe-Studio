@@ -125,3 +125,32 @@ def test_direct_helper_sets_dock_policy_before_creating_qapplication():
         application.side_effect = create_application
         with pytest.raises(RuntimeError, match="stop before creating a test window"):
             renderer.run_splash_process(["--style", "minimal"])
+
+
+def test_accessory_policy_precedes_window_and_presentation_follows_show():
+    from celluniverse_napari_app import startup_clear_glass as renderer
+    calls = []
+    app = Mock()
+    app.exec_.return_value = 0
+    splash = Mock(asset_error=None)
+    splash.show.side_effect = lambda: calls.append("show")
+
+    def configure(application):
+        assert application is app
+        calls.append("accessory")
+        return lambda widget: calls.append("present")
+
+    with patch.object(renderer.QtWidgets.QApplication, "instance", return_value=app), \
+         patch.object(renderer, "_mac_accessory_application", side_effect=configure), \
+         patch.object(renderer, "StartupSplash", return_value=splash), \
+         patch.object(renderer.threading, "Thread"), patch.object(renderer.QtCore, "QTimer"):
+        assert renderer.run_splash_process([]) == 0
+    assert calls == ["accessory", "show", "present"]
+    splash.closed.connect.assert_called_once_with(app.quit)
+
+
+def test_accessory_policy_does_not_call_appkit_on_other_platforms():
+    from celluniverse_napari_app import startup_clear_glass as renderer
+    with patch.object(sys, "platform", "darwin"), patch.object(renderer.ctypes, "CDLL") as load:
+        assert renderer._mac_accessory_application(Mock(platformName=lambda: "offscreen")) is None
+        load.assert_not_called()

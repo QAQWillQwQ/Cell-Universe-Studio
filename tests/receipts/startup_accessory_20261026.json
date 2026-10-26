@@ -1,0 +1,12 @@
+{
+  "installed": true,
+  "mode": "local",
+  "tests_passed": 16,
+  "pytest_seconds": 2.07,
+  "validation_wall_seconds": 44.682889540999994,
+  "construction_seconds": 13.48658091699997,
+  "change": "Explicit NSApplication accessory policy and orderFrontRegardless for startup helper only",
+  "native_desktop_visual_verified": false,
+  "limitation": "Cocoa desktop animation and Dock appearance still require visual verification",
+  "build_output": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261026_startup_accessory_retry"
+}
