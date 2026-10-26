@@ -33,6 +33,8 @@ class CsvSelection:
     scale_zyx: tuple[float, float, float] | None = None
     warnings: tuple[str, ...] = ()
     acquisition_hints: tuple[str, ...] = ()
+    anchor_confirmation_required: bool = False
+    trusted_prefix_confirmed: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,7 +55,7 @@ def _evidence(path):
     return evidence
 
 
-def inspect_csv_selection(paths) -> CsvSelection:
+def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None) -> CsvSelection:
     """Inventory selected GTs before any TIFF or viewer has been opened."""
     from .initial_state_tool import infer_tiff_frame_number, resolve_csv_columns
     selected = tuple(dict.fromkeys(Path(p).expanduser().resolve() for p in paths))
@@ -61,7 +63,7 @@ def inspect_csv_selection(paths) -> CsvSelection:
         raise ValueError("Choose one or more GT CSV files")
     frame_sources, by_source, evidence, images, names = {}, {}, set(), set(), set()
     protected, calibration, hints, declared_names = set(), [], set(), set()
-    hashes = {}
+    hashes, lineage_spans, unreviewed_all = {}, [], set()
     for source in selected:
         if source.suffix.casefold() != ".csv" or not source.is_file():
             raise ValueError(f"GT selection must be an existing CSV: {source}")
@@ -76,6 +78,7 @@ def inspect_csv_selection(paths) -> CsvSelection:
             raise ValueError(f"Empty CSV or duplicate headers: {source.name}")
         evidence.update(_evidence(source))
         source_frames, linked_frames, unreviewed_frames, track_metadata = set(), set(), set(), {}
+        has_relationship_metadata = False
         for index, row in enumerate(rows):
             if None in row or any(value is None for value in row.values()):
                 raise ValueError(f"Malformed CSV row in {source.name}, row {index + 2}")
@@ -126,6 +129,7 @@ def inspect_csv_selection(paths) -> CsvSelection:
             node = next((values[key] for key in ("nodeid", "trackid", "cellid", "id") if values.get(key)), "")
             parent = next((values[key] for key in ("parentid", "parenttrackid", "trackparentid", "motherid", "parentname", "predecessor", "parent") if values.get(key)), "")
             parent = parent if parent.casefold() not in {"", "-1", "none", "null", "nan", "no_parent", "noparent"} and parent != node else ""
+            has_relationship_metadata = has_relationship_metadata or manual or bool(parent)
             if (manual or parent) and not unreviewed:
                 linked_frames.add(frame)
             if node and not unreviewed:
@@ -142,6 +146,9 @@ def inspect_csv_selection(paths) -> CsvSelection:
         if overlap:
             raise ValueError("Overlapping CSV versions for frame(s) " + ", ".join(map(str, sorted(overlap))) + "; choose exactly one source per frame")
         by_source[source] = tuple(sorted(source_frames))
+        if has_relationship_metadata and len(source_frames) > 1:
+            lineage_spans.append(by_source[source])
+        unreviewed_all.update(unreviewed_frames)
         frame_sources.update({frame: source for frame in source_frames})
         for before, after in zip(by_source[source], by_source[source][1:]):
             if after != before + 1:
@@ -162,10 +169,31 @@ def inspect_csv_selection(paths) -> CsvSelection:
         protected.update(linked_frames - unreviewed_frames)
     frames = tuple(sorted(frame_sources))
     gaps = tuple(frame for frame in range(frames[0], frames[-1] + 1) if frame not in frame_sources)
+    standalone_frames = {span[0] for span in by_source.values() if len(span) == 1}
     anchor = frames[0]
-    while anchor + 1 in protected:
+    # A standalone segmentation CSV may retain a parent field from the model
+    # used to create it. It cannot establish a checked temporal prefix alone.
+    while anchor + 1 in protected and anchor + 1 not in standalone_frames:
         anchor += 1
-    if any(frame > anchor for frame in protected) and not gaps:
+    later_links = any(frame > anchor for frame in protected)
+    prefix_spans = [span for span in lineage_spans if span[0] == frames[0]
+                    and span == tuple(range(span[0], span[-1] + 1))]
+    suggested = max((span[-1] for span in prefix_spans), default=anchor)
+    stale_prefix = any(frame <= suggested for frame in unreviewed_all) and suggested > frames[0]
+    confirm_anchor = bool(prefix_spans and (later_links or stale_prefix))
+    confirmed = trusted_through_frame is not None
+    if confirmed:
+        if (isinstance(trusted_through_frame, bool) or not isinstance(trusted_through_frame, int)
+                or trusted_through_frame not in frames or gaps):
+            raise ValueError("Confirm an existing frame in a continuous CSV selection as the trusted prefix")
+        anchor = trusted_through_frame
+        confirm_anchor = False
+    elif confirm_anchor:
+        # A human may have reviewed an earlier generated CSV without clearing
+        # its old flags. Offer a concrete prefix choice, never infer approval
+        # from manualLineageLinked=1: older generated files used that flag too.
+        anchor = suggested
+    elif later_links and not gaps:
         raise ValueError("Existing lineage appears after unlinked frames. Select a continuous trusted prefix, followed by unlinked GT frames.")
     position = next((item.split(":")[1] for item in evidence if item.startswith("position:")), "")
     if position:
@@ -177,13 +205,16 @@ def inspect_csv_selection(paths) -> CsvSelection:
         provider = next((item.split(":", 1)[1] for item in sorted(evidence) if item.startswith("provider:")), "")
         label = reference or provider or "Dataset"
     warnings = []
+    if confirm_anchor:
+        warnings.append("Review markers or later links conflict with the selected lineage. Confirm the checked prefix before generating; all later connections will be inferred again.")
     scales = Counter(calibration)
     scale = scales.most_common(1)[0][0] if scales else None
     if len(scales) > 1:
         warnings.append("CSV voxel sizes vary; each row keeps its saved geometry and calibration.")
     ordered = tuple(sorted(selected, key=lambda path: (by_source[path][0], path.name)))
     return CsvSelection(ordered, frames, gaps, anchor, label, by_source, tuple(sorted(evidence)),
-                        tuple(sorted(names)), tuple(sorted(images)), hashes, scale, tuple(warnings), tuple(sorted(hints)))
+                        tuple(sorted(names)), tuple(sorted(images)), hashes, scale, tuple(warnings), tuple(sorted(hints)),
+                        confirm_anchor, confirmed)
 
 
 def assert_selection_unchanged(selection: CsvSelection) -> None:

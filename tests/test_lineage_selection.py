@@ -178,6 +178,33 @@ class LineageSelectionTests(unittest.TestCase):
         settings = Settings([DatasetRecord("custom", "My acquisition", str(folder))])
         self.assertEqual(resolve_tiffs(inspect_csv_selection([source]), settings)[0].source_path, folder)
 
+    def test_stale_prediction_flags_require_explicit_prefix_confirmation(self):
+        seed = self.csv("Pavac/Pos1/reviewed.csv", [1, 2], linked=True,
+                        autoLineageReviewStatus="not_reviewed", autoLineageStatus="needs_review")
+        later = self.csv("Pavac/Pos1/later.csv", [3], parentId="old_source_parent")
+        before = seed.read_bytes()
+        selection = inspect_csv_selection([seed, later])
+        self.assertEqual(selection.anchor_frame, 2)
+        self.assertTrue(selection.anchor_confirmation_required)
+        self.assertFalse(selection.trusted_prefix_confirmed)
+        confirmed = inspect_csv_selection([seed, later], trusted_through_frame=2)
+        self.assertEqual(confirmed.anchor_frame, 2)
+        self.assertTrue(confirmed.trusted_prefix_confirmed)
+        self.assertFalse(confirmed.anchor_confirmation_required)
+        self.assertEqual(seed.read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, "Confirm an existing frame"):
+            inspect_csv_selection([seed, later], trusted_through_frame=4)
+
+    def test_later_single_frame_parent_metadata_does_not_silently_extend_prefix(self):
+        seed = self.csv("Pavac/Pos1/seed.csv", [1, 2], linked=True)
+        later = self.csv("Pavac/Pos1/later.csv", [3], parentId="old_source_parent")
+        # A parent column in a standalone segmentation file is insufficient
+        # evidence that the user wants that relation preserved.
+        selection = inspect_csv_selection([seed, later])
+        self.assertEqual(selection.anchor_frame, 2)
+        self.assertTrue(selection.anchor_confirmation_required)
+        self.assertFalse(selection.trusted_prefix_confirmed)
+
 
 if __name__ == "__main__":
     unittest.main()

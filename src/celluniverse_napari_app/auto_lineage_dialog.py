@@ -81,8 +81,7 @@ class AutoLineageDialog(QtWidgets.QDialog):
 
     def __init__(self, editor, *, parent=None, embedded=False):
         super().__init__(parent or editor.window())
-        from .auto_lineage import LineageOptions
-        from .auto_lineage_evidence import ValleyOptions
+        from .fixed_geometry_lineage import FixedLineageOptions
 
         self.editor = editor
         self.embedded = embedded
@@ -93,6 +92,7 @@ class AutoLineageDialog(QtWidgets.QDialog):
         self.z_scale = editor.z_display_scale()
         self.dataset_name = editor._output_dataset_short_name()
         self.prepared = None
+        self.trusted_prefix_confirmed = False
         self.proposal = None
         self.exported = None
         self.reviewed_frames = set()
@@ -110,8 +110,8 @@ class AutoLineageDialog(QtWidgets.QDialog):
         self.resize(max(570, min(1000, bounds.width() - 60)), max(480, min(850, bounds.height() - 60)))
         outer = QtWidgets.QVBoxLayout(self)
         intro = QtWidgets.QLabel(
-            "Build candidates from trusted lineage + later GT CSVs. Original files and open cell edits stay unchanged.\n"
-            f"Dataset: {self.dataset_name}. CSV shapes are ellipsoids, not voxel masks. This is not a trained temporal ML model or verified GT.")
+            "Keep your checked cell shapes and existing lineage. Generate connections for the following frames, then review them in 3D.\n"
+            f"Dataset: {self.dataset_name}. New connections are predictions until you check them.")
         intro.setWordWrap(True)
         outer.addWidget(intro)
         self.tabs = QtWidgets.QTabWidget()
@@ -161,16 +161,30 @@ class AutoLineageDialog(QtWidgets.QDialog):
         settings_scroll.setWidgetResizable(True)
         settings_body = QtWidgets.QWidget()
         settings_layout = QtWidgets.QVBoxLayout(settings_body)
-        self.options_group, self.option_widgets = _option_form(LineageOptions, ("scale_zyx",))
+        model_note = QtWidgets.QLabel(
+            "Cell centers, sizes and orientations stay fixed. The linker compares continuation, paired division and unmatched cells together. "
+            "Earlier links supply movement and appearance statistics; every possible daughter pair remains available.")
+        model_note.setWordWrap(True)
+        settings_layout.addWidget(model_note)
+        self.options_group, self.option_widgets = _option_form(FixedLineageOptions, ("scale_zyx",))
+        self.options_group.setTitle("Computation and label settings")
         settings_layout.addWidget(self.options_group)
-        self.use_images = QtWidgets.QCheckBox("Use TIFF 3D bridge contrast as optional division evidence (slower)")
-        self.use_images.setToolTip("No image score is fabricated if TIFF is missing, flat or invalid. Geometry matching remains available and the missing evidence is logged.")
+        self.use_images = QtWidgets.QCheckBox("Use original 3D image texture to compare cells")
+        self.use_images.setChecked(True)
+        self.use_images.setToolTip(
+            "Compare brightness patterns throughout each cell's 3D neighborhood after allowing brightness gain and offset. "
+            "This supplies evidence about identity, not proof of a division. Turning this off uses geometry and earlier connections only.")
         settings_layout.addWidget(self.use_images)
-        self.valley_group, self.valley_widgets = _option_form(ValleyOptions)
-        self.valley_group.setTitle("Optional TIFF sampling parameters")
-        self.valley_group.setEnabled(False)
-        self.use_images.toggled.connect(self.valley_group.setEnabled)
-        settings_layout.addWidget(self.valley_group)
+        self.follow_abnormal_objects = QtWidgets.QCheckBox("Follow objects marked Abnormal Spheroid in the first selected frame")
+        self.follow_abnormal_objects.setChecked(True)
+        self.follow_abnormal_objects.setToolTip(
+            "Suggest the same label on matching observations throughout the sequence, including the existing prefix. "
+            "No cells are added, removed or resized. Existing connections and categories stay unchanged. "
+            "Stillness alone never labels an unmarked cell as abnormal. Suggested labels need review.")
+        settings_layout.addWidget(self.follow_abnormal_objects)
+        # Retain an empty recovery slot for older sessions, without presenting
+        # the unrelated legacy bridge thresholds as active model parameters.
+        self.valley_widgets = {}
         settings_layout.addStretch(1)
         settings_scroll.setWidget(settings_body)
         self.tabs.addTab(settings_scroll, "2. Parameters")
@@ -181,7 +195,8 @@ class AutoLineageDialog(QtWidgets.QDialog):
         self.result_summary.setWordWrap(True)
         result_layout.addWidget(self.result_summary)
         self.review_tree = QtWidgets.QTreeWidget()
-        self.review_tree.setHeaderLabels(("Frame pair / event", "Parent", "Children", "Cost", "Evidence and review"))
+        self.review_tree.setHeaderLabels(("Frame pair and event", "Parent", "Children", "Model cost", "Evidence and review"))
+        self.review_tree.headerItem().setToolTip(3, "Contribution to the joint assignment. Lower is preferred by this model; this is not a confidence percentage.")
         self.review_tree.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         self.review_tree.setColumnWidth(0, 180)
         self.review_tree.setColumnWidth(4, 380)
@@ -242,7 +257,7 @@ class AutoLineageDialog(QtWidgets.QDialog):
         self.timer.setInterval(100)
         self.timer.timeout.connect(self._update_elapsed)
         self.anchor.valueChanged.connect(self._invalidate_result)
-        for widget in (*self.option_widgets.values(), *self.valley_widgets.values(), self.use_images):
+        for widget in (*self.option_widgets.values(), *self.valley_widgets.values(), self.use_images, self.follow_abnormal_objects):
             signal = widget.toggled if isinstance(widget, QtWidgets.QCheckBox) else widget.valueChanged
             signal.connect(self._invalidate_result)
         if embedded:
@@ -254,7 +269,10 @@ class AutoLineageDialog(QtWidgets.QDialog):
 
     @property
     def running(self):
-        return self._thread is not None and self._thread.isRunning()
+        # A stopped worker still owns this slot until Qt delivers its finished
+        # event. Replacing it in that interval lets the old callback clear and
+        # delete the next job's live QThread.
+        return self._thread is not None
 
     def _append_log(self, message):
         stamp = time.monotonic() - self._started if self._started is not None else 0.
@@ -290,6 +308,7 @@ class AutoLineageDialog(QtWidgets.QDialog):
 
     def _invalidate_inputs(self):
         self.prepared = None
+        self.trusted_prefix_confirmed = False
         self.anchor.setEnabled(False)
         self.inventory.setText("Selection changed. Check frames again before generating.")
         self._invalidate_result()
@@ -337,11 +356,20 @@ class AutoLineageDialog(QtWidgets.QDialog):
         self._job.error.connect(self._failed)
         self._job.finished.connect(self._thread.quit)
         self._job.finished.connect(self._job.deleteLater)
-        self._thread.finished.connect(self._job_finished)
+        thread = self._thread
+        thread.finished.connect(lambda: self._finish_job_thread(thread))
         self._thread.start()
+
+    def _finish_job_thread(self, thread):
+        if self._thread is thread:
+            self._job_finished()
+        else:
+            thread.deleteLater()
 
     def _job_finished(self):
         thread = self._thread
+        if thread is None:
+            return
         self._thread = self._job = None
         thread.deleteLater()
         self._set_busy(False)
@@ -386,6 +414,10 @@ class AutoLineageDialog(QtWidgets.QDialog):
             self._failed("The trusted CSV contains no usable frames.")
             return
         anchor = max(seed_frames)
+        # In the standalone dialog the user selected this file with the
+        # explicit "Trusted lineage CSV" action. The Creator page separately
+        # confirms mixed historical review metadata before setting this flag.
+        self.trusted_prefix_confirmed = True
         later = [frame for frame, records in prepared.rows_by_frame.items()
                  if any(Path(record.source).resolve() != seed for record in records)]
         if not later or min(later) <= anchor:
@@ -409,37 +441,53 @@ class AutoLineageDialog(QtWidgets.QDialog):
             self.status.setText("Missing GT frames - fill every gap before generating")
             self._append_log("Blocked gaps: " + gap_text)
         else:
-            self.status.setText("Frames continuous. Review parameters, then generate a candidate.")
+            self.status.setText("Frames continuous. Ready to connect the following frames.")
             self._append_log(f"Inputs checked; seed through f{anchor}, extend to f{prepared.frames[-1]}")
 
     def generate(self):
-        from .auto_lineage import LineageOptions, propose_lineage
+        from .fixed_geometry_lineage import FixedLineageOptions, propose_lineage
         if self.prepared is None or self.prepared.gaps or getattr(self, "prepared_for_review_only", False):
             return
-        options = LineageOptions(scale_zyx=self.scale_zyx, **_values(self.option_widgets))
+        options = FixedLineageOptions(scale_zyx=self.scale_zyx, **_values(self.option_widgets))
         prepared, anchor = self.prepared, self.anchor.value()
+        trusted_prefix = self.trusted_prefix_confirmed
         self._invalidate_result()
         use_images = self.use_images.isChecked()
-        image_values = _values(self.valley_widgets)
+        follow_abnormal = self.follow_abnormal_objects.isChecked()
         self.tabs.setCurrentIndex(2)
-        self.status.setText("Building isolated lineage candidate...")
+        self.status.setText("Connecting cells; your checked 3D shapes stay fixed...")
         self.indicator.setRange(0, len(prepared.frames) - 1)
 
         def action(job):
-            evidence = None
+            volume_loader = None
             if use_images:
-                evidence = self._image_provider(image_values, job)
-            return propose_lineage(prepared.cells_by_frame, anchor_frame=anchor, options=options,
-                                   progress=job.progress.emit, cancelled=job.cancelled, image_evidence=evidence)
+                volume_loader = self._volume_loader(prepared, job)
+            proposal = propose_lineage(prepared.cells_by_frame, anchor_frame=anchor, options=options,
+                                      progress=job.progress.emit, cancelled=job.cancelled,
+                                      volume_loader=volume_loader, trusted_prefix=trusted_prefix)
+            if follow_abnormal:
+                from .seeded_object_annotations import annotate_seeded_objects
+                proposal = annotate_seeded_objects(proposal, prepared.cells_by_frame,
+                    volume_loader=volume_loader, options=options,
+                    progress=job.progress.emit, cancelled=job.cancelled)
+            return proposal
         self._start_job(action, self._candidate_ready)
 
-    def _image_provider(self, settings, job):
-        from .auto_lineage_evidence import ValleyOptions, TiffValleyEvidence
+    def _volume_loader(self, prepared, job):
+        from .auto_lineage import LineageCancelled
         from .initial_state_tool import read_volume
-        mapping = {frame: self.volume_paths[index] for frame, index in self.prepared.frame_indices.items()}
-        return TiffValleyEvidence(lambda frame: read_volume(mapping[frame]), scale_zyx=self.scale_zyx,
-                                 options=ValleyOptions(**settings), cancelled=job.cancelled,
-                                 log=lambda message: job.progress.emit(0, 0, 0, 1, message))
+        mapping = {frame: self.volume_paths[index] for frame, index in prepared.frame_indices.items()}
+
+        def load(frame):
+            if job.cancelled():
+                raise LineageCancelled("Cancelled before reading the next image")
+            job.progress.emit(0, 0, 0, 1, f"Reading frame {frame} for 3D appearance evidence")
+            volume = read_volume(mapping[frame])
+            if job.cancelled():
+                raise LineageCancelled("Cancelled after reading the current image")
+            return volume
+
+        return load
 
     def _candidate_ready(self, proposal):
         self.proposal = proposal
@@ -458,7 +506,10 @@ class AutoLineageDialog(QtWidgets.QDialog):
             text = event.reason
             if event.review_required:
                 text = "Needs review: " + text
-            item = QtWidgets.QTreeWidgetItem((event.kind, event.parent, ", ".join(event.children), f"{event.score:.3f}", text))
+            event_name = {"continuation": "Same cell", "division": "Proposed division",
+                          "birth": "No parent selected", "death": "No child selected",
+                          "ambiguous": "Connection uncertain"}.get(event.kind, event.kind)
+            item = QtWidgets.QTreeWidgetItem((event_name, event.parent, ", ".join(event.children), f"{event.score:.3f}", text))
             item.setToolTip(4, str(event.evidence))
             grouped[key].addChild(item)
         if self.review_tree.topLevelItemCount():
@@ -468,7 +519,14 @@ class AutoLineageDialog(QtWidgets.QDialog):
         self.result_summary.setText(f"Candidate ready: {divisions} division events; {unresolved} unmatched or ambiguous events. "
                                     "All observations retained. Costs are not probabilities. Export a new CSV, then review every transition.")
         self.status.setText("Candidate completed - human visual acceptance required")
-        self._append_log(str(proposal.summary))
+        self._append_log(
+            f"Finished {proposal.summary.get('transitions', len(grouped))} frame pairs. "
+            f"{divisions} proposed divisions; {unresolved} unmatched or uncertain events. "
+            "All input shapes retained; new links still need your review.")
+        annotations = proposal.summary.get("object_annotations", {})
+        if annotations.get("changes"):
+            self._append_log(f"Suggested Abnormal Spheroid labels on {len(annotations['changes'])} observations. "
+                             "Check these markers too; existing shapes and connections were kept.")
         self.export_button.setEnabled(True)
         self.next_button.setEnabled(True)
         if self.embedded:

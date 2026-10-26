@@ -253,8 +253,9 @@ def load_selection(
     return prepared
 
 
-_LINEAGE_FIELDS = ("name", "nodeId", "parentId", "lineageRoot", "lineageColor", "manualLineageLinked")
+_LINEAGE_FIELDS = ("name", "nodeId", "parentId", "lineageRoot", "lineageColor", "lineageColorMode", "manualLineageLinked")
 _PROPOSAL_FIELDS = ("autoLineageStatus", "autoLineageEvidence", "autoLineageSource", "autoLineageReviewStatus")
+_OBJECT_LABEL_FIELDS = ("autoObjectLabelStatus", "autoObjectLabelEvidence")
 _GEOMETRY_ATTRS = ("frame", "x", "y", "z", "a", "b", "c", "theta_x", "theta_y", "theta_z")
 
 
@@ -383,8 +384,28 @@ def export_proposal(prepared: PreparedLineageInput, proposal: Any, destination: 
     if not reviewed.issubset(prepared.frames):
         raise ValueError("Reviewed frames are not in this proposal")
     events = list(proposal.events)
+    annotation_report = getattr(proposal, "summary", {}).get("object_annotations", {})
+    annotation_changes = {}
+    for change in annotation_report.get("changes", ()):
+        frame, index = change.get("frame"), change.get("cell_index")
+        if (not isinstance(frame, int) or isinstance(frame, bool) or frame not in cells
+                or not isinstance(index, int) or isinstance(index, bool)
+                or not 0 <= index < len(cells[frame])
+                or change.get("added_labels") != ["Abnormal Spheroid"]):
+            raise ValueError("Invalid object annotation change; only recorded Abnormal Spheroid additions are allowed")
+        if (frame, index) in annotation_changes:
+            raise ValueError("Duplicate object annotation change")
+        seed_frame, seed_node = change.get("seed_frame"), change.get("seed_node_id")
+        if (not isinstance(seed_frame, int) or isinstance(seed_frame, bool)
+                or seed_frame not in prepared.cells_by_frame or seed_frame > frame
+                or not any((getattr(seed, "source_node_id", "") or seed.name) == seed_node
+                           and any(str(label).strip().casefold() == "abnormal spheroid" for label in seed.cell_labels)
+                           for seed in prepared.cells_by_frame[seed_frame])):
+            raise ValueError("Object annotation must refer to an explicitly marked source object")
+        annotation_changes[frame, index] = change
     rows: list[dict[str, str]] = []
-    fields = list(dict.fromkeys((*prepared.fieldnames, *_LINEAGE_FIELDS, *_PROPOSAL_FIELDS, "cellLabels")))
+    fields = list(dict.fromkeys((*prepared.fieldnames, *_LINEAGE_FIELDS, *_PROPOSAL_FIELDS, "cellLabels",
+                                *(_OBJECT_LABEL_FIELDS if annotation_changes else ()))))
     for frame in prepared.frames:
         if len(cells[frame]) != len(prepared.cells_by_frame[frame]):
             raise ValueError(f"Proposal changed the number of original shapes in frame {frame}")
@@ -392,18 +413,31 @@ def export_proposal(prepared: PreparedLineageInput, proposal: Any, destination: 
             if any(getattr(cell, key) != getattr(original, key) for key in _GEOMETRY_ATTRS):
                 raise ValueError(f"Proposal changed original geometry in frame {frame}, cell {index + 1}")
             row = dict(source_row.values)
+            annotation = annotation_changes.get((frame, index))
+            if annotation is not None:
+                before_labels = set(original.cell_labels)
+                after_labels = set(cell.cell_labels)
+                if ("Abnormal Spheroid" in before_labels or "Abnormal Spheroid" not in after_labels
+                        or not before_labels.issubset(after_labels)):
+                    raise ValueError("Recorded object annotation does not match a new label addition")
+                if frame <= anchor and after_labels != before_labels | {"Abnormal Spheroid"}:
+                    raise ValueError("Object annotation must not rewrite other trusted prefix labels")
+            elif frame <= anchor and tuple(cell.cell_labels) != tuple(original.cell_labels):
+                raise ValueError("Trusted prefix label changes require explicit object annotation evidence")
             if frame > anchor:
                 color = getattr(cell, "lineage_color_rgb", None)
                 rgb = "" if color is None else "#" + "".join(f"{max(0, min(255, round(float(v) * 255))):02x}" for v in color)
                 assignments = {"name": cell.name, "nodeId": cell.source_node_id or cell.name,
                                "parentId": cell.source_parent_id, "lineageRoot": cell.lineage_root_id,
-                               "lineageColor": rgb, "manualLineageLinked": "1" if cell.manual_lineage_linked else "0"}
+                               "lineageColor": rgb, "lineageColorMode": getattr(cell, "lineage_color_mode", ""),
+                               "manualLineageLinked": "1" if cell.manual_lineage_linked else "0"}
                 # Keep aliases consistent so an existing legacy parser cannot
                 # prefer stale IDs over the canonical fields added below.
                 aliases = {"name": {"name", "cellname", "label"}, "nodeId": {"nodeid", "cellid", "trackid", "id"},
                            "parentId": {"parentid", "parenttrackid", "trackparentid", "motherid", "parentname", "predecessor", "parent"},
                            "lineageRoot": {"lineageroot", "lineagerootid", "lineageid", "lineage", "rootid", "roottrackid", "founderid", "founder", "familyid", "family"},
-                           "lineageColor": {"lineagecolor"}, "manualLineageLinked": {"manuallineagelinked"}}
+                           "lineageColor": {"lineagecolor"}, "lineageColorMode": {"lineagecolormode"},
+                           "manualLineageLinked": {"manuallineagelinked"}}
                 for canonical, value in assignments.items():
                     for key in tuple(row):
                         if _key(key) in aliases[canonical]:
@@ -420,6 +454,15 @@ def export_proposal(prepared: PreparedLineageInput, proposal: Any, destination: 
                 row["autoLineageEvidence"] = json.dumps(_json_value(matched), ensure_ascii=False, allow_nan=False, separators=(",", ":"))
                 row["autoLineageSource"] = f"{source_row.source.name}:row{source_row.row_index + 2}"
                 row["autoLineageReviewStatus"] = "human_checked" if frame in reviewed else "not_reviewed"
+            if annotation is not None:
+                label_text = json.dumps(list(cell.cell_labels), ensure_ascii=False)
+                for key in tuple(row):
+                    if _key(key) == "celllabels":
+                        row[key] = label_text
+                row["cellLabels"] = label_text
+                row["autoObjectLabelStatus"] = "needs_review"
+                row["autoObjectLabelEvidence"] = json.dumps(_json_value(annotation), ensure_ascii=False,
+                                                             allow_nan=False, separators=(",", ":"))
             rows.append(row)
     buffer = io.StringIO(newline="")
     writer = csv.DictWriter(buffer, fieldnames=fields, lineterminator="\n")
@@ -435,7 +478,8 @@ def export_proposal(prepared: PreparedLineageInput, proposal: Any, destination: 
               "summary": _json_value(getattr(proposal, "summary", {})), "events": _json_value(events),
               "identity_evidence": list(prepared.identity_evidence), "scale_zyx": list(prepared.scale_zyx),
               "z_display_scale": prepared.z_display_scale, "geometry": "Original CSV geometry values preserved without rewriting",
-              "limitations": "Every proposed link needs human review; shape CSVs do not contain raw intensity dark valley evidence"}
+              "prefix_annotations": "Existing identities and links preserved. Only explicitly recorded abnormal object label additions may change prefix annotation fields; source CSVs stay unchanged.",
+              "limitations": "Every proposed link needs human review. Fixed input geometry is preserved, not independently validated. Image evidence, if used, is described in the algorithm summary; a low assignment cost is not proof of biological identity."}
     report_bytes = (json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
     staged_csv = _stage_bytes(target, csv_bytes)
     staged_report = None

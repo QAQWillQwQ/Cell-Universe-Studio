@@ -1,7 +1,7 @@
 """Independent lineage creation and editable, recoverable TIFF review workspace."""
 from __future__ import annotations
 
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import datetime
 import copy
 import json
@@ -26,6 +26,17 @@ def _save_json(path, value):
     if writer.write(encoded) != len(encoded) or not writer.commit():
         writer.cancelWriting()
         raise OSError(writer.errorString())
+
+
+def _proposal_options_from_report(report):
+    """Resume the recorded engine, including reviews made before this update."""
+    options = dict(report["parameters"])
+    options["scale_zyx"] = tuple(options["scale_zyx"])
+    if report.get("summary", {}).get("algorithm_id") == "fixed_geometry_main_v1":
+        from .fixed_geometry_lineage import FixedLineageOptions
+        return FixedLineageOptions(**options)
+    from .auto_lineage import LineageOptions
+    return LineageOptions(**options)
 
 
 class LineageWorkspaceEditor(InitialStateBuilder):
@@ -247,7 +258,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
         title = QtWidgets.QLabel("Lineage Creator")
         title.setStyleSheet("font-size:28px; font-weight:700; background:transparent;")
         card.addWidget(title)
-        subtitle = QtWidgets.QLabel("Connect your GT frames, then check the result in 3D.")
+        subtitle = QtWidgets.QLabel("Keep your checked 3D shapes. Build the missing lineage, then review it in two linked 3D views.")
         subtitle.setObjectName("MutedLabel")
         subtitle.setWordWrap(True)
         card.addWidget(subtitle)
@@ -263,11 +274,18 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self.selection_hint.setWordWrap(True)
         self.selection_hint.setObjectName("MutedLabel")
         card.addWidget(self.selection_hint)
+        self.method_hint = QtWidgets.QLabel(
+            "Centers, shapes and checked connections stay fixed. New connections need your review. "
+            "Marked abnormal object labels can also follow matched observations, including unlabeled rows in the earlier frames. "
+            "Source CSVs stay unchanged.")
+        self.method_hint.setWordWrap(True)
+        self.method_hint.setObjectName("MutedLabel")
+        card.addWidget(self.method_hint)
         self.file_list = QtWidgets.QTreeWidget()
         self.file_list.setHeaderLabels(("Frames", "GT CSV file"))
         self.file_list.setRootIsDecorated(False)
         self.file_list.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
-        self.file_list.setMinimumHeight(145)
+        self.file_list.setMinimumHeight(72)
         self.file_list.setMaximumHeight(190)
         self.file_list.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
         self.file_list.header().setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
@@ -277,6 +295,11 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self.selection_summary.setWordWrap(True)
         self.selection_summary.hide()
         card.addWidget(self.selection_summary)
+        self.confirm_prefix = QtWidgets.QCheckBox()
+        self.confirm_prefix.setToolTip("Use this only after checking the existing lineage. It does not mark new predictions as reviewed or change any source CSV.")
+        self.confirm_prefix.toggled.connect(self._confirm_prefix_changed)
+        self.confirm_prefix.hide()
+        card.addWidget(self.confirm_prefix)
         self.dataset_label = QtWidgets.QLabel()
         self.dataset_label.setWordWrap(True)
         self.dataset_label.setObjectName("MutedLabel")
@@ -287,7 +310,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self.locate_button.hide()
         card.addWidget(self.locate_button)
         self.advanced_button = QtWidgets.QToolButton()
-        self.advanced_button.setText("Advanced parameters")
+        self.advanced_button.setText("Image evidence and solver settings")
         self.advanced_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.advanced_button.setCheckable(True)
         self.advanced_button.setArrowType(QtCore.Qt.RightArrow)
@@ -334,10 +357,10 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self.pairs.hide()
         self.setup_button = QtWidgets.QPushButton("Back to files")
         self.setup_button.clicked.connect(lambda: self.show_mode(0))
-        self.review_summary = QtWidgets.QLabel("Lineage ready. Check each adjacent frame before saving.")
+        self.review_summary = QtWidgets.QLabel("Proposed lineage. Check each adjacent frame before saving.")
         self.review_summary.setWordWrap(True)
         self.two_views = QtWidgets.QPushButton("Return to 2 Sync Window")
-        self.two_views.clicked.connect(self.open_pair_review)
+        self.two_views.clicked.connect(lambda: self.open_pair_review())
         self.save_button = QtWidgets.QPushButton("Save Lineage...")
         self.save_button.clicked.connect(lambda: self.editor.show_save_confirmation(parent=self))
         review_row.addWidget(self.setup_button)
@@ -388,6 +411,9 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self._parameters.setMinimumHeight(240)
         self._parameters.setMaximumHeight(360)
         self.parameters_layout.addWidget(self._parameters)
+        # Removing a page from QTabWidget leaves it explicitly hidden. The
+        # outer host owns expansion now; its child must be shown to render.
+        self._parameters.show()
         self._flow.candidateReady.connect(self.accept_candidate)
         self._flow.pairRequested.connect(self.show_pair)
         self._flow.saveRequested.connect(lambda: self.editor.show_save_confirmation(parent=self))
@@ -400,10 +426,10 @@ class LineageCreatorPage(QtWidgets.QWidget):
         theme = current_theme()
         self.card.setStyleSheet(f"QFrame#LineageWorkflowCard {{ background:{theme.panel}; "
             f"border:1px solid {theme.border}; border-radius:14px; }}")
-        self.generate_button.setStyleSheet(f"QPushButton {{ background:{theme.accent}; color:white; "
+        self.generate_button.setStyleSheet(f"QPushButton {{ background:#087f8c; color:white; "
             f"font-weight:600; padding:10px 24px; border-radius:7px; }} "
             f"QPushButton:disabled {{ background:{theme.button}; color:{theme.faint}; }} "
-            f"QPushButton:hover:enabled {{ background:{theme.accent_hover}; }}")
+            "QPushButton:hover:enabled { background:#0994a3; }")
 
     def _toggle_parameters(self, opened):
         self.parameters_host.setVisible(opened)
@@ -427,6 +453,9 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self.file_list.hide()
         self.selection_summary.show()
         self.selection_summary.setText("Checking frame coverage and existing lineage...")
+        with QtCore.QSignalBlocker(self.confirm_prefix):
+            self.confirm_prefix.setChecked(False)
+        self.confirm_prefix.hide()
         self.dataset_label.hide()
         self.locate_button.hide()
         self.ready_hint.setText("Checking selected CSVs...")
@@ -444,12 +473,21 @@ class LineageCreatorPage(QtWidgets.QWidget):
             item = QtWidgets.QTreeWidgetItem((span, path.name))
             item.setToolTip(1, str(path))
             self.file_list.addTopLevelItem(item)
+        self.file_list.setFixedHeight(min(190, max(72,
+            self.file_list.header().sizeHint().height() + 26 * len(selection.paths) + 8)))
         self.file_list.show()
         self.selection_summary.show()
+        extension = (f"Infer connections from f{selection.anchor_frame} → f{selection.anchor_frame + 1}, "
+            f"through f{selection.frames[-1]}." if selection.anchor_frame < selection.frames[-1]
+            else "No later unlinked frames selected.")
+        prefix_text = (f"Existing lineage found through f{selection.anchor_frame}." if selection.anchor_confirmation_required
+                       else f"Preserve trusted lineage through f{selection.anchor_frame}.")
         self.selection_summary.setText(f"{selection.dataset_name} · {len(selection.frames)} frames · {len(selection.paths)} files\n"
-            f"Keep existing lineage through f{selection.anchor_frame}; build through f{selection.frames[-1]}.")
+            f"{prefix_text} {extension}")
         if selection.warnings:
             self.selection_summary.setText(self.selection_summary.text() + "\n" + "\n".join(selection.warnings))
+        self.confirm_prefix.setText(f"I checked the lineage through f{selection.anchor_frame}. Keep these connections.")
+        self.confirm_prefix.setVisible(selection.anchor_confirmation_required)
         source = self.initializer() if callable(self.initializer) else self.initializer
         try:
             self._matches = resolve_tiffs(selection, self._settings, known_editors=(source, self.editor))
@@ -457,6 +495,11 @@ class LineageCreatorPage(QtWidgets.QWidget):
             self._matches = ()
             self.flow._append_log("Automatic image matching: " + str(exc))
         self._show_dataset_match()
+        self._update_actions()
+
+    def _confirm_prefix_changed(self, checked):
+        if self._selection is not None and self._selection.anchor_confirmation_required:
+            self._selection = replace(self._selection, trusted_prefix_confirmed=bool(checked))
         self._update_actions()
 
     def _show_dataset_match(self):
@@ -496,7 +539,10 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self.choose_button.setEnabled(not busy)
         self.advanced_button.setEnabled(not busy)
         self.locate_button.setEnabled(not busy)
-        valid = self._selection is not None and not self._selection.gaps and len(self._matches) == 1
+        self.confirm_prefix.setEnabled(not busy)
+        valid = (self._selection is not None and not self._selection.gaps and len(self._matches) == 1
+                 and self._selection.anchor_frame < self._selection.frames[-1]
+                 and (not self._selection.anchor_confirmation_required or self._selection.trusted_prefix_confirmed))
         self.generate_button.setEnabled(bool(valid and not busy))
         if busy:
             return
@@ -504,13 +550,20 @@ class LineageCreatorPage(QtWidgets.QWidget):
             return
         if self._selection.gaps:
             self.ready_hint.setText("Missing GT frames: " + ", ".join(map(str, self._selection.gaps)) + ". Select a complete sequence to continue.")
+        elif self._selection.anchor_frame == self._selection.frames[-1]:
+            self.ready_hint.setText("Existing lineage already covers every selected frame. Include later GT CSVs to build new connections.")
+        elif self._selection.anchor_confirmation_required and not self._selection.trusted_prefix_confirmed:
+            self.ready_hint.setText("Confirm which existing lineage you have checked before continuing.")
         elif len(self._matches) != 1:
             self.ready_hint.setText("Choose the matching image data to continue.")
         else:
-            self.ready_hint.setText("All frames are continuous. Ready to generate.")
+            self.ready_hint.setText("Continuous frames and matching images found. Ready to connect cells.")
 
     def generate_lineage(self):
-        if self._building or self.flow.running or self._selection is None or self._selection.gaps or len(self._matches) != 1:
+        if (self._building or self.flow.running or self._selection is None or self._selection.gaps
+                or len(self._matches) != 1 or self._selection.anchor_frame == self._selection.frames[-1]):
+            return
+        if self._selection.anchor_confirmation_required and not self._selection.trusted_prefix_confirmed:
             return
         if self.editor._has_unsaved_initializer_changes():
             QtWidgets.QMessageBox.information(self, "Save your review first", "Save the current edited lineage before generating another result.")
@@ -582,6 +635,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
             self._job_failed("GT frames changed or are missing: " + ", ".join(map(str, prepared.gaps)))
             return
         self.flow.prepared = prepared
+        self.flow.trusted_prefix_confirmed = self._selection.trusted_prefix_confirmed
         self.flow.prepared_for_review_only = False
         with QtCore.QSignalBlocker(self.flow.anchor):
             self.flow.anchor.setRange(self._selection.anchor_frame, self._selection.anchor_frame)
@@ -720,7 +774,9 @@ class LineageCreatorPage(QtWidgets.QWidget):
             self._suspend = False
             self._checkpoint_blocked = False
             self._checkpoint()
-            self.review_summary.setText(f"Lineage ready · f{prepared.frames[0]}–{prepared.frames[-1]}. Review each frame pair, correct links, then Save.")
+            self.review_summary.setText(
+                f"Proposed connections · f{proposal.anchor_frame}–{prepared.frames[-1]} · 3D shapes preserved. "
+                "Family colors show ancestry, not approval. Check each pair and any suggested object labels, then Save.")
             self._finish_generation()
             self.restore_button.setText("Continue 3D review")
             self.restore_button.show()
@@ -757,9 +813,9 @@ class LineageCreatorPage(QtWidgets.QWidget):
                 break
         self.show_mode(1)
         self._show_pair_frame(0)
-        self.open_pair_review()
+        self.open_pair_review(seek_pair=True)
 
-    def open_pair_review(self):
+    def open_pair_review(self, *, seek_pair=False):
         if not self.editor.volume_paths:
             return
         review = self.editor._synced_review_window
@@ -770,7 +826,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
                 review.timeline.valueChanged.connect(self._checkpoint)
         else:
             pair = self.pairs.currentData()
-            if pair and self.flow is not None and self.flow.prepared is not None:
+            if seek_pair and pair and self.flow is not None and self.flow.prepared is not None:
                 index = self.flow.prepared.frame_indices[pair[0]]
                 review.show_range(review.sequence_indices.index(index))
             review.show()
@@ -792,7 +848,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
 
     def _pair_changed(self, *_args):
         self._show_pair_frame(0)
-        self.open_pair_review()
+        self.open_pair_review(seek_pair=True)
 
     def _step_pair(self, delta):
         if self.pairs.count():
@@ -844,6 +900,8 @@ class LineageCreatorPage(QtWidgets.QWidget):
                 "later": [self.flow.later_files.item(i).data(QtCore.Qt.UserRole) for i in range(self.flow.later_files.count())],
                 "options": _values(self.flow.option_widgets), "valley": _values(self.flow.valley_widgets),
                 "use_images": self.flow.use_images.isChecked(),
+                "follow_abnormal_objects": self.flow.follow_abnormal_objects.isChecked(),
+                "trusted_prefix_confirmed": bool(getattr(self.flow, "trusted_prefix_confirmed", False)),
                 "reviewed": sorted(self.flow.reviewed_frames), "viewed": sorted(self.flow._viewed_pairs),
                 "log": self.flow.log.toPlainText()}
 
@@ -922,24 +980,26 @@ class LineageCreatorPage(QtWidgets.QWidget):
                             else:
                                 widgets[key].setValue(value)
             self.flow.use_images.setChecked(bool(state.get("use_images")))
+            self.flow.follow_abnormal_objects.setChecked(bool(state.get("follow_abnormal_objects", True)))
+            self.flow.trusted_prefix_confirmed = bool(state.get("trusted_prefix_confirmed", False))
             if self._baseline and self._report:
-                from .auto_lineage import LineageEvent, LineageOptions, LineageProposal
+                from .auto_lineage import LineageEvent, LineageProposal
                 from .auto_lineage_io import load_selection
                 report = json.loads(self._report.read_text(encoding="utf-8"))
                 prepared = load_selection([self._baseline], files, self.editor.z_display_scale(), self.editor._layer_scale(), report["dataset"])
-                options = dict(report["parameters"])
-                options["scale_zyx"] = tuple(options["scale_zyx"])
+                options = _proposal_options_from_report(report)
                 allowed = {item.name for item in fields(LineageEvent)}
                 events = tuple(LineageEvent(**{key: value for key, value in event.items() if key in allowed}) for event in report["events"])
-                proposal = LineageProposal(prepared.cells_by_frame, events, report["summary"], LineageOptions(**options), report["anchor_frame"])
+                proposal = LineageProposal(prepared.cells_by_frame, events, report["summary"], options, report["anchor_frame"])
                 self.flow.prepared = prepared
+                with QtCore.QSignalBlocker(self.flow.anchor):
+                    self.flow.anchor.setRange(report["anchor_frame"], report["anchor_frame"])
+                    self.flow.anchor.setValue(report["anchor_frame"])
                 self.flow._candidate_ready(proposal)
                 # The private candidate is a recovery source, not new GT
                 # input. Regeneration must recheck the selected originals.
                 self.flow.prepared_for_review_only = True
                 self.flow.generate_button.setEnabled(False)
-                self.flow.anchor.setRange(report["anchor_frame"], report["anchor_frame"])
-                self.flow.anchor.setValue(report["anchor_frame"])
                 self.flow.exported = (self.editor._gallery_result_source or self._baseline, self._report)
                 self.flow._opened_review = True
                 self.flow.receipt_button.setEnabled(True)

@@ -1,0 +1,743 @@
+{
+  "schema": "studio_fixed_geometry_lineage_pos1_validation_v1",
+  "status": "passed_fixed_geometry_and_existing_GT_links_extension_needs_human_review",
+  "external_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_fixed_lineage_pos1_20261025",
+  "dataset": "Pavac Pos1",
+  "source_manifest": {
+    "sources": [
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~32✅pos1_Lineage_10252026.1711.csv",
+        "sha256": "1b03e6ebc0351f0be282a6f3d9be3657f273e2c55e2de9d9aa4894d04e5f5b94",
+        "bytes": 791775,
+        "frames": {
+          "1": 9,
+          "2": 10,
+          "3": 10,
+          "4": 11,
+          "5": 11,
+          "6": 11,
+          "7": 11,
+          "8": 11,
+          "9": 11,
+          "10": 11,
+          "11": 11,
+          "12": 15,
+          "13": 15,
+          "14": 15,
+          "15": 15,
+          "16": 15,
+          "17": 16,
+          "18": 16,
+          "19": 17,
+          "20": 17,
+          "21": 18,
+          "22": 18,
+          "23": 18,
+          "24": 18,
+          "25": 18,
+          "26": 18,
+          "27": 22,
+          "28": 27,
+          "29": 27,
+          "30": 26,
+          "31": 26,
+          "32": 26
+        },
+        "categories": {
+          "Pancake Cell": 5,
+          "": 510,
+          "Unknown Spheroid": 5
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.162500",
+            "0.162500"
+          ],
+          [
+            "0.650000",
+            "0.163000",
+            "0.163000"
+          ],
+          [
+            "7.000000",
+            "1.000000",
+            "1.000000"
+          ]
+        ]
+      },
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/33_27cells pos1 10242026.2310.csv",
+        "sha256": "730a56e8a996eb5223d6a97cb95f8603e941babb9fcb6c3fd6619ff0d45aaf28",
+        "bytes": 10659,
+        "frames": {
+          "33": 27
+        },
+        "categories": {
+          "": 27
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.162500",
+            "0.162500"
+          ]
+        ]
+      },
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/34_27cells pos1 10242026.2317.csv",
+        "sha256": "a1d7980c09545ad3fc6e5f603ecef9e2dee7a6d9d4cc6192ef1662f7342dbfa3",
+        "bytes": 10687,
+        "frames": {
+          "34": 27
+        },
+        "categories": {
+          "": 27
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.162500",
+            "0.162500"
+          ]
+        ]
+      },
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/35_27cells pos1 10252026.1259.csv",
+        "sha256": "37ce359f95b5b2f49ddc3f8250309987e33fa109c1c7c886717449aab748c7d9",
+        "bytes": 24029,
+        "frames": {
+          "35": 27
+        },
+        "categories": {
+          "": 27
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.163000",
+            "0.163000"
+          ]
+        ]
+      },
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/36_28cells pos1 10242026.2334.csv",
+        "sha256": "106cd2604964294a45d58fd4472637077162975118d6dbfee5fc3201d5d97697",
+        "bytes": 11058,
+        "frames": {
+          "36": 28
+        },
+        "categories": {
+          "": 28
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.162500",
+            "0.162500"
+          ]
+        ]
+      },
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/37_29cells pos1 10242026.2349.csv",
+        "sha256": "ae0316f5acb9cad3a1d49ad6ebdd80f50893d49b71db6202578fb20cf8d0ed7a",
+        "bytes": 11458,
+        "frames": {
+          "37": 29
+        },
+        "categories": {
+          "": 29
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.162500",
+            "0.162500"
+          ]
+        ]
+      },
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/38_29cells pos1 10242026.2359.csv",
+        "sha256": "4ebd7bfa1632b01739e721779801332cb2348a8fd613392453b87b77b13cca69",
+        "bytes": 11452,
+        "frames": {
+          "38": 29
+        },
+        "categories": {
+          "": 29
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.162500",
+            "0.162500"
+          ]
+        ]
+      },
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/39_29cells pos1 10252026.0004.csv",
+        "sha256": "8b4d5de6fff78a51cd3fe8b705c3842284ba64c976bab33375e09460c8623df8",
+        "bytes": 11460,
+        "frames": {
+          "39": 29
+        },
+        "categories": {
+          "": 29
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.162500",
+            "0.162500"
+          ]
+        ]
+      },
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/40_29cells pos1 10252026.0055.csv",
+        "sha256": "03add62537d3a96288923215356aa52a5b012a510928e57052539e426a26c2b7",
+        "bytes": 25298,
+        "frames": {
+          "40": 29
+        },
+        "categories": {
+          "": 29
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.163000",
+            "0.163000"
+          ]
+        ]
+      },
+      {
+        "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/41_29cells pos1 10252026.1747.csv",
+        "sha256": "9527766ecb9bbf143252fd53dd94b19075ae3ec8b6cd044d9608dd34d55e67d3",
+        "bytes": 28332,
+        "frames": {
+          "41": 29
+        },
+        "categories": {
+          "": 29
+        },
+        "voxel_zyx": [
+          [
+            "0.650000",
+            "0.162500",
+            "0.162500"
+          ]
+        ]
+      }
+    ],
+    "selection_rule": "Latest full user lineage prefix, one latest human single-frame CSV per f33..41; no predicted export. Source f41 changed from1739 to1747 before this snapshot."
+  },
+  "comparison_protocol": {
+    "prefix_frames": [
+      1,
+      15
+    ],
+    "hidden_target_lineage_frames": [
+      16,
+      32
+    ],
+    "input": "Same manually corrected 3D ellipsoids in both engines. Future IDs, parentIDs, roots, colors, labels removed before inference.",
+    "images": "Both read actual TIFF; legacy uses bridge sampling, new uses main 3D texture predictive evidence.",
+    "gt_used_during_inference": "Trusted1..15 earlier links calibrate models; no16..32 target links or metrics used.",
+    "scope": "Development dataset previously used for algorithm research, not cross-dataset generalization or a new independent validation set.",
+    "strict_csv_gaps": [
+      {
+        "frame": 19,
+        "node": "auto_f19_cell1_1"
+      },
+      {
+        "frame": 30,
+        "node": "auto_f30_cell4_1"
+      }
+    ]
+  },
+  "legacy": {
+    "correct_explicit_edges": 299,
+    "expected_explicit_edges": 341,
+    "wrong_explicit_parent": 0,
+    "missing_explicit_edges": 42,
+    "true_divisions": 7,
+    "expected_divisions": 12,
+    "false_divisions": 0,
+    "unresolved_appearances": 44,
+    "disappearances": 40,
+    "engine_seconds": 0.7458681250000154
+  },
+  "new": {
+    "correct_explicit_edges": 341,
+    "expected_explicit_edges": 341,
+    "wrong_explicit_parent": 0,
+    "missing_explicit_edges": 0,
+    "true_divisions": 12,
+    "expected_divisions": 12,
+    "false_divisions": 0,
+    "links_without_recorded_GT_predecessor": 2,
+    "strict_literal_csv_FP": 2,
+    "unresolved_appearances": 0,
+    "disappearances": 1,
+    "engine_seconds": 39.47224520799955,
+    "geometry_changed": false
+  },
+  "legacy_pre_cost_diagnostic": [
+    {
+      "frame_from": 16,
+      "frame_to": 17,
+      "mother_index": 7,
+      "child_indices": [
+        7,
+        8
+      ],
+      "gt_mother": "SPIMA_t001_cell_001_10",
+      "gt_children": [
+        "SPIMA_t001_cell_001_100",
+        "SPIMA_t001_cell_001_101"
+      ],
+      "distances": [
+        3.1666924246412997,
+        0.4821478092112912
+      ],
+      "movement_limit": 2.5,
+      "volume_ratios": [
+        0.6646683643072419,
+        0.721216365662227
+      ],
+      "combined_ratio": 1.3858847299694688,
+      "combined_limits": [
+        0.55,
+        1.6
+      ],
+      "max_daughter_ratio": 0.88,
+      "separation_radii": 1.1432396994687122,
+      "separation_limit": 3.0,
+      "pair_available": false,
+      "pre_cost_rejections": [
+        "daughter outside hard movement gate",
+        "daughter pair not in nearest capped candidate set"
+      ]
+    },
+    {
+      "frame_from": 20,
+      "frame_to": 21,
+      "mother_index": 12,
+      "child_indices": [
+        12,
+        14
+      ],
+      "gt_mother": "SPIMA_t001_cell_002_11",
+      "gt_children": [
+        "SPIMA_t001_cell_002_110",
+        "SPIMA_t001_cell_002_111"
+      ],
+      "distances": [
+        2.0363607789776936,
+        2.0674789187130718
+      ],
+      "movement_limit": 2.5,
+      "volume_ratios": [
+        1.0248913891948472,
+        0.7663467677736346
+      ],
+      "combined_ratio": 1.7912381569684819,
+      "combined_limits": [
+        0.55,
+        1.6
+      ],
+      "max_daughter_ratio": 0.88,
+      "separation_radii": 1.395291385346524,
+      "separation_limit": 3.0,
+      "pair_available": false,
+      "pre_cost_rejections": [
+        "combined volume outside hard ratio bounds",
+        "a daughter exceeds hard maximum mother-volume fraction"
+      ]
+    },
+    {
+      "frame_from": 26,
+      "frame_to": 27,
+      "mother_index": 3,
+      "child_indices": [
+        20,
+        21
+      ],
+      "gt_mother": "SPIMA_t011_cell_006_10",
+      "gt_children": [
+        "SPIMA_t011_cell_006_100",
+        "SPIMA_t011_cell_006_101"
+      ],
+      "distances": [
+        1.012123923482658,
+        0.5348543520859212
+      ],
+      "movement_limit": 2.5,
+      "volume_ratios": [
+        0.20556652320797125,
+        0.27944843121485347
+      ],
+      "combined_ratio": 0.4850149544228247,
+      "combined_limits": [
+        0.55,
+        1.6
+      ],
+      "max_daughter_ratio": 0.88,
+      "separation_radii": 0.7734019548600433,
+      "separation_limit": 3.0,
+      "pair_available": false,
+      "pre_cost_rejections": [
+        "combined volume outside hard ratio bounds"
+      ]
+    }
+  ],
+  "requested_extension": {
+    "anchor": 32,
+    "frames": [
+      1,
+      41
+    ],
+    "rows": 774,
+    "preserved_prefix_rows": 520,
+    "predicted_suffix_rows": 254,
+    "prefix_trusted_edges": 494,
+    "trust": "Explicit user confirmation of1..32; stale historical pending flags retained in source rows, not rewritten.",
+    "events": {
+      "continuation": 249,
+      "birth": 1,
+      "division": 2
+    },
+    "inferred_links": 253,
+    "engine_seconds": 22.36143041700052,
+    "run_code_sha256": {
+      "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/src/celluniverse_napari_app/fixed_geometry_lineage.py": "80d3d5ac013d0d33fedb3680b0f437ed58a02f2e7edd692cebbd2d28837597eb",
+      "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/src/celluniverse_napari_app/_lineage_predictive.py": "5683fec66c2b679557a55e5372a3c8b9cfc72d3bd2a0e766292e451cd527cd14",
+      "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/src/celluniverse_napari_app/auto_lineage_io.py": "80f9fc614a61eafa70507786a0b2d04ccdb949ce3c83de6c6b29ed019df83c16",
+      "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/src/celluniverse_napari_app/seeded_object_annotations.py": "c2904330357af61c569b3dbc26055b6fd32b0905ec749f9b9dd23816c1564598"
+    },
+    "source_unchanged_during_run": true,
+    "divisions": [
+      {
+        "from_frame": 35,
+        "to_frame": 36,
+        "parent": "SPIMA_t001_cell_001_100",
+        "children": [
+          "SPIMA_t001_cell_001_1000",
+          "SPIMA_t001_cell_001_1001"
+        ],
+        "child_indices": [
+          9,
+          12
+        ]
+      },
+      {
+        "from_frame": 36,
+        "to_frame": 37,
+        "parent": "SPIMA_t001_cell_001_101",
+        "children": [
+          "SPIMA_t001_cell_001_1010",
+          "SPIMA_t001_cell_001_1011"
+        ],
+        "child_indices": [
+          11,
+          15
+        ]
+      }
+    ],
+    "unresolved_appearance": {
+      "frame": 33,
+      "input_row_1_based": 27,
+      "input_name": "M001",
+      "output_node": "auto_f33_cell27_1",
+      "raw_xyz": [
+        262.560577,
+        92.861137,
+        21.8451
+      ],
+      "note": "No reliable lineageGT after32. Model selected unresolved appearance rather than a guessed mother. This is not proof of biological birth."
+    },
+    "validation_scope": "No target lineageGT after32. Graph structure and exact geometry preservation verified; biological lineage must be reviewed.",
+    "geometry_original_CSV_values_unchanged": true,
+    "prefix_original_CSV_values_unchanged": false,
+    "source_hashes_unchanged": true,
+    "source_importer_roundtrip_verified": true,
+    "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_fixed_lineage_pos1_20261025/annotated_verified_anchor32_41_review/🎞️f1~41⚠️Pos1_Lineage_NeedsReview_20261025.183409.csv",
+    "csv_sha256": "2358f069cbab93d6cb274ee6720b016432bae9c63777e317b08ddd3c0f7063f6",
+    "review_report": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_fixed_lineage_pos1_20261025/annotated_verified_anchor32_41_review/🎞️f1~41⚠️Pos1_Lineage_NeedsReview_20261025.183409.review.json",
+    "prefix_identity_geometry_values_unchanged": true,
+    "prefix_label_additions": 51,
+    "source_files_unchanged": true
+  },
+  "installed_import": {
+    "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_fixed_lineage_pos1_20261025/annotated_verified_anchor32_41_review/🎞️f1~41⚠️Pos1_Lineage_NeedsReview_20261025.183409.csv",
+    "csv_sha256": "2358f069cbab93d6cb274ee6720b016432bae9c63777e317b08ddd3c0f7063f6",
+    "installed_source": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app/Contents/Resources/app/src",
+    "rows": 774,
+    "future_rows": 254,
+    "abnormal_observations": 82,
+    "added_labels": 69,
+    "wrong_object_labels": 0,
+    "family_colors": 10,
+    "future_color_mode_family": true,
+    "future_manual_flags_false": true,
+    "synced_review_color_verified": true,
+    "scope": "Actual installed CSV importer and color functions; no GPU screenshot or rendering test"
+  },
+  "f33_review_focus": {
+    "frame": 33,
+    "unresolved_input": "M001",
+    "input_index": 26,
+    "raw_xyz": [
+      262.560577,
+      92.861137,
+      21.8451
+    ],
+    "alternatives": [
+      {
+        "mother_index": 17,
+        "mother_node": "auto_f30_cell4_1",
+        "other_child_index": 18,
+        "other_child_name": "selected_candidate_1342",
+        "division_score": 17.230204602351954,
+        "continuation_plus_unresolved_score": 17.054725697266427,
+        "delta": 0.17547890508552655,
+        "division_terms": {
+          "event_prior": 3.2540397373258676,
+          "midpoint_motion": 3.833449413223441,
+          "daughter_spread": 5.496628339237702,
+          "coordinate_jacobian": 1.3862943611198906,
+          "texture_residual_evidence": 3.259792751445051
+        },
+        "continuation_terms": {
+          "event_prior": 0.0694285064317629,
+          "motion": 2.8405002464189417,
+          "texture_residual_evidence": 1.590798124064501
+        },
+        "unresolved_terms": {
+          "appearance_prior": 12.553998820351223
+        }
+      },
+      {
+        "mother_index": 19,
+        "mother_node": "SPIMA_t001_cell_002_111",
+        "other_child_index": 21,
+        "other_child_name": "selected_candidate_1637",
+        "division_score": 26.076069176040072,
+        "continuation_plus_unresolved_score": 12.795026275538607,
+        "delta": 13.281042900501465,
+        "division_terms": {
+          "event_prior": 3.2540397373258676,
+          "midpoint_motion": 15.979714253363625,
+          "daughter_spread": 6.7972507635174235,
+          "coordinate_jacobian": 1.3862943611198906,
+          "texture_residual_evidence": -1.341229939286736
+        },
+        "continuation_terms": {
+          "event_prior": 0.0694285064317629,
+          "motion": 2.2174514868622026,
+          "texture_residual_evidence": -2.0458525381065815
+        },
+        "unresolved_terms": {
+          "appearance_prior": 12.553998820351223
+        }
+      },
+      {
+        "mother_index": 15,
+        "mother_node": "SPIMA_t001_cell_004_110",
+        "other_child_index": 17,
+        "other_child_name": "selected_candidate_1302",
+        "division_score": 27.81015342414995,
+        "continuation_plus_unresolved_score": 13.48087710618405,
+        "delta": 14.329276317965899,
+        "division_terms": {
+          "event_prior": 3.2540397373258676,
+          "midpoint_motion": 17.87499731279127,
+          "daughter_spread": 6.643546312585698,
+          "coordinate_jacobian": 1.3862943611198906,
+          "texture_residual_evidence": -1.3487242996727775
+        },
+        "continuation_terms": {
+          "event_prior": 0.0694285064317629,
+          "motion": 2.3507475532203728,
+          "texture_residual_evidence": -1.4932977738193096
+        },
+        "unresolved_terms": {
+          "appearance_prior": 12.553998820351223
+        }
+      }
+    ],
+    "scope": "Each alternative replaces one selected continuation plus the unresolved appearance with a paired division, leaving every other selected event fixed. Positive delta means higher model cost. This is a feasible local comparison, not a global posterior or proof of biological birth. No hard gate removes these daughter pairs."
+  },
+  "all_new_inferred_links_reviewed": false,
+  "control_version_note": "The f15 control ran before the later user-prefix authorization, per-event explanation text, and solver retry timing updates. Predictive equations/candidate scores unchanged; all assignments solved optimally first attempt. Final32..41 export rerun with frozen final source, hashes checked before/after.",
+  "neural_training_performed": false,
+  "code_sha256": {
+    "src/celluniverse_napari_app/fixed_geometry_lineage.py": "80d3d5ac013d0d33fedb3680b0f437ed58a02f2e7edd692cebbd2d28837597eb",
+    "src/celluniverse_napari_app/_lineage_predictive.py": "5683fec66c2b679557a55e5372a3c8b9cfc72d3bd2a0e766292e451cd527cd14",
+    "src/celluniverse_napari_app/auto_lineage_io.py": "80f9fc614a61eafa70507786a0b2d04ccdb949ce3c83de6c6b29ed019df83c16",
+    "src/celluniverse_napari_app/seeded_object_annotations.py": "c2904330357af61c569b3dbc26055b6fd32b0905ec749f9b9dd23816c1564598"
+  },
+  "evidence_sha256": {
+    "input_manifest.json": "a65a54d247462c12ea1b3aec35a82aa89064e6dfe8444866244fe053c1c4c739",
+    "legacy_images_anchor15_32/result.json": "03ce5cfa4e782b9a4bdb49b209972a8ad87a276108ebc8c9a56c68b6b250a820",
+    "main_images_anchor15_32/result.json": "21c23cef2f4e66da73fd640711ff86e07bf0c40908e052cb7470663c97755f61",
+    "verified_anchor32_41_review/result.json": "5e5c69e484213a31f64064b97ed01be592a38e415b491aefb0e62fda80436ca7",
+    "installed_import_receipt.json": "c62fc6f3ff1e9fd9bbf8f180c11d584a94d9c55ac52b812e072fe21b9bf9306e",
+    "legacy_missed_divisions_diagnostic.json": "3c21d6816bde007a76879d857777536ede9e7f285416f991967b87dc50740415",
+    "f33_unresolved_diagnostic.json": "de2f9c9c893b04746cc7f2a1fd6b5553a685d7316099095acf7495018666a653",
+    "evaluate_fixed_lineage.py": "0cdb3c29ee9f57c0958e53f056122ecc8c621f98aaa2a4fd0b7161a26bfa2d9b",
+    "annotated_verified_anchor32_41_review/result.json": "6272b33d1b8c4b0902eaea79f23ce3e63ee1fbb337fa2b0a8758ab638596e544",
+    "annotated_installed_import_receipt.json": "9623e91f19528b7268f8f79010eaa9032dfca8afd44480fe91b79f21ba582fdf",
+    "abnormal_track_diagnostic.json": "468a0c1d0636db7e406c5c550ee20d19fc273dd8ff0a8afd7ecc8c13349596cc",
+    "audit_abnormal_tracks.py": "5aba1ccabe135349d337c62e54599bf26031c2d242febbbde0af4ab622ef872a",
+    "check_annotated_installed_import.py": "d63cd8004202b8b64fbfb9e7bd1e2e17cf32e35aac7fb3a69ffd788bb764b874"
+  },
+  "before_object_annotations": {
+    "anchor": 32,
+    "frames": [
+      1,
+      41
+    ],
+    "rows": 774,
+    "preserved_prefix_rows": 520,
+    "predicted_suffix_rows": 254,
+    "prefix_trusted_edges": 494,
+    "trust": "Explicit user confirmation of1..32; stale historical pending flags retained in source rows, not rewritten.",
+    "events": {
+      "continuation": 249,
+      "birth": 1,
+      "division": 2
+    },
+    "inferred_links": 253,
+    "engine_seconds": 27.123017541999616,
+    "run_code_sha256": {
+      "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/src/celluniverse_napari_app/fixed_geometry_lineage.py": "74176f16397baca40a6819396e22d10253091efe1081deecb93051f2d166a162",
+      "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/src/celluniverse_napari_app/_lineage_predictive.py": "5683fec66c2b679557a55e5372a3c8b9cfc72d3bd2a0e766292e451cd527cd14",
+      "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/src/celluniverse_napari_app/auto_lineage_io.py": "6ea7846d3fa03419d5ce4423ad0d169de54b0f8ebaa070aceb77cc674b15bb86"
+    },
+    "source_unchanged_during_run": true,
+    "divisions": [
+      {
+        "from_frame": 35,
+        "to_frame": 36,
+        "parent": "SPIMA_t001_cell_001_100",
+        "children": [
+          "SPIMA_t001_cell_001_1000",
+          "SPIMA_t001_cell_001_1001"
+        ],
+        "child_indices": [
+          9,
+          12
+        ]
+      },
+      {
+        "from_frame": 36,
+        "to_frame": 37,
+        "parent": "SPIMA_t001_cell_001_101",
+        "children": [
+          "SPIMA_t001_cell_001_1010",
+          "SPIMA_t001_cell_001_1011"
+        ],
+        "child_indices": [
+          11,
+          15
+        ]
+      }
+    ],
+    "unresolved_appearance": {
+      "frame": 33,
+      "input_row_1_based": 27,
+      "input_name": "M001",
+      "output_node": "auto_f33_cell27_1",
+      "raw_xyz": [
+        262.560577,
+        92.861137,
+        21.8451
+      ],
+      "note": "No reliable lineageGT after32. Model selected unresolved appearance rather than a guessed mother. This is not proof of biological birth."
+    },
+    "validation_scope": "No target lineageGT after32. Graph structure and exact geometry preservation verified; biological lineage must be reviewed.",
+    "geometry_original_CSV_values_unchanged": true,
+    "prefix_original_CSV_values_unchanged": true,
+    "source_hashes_unchanged": true,
+    "source_importer_roundtrip_verified": true,
+    "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_fixed_lineage_pos1_20261025/verified_anchor32_41_review/🎞️f1~41⚠️Pos1_Lineage_NeedsReview_20261025.180744.csv",
+    "csv_sha256": "9c826a002ba22b58625d4e13804a8185e778d72da352b721e9b6d4b5de4a165c",
+    "review_report": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_fixed_lineage_pos1_20261025/verified_anchor32_41_review/🎞️f1~41⚠️Pos1_Lineage_NeedsReview_20261025.180744.review.json"
+  },
+  "object_annotation_validation": {
+    "scope": "User explicitly asked to complete Abnormal Spheroid labels from the two first-frame seeds across all input frames. This does not reclassify unmarked stationary cells, modify categories, or alter lineage.",
+    "first_frame_seed_ids": [
+      "SPIMA_t001_cell_008_1",
+      "SPIMA_t001_cell_009_1"
+    ],
+    "expected_observations": 82,
+    "followed_observations": 82,
+    "label_additions": 69,
+    "prefix_label_additions": 51,
+    "suffix_label_additions": 18,
+    "wrong_object_labels": 0,
+    "unresolved_suggestions": 0,
+    "source_sporadic_existing_label_count": 13,
+    "third_Unknown_without_explicit_seed_label_untouched": true,
+    "all_geometry_unchanged": true,
+    "all_biological_events_unchanged": true,
+    "all_identity_and_category_fields_unchanged": true,
+    "input_source_files_unchanged": true,
+    "original_proposal_exports_preserved": true,
+    "annotation_additions_review_required": true,
+    "annotation_engine_seconds": 15.779527499998949,
+    "combined_validation_elapsed_seconds": 39.0407314160002,
+    "matching_methods": {
+      "explicit seed label": 2,
+      "trusted continuation": 56,
+      "predictive object bridge": 6,
+      "predicted continuation": 18
+    },
+    "diagnostic": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_fixed_lineage_pos1_20261025/abnormal_track_diagnostic.json",
+    "diagnostic_use": "Independent read-only positional audit was compared only after inference. Its fixed seed coordinates and GT row mapping were not inputs to algorithm.",
+    "limits": [
+      "Existing identity links may themselves be wrong",
+      "Texture and motion model scores are not calibrated confidence",
+      "No observation can be created for an omitted object",
+      "Division conflicts and model ties require human review"
+    ],
+    "discarded_run": {
+      "directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_fixed_lineage_pos1_20261025/annotated_anchor32_41_review",
+      "reason": "Source changed while running; not delivered or treated as final verification. All assertions about labels/geometry passed, but source provenance guard rejected publication."
+    }
+  },
+  "integrated_regression": {
+    "status": "passed",
+    "unique_tests": 87,
+    "pytest_elapsed_seconds": 64.9,
+    "scope": [
+      "fixed geometry math parity and global assignment",
+      "seeded object labels",
+      "background worker and cancellation",
+      "immutable input and CSV export",
+      "CSV selection and trusted prefix",
+      "two view review and recovery",
+      "save complete sequence"
+    ],
+    "offscreen": true,
+    "gpu_render_acceptance": false,
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/lineage_creator_20261025/workflow_checks/final_integrated_tests_no_plugins.log",
+    "log_sha256": "791b715b82a30648fca9e824cce7c4b9d2fd9e1417241a5726862c4a9a8a35b6",
+    "runner_note": "Automatic external pytest plugins disabled; first collection attempted to write a forbidden user cache directory and did not execute tests. No product code changed for this runner issue."
+  },
+  "installed_application": {
+    "status": "installed_and_verified",
+    "mode": "local",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+    "runtime_dependency_note": "Shared Python on T9 and local repository algorithms; not portable or store submission acceptance",
+    "source_files_checked": 363,
+    "build_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261025_fixed_lineage_creator_final/package_report.json",
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261025_fixed_lineage_creator_final_install_f8d642d4/install_receipt.json",
+    "checks": {
+      "runtime": "passed",
+      "gui": "passed"
+    },
+    "gpu_visual_acceptance": false
+  }
+}

@@ -108,6 +108,9 @@ class AutoLineageDialogTests(unittest.TestCase):
 
     def candidate(self):
         self.inspect()
+        # This fixture deliberately has CSVs but no image files. The real
+        # Creator uses matched TIFFs and enables image evidence by default.
+        self.dialog.use_images.setChecked(False)
         with patch.object(QtWidgets.QMessageBox, "warning") as warning:
             self.dialog.generate()
             self.wait()
@@ -156,13 +159,36 @@ class AutoLineageDialogTests(unittest.TestCase):
         self.assertTrue(list(self.root.glob("*.review_*.json")))
 
     def test_both_visual_styles_and_colors_preserve_parameters(self):
-        original = self.dialog.option_widgets["max_displacement_radii"].value()
+        original = self.dialog.option_widgets["solver_time_limit"].value()
         for color in ("dark", "light"):
             apply_theme(self.app, color)
             for style in ("minimal", "fancy"):
                 apply_visual_style(self.app, style)
-                self.assertEqual(self.dialog.option_widgets["max_displacement_radii"].value(), original)
+                self.assertEqual(self.dialog.option_widgets["solver_time_limit"].value(), original)
                 self.assertFalse(self.dialog.grab().isNull())
+
+    def test_main_linker_is_default_without_legacy_biological_gates(self):
+        self.assertTrue(self.dialog.use_images.isChecked())
+        self.assertNotIn("max_candidates_per_cell", self.dialog.option_widgets)
+        self.assertNotIn("max_displacement_radii", self.dialog.option_widgets)
+        self.assertNotIn("max_daughter_volume_ratio", self.dialog.option_widgets)
+        self.candidate()
+        self.assertEqual(self.dialog.proposal.summary["algorithm_id"], "fixed_geometry_main_v1")
+        self.assertTrue(all(not cell.manual_lineage_linked
+                            for frame, cells in self.dialog.proposal.cells_by_frame.items()
+                            if frame > 2 for cell in cells))
+
+    def test_finished_worker_slot_stays_owned_until_queued_cleanup(self):
+        stopped = QtCore.QThread(self.dialog)
+        self.dialog._thread = stopped
+        self.assertFalse(stopped.isRunning())
+        self.assertTrue(self.dialog.running)
+        with patch.object(self.dialog, "_set_busy") as busy:
+            self.dialog._start_job(lambda job: None, lambda result: None)
+            busy.assert_not_called()
+        self.assertIs(self.dialog._thread, stopped)
+        self.dialog._finish_job_thread(stopped)
+        self.assertFalse(self.dialog.running)
 
     def test_cancel_does_not_close_worker_or_write_results(self):
         def action(job):

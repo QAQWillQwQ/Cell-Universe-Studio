@@ -180,6 +180,51 @@ class AutoLineageIOTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Source GT changed"):
             export_proposal(prepared, self.proposal(prepared), self.root / "candidate.csv")
 
+    def test_prediction_family_colors_roundtrip_without_reviewed_flag(self):
+        source = self.write("source.csv", [1, 2])
+        prepared = load_selection([source], self.volumes, 4)
+        proposal = self.proposal(prepared)
+        cell = proposal.cells_by_frame[2][0]
+        cell.manual_lineage_linked = False
+        cell.lineage_color_mode = "family"
+        target, _ = export_proposal(prepared, proposal, self.root / "colored.csv")
+        result = load_selection([target], self.volumes, 4)
+        restored = result.cells_by_frame[2][0]
+        self.assertFalse(restored.manual_lineage_linked)
+        self.assertEqual(restored.lineage_color_mode, "family")
+        self.assertEqual(restored.lineage_color_rgb, (1., 0., 128 / 255))
+        with target.open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[1]["autoLineageReviewStatus"], "not_reviewed")
+        self.assertEqual(rows[1]["manualLineageLinked"], "0")
+        for name, value in prepared.rows_by_frame[1][0].values.items():
+            self.assertEqual(rows[0][name], value)
+
+    def test_object_labels_can_extend_prefix_only_with_explicit_evidence(self):
+        seed = self.write("seed.csv", [1], cell_labels='["Abnormal Spheroid"]')
+        source = self.write("source.csv", [2])
+        original_bytes = source.read_bytes()
+        prepared = load_selection([seed, source], self.volumes, 4)
+        proposal = self.proposal(prepared, anchor=2)
+        proposal.cells_by_frame[2][0].cell_labels += ("Abnormal Spheroid",)
+        with self.assertRaisesRegex(ValueError, "explicit object annotation evidence"):
+            export_proposal(prepared, proposal, self.root / "blocked.csv")
+        change = dict(frame=2, cell_index=0, seed_frame=1, seed_node_id="old_1",
+                      added_labels=["Abnormal Spheroid"], method="object continuation", margin=2.0)
+        proposal.summary["object_annotations"] = {"changes": [change]}
+        target, _ = export_proposal(prepared, proposal, self.root / "tagged.csv")
+        with target.open(encoding="utf-8-sig", newline="") as handle:
+            row = list(csv.DictReader(handle))[1]
+        self.assertEqual(json.loads(row["cellLabels"]), ["old label", "Abnormal Spheroid"])
+        self.assertEqual(row["autoObjectLabelStatus"], "needs_review")
+        for key, value in prepared.rows_by_frame[2][0].values.items():
+            if key != "cell_labels":
+                self.assertEqual(row[key], value)
+        self.assertEqual(source.read_bytes(), original_bytes)
+        proposal.cells_by_frame[2][0].cell_labels = ("Abnormal Spheroid",)
+        with self.assertRaisesRegex(ValueError, "label addition"):
+            export_proposal(prepared, proposal, self.root / "removed_label.csv")
+
     def test_new_output_only_no_overwrite_or_orphan_receipt(self):
         source = self.write("source.csv", [1, 2])
         prepared = load_selection([source], self.volumes, 4)

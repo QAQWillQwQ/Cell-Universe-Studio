@@ -214,19 +214,38 @@ Missing frames, overlapping versions and conflicting datasets block generation.
 `Generate Lineage` opens a progress and live log dialog, then switches directly
 to the existing 2 Sync Window. Advanced parameters stay collapsed by default.
 
-The adjustable Studio algorithm jointly assigns continuations, two daughter
-divisions and unmatched observations within each adjacent frame transition.
-It uses calibrated ellipsoid displacement, volume, shape, optional consensus
-drift and soft long axis evidence. It is not a trained temporal model or a whole
-movie optimization. CSV ellipsoids are not voxel segmentation masks. Optional
-TIFF sampling measures local 3D bridge contrast, not proof of mitosis; missing or
-unusable image evidence is reported rather than fabricated. Existing G2 models
-solve same frame detection selection, so they are not used as lineage models.
+The fixed geometry linker uses the main temporal model's predictive movement,
+event frequencies, mother shape covariance and actual 3D texture comparison.
+The small mathematical module is shipped inside Studio and checked against the
+main implementation; no separate C++ checkout or neural checkpoint is needed
+for this step. Every child and every unordered daughter pair is considered.
+The previous nearest eight candidate limit and fixed movement, volume and angle
+gates are not used. A joint assignment chooses one event per mother and exactly
+one owner per observed child. Unknown or non-cell annotations remain present,
+without forced biological connections. The linker does not reject user shapes
+because their fitted ellipsoids overlap.
+
+TIFF texture evidence is on by default. It samples a complete 3D neighborhood,
+fits positive brightness gain and an offset, and compares normalized residual
+evidence with statistics from earlier links. It does not infer a dark valley
+from a line or plane, and texture similarity alone does not prove mitosis.
+The daughter spread model uses all three mother shape axes as a soft statistical
+distribution, not an obligatory direction or fixed distance. The saved report
+separates the event prior, movement, daughter spread and appearance costs.
+
+This is a statistical forward linker, not a trained neural model or a whole
+movie optimization. Existing links in a confirmed prefix supply history; later
+steps use only preceding predictions, so errors can still propagate. Gaussian
+daughter spread, Student t movement and exposure estimates are model assumptions,
+not universal biological laws. Incomplete prefix links can bias estimates.
+G2 detection and shape refinement are not run on already checked CSV bodies.
 
 Seed rows and every original shape are retained. Descendants inherit founder
-colors and ordinary labels, never another frame's daughter pair IDs. Ambiguous
-matches remain unlinked and visible for review; costs and margins are not
-probabilities. Generate keeps a private `Lineage_NeedsReview` CSV and provenance
+colors and ordinary labels, never another frame's daughter pair IDs. New links
+remain unreviewed even when they have family colors. Unmatched observations are
+visible for review; costs are not calibrated probabilities and an optimal
+assignment does not prove its biological accuracy. Generate keeps a private
+`Lineage_NeedsReview` CSV and provenance
 report, then immediately opens two synchronized Napari 3D views of adjacent
 real TIFF frames with colored ellipsoids. No manual export is required before
 review. The report contains source hashes, options
@@ -241,6 +260,19 @@ CSV to a chosen user folder. Unsaved work blocks regenerating over edits. Saving
 includes the complete merged range, for example
 `🎞️f1~31✅Pos1_Lineage_<timestamp>.csv`, even when reviewing frame 16.
 Structural validation does not certify biological accuracy; inspect every pair.
+
+Explicit `Abnormal Spheroid` labels in the first selected frame can seed a
+separate object annotation pass. It follows the same observed object, including
+across missing track IDs, with one observation per object and an unmatched
+alternative. It does not infer abnormality from a universal motion threshold,
+create missing bodies, propagate a label through a division, or change an
+object category. Existing biological links are not rewritten by this pass.
+Suggested label additions can fill earlier prefix rows too; the export records
+their seed and evidence in `autoObjectLabelEvidence` and keeps
+`autoObjectLabelStatus=needs_review`. Original GT files remain unchanged.
+Both synchronized views show the existing abnormal-object markers so users can
+check or remove the suggestions before saving. A winning assignment is model
+evidence, not proof of persistent biological identity.
 
 Each accepted geometry or lineage edit is immediately written with an atomic
 recovery file, separately from the Initializer workspace. Session recovery also
