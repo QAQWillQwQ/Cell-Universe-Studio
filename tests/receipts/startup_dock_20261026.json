@@ -1,0 +1,16 @@
+{
+  "date": "2026-10-26",
+  "change": "Keep only the startup animation child out of macOS Dock; main application identity unchanged",
+  "focused_tests_passed": 7,
+  "qt_cocoa_foreground_opt_out_present_in_runtime": true,
+  "candidate_runtime_and_gui_checks": "passed",
+  "installed": true,
+  "native_dock_visual_check": "Not performed: execution environment has no screen access",
+  "test_seconds": 16.428,
+  "build_seconds": 6.011,
+  "candidate": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261026_startup_dock/dist/Cell Genesis Studio.app",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+  "installed_runtime_and_gui_checks": "passed",
+  "total_validation_seconds": 36.29,
+  "total_build_and_install_seconds": 10.82
+}

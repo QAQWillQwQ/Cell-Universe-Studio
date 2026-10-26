@@ -127,7 +127,7 @@ def configure_application(
 
 def create_startup_splash(icon_path: Path | None) -> QtWidgets.QWidget:
     """Preview factory; normal startup renders in an independent helper."""
-    from .startup_splash import StartupSplash
+    from .startup_clear_glass import StartupSplash
 
     splash = StartupSplash()
     if icon_path is not None:

@@ -150,6 +150,7 @@ exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH -u PYTHONOPTIMIZE -u QT_PLUGIN_PAT
             "CFBundleShortVersionString": "0.1.1", "CFBundleVersion": "8", "LSMinimumSystemVersion": "26.0",
             "NSHighResolutionCapable": True, "StudioBuildMode": "local"}
     (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    native_ui.clear_generated_bundle_metadata(bundle)
     for binary in (native, bridge, bundle):
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(binary)], check=True)
     verify_signature(bundle)

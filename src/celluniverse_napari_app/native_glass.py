@@ -95,6 +95,12 @@ def _load_bridge(widget: QtWidgets.QWidget):
             ctypes.c_int,
         ]
         bridge.CGSInstallGlass.restype = ctypes.c_int
+        bridge.CGSInstallGlyphGlass.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_char_p,
+            ctypes.c_int,
+        ]
+        bridge.CGSInstallGlyphGlass.restype = ctypes.c_int
         bridge.CGSRemoveGlass.argtypes = [ctypes.c_void_p]
         bridge.CGSRemoveGlass.restype = None
         bridge.CGSSynchronizeGlass.argtypes = [ctypes.c_void_p]
@@ -102,7 +108,7 @@ def _load_bridge(widget: QtWidgets.QWidget):
         bridge.CGSDumpGlassDiagnostics.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         bridge.CGSDumpGlassDiagnostics.restype = None
         version = int(bridge.CGSGlassBridgeVersion())
-        if version != 9:
+        if version != 10:
             raise RuntimeError(f"unsupported bridge ABI version {version}")
     except Exception as exc:
         _report(widget, f"result=0 {type(exc).__name__}: {exc}")
@@ -194,6 +200,57 @@ def apply_macos_vibrancy(
         return result if result in (1, 2) else 0
     except Exception as exc:
         _report(widget, f"result=0 {type(exc).__name__}: {exc}")
+        return 0
+
+
+def apply_macos_glyph_glass(
+    widget: QtWidgets.QWidget,
+    mask_png_path: str | Path,
+    *,
+    dark_theme: bool | None = None,
+) -> int:
+    """Clip live desktop material to a transparent PNG wordmark.
+
+    The dedicated child ``widget`` must cover exactly the logo rectangle,
+    inside a translucent top-level window. Its paint must leave the background
+    clear. The PNG alpha supplies the shape, not a screenshot or a desktop
+    texture. Return 2=system glass, 1=system blur, or 0=unavailable. A masked
+    native material does not imply physically exact refraction at each glyph.
+    Use ``remove_macos_vibrancy(widget)`` when hiding or closing this host.
+    """
+
+    if (bool(widget.property("qtCanvasOverlay"))
+            or not _has_cocoa_window() or not glass_effects_enabled()):
+        return 0
+    mask_path = Path(mask_png_path).expanduser().resolve(strict=False)
+    if not mask_path.is_file():
+        _report(widget, f"glyph result=0 mask is missing: {mask_path}")
+        return 0
+    bridge = _load_bridge(widget)
+    if bridge is None:
+        return 0
+    try:
+        native_view = int(widget.winId())
+        if native_view == 0:
+            _report(widget, "glyph result=0 Qt did not create a native host")
+            return 0
+        resolved_dark_theme = (
+            _app_uses_dark_theme(widget) if dark_theme is None else bool(dark_theme)
+        )
+        result = int(bridge.CGSInstallGlyphGlass(
+            ctypes.c_void_p(native_view),
+            os.fsencode(mask_path),
+            int(resolved_dark_theme),
+        ))
+        if result == 2:
+            _report(widget, "glyph result=2 masked NSGlassEffectView active")
+        elif result == 1:
+            _report(widget, "glyph result=1 masked NSVisualEffectView active")
+        else:
+            _report(widget, f"glyph result=0 installation returned {result}")
+        return result if result in (1, 2) else 0
+    except Exception as exc:
+        _report(widget, f"glyph result=0 {type(exc).__name__}: {exc}")
         return 0
 
 

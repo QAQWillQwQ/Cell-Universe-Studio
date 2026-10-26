@@ -467,15 +467,28 @@ celluniverse-review review --frame 168 --run "/Volumes/T9/🦠Cell Universe/🟣
 
 ### macOS builds and the Dock
 
-Startup uses the supplied `Cell Universe Studio` glass title and particle background.
-The artwork layers stay unchanged; Qt clips live purple and green liquid, waves and
-bubbles to the title's alpha silhouette. Progress represents completed initialization
+Startup uses the supplied handwritten `Cell Universe Studio` title on a transparent
+window, with no background image, percentage label or stage text. Empty letters use
+neutral translucent reflections; purple and green liquid, waves and bubbles stay
+inside the letters. Both text rows fill together, including their overlapping swashes.
+On macOS the glyph mask clips real behind-window system material without screen
+capture: clear `NSGlassEffectView` on macOS 26, `NSVisualEffectView` otherwise.
+This is masked system glass, not a claim of physical per-letter lens refraction or
+Apple's private hello renderer. Other platforms keep the transparent Qt artwork and
+animated fill without macOS background material. Minimal appearance keeps a plain
+title and progress bar. The supplied source PNG is preserved byte for byte.
+Progress represents completed initialization
 stages, not an estimate of elapsed or remaining time. Only the displayed main window
 entering its event loop can complete the fill to 100%. The presentation runs in a
 separate process so loading Napari cannot freeze its animation; parent failure also
-closes that presentation. Minimal appearance uses a plain title and progress bar.
+closes that presentation.
+On macOS only this animation process opts out of Qt's foreground application
+registration before its window is created, avoiding a second temporary Dock icon.
+The main editor retains its normal Dock identity.
 Both local and standalone launchers use the same renderer and packaged assets.
 This startup title does not rename the application bundle, Dock identity or user data.
+The previous particle composition remains intact in `startup_splash.py` and
+`resources/startup/`; its archive manifest is `archives/startup_liquid_v1/manifest.json`.
 
 The installed app has one stable path: `Dist/Cell Genesis Studio.app`. Keep this
 app pinned in the Dock, not an app from `output/builds`.

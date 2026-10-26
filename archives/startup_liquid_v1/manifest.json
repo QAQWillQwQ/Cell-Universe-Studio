@@ -1,0 +1,11 @@
+{
+  "archived_version": "e2411ea",
+  "note": "Previous renderer and assets remain intact at their original tracked paths, inactive in the default startup. Run python -m celluniverse_napari_app.startup_splash to use the archived renderer with the same stdin progress protocol.",
+  "files": {
+    "src/celluniverse_napari_app/startup_splash.py": "fc3d74c4f2cef5fb47a52ba108271761d1451f86216f4a9ff7545fbb2ff1d5f6",
+    "tests/test_startup_splash.py": "c1a00c9f865914a0a99da0995570ef7bf39cccd9b636e54198664d64e4b3d8bd",
+    "src/celluniverse_napari_app/resources/startup/artwork.json": "d57b31102c3a9ced701e20c384d6542ede75ec1330dbe9bb7c6f826e92443c67",
+    "src/celluniverse_napari_app/resources/startup/background.png": "4ddfba3da1ec85ab7b85b4b2d8eebef9d44af76e765aeecd5a8d494b5f2b2c7b",
+    "src/celluniverse_napari_app/resources/startup/glass_title.png": "700471fd658a0430ce69c46da9b7dc3132983908bfc585525b24fd06dfc75769"
+  }
+}

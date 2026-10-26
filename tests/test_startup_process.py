@@ -61,7 +61,7 @@ def test_source_local_and_standalone_use_same_renderer(tmp_path):
     with patch.object(sys, "frozen", False, create=True), \
          patch.dict(os.environ, {"CELL_GENESIS_APP_CONTENTS": ""}):
         command, environment = module.startup_command(style="minimal", theme="light")
-        assert command[1:4] == ["-B", "-m", "celluniverse_napari_app.startup_splash"]
+        assert command[1:4] == ["-B", "-m", "celluniverse_napari_app.startup_clear_glass"]
         assert command[-4:] == ["--style", "minimal", "--theme", "light"]
         assert str(Path(module.__file__).resolve().parents[1]) in environment["PYTHONPATH"].split(os.pathsep)
         resources = tmp_path / "Contents/Resources"
@@ -84,7 +84,7 @@ def test_both_packaged_entries_bypass_algorithm_initialization():
         spec = importlib.util.spec_from_file_location("test_splash_entry", root / "packaging" / filename)
         entry = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(entry)
-        with patch.dict(sys.modules, {"celluniverse_napari_app.startup_splash": renderer}), \
+        with patch.dict(sys.modules, {"celluniverse_napari_app.startup_clear_glass": renderer}), \
              patch.object(sys, "argv", [filename, "--studio-startup-screen", "--style", "minimal"]), \
              patch.object(sys, "path", list(sys.path)), \
              patch.dict(os.environ):
@@ -92,3 +92,36 @@ def test_both_packaged_entries_bypass_algorithm_initialization():
             with patch.object(entry, guard, side_effect=AssertionError("Algorithms must stay unloaded")):
                 assert entry.main() == 0
         renderer.run_splash_process.assert_called_with(["--style", "minimal"])
+
+
+def test_mac_splash_is_background_only_without_changing_editor_environment(tmp_path):
+    key = "QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"
+    resources = tmp_path / "Contents/Resources"
+    resources.mkdir(parents=True)
+    (resources / "local_launcher.py").touch()
+    with patch.object(sys, "platform", "darwin"), patch.dict(os.environ):
+        os.environ.pop(key, None)
+        for frozen, contents in ((False, ""), (False, str(resources.parent)), (True, "")):
+            with patch.object(sys, "frozen", frozen, create=True), \
+                 patch.dict(os.environ, {"CELL_GENESIS_APP_CONTENTS": contents}):
+                _, child_env = module.startup_command(style="fancy", theme="dark")
+                assert child_env[key] == "1"
+                assert key not in os.environ  # Main Studio keeps its normal Dock entry.
+
+
+def test_direct_helper_sets_dock_policy_before_creating_qapplication():
+    import pytest
+    from celluniverse_napari_app import startup_clear_glass as renderer
+    key = "QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"
+
+    def create_application(*args):
+        assert os.environ[key] == "1"
+        raise RuntimeError("stop before creating a test window")
+
+    with patch.object(sys, "platform", "darwin"), patch.dict(os.environ), \
+         patch.object(renderer.QtWidgets, "QApplication") as application:
+        os.environ.pop(key, None)
+        application.instance.return_value = None
+        application.side_effect = create_application
+        with pytest.raises(RuntimeError, match="stop before creating a test window"):
+            renderer.run_splash_process(["--style", "minimal"])

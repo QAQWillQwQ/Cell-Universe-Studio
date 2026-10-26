@@ -1,0 +1,38 @@
+{
+  "task": "Transparent handwritten startup glass",
+  "date": "2026-10-25",
+  "focused_tests": {
+    "passed": 29,
+    "seconds": 7.428641750000679
+  },
+  "packaged_startup": {
+    "seconds": 2.7406328750003013,
+    "exit_code": 0,
+    "passed": true
+  },
+  "installed_mode": "local",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+  "artifact_bytes": 120992680,
+  "native_bridge_compile": "passed",
+  "native_desktop_visual_acceptance": {
+    "status": "not_verified",
+    "reason": "Cocoa could not create a window: no screens available in execution environment",
+    "process_exit_code": 134,
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_clear_glass_20261025/native_probe.log"
+  },
+  "old_renderer_preserved": true,
+  "archive_manifest": "archives/startup_liquid_v1/manifest.json",
+  "runtime_asset_scope": "Same new renderer and resources in local and standalone routes; full standalone bundle was not rebuilt",
+  "validation_scope": [
+    "Transparent outside glyphs, neutral empty glass, purple and green contained fill in overlapping text rows",
+    "Monotonic real milestone progress, only ready reaches full, parent EOF cleanup",
+    "Both launcher routes, native Cocoa guard and material lifecycle",
+    "Built and installed runtime and GUI checks, source identity and code signature"
+  ],
+  "timing": {
+    "automated_validation_seconds": 96.964,
+    "build_and_install_seconds": 42.417,
+    "includes": "Validation includes two installed GUI retries after T9 filled, the failed native window attempt, preview rendering and focused tests. Waiting for T9 reconnect excluded."
+  },
+  "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_clear_glass_20261025"
+}

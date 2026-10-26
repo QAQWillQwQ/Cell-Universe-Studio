@@ -1,0 +1,85 @@
+{
+  "source": "Transparent Glass “Cell Universe Studio” Logo.png",
+  "source_sha256": "a811f9a231883669b2c86948102e05d118cf7f5a86b2b3ca9d38749ab292ab97",
+  "size": [
+    1672,
+    941
+  ],
+  "chambers": [
+    [
+      37,
+      154,
+      1623,
+      442
+    ],
+    [
+      411,
+      530,
+      910,
+      351
+    ]
+  ],
+  "components": [
+    {
+      "row": 0,
+      "pixels": 102784,
+      "bounds": [
+        41,
+        158,
+        671,
+        565
+      ]
+    },
+    {
+      "row": 0,
+      "pixels": 59318,
+      "bounds": [
+        667,
+        166,
+        1060,
+        592
+      ]
+    },
+    {
+      "row": 0,
+      "pixels": 2508,
+      "bounds": [
+        1130,
+        312,
+        1185,
+        370
+      ]
+    },
+    {
+      "row": 0,
+      "pixels": 70735,
+      "bounds": [
+        950,
+        358,
+        1656,
+        542
+      ]
+    },
+    {
+      "row": 1,
+      "pixels": 124612,
+      "bounds": [
+        415,
+        534,
+        1317,
+        877
+      ]
+    },
+    {
+      "row": 1,
+      "pixels": 2442,
+      "bounds": [
+        1135,
+        629,
+        1190,
+        685
+      ]
+    }
+  ],
+  "note": "Original artwork unchanged. Masks are alpha containment data, not rendered progress frames."
+}

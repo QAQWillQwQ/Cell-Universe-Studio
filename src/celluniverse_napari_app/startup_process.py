@@ -24,6 +24,10 @@ def startup_command(*, style: str, theme: str) -> tuple[list[str], dict[str, str
     environment = os.environ.copy()
     environment["QT_API"] = "pyqt5"
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    if sys.platform == "darwin":
+        # Only the animation child stays out of Dock. Never set this in the
+        # editor's environment or mark the main application as LSUIElement.
+        environment["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
     if getattr(sys, "frozen", False):
         worker = Path(sys.executable).with_name(
             "CellGenesisWorker.exe" if os.name == "nt" else "CellGenesisWorker"
@@ -37,7 +41,7 @@ def startup_command(*, style: str, theme: str) -> tuple[list[str], dict[str, str
     environment["PYTHONPATH"] = os.pathsep.join(
         item for item in (source, environment.get("PYTHONPATH", "")) if item
     )
-    return [sys.executable, "-B", "-m", "celluniverse_napari_app.startup_splash", *arguments], environment
+    return [sys.executable, "-B", "-m", "celluniverse_napari_app.startup_clear_glass", *arguments], environment
 
 
 class StartupProcess:

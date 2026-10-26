@@ -241,7 +241,7 @@ def _gui_self_test(output_parent: Path) -> dict:
     from celluniverse_napari_app.theme_acceptance import popup_paint_acceptance
     from celluniverse_napari_app.auto_lineage import propose_lineage
     from celluniverse_napari_app.auto_lineage_dialog import AutoLineageDialog
-    from celluniverse_napari_app.startup_splash import StartupSplash
+    from celluniverse_napari_app.startup_clear_glass import StartupSplash
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
@@ -259,6 +259,7 @@ def _gui_self_test(output_parent: Path) -> dict:
         if startup.asset_error:
             raise RuntimeError(startup.asset_error)
         startup_image = QtGui.QImage(960, 540, QtGui.QImage.Format_ARGB32)
+        startup_image.fill(QtCore.Qt.transparent)
         startup_painter = QtGui.QPainter(startup_image)
         startup._paint_scene(startup_painter, QtCore.QRectF(0, 0, 960, 540), 50, 1.0)
         startup_painter.end()
@@ -446,7 +447,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "gallery_glow": "native gradient rim and hover painted; card input and pause passed",
                 "visual_styles": "Fancy and Minimal painted in dark and light; controls and progress preserved",
                 "popup_contrast": popup_contrast,
-                "startup_artwork": "Both supplied PNG layers decoded; native liquid and glass painted",
+                "startup_artwork": "Transparent glyph artwork and liquid painted; desktop glass requires Cocoa",
                 "automatic_lineage": "Synthetic candidate preserved inputs, founder identity and labels; controls painted",
                 "lineage_creator": "Independent page imported and painted; recovery workspace isolated",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
@@ -493,7 +494,7 @@ def main() -> int:
     args = sys.argv[1:]
     if args and args[0] == "--studio-startup-screen":
         # This tiny GUI helper must not import algorithms or initialize Napari.
-        from celluniverse_napari_app.startup_splash import run_splash_process
+        from celluniverse_napari_app.startup_clear_glass import run_splash_process
         return int(run_splash_process(args[1:]))
     root = algorithm_root()
     configure_frozen_environment(root)

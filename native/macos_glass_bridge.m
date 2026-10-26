@@ -24,6 +24,39 @@ static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
 }
 @end
 
+// A startup wordmark needs material only inside its glyphs. maskImage is the
+// public AppKit API for clipping the backdrop material; it deliberately does
+// not clip subviews, so the optional NSGlassEffectView gets its own alpha mask.
+@interface CGSGlyphVisualEffectView : CGSPassThroughVisualEffectView
+@property(nonatomic, strong) NSImage *glyphImage;
+@property(nonatomic, strong) CALayer *glyphGlassMask;
+- (void)synchronizeGlyphMask;
+@end
+
+@implementation CGSGlyphVisualEffectView
+- (void)synchronizeGlyphMask {
+    if (self.glyphImage == nil || NSIsEmptyRect(self.bounds)) return;
+    NSImage *materialMask = [self.glyphImage copy];
+    materialMask.size = self.bounds.size;
+    self.maskImage = materialMask;
+    if (self.glyphGlassMask != nil) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.glyphGlassMask.frame = self.bounds;
+        self.glyphGlassMask.contentsScale = self.window.backingScaleFactor ?: 1.0;
+        [CATransaction commit];
+    }
+}
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    [self synchronizeGlyphMask];
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [self synchronizeGlyphMask];
+}
+@end
+
 @interface CGSGlassAttachment : NSObject
 @property(nonatomic, weak) NSView *host;
 @property(nonatomic, strong) NSView *effect;
@@ -105,7 +138,7 @@ static NSColor *CGSGlassTint(double red,
 
 __attribute__((visibility("default")))
 int CGSGlassBridgeVersion(void) {
-    return 9;
+    return 10;
 }
 
 __attribute__((visibility("default")))
@@ -446,6 +479,109 @@ int CGSInstallGlass(void *nativeView,
             return materialKind;
         } @catch (NSException *exception) {
             NSLog(@"Cell Genesis native glass installation failed: %@", exception);
+            return 0;
+        }
+    }
+}
+
+// Install uncoloured, behind-window material through an alpha-only wordmark.
+// This clips public system glass; it does not claim a per-glyph lens model.
+// Return values match CGSInstallGlass: 2=glass, 1=material, 0=unavailable.
+__attribute__((visibility("default")))
+int CGSInstallGlyphGlass(void *nativeView,
+                         const char *maskPNGPath,
+                         int darkAppearance) {
+    if (nativeView == NULL || maskPNGPath == NULL || ![NSThread isMainThread]) {
+        return 0;
+    }
+    @autoreleasepool {
+        @try {
+            NSView *host = (__bridge NSView *)nativeView;
+            if (![host isKindOfClass:[NSView class]] || host.superview == nil ||
+                host.window == nil || NSIsEmptyRect(host.bounds)) return 0;
+            NSString *path = [NSString stringWithUTF8String:maskPNGPath];
+            if (path == nil) return 0;
+            NSImage *maskImage = [[NSImage alloc] initWithContentsOfFile:path];
+            if (maskImage == nil || !maskImage.isValid) return 0;
+            CGImageRef maskPixels = [maskImage CGImageForProposedRect:NULL
+                                                            context:nil
+                                                              hints:nil];
+            if (maskPixels == NULL) return 0;
+            CGImageAlphaInfo alphaInfo = CGImageGetAlphaInfo(maskPixels);
+            if (alphaInfo == kCGImageAlphaNone ||
+                alphaInfo == kCGImageAlphaNoneSkipFirst ||
+                alphaInfo == kCGImageAlphaNoneSkipLast) {
+                // An opaque grayscale image is not an alpha mask. Refuse it
+                // instead of silently installing a rectangular material plate.
+                return 0;
+            }
+
+            NSAppearance *appearance = [NSAppearance appearanceNamed:
+                darkAppearance ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+            CGSGlyphVisualEffectView *effect =
+                [[CGSGlyphVisualEffectView alloc] initWithFrame:host.frame];
+            effect.material = NSVisualEffectMaterialHUDWindow;
+            effect.appearance = appearance;
+            effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+            effect.state = NSVisualEffectStateActive;
+            effect.wantsLayer = YES;
+            effect.layer.backgroundColor = NSColor.clearColor.CGColor;
+            effect.glyphImage = maskImage;
+            // A wordmark should transmit the real background, not look like
+            // opaque HUD lettering. Keep system blur deliberately restrained;
+            // Qt supplies neutral rim reflections above this material.
+            effect.alphaValue = 0.32;
+            int materialKind = 1;
+            if (@available(macOS 26.0, *)) {
+                NSGlassEffectView *glass =
+                    [[NSGlassEffectView alloc] initWithFrame:effect.bounds];
+                glass.style = NSGlassEffectViewStyleClear;
+                glass.cornerRadius = 0.0;
+                glass.tintColor = nil;
+                glass.appearance = appearance;
+                glass.wantsLayer = YES;
+                glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                NSView *content = [[NSView alloc] initWithFrame:glass.bounds];
+                content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                content.wantsLayer = YES;
+                content.layer.backgroundColor = NSColor.clearColor.CGColor;
+                glass.contentView = content;
+                CALayer *glassMask = [CALayer layer];
+                glassMask.contents = (__bridge id)maskPixels;
+                glassMask.contentsGravity = kCAGravityResize;
+                glassMask.frame = glass.bounds;
+                glass.layer.mask = glassMask;
+                effect.glyphGlassMask = glassMask;
+                [effect addSubview:glass];
+                materialKind = 2;
+            }
+            [effect synchronizeGlyphMask];
+
+            // Only this startup host changes its window; normal panels retain
+            // the existing CGSInstallGlass behaviour and appearance.
+            host.window.opaque = NO;
+            host.window.backgroundColor = NSColor.clearColor;
+            objc_setAssociatedObject(host, CGSGlassAttachmentKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            effect.autoresizingMask = NSViewNotSizable;
+            [host.superview addSubview:effect
+                            positioned:NSWindowBelow
+                            relativeTo:host];
+            CGSGlassAttachment *attachment = [CGSGlassAttachment new];
+            attachment.host = host;
+            attachment.effect = effect;
+            host.postsFrameChangedNotifications = YES;
+            [[NSNotificationCenter defaultCenter]
+                addObserver:attachment
+                   selector:@selector(hostFrameDidChange:)
+                       name:NSViewFrameDidChangeNotification
+                     object:host];
+            objc_setAssociatedObject(host, CGSGlassAttachmentKey, attachment,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [attachment synchronizeFrame];
+            return materialKind;
+        } @catch (NSException *exception) {
+            NSLog(@"Cell Genesis glyph glass installation failed: %@", exception);
             return 0;
         }
     }

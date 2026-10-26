@@ -7,6 +7,26 @@ import shutil
 import subprocess
 
 
+def clear_generated_bundle_metadata(bundle: Path) -> None:
+    """Clear copied Finder attributes before signing a newly generated bundle.
+
+    On exFAT, attributes are stored in ._* companions. Enumerate first since
+    removing attributes can remove those companions during traversal. Never
+    apply this to source assets or an already signed installation.
+    """
+    entries = [bundle, *bundle.rglob("*")]
+    real_entries = [str(entry) for entry in entries if not entry.name.startswith("._")]
+    # Python's os xattr helpers are Linux-only in the verified macOS runtime.
+    # Batch explicit entries instead of recursive xattr traversal: clearing an
+    # attribute may remove a ._* companion that a recursive walk already saw.
+    for offset in range(0, len(real_entries), 128):
+        subprocess.run(["/usr/bin/xattr", "-c", *real_entries[offset:offset + 128]],
+                       check=True, capture_output=True, text=True)
+    for entry in entries:
+        if entry.name.startswith("._") and entry.is_file():
+            entry.unlink()
+
+
 def isolate_native_dependencies(bundle, algorithm_root, bundled_root, native_sources):
     from PyInstaller.depend.bindepend import get_imports
     destination = bundle / 'Contents/Frameworks/CellLumenLibraries'
