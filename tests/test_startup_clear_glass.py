@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -119,6 +119,53 @@ class ClearStartupTests(unittest.TestCase):
         widget.complete()
         self.assertEqual(widget.progress, 100)
         self.assertTrue(widget._complete)
+
+    def test_first_show_preserves_visibility_without_taking_focus_or_input(self):
+        widget = module.StartupSplash(style="minimal", theme="dark")
+        self.addCleanup(widget.deleteLater)
+        self.addCleanup(widget.close)
+        # Cocoa consumes the Mac attribute when creating the native panel.
+        # Offscreen verifies this contract, not actual AppKit visibility.
+        self.assertFalse(widget.testAttribute(QtCore.Qt.WA_WState_Created))
+        for shown in (False, True):
+            if shown:
+                widget.show()
+                self.app.processEvents()
+                self.assertTrue(widget.isVisible())
+            self.assertTrue(widget.testAttribute(QtCore.Qt.WA_MacAlwaysShowToolWindow))
+            self.assertTrue(widget.testAttribute(QtCore.Qt.WA_ShowWithoutActivating))
+            self.assertTrue(widget.windowFlags() & QtCore.Qt.WindowDoesNotAcceptFocus)
+            self.assertTrue(widget.windowFlags() & QtCore.Qt.WindowTransparentForInput)
+
+    def test_startup_uses_cursor_display_and_falls_back_when_it_is_unavailable(self):
+        primary_rect = QtCore.QRect(0, 0, 1440, 900)
+        secondary_rect = QtCore.QRect(1440, 100, 1280, 800)
+        primary = Mock()
+        primary.name.return_value = "Primary"
+        primary.availableGeometry.return_value = primary_rect
+        secondary = Mock()
+        secondary.name.return_value = "Secondary"
+        secondary.availableGeometry.return_value = secondary_rect
+        cursor = QtCore.QPoint(1700, 500)
+        for current, fallback, expected in (
+            (secondary, primary, secondary_rect),
+            (None, primary, primary_rect),
+            (None, None, QtCore.QRect(0, 0, 1440, 900)),
+        ):
+            with self.subTest(current=current, fallback=fallback), \
+                 patch.object(QtGui.QCursor, "pos", return_value=cursor), \
+                 patch.object(self.app, "screenAt", return_value=current) as screen_at, \
+                 patch.object(self.app, "primaryScreen", return_value=fallback) as primary_screen:
+                widget = module.StartupSplash(style="minimal", theme="dark")
+                self.addCleanup(widget.deleteLater)
+                self.addCleanup(widget.close)
+                screen_at.assert_called_once_with(cursor)
+                if current is None:
+                    primary_screen.assert_called_once_with()
+                else:
+                    primary_screen.assert_not_called()
+                self.assertEqual(widget.geometry().center(), expected.center())
+                self.assertTrue(expected.contains(widget.geometry()))
 
     def test_native_material_is_guarded_offscreen_and_reinstalled_after_hide(self):
         with patch.object(native_glass, "_load_bridge", side_effect=AssertionError("Offscreen IDs are not NSViews")):

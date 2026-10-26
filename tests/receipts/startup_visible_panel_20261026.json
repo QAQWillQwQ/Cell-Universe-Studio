@@ -1,0 +1,50 @@
+{
+  "status": "installed_and_user_verified_normal_dock_launch",
+  "observed_normal_launch": {
+    "session": "20261026_153826_20675",
+    "first_paint_to_close_seconds": 7.817105792,
+    "helper_exit": 0,
+    "rendered_final_progress": 100,
+    "user_saw_animation": false,
+    "old_native_hidden_state_recorded": false
+  },
+  "identified_conflict": "Qt 5.15.2 creates SplashScreen as QNSPanel and enables hidesOnDeactivate unless WA_MacAlwaysShowToolWindow was set before native creation. The startup accessory deliberately does not activate.",
+  "changes": [
+    "Disable hidesOnDeactivate before native window creation and enforce/read back in AppKit",
+    "Use the cursor display and let the temporary startup window join the active Space",
+    "Record native visibility, active Space, occlusion and Dock activation policy when state changes"
+  ],
+  "references": [
+    "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/plugins/platforms/cocoa/qcocoawindow.mm",
+    "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/widgets/kernel/qwidget.cpp"
+  ],
+  "validation": {
+    "targeted_tests_passed": 13,
+    "test_attempt_seconds": [
+      4.418274417,
+      2.724325541
+    ],
+    "first_attempt": "pytest auto loaded unrelated napari plugin; fixture could not write system cache; isolated retry passed",
+    "build_verification_seconds": 23.242113458,
+    "total_test_seconds": 54.68565466599959,
+    "construction_seconds": 8.578323625,
+    "desktop_verified": true,
+    "install_verification_seconds": 24.300941249999596,
+    "install_copy_and_checks_overhead_seconds": 6.210527916999126
+  },
+  "build_output": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261026_startup_visible_panel",
+  "installed": true,
+  "installed_path": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Genesis Studio.app",
+  "desktop_acceptance": {
+    "entry": "usual Dock icon, installed Dist app",
+    "user_confirmation": "动画正常，没有额外图标",
+    "startup_log": "studio_startup_20261026_163620_681455_28300.log",
+    "native_visible": true,
+    "on_active_space": true,
+    "hides_on_deactivate": false,
+    "occlusion_visible": true,
+    "activation_policy": 1,
+    "final_visual_progress": 100,
+    "first_paint_to_close_seconds": 9.53222870799982
+  }
+}

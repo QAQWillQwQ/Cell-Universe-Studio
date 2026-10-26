@@ -142,18 +142,29 @@ class StartupSplash(QtWidgets.QWidget):
         self.setAccessibleName(TITLE + " startup")
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground)
         self.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
+        # Qt 5 treats SplashScreen as a tool panel on Cocoa. Without this
+        # attribute AppKit hides it when Studio takes focus, although Qt's
+        # isVisible() and paint events still say it is shown. The accessory
+        # helper deliberately never activates, so it must not auto-hide.
+        self.setAttribute(QtCore.Qt.WA_MacAlwaysShowToolWindow)
+        self.setWindowFlag(QtCore.Qt.WindowDoesNotAcceptFocus, True)
+        self.setWindowFlag(QtCore.Qt.WindowTransparentForInput, True)
         self.setAutoFillBackground(False)
         if icon_path is None:
             icon_path = ART_ROOT.parent / "CellGenesisStudio.png"
         if Path(icon_path).is_file():
             self.setWindowIcon(QtGui.QIcon(str(icon_path)))
-        screen = app.primaryScreen()
+        # Launch where the user is working, rather than an unattended primary
+        # display. Cursor coordinates and availableGeometry are both Qt units.
+        screen = app.screenAt(QtGui.QCursor.pos()) or app.primaryScreen()
         available = screen.availableGeometry() if screen else QtCore.QRect(0, 0, 1440, 900)
         width = min(1100, int(available.width() * .78), int(available.height() * .78 * 16 / 9))
         if self.style == "minimal":
             width = min(width, 580)
         self.setFixedSize(width, round(width * ART_SIZE.height() / ART_SIZE.width()))
         self.move(available.center() - self.rect().center())
+        _diagnostic("display_selected", screen=screen.name() if screen else "fallback",
+                    x=self.x(), y=self.y(), width=self.width(), height=self.height())
         self._surface = _ArtSurface(self)
         self._surface.setGeometry(self.rect())
         self._timer = QtCore.QTimer(self)
@@ -366,8 +377,50 @@ def _mac_accessory_application(app):
         window = send(int(widget.winId()), objc.sel_registerName(b"window"))
         if not window:
             raise RuntimeError("Startup view has no native macOS window")
+        boolean = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+        set_boolean = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bool)(("objc_msgSend", objc))
+        integer = ctypes.CFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+        set_integer = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(("objc_msgSend", objc))
+        selector = objc.sel_registerName
+
+        def state():
+            return {
+                "native_visible": bool(boolean(window, selector(b"isVisible"))),
+                "on_active_space": bool(boolean(window, selector(b"isOnActiveSpace"))),
+                "hides_on_deactivate": bool(boolean(window, selector(b"hidesOnDeactivate"))),
+                "occlusion_visible": bool(integer(window, selector(b"occlusionState")) & 2),
+                "collection_behavior": int(integer(window, selector(b"collectionBehavior"))),
+                "activation_policy": int(policy(application, selector(b"activationPolicy"))),
+            }
+
+        _diagnostic("native_before_presentation", **state())
+        set_boolean(window, selector(b"setHidesOnDeactivate:"), False)
+        # The animation is temporary and noninteractive. Let it accompany the
+        # current desktop, including a fullscreen Space, without switching it.
+        behavior = int(integer(window, selector(b"collectionBehavior")))
+        behavior &= ~((1 << 1) | (1 << 7) | (1 << 9))  # MoveToActive / FullScreenPrimary / None
+        behavior |= (1 << 0) | (1 << 8)  # CanJoinAllSpaces / FullScreenAuxiliary
+        set_integer(window, selector(b"setCollectionBehavior:"), behavior)
         order_front = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
         order_front(window, objc.sel_registerName(b"orderFrontRegardless"))
+        # A Qt paint only proves backing-store drawing. Read AppKit visibility
+        # after window ordering has reached the real desktop compositor.
+        last_state = None
+        def verify():
+            nonlocal last_state
+            if not widget.isVisible():
+                return
+            current = state()
+            if current == last_state:
+                return
+            last_state = current
+            _diagnostic("native_presentation_check", **current)
+            if current["hides_on_deactivate"] or not current["native_visible"] or not current["on_active_space"]:
+                _diagnostic("native_presentation_failed", **current)
+        visibility_monitor = QtCore.QTimer(widget)
+        visibility_monitor.setInterval(250)
+        visibility_monitor.timeout.connect(verify)
+        visibility_monitor.start()
     return present
 
 
