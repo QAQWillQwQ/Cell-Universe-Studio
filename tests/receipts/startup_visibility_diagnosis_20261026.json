@@ -1,0 +1,30 @@
+{
+  "status": "standalone_helper_confirmed_awaiting_normal_launch",
+  "installed": false,
+  "tests": {
+    "startup_process_passed": 11,
+    "agent_test_wall_seconds": 1.967,
+    "installed_helper_probe_seconds": 0.755089208
+  },
+  "observed": "Installed helper exited code 1 before window construction because setActivationPolicy returned false in this restricted execution environment. The same run reported no screens available; user desktop root cause is not yet verified.",
+  "improvements": [
+    "Persistent child stderr and exit status",
+    "Activation policy, show request and first paint diagnostics"
+  ],
+  "manual_probe": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_visibility_20261026/Check Startup.command",
+  "desktop_verified": false,
+  "manual_desktop_helper": {
+    "exit": 0,
+    "elapsed_seconds": 8.398779291,
+    "user_confirmed_artwork_and_liquid": true,
+    "user_confirmed_no_extra_dock_icon": true
+  },
+  "normal_startup_visual_verified": false,
+  "diagnostic_build": {
+    "output": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261026_startup_visibility_diagnostic",
+    "construction_seconds": 7.609266666,
+    "verification_seconds": 28.096363667,
+    "installed": false
+  },
+  "conclusion": "The installed helper works on the user desktop when sent staged progress over 7.5 seconds. Normal launch timing remains unverified; the tool environment activation-policy error is not the desktop root cause."
+}

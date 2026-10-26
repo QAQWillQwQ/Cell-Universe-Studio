@@ -8,7 +8,17 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
+
 from celluniverse_napari_app import startup_process as module
+
+
+@pytest.fixture(autouse=True)
+def isolated_startup_diagnostics(tmp_path, monkeypatch):
+    monkeypatch.setattr(module, "_diagnostic_directory", lambda: tmp_path)
+    # Unit tests control subprocess exits explicitly, without racing a mock
+    # wait() against progress writes or writing any real user runtime logs.
+    monkeypatch.setattr(module.threading, "Thread", Mock())
 
 
 class CapturedInput(io.StringIO):
@@ -132,7 +142,10 @@ def test_accessory_policy_precedes_window_and_presentation_follows_show():
     calls = []
     app = Mock()
     app.exec_.return_value = 0
-    splash = Mock(asset_error=None)
+    app.screens.return_value = []
+    app.platformName.return_value = "offscreen"
+    splash = Mock(asset_error=None, style="fancy")
+    splash.isVisible.return_value = True
     splash.show.side_effect = lambda: calls.append("show")
 
     def configure(application):
@@ -154,3 +167,42 @@ def test_accessory_policy_does_not_call_appkit_on_other_platforms():
     with patch.object(sys, "platform", "darwin"), patch.object(renderer.ctypes, "CDLL") as load:
         assert renderer._mac_accessory_application(Mock(platformName=lambda: "offscreen")) is None
         load.assert_not_called()
+
+
+def test_early_exit_and_native_stderr_are_persisted(tmp_path):
+    stream = CapturedInput()
+    child = SimpleNamespace(stdin=stream, pid=423, poll=lambda: None,
+                            wait=lambda: 7, terminate=Mock())
+
+    def spawn(*args, **kwargs):
+        log = kwargs["stderr"]
+        assert log is not None
+        log.write("Native startup failed before showing a window\n")
+        log.flush()
+        return child
+
+    with patch.object(module.subprocess, "Popen", side_effect=spawn), \
+         patch.object(module.atexit, "register"), patch.object(module.StartupProcess, "_report"):
+        presentation = module.StartupProcess()
+        presentation._watch_exit()
+        presentation._record_exit(7)  # Several progress calls must not duplicate it.
+    text = presentation.diagnostic_path.read_text()
+    assert "Native startup failed before showing a window" in text
+    records = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+    assert records[0]["event"] == "launch_requested"
+    assert "command" in records[0] and "platform" in records[0]
+    assert records[1] == {"event": "helper_started", "pid": 423}
+    assert records[-1] == {"event": "helper_exited", "pid": 423,
+                           "exitcode": 7, "expected": "running", "premature": True}
+    assert sum(record["event"] == "helper_exited" for record in records) == 1
+
+
+def test_log_failure_does_not_prevent_startup(tmp_path):
+    stream = CapturedInput()
+    child = SimpleNamespace(stdin=stream, pid=424, poll=lambda: None, terminate=Mock())
+    with patch.object(module, "_diagnostic_directory", side_effect=OSError("read only")), \
+         patch.object(module.subprocess, "Popen", return_value=child) as spawn, \
+         patch.object(module.atexit, "register"), patch.object(module.StartupProcess, "_report"):
+        presentation = module.StartupProcess()
+    assert spawn.call_args.kwargs["stderr"] is None
+    assert presentation.process is child

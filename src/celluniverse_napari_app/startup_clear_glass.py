@@ -25,6 +25,12 @@ ART_ROOT = Path(__file__).resolve().parent / "resources/startup_clear"
 TITLE = "Cell Universe Studio"
 
 
+def _diagnostic(event, **details):
+    if sys.stderr is not None:
+        print("[startup-window] " + json.dumps({"event": event, "monotonic": time.monotonic(), **details}),
+              file=sys.stderr, flush=True)
+
+
 def _neutral_reflections(source, mask):
     """Transmit the background instead of painting the silver source opaque."""
     image = source.convertToFormat(QtGui.QImage.Format_RGBA8888)
@@ -79,6 +85,10 @@ class _ArtSurface(QtWidgets.QWidget):
                                 self.owner.visual_progress,
                                 time.monotonic() - self.owner._started)
         painter.end()
+        if not getattr(self, "_reported_paint", False):
+            self._reported_paint = True
+            _diagnostic("first_paint", visible=self.isVisible(),
+                        width=self.width(), height=self.height())
 
 
 class StartupSplash(QtWidgets.QWidget):
@@ -166,6 +176,9 @@ class StartupSplash(QtWidgets.QWidget):
     def complete(self):
         if self._complete:
             return
+        _diagnostic("completion_received", visible=self.isVisible(),
+                    first_paint=bool(getattr(self._surface, "_reported_paint", False)),
+                    visual_progress=self.visual_progress)
         self._complete = True
         self.progress = 100
         self.stage = "Ready"
@@ -199,6 +212,8 @@ class StartupSplash(QtWidgets.QWidget):
         super().hideEvent(event)
 
     def closeEvent(self, event):
+        _diagnostic("window_closed", visual_progress=self.visual_progress,
+                    first_paint=bool(getattr(self._surface, "_reported_paint", False)))
         self._timer.stop()
         super().closeEvent(event)
         self.closed.emit()
@@ -336,7 +351,13 @@ def _mac_accessory_application(app):
     set_policy = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long)(
         ("objc_msgSend", objc))
     application = send(objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
-    if not set_policy(application, objc.sel_registerName(b"setActivationPolicy:"), 1):
+    policy = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)(
+        ("objc_msgSend", objc))
+    before = policy(application, objc.sel_registerName(b"activationPolicy"))
+    changed = set_policy(application, objc.sel_registerName(b"setActivationPolicy:"), 1)
+    after = policy(application, objc.sel_registerName(b"activationPolicy"))
+    _diagnostic("activation_policy", before=before, after=after, accepted=bool(changed))
+    if not changed:
         raise RuntimeError("macOS refused the startup accessory application policy")
 
     def present(widget):
@@ -361,6 +382,8 @@ def run_splash_process(arguments=None):
         # construction; setting it after showing the splash causes a Dock flash.
         os.environ["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([TITLE + " startup"])
+    _diagnostic("application_created", platform=app.platformName(),
+                screens=len(app.screens()))
     present_native = _mac_accessory_application(app)
     app.setQuitOnLastWindowClosed(True)
     splash = StartupSplash(style=args.style, theme=args.theme)
@@ -399,6 +422,8 @@ def run_splash_process(arguments=None):
 
     reader = threading.Thread(target=read_input, name="studio-startup-input", daemon=True)
     splash.show()
+    _diagnostic("show_requested", visible=splash.isVisible(),
+                style=splash.style, asset_error=splash.asset_error)
     if present_native is not None:
         present_native(splash)
     reader.start()
