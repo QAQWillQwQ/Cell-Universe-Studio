@@ -119,7 +119,16 @@ class StartupSplash(LiquidSplash):
 
     def _tick(self):
         if self.native_glass_result != 2:
-            return super()._tick()
+            if self.style == "minimal":
+                return super()._tick()
+            # Portable vector presentation has the same independent reveal.
+            # Do not set _complete: a full wordmark is not application readiness.
+            elapsed = max(0., time.monotonic() - self._started)
+            self.visual_progress = max(self.visual_progress, min(100., elapsed / 2.5 * 100.))
+            self._surface.update()
+            if self._complete and self.visual_progress >= 100.:
+                self.close()
+            return
         value = native_growing_glass.progress(self._surface)
         if value is not None:
             self.visual_progress = value * 100.

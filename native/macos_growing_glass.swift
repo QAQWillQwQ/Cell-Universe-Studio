@@ -257,8 +257,12 @@ private final class GrowingGlassState: ObservableObject {
     @Published var calibration = false
 }
 
-// Exact critically damped integration: new targets preserve velocity instead
-// of restarting a stop-start easing segment. Never passes real loading progress.
+private func decorativeRevealTarget(elapsed: Double) -> Double {
+    min(1, max(0, elapsed / 2.5))
+}
+
+// Exact critically damped integration preserves velocity when retargeting.
+// This is visual reveal progress, separate from application readiness.
 private struct GrowingMotion {
     var position = 0.0, velocity = 0.0, target = 0.0
     private var completionStart: Double?
@@ -352,6 +356,7 @@ private final class GrowingGlassAttachment: NSObject {
     private var displayLink: CADisplayLink?
     private var displayTarget: GrowingGlassDisplayTarget?
     private var lastTimestamp = 0.0
+    private var revealStarted: Double?
     private var intervals: [Double] = []
     private var pathCosts: [Double] = []
     private var reported = false
@@ -411,6 +416,12 @@ private final class GrowingGlassAttachment: NSObject {
         let now = link.timestamp
         let dt = lastTimestamp > 0 ? now - lastTimestamp : link.duration
         lastTimestamp = now
+        // Decorative lettering must finish even when the editor is waiting
+        // for a macOS file permission decision. Closing is still controlled
+        // solely by the editor's ready message, not this visual clock.
+        if revealStarted == nil { revealStarted = now }
+        let reveal = decorativeRevealTarget(elapsed: now - (revealStarted ?? now))
+        motion.target = max(motion.target, reveal)
         guard motion.position < motion.target else { return }
         intervals.append(dt)
         if intervals.count > 20_000 { intervals.removeFirst(10_000) }
@@ -625,7 +636,7 @@ public func CGSValidateGrowingGlass(_ jsonPath: UnsafePointer<CChar>?) -> Int32 
             }
         }
         // Timing integration keeps velocity on retarget and stays independent
-        // of 60/120 Hz sampling; only a real completion may reach one.
+        // of 60/120 Hz sampling. Visual completion does not close the panel.
         var slow = GrowingMotion(), fast = GrowingMotion()
         slow.target = 0.6; fast.target = 0.6
         for _ in 0..<60 { slow.advance(1.0/60) }
@@ -647,6 +658,22 @@ public func CGSValidateGrowingGlass(_ jsonPath: UnsafePointer<CChar>?) -> Int32 
         earlyCompletion.target = 1
         for _ in 0..<14 { earlyCompletion.advance(1.0/60) }
         guard earlyCompletion.position == 1 else { return 0 }
+
+        // A parent blocked on file authorization sends no new milestones.
+        // The display clock must still reveal the whole wordmark smoothly.
+        for rate in [60, 120] {
+            var waiting = GrowingMotion()
+            var previousPosition = 0.0
+            for frame in 0...(rate * 3) {
+                waiting.target = max(waiting.target,
+                    decorativeRevealTarget(elapsed: Double(frame) / Double(rate)))
+                waiting.advance(1.0 / Double(rate))
+                guard waiting.position >= previousPosition,
+                      waiting.position <= 1 else { return 0 }
+                previousPosition = waiting.position
+            }
+            guard waiting.position == 1 else { return 0 }
+        }
 
         // Real artwork samples must agree with full glyph membership on the
         // revealed side, and must stay absent beyond either row's frontier.

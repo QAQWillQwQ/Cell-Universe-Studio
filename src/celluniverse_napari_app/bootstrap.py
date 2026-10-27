@@ -184,8 +184,8 @@ def run_app() -> int:
         progress(28, "Preparing the interface")
         apply_theme(app, "dark")
         install_dialog_glass(app)
-        # The percentages are completed startup milestones, not elapsed-time
-        # guesses; only a ready, displayed main window completes the sequence.
+        # Milestones describe real startup work. The decorative wordmark may
+        # finish first and wait; only a displayed main window closes it.
         window = CellUniverseLocalApp(
             workspace_number=workspace_number, startup_progress=progress,
         )

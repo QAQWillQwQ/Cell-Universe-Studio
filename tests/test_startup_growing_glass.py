@@ -225,3 +225,35 @@ def test_completion_waits_for_full_native_path_then_holds_briefly(app):
     finally:
         widget.native_glass_result = 0
         widget.close()
+
+
+def test_full_wordmark_waits_for_permission_without_claiming_ready(app):
+    widget = module.StartupSplash(style="fancy", theme="dark")
+    widget.native_glass_result = 0
+    try:
+        widget.set_progress(82, "Waiting for file access")
+        with patch.object(module.time, "monotonic", return_value=widget._started + 4), patch.object(widget, "close") as close:
+            widget._tick()
+            assert widget.visual_progress == 100
+            assert widget.progress == 82
+            assert not widget._complete
+            close.assert_not_called()
+            widget.complete()
+            widget._tick()
+            close.assert_called_once()
+    finally:
+        widget.close()
+
+
+def test_full_native_wordmark_holds_until_editor_ready(app):
+    widget = module.StartupSplash(style="minimal", theme="dark")
+    widget.native_glass_result = 2
+    try:
+        with patch.object(native, "progress", return_value=1.), patch.object(widget, "close") as close:
+            widget._tick()
+            assert widget.visual_progress == 100
+            assert not widget._complete
+            close.assert_not_called()
+    finally:
+        widget.native_glass_result = 0
+        widget.close()

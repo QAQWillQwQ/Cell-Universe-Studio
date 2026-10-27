@@ -158,7 +158,8 @@ class StartupProcess:
     def set_progress(self, value, stage):
         if self.finished:
             return
-        # Only complete() may display 100, after the real window is ready.
+        # Only complete() marks startup ready. The decorative lettering may
+        # finish earlier and remain visible while the editor awaits permission.
         self.value = max(self.value, min(99, max(0, int(value))))
         self._record("progress_sent", value=self.value, seconds=time.monotonic() - self._started)
         self._send({"progress": self.value, "stage": str(stage)})
