@@ -1,0 +1,106 @@
+{
+  "targeted_tests": "7 passed",
+  "real_data": {
+    "status": "passed",
+    "frames": 150,
+    "first_frames": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "excluded": [
+      "SPIMA_t001_left_half.tif"
+    ],
+    "gt_cells": 774,
+    "first_gt_counts": [
+      9,
+      10,
+      10
+    ],
+    "volumes": [
+      {
+        "frame": 1,
+        "file": "SPIMA_t001.tif",
+        "shape": [
+          50,
+          328,
+          500
+        ]
+      },
+      {
+        "frame": 2,
+        "file": "SPIMA_t002.tif",
+        "shape": [
+          50,
+          328,
+          500
+        ]
+      },
+      {
+        "frame": 3,
+        "file": "SPIMA_t003.tif",
+        "shape": [
+          50,
+          328,
+          500
+        ]
+      }
+    ],
+    "recovery": [
+      {
+        "file": "initializer_unsaved_main_before_clear_1792783811108233000.json",
+        "status": "remapped_in_memory",
+        "cells_preserved": 26
+      },
+      {
+        "file": "initializer_unsaved_main_before_clear_1792783609953791000.json",
+        "status": "remapped_in_memory",
+        "cells_preserved": 26
+      }
+    ],
+    "seconds": 0.5872477920001984
+  },
+  "regression": "73 passed on broad run; targeted followup passed preview playback and abrupt exit recovery. Two unchanged baseline failures remain: shared TIFF read count and playback restart timing. Broad run preview timing was intermittent.",
+  "timings": {
+    "test_timing.json": {
+      "seconds": 4.136262709000221,
+      "exit": 2
+    },
+    "test_timing_second.json": {
+      "seconds": 11.039954500000022,
+      "exit": 0
+    },
+    "regression_timing.json": {
+      "seconds": 5.819788875000086,
+      "exit": 2
+    },
+    "regression_timing_final.json": {
+      "seconds": 83.79424100000142,
+      "exit": 1
+    },
+    "baseline_timing.json": {
+      "seconds": 5.483533415999773,
+      "exit": 0,
+      "scope": "HEAD sequence discovery and loading methods restored in memory"
+    },
+    "baseline_timing_final.json": {
+      "seconds": 5.213593958000274,
+      "exit": 1,
+      "scope": "HEAD sequence discovery and loading methods restored in memory"
+    },
+    "failure_followup.json": {
+      "seconds": 22.198294207999425,
+      "exit": 1
+    }
+  },
+  "test_seconds_excluding_packaging": 137.68566866600122,
+  "package": "20261027_frame_identity",
+  "sources": {
+    "src/celluniverse_napari_app/initial_state_tool.py": "3608eb93f917dd3b8698257f7bd886ac50be2c9109d8fb764d1fe45d0bc97b80",
+    "src/celluniverse_napari_app/sequence_recovery.py": "77f9015a5d5ddbafa294b0963fc65508527de30fdffd461c16a9b2ec9034b717",
+    "src/celluniverse_napari_app/lineage_creator.py": "ef3cbc9176d3a132b1d3a41267d508b64771413dd3cf7cc3e225e811de66d7f1"
+  },
+  "desktop_gpu_visual_verification": false
+}

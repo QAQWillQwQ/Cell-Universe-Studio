@@ -4584,7 +4584,49 @@ def discover_tiff_sequence(directory: Path) -> list[Path]:
     if not root.is_dir():
         return []
     paths = [path for path in root.iterdir() if is_tiff_input_file(path)]
-    return sorted(paths, key=natural_tiff_sort_key)
+    return select_tiff_sequence_paths(paths)
+
+
+def is_derived_tiff_variant(candidate: Path, original: Path) -> bool:
+    if not candidate.stem.casefold().startswith(original.stem.casefold()):
+        return False
+    return re.fullmatch(
+        r"[_ -]+(?:(?:left|right|top|bottom)[_ -]+half|crop(?:ped)?(?:[_ -].*)?|preview|thumbnail)",
+        candidate.stem[len(original.stem):], re.IGNORECASE,
+    ) is not None
+
+
+def select_tiff_sequence_paths(paths: list[Path]) -> list[Path]:
+    """One source per numbered frame; a sibling crop is not another timepoint."""
+    ordered = sorted(set(paths), key=natural_tiff_sort_key)
+    groups: dict[int, list[Path]] = {}
+    for path in ordered:
+        frame = infer_tiff_frame_number(path)
+        if frame is not None:
+            groups.setdefault(frame, []).append(path)
+    excluded: set[Path] = set()
+    # Deliberately narrow: channel variants and independently named acquisitions
+    # need an explicit choice, rather than guessing which volume owns the GT.
+    for frame, candidates in groups.items():
+        if len(candidates) < 2:
+            continue
+        originals = [candidate for candidate in candidates if all(
+            other == candidate or (
+                other.parent == candidate.parent
+                and is_derived_tiff_variant(other, candidate)
+            ) for other in candidates
+        )]
+        if len(originals) != 1:
+            raise ValueError(
+                f"Multiple TIFF files represent frame {frame}: "
+                + ", ".join(path.name for path in candidates)
+                + ". Choose the files from one acquisition or channel before opening the sequence."
+            )
+        omitted = set(candidates) - {originals[0]}
+        excluded.update(omitted)
+        record_event("sequence_derived_files_excluded", frame=frame,
+                     original=str(originals[0]), excluded=[str(path) for path in sorted(omitted)])
+    return [path for path in ordered if path not in excluded]
 
 
 def _frame_number_from_path(path: Path, fallback: int = 0) -> int:
@@ -5324,6 +5366,11 @@ def result_cells_from_csv_for_sequence(
             if time_index is None and file_value:
                 frame_number = infer_tiff_frame_number(Path(file_value))
                 candidates = frame_to_indices.get(int(frame_number), []) if frame_number is not None else []
+                if any(is_derived_tiff_variant(Path(file_value), volume_paths[index]) for index in candidates):
+                    raise ValueError(
+                        f"CSV row {row_number} names a derived TIFF variant: {file_value}. "
+                        "Open that TIFF separately; its coordinates cannot be applied to the original volume."
+                    )
                 if len(candidates) == 1:
                     time_index = candidates[0]
                 elif len(candidates) > 1:
@@ -9150,6 +9197,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _restore_initializer_recovery(self, payload: dict[str, object]) -> None:
         """Restore geometry first, and reload the former TIFF sequence when available."""
+        # Removing an auxiliary crop shifts every later list position. Migrate
+        # saved indices by exact TIFF path before applying any recovered edits.
+        saved_paths = [Path(str(value)).expanduser() for value in payload.get("volume_paths", [])]
+        if saved_paths and all(is_tiff_input_file(path) for path in saved_paths):
+            from .sequence_recovery import remap_recovery_sequence
+            payload = remap_recovery_sequence(payload, saved_paths,
+                                               select_tiff_sequence_paths(saved_paths))
         if "editing_source" not in payload:
             payload = copy.deepcopy(payload)
             def legacy_working(row):
@@ -9768,6 +9822,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self,
         source: Path,
         count: int,
+        paths: list[Path] | None = None,
     ) -> int:
         """Return saved dataset frame, with first frame as safe new-dataset default."""
 
@@ -9777,6 +9832,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for entry in self._recent_tiff_entries():
             if str(entry.get("path", "")) != source_text:
                 continue
+            if paths is not None and int(entry.get("count", count)) != count:
+                matches = [i for i, path in enumerate(paths)
+                           if infer_tiff_frame_number(path) == entry.get("frame")]
+                if len(matches) == 1:
+                    return matches[0]
             try:
                 saved_index = int(entry.get("index", 0) or 0)
             except (TypeError, ValueError):
@@ -11129,14 +11189,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         paths_prevalidated: bool = False,
         dataset_reference_hint: str = "",
     ) -> bool:
-        files = sorted(
+        files = select_tiff_sequence_paths(list(
             {
                 Path(path).expanduser()
                 for path in paths
                 if is_tiff_input_file(Path(path).expanduser())
-            },
-            key=natural_tiff_sort_key,
-        )
+            }
+        ))
         if not files:
             raise ValueError("No readable TIFF files were provided.")
         if not self._confirm_workspace_replacement():
@@ -11175,6 +11234,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         restored_index = self._remembered_sequence_index_for_source(
             resolved_source,
             len(files),
+            files,
         )
         sequence_store = TiffSequenceStore(files, first_volume)
         sequence_volume = self._build_sequence_volume(sequence_store, first_volume)

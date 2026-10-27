@@ -957,7 +957,10 @@ class LineageCreatorPage(QtWidgets.QWidget):
                 source = payload.get("current_csv") or payload.get("baseline")
                 if source:
                     self.editor.load_gallery_result_cells_csv(Path(source))
-                self.editor.set_sequence_index(int(payload["current_frame_index"]))
+                saved_index = int(payload["current_frame_index"])
+                saved_path = files[min(max(0, saved_index), len(files) - 1)]
+                if saved_path in self.editor.volume_paths:
+                    self.editor.set_sequence_index(self.editor.volume_paths.index(saved_path))
             self.editor.output_dir.setText(payload["output_dir"])
             self.editor._lineage_dataset_name = payload.get("dataset_name", "")
             self._baseline = Path(payload["baseline"]) if payload.get("baseline") else None
@@ -986,7 +989,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
                 from .auto_lineage import LineageEvent, LineageProposal
                 from .auto_lineage_io import load_selection
                 report = json.loads(self._report.read_text(encoding="utf-8"))
-                prepared = load_selection([self._baseline], files, self.editor.z_display_scale(), self.editor._layer_scale(), report["dataset"])
+                prepared = load_selection([self._baseline], self.editor.volume_paths, self.editor.z_display_scale(), self.editor._layer_scale(), report["dataset"])
                 options = _proposal_options_from_report(report)
                 allowed = {item.name for item in fields(LineageEvent)}
                 events = tuple(LineageEvent(**{key: value for key, value in event.items() if key in allowed}) for event in report["events"])
