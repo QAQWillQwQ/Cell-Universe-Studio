@@ -7,7 +7,7 @@ from pathlib import Path
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 
-APP_NAME = "Cell Genesis Studio"
+APP_NAME = "Cell Universe Studio"
 ICON_FILENAME = "CellGenesisStudio.png"
 WORKSPACE_ICON_FILENAMES = (
     "WorkspaceEnergyPod.png",
@@ -113,13 +113,13 @@ def configure_application(
     *,
     workspace_number: int | None = None,
 ) -> None:
-    app.setApplicationName(APP_NAME)
+    app.setApplicationName("Cell Genesis Studio")  # Stable QSettings and recovery namespace.
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName("CellUniverse")
     app.setOrganizationDomain("celluniverse.org")
     if workspace_number is not None:
         app.setApplicationName(f"Cell Genesis Studio {workspace_number}")
-        app.setApplicationDisplayName(f"Cell Genesis Studio {workspace_number}")
+        app.setApplicationDisplayName(f"Cell Universe Studio {workspace_number}")
         app.setWindowIcon(numbered_workspace_icon(workspace_number))
     elif icon_path is not None:
         app.setWindowIcon(rounded_dock_icon(icon_path))

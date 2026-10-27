@@ -42,7 +42,7 @@ function Assert-PeArchitecture([string]$Path) {
         if ($reader.ReadUInt16() -ne $expected) { throw "Executable architecture does not match $Architecture`: $Path" }
     } finally { $reader.Dispose(); $stream.Dispose() }
 }
-Assert-PeArchitecture (Join-Path $AppFolder "Cell Genesis Studio.exe")
+Assert-PeArchitecture (Join-Path $AppFolder "Cell Universe Studio.exe")
 Assert-PeArchitecture (Join-Path $AppFolder "CellGenesisWorker.exe")
 $native = Join-Path $AppFolder "_internal\algorithms\CellLumen\build"
 Assert-PeArchitecture (Join-Path $native "celluniverse.exe")
@@ -90,11 +90,11 @@ try {
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
  IgnorableNamespaces="uap rescap">
  <Identity Name="$escapedIdentity" Publisher="$escapedPublisher" Version="$Version" ProcessorArchitecture="$Architecture"/>
- <Properties><DisplayName>Cell Genesis Studio</DisplayName><PublisherDisplayName>$escapedPublisherDisplayName</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
+ <Properties><DisplayName>Cell Universe Studio</DisplayName><PublisherDisplayName>$escapedPublisherDisplayName</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="$MinimumWindowsVersion" MaxVersionTested="$MaxVersionTested"/></Dependencies>
  <Resources><Resource Language="en-US"/></Resources>
- <Applications><Application Id="Studio" Executable="Cell Genesis Studio.exe" EntryPoint="Windows.FullTrustApplication">
-  <uap:VisualElements DisplayName="Cell Genesis Studio" Description="3D cell review and analysis" BackgroundColor="transparent"
+ <Applications><Application Id="Studio" Executable="Cell Universe Studio.exe" EntryPoint="Windows.FullTrustApplication">
+  <uap:VisualElements DisplayName="Cell Universe Studio" Description="3D cell review and analysis" BackgroundColor="transparent"
    Square44x44Logo="Assets\Square44x44Logo.png" Square150x150Logo="Assets\Square150x150Logo.png"/>
  </Application></Applications>
  <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>

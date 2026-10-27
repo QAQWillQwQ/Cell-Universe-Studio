@@ -399,9 +399,9 @@ class ExtraWindowTests(unittest.TestCase):
 
     def test_extra_window_is_titled_by_its_number(self) -> None:
         self.assertEqual(
-            self.make_window(4).windowTitle(), "Cell Genesis Studio · Window 4"
+            self.make_window(4).windowTitle(), "Cell Universe Studio · Window 4"
         )
-        self.assertEqual(self.make_window().windowTitle(), "Cell Genesis Studio")
+        self.assertEqual(self.make_window().windowTitle(), "Cell Universe Studio")
 
     def test_only_home_and_initializer_are_built_up_front(self) -> None:
         """The heavy pages stay lazy, which is what keeps an extra window cheap."""

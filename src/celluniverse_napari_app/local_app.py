@@ -376,7 +376,7 @@ class HomePage(QtWidgets.QWidget):
         layout.setContentsMargins(42, 36, 42, 42)
         layout.setSpacing(24)
 
-        title = QtWidgets.QLabel("Cell Genesis Studio")
+        title = QtWidgets.QLabel("Cell Universe Studio")
         title.setObjectName("HomeTitle")
         title_shadow = QtWidgets.QGraphicsDropShadowEffect(title)
         title_shadow.setBlurRadius(18.0)
@@ -659,7 +659,7 @@ class HomePage(QtWidgets.QWidget):
     def change_storage_folder(self) -> None:
         selected = choose_directory(
             self,
-            "Choose Cell Genesis Studio save folder",
+            "Choose Cell Universe Studio save folder",
             "generated_output_root",
             output_root(self.settings),
         )
@@ -671,7 +671,7 @@ class HomePage(QtWidgets.QWidget):
             QtWidgets.QMessageBox.critical(
                 self,
                 "Cannot use folder",
-                f"Cell Genesis Studio cannot write to this folder:\n{selected}\n\n{exc}",
+                f"Cell Universe Studio cannot write to this folder:\n{selected}\n\n{exc}",
             )
             return
         self.refresh_storage()
@@ -745,7 +745,7 @@ class InitializerWindow(QtWidgets.QMainWindow):
         )
         self.builder.newViewerRequested.connect(owner._open_new_initializer_window)
         self.setCentralWidget(self.builder)
-        self.setWindowTitle("Cell Genesis Studio 3D Workspace")
+        self.setWindowTitle("Cell Universe Studio 3D Workspace")
         self.resize(1680, 1040)
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
 
@@ -775,7 +775,7 @@ def launch_initializer_process(settings: QtCore.QSettings) -> bool:
     elif getattr(sys, "frozen", False):
         program = sys.executable
     elif contents:
-        bundle = Path(contents) / "Helpers" / f"Cell Genesis Studio {number}.app"
+        bundle = Path(contents) / "Helpers" / f"Cell Universe Studio {number}.app"
         if not bundle.is_dir():
             cancel_workspace_reservation(number)
             return False
@@ -807,7 +807,7 @@ class StandaloneInitializerWindow(QtWidgets.QMainWindow):
         )
         self.builder.newViewerRequested.connect(self._open_another_workspace)
         self.setCentralWidget(self.builder)
-        self.setWindowTitle(f"Cell Genesis Studio · Window {self.workspace_number}")
+        self.setWindowTitle(f"Cell Universe Studio · Window {self.workspace_number}")
         self.setWindowIcon(QtWidgets.QApplication.instance().windowIcon())
         self.resize(1680, 1040)
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
@@ -1037,9 +1037,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         )
         self._process_exit_started = False
         self.setWindowTitle(
-            "Cell Genesis Studio"
+            "Cell Universe Studio"
             if self.workspace_number is None
-            else f"Cell Genesis Studio · Window {self.workspace_number}"
+            else f"Cell Universe Studio · Window {self.workspace_number}"
         )
         self.resize(1680, 1040)
         self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
@@ -1570,7 +1570,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         toolbar.setFixedHeight(max(46, toolbar.sizeHint().height() + 4))
         self.appearance_toolbar = toolbar
 
-        title = GlassTitleLabel("Cell Genesis Studio")
+        title = GlassTitleLabel("Cell Universe Studio")
         title.setObjectName("AppTitle")
         self._navigation_title = title
 

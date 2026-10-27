@@ -1,0 +1,24 @@
+{
+  "status": "installed",
+  "installation": {
+    "status": "installed",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/Dist/Cell Universe Studio.app",
+    "mode": "local",
+    "legacy_bookmark_inode_preserved": true,
+    "rename_verification_seconds": 1.1341733330000352,
+    "artifact_bytes": 121426485,
+    "checks": {
+      "runtime": "passed",
+      "gui": "passed"
+    }
+  },
+  "branding": "Cell Universe Studio",
+  "startup": "Previously accepted smooth native glass source and assets unchanged",
+  "test_wall_seconds_including_diagnostic_attempt": 5.07787533300052,
+  "candidate_verification_seconds_including_first_build": 30.361368040999878,
+  "tests": "74 unique tests passed, 1 atomic exchange test skipped on exFAT; actual local rename and signature verification passed",
+  "installed_checks_timing": "passed; separate duration not recorded",
+  "compatibility": "Legacy settings, recovery directories, bundle identifier and environment names retained",
+  "windows_scope": "Distribution names and mocked packaging tests updated; no Windows binary built on this Mac",
+  "cleanup_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261027_brand_cleanup/receipt.json"
+}

@@ -209,7 +209,7 @@ From a Windows SDK developer shell, prepare an unsigned MSIX with real Partner
 Center identity and publisher values:
 
 ```powershell
-./packaging/windows/make_msix.ps1 -AppFolder "output/standalone/dist/Cell Genesis Studio" -IdentityName "YOUR_RESERVED_IDENTITY" -Publisher "CN=YOUR_PUBLISHER" -PublisherDisplayName "Your publisher" -MaxVersionTested "ACTUAL_TESTED_WINDOWS_VERSION" -Output "Studio.msix"
+./packaging/windows/make_msix.ps1 -AppFolder "output/standalone/dist/Cell Universe Studio" -IdentityName "YOUR_RESERVED_IDENTITY" -Publisher "CN=YOUR_PUBLISHER" -PublisherDisplayName "Your publisher" -MaxVersionTested "ACTUAL_TESTED_WINDOWS_VERSION" -Output "Studio.msix"
 ```
 
 Sign with the owner's certificate, run the Windows App Certification Kit,

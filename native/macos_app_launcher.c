@@ -16,7 +16,7 @@ int main(int argc, char *argv[]) {
     char executable_path[PATH_MAX];
 
     if (_NSGetExecutablePath(executable_path, &executable_size) != 0) {
-        fprintf(stderr, "Cell Genesis Studio launcher path is too long.\n");
+        fprintf(stderr, "Cell Universe Studio launcher path is too long.\n");
         return 126;
     }
 
@@ -41,7 +41,7 @@ int main(int argc, char *argv[]) {
         resolved_path
     );
     if (written < 0 || (size_t)written >= sizeof(script_path)) {
-        fprintf(stderr, "Cell Genesis Studio script path is too long.\n");
+        fprintf(stderr, "Cell Universe Studio script path is too long.\n");
         return 126;
     }
     if (access(script_path, R_OK) != 0) {

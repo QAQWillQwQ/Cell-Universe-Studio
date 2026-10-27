@@ -75,7 +75,9 @@ def _executables(bundle: Path) -> list[Path]:
         folder, extension = bundle / "Contents/MacOS", ""
     else:
         folder, extension = bundle, ".exe"
-    paths = [folder / (name + extension) for name in ("Cell Genesis Studio", "CellGenesisWorker")]
+    gui = next((folder / (name + extension) for name in ("Cell Universe Studio", "Cell Genesis Studio")
+                if (folder / (name + extension)).is_file()), folder / ("Cell Universe Studio" + extension))
+    paths = [gui, folder / ("CellGenesisWorker" + extension)]
     if not all(path.is_file() for path in paths):
         raise ValueError("Both frozen Studio and worker executables are required for source verification")
     return paths

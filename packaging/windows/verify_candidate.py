@@ -92,7 +92,7 @@ def candidate_layout(bundle: Path, candidate_relative: str) -> tuple[Path, dict]
     if (provenance.get("status") != "UNVERIFIED_PLATFORM_CANDIDATE" or provenance.get("production_eligible") is not False
             or provenance.get("target") != "windows_x86_64" or provenance.get("historical_presets_changed") is not False):
         raise ValueError("Platform provenance must retain its experimental status and original preset identities")
-    for executable in (bundle / "Cell Genesis Studio.exe", bundle / "CellGenesisWorker.exe",
+    for executable in (bundle / "Cell Universe Studio.exe", bundle / "CellGenesisWorker.exe",
                        algorithms / "build/celluniverse.exe", algorithms / "build/standalone_candidate_ledger_audit.exe",
                        provenance_path.parent / "native/celluniverse.exe", provenance_path.parent / "native/standalone_candidate_ledger_audit.exe"):
         if not executable.resolve(strict=True).is_relative_to(bundle) or pe_arch(executable) != "x64":

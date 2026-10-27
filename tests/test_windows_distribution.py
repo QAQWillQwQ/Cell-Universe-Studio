@@ -100,7 +100,7 @@ class WindowsDistributionTests(unittest.TestCase):
         provenance = {"status": "UNVERIFIED_PLATFORM_CANDIDATE", "production_eligible": False,
                       "target": "windows_x86_64", "historical_presets_changed": False, "candidates": {}}
         provenance_path.write_text(json.dumps(provenance))
-        for path in (bundle / "Cell Genesis Studio.exe", bundle / "CellGenesisWorker.exe",
+        for path in (bundle / "Cell Universe Studio.exe", bundle / "CellGenesisWorker.exe",
                      algorithms / "build/celluniverse.exe", algorithms / "build/standalone_candidate_ledger_audit.exe",
                      provenance_path.parent / "native/celluniverse.exe", provenance_path.parent / "native/standalone_candidate_ledger_audit.exe"):
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -133,7 +133,7 @@ class WindowsBuildTests(unittest.TestCase):
                 build.publish_latest(repo, output, {})
             self.assertEqual(json.loads(latest.read_text()), {"previous": True})
             probe.write_text('{"passed":true,"real_detection_acceptance":"pending"}')
-            exe = output / "package/dist/Cell Genesis Studio/Cell Genesis Studio.exe"
+            exe = output / "package/dist/Cell Universe Studio/Cell Universe Studio.exe"
             exe.parent.mkdir(parents=True)
             exe.write_bytes(pe())
             self.assertEqual(build.publish_latest(repo, output, {"source": {"studio": "abc"}}), exe)
@@ -177,7 +177,7 @@ class WindowsBuildTests(unittest.TestCase):
                             (release / filename).write_bytes(pe())
                     if name == "package":
                         package = self.output / "package"
-                        exe = package / "dist/Cell Genesis Studio/Cell Genesis Studio.exe"
+                        exe = package / "dist/Cell Universe Studio/Cell Universe Studio.exe"
                         exe.parent.mkdir(parents=True)
                         exe.write_bytes(pe())
                         (package / "package_report.json").write_text('{"status":"completed"}')

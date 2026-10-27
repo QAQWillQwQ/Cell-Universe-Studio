@@ -23,7 +23,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_ROOT = Path("/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld")
 SHARED_PYTHON = BUILD_ROOT / "Required_Build_Resources/Python_3.12_Studio_And_Algorithms/bin/python"
-TARGET = ROOT / "Dist/Cell Genesis Studio.app"
+TARGET = ROOT / "Dist/Cell Universe Studio.app"
 APP_ID = "org.celluniverse.CellGenesisStudio"
 
 
@@ -98,7 +98,7 @@ def local_build(output, python, dataset_cases=None):
     output.mkdir(parents=True)
     packaging = load("local_packaging_checks", ROOT / "scripts/package_studio.py")
     packaging.validate_default_backends(ROOT / "algorithms/CellLumen")
-    bundle = output / "dist/Cell Genesis Studio.app"
+    bundle = output / "dist/Cell Universe Studio.app"
     resources = bundle / "Contents/Resources"
     native = bundle / "Contents/MacOS/CellGenesisStudio"
     frameworks = bundle / "Contents/Frameworks"
@@ -147,7 +147,7 @@ exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH -u PYTHONOPTIMIZE -u QT_PLUGIN_PAT
     from PIL import Image
     with Image.open(png) as image:
         image.save(resources / "Studio.icns", format="ICNS")
-    info = {"CFBundleIdentifier": APP_ID, "CFBundleName": "Cell Genesis Studio", "CFBundleDisplayName": "Cell Genesis Studio",
+    info = {"CFBundleIdentifier": APP_ID, "CFBundleName": "Cell Universe Studio", "CFBundleDisplayName": "Cell Universe Studio",
             "CFBundleExecutable": native.name, "CFBundlePackageType": "APPL", "CFBundleIconFile": "Studio.icns",
             "CFBundleShortVersionString": "0.1.1", "CFBundleVersion": "8", "LSMinimumSystemVersion": "26.0",
             "NSHighResolutionCapable": True, "StudioBuildMode": "local"}
@@ -179,8 +179,8 @@ exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH -u PYTHONOPTIMIZE -u QT_PLUGIN_PAT
 def preserve_old(bundle, archive):
     snapshot = load("retired_snapshot", ROOT / "packaging/source_snapshot.py")
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as saved:
-        frozen = bundle / "Contents/MacOS/Cell Genesis Studio"
-        if frozen.is_file():
+        frozen = bundle / "Contents/MacOS" / plistlib.loads((bundle / "Contents/Info.plist").read_bytes())["CFBundleExecutable"]
+        if frozen.is_file() and not (bundle / "Contents/Resources/local_runtime.json").exists():
             container, modules = snapshot._archive_modules(frozen)
             for name in modules.toc:
                 if name == "celluniverse_napari_app" or name.startswith("celluniverse_napari_app."):
@@ -207,13 +207,45 @@ def remove_generated(path):
     if resolved.is_relative_to(BUILD_ROOT.resolve()):
         relative = resolved.relative_to(BUILD_ROOT.resolve())
         external = (len(relative.parts) >= 2 and relative.parts[0] not in {"Required_Build_Resources", "Build_History"}
-                    and path.name in {"Cell Genesis Studio.app", "temp", "clang_cache", "Studio.iconset", "native_ui"})
+                    and path.name in {"Cell Universe Studio.app", "Cell Genesis Studio.app", "temp", "clang_cache", "Studio.iconset", "native_ui"})
     if not (staging or external):
         raise ValueError("Not a generated cleanup directory: " + str(path))
     def missing_is_clean(function, filename, error):
         if not isinstance(error[1], FileNotFoundError):
             raise error[1]
     shutil.rmtree(path, onerror=missing_is_clean)
+
+
+def finish_product_rename(legacy, target, installer):
+    """Keep the old outer directory identity so Finder and Dock bookmarks follow.
+
+    Both bundles are on the same local filesystem. The new Contents were
+    verified before this call; the old source has already been archived.
+    """
+    installer.require_closed()
+    retired = target.parent / (".Studio-local-rename-" + uuid.uuid4().hex[:8] + ".app")
+    expected = installer.bundle_files(target)
+    installer.exchange_bundles(legacy / "Contents", target / "Contents")
+    try:
+        target.rename(retired)
+        try:
+            legacy.rename(target)
+        except BaseException:
+            retired.rename(target)
+            raise
+    except BaseException:
+        installer.exchange_bundles(legacy / "Contents", target / "Contents")
+        raise
+    try:
+        verify_signature(target)
+        if installer.bundle_files(target) != expected:
+            raise RuntimeError("Renamed bundle differs from verified application")
+    except BaseException:
+        target.rename(legacy)
+        retired.rename(target)
+        installer.exchange_bundles(legacy / "Contents", target / "Contents")
+        raise
+    remove_generated(retired)
 
 
 def install_local(report, output, dataset_cases=None):
@@ -229,6 +261,10 @@ def install_local(report, output, dataset_cases=None):
     with (TARGET.parent / ".cell_genesis_install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         installer.require_closed()
+        legacy = TARGET.with_name("Cell Genesis Studio.app")
+        if legacy.exists():
+            verify_signature(legacy)
+            preserve_old(legacy, history / "legacy_source.zip")
         if TARGET.exists():
             verify_signature(TARGET)
             preserve_old(TARGET, history / "previous_source.zip")
@@ -252,6 +288,8 @@ def install_local(report, output, dataset_cases=None):
                 installer.require_closed()
                 installer.exchange_bundles(staging, TARGET)
             raise
+        if legacy.exists():
+            finish_product_rename(legacy, TARGET, installer)
         receipt = {"status": "installed", "mode": "local", "target": str(TARGET),
                    "artifact_bytes": report["artifact_bytes"], "checks": installed}
         (history / "install_receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + "\n")
@@ -284,7 +322,7 @@ def main():
         if not output.is_relative_to(BUILD_ROOT.resolve()) or not Path("/Volumes/T9").is_mount():
             parser.error("The completed candidate must be on T9 inside the Studio build root")
         report = json.loads((output / "package_report.json").read_text())
-        if report.get("status") != "completed" or report.get("mode") != "local" or Path(report["artifact"]) != output / "dist/Cell Genesis Studio.app":
+        if report.get("status") != "completed" or report.get("mode") != "local" or Path(report["artifact"]) != output / "dist/Cell Universe Studio.app":
             parser.error("Output does not contain a completed local candidate")
         install_local(report, output, args.dataset_cases)
         return

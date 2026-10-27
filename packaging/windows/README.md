@@ -47,10 +47,10 @@ authoritative; no Windows artifact has been built on this Mac.
 The app is at:
 
 ```text
-<chosen folder>\run-<time>-<id>\package\dist\Cell Genesis Studio\Cell Genesis Studio.exe
+<chosen folder>\run-<time>-<id>\package\dist\Cell Universe Studio\Cell Universe Studio.exe
 ```
 
-**Distribute the entire `Cell Genesis Studio` folder**, including `_internal`
+**Distribute the entire `Cell Universe Studio` folder**, including `_internal`
 and `CellGenesisWorker.exe`, not just the main EXE. After building, recipients
 need neither this repository nor Python/Visual Studio. The 255 reference CSVs,
 including A549 and unfinished work, are bundled. TIFF images and new private
@@ -135,7 +135,7 @@ cases does not approve all presets, lineage, replay or clean-machine GUI use.
 Run the same probe from a native Windows build environment:
 
 ```powershell
-python packaging/windows/verify_candidate.py --bundle "E:/Studio/dist/Cell Genesis Studio" --candidate-relative runtime/platform_windows_x86_64_CONTENT_HASH --output E:/Studio/windows-evidence --acceptance-manifest tests/fixtures/acceptance.json
+python packaging/windows/verify_candidate.py --bundle "E:/Studio/dist/Cell Universe Studio" --candidate-relative runtime/platform_windows_x86_64_CONTENT_HASH --output E:/Studio/windows-evidence --acceptance-manifest tests/fixtures/acceptance.json
 ```
 
 ## Unsigned MSIX preparation
@@ -147,7 +147,7 @@ tested Windows OS build, not an assumed Windows 11 version. Replace all
 placeholders and the example OS build with real validated metadata:
 
 ```powershell
-./packaging/windows/make_msix.ps1 -AppFolder "E:/Studio/dist/Cell Genesis Studio" -IdentityName "REAL_PARTNER_CENTER_IDENTITY" -Publisher "CN=REAL_PUBLISHER" -PublisherDisplayName "Real publisher" -MaxVersionTested "10.0.26100.0" -Output "E:/Studio/CellGenesisStudio.msix"
+./packaging/windows/make_msix.ps1 -AppFolder "E:/Studio/dist/Cell Universe Studio" -IdentityName "REAL_PARTNER_CENTER_IDENTITY" -Publisher "CN=REAL_PUBLISHER" -PublisherDisplayName "Real publisher" -MaxVersionTested "10.0.26100.0" -Output "E:/Studio/CellGenesisStudio.msix"
 ```
 
 The script validates main, worker and default native PE architectures, keeps the

@@ -21,7 +21,7 @@ import struct
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "Cell Genesis Studio"
+NAME = "Cell Universe Studio"
 SCHEMA = "cell_genesis_bundle_artifacts_v1"
 MACH_HEADERS = {b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
                 b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"}

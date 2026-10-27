@@ -734,7 +734,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._selection_history = []
         self.annotation_selection = []
         self._annotation_selection_history = []
-        self.setWindowTitle("Cell Genesis Studio · Synchronized lineage review")
+        self.setWindowTitle("Cell Universe Studio · Synchronized lineage review")
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1300, 800)
         self.setStyleSheet("SynchronizedReviewWindow {background: palette(window); color: palette(window-text);}"

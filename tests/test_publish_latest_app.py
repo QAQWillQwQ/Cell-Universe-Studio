@@ -15,7 +15,7 @@ class LatestAppTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
-        self.target = self.root / 'Dist/Cell Genesis Studio.app'
+        self.target = self.root / 'Dist/Cell Universe Studio.app'
 
     def bundle(self, folder, name='Old Studio.app', app_id=publisher.installer.APP_ID):
         bundle = self.root / folder / name

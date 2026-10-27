@@ -9,7 +9,7 @@ column order and row order are part of the check.
 Example:
     python scripts/verify_cell_lumen_backend.py \
         --reference ../C++/build/celluniverse \
-        --packaged "/Applications/Cell Genesis Studio.app/Contents/Helpers/celluniverse" \
+        --packaged "/Applications/Cell Universe Studio.app/Contents/Helpers/celluniverse" \
         --tiff /path/to/frame.tif \
         --config /path/to/config.yaml \
         --initial-prior /path/to/initial.csv

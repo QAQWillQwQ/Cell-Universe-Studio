@@ -110,7 +110,7 @@ def find_available_port(starting_port: int) -> int:
 
 
 class WebGLTracksPanel(QtWidgets.QWidget):
-    """Embed the local inTRACKtive WebGL viewer inside Cell Genesis Studio.
+    """Embed the local inTRACKtive WebGL viewer inside Cell Universe Studio.
 
     This page deliberately targets track point clouds and lineage paths first.
     Raw TIFF volume rendering needs a separate WebGL volume renderer and should
@@ -344,7 +344,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
         <body style="margin:0;background:#050506;color:#f2f2f3;font-family:-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;">
           <div style="height:100vh;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;">
             <div>
-              <h1 style="font-size:28px;margin:0 0 10px;">Cell Genesis Studio WebGL Tracks</h1>
+              <h1 style="font-size:28px;margin:0 0 10px;">Cell Universe Studio WebGL Tracks</h1>
               <p style="font-size:15px;color:#b8b9bd;max-width:720px;line-height:1.45;">{safe_message}</p>
             </div>
           </div>
@@ -477,7 +477,7 @@ class WebGLTracksPanel(QtWidgets.QWidget):
             self._log("An install process is already running.")
             return
         self._log(f"$ {sys.executable} -m pip install --force-reinstall --no-user PyQtWebEngine==5.15.7")
-        self._log("[APP] Restart Cell Genesis Studio after this install finishes.")
+        self._log("[APP] Restart Cell Universe Studio after this install finishes.")
         self.install_process = QtCore.QProcess(self)
         self.install_process.setProgram(sys.executable)
         self.install_process.setArguments(

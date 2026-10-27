@@ -1,4 +1,4 @@
-# Cell Genesis Studio
+# Cell Universe Studio
 
 This package provides a local Python desktop app for CellUniverse manual initial cell setup, 3D review, and video export.
 
@@ -199,7 +199,7 @@ PYTHONPATH=src python3 -m celluniverse_napari_app.local_app
 The installed macOS app opens from the stable path:
 
 ```bash
-open "Dist/Cell Genesis Studio.app"
+open "Dist/Cell Universe Studio.app"
 ```
 
 ### Automatic lineage candidates
@@ -300,7 +300,7 @@ frame and return with fewer cells in the next (the Pos1 frame 14 failure).
 Each startup records timestamped frame requests, TIFF paths, point counts and
 full exception stacks under the application data folder's `runtime_logs`.
 On macOS this is normally
-`~/Library/Application Support/CellUniverse/Cell Genesis Studio/runtime_logs`.
+`~/Library/Application Support/CellUniverse/Cell Universe Studio/runtime_logs`.
 Unique failure evidence is kept in `incidents`; ordinary session logs rotate.
 A Python error escaping a Qt callback pauses playback, attempts to flush the
 existing recovery draft and shows a nonmodal warning after the callback ends.
@@ -344,7 +344,7 @@ Use the verified shared Python to run these commands. Candidates, scratch files
 and build caches stay under `/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld`.
 Installation refuses while any Studio editor is running. After installed checks
 pass, the old App and candidate are removed; compact source archives and receipts
-stay in `Build_History`. The Dock continues to use `Dist/Cell Genesis Studio.app`.
+stay in `Build_History`. The Dock continues to use `Dist/Cell Universe Studio.app`.
 
 Use `scripts/package_studio.py --output <fresh-build-folder>` with the documented
 GUI, ML and packaging dependencies to prepare a standalone candidate outside
@@ -356,7 +356,7 @@ Legacy developer launcher only (requires an external Python environment):
 ```bash
 cd /Users/wangyiding/CellUniverse/Cell_Genesis_Studio
 chmod +x scripts/build_macos_app.sh
-CELL_GENESIS_BUNDLE_DIR="$PWD/output/developer-launcher/Cell Genesis Studio.app" scripts/build_macos_app.sh
+CELL_GENESIS_BUNDLE_DIR="$PWD/output/developer-launcher/Cell Universe Studio.app" scripts/build_macos_app.sh
 ```
 
 If the app should always use a specific Python interpreter, set `CELLUNIVERSE_PYTHON` before opening it from Terminal:
@@ -365,7 +365,7 @@ If the app should always use a specific Python interpreter, set `CELLUNIVERSE_PY
 cd /Users/wangyiding/CellUniverse/Cell_Genesis_Studio
 conda activate napari
 export CELLUNIVERSE_PYTHON="$(which python)"
-CELL_GENESIS_BUNDLE_DIR="$PWD/output/developer-launcher/Cell Genesis Studio.app" scripts/build_macos_app.sh
+CELL_GENESIS_BUNDLE_DIR="$PWD/output/developer-launcher/Cell Universe Studio.app" scripts/build_macos_app.sh
 ```
 
 The Finder launched app writes its runtime log to:
@@ -391,7 +391,7 @@ The bundled backend can be checked against the normal C++ executable with the sa
 ```bash
 python3 scripts/verify_cell_lumen_backend.py \
   --reference ../C++/build/celluniverse \
-  --packaged "Dist/Cell Genesis Studio.app/Contents/Helpers/celluniverse" \
+  --packaged "Dist/Cell Universe Studio.app/Contents/Helpers/celluniverse" \
   --tiff "../C++/examples/input/C.elegans_developing embryo_Fluo-N3DH-CE_Training/01/t000.tif" \
   --config "../C++/config/C.elegans developing embryo/Concentrated/C_elegans_DensityAuto_Best.yaml" \
   --initial-prior "../C++/config/C.elegans developing embryo/C.elegans_initial/initial_files/00_core_start_points/initial_embryo_0.csv" \
@@ -435,7 +435,7 @@ cd /Users/wangyiding/CellUniverse/inTRACKtive
 npm ci --cache /tmp/cell_genesis_npm_cache --logs-dir /tmp/cell_genesis_npm_logs
 ```
 
-- After that, open Cell Genesis Studio, go to `WebGL Tracks`, and click `Start embedded viewer`.
+- After that, open Cell Universe Studio, go to `WebGL Tracks`, and click `Start embedded viewer`.
 - If you already have a local `tracks_bundle.zarr`, choose it in `Step 2` and click `Serve selected Zarr`. The app will serve that local folder with CORS headers and pass the generated local URL into inTRACKtive.
 - The WebGL page is loaded lazily because QtWebEngine/Chromium and napari/VisPy both use OpenGL resources. If you use WebGL Tracks and then see a corrupted napari canvas, restart the app before returning to TIFF editing.
 - Raw TIFF GPU volume rendering is a separate future viewer mode. It should use WebGL volume textures and transfer functions instead of trying to force inTRACKtive's track point cloud renderer to behave like napari.
@@ -490,14 +490,14 @@ This startup title does not rename the application bundle, Dock identity or user
 The previous particle composition remains intact in `startup_splash.py` and
 `resources/startup/`; its archive manifest is `archives/startup_liquid_v1/manifest.json`.
 
-The installed app has one stable path: `Dist/Cell Genesis Studio.app`. Keep this
+The installed app has one stable path: `Dist/Cell Universe Studio.app`. Keep this
 app pinned in the Dock, not an app from `output/builds`.
 
 Local candidates are prepared outside `Dist`, verified, then installed at
 the stable path. This is a real App bundle with bundled Studio code, not a symlink.
 An explicit `CELL_GENESIS_BUNDLE_DIR` produces a legacy development staging build only.
 Publishing refuses to proceed while Studio is running; it never stops an editor.
-`Update Cell Genesis Studio.command` and `Install Latest Studio.command` now build
+`Update Cell Universe Studio.command` and `Install Latest Studio.command` now build
 and install the space saving local mode. Use `Build Studio Mac.command` to choose
 the independent distribution mode instead. Unique historical source and installed
 verification receipts stay under the external build root's `Build_History`,
@@ -510,3 +510,5 @@ Dragging a 3D RGB tif into Napari is not a reliable way to review colored 3D out
 ```bash
 celluniverse-review bake-overlay --frame 170 --base-tif "/Volumes/T9/🦠Cell Universe/🟣Output/✅C.elegans_developing embryo 11.76G/✅170_299cells_PASS299of299_PASS_parent_anchor_merge_shape_guard_20260527/tiff/synth/170.tif" --cells "/Users/wangyiding/CellUniverse/C++/output/F170-194_0531/✅_contains_verified_correct_frames_20260531/✅170_PASS1frames_299cells_⚠️fail171-172_recheckpoint_lateFix8_noTif_20260531/cells.csv" --output "/Volumes/T9/🦠Cell Universe/🟣Output/Visualization/_overlay_tests/170_synth_overlay_test.tif"
 ```
+
+The product is now Cell Universe Studio. Existing settings, recovery drafts and user data directories retain their legacy storage identifiers so an upgrade does not lose previous work. New application bundles use Cell Universe Studio.app; the installer updates the existing Dock entry after verification.

@@ -50,7 +50,7 @@ def bundle_files(root: Path) -> dict:
 def verify_signature(root: Path) -> None:
     metadata = plistlib.loads((root / "Contents/Info.plist").read_bytes())
     if metadata.get("CFBundleIdentifier") != APP_ID:
-        raise ValueError("This is not a Cell Genesis Studio application bundle.")
+        raise ValueError("This is not a Cell Universe Studio application bundle.")
     subprocess.run(
         ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(root)],
         check=True, capture_output=True, text=True,
@@ -77,7 +77,7 @@ def _darwin_process_commands() -> list[tuple[int, str]]:
         if lib.proc_pidpath(pid, path_buffer, len(path_buffer)) <= 0:
             continue  # Exited or another user's protected system process.
         path = os.fsdecode(path_buffer.value)
-        if "Cell Genesis Studio.app/Contents/MacOS/" in path:
+        if any(name + ".app/Contents/MacOS/" in path for name in ("Cell Universe Studio", "Cell Genesis Studio")):
             commands.append((pid, path))
             continue
         if not (re.fullmatch(r"[Pp]ython(?:\d+(?:\.\d+)*)?", Path(path).name)
@@ -126,8 +126,10 @@ def running_studio_processes() -> list[int]:
             "-m celluniverse_napari_app." in command
             or "Cell Genesis Studio.app/Contents/MacOS/" in command
             or "Cell Genesis Studio.app/Contents/Resources/local_launcher.py" in command
+            or "Cell Universe Studio.app/Contents/MacOS/" in command
+            or "Cell Universe Studio.app/Contents/Resources/local_launcher.py" in command
             or "/MacOS/CellGenesisStudio" in command
-            or "/Resources/launcher.zsh" in command and "Cell Genesis Studio" in command
+            or "/Resources/launcher.zsh" in command and any(name in command for name in ("Cell Universe Studio", "Cell Genesis Studio"))
             or re.search(r"(?:^|[\s/])(?:cell-genesis-studio|celluniverse-local-app)(?:\s|$)", command)
         ):
             running.append(int(pid))
@@ -202,7 +204,7 @@ def install(source: Path, target: Path, manifest: Path, manifest_sha256: str,
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         token = uuid.uuid4().hex[:8]
         staging = target.parent / f".Studio-install-{token}.app"
-        backup = backup_dir / f"Cell Genesis Studio-before-{stamp}-{token}.app"
+        backup = backup_dir / f"Cell Universe Studio-before-{stamp}-{token}.app"
         backup_dir.mkdir(parents=True, exist_ok=True)
         receipt.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source, staging, symlinks=True)

@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 import install_verified_macos_app as installer
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGET = ROOT / 'Dist' / 'Cell Genesis Studio.app'
+TARGET = ROOT / 'Dist' / 'Cell Universe Studio.app'
 SOURCE_SUFFIXES = {'.py', '.pyx', '.c', '.cpp', '.h', '.m', '.mm', '.sh', '.zsh',
                    '.yaml', '.yml', '.json', '.toml', '.txt', '.md', '.qml'}
 
@@ -84,11 +84,11 @@ def dock_tiles(tiles, target):
             data.pop('file-mod-date', None)
             data.pop('parent-mod-date', None)
             data['file-data'] = {'_CFURLString': target.as_uri() + '/', '_CFURLStringType': 15}
-            data['file-label'] = 'Cell Genesis Studio'
+            data['file-label'] = 'Cell Universe Studio'
         result.append(tile)
     if not found:
         result.append({'tile-type': 'file-tile', 'tile-data': {
-            'bundle-identifier': installer.APP_ID, 'file-label': 'Cell Genesis Studio',
+            'bundle-identifier': installer.APP_ID, 'file-label': 'Cell Universe Studio',
             'file-data': {'_CFURLString': target.as_uri() + '/', '_CFURLStringType': 15}}})
     return result
 
@@ -153,7 +153,7 @@ def finish_publication(root, target, stamp):
 
 
 def publish(root=ROOT):
-    target = root / 'Dist' / 'Cell Genesis Studio.app'
+    target = root / 'Dist' / 'Cell Universe Studio.app'
     if (target / 'Contents/MacOS/CellGenesisWorker').is_file():
         raise RuntimeError(
             'Dist contains the self contained Studio app. This legacy launcher publisher '

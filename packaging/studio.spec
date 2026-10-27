@@ -9,7 +9,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy
 
 ROOT = Path(SPECPATH).parent
 ALGORITHMS = ROOT / "algorithms" / "CellLumen"
-NAME = "Cell Genesis Studio"
+NAME = "Cell Universe Studio"
 ICON = ROOT / "src/celluniverse_napari_app/resources/CellGenesisStudio.png"
 dependency_spec = importlib.util.spec_from_file_location("studio_runtime_dependencies", ROOT / "packaging/dependencies.py")
 dependency_module = importlib.util.module_from_spec(dependency_spec)

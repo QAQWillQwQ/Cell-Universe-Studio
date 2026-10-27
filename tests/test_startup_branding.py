@@ -32,7 +32,8 @@ class StartupBrandingTests(unittest.TestCase):
         configure_application(self.app, icon_path)
         splash = create_startup_splash(icon_path)
         try:
-            self.assertEqual(self.app.applicationName(), APP_NAME)
+            self.assertEqual(self.app.applicationName(), "Cell Genesis Studio")
+            self.assertEqual(self.app.applicationDisplayName(), "Cell Universe Studio")
             self.assertFalse(self.app.windowIcon().isNull())
             self.assertIsNotNone(splash)
             self.assertFalse(splash.windowIcon().isNull())

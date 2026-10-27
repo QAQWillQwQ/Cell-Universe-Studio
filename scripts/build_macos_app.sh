@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 
-APP_NAME="Cell Genesis Studio"
+APP_NAME="Cell Universe Studio"
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_ROOT="$(cd "${APP_DIR}/.." && pwd)"
 APP_VERSION="${CELL_GENESIS_APP_VERSION:-0.1.1}"
@@ -477,7 +477,7 @@ find_conda() {
 }
 
 {
-  echo "[\$(date '+%Y-%m-%d %H:%M:%S')] launching Cell Genesis Studio"
+  echo "[\$(date '+%Y-%m-%d %H:%M:%S')] launching Cell Universe Studio"
   PYTHON_BIN="\$(find_napari_python || true)"
   if [ -n "\${PYTHON_BIN}" ]; then
     echo "[launcher] using python=\${PYTHON_BIN}"
@@ -610,7 +610,7 @@ fi
 
 for workspace_number in {2..9}
 do
-  helper_bundle="${HELPERS_DIR}/Cell Genesis Studio ${workspace_number}.app"
+  helper_bundle="${HELPERS_DIR}/Cell Universe Studio ${workspace_number}.app"
   helper_contents="${helper_bundle}/Contents"
   helper_macos="${helper_contents}/MacOS"
   helper_resources="${helper_contents}/Resources"
@@ -661,7 +661,7 @@ EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Cell Genesis Studio ${workspace_number}</string>
+  <string>Cell Universe Studio ${workspace_number}</string>
   <key>CFBundleExecutable</key>
   <string>CellGenesisStudioWorkspace</string>
   <key>CFBundleIconFile</key>
@@ -671,7 +671,7 @@ EOF
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Cell Genesis Studio ${workspace_number}</string>
+  <string>Cell Universe Studio ${workspace_number}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

@@ -16,6 +16,11 @@ SPEC.loader.exec_module(installer)
 
 
 class VerifiedAppInstallTests(unittest.TestCase):
+    def test_new_product_process_names_are_protected(self):
+        data = "42 /python -I /repo/Dist/Cell Universe Studio.app/Contents/Resources/local_launcher.py\n43 /repo/Dist/Cell Universe Studio.app/Contents/MacOS/Cell Universe Studio\n"
+        with patch.object(installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=data)):
+            self.assertEqual(installer.running_studio_processes(), [42, 43])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -89,7 +94,12 @@ class VerifiedAppInstallTests(unittest.TestCase):
 
     @unittest.skipUnless(installer.sys.platform == "darwin", "macOS atomic rename")
     def test_real_macos_atomic_exchange_preserves_both_directories(self):
-        installer.exchange_bundles(self.source, self.target)
+        try:
+            installer.exchange_bundles(self.source, self.target)
+        except OSError as exc:
+            if exc.errno == 45:  # exFAT test volume lacks RENAME_SWAP; installed Dist is APFS.
+                self.skipTest("Test filesystem does not support atomic exchange")
+            raise
         self.assertEqual((self.source / "Contents/payload").read_bytes(), b"old app")
         self.assertEqual((self.target / "Contents/payload").read_bytes(), b"new app")
 

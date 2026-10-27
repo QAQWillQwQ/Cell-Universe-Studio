@@ -14165,7 +14165,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         csv_output = output_dir / f"{stem}.csv"
         self._auto_detect_csv = None
         self._begin_auto_detection_log(output_dir, stem, frame)
-        self._append_auto_log("Starting Cell Genesis Studio auto detection dispatch.")
+        self._append_auto_log("Starting Cell Universe Studio auto detection dispatch.")
         self._append_auto_log(f"Input TIFF: {self.volume_path}")
         self._append_auto_log(f"Config: {config_path}")
         self._append_auto_log(f"Temporary output: {output_dir}")
@@ -14221,7 +14221,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._show_auto_detection_error(
                 "Cell Lumen binary missing",
                 f"Cannot find the packaged Cell Lumen backend:\n{binary}\n\n"
-                "Rebuild Cell Genesis Studio with the native backend included.",
+                "Rebuild Cell Universe Studio with the native backend included.",
             )
             return
 
@@ -15325,7 +15325,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         message = (
             f"{import_summary}\n\n{completion_detail}\n\n"
             "The result is editable and temporary. When you leave this frame, "
-            "Cell Genesis Studio will ask whether to keep or delete its files."
+            "Cell Universe Studio will ask whether to keep or delete its files."
         )
         if self._auto_ml_start and self._auto_ml_start.get("ml_requested") and self._auto_ml_receipt:
             box = QtWidgets.QMessageBox(self)

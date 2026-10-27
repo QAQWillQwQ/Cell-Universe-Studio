@@ -157,7 +157,7 @@ def find_crt(visual_studio: Path) -> Path:
 def publish_latest(repo: Path, output: Path, report: dict) -> Path:
     package = json.loads((output / "package/package_report.json").read_text(encoding="utf-8"))
     probe = json.loads((output / "runtime-probe/report.json").read_text(encoding="utf-8"))
-    executable = output / "package/dist/Cell Genesis Studio/Cell Genesis Studio.exe"
+    executable = output / "package/dist/Cell Universe Studio/Cell Universe Studio.exe"
     if package.get("status") != "completed" or probe.get("passed") is not True:
         raise RuntimeError("Build reports did not pass; previous launcher remains unchanged")
     require_x64(executable)
@@ -220,7 +220,7 @@ def build(args) -> Path:
             package_command += ["--dataset-cases", str(args.dataset_cases.resolve(strict=True))]
         runner.run("package", package_command)
         command = [py, str(ROOT / "packaging/windows/verify_candidate.py"), "--bundle",
-                   str(output / "package/dist/Cell Genesis Studio"), "--candidate-relative",
+                   str(output / "package/dist/Cell Universe Studio"), "--candidate-relative",
                    Path(candidate["directory"]).relative_to(algorithm).as_posix(), "--output", str(output / "runtime-probe")]
         if args.acceptance_manifest:
             command += ["--acceptance-manifest", str(args.acceptance_manifest.resolve(strict=True))]

@@ -634,9 +634,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         except Exception as exc:
             raise RuntimeError(f"Cannot import napari: {exc}") from exc
         try:
-            self.napari_viewer = napari.Viewer(title="Cell Genesis Studio Algorithm Monitor", ndisplay=3, show=False)
+            self.napari_viewer = napari.Viewer(title="Cell Universe Studio Algorithm Monitor", ndisplay=3, show=False)
         except TypeError:
-            self.napari_viewer = napari.Viewer(title="Cell Genesis Studio Algorithm Monitor", ndisplay=3)
+            self.napari_viewer = napari.Viewer(title="Cell Universe Studio Algorithm Monitor", ndisplay=3)
         self._embed_napari_window()
 
     def _embed_napari_window(self) -> None:
