@@ -43,7 +43,7 @@ def startup_command(*, style: str, theme: str) -> tuple[list[str], dict[str, str
     environment["PYTHONPATH"] = os.pathsep.join(
         item for item in (source, environment.get("PYTHONPATH", "")) if item
     )
-    return [sys.executable, "-B", "-m", "celluniverse_napari_app.startup_clear_glass", *arguments], environment
+    return [sys.executable, "-B", "-m", "celluniverse_napari_app.startup_entry", *arguments], environment
 
 
 def _diagnostic_directory():

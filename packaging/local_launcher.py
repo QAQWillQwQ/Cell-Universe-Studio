@@ -34,7 +34,8 @@ def main():
         # scientific imports in the independent animation process.
         sys.path.insert(0, str(resources / "app/src"))
         os.environ["QT_API"] = "pyqt5"
-        from celluniverse_napari_app.startup_clear_glass import run_splash_process
+        os.environ["CELL_GENESIS_APP_CONTENTS"] = str(resources.parent)
+        from celluniverse_napari_app.startup_entry import run_splash_process
         return int(run_splash_process(sys.argv[2:]))
     root = configure(resources)
     spec = importlib.util.spec_from_file_location("studio_local_commands", resources / "standalone_entry.py")

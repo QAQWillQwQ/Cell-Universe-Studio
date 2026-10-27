@@ -1,0 +1,14 @@
+{
+  "archived_version": "6cb92e84bb99709608e9048447a5d7c76f32eaf0",
+  "note": "Original liquid renderer, native mask bridge and artwork remain unchanged at these paths. Select CELL_GENESIS_STARTUP_DESIGN=liquid or startup_entry --design liquid. Growing glass is a separate design.",
+  "files": {
+    "src/celluniverse_napari_app/startup_clear_glass.py": "dd9b5c265f2caed79964253cc1e7107f5ce4dfb244eecefc3712605ea9700274",
+    "src/celluniverse_napari_app/native_glass.py": "0cbfeb351f1e091fdac516ea4b910ac2971cee17c95b88d4fce49ef5b5d57f52",
+    "native/macos_glass_bridge.m": "4c3cdd8562903b2f21aef47d8b6e30b19bf6e0fd245e4964bdf9409370a31665",
+    "src/celluniverse_napari_app/resources/startup_clear/artwork.json": "c586fd99286ba2fdafbdc33180e833dec9276e3eee3df5973801ab8682cd5f2d",
+    "src/celluniverse_napari_app/resources/startup_clear/row_1_alpha.png": "e276f47d92a0177e7eb60f838d3381923a4c358ba4703e05630a0b94a83b449f",
+    "src/celluniverse_napari_app/resources/startup_clear/vessel_mask.png": "b48f0299a394172781b41ec17003799e53e6b474cf0651a74a423453c4756e22",
+    "src/celluniverse_napari_app/resources/startup_clear/row_0_alpha.png": "3a3a4a7550de07027851a73ba3ba2ba4c1cf25be1892efc300fc61f3d9cfc3c0",
+    "src/celluniverse_napari_app/resources/startup_clear/glass_title.png": "a811f9a231883669b2c86948102e05d118cf7f5a86b2b3ca9d38749ab292ab97"
+  }
+}

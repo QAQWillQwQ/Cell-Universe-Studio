@@ -242,6 +242,7 @@ def _gui_self_test(output_parent: Path) -> dict:
     from celluniverse_napari_app.auto_lineage import propose_lineage
     from celluniverse_napari_app.auto_lineage_dialog import AutoLineageDialog
     from celluniverse_napari_app.startup_clear_glass import StartupSplash
+    from celluniverse_napari_app.startup_growing_glass import StartupSplash as GrowingSplash, PATHS as GLYPH_PATHS
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
@@ -265,6 +266,25 @@ def _gui_self_test(output_parent: Path) -> dict:
         startup_painter.end()
         if not startup_image.save(str(output_parent / "startup_artwork_probe.png")):
             raise RuntimeError("Could not paint bundled startup artwork")
+        growing = GrowingSplash(style="fancy", theme="dark")
+        widgets.append(growing)
+        if growing.asset_error:
+            raise RuntimeError(growing.asset_error)
+        growing_image = QtGui.QImage(960, 540, QtGui.QImage.Format_ARGB32)
+        growing_image.fill(QtCore.Qt.transparent)
+        growing_painter = QtGui.QPainter(growing_image)
+        growing._paint_scene(growing_painter, QtCore.QRectF(0, 0, 960, 540), 85, 1.)
+        growing_painter.end()
+        if not growing_image.save(str(output_parent / "startup_growing_geometry_probe.png")):
+            raise RuntimeError("Could not paint growing wordmark geometry")
+        if sys.platform == "darwin":
+            import ctypes
+            native_growing = ctypes.CDLL(str(Path(os.environ["CELL_GENESIS_APP_CONTENTS"]) /
+                                            "Frameworks/libCellGenesisGrowingGlass.dylib"))
+            native_growing.CGSValidateGrowingGlass.argtypes = [ctypes.c_char_p]
+            native_growing.CGSValidateGrowingGlass.restype = ctypes.c_int
+            if native_growing.CGSValidateGrowingGlass(os.fsencode(GLYPH_PATHS)) != 2:
+                raise RuntimeError("Native growing wordmark geometry validation failed")
         seed = SimpleNamespace(name="founder", source_node_id="founder", source_parent_id="",
                                lineage_root_id="founder", lineage_color_rgb=(.2, .8, .4),
                                cell_labels=("founder label",), x=4., y=4., z=2., a=3., b=2., c=2.)
@@ -447,7 +467,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "gallery_glow": "native gradient rim and hover painted; card input and pause passed",
                 "visual_styles": "Fancy and Minimal painted in dark and light; controls and progress preserved",
                 "popup_contrast": popup_contrast,
-                "startup_artwork": "Transparent glyph artwork and liquid painted; desktop glass requires Cocoa",
+                "startup_artwork": "Legacy liquid and growing vector geometry painted; macOS native paths validated; desktop refraction not verified offscreen",
                 "automatic_lineage": "Synthetic candidate preserved inputs, founder identity and labels; controls painted",
                 "lineage_creator": "Independent page imported and painted; recovery workspace isolated",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
@@ -494,7 +514,9 @@ def main() -> int:
     args = sys.argv[1:]
     if args and args[0] == "--studio-startup-screen":
         # This tiny GUI helper must not import algorithms or initialize Napari.
-        from celluniverse_napari_app.startup_clear_glass import run_splash_process
+        if sys.platform == "darwin" and getattr(sys, "frozen", False):
+            os.environ["CELL_GENESIS_APP_CONTENTS"] = str(Path(sys.executable).resolve().parent.parent)
+        from celluniverse_napari_app.startup_entry import run_splash_process
         return int(run_splash_process(args[1:]))
     root = algorithm_root()
     configure_frozen_environment(root)

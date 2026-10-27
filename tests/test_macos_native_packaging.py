@@ -4,7 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+import subprocess
 from unittest.mock import patch
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('studio_native_packaging_test', ROOT / 'packaging/macos_native.py')
@@ -14,6 +16,28 @@ try:
     import PyInstaller.depend.bindepend as dependency_scan
 except ImportError:
     dependency_scan = None
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_swift_scratch_uses_ascii_alias_but_writes_to_selected_volume(tmp_path, fails):
+    workspace = tmp_path / "build_🦠"
+    observed = []
+    def compile_command(command, *, env, check):
+        alias = Path(env["TMPDIR"])
+        assert str(alias).isascii()
+        assert alias.samefile(workspace / "temp")
+        (alias / "compiler-output").write_text("temporary object")
+        observed.append(alias)
+        if fails:
+            raise subprocess.CalledProcessError(1, command)
+    with patch.object(native.subprocess, "run", side_effect=compile_command):
+        if fails:
+            with pytest.raises(subprocess.CalledProcessError):
+                native.build_growing_glass_bridge(ROOT, workspace)
+        else:
+            native.build_growing_glass_bridge(ROOT, workspace)
+    assert (workspace / "temp/compiler-output").read_text() == "temporary object"
+    assert not observed[0].exists(), "Compiler exit must clean only the local alias"
 
 
 @unittest.skipIf(dependency_scan is None, 'Packaging environment requires PyInstaller')

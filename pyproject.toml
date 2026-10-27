@@ -55,6 +55,7 @@ celluniverse_napari_app = [
   "resources/startup/*.json",
   "resources/startup_clear/*.png",
   "resources/startup_clear/*.json",
+  "resources/startup_growing/*.json",
   "resources/notices/*.txt",
   "resources/loader/*.html",
   "resources/loader/*.json",

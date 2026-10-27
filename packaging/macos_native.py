@@ -3,8 +3,10 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
+import tempfile
 
 
 def clear_generated_bundle_metadata(bundle: Path) -> None:
@@ -93,4 +95,29 @@ def build_glass_bridge(root: Path, workspace: Path) -> Path:
     subprocess.run(["/usr/bin/clang", "-dynamiclib", "-fobjc-arc", "-mmacosx-version-min=26.0",
                     "-framework", "AppKit", "-framework", "QuartzCore", "-Wl,-install_name,@rpath/libCellGenesisGlass.dylib",
                     str(root / "native/macos_glass_bridge.m"), "-o", str(bridge)], env=env, check=True)
+    return bridge
+
+
+def build_growing_glass_bridge(root: Path, workspace: Path) -> Path:
+    """Both package modes use the same public SwiftUI Shape based material."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    temporary = workspace / "temp"
+    temporary.mkdir(exist_ok=True)
+    cache = workspace / "clang_cache"
+    env = dict(os.environ, TMPDIR=str(temporary), CLANG_MODULE_CACHE_PATH=str(cache))
+    bridge = workspace / "libCellGenesisGrowingGlass.dylib"
+    # Swift 6.3.2's temporary directory helper traps on non-ASCII TMPDIR
+    # bytes. Only the symlink lives locally; all compiler data stays in the
+    # selected build workspace, including when its path contains emoji.
+    with tempfile.TemporaryDirectory(prefix="cgs-swift-", dir="/private/tmp") as aliases:
+        scratch_alias = Path(aliases) / "scratch"
+        scratch_alias.symlink_to(temporary.resolve(), target_is_directory=True)
+        env.update(TMPDIR=str(scratch_alias), TMP=str(scratch_alias), TEMP=str(scratch_alias))
+        subprocess.run([
+            "/usr/bin/xcrun", "swiftc", "-emit-library", "-O", "-parse-as-library",
+            "-target", f"{platform.machine()}-apple-macos26.0",
+            "-module-cache-path", str(cache), "-module-name", "CellGenesisGrowingGlass",
+            "-Xlinker", "-install_name", "-Xlinker", "@rpath/libCellGenesisGrowingGlass.dylib",
+            str(root / "native/macos_growing_glass.swift"), "-o", str(bridge),
+        ], env=env, check=True)
     return bridge

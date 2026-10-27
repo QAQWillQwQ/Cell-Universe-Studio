@@ -1,0 +1,50 @@
+{
+  "status": "candidate_verified_desktop_visual_acceptance_pending",
+  "installed": false,
+  "previous_liquid_renderer_files_unchanged": 8,
+  "design": "Native SwiftUI clear glass receives the growing glyph Shape; upper row then lower row. No bitmap overlay, liquid or percent text in this design.",
+  "candidate": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261026_startup_growing_v5/dist/Cell Genesis Studio.app",
+  "candidate_bytes": 121263712,
+  "package_checks": {
+    "runtime": "passed",
+    "gui": "passed"
+  },
+  "validation": {
+    "unique_targeted_tests": 38,
+    "targeted_runs": [
+      {
+        "passed": 33,
+        "wall_seconds": 5.395708917
+      },
+      {
+        "passed": 29,
+        "wall_seconds": 3.0249908750010945
+      }
+    ],
+    "earlier_candidate_check_seconds": 14.940657916999044,
+    "final_candidate_check_seconds": 16.739682583000103,
+    "final_native_geometry_process_seconds": 0.953,
+    "scope": "Native geometry includes row boundaries, donut hole, disconnected concave clipping and 2812 real artwork point checks. Package GUI checks are offscreen; neither proves desktop refraction.",
+    "desktop_refraction_verified": false,
+    "new_design_dock_behavior_visually_verified": false,
+    "standalone_built_this_task": false,
+    "local_and_frozen_helper_routing_tested": true
+  },
+  "native": {
+    "source_sha256": "b93ee8b08d6ec0588afb5b71982a7ad2a1e98fce47704bf1b8906a4e335c62be",
+    "binary_sha256": "55b32f9707a23ca1269016944a6952d0ba5db17bc39f5bb5d050076caf3775a9",
+    "validation_result": 2,
+    "scope": "Non-GUI native geometry; exact row boundary; donut hole; disconnected concave prefix; 2812 real artwork point checks across four progress samples.",
+    "compilation_seconds": 3.282
+  },
+  "manual_preview": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_growing_20261026/Preview Growing Glass.command",
+  "limitations": [
+    "macOS native visual appearance needs user desktop observation",
+    "Windows and older macOS use the explicitly logged vector fallback, not native macOS refraction"
+  ],
+  "references": [
+    "https://developer.apple.com/documentation/swiftui/view/glasseffect(_:in:)",
+    "https://developer.apple.com/videos/play/wwdc2025/323/",
+    "https://developer.apple.com/videos/play/wwdc2025/310/"
+  ]
+}

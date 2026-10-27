@@ -50,6 +50,8 @@ if sys.platform == "darwin":
     bridge_spec.loader.exec_module(bridge_module)
     bridge = bridge_module.build_glass_bridge(ROOT, Path(CONF["workpath"]) / "native_ui")
     binaries.append((str(bridge), "."))
+    growing_bridge = bridge_module.build_growing_glass_bridge(ROOT, Path(CONF["workpath"]) / "native_ui")
+    binaries.append((str(growing_bridge), "."))
 ffmpeg_root = Path(imageio_ffmpeg.__file__).resolve().parent
 for path in ffmpeg_root.rglob("*"):
     if path.is_file() and path.suffix not in {".py", ".pyc"} and "__pycache__" not in path.parts:

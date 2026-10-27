@@ -18,7 +18,7 @@ SCHEMA = "cell_genesis_source_snapshot_v1"
 
 
 def _inputs(root: Path):
-    for directory in ("src", "packaging", "resources"):
+    for directory in ("src", "packaging", "resources", "native"):
         for path in sorted((root / directory).rglob("*")):
             if (not path.is_file() or any(part in {"__pycache__", ".git", ".DS_Store"}
                                           or part.startswith("._") for part in path.parts)
