@@ -16,7 +16,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--desktop-only", action="store_true", help="Inspect the normal desktop material without a calibration plate")
+    parser.add_argument("--reveal-seconds", type=float, default=2.5)
+    parser.add_argument("--hold-seconds", type=float, default=0.)
     args = parser.parse_args()
+    if not .5 <= args.reveal_seconds <= 30 or not 0 <= args.hold_seconds <= 30:
+        parser.error("Reveal must be 0.5 to 30 seconds; hold must be 0 to 30 seconds")
     contents = args.bundle / "Contents"
     output = args.output.resolve()
     experiment_root = Path("/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬")
@@ -34,7 +39,7 @@ def main():
         environment.pop(name, None)
     print("Animation preview only. No datasets, recovery drafts or editor windows are opened.", flush=True)
     results = []
-    for mode in ("grid", "desktop"):
+    for mode in (("desktop",) if args.desktop_only else ("grid", "desktop")):
         print("\n" + ("GRID: compare straight lines through the top capsule and through the letters."
                            if mode == "grid" else "DESKTOP: check the letters against your normal background."), flush=True)
         log = output / f"{mode}.log"
@@ -59,11 +64,18 @@ def main():
                     time.sleep(.1)
                 else:
                     raise RuntimeError(f"Native glass was not confirmed. See {log}")
-                for progress in (5, 20, 40, 60, 70, 85, 99):
-                    process.stdin.write(json.dumps({"progress": progress}) + "\n")
+                # A continuous known trajectory isolates rendering smoothness
+                # from the irregular milestones of a real application launch.
+                reveal_started = time.monotonic()
+                while True:
+                    fraction = min(1., (time.monotonic() - reveal_started) / args.reveal_seconds)
+                    process.stdin.write(json.dumps({"progress": fraction * 99.}) + "\n")
                     process.stdin.flush()
-                    time.sleep(.65)
-                time.sleep(8)
+                    if fraction >= 1.:
+                        break
+                    time.sleep(.025)
+                if args.hold_seconds:
+                    time.sleep(args.hold_seconds)  # Optional, never used by real startup.
                 process.stdin.write('{"complete": true}\n')
                 process.stdin.close()
                 code = process.wait(timeout=10)

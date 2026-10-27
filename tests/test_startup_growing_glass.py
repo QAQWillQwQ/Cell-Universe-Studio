@@ -179,3 +179,49 @@ def test_install_rejects_glass_that_was_not_attached_to_the_window():
         assert native.install(widget, module.PATHS) == 0
     library.CGSRemoveGrowingGlass.assert_called_once_with(123)
     assert not hasattr(widget, "_growing_glass_library")
+
+
+def test_native_clock_receives_targets_not_python_animation_samples(app):
+    widget = module.StartupSplash(style="minimal", theme="dark")
+    widget.native_glass_result = 2
+    try:
+        with patch.object(native, "update") as update, \
+             patch.object(native, "progress", return_value=.12):
+            widget.set_progress(35)
+            widget._tick()
+            widget._tick()
+            widget.set_progress(20)
+            update.assert_called_once_with(widget._surface, .35)
+            assert widget.visual_progress == 12
+            widget.set_progress(60)
+            assert update.call_count == 2
+    finally:
+        widget.native_glass_result = 0
+        widget.close()
+
+
+def test_completion_waits_for_full_native_path_then_holds_briefly(app):
+    widget = module.StartupSplash(style="minimal", theme="dark")
+    widget.native_glass_result = 2
+    try:
+        with patch.object(native, "update") as update:
+            widget.complete()
+            widget.complete()
+            update.assert_called_once_with(widget._surface, 1.)
+        start = widget._phase_started
+        with patch.object(widget, "close") as close, \
+             patch.object(native, "progress", return_value=.98), \
+             patch.object(module.time, "monotonic", return_value=start + .8):
+            widget._tick()
+            close.assert_not_called()  # Old .65 s shutdown would cut this off.
+        with patch.object(widget, "close") as close, \
+             patch.object(native, "progress", return_value=1.), \
+             patch.object(module.time, "monotonic", side_effect=[start+1, start+1.2]):
+            with patch.object(module, "_diagnostic"):
+                widget._tick()
+                close.assert_not_called()
+                widget._tick()
+                close.assert_called_once()
+    finally:
+        widget.native_glass_result = 0
+        widget.close()

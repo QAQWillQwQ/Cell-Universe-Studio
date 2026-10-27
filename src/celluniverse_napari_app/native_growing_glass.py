@@ -20,6 +20,8 @@ def _load_bridge(widget):
         lib.CGSInstallGrowingGlass.restype = ctypes.c_int
         lib.CGSUpdateGrowingGlass.argtypes = [ctypes.c_void_p, ctypes.c_double]
         lib.CGSUpdateGrowingGlass.restype = None
+        lib.CGSGrowingGlassProgress.argtypes = [ctypes.c_void_p]
+        lib.CGSGrowingGlassProgress.restype = ctypes.c_double
         lib.CGSRemoveGrowingGlass.argtypes = [ctypes.c_void_p]
         lib.CGSRemoveGrowingGlass.restype = None
         lib.CGSGrowingGlassInstalled.argtypes = [ctypes.c_void_p]
@@ -72,3 +74,12 @@ def set_calibration(widget, enabled):
     lib = getattr(widget, "_growing_glass_library", None)
     if lib is not None and _has_cocoa_window():
         lib.CGSSetGrowingGlassCalibration(int(widget.winId()), int(bool(enabled)))
+
+
+def progress(widget):
+    """Last native geometry submitted, or None when the surface is unavailable."""
+    lib = getattr(widget, "_growing_glass_library", None)
+    if lib is not None and _has_cocoa_window():
+        value = float(lib.CGSGrowingGlassProgress(int(widget.winId())))
+        return value if 0. <= value <= 1. else None
+    return None

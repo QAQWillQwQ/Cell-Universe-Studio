@@ -57,12 +57,28 @@ class StartupSplash(LiquidSplash):
     def __init__(self, icon_path=None, *, style=None, theme=None):
         # Reuse the verified accessory window, focus policy and progress timing.
         # Minimal mode also keeps the same accessible presentation.
-        super().__init__(icon_path, style=style, theme=theme)
+        app = QtWidgets.QApplication.instance()
+        requested_style = str(style or app.property("cellGenesisVisualStyle") or "fancy")
+        # Reuse the verified window lifecycle without decoding the old liquid
+        # PNGs or computing their reflections. This design needs only curves.
+        super().__init__(icon_path, style="minimal", theme=theme)
+        self.style = requested_style
+        if self.style != "minimal":
+            screen = app.screenAt(QtGui.QCursor.pos()) or app.primaryScreen()
+            available = screen.availableGeometry() if screen else QtCore.QRect(0, 0, 1440, 900)
+            width = min(1100, int(available.width() * .78), int(available.height() * .78 * 16 / 9))
+            self.setFixedSize(width, round(width * ART_SIZE.height() / ART_SIZE.width()))
+            self.move(available.center() - self.rect().center())
+            self._surface.setGeometry(self.rect())
+            _diagnostic("growing_display_sized", width=self.width(), height=self.height())
         self._surface.setObjectName("startupGrowingGlyphSurface")
         self._rows = []
-        self._last_native_progress = None
+        self._native_complete_seen = None
         self._fallback_reported = False
         self.calibration = False
+        if self.style != "minimal":
+            self._timer.setTimerType(QtCore.Qt.PreciseTimer)
+            self._timer.setInterval(16)  # Native drawing itself follows displayLink.
         if self.style != "minimal":
             try:
                 document = json.loads(PATHS.read_text())
@@ -78,7 +94,7 @@ class StartupSplash(LiquidSplash):
             self.native_glass_result = native_growing_glass.install(self._surface, PATHS)
             self.setProperty("nativeGlyphGlassResult", self.native_glass_result)
             if self.native_glass_result == 2:
-                native_growing_glass.update(self._surface, self.visual_progress / 100.)
+                native_growing_glass.update(self._surface, self.progress / 100.)
                 if self.calibration:
                     native_growing_glass.set_calibration(self._surface, True)
                 _diagnostic("growing_material_ready", native_result=2, calibration=self.calibration)
@@ -87,11 +103,37 @@ class StartupSplash(LiquidSplash):
                 _diagnostic("growing_fallback", material="neutral vector, not native refraction")
             self._surface.update()
 
+    def set_progress(self, value, stage=""):
+        previous = self.progress
+        super().set_progress(value, stage)
+        if self.native_glass_result == 2 and self.progress != previous:
+            # Only true loading milestones cross the bridge. The native
+            # display clock smooths them without a second Python animation.
+            native_growing_glass.update(self._surface, self.progress / 100.)
+
+    def complete(self):
+        was_complete = self._complete
+        super().complete()
+        if not was_complete and self.native_glass_result == 2:
+            native_growing_glass.update(self._surface, 1.)
+
     def _tick(self):
-        super()._tick()
-        if self.native_glass_result == 2 and self.visual_progress != self._last_native_progress:
-            native_growing_glass.update(self._surface, self.visual_progress / 100.)
-            self._last_native_progress = self.visual_progress
+        if self.native_glass_result != 2:
+            return super()._tick()
+        value = native_growing_glass.progress(self._surface)
+        if value is not None:
+            self.visual_progress = value * 100.
+        if self._complete:
+            now = time.monotonic()
+            if value == 1.:
+                if self._native_complete_seen is None:
+                    self._native_complete_seen = now
+                    _diagnostic("growing_final_path_submitted", visual_progress=100.)
+                elif now - self._native_complete_seen >= .08:
+                    self.close()
+            elif now - self._phase_started >= 3.:
+                _diagnostic("growing_completion_timeout", native_progress=value)
+                self.close()
 
     def hideEvent(self, event):
         if self.native_glass_result:

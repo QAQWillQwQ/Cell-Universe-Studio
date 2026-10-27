@@ -1,0 +1,65 @@
+{
+  "status": "candidate_verified_visual_acceptance_pending",
+  "installed": false,
+  "candidate": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261026_startup_smooth_candidate/dist/Cell Genesis Studio.app",
+  "manual_preview": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_growing_smooth_20261026/Preview Smooth Glass.command",
+  "diagnosed_causes": [
+    "Prior preview target interval 0.65s exceeded 0.45s interpolation, leaving 0.20s pauses. Python also limited rendering to about 30Hz.",
+    "4301 polygon vertices included 2680 turns above 30 degrees. Pixel stair steps supplied discontinuous boundary normals.",
+    "Growing startup unnecessarily decoded and processed legacy liquid artwork."
+  ],
+  "changes": [
+    "CADisplayLink and stable observed state; compute each native shape once per screen update",
+    "Velocity preserving follower for real stage targets; 0.22s completion then 0.08s visible hold",
+    "Periodic cubic Bezier contours with opposite hole winding, direct cubic clipping and no per-frame normalization",
+    "Skip legacy liquid PNG processing in the growing constructor; old renderer and assets unchanged",
+    "Continuous 2.5s manual preview; native timing summary reports frame intervals and geometry cost"
+  ],
+  "geometry": {
+    "cubic_segments": 740,
+    "holes": 10,
+    "max_boundary_deviation_px": 1.3865555177929192
+  },
+  "validation": {
+    "targeted_tests_passed": 14,
+    "startup_test_wall_seconds": 1.7673623329974362,
+    "geometry_test_wall_seconds": 2.0403851670016593,
+    "native_validation": {
+      "source_path": "/Users/wangyiding/CellUniverse/Cell_Genesis_Studio/native/macos_growing_glass.swift",
+      "source_sha256": "9ef3d960e5895ff0997312f07d81485ec2b0f31d8b54b256ed9fa1ec68097789",
+      "binary_path": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261026_startup_smooth/native_ui/libCellGenesisGrowingGlass.dylib",
+      "binary_sha256": "ab6d57fed1e4ac5ba5292e7431bb4115a1b83c1af81a5d04391294723f42c8bb",
+      "asset_sha256": "cb280148260d25c6714046f490da014a315e8f2fdc5cc60063c998d76b28e2a4",
+      "validation_result": 2,
+      "test_seconds": 1.4288807499979157,
+      "compilation_seconds": 4.0970754580012,
+      "geometry_cpu_ms_per_path": 1.3862957465259267,
+      "benchmark_samples": 480,
+      "scope": "Pure native geometry and motion, no GPU. Cubic hole, concave split, x extrema, 2812 real artwork samples; 60/120 Hz motion, no overshoot, completion within 0.234s."
+    },
+    "package_verification_seconds": 20.589899665999837,
+    "package_checks": {
+      "runtime": "passed",
+      "gui": "passed"
+    },
+    "desktop_visual_verified": false,
+    "actual_display_frame_intervals_measured": false
+  },
+  "constructor_comparison": {
+    "scope": "Single offscreen constructor comparison in the same process; not full application launch timing",
+    "old_seconds": 0.8269422920020588,
+    "new_seconds": 0.03146295800252119
+  },
+  "timing_notes": {
+    "earlier_diagnostic_records": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_growing_smooth_20261026",
+    "geometry_all_pytest_attempt_seconds": 11.02,
+    "geometry_fit_comparison_seconds": 0.96,
+    "early_startup_test_seconds": 2.136730541998986,
+    "early_native_validation_seconds": 1.3685557499993593,
+    "note": "Some work ran concurrently. Per-task durations are recorded separately and must not be summed as elapsed waiting time. Compilation is separate."
+  },
+  "limitations": [
+    "No GPU presentation or manual desktop appearance verified by automated checks",
+    "Native material still needs user confirmation that the ridges are gone and motion is smooth"
+  ]
+}
