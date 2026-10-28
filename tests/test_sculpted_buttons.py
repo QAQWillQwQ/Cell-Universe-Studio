@@ -4,8 +4,8 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5 import QtCore, QtGui, QtWidgets, QtTest
-from celluniverse_napari_app.sculpted_buttons import SculptedActionButton, SculptedMenuButton
-from celluniverse_napari_app.auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
+from celluniverse_napari_app.ui.sculpted_buttons import SculptedActionButton, SculptedMenuButton
+from celluniverse_napari_app.ui.auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
 
 
 class SculptedButtonTests(unittest.TestCase):

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 import yaml
-from celluniverse_napari_app.auto_detection_receipt import (
+from celluniverse_napari_app.algorithms.auto_detection_receipt import (
     COMPONENTS, FINISH_FILE, START_FILE, finish_auto_detection_receipt,
     prepare_auto_detection_receipt,
 )

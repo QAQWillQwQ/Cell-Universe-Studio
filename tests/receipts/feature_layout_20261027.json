@@ -1,0 +1,41 @@
+{
+  "schema": "studio_feature_layout_acceptance_v1",
+  "status": "installed",
+  "repository": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio",
+  "installed_app": "Dist/Cell Universe Studio.app",
+  "mode": "local",
+  "moved_implementations": 91,
+  "feature_packages": 14,
+  "root_python_files": 8,
+  "collected_and_pyz_verified_python_modules": 113,
+  "public_entries": ["bootstrap", "cli", "plugin", "startup_entry", "portable_config", "initial_state_tool"],
+  "validation": {
+    "layout_and_packaging_initial": "140 passed; 4 failures caused by AppleDouble files in exFAT test fixtures",
+    "packaging_followup": "36 passed after metadata filtering; includes renamed checkout and relative path validation",
+    "isolated_ui": "57 passed across four fresh processes",
+    "isolated_tracking": "88 passed across five fresh processes",
+    "save_and_recovery": "35 passed before read-only filesystem assertion stopped the run",
+    "workflow_followup": "29 passed, 1 skipped because the test filesystem does not retain POSIX read-only file modes",
+    "app_identity_install": "5 focused install and product rename checks passed, including rollback",
+    "real_dataset_reads": "22 source and candidate cases decoded with identical array hashes; one volume per case and complete GEFF node arrays",
+    "installed_runtime_and_ui": "passed",
+    "dock_bookmark": "resolved through CoreFoundation to the installed App in the renamed checkout",
+    "semantic_review": "AST comparison found only imports, module references and intended resource/path changes outside the moved implementations"
+  },
+  "timing_seconds": {
+    "layout_and_packaging_initial": 14.231878959,
+    "packaging_followup": 1.407212708,
+    "combined_feature_process_aborted": 155.3503,
+    "save_and_recovery": 117.911160375,
+    "workflow_followup": 26.026565792,
+    "real_dataset_reads": 8.093575750,
+    "isolated_ui_overlapping_save_and_recovery": 23.018,
+    "isolated_tracking_overlapping_save_and_recovery": 35.172,
+    "app_identity_install": 0.306
+  },
+  "timing_scope": "About 5 to 6 minutes of tests, including interrupted and followup runs, excluding compilation. Isolated agent runs overlapped the main save/recovery run; their times must not simply be added again. The interrupted process lifetime comes from the macOS crash report.",
+  "interrupted_test": "Combined Qt suites aborted at a window construction. All four requested UI suites passed independently. Exact abort cause was not established; this was not a user Studio process.",
+  "preservation": "User data, GT, recovery drafts, application ID and settings keys unchanged. Vendored algorithm sources and models unchanged. Original shared environment .pth was backed up before adapting the renamed source path.",
+  "external_evidence": "T9 Output/1️⃣🧪Experiment🔬/studio_structure_20261027; build history 20261027_feature_packages and 20261027_repo_rename_environment",
+  "limits": "Offscreen model and UI checks do not verify real GPU presentation. Frozen module collection and actual PYZ bytecode roundtrip passed; a new full standalone distribution and clean-machine run were not performed."
+}

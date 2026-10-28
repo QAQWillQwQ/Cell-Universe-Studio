@@ -4,7 +4,7 @@ import copy
 from dataclasses import dataclass
 import unittest
 
-from celluniverse_napari_app.manual_lineage import initialize_roots, link_cells, validate_lineage
+from celluniverse_napari_app.tracking.manual_lineage import initialize_roots, link_cells, validate_lineage
 
 
 @dataclass
@@ -336,7 +336,7 @@ class ManualLineageTests(unittest.TestCase):
 
 class ReplaceLineageTests(unittest.TestCase):
     def test_missing_parent_in_later_track_observation_blocks_entire_edit(self):
-        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        from celluniverse_napari_app.tracking.manual_lineage import replace_link_cells
         cells = {0: [Cell("M")], 1: [Cell("M"), Cell("new")],
                  2: [Cell("M0", source_parent_id="M")], 3: [Cell("M0")]}
         before = copy.deepcopy(cells)
@@ -345,7 +345,7 @@ class ReplaceLineageTests(unittest.TestCase):
         self.assertEqual(cells, before)
 
     def test_middle_edit_uses_founder_color_even_if_mother_has_stale_color(self):
-        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        from celluniverse_napari_app.tracking.manual_lineage import replace_link_cells
         orange, stale = (1., .5, .1), (.1, .2, .9)
         cells = {0: [Cell("F", lineage_color_rgb=orange, manual_lineage_linked=True)],
                  1: [Cell("F0", source_parent_id="F", lineage_color_rgb=stale)],
@@ -381,7 +381,7 @@ class ReplaceLineageTests(unittest.TestCase):
         self.assertFalse(link_cells(cells, 0, 0, 1, [0]).changed)
 
     def test_continuation_becomes_division_and_later_branches_follow(self):
-        from celluniverse_napari_app.manual_lineage import replace_link_cells, LineageConflictError
+        from celluniverse_napari_app.tracking.manual_lineage import replace_link_cells, LineageConflictError
         cells = {0: [Cell("M")], 1: [Cell("M"), Cell("new")],
                  2: [Cell("M0", source_parent_id="M"), Cell("M1", source_parent_id="M"), Cell("new")]}
         initialize_roots(cells)
@@ -403,7 +403,7 @@ class ReplaceLineageTests(unittest.TestCase):
         validate_lineage(cells)
 
     def test_reassignment_detaches_former_child_without_deleting_observations(self):
-        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        from celluniverse_napari_app.tracking.manual_lineage import replace_link_cells
         cells = {0: [Cell("A"), Cell("B")], 1: [Cell("A"), Cell("B")], 2: [Cell("A"), Cell("B")]}
         initialize_roots(cells)
         original = copy.deepcopy(cells[0])
@@ -417,7 +417,7 @@ class ReplaceLineageTests(unittest.TestCase):
         validate_lineage(cells)
 
     def test_failed_replacement_never_commits_intermediate_detachments(self):
-        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        from celluniverse_napari_app.tracking.manual_lineage import replace_link_cells
         cells = {0: [Cell("M")], 1: [Cell("M"), Cell("new"), Cell("M0")]}
         initialize_roots(cells)
         before = copy.deepcopy(cells)

@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from celluniverse_napari_app import native_growing_glass as native
-from celluniverse_napari_app import startup_growing_glass as module
+from celluniverse_napari_app.ui import native_growing_glass as native
+from celluniverse_napari_app.startup import startup_growing_glass as module
 
 
 @pytest.fixture(scope="module")

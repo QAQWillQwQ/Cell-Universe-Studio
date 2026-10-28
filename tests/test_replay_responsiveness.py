@@ -5,7 +5,7 @@ import numpy as np
 import test_hayes_replay as replay_fixtures
 from test_hayes_replay import geometry
 import test_replay_review as review_fixtures
-from celluniverse_napari_app.replay_review import GTReview
+from celluniverse_napari_app.replay.replay_review import GTReview
 
 
 class ResponsiveReplayTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class ResponsiveReplayTests(unittest.TestCase):
         raw_changed.assert_not_called()
 
     def test_width_matches_initializer_and_changes_without_replacing_layers(self):
-        from celluniverse_napari_app.initial_state_tool import DEFAULT_ELLIPSOID_SHELL_WIDTH
+        from celluniverse_napari_app.editor.initial_state_tool import DEFAULT_ELLIPSOID_SHELL_WIDTH
         self.reviewed_trace()
         w = self.window
         w.show_final_review.setChecked(True)

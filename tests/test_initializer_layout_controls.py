@@ -19,9 +19,9 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 import numpy as np
 import tifffile
 
-from celluniverse_napari_app.biohub_best_runtime import load_merged_yaml
+from celluniverse_napari_app.algorithms.biohub_best_runtime import load_merged_yaml
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     ANNOTATION_CENTER_LAYER_NAME,
     CameraViewToolButton,
     CollapsibleSection,
@@ -52,12 +52,12 @@ from celluniverse_napari_app.initial_state_tool import (
     result_cells_from_csv_for_sequence,
     unique_nearest_detection_matches,
 )
-from celluniverse_napari_app.geometry import (
+from celluniverse_napari_app.core.geometry import (
     physical_ellipsoid_to_raw_coordinates,
     rotation_matrix,
     rotation_matrix_from_euler,
 )
-from celluniverse_napari_app.output_storage import PendingAutoResult, RESULTS_FOLDER_NAME
+from celluniverse_napari_app.runtime.output_storage import PendingAutoResult, RESULTS_FOLDER_NAME
 
 
 def wheel_event(delta: int = 120) -> QtGui.QWheelEvent:
@@ -218,7 +218,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
         self.editor._set_auto_detect_config_path(config_path)
         with patch(
-            "celluniverse_napari_app.initial_state_tool.choose_open_file",
+            "celluniverse_napari_app.editor.initial_state_tool.choose_open_file",
             return_value="",
         ) as dialog:
             self.editor.choose_auto_config()
@@ -322,7 +322,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
     def test_auto_detection_progress_stays_nonmodal_and_has_cancel(self) -> None:
         with patch(
-            "celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy",
+            "celluniverse_napari_app.editor.initial_state_tool.apply_macos_vibrancy",
             return_value=0,
         ):
             self.editor._show_busy_dialog("Cell Lumen Detecting", "Working…")
@@ -337,9 +337,9 @@ class InitializerLayoutControlTests(unittest.TestCase):
     def test_voxel_panel_toggle_removes_hidden_native_sibling(self) -> None:
         self.editor._voxel_native_glass_result = 2
         with patch(
-            "celluniverse_napari_app.initial_state_tool.remove_macos_vibrancy"
+            "celluniverse_napari_app.editor.initial_state_tool.remove_macos_vibrancy"
         ) as remove, patch(
-            "celluniverse_napari_app.initial_state_tool.synchronize_macos_vibrancy"
+            "celluniverse_napari_app.editor.initial_state_tool.synchronize_macos_vibrancy"
         ), patch.object(QtCore.QTimer, "singleShot") as single_shot:
             self.editor.toggle_voxel_display_panel(False)
             self.editor.toggle_voxel_display_panel(True)
@@ -349,7 +349,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         single_shot.assert_called()
 
     def test_auto_detect_identity_is_persistent_and_mirrored_in_overlay(self) -> None:
-        with patch("celluniverse_napari_app.initial_state_tool.detection_runtime_identity", return_value=(
+        with patch("celluniverse_napari_app.editor.initial_state_tool.detection_runtime_identity", return_value=(
             "Studio ML receipts v1 · UI abc123 · backend def456", "Backend source: verified YAML release backend",
         )):
             self.editor._update_auto_detect_config_status()
@@ -362,7 +362,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
             ml_requested=True, summary="ML requested; execution pending",
             details="Checkpoint: epoch_300.pt\nThe model has not run yet.",
         )
-        with patch("celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy", return_value=0):
+        with patch("celluniverse_napari_app.editor.initial_state_tool.apply_macos_vibrancy", return_value=0):
             self.editor._show_busy_dialog("Cell Lumen Detecting", "Working")
         dialog = self.editor._busy_dialog
         self.assertIn("pending", dialog.findChild(QtWidgets.QLabel, "AutoDetectMLSummary").text())
@@ -389,7 +389,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.assertEqual(args[1], csv_path)
             events.append("verify")
             return receipt
-        with patch("celluniverse_napari_app.initial_state_tool.finish_auto_detection_receipt", side_effect=finish), patch.object(
+        with patch("celluniverse_napari_app.editor.initial_state_tool.finish_auto_detection_receipt", side_effect=finish), patch.object(
             self.editor, "_start_fine_topology_process", side_effect=lambda _: events.append("shape")
         ):
             self.editor._auto_process_finished(0, QtCore.QProcess.NormalExit)
@@ -420,7 +420,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor._voxel_native_glass_attempts = 3
 
         with patch(
-            "celluniverse_napari_app.initial_state_tool.synchronize_macos_vibrancy",
+            "celluniverse_napari_app.editor.initial_state_tool.synchronize_macos_vibrancy",
             return_value=False,
         ), patch.object(QtCore.QTimer, "singleShot") as single_shot:
             self.editor.toggle_voxel_display_panel(True)
@@ -499,7 +499,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertFalse(button.isVisible())
 
         with patch(
-            "celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy"
+            "celluniverse_napari_app.editor.initial_state_tool.apply_macos_vibrancy"
         ) as apply_glass:
             self.editor._install_native_glass_control(button, allow_hidden=True)
 
@@ -1525,7 +1525,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"CELL_GENESIS_FINE_TOPOLOGY_PYTHON": str(runtime)}),
             patch(
-                "celluniverse_napari_app.initial_state_tool.subprocess.run",
+                "celluniverse_napari_app.editor.initial_state_tool.subprocess.run",
                 return_value=completed,
             ) as probe,
         ):
@@ -1757,7 +1757,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor._raise_interaction_point_layers = lambda: None
 
         with patch(
-            "celluniverse_napari_app.initial_state_tool."
+            "celluniverse_napari_app.editor.initial_state_tool."
             "build_fine_topology_instance_surface_mesh",
             wraps=build_fine_topology_instance_surface_mesh,
         ) as mesh_builder:
@@ -1827,13 +1827,13 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor._raise_interaction_point_layers = lambda: None
 
         with patch(
-            "celluniverse_napari_app.initial_state_tool."
+            "celluniverse_napari_app.editor.initial_state_tool."
             "build_fine_topology_instance_continuous_bound_v3_surface_mesh",
             side_effect=ValueError(
                 "FineShape V3 continuous ownership would exceed 768 MiB; reduce Z upsample"
             ),
         ), patch(
-            "celluniverse_napari_app.initial_state_tool."
+            "celluniverse_napari_app.editor.initial_state_tool."
             "build_fine_topology_instance_surface_mesh",
             wraps=build_fine_topology_instance_surface_mesh,
         ) as fallback:
@@ -2230,7 +2230,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.editor._raise_interaction_point_layers = lambda: None
 
         with patch(
-            "celluniverse_napari_app.initial_state_tool.build_fine_topology_surface_mesh",
+            "celluniverse_napari_app.editor.initial_state_tool.build_fine_topology_surface_mesh",
             wraps=build_fine_topology_surface_mesh,
         ) as mesh_builder:
             self.editor._load_fine_topology_layer(mask_path)
@@ -2626,7 +2626,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         )
         with (
             patch(
-                "celluniverse_napari_app.initial_state_tool.create_transient_result",
+                "celluniverse_napari_app.editor.initial_state_tool.create_transient_result",
                 return_value=pending_result,
             ),
             patch.object(QtWidgets.QMessageBox, "critical") as critical,
@@ -3431,7 +3431,7 @@ class VoxelPanelSpacingTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_editor(self):
-        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+        from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
 
         self.temp_dir = tempfile.TemporaryDirectory()
         root = Path(self.temp_dir.name)
@@ -3516,7 +3516,7 @@ class GroundTruthColumnGeneralityTests(unittest.TestCase):
         return path
 
     def test_folded_names_resolve_to_roles(self) -> None:
-        from celluniverse_napari_app.initial_state_tool import resolve_csv_columns
+        from celluniverse_napari_app.editor.initial_state_tool import resolve_csv_columns
 
         columns = resolve_csv_columns(
             ["source_file", "gt_label", "X", "centroid_y", "z_raw_slice", "bbox_x_min"]
@@ -3529,7 +3529,7 @@ class GroundTruthColumnGeneralityTests(unittest.TestCase):
         self.assertEqual(columns["bbox_x_min"], "bbox_x_min")
 
     def test_bbox_columns_are_not_mistaken_for_coordinates(self) -> None:
-        from celluniverse_napari_app.initial_state_tool import resolve_csv_columns
+        from celluniverse_napari_app.editor.initial_state_tool import resolve_csv_columns
 
         columns = resolve_csv_columns(["file", "bbox_x_min", "bbox_x_max", "x", "y", "z"])
         self.assertEqual(columns["x"], "x")

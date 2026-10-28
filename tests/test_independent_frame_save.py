@@ -7,7 +7,7 @@ import unittest
 
 from qtpy import QtCore, QtWidgets
 import test_gt_multiple_sources as fixtures
-from celluniverse_napari_app.initial_state_tool import result_cells_from_csv_for_sequence
+from celluniverse_napari_app.editor.initial_state_tool import result_cells_from_csv_for_sequence
 
 
 class IndependentFrameSaveTests(unittest.TestCase):

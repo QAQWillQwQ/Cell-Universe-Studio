@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 from test_auto_lineage import Cell
-from celluniverse_napari_app import _lineage_predictive as p
-from celluniverse_napari_app.fixed_geometry_lineage import (
+from celluniverse_napari_app.tracking import _lineage_predictive as p
+from celluniverse_napari_app.tracking.fixed_geometry_lineage import (
     FixedLineageOptions, LineageCancelled, _assign, _body, _options,
     _prefix_edges, propose_lineage,
 )
@@ -198,7 +198,7 @@ def test_explicit_prefix_confirmation_can_override_stale_unreviewed_metadata():
 
 def test_solver_retries_get_more_time_without_accepting_unproven_solution(monkeypatch):
     from types import SimpleNamespace
-    from celluniverse_napari_app import fixed_geometry_lineage as module
+    from celluniverse_napari_app.tracking import fixed_geometry_lineage as module
     intervals=[]
     def solve(*args, **kwargs):
         intervals.append(kwargs['options']['time_limit'])
@@ -213,7 +213,7 @@ def test_solver_retries_get_more_time_without_accepting_unproven_solution(monkey
 
 def test_cancel_after_solver_attempt_does_not_publish_incumbent(monkeypatch):
     from types import SimpleNamespace
-    from celluniverse_napari_app import fixed_geometry_lineage as module
+    from celluniverse_napari_app.tracking import fixed_geometry_lineage as module
     stopped=[False]
     def solve(*args, **kwargs):
         stopped[0]=True

@@ -12,8 +12,8 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 import numpy as np
 from qtpy import QtCore, QtWidgets
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
-from celluniverse_napari_app.file_dialog_history import choose_open_files
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.runtime.file_dialog_history import choose_open_files
 
 
 class MultipleGTTests(unittest.TestCase):
@@ -195,9 +195,9 @@ class MultipleGTTests(unittest.TestCase):
         self.assertEqual(self.two.read_bytes(), external_other)
 
     def test_choose_annotations_requests_multiple_files_and_appends(self):
-        with patch("celluniverse_napari_app.initial_state_tool.choose_open_files", return_value=[str(self.one)]), patch.object(QtWidgets.QMessageBox, "information"):
+        with patch("celluniverse_napari_app.editor.initial_state_tool.choose_open_files", return_value=[str(self.one)]), patch.object(QtWidgets.QMessageBox, "information"):
             self.editor.choose_annotation_source()
-        with patch("celluniverse_napari_app.initial_state_tool.choose_open_files", return_value=[str(self.two)]), patch.object(QtWidgets.QMessageBox, "information"):
+        with patch("celluniverse_napari_app.editor.initial_state_tool.choose_open_files", return_value=[str(self.two)]), patch.object(QtWidgets.QMessageBox, "information"):
             self.editor.choose_annotation_source()
         self.assertEqual(len(self.editor._gallery_csv_sources), 2)
         self.assertIn("2 CSV files", self.editor.annotation_source_status.text())
@@ -223,7 +223,7 @@ class MultipleGTTests(unittest.TestCase):
             self.editor._overwrite_gallery_sources([self.editor.cells[0]])
 
     def test_file_dialog_allows_extended_selection(self):
-        with patch("celluniverse_napari_app.file_dialog_history.QtWidgets.QFileDialog") as factory, patch("celluniverse_napari_app.file_dialog_history._remember_dialog_location"):
+        with patch("celluniverse_napari_app.runtime.file_dialog_history.QtWidgets.QFileDialog") as factory, patch("celluniverse_napari_app.runtime.file_dialog_history._remember_dialog_location"):
             dialog = factory.return_value
             dialog.exec_.return_value = QtWidgets.QDialog.Accepted
             dialog.selectedFiles.return_value = [str(self.one), str(self.two)]

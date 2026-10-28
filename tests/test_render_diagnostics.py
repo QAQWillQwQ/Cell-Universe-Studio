@@ -12,9 +12,9 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtWidgets
 from vispy.util.event import EventEmitter
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
-from celluniverse_napari_app.native_glass import apply_macos_vibrancy
-from celluniverse_napari_app.render_diagnostics import RenderDiagnostics
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
+from celluniverse_napari_app.ui.native_glass import apply_macos_vibrancy
+from celluniverse_napari_app.runtime.render_diagnostics import RenderDiagnostics
 
 
 class FakeCanvasWidget(QtWidgets.QWidget):
@@ -36,7 +36,7 @@ class RenderDiagnosticsTests(unittest.TestCase):
                           editor.dataset_display_panel, editor.sequence_controls,
                           editor.sequence_play_button, editor.sequence_previous_button,
                           editor.sequence_next_button]
-                with patch("celluniverse_napari_app.native_glass._load_bridge") as bridge:
+                with patch("celluniverse_napari_app.ui.native_glass._load_bridge") as bridge:
                     for panel in panels:
                         self.assertTrue(panel.property("qtCanvasOverlay"))
                         self.assertFalse(panel.testAttribute(QtCore.Qt.WA_NativeWindow))

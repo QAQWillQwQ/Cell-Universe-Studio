@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     build_fine_topology_instance_continuous_bound_v3_surface_mesh,
 )
 

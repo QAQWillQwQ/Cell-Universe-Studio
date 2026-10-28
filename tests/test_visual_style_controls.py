@@ -5,11 +5,11 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
-from celluniverse_napari_app.glow_save_button import GlowSaveButton
-from celluniverse_napari_app.holographic_toggle import HolographicToggle
-from celluniverse_napari_app.sculpted_buttons import SculptedActionButton, SculptedMenuButton
-from celluniverse_napari_app import loading_indicators as loading
-from celluniverse_napari_app.visual_style import apply_visual_style
+from celluniverse_napari_app.ui.glow_save_button import GlowSaveButton
+from celluniverse_napari_app.ui.holographic_toggle import HolographicToggle
+from celluniverse_napari_app.ui.sculpted_buttons import SculptedActionButton, SculptedMenuButton
+from celluniverse_napari_app.ui import loading_indicators as loading
+from celluniverse_napari_app.ui.visual_style import apply_visual_style
 
 
 class VisualStyleControlsTests(unittest.TestCase):
@@ -188,7 +188,7 @@ class VisualStyleControlsTests(unittest.TestCase):
         self.assertFalse(loading.animation_clock().timer.isActive())
 
     def test_minimal_paints_both_color_themes_without_fancy_light_calls(self):
-        from celluniverse_napari_app.theme import apply_theme
+        from celluniverse_napari_app.ui.theme import apply_theme
         toggle, action, menu, save = self.controls()
         apply_visual_style(self.app, "minimal")
         with patch.object(save, "_light", wraps=save._light) as light:
@@ -202,8 +202,8 @@ class VisualStyleControlsTests(unittest.TestCase):
             light.assert_not_called()
 
     def test_light_minimal_ignores_fancy_white_text_and_recolors_replay_icon(self):
-        from celluniverse_napari_app.auto_detect_controls import make_open_algorithm_demo_button
-        from celluniverse_napari_app.theme import apply_theme
+        from celluniverse_napari_app.ui.auto_detect_controls import make_open_algorithm_demo_button
+        from celluniverse_napari_app.ui.theme import apply_theme
         apply_theme(self.app, "light")
         apply_visual_style(self.app, "minimal")
         buttons = [self.keep(SculptedActionButton("MMMM")), self.keep(GlowSaveButton("MMMM")),

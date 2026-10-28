@@ -15,7 +15,7 @@ import shutil
 import tempfile
 import time
 
-from celluniverse_napari_app import portable_config
+from celluniverse_napari_app.runtime import portable_config
 from verify_cell_lumen_backend import compare_csv_files, run_backend
 
 PRESETS = {

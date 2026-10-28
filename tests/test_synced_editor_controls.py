@@ -12,8 +12,8 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from qtpy import QtCore, QtGui, QtTest, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, NewViewerToolButton
-from celluniverse_napari_app.manual_lineage import initialize_roots
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, NewViewerToolButton
+from celluniverse_napari_app.tracking.manual_lineage import initialize_roots
 
 
 class PlusButtonTests(unittest.TestCase):
@@ -136,7 +136,7 @@ class SyncedEditorTests(unittest.TestCase):
         self.editor.cells = []
         target = self.root / "empty.csv"
         self.editor._manual_lineage_mode = True
-        with patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)):
+        with patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.editor.initial_state_tool.choose_save_file", return_value=str(target)):
             self.editor.save_synced_review_csv()
             error.assert_not_called()
         self.assertTrue(target.exists())

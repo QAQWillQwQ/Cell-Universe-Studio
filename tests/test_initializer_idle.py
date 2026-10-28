@@ -12,7 +12,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, TiffSequenceStore
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, TiffSequenceStore
 
 
 def populated_store():
@@ -38,7 +38,7 @@ class IdleCacheTests(unittest.TestCase):
     def test_late_decode_is_returned_without_refilling_spare_cache(self):
         store, frames = populated_store()
         store.set_idle(True, 2)
-        with patch("celluniverse_napari_app.initial_state_tool._read_compatible_sequence_frame", return_value=frames[1]):
+        with patch("celluniverse_napari_app.editor.initial_state_tool._read_compatible_sequence_frame", return_value=frames[1]):
             self.assertIs(store.load(1), frames[1])
         store.remember_preview(1, frames[1])
         self.assertIsNone(store.peek(1))
@@ -50,7 +50,7 @@ class IdleCacheTests(unittest.TestCase):
         limits = (store._cache_size_limit, store._cache_budget_bytes)
         store.set_idle(True, 2)
         store.set_idle(False, 2)
-        with patch("celluniverse_napari_app.initial_state_tool._read_compatible_sequence_frame", return_value=frames[1]):
+        with patch("celluniverse_napari_app.editor.initial_state_tool._read_compatible_sequence_frame", return_value=frames[1]):
             loaded = store.load(1)
         self.assertIs(loaded, frames[1])
         self.assertIs(store.peek(1), loaded)

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import test_synced_lineage_save as fixtures
 from qtpy import QtWidgets
-from celluniverse_napari_app.hayes_integration import is_hayes_config
+from celluniverse_napari_app.algorithms.hayes_integration import is_hayes_config
 
 
 class HayesDispatchTests(unittest.TestCase):
@@ -73,13 +73,13 @@ class HayesDispatchTests(unittest.TestCase):
         folder.mkdir(parents=True)
         preset = folder / 'CellUniverse_Purturb_ResidualCost_test.yaml'
         preset.write_text('hayes_demo: {}')
-        with patch('celluniverse_napari_app.portable_config.locate_cpp_root', return_value=self.root):
+        with patch('celluniverse_napari_app.runtime.portable_config.locate_cpp_root', return_value=self.root):
             self.assertIn(preset.resolve(), self.editor._auto_detect_config_candidates())
 
     def test_relative_paths_keep_their_meaning_when_runner_changes_directory(self):
-        from celluniverse_napari_app.hayes_integration import build_hayes_command
-        from celluniverse_napari_app.hayes_replay import HayesRunRequest
-        from celluniverse_napari_app.portable_config import sha256
+        from celluniverse_napari_app.algorithms.hayes_integration import build_hayes_command
+        from celluniverse_napari_app.replay.hayes_replay import HayesRunRequest
+        from celluniverse_napari_app.runtime.portable_config import sha256
         runtime = self.root / 'scripts' / 'runner.py'
         runtime.parent.mkdir()
         runtime.write_text('# fixture')
@@ -90,8 +90,8 @@ class HayesDispatchTests(unittest.TestCase):
         output = self.root / 'recording'
         request = HayesRunRequest(Path(os.path.relpath(config)), Path(os.path.relpath(source)),
                                   1, 2, Path(os.path.relpath(output)))
-        with patch('celluniverse_napari_app.hayes_integration.locate_cpp_root', return_value=self.root), \
-                patch('celluniverse_napari_app.hayes_integration._verify_python'):
+        with patch('celluniverse_napari_app.algorithms.hayes_integration.locate_cpp_root', return_value=self.root), \
+                patch('celluniverse_napari_app.algorithms.hayes_integration._verify_python'):
             command = build_hayes_command(request)
         for option, expected in (('--config', config), ('--input-dir', source), ('--output', output)):
             self.assertEqual(command.args[command.args.index(option) + 1], str(expected.resolve()))

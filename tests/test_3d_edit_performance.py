@@ -15,8 +15,8 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
-from celluniverse_napari_app.geometry import _ring_samples, make_cell_rings
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.core.geometry import _ring_samples, make_cell_rings
+from celluniverse_napari_app.editor.initial_state_tool import (
     DENSE_SCENE_SHELL_BUDGET,
     InitialStateBuilder,
     ManualCell,

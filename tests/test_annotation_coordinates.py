@@ -14,7 +14,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     InitialStateBuilder,
     result_cells_from_csv_for_sequence,
 )
@@ -153,7 +153,7 @@ class AnnotationCoordinateTests(unittest.TestCase):
             editor.voxel_x.setValue(.1625)
             editor.voxel_y.setValue(.1625)
             editor.voxel_z.setValue(.65)
-            with patch("celluniverse_napari_app.initial_state_tool.choose_open_files", return_value=[str(self.path)]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            with patch("celluniverse_napari_app.editor.initial_state_tool.choose_open_files", return_value=[str(self.path)]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
                 editor.choose_annotation_source()
             warning.assert_not_called()
             self.assertEqual(len(editor.cells), 1)

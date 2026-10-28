@@ -11,8 +11,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.local_app import HomePage
-from celluniverse_napari_app.output_storage import (
+from celluniverse_napari_app.app.local_app import HomePage
+from celluniverse_napari_app.runtime.output_storage import (
     MANIFEST_NAME,
     OUTPUT_ROOT_ENV,
     RESULTS_FOLDER_NAME,
@@ -88,7 +88,7 @@ class OutputStorageTests(unittest.TestCase):
         self.assertEqual(manifest["frame"], 42)
         self.assertEqual(manifest["output_type"], "fine_shape")
         with patch(
-            "celluniverse_napari_app.output_storage.legacy_output_root",
+            "celluniverse_napari_app.runtime.output_storage.legacy_output_root",
             return_value=self.root / "missing_legacy",
         ):
             self.assertEqual(len(scan_outputs(self.settings)), 1)
@@ -106,7 +106,7 @@ class OutputStorageTests(unittest.TestCase):
     def test_home_storage_panel_lists_saved_result(self) -> None:
         destination = persist_result(self._pending(), self.settings)
         with patch(
-            "celluniverse_napari_app.output_storage.legacy_output_root",
+            "celluniverse_napari_app.runtime.output_storage.legacy_output_root",
             return_value=self.root / "missing_legacy",
         ):
             page = HomePage(lambda _key: None, self.settings)
@@ -128,7 +128,7 @@ class OutputStorageTests(unittest.TestCase):
         (fine_shape / "instance_labels.tif").write_bytes(b"labels")
 
         with patch(
-            "celluniverse_napari_app.output_storage.legacy_output_root",
+            "celluniverse_napari_app.runtime.output_storage.legacy_output_root",
             return_value=legacy,
         ):
             records = scan_outputs(self.settings)

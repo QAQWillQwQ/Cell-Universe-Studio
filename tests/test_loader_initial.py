@@ -7,8 +7,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtTest, QtWidgets
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, SequencePlayButton
-from celluniverse_napari_app.loading_indicators import LoadingIndicator
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, SequencePlayButton
+from celluniverse_napari_app.ui.loading_indicators import LoadingIndicator
 
 
 class InitialLoaderTests(unittest.TestCase):
@@ -90,7 +90,7 @@ class InitialLoaderTests(unittest.TestCase):
         owner._cancel_auto_detection_by_user = Mock()
         for name in ("_hide_busy_dialog", "_set_busy_stage"):
             setattr(owner, name, MethodType(getattr(InitialStateBuilder, name), owner))
-        with patch("celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy", return_value=0):
+        with patch("celluniverse_napari_app.editor.initial_state_tool.apply_macos_vibrancy", return_value=0):
             InitialStateBuilder._show_busy_dialog(owner, "Detecting", "Reading cells")
         self.assertIsNone(owner._busy_loading_indicator.progress_bar.progress_fraction())
         self.assertEqual(len(owner._busy_stage_labels), 4)

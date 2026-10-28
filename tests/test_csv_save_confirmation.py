@@ -6,7 +6,7 @@ from unittest.mock import patch
 from qtpy import QtCore, QtGui, QtTest, QtWidgets
 import test_synced_lineage_save as fixtures
 import test_lineage_component_save as components
-from celluniverse_napari_app.csv_save_confirmation import CsvSaveConfirmation
+from celluniverse_napari_app.annotations.csv_save_confirmation import CsvSaveConfirmation
 
 
 class CsvSaveConfirmationTests(unittest.TestCase):
@@ -327,9 +327,9 @@ class CsvSaveConfirmationTests(unittest.TestCase):
 
     def test_save_glass_and_both_buttons_follow_all_themes(self):
         import os
-        from celluniverse_napari_app.theme import apply_theme, current_theme
-        from celluniverse_napari_app.visual_style import apply_visual_style
-        from celluniverse_napari_app.dialog_glass import install_dialog_glass
+        from celluniverse_napari_app.ui.theme import apply_theme, current_theme
+        from celluniverse_napari_app.ui.visual_style import apply_visual_style
+        from celluniverse_napari_app.ui.dialog_glass import install_dialog_glass
         self.addCleanup(apply_theme, self.app, self.app.property("cellGenesisTheme") or "dark")
         self.addCleanup(apply_visual_style, self.app, self.app.property("cellGenesisVisualStyle") or "fancy")
         install_dialog_glass(self.app)

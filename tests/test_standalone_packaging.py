@@ -145,7 +145,7 @@ class StandalonePackagingTests(unittest.TestCase):
                 self.assertNotIn("CELL_GENESIS_CELL_LUMEN_BINARY", os.environ)
                 self.assertEqual(os.environ["CELL_GENESIS_CPP_ROOT"], str(base / "algorithms/CellLumen"))
                 self.assertEqual(os.environ["CELL_GENESIS_ML_PYTHON"], str(worker))
-                run.assert_called_once_with("celluniverse_napari_app.biophysics_script_adapter", run_name="__main__")
+                run.assert_called_once_with("celluniverse_napari_app.algorithms.biophysics_script_adapter", run_name="__main__")
 
     def test_only_runtime_closure_contributes_hidden_imports(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -11,11 +11,11 @@ from pathlib import Path
 
 def gallery_cases() -> dict:
     from PyQt5 import QtCore
-    from celluniverse_napari_app.dataset_gallery import (
+    from celluniverse_napari_app.datasets.dataset_gallery import (
         DATASET_SETTINGS_KEY, DatasetRecord, dataset_sequence_records,
         default_dataset_records, tiff_files,
     )
-    from celluniverse_napari_app.dataset_ground_truth import (
+    from celluniverse_napari_app.datasets.dataset_ground_truth import (
         _ground_truth_sequence_directory, direct_tiff_files, find_ground_truth_path,
     )
     settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")

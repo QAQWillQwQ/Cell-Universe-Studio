@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from celluniverse_napari_app.output_calibration import (
+from celluniverse_napari_app.algorithms.output_calibration import (
     record_reconciled_calibration, verified_reconciled_scale,
 )
 

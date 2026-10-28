@@ -6,8 +6,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from celluniverse_napari_app.native_runtime import CellLumenRuntime
-from celluniverse_napari_app.runtime_identity import detection_runtime_identity
+from celluniverse_napari_app.algorithms.native_runtime import CellLumenRuntime
+from celluniverse_napari_app.runtime.runtime_identity import detection_runtime_identity
 
 
 class RuntimeIdentityTests(unittest.TestCase):

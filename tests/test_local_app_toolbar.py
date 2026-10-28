@@ -13,9 +13,9 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from celluniverse_napari_app.local_app import CellUniverseLocalApp
-from celluniverse_napari_app.theme import DARK_THEME, LIGHT_THEME, apply_theme
-from celluniverse_napari_app.visual_shell import AnimatedCellBackdrop, SharedWorkspaceSurface
+from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
+from celluniverse_napari_app.ui.theme import DARK_THEME, LIGHT_THEME, apply_theme
+from celluniverse_napari_app.ui.visual_shell import AnimatedCellBackdrop, SharedWorkspaceSurface
 
 
 class LocalAppToolbarTests(unittest.TestCase):
@@ -103,7 +103,7 @@ class LocalAppToolbarTests(unittest.TestCase):
 
     def test_lineage_creator_navigation_and_initializer_entry_share_one_page(self) -> None:
         initializer = self.window._existing_initializer()
-        with patch("celluniverse_napari_app.lineage_creator.LineageCreatorPage.showEvent", return_value=None):
+        with patch("celluniverse_napari_app.tracking.lineage_creator.LineageCreatorPage.showEvent", return_value=None):
             initializer.open_auto_lineage()
             index = self.window.page_keys["lineage_creator"]
             page = self.window.pages.widget(index)
@@ -134,7 +134,7 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.assertFalse(backdrop._running_requested)
 
         with patch(
-            "celluniverse_napari_app.dataset_gallery.DatasetGalleryPage.start_missing_previews"
+            "celluniverse_napari_app.datasets.dataset_gallery.DatasetGalleryPage.start_missing_previews"
         ):
             self.window.open_page("gallery")
         self.assertTrue(backdrop._running_requested)
@@ -233,7 +233,7 @@ class LocalAppToolbarTests(unittest.TestCase):
 
     def test_gallery_page_is_lazy_and_reused(self) -> None:
         with patch(
-            "celluniverse_napari_app.dataset_gallery.DatasetGalleryPage.start_missing_previews"
+            "celluniverse_napari_app.datasets.dataset_gallery.DatasetGalleryPage.start_missing_previews"
         ):
             first = self.window.open_page("gallery")
             second = self.window.open_page("gallery")
@@ -273,7 +273,7 @@ class LocalAppToolbarTests(unittest.TestCase):
     def test_system_theme_follows_current_macos_appearance(self) -> None:
         system_index = self.window.theme_combo.findData("system")
         with patch(
-            "celluniverse_napari_app.local_app.system_uses_dark_appearance",
+            "celluniverse_napari_app.app.local_app.system_uses_dark_appearance",
             return_value=False,
         ), patch.object(self.window, "_refresh_all_glass_materials") as refresh:
             self.window.theme_combo.setCurrentIndex(system_index)
@@ -293,9 +293,9 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.window._effective_theme_name = "dark"
 
         with patch(
-            "celluniverse_napari_app.local_app.system_uses_dark_appearance",
+            "celluniverse_napari_app.app.local_app.system_uses_dark_appearance",
             return_value=False,
-        ), patch("celluniverse_napari_app.local_app.apply_theme") as apply:
+        ), patch("celluniverse_napari_app.app.local_app.apply_theme") as apply:
             self.window._refresh_system_appearance()
 
         apply.assert_called_once_with(self.app, "light")
@@ -317,7 +317,7 @@ class ToolbarHeightTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def test_bar_is_at_least_as_tall_as_it_asks_to_be(self) -> None:
-        from celluniverse_napari_app.local_app import CellUniverseLocalApp
+        from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
 
         window = CellUniverseLocalApp()
         window.resize(1200, 800)
@@ -342,7 +342,7 @@ class ToolbarHeightTests(unittest.TestCase):
             window.deleteLater()
 
     def test_toolbar_and_page_area_do_not_overlap(self) -> None:
-        from celluniverse_napari_app.local_app import CellUniverseLocalApp
+        from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
 
         window = CellUniverseLocalApp()
         window.resize(1200, 800)
@@ -370,7 +370,7 @@ class ExtraWindowTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_window(self, number=None):
-        from celluniverse_napari_app.local_app import CellUniverseLocalApp
+        from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
 
         # These are shell routing tests. A real editor starts unrelated screen
         # observers and recovery UI, which must not influence this fixture.
@@ -433,7 +433,7 @@ class HomePageImportTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_home(self, opened):
-        from celluniverse_napari_app.local_app import HomePage
+        from celluniverse_napari_app.app.local_app import HomePage
 
         settings = QtCore.QSettings("CellGenesisStudioTest", "HomePageImportTests")
         page = HomePage(lambda key: opened.append(key) or self.fake_initializer, settings)

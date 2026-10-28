@@ -10,7 +10,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 import numpy as np
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app.annotation_paths import (
+from celluniverse_napari_app.annotations.annotation_paths import (
     discover_annotation_directory, dataset_output_key,
 )
 
@@ -88,7 +88,7 @@ class OutputSwitchTests(unittest.TestCase):
             inputs[pos].parent.mkdir(parents=True)
             inputs[pos].touch()
         e = self.editor
-        with (patch('celluniverse_napari_app.initial_state_tool.paths.annotation_config_roots', return_value=(cpp / 'config',)),
+        with (patch('celluniverse_napari_app.editor.initial_state_tool.paths.annotation_config_roots', return_value=(cpp / 'config',)),
               patch.object(e, '_confirm_workspace_replacement', return_value=True),
               patch.object(e, 'open_napari_adjuster'),
               patch.object(e, '_prefetch_sequence_previews')):
@@ -109,14 +109,14 @@ class OutputSwitchTests(unittest.TestCase):
         e = self.editor
         e.output_dir.setText(str(self.root / 'Pos7/Human'))
         e.volume_source_path = self.root / 'unknown_sequence'
-        with patch('celluniverse_napari_app.initial_state_tool.paths.annotation_config_roots', return_value=()):
+        with patch('celluniverse_napari_app.editor.initial_state_tool.paths.annotation_config_roots', return_value=()):
             e._update_dataset_output_dir()
         self.assertNotEqual(e.output_dir.text(), str(self.root / 'Pos7/Human'))
 
 
 class FrozenAnnotationRootsTests(unittest.TestCase):
     def test_frozen_algorithm_root_does_not_hide_external_annotations(self):
-        from celluniverse_napari_app import paths
+        from celluniverse_napari_app.runtime import paths
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             bundle = root / "App/Contents/Frameworks"

@@ -8,7 +8,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('CELL_GENESIS_USE_TMP_NAPARI_DIRS', '1')
 import test_synced_lineage_save as fixtures
 from qtpy import QtCore, QtWidgets
-from celluniverse_napari_app.gt_comparison import ComparisonSources, GTComparisonWindow
+from celluniverse_napari_app.annotations.gt_comparison import ComparisonSources, GTComparisonWindow
 
 
 class SourceTests(unittest.TestCase):
@@ -50,7 +50,7 @@ class ComparisonWindowTests(unittest.TestCase):
         b = self.write('b.csv', [self.row(1)])
         self.editor.load_gallery_result_cells_csv(a)
         self.editor.cells[0].x = 123
-        with (patch('celluniverse_napari_app.initial_state_tool.choose_open_files', return_value=[str(b)]),
+        with (patch('celluniverse_napari_app.editor.initial_state_tool.choose_open_files', return_value=[str(b)]),
               patch.object(self.editor, 'open_gt_comparison') as comparison,
               patch.object(QtWidgets.QMessageBox, 'warning') as warning):
             self.editor.choose_annotation_source()
@@ -66,7 +66,7 @@ class ComparisonWindowTests(unittest.TestCase):
         original = {path: path.read_bytes() for path in (a, b)}
         self.editor.load_gallery_result_cells_csv(a)
         self.editor.cells[0].x = 123
-        with patch('celluniverse_napari_app.synced_review._create_viewer',
+        with patch('celluniverse_napari_app.editor.synced_review._create_viewer',
                    side_effect=lambda: (ViewerModel(ndisplay=3), QtWidgets.QWidget())):
             window = GTComparisonWindow(self.editor)
         try:

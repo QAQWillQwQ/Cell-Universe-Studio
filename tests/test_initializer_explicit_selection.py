@@ -11,7 +11,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 import numpy as np
 from qtpy import QtCore, QtTest, QtWidgets
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
 from napari.components import ViewerModel
 
 

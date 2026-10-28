@@ -16,9 +16,9 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from qtpy import QtCore, QtGui, QtTest, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import ManualCell
+from celluniverse_napari_app.editor.initial_state_tool import ManualCell
 from napari.components import ViewerModel
-from celluniverse_napari_app.synced_review import (
+from celluniverse_napari_app.editor.synced_review import (
     CAMERA_FIELDS, CameraSynchronizer, FrameRangeSlider, ReviewPane, SynchronizedReviewWindow,
     canonical_review_indices, ReviewGeometryCache,
 )
@@ -97,7 +97,7 @@ class CameraSyncTests(unittest.TestCase):
 
 class SyncedReviewTests(unittest.TestCase):
     def test_cached_shell_and_center_colors_follow_reparented_descendants(self):
-        from celluniverse_napari_app.manual_lineage import replace_link_cells
+        from celluniverse_napari_app.tracking.manual_lineage import replace_link_cells
         window, editor = self.window()
         pane = window.panes[0]
         orange, blue = (1., .5, .1), (.1, .2, 1.)
@@ -289,7 +289,7 @@ class SyncedReviewTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
-        self.factory = patch("celluniverse_napari_app.synced_review._create_viewer", stub_renderer)
+        self.factory = patch("celluniverse_napari_app.editor.synced_review._create_viewer", stub_renderer)
         self.factory.start()
         self.windows = []
 
@@ -321,7 +321,7 @@ class SyncedReviewTests(unittest.TestCase):
         self.assertEqual(editor.calls, [])
 
     def test_conflicting_link_requires_explicit_replacement_and_cancel_keeps_selection(self):
-        from celluniverse_napari_app.manual_lineage import LineageConflictError
+        from celluniverse_napari_app.tracking.manual_lineage import LineageConflictError
         window, editor = self.window()
         attempts = []
         def link(*args, **kwargs):
@@ -348,7 +348,7 @@ class SyncedReviewTests(unittest.TestCase):
         self.assertEqual(window.selected_objects(), [])
 
     def test_labels_keep_pending_link_and_save_works_in_both_layouts(self):
-        from celluniverse_napari_app.annotation_metadata import apply_cell_label
+        from celluniverse_napari_app.annotations.annotation_metadata import apply_cell_label
         for count in (2, 4):
             window, editor = self.window(count=count)
             def label(items, value, remove=False):
@@ -366,7 +366,7 @@ class SyncedReviewTests(unittest.TestCase):
             self.assertEqual(editor.calls[-1], ('link', (0, 0, 1, [0])))
 
     def test_working_source_stays_separate_and_pair_selection_is_available(self):
-        from celluniverse_napari_app.annotation_metadata import apply_cell_label, PAIR_LABEL
+        from celluniverse_napari_app.annotations.annotation_metadata import apply_cell_label, PAIR_LABEL
         editor = editor_fixture(6)
         editor._editing_annotations = lambda: False
         working = {i: [ManualCell(f'auto{i}_{j}', i + 1, 'mature', j, 3, 2) for j in range(2)] for i in range(6)}

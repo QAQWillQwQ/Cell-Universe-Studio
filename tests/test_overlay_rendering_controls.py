@@ -14,7 +14,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     FINE_SHAPE_SURFACE_LAYER_NAME,
     InitialStateBuilder,
     ManualCell,
@@ -209,7 +209,7 @@ class MeshFaceAndEdgeSeparationTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_editor(self):
-        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+        from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
 
         self.temp_dir = tempfile.TemporaryDirectory()
         root = Path(self.temp_dir.name)
@@ -279,7 +279,7 @@ class EdgesSwitchTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_editor(self, *, with_cage: bool):
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             FINE_SHAPE_SURFACE_LAYER_NAME,
             InitialStateBuilder,
         )
@@ -316,7 +316,7 @@ class EdgesSwitchTests(unittest.TestCase):
         self.assertFalse(editor.segmentation_visibility_button.isEnabled())
 
     def test_turning_edges_off_clears_the_wireframe(self) -> None:
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             FINE_SHAPE_SURFACE_LAYER_NAME,
         )
 
@@ -332,7 +332,7 @@ class EdgesSwitchTests(unittest.TestCase):
         self.assertAlmostEqual(float(surface.wireframe["color"][3]), 0.0, places=3)
 
     def test_turning_edges_back_on_restores_the_wireframe(self) -> None:
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             FINE_SHAPE_SURFACE_LAYER_NAME,
         )
 
@@ -363,7 +363,7 @@ class EdgesSwitchTests(unittest.TestCase):
         self.assertTrue(editor._mesh_edges_visible)
 
     def test_faces_stay_independent_of_the_edges_switch(self) -> None:
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             FINE_SHAPE_SURFACE_LAYER_NAME,
         )
 
@@ -392,7 +392,7 @@ class FineShapeSliceStyleTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_editor(self, *, ndisplay):
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             FINE_SHAPE_LAYER_NAME,
             FINE_SHAPE_SURFACE_LAYER_NAME,
             InitialStateBuilder,
@@ -411,7 +411,7 @@ class FineShapeSliceStyleTests(unittest.TestCase):
         return editor
 
     def layers(self, editor):
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             FINE_SHAPE_LAYER_NAME,
             FINE_SHAPE_SURFACE_LAYER_NAME,
         )
@@ -493,7 +493,7 @@ class FineShapeSliceStyleTests(unittest.TestCase):
     def test_a_labels_layer_without_contour_is_left_alone(self) -> None:
         """Older Napari has no contour, the switch must still work."""
 
-        from celluniverse_napari_app.initial_state_tool import FINE_SHAPE_LAYER_NAME
+        from celluniverse_napari_app.editor.initial_state_tool import FINE_SHAPE_LAYER_NAME
 
         editor = self.make_editor(ndisplay=2)
 
@@ -520,7 +520,7 @@ class OutlineControlTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_editor(self, *, ndisplay=2):
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             FINE_SHAPE_LAYER_NAME,
             FINE_SHAPE_SURFACE_LAYER_NAME,
             InitialStateBuilder,
@@ -540,7 +540,7 @@ class OutlineControlTests(unittest.TestCase):
         return editor
 
     def mask(self, editor):
-        from celluniverse_napari_app.initial_state_tool import FINE_SHAPE_LAYER_NAME
+        from celluniverse_napari_app.editor.initial_state_tool import FINE_SHAPE_LAYER_NAME
 
         return editor.napari_viewer.layers[FINE_SHAPE_LAYER_NAME]
 
@@ -589,7 +589,7 @@ class DiagnosticButtonStateTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def render(self, checked: bool):
-        from celluniverse_napari_app.initial_state_tool import DiagnosticModeToolButton
+        from celluniverse_napari_app.editor.initial_state_tool import DiagnosticModeToolButton
 
         host = QtWidgets.QWidget()
         host.resize(30, 30)

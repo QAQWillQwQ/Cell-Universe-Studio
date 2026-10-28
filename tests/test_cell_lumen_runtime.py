@@ -6,8 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from celluniverse_napari_app.paths import executable_name
-from celluniverse_napari_app.native_runtime import (
+from celluniverse_napari_app.runtime.paths import executable_name
+from celluniverse_napari_app.algorithms.native_runtime import (
     DEFAULT_CONFIG_NAME,
     DEFAULT_INITIAL_PRIOR_NAME,
     ENV_APP_CONTENTS,

@@ -10,10 +10,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 os.environ.setdefault("CELL_GENESIS_DISABLE_GLASS", "1")
 
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
-from celluniverse_napari_app.theme import apply_theme
-from celluniverse_napari_app.visual_style import apply_visual_style
-from celluniverse_napari_app.dialog_glass import install_dialog_glass
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
+from celluniverse_napari_app.ui.theme import apply_theme
+from celluniverse_napari_app.ui.visual_style import apply_visual_style
+from celluniverse_napari_app.ui.dialog_glass import install_dialog_glass
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 

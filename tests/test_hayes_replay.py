@@ -14,7 +14,7 @@ os.environ.setdefault('CELL_GENESIS_USE_TMP_NAPARI_DIRS', '1')
 
 import numpy as np
 from qtpy import QtCore, QtWidgets
-from celluniverse_napari_app.hayes_replay import (
+from celluniverse_napari_app.replay.hayes_replay import (
     HayesCommand, HayesReplayWindow, HayesRunRequest, TraceIndex,
     event_description, geometry_rings, validate_geometry,
     reconstruct_residual,
@@ -167,7 +167,7 @@ class ReplayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        from celluniverse_napari_app.initial_state_tool import _redirect_napari_appdirs_to_tmp
+        from celluniverse_napari_app.editor.initial_state_tool import _redirect_napari_appdirs_to_tmp
         _redirect_napari_appdirs_to_tmp()
         from napari.components import ViewerModel
         cls.viewer_factory = staticmethod(lambda: (ViewerModel(ndisplay=3), QtWidgets.QWidget()))

@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.bootstrap import (
+from celluniverse_napari_app.app.bootstrap import (
     APP_NAME,
     application_icon_path,
     configure_application,

@@ -9,10 +9,10 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from qtpy import QtCore, QtWidgets
 
-from celluniverse_napari_app.dataset_gallery import DatasetCard, DatasetGroupCard, DatasetRecord
-from celluniverse_napari_app.hayes_replay import HayesReplayWindow
-from celluniverse_napari_app.local_app import CellUniverseLocalApp, VideoExportPanel
-from celluniverse_napari_app.synced_review import ReviewPane
+from celluniverse_napari_app.datasets.dataset_gallery import DatasetCard, DatasetGroupCard, DatasetRecord
+from celluniverse_napari_app.replay.hayes_replay import HayesReplayWindow
+from celluniverse_napari_app.app.local_app import CellUniverseLocalApp, VideoExportPanel
+from celluniverse_napari_app.editor.synced_review import ReviewPane
 from test_synced_review import stub_renderer
 
 
@@ -78,7 +78,7 @@ class LoaderIntegrationTests(unittest.TestCase):
         self.assertFalse(card._preview_loading_timer.isActive())
 
     def test_review_cached_or_replaced_frame_does_not_keep_old_loader(self):
-        with patch("celluniverse_napari_app.synced_review._create_viewer", stub_renderer):
+        with patch("celluniverse_napari_app.editor.synced_review._create_viewer", stub_renderer):
             pane = ReviewPane()
         self.addCleanup(self.dispose, pane)
         self.addCleanup(pane.close_renderer)

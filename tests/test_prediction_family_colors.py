@@ -5,10 +5,10 @@ from pathlib import Path
 import unittest
 
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app.annotation_metadata import annotation_color, UNMARKED_COLOR
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
-from celluniverse_napari_app.lineage_selection import inspect_csv_selection
-from celluniverse_napari_app.synced_review import _cell_color
+from celluniverse_napari_app.annotations.annotation_metadata import annotation_color, UNMARKED_COLOR
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.tracking.lineage_selection import inspect_csv_selection
+from celluniverse_napari_app.editor.synced_review import _cell_color
 
 
 class PredictionFamilyColorTests(unittest.TestCase):

@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from celluniverse_napari_app import startup_process as module
+from celluniverse_napari_app.startup import startup_process as module
 
 
 @pytest.fixture(autouse=True)
@@ -73,7 +73,7 @@ def test_source_local_and_standalone_use_same_renderer(tmp_path):
         command, environment = module.startup_command(style="minimal", theme="light")
         assert command[1:4] == ["-B", "-m", "celluniverse_napari_app.startup_entry"]
         assert command[-4:] == ["--style", "minimal", "--theme", "light"]
-        assert str(Path(module.__file__).resolve().parents[1]) in environment["PYTHONPATH"].split(os.pathsep)
+        assert str(module.SOURCE_ROOT) in environment["PYTHONPATH"].split(os.pathsep)
         resources = tmp_path / "Contents/Resources"
         resources.mkdir(parents=True)
         (resources / "local_launcher.py").touch()
@@ -94,7 +94,7 @@ def test_both_packaged_entries_bypass_algorithm_initialization():
         spec = importlib.util.spec_from_file_location("test_splash_entry", root / "packaging" / filename)
         entry = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(entry)
-        with patch.dict(sys.modules, {"celluniverse_napari_app.startup_entry": renderer}), \
+        with patch.dict(sys.modules, {"celluniverse_napari_app.startup.startup_entry": renderer}), \
              patch.object(sys, "argv", [filename, "--studio-startup-screen", "--style", "minimal"]), \
              patch.object(sys, "path", list(sys.path)), \
              patch.dict(os.environ):
@@ -128,7 +128,7 @@ def test_mac_splash_is_background_only_without_changing_editor_environment(tmp_p
 
 @pytest.mark.parametrize("renderer_name", ["startup_clear_glass", "startup_growing_glass"])
 def test_direct_helper_sets_dock_policy_before_creating_qapplication(renderer_name):
-    renderer = importlib.import_module("celluniverse_napari_app." + renderer_name)
+    renderer = importlib.import_module("celluniverse_napari_app.startup." + renderer_name)
     key = "QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"
 
     def create_application(*args):
@@ -146,7 +146,7 @@ def test_direct_helper_sets_dock_policy_before_creating_qapplication(renderer_na
 
 @pytest.mark.parametrize("renderer_name", ["startup_clear_glass", "startup_growing_glass"])
 def test_accessory_policy_precedes_window_and_presentation_follows_show(renderer_name):
-    renderer = importlib.import_module("celluniverse_napari_app." + renderer_name)
+    renderer = importlib.import_module("celluniverse_napari_app.startup." + renderer_name)
     calls = []
     app = Mock()
     app.exec_.return_value = 0
@@ -171,7 +171,7 @@ def test_accessory_policy_precedes_window_and_presentation_follows_show(renderer
 
 
 def test_accessory_policy_does_not_call_appkit_on_other_platforms():
-    from celluniverse_napari_app import startup_clear_glass as renderer
+    from celluniverse_napari_app.startup import startup_clear_glass as renderer
     with patch.object(sys, "platform", "darwin"), patch.object(renderer.ctypes, "CDLL") as load:
         assert renderer._mac_accessory_application(Mock(platformName=lambda: "offscreen")) is None
         load.assert_not_called()
@@ -223,13 +223,13 @@ def test_log_failure_does_not_prevent_startup(tmp_path):
     (["--design", "growing"], "liquid", "growing"),
 ])
 def test_dispatcher_preserves_old_design_and_explicit_choice(argument, environment, expected):
-    from celluniverse_napari_app import startup_entry
+    from celluniverse_napari_app.startup import startup_entry
     growing = SimpleNamespace(run_splash_process=Mock(return_value=23))
     liquid = SimpleNamespace(run_splash_process=Mock(return_value=17))
     arguments = argument + ["--style", "fancy", "--theme", "dark"]
     with patch.dict(os.environ, {"CELL_GENESIS_STARTUP_DESIGN": environment}), \
-         patch.dict(sys.modules, {"celluniverse_napari_app.startup_growing_glass": growing,
-                                  "celluniverse_napari_app.startup_clear_glass": liquid}):
+         patch.dict(sys.modules, {"celluniverse_napari_app.startup.startup_growing_glass": growing,
+                                  "celluniverse_napari_app.startup.startup_clear_glass": liquid}):
         assert startup_entry.run_splash_process(arguments) == (17 if expected == "liquid" else 23)
     selected, unused = (liquid, growing) if expected == "liquid" else (growing, liquid)
     selected.run_splash_process.assert_called_once_with(["--style", "fancy", "--theme", "dark"])

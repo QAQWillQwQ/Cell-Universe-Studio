@@ -1,0 +1,325 @@
+"""CSV-first lineage inventory and bounded discovery of matching image data.
+
+Inspect only chosen CSVs and Studio's known image locations. Matching frame
+numbers alone is never evidence that two acquisitions are the same dataset.
+"""
+from __future__ import annotations
+
+from collections import Counter
+import csv
+from dataclasses import dataclass
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import re
+
+from .auto_lineage_io import _check_identities, _identity_evidence, _key, _sha256, _validate_row
+
+
+@dataclass(frozen=True)
+class CsvSelection:
+    paths: tuple[Path, ...]
+    frames: tuple[int, ...]
+    gaps: tuple[int, ...]
+    anchor_frame: int
+    dataset_name: str
+    frames_by_source: dict[Path, tuple[int, ...]]
+    identity_evidence: tuple[str, ...]
+    image_names: tuple[str, ...]
+    image_paths: tuple[Path, ...]
+    source_hashes: dict[Path, str]
+    scale_zyx: tuple[float, float, float] | None = None
+    warnings: tuple[str, ...] = ()
+    acquisition_hints: tuple[str, ...] = ()
+    anchor_confirmation_required: bool = False
+    trusted_prefix_confirmed: bool = False
+
+
+@dataclass(frozen=True)
+class TiffMatch:
+    volume_paths: tuple[Path, ...]
+    source_path: Path
+    title: str
+    reason: str
+
+
+def _evidence(path):
+    evidence = _identity_evidence(Path(path))
+    # Standalone files such as "16_15cells pos1.csv" retain the position even
+    # when moved out of their original provider folder. It is not sufficient
+    # on its own to choose an image acquisition.
+    positions = re.findall(r"(?:^|[^a-z0-9])pos(?:ition)?[_ -]*([0-9]+)(?=$|[^0-9])", str(path).casefold())
+    evidence.update("position:" + str(int(value)) for value in positions)
+    return evidence
+
+
+def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None) -> CsvSelection:
+    """Inventory selected GTs before any TIFF or viewer has been opened."""
+    from ..editor.initial_state_tool import infer_tiff_frame_number, resolve_csv_columns
+    selected = tuple(dict.fromkeys(Path(p).expanduser().resolve() for p in paths))
+    if not selected:
+        raise ValueError("Choose one or more GT CSV files")
+    frame_sources, by_source, evidence, images, names = {}, {}, set(), set(), set()
+    protected, calibration, hints, declared_names = set(), [], set(), set()
+    hashes, lineage_spans, unreviewed_all = {}, [], set()
+    for source in selected:
+        if source.suffix.casefold() != ".csv" or not source.is_file():
+            raise ValueError(f"GT selection must be an existing CSV: {source}")
+        source_bytes = source.read_bytes()
+        # Hash precisely the snapshot being inspected, not a later independent
+        # read which could silently describe a different trusted prefix.
+        hashes[source] = hashlib.sha256(source_bytes).hexdigest()
+        reader = csv.DictReader(io.StringIO(source_bytes.decode("utf-8-sig"), newline=""))
+        headers = reader.fieldnames or ()
+        rows = list(reader)
+        if not rows or len(set(headers)) != len(headers):
+            raise ValueError(f"Empty CSV or duplicate headers: {source.name}")
+        evidence.update(_evidence(source))
+        source_frames, linked_frames, unreviewed_frames, track_metadata = set(), set(), set(), {}
+        has_relationship_metadata = False
+        for index, row in enumerate(rows):
+            if None in row or any(value is None for value in row.values()):
+                raise ValueError(f"Malformed CSV row in {source.name}, row {index + 2}")
+            _validate_row(row, source, index)
+            columns = resolve_csv_columns(k for k, v in row.items() if str(v).strip())
+            values = {_key(key): str(value).strip() for key, value in row.items()}
+            image = row.get(columns.get("file", ""), "").strip().replace("\\", "/")
+            frame_from_image = infer_tiff_frame_number(Path(image)) if image else None
+            if image:
+                names.add(Path(image).name.casefold())
+                evidence.update(_evidence(image))
+                if Path(image).is_absolute():
+                    images.add(Path(image))
+                elif (source.parent / image).is_file():
+                    images.add((source.parent / image).resolve())
+            frame = frame_from_image
+            if "frame" in columns:
+                number = float(row[columns["frame"]])
+                if not math.isfinite(number) or number < 0 or not number.is_integer():
+                    raise ValueError(f"Invalid frame in {source.name}, row {index + 2}")
+                frame = int(number)
+                if frame_from_image is not None and frame_from_image != frame:
+                    raise ValueError(f"File and frame disagree in {source.name}, row {index + 2}")
+            if frame is None:
+                # A leading frame token is unambiguous; dates and cell counts
+                # elsewhere in a filename must never become frame numbers.
+                match = re.match(r"^(?:Initial[_ -]*)?(\d+)(?:[_ .-]|$)", source.stem, re.I)
+                frame = int(match[1]) if match else None
+            if frame is None:
+                raise ValueError(f"No frame number in {source.name}, row {index + 2}; add a frame or TIFF filename column")
+            source_frames.add(frame)
+            for key in ("dataset", "datasetname", "datasetid", "acquisitionid"):
+                if values.get(key):
+                    declared_names.add(values[key])
+                    evidence.add("declared:" + _key(values[key]))
+                    evidence.update(_evidence(values[key]))
+            # These are explicit acquisition names written by existing Studio
+            # detection receipts, not free-form biological cell labels.
+            for hint in re.findall(r"(?:source=|[/\\])((?:CleanData[_ -]*pos\d+|SPIMA_original|original_data))(?:__|[/\\])", values.get("notes", ""), re.I):
+                hints.add(_key(hint))
+            manual = values.get("manuallineagelinked", "").casefold() in {"1", "true", "yes"}
+            review = values.get("autolineagereviewstatus", "").casefold()
+            unreviewed = review == "not_reviewed" or (
+                values.get("autolineagestatus", "").casefold() == "needs_review"
+                and review != "human_checked")
+            if unreviewed:
+                unreviewed_frames.add(frame)
+            node = next((values[key] for key in ("nodeid", "trackid", "cellid", "id") if values.get(key)), "")
+            parent = next((values[key] for key in ("parentid", "parenttrackid", "trackparentid", "motherid", "parentname", "predecessor", "parent") if values.get(key)), "")
+            parent = parent if parent.casefold() not in {"", "-1", "none", "null", "nan", "no_parent", "noparent"} and parent != node else ""
+            has_relationship_metadata = has_relationship_metadata or manual or bool(parent)
+            if (manual or parent) and not unreviewed:
+                linked_frames.add(frame)
+            if node and not unreviewed:
+                root = next((values[key] for key in ("lineageroot", "rootid", "founderid", "familyid", "lineageid") if values.get(key)), "")
+                track_metadata.setdefault(frame, {})[node] = (root, values.get("lineagecolor", ""), values.get("manuallineagelinked", ""))
+            try:
+                scale = tuple(float(values["voxelsize" + axis]) for axis in "zyx")
+                if all(math.isfinite(value) and value > 0 for value in scale):
+                    calibration.append(scale)
+            except (KeyError, ValueError):
+                pass
+        _check_identities(evidence)
+        overlap = source_frames.intersection(frame_sources)
+        if overlap:
+            raise ValueError("Overlapping CSV versions for frame(s) " + ", ".join(map(str, sorted(overlap))) + "; choose exactly one source per frame")
+        by_source[source] = tuple(sorted(source_frames))
+        if has_relationship_metadata and len(source_frames) > 1:
+            lineage_spans.append(by_source[source])
+        unreviewed_all.update(unreviewed_frames)
+        frame_sources.update({frame: source for frame in source_frames})
+        for before, after in zip(by_source[source], by_source[source][1:]):
+            if after != before + 1:
+                continue
+            previous, current = track_metadata.get(before, {}), track_metadata.get(after, {})
+            for node in previous.keys() & current.keys():
+                old_root, old_color, old_manual = previous[node]
+                root, color, manual = current[node]
+                if old_manual or manual:
+                    # The explicit flag is authoritative, including "0".
+                    continue
+                if root and root == old_root and (not color or color == old_color):
+                    linked_frames.update((before, after))
+                else:
+                    raise ValueError(f"Repeated cell ID {node!r} in {source.name} has no consistent lineage root. Confirm its existing links before generating.")
+        # A predicted relationship is useful for display and review, but cannot
+        # silently lock the frame as a trusted input for another inference run.
+        protected.update(linked_frames - unreviewed_frames)
+    frames = tuple(sorted(frame_sources))
+    gaps = tuple(frame for frame in range(frames[0], frames[-1] + 1) if frame not in frame_sources)
+    standalone_frames = {span[0] for span in by_source.values() if len(span) == 1}
+    anchor = frames[0]
+    # A standalone segmentation CSV may retain a parent field from the model
+    # used to create it. It cannot establish a checked temporal prefix alone.
+    while anchor + 1 in protected and anchor + 1 not in standalone_frames:
+        anchor += 1
+    later_links = any(frame > anchor for frame in protected)
+    prefix_spans = [span for span in lineage_spans if span[0] == frames[0]
+                    and span == tuple(range(span[0], span[-1] + 1))]
+    suggested = max((span[-1] for span in prefix_spans), default=anchor)
+    stale_prefix = any(frame <= suggested for frame in unreviewed_all) and suggested > frames[0]
+    confirm_anchor = bool(prefix_spans and (later_links or stale_prefix))
+    confirmed = trusted_through_frame is not None
+    if confirmed:
+        if (isinstance(trusted_through_frame, bool) or not isinstance(trusted_through_frame, int)
+                or trusted_through_frame not in frames or gaps):
+            raise ValueError("Confirm an existing frame in a continuous CSV selection as the trusted prefix")
+        anchor = trusted_through_frame
+        confirm_anchor = False
+    elif confirm_anchor:
+        # A human may have reviewed an earlier generated CSV without clearing
+        # its old flags. Offer a concrete prefix choice, never infer approval
+        # from manualLineageLinked=1: older generated files used that flag too.
+        anchor = suggested
+    elif later_links and not gaps:
+        raise ValueError("Existing lineage appears after unlinked frames. Select a continuous trusted prefix, followed by unlinked GT frames.")
+    position = next((item.split(":")[1] for item in evidence if item.startswith("position:")), "")
+    if position:
+        label = "Pos" + position
+    elif declared_names:
+        label = sorted(declared_names)[0]
+    else:
+        reference = next((item.split(":", 1)[1] for item in sorted(evidence) if item.startswith("reference:")), "")
+        provider = next((item.split(":", 1)[1] for item in sorted(evidence) if item.startswith("provider:")), "")
+        label = reference or provider or "Dataset"
+    warnings = []
+    if confirm_anchor:
+        warnings.append("Review markers or later links conflict with the selected lineage. Confirm the checked prefix before generating; all later connections will be inferred again.")
+    scales = Counter(calibration)
+    scale = scales.most_common(1)[0][0] if scales else None
+    if len(scales) > 1:
+        warnings.append("CSV voxel sizes vary; each row keeps its saved geometry and calibration.")
+    ordered = tuple(sorted(selected, key=lambda path: (by_source[path][0], path.name)))
+    return CsvSelection(ordered, frames, gaps, anchor, label, by_source, tuple(sorted(evidence)),
+                        tuple(sorted(names)), tuple(sorted(images)), hashes, scale, tuple(warnings), tuple(sorted(hints)),
+                        confirm_anchor, confirmed)
+
+
+def assert_selection_unchanged(selection: CsvSelection) -> None:
+    """Reject stale frame, identity or trusted-prefix analysis before building."""
+    for path, expected in selection.source_hashes.items():
+        if not path.is_file() or _sha256(path) != expected:
+            raise ValueError(f"GT CSV changed after selection; choose the files again before generating: {path.name}")
+
+
+def _compatible(left, right):
+    for category in ("reference", "position", "provider", "sequence", "declared"):
+        a = {value for value in left if value.startswith(category + ":")}
+        b = {value for value in right if value.startswith(category + ":")}
+        if a and b and a != b:
+            return False
+    return True
+
+
+def resolve_tiffs(selection: CsvSelection, settings, known_editors=()) -> tuple[TiffMatch, ...]:
+    """Return all strongest matches; callers must ask when more than one remains.
+
+    No image pixels are read. Search stays within existing gallery roots, recent
+    folders, explicit source image paths and currently open workspaces.
+    """
+    from ..datasets.dataset_gallery import DATASET_SETTINGS_KEY, DatasetRecord, default_dataset_records, dataset_sequence_records
+    from ..datasets.dataset_ground_truth import direct_tiff_files
+    from ..editor.initial_state_tool import infer_tiff_frame_number, natural_tiff_sort_key
+    candidates = {}
+
+    def add(folder, title="", volumes=None, associated=False):
+        source = Path(folder).expanduser()
+        if source.is_file():
+            source = source.parent
+        source = source.resolve()
+        files = tuple(sorted((Path(p).expanduser().resolve() for p in (volumes or direct_tiff_files(source))
+                              if Path(p).is_file()), key=natural_tiff_sort_key))
+        if not files:
+            return
+        key = tuple(files)
+        previous = candidates.get(key)
+        candidates[key] = (source, title or source.name, associated or bool(previous and previous[2]))
+
+    # Existing absolute image references have the strongest identity evidence.
+    for image in selection.image_paths:
+        if image.is_file():
+            add(image.parent, associated=True)
+    for editor in known_editors:
+        if editor is None:
+            continue
+        volumes = tuple(getattr(editor, "volume_paths", ()) or ())
+        source = getattr(editor, "volume_source_path", None)
+        if volumes:
+            associated = bool(set(selection.paths).intersection(Path(p).resolve() for p in getattr(editor, "_gallery_csv_sources", ())))
+            add(source or volumes[0].parent, volumes=volumes, associated=associated)
+    raw = str(settings.value(DATASET_SETTINGS_KEY, "") or "") if settings is not None else ""
+    records = {record.dataset_id: record for record in default_dataset_records()}
+    try:
+        for value in json.loads(raw or "[]"):
+            record = DatasetRecord(**value)
+            records[record.dataset_id] = record
+    except (TypeError, ValueError):
+        pass
+    for record in records.values():
+        try:
+            for sequence in dataset_sequence_records(record):
+                add(sequence.tiff_path, sequence.title)
+        except (OSError, ValueError):
+            continue
+    recent = str(settings.value("initial_state/recent_tiff_sources", "") or "") if settings is not None else ""
+    try:
+        for entry in json.loads(recent or "[]"):
+            if entry.get("path"):
+                add(entry["path"])
+    except (TypeError, ValueError):
+        pass
+    selection_evidence = set(selection.identity_evidence)
+    from ..annotations.ground_truth_library import REFERENCE_DATASETS
+    for reference in REFERENCE_DATASETS:
+        if "reference:" + reference.key in selection_evidence and reference.sequence:
+            selection_evidence.add("sequence:" + reference.sequence)
+    matches = []
+    for files, (source, title, associated) in candidates.items():
+        evidence = _evidence(source / "image.tif")
+        if not _compatible(selection_evidence, evidence):
+            continue
+        numbers = {infer_tiff_frame_number(path) for path in files}
+        if not set(selection.frames).issubset(numbers):
+            continue
+        overlap = selection_evidence & evidence
+        reference = any(value.startswith("reference:") for value in overlap)
+        provider = any(value.startswith("provider:") for value in overlap)
+        sequence = any(value.startswith("sequence:") for value in overlap)
+        position = any(value.startswith("position:") for value in overlap)
+        declared = {value.split(":", 1)[1] for value in selection_evidence if value.startswith("declared:")}
+        declared_match = bool(declared.intersection(_key(part) for part in source.parts))
+        exact_images = bool(selection.image_names) and set(selection.image_names).issubset({path.name.casefold() for path in files})
+        specific = any(hint in _key(source.name) for hint in selection.acquisition_hints)
+        # Exact generic t001.tif names occur across many acquisitions. Only
+        # accept them in combination with dataset identity, never by numbers.
+        if not (associated or reference or (provider and sequence) or declared_match or (specific and position)):
+            continue
+        score = (1000 if associated else 0) + (300 if specific else 0) + (100 if reference or declared_match else 0) + (40 if provider else 0) + (20 if position else 0) + (10 if exact_images else 0)
+        reason = "CSV image paths" if associated else "Dataset identity and acquisition name" if specific else "Saved dataset identity"
+        matches.append((score, TiffMatch(files, source, title, reason)))
+    if not matches:
+        return ()
+    best = max(score for score, _ in matches)
+    return tuple(match for score, match in sorted(matches, key=lambda item: str(item[1].source_path)) if score == best)

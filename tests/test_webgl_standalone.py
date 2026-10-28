@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from celluniverse_napari_app import webgl_tracks as webgl
+from celluniverse_napari_app.replay import webgl_tracks as webgl
 
 
 class WebGLStandaloneTests(unittest.TestCase):

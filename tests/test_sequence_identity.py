@@ -13,12 +13,12 @@ import numpy as np
 import pytest
 import tifffile
 from qtpy import QtCore, QtTest, QtWidgets
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     InitialStateBuilder, discover_tiff_sequence, select_tiff_sequence_paths,
     result_cells_from_csv_for_sequence,
 )
 from napari.components import ViewerModel
-from celluniverse_napari_app.sequence_recovery import remap_recovery_sequence
+from celluniverse_napari_app.editor.sequence_recovery import remap_recovery_sequence
 
 
 def test_original_wins_over_its_crop_and_numbering_is_not_compacted():

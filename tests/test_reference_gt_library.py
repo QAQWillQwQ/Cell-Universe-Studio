@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from celluniverse_napari_app import ground_truth_library as library
+from celluniverse_napari_app.annotations import ground_truth_library as library
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('studio_sync_reference_gt', ROOT / 'scripts/sync_reference_gt.py')

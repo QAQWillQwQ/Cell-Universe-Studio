@@ -16,11 +16,11 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 import tifffile
 from PyQt5 import QtCore, QtTest, QtWidgets
-from celluniverse_napari_app.lineage_creator import LineageCreatorPage, LineageWorkspaceEditor
+from celluniverse_napari_app.tracking.lineage_creator import LineageCreatorPage, LineageWorkspaceEditor
 from napari.components import ViewerModel
-from celluniverse_napari_app.auto_lineage import propose_lineage
-from celluniverse_napari_app.auto_lineage_io import load_selection
-from celluniverse_napari_app.csv_save_confirmation import CsvSaveConfirmation
+from celluniverse_napari_app.tracking.auto_lineage import propose_lineage
+from celluniverse_napari_app.tracking.auto_lineage_io import load_selection
+from celluniverse_napari_app.annotations.csv_save_confirmation import CsvSaveConfirmation
 from test_synced_review import stub_renderer
 
 
@@ -53,7 +53,7 @@ def move_center(editor, distance=1.25):
 def crash_worker(root):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     with patch.object(LineageWorkspaceEditor, "open_napari_adjuster", model_adjuster), \
-            patch("celluniverse_napari_app.synced_review._create_viewer", stub_renderer):
+            patch("celluniverse_napari_app.editor.synced_review._create_viewer", stub_renderer):
         page = make_test_page(Path(root))
         page.restore_session()
         move_center(page.editor)
@@ -75,7 +75,7 @@ class LineageCreatorTests(unittest.TestCase):
         self.env.start()
         self.models = patch.object(LineageWorkspaceEditor, "open_napari_adjuster", model_adjuster)
         self.models.start()
-        self.review_models = patch("celluniverse_napari_app.synced_review._create_viewer", stub_renderer)
+        self.review_models = patch("celluniverse_napari_app.editor.synced_review._create_viewer", stub_renderer)
         self.review_models.start()
         self.page = make_test_page(self.root)
         self.files = [self.root / f"t{i:03d}.tif" for i in (1, 2, 3)]
@@ -220,7 +220,7 @@ class LineageCreatorTests(unittest.TestCase):
         fake = unittest.mock.MagicMock()
         fake.open.return_value = False
         fake.errorString.return_value = "disk full"
-        with patch("celluniverse_napari_app.initial_state_tool.QtCore.QSaveFile", return_value=fake):
+        with patch("celluniverse_napari_app.editor.initial_state_tool.QtCore.QSaveFile", return_value=fake):
             editor._mark_initializer_dirty()
             self.assertTrue(editor._initializer_dirty_pending)
             self.assertTrue(editor._recovery_autosave_timer.isActive())

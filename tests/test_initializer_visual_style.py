@@ -12,14 +12,14 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     DatasetGammaSlider,
     DisplayColorSwatchButton,
     InitialStateBuilder,
     ManualCell,
     SequenceTimelineSlider,
 )
-from celluniverse_napari_app.visual_style import visual_style_controller
+from celluniverse_napari_app.ui.visual_style import visual_style_controller
 
 
 class InitializerVisualStyleTests(unittest.TestCase):
@@ -71,7 +71,7 @@ class InitializerVisualStyleTests(unittest.TestCase):
 
     def test_minimal_stops_native_install_attempts_without_losing_fancy_styles(self):
         fancy_style = self.editor.overlay_save_widget.styleSheet()
-        with patch("celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy") as native:
+        with patch("celluniverse_napari_app.editor.initial_state_tool.apply_macos_vibrancy") as native:
             self.controller.set_style("minimal")
             self.editor._install_voxel_display_native_glass(allow_hidden=True)
             self.editor._install_dataset_display_native_glass(allow_hidden=True)
@@ -132,7 +132,7 @@ class InitializerVisualStyleTests(unittest.TestCase):
 
     def test_running_progress_dialog_restyles_without_restart_or_cancel(self):
         self.controller.set_style("minimal")
-        with patch("celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy", return_value=0) as native:
+        with patch("celluniverse_napari_app.editor.initial_state_tool.apply_macos_vibrancy", return_value=0) as native:
             self.editor._show_busy_dialog("Test run", "Reading data")
             native.assert_not_called()
         dialog = self.editor._busy_dialog
@@ -142,7 +142,7 @@ class InitializerVisualStyleTests(unittest.TestCase):
         self.editor._set_busy_stage(2, "Building surfaces")
         cancel = self.editor._busy_cancel_button
         glass = dialog.findChild(QtWidgets.QFrame, "AutoDetectGlassPanel")
-        with patch("celluniverse_napari_app.initial_state_tool.apply_macos_vibrancy", return_value=0):
+        with patch("celluniverse_napari_app.editor.initial_state_tool.apply_macos_vibrancy", return_value=0):
             for style in ("fancy", "minimal"):
                 self.controller.set_style(style)
                 self.assertIs(self.editor._busy_dialog, dialog)
@@ -153,15 +153,15 @@ class InitializerVisualStyleTests(unittest.TestCase):
                 self.assertEqual(self.editor._busy_status_label.text(), "Building surfaces")
         self.assertTrue(cancel.isEnabled())
         self.assertEqual(indicator.progress_bar.height(), 36)
-        from celluniverse_napari_app.theme import current_theme
+        from celluniverse_napari_app.ui.theme import current_theme
         self.assertIn(current_theme().panel, glass.styleSheet())
         self.assertFalse(any("installation failed" in line for line in self.editor._auto_detect_log_lines))
 
     def test_detection_and_csv_sheet_follow_live_color_changes_without_saving(self):
-        from celluniverse_napari_app.theme import apply_theme, current_theme
-        from celluniverse_napari_app.theme_acceptance import contrast_ratio
-        from celluniverse_napari_app.dialog_glass import install_dialog_glass
-        from celluniverse_napari_app.csv_save_confirmation import CsvSaveConfirmation
+        from celluniverse_napari_app.ui.theme import apply_theme, current_theme
+        from celluniverse_napari_app.validation.theme_acceptance import contrast_ratio
+        from celluniverse_napari_app.ui.dialog_glass import install_dialog_glass
+        from celluniverse_napari_app.annotations.csv_save_confirmation import CsvSaveConfirmation
         install_dialog_glass(self.app)
         self.editor.volume = np.zeros((3, 6, 6), dtype=np.uint16)
         self.editor.cells = [ManualCell("cell1", 0, "mature", 2., 3., 1.)]

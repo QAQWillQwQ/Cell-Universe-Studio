@@ -10,7 +10,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtWidgets
-from celluniverse_napari_app import algorithm_monitor, local_app
+from celluniverse_napari_app.diagnostics.diagnostics import algorithm_monitor
+from celluniverse_napari_app.app import local_app
 
 
 class FirstRunSourceTests(unittest.TestCase):

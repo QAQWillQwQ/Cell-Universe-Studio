@@ -14,9 +14,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
-from celluniverse_napari_app import loading_indicators as loading
-from celluniverse_napari_app import webgl_tracks as webgl
-from celluniverse_napari_app.local_app import CellUniverseLocalApp
+from celluniverse_napari_app.ui import loading_indicators as loading
+from celluniverse_napari_app.replay import webgl_tracks as webgl
+from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
 
 
 class FakeFrames:
@@ -204,7 +204,7 @@ class LoadingIndicatorTests(unittest.TestCase):
             self.assertFalse(clock.timer.isActive())
 
     def test_themed_cancel_button_and_orb_bar_are_not_clipped(self):
-        from celluniverse_napari_app.theme import apply_theme
+        from celluniverse_napari_app.ui.theme import apply_theme
         for theme in ("dark", "light"):
             apply_theme(self.app, theme)
             dialog = self.keep(loading.OrbProgressDialog("Preparing actual TIFF frames", "Cancel", 0, 100))

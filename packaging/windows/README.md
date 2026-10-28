@@ -2,7 +2,7 @@
 
 ## Double click build on Windows 11 x64
 
-1. Clone or pull **Cell_Genesis_Studio**, including its tracked algorithm source
+1. Clone or pull **Cell Universe Studio** into a checkout such as `Cell_Universe_Studio`, including its tracked algorithm source
    and model files. The separate parent CellUniverse repository is not needed.
    The history includes long filenames. In an existing checkout use
    `git -c core.longpaths=true pull`; for a new clone use

@@ -15,13 +15,13 @@ import tifffile
 import imagecodecs
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
-from celluniverse_napari_app.biohub_data import (
+from celluniverse_napari_app.datasets.biohub_data import (
     biohub_zarr_shape,
     ensure_biohub_tiff_sequence,
     read_biohub_zarr_frame,
     read_geff_points,
 )
-from celluniverse_napari_app.dataset_gallery import (
+from celluniverse_napari_app.datasets.dataset_gallery import (
     DATASET_SETTINGS_KEY,
     CreateDatasetCard,
     DatasetCard,
@@ -39,7 +39,7 @@ from celluniverse_napari_app.dataset_gallery import (
     tiff_files,
     default_dataset_records,
 )
-from celluniverse_napari_app.dataset_ground_truth import (
+from celluniverse_napari_app.datasets.dataset_ground_truth import (
     discover_local_dataset,
     read_label_ground_truth,
 )
@@ -314,7 +314,7 @@ class DatasetGalleryTests(unittest.TestCase):
         card = NativeGlassDatasetCard()
         try:
             with patch(
-                "celluniverse_napari_app.dataset_gallery.set_native_glass_state"
+                "celluniverse_napari_app.datasets.dataset_gallery.set_native_glass_state"
             ) as set_state:
                 card.set_native_glass_active(False)
                 card.set_native_glass_active(False)
@@ -350,7 +350,7 @@ class DatasetGalleryTests(unittest.TestCase):
                 QtWidgets.QApplication,
                 "processEvents",
             ) as process_events, patch(
-                "celluniverse_napari_app.dataset_gallery.apply_macos_vibrancy",
+                "celluniverse_napari_app.datasets.dataset_gallery.apply_macos_vibrancy",
                 return_value=1,
             ):
                 card._install_native_glass()

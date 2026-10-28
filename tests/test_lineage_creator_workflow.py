@@ -150,7 +150,7 @@ class LineageCreatorWorkflowTests(unittest.TestCase):
             writer = csv.DictWriter(handle, fieldnames=fields)
             writer.writeheader()
             writer.writerows(rows)
-        with patch("celluniverse_napari_app.initial_state_tool.read_volume") as read, \
+        with patch("celluniverse_napari_app.editor.initial_state_tool.read_volume") as read, \
                 patch.object(QtWidgets.QMessageBox, "warning"):
             self.page.generate_lineage()
             self.wait_until(lambda: not self.page._building and not self.page.flow.running
@@ -259,7 +259,7 @@ class LineageCreatorWorkflowTests(unittest.TestCase):
         with patch.object(QtWidgets.QMessageBox, "warning") as warning:
             self.page.restore_session()
             warning.assert_not_called()
-        from celluniverse_napari_app.fixed_geometry_lineage import FixedLineageOptions
+        from celluniverse_napari_app.tracking.fixed_geometry_lineage import FixedLineageOptions
         self.assertIsInstance(self.page.flow.proposal.options, FixedLineageOptions)
         self.assertEqual(self.page._baseline.read_bytes(), before)
         self.assertTrue(self.page.flow.prepared_for_review_only)
@@ -306,7 +306,7 @@ class LineageCreatorWorkflowTests(unittest.TestCase):
             editor._restore_initializer_recovery(payload)
             warning.assert_not_called()
         self.assertNotIn("Abnormal Spheroid", editor._sequence_editable_cells_by_index[2][0].cell_labels)
-        from celluniverse_napari_app.csv_save_confirmation import CsvSaveConfirmation
+        from celluniverse_napari_app.annotations.csv_save_confirmation import CsvSaveConfirmation
         sheet = CsvSaveConfirmation(editor)
         sheet.folder_edit.setText(str(self.root))
         sheet.filename_edit.setText("reviewed objects.csv")

@@ -2,7 +2,7 @@ import json
 from test_hayes_replay import ReplayTests
 from qtpy import QtCore
 import numpy as np
-from celluniverse_napari_app.replay_display import saved_profile
+from celluniverse_napari_app.replay.replay_display import saved_profile
 
 
 class DisplayTests(ReplayTests):
@@ -34,7 +34,7 @@ class DisplayTests(ReplayTests):
         self.assertFalse(self.window.layers['proposed'].visible)
 
     def test_defaults_and_bad_profile(self):
-        from celluniverse_napari_app.initial_state_tool import DEFAULT_CENTER_POINT_SIZE, DEFAULT_ELLIPSOID_OPACITY
+        from celluniverse_napari_app.editor.initial_state_tool import DEFAULT_CENTER_POINT_SIZE, DEFAULT_ELLIPSOID_OPACITY
         self.open_trace()
         self.assertEqual(self.window.display.centers.value(), DEFAULT_CENTER_POINT_SIZE)
         self.assertEqual(self.window.layers['context'].opacity, DEFAULT_ELLIPSOID_OPACITY)

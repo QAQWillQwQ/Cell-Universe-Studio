@@ -13,7 +13,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     InitialStateBuilder,
     _fine_topology_gaussian_blur_xy_without_cv2,
     build_fine_topology_instance_continuous_bound_v3_surface_mesh,
@@ -459,7 +459,7 @@ class MultiInstanceContinuousBoundSurfaceTests(unittest.TestCase):
             editor.close()
         self.assertEqual(arguments.count("--surface-continuous-bound-v3-sidecar-enabled"), 1)
 
-        source = Path(__file__).parents[1] / "src/celluniverse_napari_app/initial_state_tool.py"
+        source = Path(__file__).parents[1] / "src/celluniverse_napari_app/editor/initial_state_tool.py"
         self.assertIn(
             '"instance_surface_sources_v3.npz"', source.read_text(encoding="utf-8")
         )

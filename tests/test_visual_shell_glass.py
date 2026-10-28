@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtWidgets
 
-from celluniverse_napari_app.visual_shell import PageGlassController
+from celluniverse_napari_app.ui.visual_shell import PageGlassController
 
 
 class PageGlassControllerTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class PageGlassControllerTests(unittest.TestCase):
         controller._results[card] = 2
 
         with patch(
-            "celluniverse_napari_app.visual_shell.synchronize_macos_vibrancy",
+            "celluniverse_napari_app.ui.visual_shell.synchronize_macos_vibrancy",
             return_value=False,
         ), patch.object(controller, "prepare_page") as prepare:
             controller.synchronize_page(page)

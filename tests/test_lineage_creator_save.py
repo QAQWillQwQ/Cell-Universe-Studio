@@ -14,10 +14,10 @@ import numpy as np
 import tifffile
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.lineage_creator import LineageWorkspaceEditor
-from celluniverse_napari_app.auto_lineage import propose_lineage
-from celluniverse_napari_app.auto_lineage_io import export_proposal, load_selection
-from celluniverse_napari_app.csv_save_confirmation import CsvSaveConfirmation
+from celluniverse_napari_app.tracking.lineage_creator import LineageWorkspaceEditor
+from celluniverse_napari_app.tracking.auto_lineage import propose_lineage
+from celluniverse_napari_app.tracking.auto_lineage_io import export_proposal, load_selection
+from celluniverse_napari_app.annotations.csv_save_confirmation import CsvSaveConfirmation
 
 
 class LineageCreatorSaveTests(unittest.TestCase):

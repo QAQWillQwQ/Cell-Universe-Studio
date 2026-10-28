@@ -7,8 +7,8 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app.gt_availability import GTInventory, _Scan, is_unfinished, scan, search_roots
-from celluniverse_napari_app import ground_truth_library
+from celluniverse_napari_app.datasets.gt_availability import GTInventory, _Scan, is_unfinished, scan, search_roots
+from celluniverse_napari_app.annotations import ground_truth_library
 
 
 class InventoryTests(unittest.TestCase):
@@ -130,7 +130,7 @@ class InventoryTests(unittest.TestCase):
         job = _Scan(7, (self.root,), {})
         results = []
         job.signals.done.connect(lambda generation, result: results.append((generation, result)))
-        with patch('celluniverse_napari_app.gt_availability.scan', side_effect=RuntimeError('failed lookup')):
+        with patch('celluniverse_napari_app.datasets.gt_availability.scan', side_effect=RuntimeError('failed lookup')):
             job.run()
         self.assertEqual(results[0][0], 7)
         self.assertIn('failed lookup', results[0][1][3][0])

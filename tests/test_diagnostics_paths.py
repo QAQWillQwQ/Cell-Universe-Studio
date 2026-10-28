@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from celluniverse_napari_app import diagnostics
+from celluniverse_napari_app.diagnostics.diagnostics import diagnostics
 
 
 class DiagnosticsPathTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class DiagnosticsPathTests(unittest.TestCase):
     def test_read_only_checkout_uses_user_data(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
-            module = project / "src/celluniverse_napari_app/diagnostics.py"
+            module = project / "src/celluniverse_napari_app/diagnostics/diagnostics.py"
             module.parent.mkdir(parents=True)
             (project / "pyproject.toml").write_text("[project]\n")
             with mock.patch.dict(os.environ, {"CELL_GENESIS_DIAGNOSTICS_DIR": "", "CELL_GENESIS_RECOVERY_DIR": ""}), \
@@ -53,7 +53,7 @@ class DiagnosticsPathTests(unittest.TestCase):
     def test_frozen_app_never_writes_inside_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
-            module = project / "src/celluniverse_napari_app/diagnostics.py"
+            module = project / "src/celluniverse_napari_app/diagnostics/diagnostics.py"
             module.parent.mkdir(parents=True)
             (project / "pyproject.toml").write_text("[project]\n")
             with mock.patch.dict(os.environ, {"CELL_GENESIS_DIAGNOSTICS_DIR": "", "CELL_GENESIS_RECOVERY_DIR": ""}), \

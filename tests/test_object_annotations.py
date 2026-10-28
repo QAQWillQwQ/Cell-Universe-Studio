@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 from qtpy import QtWidgets
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app.initial_state_tool import ManualCell, result_cells_from_csv_for_sequence
-from celluniverse_napari_app.annotation_metadata import annotation_color, UNMARKED_COLOR
+from celluniverse_napari_app.editor.initial_state_tool import ManualCell, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.annotations.annotation_metadata import annotation_color, UNMARKED_COLOR
 
 
 class ObjectAnnotationTests(unittest.TestCase):

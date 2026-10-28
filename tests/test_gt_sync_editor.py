@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 from qtpy import QtWidgets
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app import gt_save_transaction as transaction
-from celluniverse_napari_app import ground_truth_library as library
-from celluniverse_napari_app.gt_save_roots import store_roots, store_relative_directory
+from celluniverse_napari_app.annotations import gt_save_transaction as transaction
+from celluniverse_napari_app.annotations import ground_truth_library as library
+from celluniverse_napari_app.annotations.gt_save_roots import store_roots, store_relative_directory
 
 
 class GtSyncEditorTests(unittest.TestCase):

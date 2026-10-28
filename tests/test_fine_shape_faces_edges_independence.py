@@ -10,7 +10,7 @@ from __future__ import annotations
 import types
 import unittest
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     FINE_SHAPE_LAYER_NAME,
     FINE_SHAPE_SURFACE_LAYER_NAME,
     InitialStateBuilder,

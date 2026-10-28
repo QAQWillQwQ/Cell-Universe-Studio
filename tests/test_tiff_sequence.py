@@ -18,7 +18,7 @@ import numpy as np
 import tifffile
 from qtpy import QtCore, QtGui, QtTest, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     InitialStateBuilder,
     ManualCell,
     SEQUENCE_PREVIEW_LAYER_NAME,
@@ -301,7 +301,7 @@ class TiffSequenceDiscoveryTests(unittest.TestCase):
                 release.wait(timeout=2.0)
                 return np.full(store.preview_shape, 2, dtype=np.uint16)
 
-            from celluniverse_napari_app import initial_state_tool
+            from celluniverse_napari_app.editor import initial_state_tool
 
             with patch.object(
                 initial_state_tool,
@@ -854,7 +854,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
         editor = self.make_editor()
         try:
             editor.load_tiff_folder(self.root)
-            from celluniverse_napari_app import initial_state_tool
+            from celluniverse_napari_app.editor import initial_state_tool
 
             original_read = initial_state_tool._read_compatible_sequence_frame
             with patch.object(
@@ -937,7 +937,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
         self.make_sequence()
         editor = self.make_editor()
         try:
-            from celluniverse_napari_app import initial_state_tool
+            from celluniverse_napari_app.editor import initial_state_tool
 
             with patch.object(
                 initial_state_tool,
@@ -992,7 +992,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
         self.make_sequence()
         editor = self.make_editor()
         try:
-            from celluniverse_napari_app import initial_state_tool
+            from celluniverse_napari_app.editor import initial_state_tool
 
             with patch.object(
                 initial_state_tool,
@@ -1033,7 +1033,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
         self.make_sequence()
         editor = self.make_editor()
         try:
-            from celluniverse_napari_app import initial_state_tool
+            from celluniverse_napari_app.editor import initial_state_tool
 
             with patch.object(
                 initial_state_tool,
@@ -1143,7 +1143,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
         try:
             editor.load_tiff_folder = Mock()
             with patch(
-                "celluniverse_napari_app.initial_state_tool.choose_directory",
+                "celluniverse_napari_app.editor.initial_state_tool.choose_directory",
                 return_value=str(self.root),
             ):
                 editor.choose_tiff_folder()
@@ -1157,7 +1157,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
         try:
             editor.load_tif = Mock()
             with patch(
-                "celluniverse_napari_app.initial_state_tool.choose_open_file",
+                "celluniverse_napari_app.editor.initial_state_tool.choose_open_file",
                 return_value=str(path),
             ):
                 editor.choose_tif()
@@ -1575,7 +1575,7 @@ class SliceIndexMappingTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def make_editor(self, *, voxel_z=7.0):
-        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+        from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
 
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)

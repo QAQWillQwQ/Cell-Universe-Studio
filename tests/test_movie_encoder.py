@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from celluniverse_napari_app import movie_pipeline as movie
+from celluniverse_napari_app.export import movie_pipeline as movie
 
 
 class MovieEncoderTests(unittest.TestCase):

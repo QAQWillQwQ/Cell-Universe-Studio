@@ -13,8 +13,8 @@ from unittest.mock import patch
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from celluniverse_napari_app.lineage_selection import assert_selection_unchanged, inspect_csv_selection, resolve_tiffs
-from celluniverse_napari_app.dataset_gallery import DatasetRecord, DATASET_SETTINGS_KEY
+from celluniverse_napari_app.tracking.lineage_selection import assert_selection_unchanged, inspect_csv_selection, resolve_tiffs
+from celluniverse_napari_app.datasets.dataset_gallery import DatasetRecord, DATASET_SETTINGS_KEY
 
 
 class Settings:
@@ -31,7 +31,7 @@ class LineageSelectionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(dir=os.environ.get("CELL_GENESIS_TEST_ROOT"))
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
-        patcher = patch("celluniverse_napari_app.dataset_gallery.default_dataset_records", return_value=[])
+        patcher = patch("celluniverse_napari_app.datasets.dataset_gallery.default_dataset_records", return_value=[])
         patcher.start()
         self.addCleanup(patcher.stop)
 

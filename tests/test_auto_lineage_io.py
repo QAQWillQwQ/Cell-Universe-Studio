@@ -15,7 +15,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
-from celluniverse_napari_app.auto_lineage_io import load_selection, export_proposal, save_review_receipt, _publish_exclusive, _publish_reserved
+from celluniverse_napari_app.tracking.auto_lineage_io import load_selection, export_proposal, save_review_receipt, _publish_exclusive, _publish_reserved
 
 
 class AutoLineageIOTests(unittest.TestCase):
@@ -243,7 +243,7 @@ class AutoLineageIOTests(unittest.TestCase):
             if target.suffix == ".csv":
                 raise FileExistsError("concurrent writer")
             return real_publish(staged, target)
-        with patch("celluniverse_napari_app.auto_lineage_io._publish_exclusive", side_effect=collide_on_csv):
+        with patch("celluniverse_napari_app.tracking.auto_lineage_io._publish_exclusive", side_effect=collide_on_csv):
             with self.assertRaises(FileExistsError):
                 export_proposal(prepared, proposal, destination)
         self.assertFalse(destination.exists())
@@ -301,7 +301,7 @@ class AutoLineageIOTests(unittest.TestCase):
                         target.write_bytes(b"another writer owns this")
                     raise OSError("sidecar failed")
                 return publish(staged, destination)
-            with patch("celluniverse_napari_app.auto_lineage_io._publish_exclusive", side_effect=fail_report):
+            with patch("celluniverse_napari_app.tracking.auto_lineage_io._publish_exclusive", side_effect=fail_report):
                 with self.assertRaisesRegex(OSError, "sidecar failed"):
                     export_proposal(prepared, proposal, target)
             self.assertEqual(target.exists(), foreign_edit)

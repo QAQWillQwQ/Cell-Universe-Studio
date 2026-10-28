@@ -110,6 +110,8 @@ def verify_frozen_python(bundle: Path, root: Path) -> dict:
     root, bundle = Path(root).resolve(strict=True), Path(bundle).resolve(strict=True)
     modules = {}
     for source in sorted((root / "src/celluniverse_napari_app").rglob("*.py")):
+        if any(part == "__pycache__" or part.startswith("._") for part in source.parts):
+            continue
         relative = source.relative_to(root / "src").with_suffix("")
         parts = relative.parts[:-1] if relative.name == "__init__" else relative.parts
         modules[".".join(parts)] = source

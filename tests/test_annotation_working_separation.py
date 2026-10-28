@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from qtpy import QtCore, QtGui, QtWidgets
 from test_gt_multiple_sources import MultipleGTTests
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     AUTO_DETECT_NOTE, GALLERY_CELLS_CENTER_LAYER_NAME, InitialStateBuilder,
     result_cells_from_csv_for_sequence,
 )

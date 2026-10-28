@@ -6,8 +6,8 @@ import sys
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from PyQt5 import QtCore, QtGui, QtWidgets
-from celluniverse_napari_app.holographic_toggle import HolographicToggle
-from celluniverse_napari_app.theme import apply_theme
+from celluniverse_napari_app.ui.holographic_toggle import HolographicToggle
+from celluniverse_napari_app.ui.theme import apply_theme
 
 
 def main():

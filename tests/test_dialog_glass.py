@@ -6,7 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.dialog_glass import install_dialog_glass
+from celluniverse_napari_app.ui.dialog_glass import install_dialog_glass
 
 
 class DialogGlassTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class DialogGlassTests(unittest.TestCase):
     def test_message_box_owns_an_opaque_theme_surface(self):
         dialog = QtWidgets.QMessageBox()
         with patch(
-            "celluniverse_napari_app.native_glass.apply_macos_vibrancy",
+            "celluniverse_napari_app.ui.native_glass.apply_macos_vibrancy",
             return_value=2,
         ) as apply_glass:
             self.manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Polish))
@@ -31,7 +31,7 @@ class DialogGlassTests(unittest.TestCase):
 
     def test_file_dialog_keeps_native_system_surface(self):
         dialog = QtWidgets.QFileDialog()
-        with patch("celluniverse_napari_app.native_glass.apply_macos_vibrancy") as apply_glass:
+        with patch("celluniverse_napari_app.ui.native_glass.apply_macos_vibrancy") as apply_glass:
             self.manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Show))
         self.assertFalse(bool(dialog.property("appLiquidGlass")))
         apply_glass.assert_not_called()

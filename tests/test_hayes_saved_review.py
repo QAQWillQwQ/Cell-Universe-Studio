@@ -2,8 +2,8 @@
 import json
 import unittest
 from pathlib import Path
-from celluniverse_napari_app.hayes_replay import TraceIndex
-from celluniverse_napari_app.replay_review import GTReview
+from celluniverse_napari_app.replay.hayes_replay import TraceIndex
+from celluniverse_napari_app.replay.replay_review import GTReview
 
 RUN = Path(__file__).resolve().parents[2] / 'C++/output/hayes_demo_20261012_verified'
 

@@ -7,7 +7,7 @@ from unittest.mock import patch
 from qtpy import QtWidgets
 
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app.initial_state_tool import result_cells_from_csv_for_sequence
+from celluniverse_napari_app.editor.initial_state_tool import result_cells_from_csv_for_sequence
 
 
 class WorkingLineageSaveTests(unittest.TestCase):

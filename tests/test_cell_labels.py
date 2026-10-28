@@ -11,9 +11,9 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 from qtpy import QtWidgets
 from qtpy import QtCore, QtGui
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app.initial_state_tool import ManualCell, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.editor.initial_state_tool import ManualCell, result_cells_from_csv_for_sequence
 from napari.components import ViewerModel
-from celluniverse_napari_app.annotation_metadata import (
+from celluniverse_napari_app.annotations.annotation_metadata import (
     apply_cell_label, parse_cell_labels, cell_labels_json, PAIR_LABEL,
     sync_abnormal_markers, populate_cell_label_menu,
 )

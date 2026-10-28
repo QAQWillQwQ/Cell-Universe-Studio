@@ -16,7 +16,7 @@ import numpy as np
 import tifffile
 from qtpy import QtCore, QtGui, QtTest, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     InitialStateBuilder,
     NAPARI_CLIPBOARD_IMAGE_ACTION_ID,
 )

@@ -13,6 +13,26 @@ Auto Detect dispatch, model migration and store release boundaries are documente
 in [ARCHITECTURE.md](ARCHITECTURE.md). Historical experiments and the reusable
 packaged detection probe are in [DEVELOPMENT_OUTPUT.md](DEVELOPMENT_OUTPUT.md).
 
+## Code navigation
+
+Source is organized by feature under `src/celluniverse_napari_app`. Start with
+the [application and navigation](src/celluniverse_napari_app/app/local_app.py),
+[Cell Initializer](src/celluniverse_napari_app/editor/initial_state_tool.py),
+[synchronized review](src/celluniverse_napari_app/editor/synced_review.py),
+[Lineage Creator](src/celluniverse_napari_app/tracking/lineage_creator.py), or
+[Dataset Gallery](src/celluniverse_napari_app/datasets/dataset_gallery.py).
+The [14-package source map and import rules](ARCHITECTURE.md#find-the-code-by-feature)
+explain where shared UI, annotations, algorithms, startup, runtime and validation
+code belong.
+
+New internal imports use the feature paths. Six root compatibility modules keep
+existing commands and callers usable; resources remain at the package root and
+are located through [_locations.py](src/celluniverse_napari_app/_locations.py).
+The editor's large implementation has been relocated as one behavior unit;
+splitting its editing state into smaller parts needs separate verification.
+This layout is a maintenance change, not store certification. Existing user data,
+settings and recovery identities remain compatible.
+
 Main goals:
 
 - Load CellUniverse `cells.csv`, real tif, synth tif, and fixed GT in one place.
@@ -192,7 +212,7 @@ Example commands:
 Open the local PyQt app for manual initial cell setup and video export:
 
 ```bash
-cd /Users/wangyiding/CellUniverse/Cell_Genesis_Studio
+cd /Users/wangyiding/CellUniverse/Cell_Universe_Studio
 PYTHONPATH=src python3 -m celluniverse_napari_app.local_app
 ```
 
@@ -354,7 +374,7 @@ then remove duplicate executable bundles. Do not pin dated candidates in the Doc
 Legacy developer launcher only (requires an external Python environment):
 
 ```bash
-cd /Users/wangyiding/CellUniverse/Cell_Genesis_Studio
+cd /Users/wangyiding/CellUniverse/Cell_Universe_Studio
 chmod +x scripts/build_macos_app.sh
 CELL_GENESIS_BUNDLE_DIR="$PWD/output/developer-launcher/Cell Universe Studio.app" scripts/build_macos_app.sh
 ```
@@ -362,7 +382,7 @@ CELL_GENESIS_BUNDLE_DIR="$PWD/output/developer-launcher/Cell Universe Studio.app
 If the app should always use a specific Python interpreter, set `CELLUNIVERSE_PYTHON` before opening it from Terminal:
 
 ```bash
-cd /Users/wangyiding/CellUniverse/Cell_Genesis_Studio
+cd /Users/wangyiding/CellUniverse/Cell_Universe_Studio
 conda activate napari
 export CELLUNIVERSE_PYTHON="$(which python)"
 CELL_GENESIS_BUNDLE_DIR="$PWD/output/developer-launcher/Cell Universe Studio.app" scripts/build_macos_app.sh

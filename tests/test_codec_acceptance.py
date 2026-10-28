@@ -9,11 +9,11 @@ import imagecodecs
 import numpy as np
 import tifffile
 
-from celluniverse_napari_app.codec_acceptance import verify_codecs
-from celluniverse_napari_app.dataset_acceptance import (
+from celluniverse_napari_app.validation.codec_acceptance import verify_codecs
+from celluniverse_napari_app.validation.dataset_acceptance import (
     compare_dataset_reads, run_dataset_read_test, verify_dataset_reads,
 )
-from celluniverse_napari_app.biohub_data import _decode_chunk_bytes
+from celluniverse_napari_app.datasets.biohub_data import _decode_chunk_bytes
 
 
 class CodecAcceptanceTests(unittest.TestCase):

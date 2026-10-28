@@ -60,8 +60,8 @@ for path in ffmpeg_root.rglob("*"):
 search_paths = {str(ROOT / "src")}
 hiddenimports = {"torch", "cv2", "yaml", "imageio_ffmpeg", "scipy.ndimage", "scipy.spatial",
                  "scipy.spatial.transform", "scipy.optimize", "scipy.fft",
-                 "celluniverse_napari_app.biophysics_runner",
-                 "celluniverse_napari_app.biophysics_script_adapter",
+                 "celluniverse_napari_app.algorithms.biophysics_runner",
+                 "celluniverse_napari_app.algorithms.biophysics_script_adapter",
                  "PyQt5.QtWebEngineWidgets", "PyQt5.QtOpenGL"}
 hiddenimports.update(runtime_imports)
 # Keep every Studio module, including CLI/plugin entry points not statically

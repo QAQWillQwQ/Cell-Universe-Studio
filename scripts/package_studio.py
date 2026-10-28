@@ -50,7 +50,7 @@ def sha256(path: Path) -> str:
 
 def verify_reference_gt_payload(source: Path, bundled: Path) -> dict:
     """Require the full byte-exact reference library in the finished bundle."""
-    from celluniverse_napari_app.ground_truth_library import verify_library
+    from celluniverse_napari_app.annotations.ground_truth_library import verify_library
     source_report = verify_library(source)
     bundle_report = verify_library(bundled)
     if sha256(source / "manifest.json") != sha256(bundled / "manifest.json") or source_report != bundle_report:
@@ -345,7 +345,8 @@ def seal_candidate(bundle: Path, source_root: Path, bundled_root: Path, mapping:
 def audit_macos_dependencies(bundle: Path) -> dict:
     """Reject external Homebrew/Conda libraries and absent bundled dependencies."""
     bundle = bundle.resolve()
-    files = [path for path in bundle.rglob("*") if path.is_file()]
+    files = [path for path in bundle.rglob("*")
+             if path.is_file() and not any(part.startswith("._") for part in path.parts)]
     names = {path.name for path in files}
     errors, checked = [], 0
     for path in sorted({path.resolve() for path in files}):
@@ -401,7 +402,7 @@ def check_environment(environment: dict | None = None) -> dict:
     codecs = None
     if not errors:
         probe = subprocess.run([sys.executable, "-c",
-            "import json; from celluniverse_napari_app.codec_acceptance import verify_codecs; print(json.dumps(verify_codecs()))"],
+            "import json; from celluniverse_napari_app.validation.codec_acceptance import verify_codecs; print(json.dumps(verify_codecs()))"],
             capture_output=True, text=True, env=environment, timeout=120)
         if probe.returncode:
             errors.append("Codec decode check failed: " + probe.stderr[-1600:])
@@ -436,15 +437,15 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
     environment_check = check_environment(build_environment)
     if environment_check["errors"]:
         raise RuntimeError("The packaging interpreter must contain every dependency:\n" + "\n".join(environment_check["errors"]))
-    from celluniverse_napari_app.ground_truth_library import verify_library
-    from celluniverse_napari_app.loader_assets import verify_loader_assets, verify_loader_payload
+    from celluniverse_napari_app.annotations.ground_truth_library import verify_library
+    from celluniverse_napari_app.ui.loader_assets import verify_loader_assets, verify_loader_payload
     reference_source = ROOT / "src/celluniverse_napari_app/resources/ground_truth"
     verify_library(reference_source)
     loader_source = ROOT / "src/celluniverse_napari_app/resources/loader"
     verify_loader_assets(loader_source)
     dataset_baseline = None
     if dataset_cases is not None:
-        from celluniverse_napari_app.dataset_acceptance import verify_dataset_reads
+        from celluniverse_napari_app.validation.dataset_acceptance import verify_dataset_reads
         dataset_cases = dataset_cases.expanduser().resolve(strict=True)
         dataset_baseline = verify_dataset_reads(json.loads(dataset_cases.read_text(encoding="utf-8")),
             progress=lambda name: print("[source dataset read] " + name, flush=True))
@@ -571,7 +572,7 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
                    env=gui_environment, check=True, timeout=180)
     dataset_report = None
     if dataset_cases is not None:
-        from celluniverse_napari_app.dataset_acceptance import compare_dataset_reads
+        from celluniverse_napari_app.validation.dataset_acceptance import compare_dataset_reads
         dataset_report_path = output / "frozen_dataset_reads.json"
         subprocess.run([str(worker), "--studio-dataset-read-test", "--cases", str(dataset_cases),
                         "--report", str(dataset_report_path)], env=environment, check=True, timeout=600)

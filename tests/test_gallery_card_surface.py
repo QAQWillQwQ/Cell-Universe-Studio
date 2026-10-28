@@ -7,13 +7,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
-from celluniverse_napari_app.dataset_gallery import (
+from celluniverse_napari_app.datasets.dataset_gallery import (
     DatasetCard,
     DatasetGroupCard,
     DatasetRecord,
 )
-from celluniverse_napari_app.gallery_card_surface import GradientCardSurface
-from celluniverse_napari_app.theme import apply_theme
+from celluniverse_napari_app.ui.gallery_card_surface import GradientCardSurface
+from celluniverse_napari_app.ui.theme import apply_theme
 
 
 class GalleryCardSurfaceTests(unittest.TestCase):

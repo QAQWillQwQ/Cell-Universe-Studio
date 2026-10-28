@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from celluniverse_napari_app import native_glass
+from celluniverse_napari_app.ui import native_glass
 
 
 class NativeGlyphGlassTests(unittest.TestCase):

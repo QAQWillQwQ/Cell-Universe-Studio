@@ -10,7 +10,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 import numpy as np
 
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.editor.initial_state_tool import (
     FineTopologySurfaceMesh,
     build_fine_topology_instance_surface_mesh,
 )

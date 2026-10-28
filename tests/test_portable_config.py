@@ -12,9 +12,9 @@ from unittest.mock import patch
 
 import yaml
 
-from celluniverse_napari_app.auto_detection_receipt import prepare_auto_detection_receipt
-from celluniverse_napari_app.native_runtime import CellLumenRuntime, runtime_for_config
-from celluniverse_napari_app.portable_config import (
+from celluniverse_napari_app.algorithms.auto_detection_receipt import prepare_auto_detection_receipt
+from celluniverse_napari_app.algorithms.native_runtime import CellLumenRuntime, runtime_for_config
+from celluniverse_napari_app.runtime.portable_config import (
     ENV_ML_PYTHON, PYTHON_URI, SCHEMA, discover_ml_python,
     locate_cpp_root, materialize_config, resolve_resource, sha256,
     _probe_python,
@@ -134,7 +134,7 @@ class PortableConfigTests(unittest.TestCase):
         # Native workers use -E, so reject the optimization intent before the
         # probe rather than relying on environment flags reaching Python.
         with patch.dict(os.environ, {"PYTHONOPTIMIZE": "1"}):
-            with patch("celluniverse_napari_app.portable_config._probe_python", return_value=(True, "")):
+            with patch("celluniverse_napari_app.runtime.portable_config._probe_python", return_value=(True, "")):
                 with self.assertRaisesRegex(ValueError, "requires assertions enabled"):
                     discover_ml_python()
 
@@ -177,7 +177,7 @@ class PortableConfigTests(unittest.TestCase):
     def test_python_uri_is_resolved_once_without_changing_source(self):
         self.document["cell_lumen"]["pythonPath"] = PYTHON_URI
         self.config.write_text(yaml.safe_dump(self.document))
-        with patch("celluniverse_napari_app.portable_config.discover_ml_python", return_value=Path(sys.executable)):
+        with patch("celluniverse_napari_app.runtime.portable_config.discover_ml_python", return_value=Path(sys.executable)):
             resolved = materialize_config(self.config, self.out)
         self.assertEqual(yaml.safe_load(resolved.read_text())["cell_lumen"]["pythonPath"], sys.executable)
         self.assertIn(PYTHON_URI, self.config.read_text())
@@ -192,7 +192,7 @@ class PortableModelReceiptTests(unittest.TestCase):
         f.binary.chmod(0o755)
         f.document["studio_runtime"] = {"schema": SCHEMA, "binaryPath": "celluniverse://backend",
                                          "binarySha256": sha256(f.binary)}
-        from celluniverse_napari_app.auto_detection_receipt import COMPONENTS
+        from celluniverse_napari_app.algorithms.auto_detection_receipt import COMPONENTS
         for name, camel in COMPONENTS.items():
             f.ctl[camel + "Path"] = "celluniverse://" + f.assets[name].relative_to(f.root).as_posix()
         f.save_yaml()

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from celluniverse_napari_app.biohub_best_runtime import (
+from celluniverse_napari_app.algorithms.biohub_best_runtime import (
     BEST_RESULTS_ENV,
     BiohubSampleMismatchError,
     inspect_auto_detection_config,

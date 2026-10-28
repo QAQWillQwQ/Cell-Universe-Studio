@@ -15,7 +15,7 @@ import tempfile
 
 import yaml
 
-from celluniverse_napari_app import portable_config
+from celluniverse_napari_app.runtime import portable_config
 from native_portability_verify_migration import PRESETS, run_one
 from prepare_platform_presets import Resources, validate_document
 from verify_cell_lumen_backend import compare_csv_files

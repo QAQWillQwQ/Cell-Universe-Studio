@@ -10,11 +10,11 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from qtpy import QtCore, QtWidgets
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app.csv_save_confirmation import CsvSaveConfirmation
-from celluniverse_napari_app.gt_save_roots import (
+from celluniverse_napari_app.annotations.csv_save_confirmation import CsvSaveConfirmation
+from celluniverse_napari_app.annotations.gt_save_roots import (
     ROOTS_SETTING, load_relative_directory, load_roots, store_roots,
 )
-from celluniverse_napari_app.annotation_paths import dataset_output_key
+from celluniverse_napari_app.annotations.annotation_paths import dataset_output_key
 
 
 class GTSaveLocationsTests(unittest.TestCase):
@@ -220,7 +220,7 @@ class GTSaveLocationsTests(unittest.TestCase):
         dialog = self.dialog()
         self.select_roots(dialog, roots)
         targets = self.targets(dialog)
-        from celluniverse_napari_app import gt_save_transaction
+        from celluniverse_napari_app.annotations import gt_save_transaction
         original_replace = gt_save_transaction.os.replace
 
         def replace(source, destination):
@@ -298,13 +298,13 @@ class GTSaveLocationsTests(unittest.TestCase):
         self.assertEqual(load_roots(e.settings), ())
 
     def test_gt_worker_finishing_after_editor_signal_deletion_does_not_abort(self):
-        from celluniverse_napari_app.gt_availability import _Scan
+        from celluniverse_napari_app.datasets.gt_availability import _Scan
         worker = _Scan(1, (), {})
         result = ({}, {}, set(), [])
         deleted_signal = SimpleNamespace(done=SimpleNamespace(emit=lambda *_args: (_ for _ in ()).throw(
             RuntimeError("wrapped C/C++ object of type _Signals has been deleted"))))
         worker.signals = deleted_signal
-        with patch("celluniverse_napari_app.gt_availability.scan", return_value=result):
+        with patch("celluniverse_napari_app.datasets.gt_availability.scan", return_value=result):
             worker.run()
 
 

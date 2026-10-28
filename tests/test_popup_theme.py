@@ -5,7 +5,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtWidgets
-from celluniverse_napari_app.theme_acceptance import popup_paint_acceptance
+from celluniverse_napari_app.validation.theme_acceptance import popup_paint_acceptance
 
 
 class PopupThemeTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class PopupThemeTests(unittest.TestCase):
             self.assertTrue(case["state_preserved"])
 
     def test_offscreen_native_ids_never_reach_appkit_in_either_build_mode(self):
-        from celluniverse_napari_app import native_glass
+        from celluniverse_napari_app.ui import native_glass
         widget = QtWidgets.QWidget()
         for mode in ("Local", "Standalone"):
             with patch.dict(os.environ, {"CELL_GENESIS_APP_CONTENTS": f"/{mode}.app/Contents"}), \

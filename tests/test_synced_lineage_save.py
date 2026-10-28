@@ -15,8 +15,8 @@ os.environ.setdefault("CELL_GENESIS_DISABLE_GLASS", "1")
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
-from celluniverse_napari_app.manual_lineage import initialize_roots
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.tracking.manual_lineage import initialize_roots
 
 
 class SyncedLineageSaveTests(unittest.TestCase):
@@ -275,7 +275,7 @@ class SyncedLineageSaveTests(unittest.TestCase):
         originals = [path.read_bytes() for path in paths]
         self.editor.synced_review_link(0, 0, 1, [0, 1])
         target = self.root / "f1~2_pos0.csv"
-        with patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]), patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=str(target)) as chooser, patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error:
+        with patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]), patch("celluniverse_napari_app.editor.initial_state_tool.choose_save_file", return_value=str(target)) as chooser, patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error:
             self.editor.save_synced_review_csv()
         error.assert_not_called()
         self.assertTrue(chooser.call_args.args[3].name.startswith("🎞️f1~2✅pos0_Lineage_"))
@@ -350,7 +350,7 @@ class SyncedLineageSaveTests(unittest.TestCase):
         paths = self.imported_pair()
         originals = [path.read_bytes() for path in paths]
         for answer in (QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Yes):
-            with self.subTest(answer=answer), patch.object(self.editor, "_ask_csv_save_action", side_effect=[answer, QtWidgets.QMessageBox.No]), patch("celluniverse_napari_app.initial_state_tool.choose_save_file", return_value=""), patch.object(self.editor, "_atomic_write_csv_rows") as write:
+            with self.subTest(answer=answer), patch.object(self.editor, "_ask_csv_save_action", side_effect=[answer, QtWidgets.QMessageBox.No]), patch("celluniverse_napari_app.editor.initial_state_tool.choose_save_file", return_value=""), patch.object(self.editor, "_atomic_write_csv_rows") as write:
                 self.editor.save_synced_review_csv()
             write.assert_not_called()
         self.assertEqual([path.read_bytes() for path in paths], originals)

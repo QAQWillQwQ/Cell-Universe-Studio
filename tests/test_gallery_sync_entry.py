@@ -12,8 +12,8 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from celluniverse_napari_app import dataset_gallery as gallery
-from celluniverse_napari_app.local_app import CellUniverseLocalApp
+from celluniverse_napari_app.datasets import dataset_gallery as gallery
+from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
 
 
 class QuietMonitor(QtCore.QObject):

@@ -16,9 +16,9 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from celluniverse_napari_app.geometry import recalibrate_raw_ellipsoid
-from celluniverse_napari_app.output_calibration import record_reconciled_calibration
-from celluniverse_napari_app.initial_state_tool import (
+from celluniverse_napari_app.core.geometry import recalibrate_raw_ellipsoid
+from celluniverse_napari_app.algorithms.output_calibration import record_reconciled_calibration
+from celluniverse_napari_app.editor.initial_state_tool import (
     InitialStateBuilder,
     _csv_row_z_scale,
     fine_topology_prototype_spec,
@@ -196,7 +196,7 @@ class NativeOutputCalibrationTests(unittest.TestCase):
         )
         editor._native_output_z_scale = lambda path: InitialStateBuilder._native_output_z_scale(editor, path)
         editor._fine_topology_process_arguments = lambda *args: InitialStateBuilder._fine_topology_process_arguments(editor, *args)
-        module = "celluniverse_napari_app.initial_state_tool."
+        module = "celluniverse_napari_app.editor.initial_state_tool."
         with patch(module + "discover_fine_topology_script", return_value=self.root / "fine.py"), \
              patch(module + "discover_fine_topology_python", return_value=Path("/python")), \
              patch(module + "QtCore.QProcess") as factory:

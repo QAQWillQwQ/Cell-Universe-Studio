@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 import numpy as np
-from celluniverse_napari_app.geometry import make_cell_slice_contour, rotate_local_raw_vectors_in_physical_space
+from celluniverse_napari_app.core.geometry import make_cell_slice_contour, rotate_local_raw_vectors_in_physical_space
 
 
 def cell(**overrides):
@@ -42,7 +42,7 @@ class SliceDisplayTests(unittest.TestCase):
     def test_working_and_gt_slice_updates_reuse_layer_and_hide_in_3d(self):
         from test_synced_lineage_save import SyncedLineageSaveTests
         from napari.components import ViewerModel
-        from celluniverse_napari_app.initial_state_tool import ManualCell
+        from celluniverse_napari_app.editor.initial_state_tool import ManualCell
         SyncedLineageSaveTests.setUpClass()
         fixture = SyncedLineageSaveTests()
         fixture.setUp()
@@ -61,7 +61,7 @@ class SliceDisplayTests(unittest.TestCase):
             layer = viewer.layers["ellipsoid slice outlines"]
             self.assertEqual(len(layer.data), 2)
             self.assertEqual(len(layer._indices_view), 2)
-            with patch("celluniverse_napari_app.initial_state_tool.make_cell_slice_contour") as compute:
+            with patch("celluniverse_napari_app.editor.initial_state_tool.make_cell_slice_contour") as compute:
                 editor._sync_ellipsoid_slice_outlines()
                 compute.assert_not_called()
             before = layer.data[0].copy()

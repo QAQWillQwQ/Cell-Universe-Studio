@@ -11,9 +11,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtTest, QtWidgets
-from celluniverse_napari_app.auto_lineage_dialog import AutoLineageDialog
-from celluniverse_napari_app.theme import apply_theme
-from celluniverse_napari_app.visual_style import apply_visual_style
+from celluniverse_napari_app.tracking.auto_lineage_dialog import AutoLineageDialog
+from celluniverse_napari_app.ui.theme import apply_theme
+from celluniverse_napari_app.ui.visual_style import apply_visual_style
 
 
 class EditorStub(QtWidgets.QWidget):
@@ -138,7 +138,7 @@ class AutoLineageDialogTests(unittest.TestCase):
 
     def test_export_and_review_protect_unsaved_cells_and_require_viewing(self):
         self.candidate()
-        with patch("celluniverse_napari_app.auto_lineage_dialog.choose_directory", return_value=str(self.root)):
+        with patch("celluniverse_napari_app.tracking.auto_lineage_dialog.choose_directory", return_value=str(self.root)):
             self.dialog.export_candidate()
         self.assertTrue(self.dialog.exported[0].is_file())
         self.assertFalse(self.dialog.export_button.isEnabled())
@@ -204,7 +204,7 @@ class AutoLineageDialogTests(unittest.TestCase):
         self.assertFalse(self.dialog.running)
 
     def test_reopening_after_dataset_change_replaces_idle_snapshot(self):
-        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+        from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
         self.editor._auto_lineage_dialog = self.dialog
         self.editor.volume_paths = [self.root / "other" / f"t{i:03d}.tif" for i in range(1, 5)]
         old = self.dialog
@@ -215,13 +215,13 @@ class AutoLineageDialogTests(unittest.TestCase):
 
     def test_review_receipt_uses_explicitly_selected_save_as_csv(self):
         self.candidate()
-        with patch("celluniverse_napari_app.auto_lineage_dialog.choose_directory", return_value=str(self.root)):
+        with patch("celluniverse_napari_app.tracking.auto_lineage_dialog.choose_directory", return_value=str(self.root)):
             self.dialog.export_candidate()
         corrected = self.root / "saved corrections.csv"
         corrected.write_bytes(self.dialog.exported[0].read_bytes())
         self.dialog._opened_review = True
         self.editor._gallery_csv_sources = {corrected: None}
-        with patch("celluniverse_napari_app.auto_lineage_dialog.choose_open_file", return_value=str(corrected)):
+        with patch("celluniverse_napari_app.tracking.auto_lineage_dialog.choose_open_file", return_value=str(corrected)):
             self.dialog.save_review_checklist()
         self.assertEqual(Path(self.dialog.exported[0]).resolve(), corrected.resolve())
         self.assertTrue(list(self.root.glob("saved corrections.review_*.json")))

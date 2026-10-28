@@ -12,9 +12,9 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder, ManualCell, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, ManualCell, result_cells_from_csv_for_sequence
 from napari.components import ViewerModel
-from celluniverse_napari_app.manual_lineage import detach_branch, link_cells, move_division_earlier, validate_lineage
+from celluniverse_napari_app.tracking.manual_lineage import detach_branch, link_cells, move_division_earlier, validate_lineage
 
 
 def lineage_fixture():
@@ -90,7 +90,7 @@ class ImportedRepairTests(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.env = patch.dict(os.environ, {"CELL_GENESIS_RECOVERY_DIR": str(self.root / "recovery")})
         self.env.start()
-        self.history = patch("celluniverse_napari_app.initial_state_tool.remember_path_parent")
+        self.history = patch("celluniverse_napari_app.editor.initial_state_tool.remember_path_parent")
         self.history.start()
         self.editor = InitialStateBuilder(settings=QtCore.QSettings(str(self.root / "ui.ini"), QtCore.QSettings.IniFormat))
         self.editor.volume_paths = [Path(f"t{i:03d}.tif") for i in range(22, 26)]
@@ -115,7 +115,7 @@ class ImportedRepairTests(unittest.TestCase):
         self.temp.cleanup()
 
     def choose_csv(self):
-        with patch("celluniverse_napari_app.initial_state_tool.choose_open_files", return_value=[str(self.source)]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+        with patch("celluniverse_napari_app.editor.initial_state_tool.choose_open_files", return_value=[str(self.source)]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
             self.editor.choose_annotation_source()
         warning.assert_not_called()
 
@@ -242,7 +242,7 @@ class ImportedRepairTests(unittest.TestCase):
         self.choose_csv()
         original = self.source.read_bytes()
         default = self.root / "🎞️f22~25✅dataset_Lineage_10072026.1642.csv"
-        with patch.object(self.editor, "_multi_frame_save_timestamp", return_value="10072026.1642"), patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.Yes]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.initial_state_tool.choose_save_file") as picker:
+        with patch.object(self.editor, "_multi_frame_save_timestamp", return_value="10072026.1642"), patch.object(self.editor, "_ask_csv_save_action", side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.Yes]), patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "critical") as error, patch("celluniverse_napari_app.editor.initial_state_tool.choose_save_file") as picker:
             self.editor.save_multi_frame_gt()
             error.assert_not_called()
             picker.assert_not_called()

@@ -5,7 +5,7 @@ from unittest.mock import patch
 import test_lineage_component_save as component_fixtures
 import test_synced_lineage_save as fixtures
 from qtpy import QtCore, QtTest, QtWidgets
-from celluniverse_napari_app.glow_save_button import GlowSaveButton
+from celluniverse_napari_app.ui.glow_save_button import GlowSaveButton
 
 
 class SaveOverlayTests(unittest.TestCase):
@@ -47,7 +47,7 @@ class SaveOverlayTests(unittest.TestCase):
             QtTest.QTest.keyClicks(e.overlay_output_dir, "new folder")
             self.assertEqual(e.output_dir.text(), "new folder")
             self.assertEqual(remember.call_args.args, ("new folder",))
-        with patch("celluniverse_napari_app.initial_state_tool.choose_directory", return_value=str(self.root / "chosen")):
+        with patch("celluniverse_napari_app.editor.initial_state_tool.choose_directory", return_value=str(self.root / "chosen")):
             e.overlay_choose_output_button.click()
         self.assertEqual(e.output_dir.text(), str(self.root / "chosen"))
         self.assert_mirrored()

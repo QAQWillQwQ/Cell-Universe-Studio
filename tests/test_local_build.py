@@ -5,8 +5,9 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,6 +24,104 @@ entry = module("local_entry_tests", "packaging/local_launcher.py")
 
 
 class LocalBuildTests(unittest.TestCase):
+    def _install_with_fake_exchange(self, *, previous, fail_probe=False):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "renamed_checkout"
+            repo.mkdir()
+            target = repo / "Dist/Cell Universe Studio.app"
+            output = root / "builds/candidate"
+            source = output / "dist/Cell Universe Studio.app"
+            (source / "Contents").mkdir(parents=True)
+            (source / "Contents/payload").write_text("new")
+            if previous:
+                (target / "Contents").mkdir(parents=True)
+                (target / "Contents/payload").write_text("old")
+            old_identity = target.stat().st_ino if previous else None
+            exchanges = []
+
+            def exchange(left, right):
+                self.assertEqual(left.name, "Contents")
+                self.assertEqual(right, target / "Contents")
+                exchanges.append((left, right))
+                scratch = left.with_name("exchange_scratch")
+                left.rename(scratch)
+                right.rename(left)
+                scratch.rename(right)
+
+            def files(path):
+                return {str(item.relative_to(path)): item.read_bytes()
+                        for item in path.rglob("*") if item.is_file()}
+
+            def probe(bundle, *_args):
+                self.assertEqual((bundle / "Contents/payload").read_text(), "new")
+                if previous:
+                    self.assertEqual(bundle.stat().st_ino, old_identity)
+                if fail_probe:
+                    raise RuntimeError("installed check failed")
+                return {"runtime": {"status": "passed"}}
+
+            installer = SimpleNamespace(bundle_files=files, require_closed=Mock(), exchange_bundles=exchange)
+            snapshot = SimpleNamespace(verify_unchanged=Mock())
+            archive = Mock()
+            report = {"artifact": str(source), "source_inputs": {}, "artifact_bytes": 3}
+            with patch.object(builder, "ROOT", repo), patch.object(builder, "TARGET", target), \
+                 patch.object(builder, "BUILD_ROOT", root / "builds"), \
+                 patch.object(builder, "load", side_effect=lambda name, path:
+                     installer if name == "studio_atomic_install" else snapshot), \
+                 patch.object(builder, "verify_signature"), patch.object(builder, "preserve_old", archive), \
+                 patch.object(builder, "probe", side_effect=probe):
+                if fail_probe:
+                    with self.assertRaisesRegex(RuntimeError, "installed check failed"):
+                        builder.install_local(report, output)
+                    self.assertEqual((target / "Contents/payload").read_text(), "old")
+                    self.assertEqual(target.stat().st_ino, old_identity)
+                    self.assertEqual(len(exchanges), 2)
+                    self.assertTrue(source.is_dir())
+                else:
+                    builder.install_local(report, output)
+                    self.assertEqual((target / "Contents/payload").read_text(), "new")
+                    self.assertFalse(source.exists())
+                    self.assertEqual(list(target.parent.glob(".Studio-local-*.app")), [])
+                    if previous:
+                        self.assertEqual(target.stat().st_ino, old_identity)
+                        self.assertEqual(len(exchanges), 1)
+                    else:
+                        self.assertEqual(exchanges, [])
+                self.assertEqual(archive.call_count, int(previous))
+                if previous:
+                    self.assertEqual(archive.call_args.args[0], target)
+                    self.assertEqual(archive.call_args.args[1].name, "previous_source.zip")
+
+    def test_local_update_keeps_outer_app_identity_and_cleans_retired_contents(self):
+        self._install_with_fake_exchange(previous=True)
+
+    def test_failed_local_update_restores_contents_without_replacing_outer_app(self):
+        self._install_with_fake_exchange(previous=True, fail_probe=True)
+
+    def test_first_local_install_still_renames_the_prepared_bundle(self):
+        self._install_with_fake_exchange(previous=False)
+
+    def test_renamed_checkout_resolves_its_algorithms_from_the_app_location(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp) / "Cell_Universe_Studio"
+            resources = repo / "Dist/Cell Universe Studio.app/Contents/Resources"
+            resources.mkdir(parents=True)
+            algorithms = repo / "algorithms/CellLumen"
+            (algorithms / "runtime").mkdir(parents=True)
+            old = Path(temp) / "Cell_Genesis_Studio/algorithms/CellLumen"
+            for extra in ({}, {"algorithms_relative_to_repository": "algorithms/CellLumen"}):
+                with self.subTest(extra=extra):
+                    self.assertEqual(entry.resolve_local_algorithms(resources,
+                        {"algorithms": str(old), **extra}), algorithms)
+
+    def test_relative_algorithm_location_cannot_escape_the_checkout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for relative in ("../another/algorithms", "/absolute/algorithms"):
+                with self.subTest(relative=relative), self.assertRaisesRegex(ValueError, "inside its Studio"):
+                    entry.resolve_local_algorithms(Path(temp),
+                        {"algorithms": "/missing", "algorithms_relative_to_repository": relative})
+
     def test_cleanup_rejects_installed_app_shared_environment_and_history(self):
         with patch.object(builder.shutil, "rmtree") as remove:
             for path in (builder.TARGET, builder.BUILD_ROOT,
@@ -65,7 +164,7 @@ class LocalBuildTests(unittest.TestCase):
 
     def test_second_workspace_reuses_local_bundle_entry(self):
         from PyQt5 import QtCore
-        from celluniverse_napari_app import local_app
+        from celluniverse_napari_app.app import local_app
         with tempfile.TemporaryDirectory() as temp:
             settings = QtCore.QSettings(str(Path(temp) / "test.ini"), QtCore.QSettings.IniFormat)
             with patch.dict(os.environ, {"CELL_GENESIS_APP_CONTENTS": "/Local.app/Contents",
@@ -78,7 +177,7 @@ class LocalBuildTests(unittest.TestCase):
 
     def test_standalone_workspace_reuses_frozen_entry_with_native_ui_enabled(self):
         from PyQt5 import QtCore
-        from celluniverse_napari_app import local_app
+        from celluniverse_napari_app.app import local_app
         with tempfile.TemporaryDirectory() as temp:
             settings = QtCore.QSettings(str(Path(temp) / "test.ini"), QtCore.QSettings.IniFormat)
             with patch.dict(os.environ, {"CELL_GENESIS_APP_CONTENTS": "/Standalone.app/Contents"}, clear=True), \

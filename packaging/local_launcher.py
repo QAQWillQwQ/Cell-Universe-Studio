@@ -6,11 +6,31 @@ import os
 import sys
 
 
+def resolve_local_algorithms(resources, config):
+    """Keep a local App usable when its containing Studio checkout is renamed."""
+    configured = Path(config["algorithms"]).expanduser()
+    relative = config.get("algorithms_relative_to_repository")
+    if relative is None and configured.parts[-2:] == ("algorithms", "CellLumen"):
+        # Older local Apps stored only an absolute path to this same folder.
+        relative = "algorithms/CellLumen"
+    if relative is not None:
+        relative = Path(relative)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError("Local algorithm path must stay inside its Studio checkout.")
+        # <checkout>/Dist/<App>.app/Contents/Resources. Build candidates outside
+        # the checkout continue to use their explicitly configured algorithm root.
+        if len(resources.parents) >= 4:
+            adjacent = resources.parents[3] / relative
+            if (adjacent / "runtime").is_dir():
+                return adjacent
+    if (configured / "runtime").is_dir():
+        return configured
+    raise RuntimeError("Local algorithms are unavailable. Restore the Studio checkout: " + str(configured))
+
+
 def configure(resources):
     config = json.loads((resources / "local_runtime.json").read_text())
-    algorithms = Path(config["algorithms"])
-    if not (algorithms / "runtime").is_dir():
-        raise RuntimeError("Local algorithms are unavailable. Restore the Studio checkout: " + str(algorithms))
+    algorithms = resolve_local_algorithms(resources, config)
     for name in ("CELL_GENESIS_FROZEN_WORKER", "CELL_GENESIS_CELL_LUMEN_BINARY",
                  "CELL_GENESIS_AUTO_CONFIG", "CELLUNIVERSE_CPP_ROOT"):
         os.environ.pop(name, None)
@@ -35,7 +55,7 @@ def main():
         sys.path.insert(0, str(resources / "app/src"))
         os.environ["QT_API"] = "pyqt5"
         os.environ["CELL_GENESIS_APP_CONTENTS"] = str(resources.parent)
-        from celluniverse_napari_app.startup_entry import run_splash_process
+        from celluniverse_napari_app.startup.startup_entry import run_splash_process
         return int(run_splash_process(sys.argv[2:]))
     root = configure(resources)
     spec = importlib.util.spec_from_file_location("studio_local_commands", resources / "standalone_entry.py")

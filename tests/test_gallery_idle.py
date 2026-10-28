@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PIL import Image
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from celluniverse_napari_app import dataset_gallery as gallery
+from celluniverse_napari_app.datasets import dataset_gallery as gallery
 
 
 class FakeActivityMonitor(QtCore.QObject):

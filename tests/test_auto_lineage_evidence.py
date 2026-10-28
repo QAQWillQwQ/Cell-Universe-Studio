@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from celluniverse_napari_app.auto_lineage_evidence import (
+from celluniverse_napari_app.tracking.auto_lineage_evidence import (
     EvidenceCancelled, ImageValleyEvidence, TiffValleyEvidence, ValleyOptions,
     ValleySamplingConfig, measure_bridge_valley,
 )

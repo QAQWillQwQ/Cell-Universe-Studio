@@ -6,12 +6,12 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtWidgets
-from celluniverse_napari_app.local_app import CellUniverseLocalApp
-from celluniverse_napari_app.theme import apply_theme
-from celluniverse_napari_app.visual_style import apply_visual_style, VISUAL_STYLE_SETTING, fancy_effects_enabled
-from celluniverse_napari_app.liquid_glass import GlassDragDeformation
-from celluniverse_napari_app.dialog_glass import install_dialog_glass
-from celluniverse_napari_app.visual_shell import PageGlassController
+from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
+from celluniverse_napari_app.ui.theme import apply_theme
+from celluniverse_napari_app.ui.visual_style import apply_visual_style, VISUAL_STYLE_SETTING, fancy_effects_enabled
+from celluniverse_napari_app.ui.liquid_glass import GlassDragDeformation
+from celluniverse_napari_app.ui.dialog_glass import install_dialog_glass
+from celluniverse_napari_app.ui.visual_shell import PageGlassController
 
 
 class VisualStyleShellTests(unittest.TestCase):
@@ -27,7 +27,7 @@ class VisualStyleShellTests(unittest.TestCase):
         class Settings(original):
             def __init__(self, *_args, **_kwargs):
                 super().__init__(destination, original.IniFormat)
-        override = patch("celluniverse_napari_app.local_app.QtCore.QSettings", Settings)
+        override = patch("celluniverse_napari_app.app.local_app.QtCore.QSettings", Settings)
         override.start()
         self.addCleanup(override.stop)
         self.settings = Settings()
@@ -145,7 +145,7 @@ class VisualStyleShellTests(unittest.TestCase):
         apply_visual_style(self.app, "minimal")
         dialog = QtWidgets.QDialog()
         self.widgets.append(dialog)
-        with patch("celluniverse_napari_app.native_glass.apply_macos_vibrancy") as install:
+        with patch("celluniverse_napari_app.ui.native_glass.apply_macos_vibrancy") as install:
             dialog.show()
             self.app.processEvents()
             manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Show))
@@ -162,7 +162,7 @@ class VisualStyleShellTests(unittest.TestCase):
             panel.setObjectName(name)
             panels.append(panel)
         controller = PageGlassController(page)
-        with patch("celluniverse_napari_app.visual_shell.apply_macos_vibrancy") as install:
+        with patch("celluniverse_napari_app.ui.visual_shell.apply_macos_vibrancy") as install:
             controller.prepare_page(page)
             install.assert_not_called()
         self.assertTrue(all(panel.property("pageGlassSurface") for panel in panels))

@@ -7,8 +7,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
-from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
-from celluniverse_napari_app.annotation_metadata import sync_abnormal_markers
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
+from celluniverse_napari_app.annotations.annotation_metadata import sync_abnormal_markers
 from napari.components import ViewerModel
 from napari._vispy.layers.points import VispyPointsLayer
 import numpy as np
@@ -58,7 +58,7 @@ class PointUpdateTests(unittest.TestCase):
                 visual._update_text()
 
     def test_hidden_manual_centers_change_count_without_old_color_indices(self):
-        from celluniverse_napari_app.napari_updates import update_points
+        from celluniverse_napari_app.ui.napari_updates import update_points
         layer = self.viewer.add_points(np.ones((5, 3)), face_color=["red"]*5,
             properties={"name": list("abcde")}, text="{name}")
         visual = self.attach(layer)

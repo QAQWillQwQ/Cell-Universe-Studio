@@ -15,7 +15,7 @@ os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
 
 import numpy as np
 from qtpy import QtCore, QtWidgets
-from celluniverse_napari_app import initial_state_tool as module
+from celluniverse_napari_app.editor import initial_state_tool as module
 from napari.components import ViewerModel
 from test_3d_edit_performance import make_cell
 

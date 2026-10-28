@@ -12,7 +12,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtCore, QtWidgets
-from celluniverse_napari_app import runtime_diagnostics as diagnostics
+from celluniverse_napari_app.runtime import runtime_diagnostics as diagnostics
 
 
 class RuntimeDiagnosticsTests(unittest.TestCase):
@@ -38,7 +38,7 @@ class RuntimeDiagnosticsTests(unittest.TestCase):
 import json, os
 from pathlib import Path
 from PyQt5 import QtCore, QtWidgets
-from celluniverse_napari_app.runtime_diagnostics import install_runtime_diagnostics, record_event
+from celluniverse_napari_app.runtime.runtime_diagnostics import install_runtime_diagnostics, record_event
 app = QtWidgets.QApplication([])
 app.setQuitOnLastWindowClosed(False)
 class Editor(QtWidgets.QWidget):

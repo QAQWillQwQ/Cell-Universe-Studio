@@ -8,8 +8,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from celluniverse_napari_app.ui_activity import UiActivityMonitor, ui_activity_monitor
-from celluniverse_napari_app.visual_shell import AnimatedCellBackdrop
+from celluniverse_napari_app.ui.ui_activity import UiActivityMonitor, ui_activity_monitor
+from celluniverse_napari_app.ui.visual_shell import AnimatedCellBackdrop
 
 
 class FakeApplication(QtCore.QObject):
@@ -39,7 +39,7 @@ class UiActivityTests(unittest.TestCase):
     def setUp(self):
         self.now = 100.0
         self.clock = patch(
-            "celluniverse_napari_app.ui_activity.time.monotonic",
+            "celluniverse_napari_app.ui.ui_activity.time.monotonic",
             side_effect=lambda: self.now,
         )
         self.clock.start()
@@ -134,7 +134,7 @@ class BackdropActivityTests(unittest.TestCase):
     def setUp(self):
         self.activity = FakeActivity()
         with patch(
-            "celluniverse_napari_app.visual_shell.ui_activity_monitor",
+            "celluniverse_napari_app.ui.visual_shell.ui_activity_monitor",
             return_value=self.activity,
         ):
             self.backdrop = AnimatedCellBackdrop()
@@ -172,7 +172,7 @@ class AppearanceActivityTests(unittest.TestCase):
 
     def setUp(self):
         # Exercise the production callback without loading data or Napari.
-        from celluniverse_napari_app.local_app import CellUniverseLocalApp
+        from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
 
         class AppearanceWindow(QtWidgets.QMainWindow):
             _synchronize_appearance_polling = (

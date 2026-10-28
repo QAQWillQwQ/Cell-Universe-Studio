@@ -7,9 +7,9 @@ import sys
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from PyQt5 import QtCore, QtGui, QtWidgets, QtTest
-from celluniverse_napari_app.sculpted_buttons import SculptedActionButton, SculptedMenuButton
-from celluniverse_napari_app.auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
-from celluniverse_napari_app.theme import apply_theme
+from celluniverse_napari_app.ui.sculpted_buttons import SculptedActionButton, SculptedMenuButton
+from celluniverse_napari_app.ui.auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
+from celluniverse_napari_app.ui.theme import apply_theme
 
 
 def main():

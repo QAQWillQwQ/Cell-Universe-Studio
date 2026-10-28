@@ -14,7 +14,7 @@ import unittest
 import zipfile
 import zlib
 
-from celluniverse_napari_app.loader_assets import FILES, verify_loader_assets, verify_loader_payload
+from celluniverse_napari_app.ui.loader_assets import FILES, verify_loader_assets, verify_loader_payload
 
 REPO = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("loader_source_snapshot_test", REPO / "packaging/source_snapshot.py")

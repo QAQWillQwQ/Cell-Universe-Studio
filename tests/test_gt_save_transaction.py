@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from celluniverse_napari_app import gt_save_transaction as transaction
-from celluniverse_napari_app.ground_truth_library import verify_library
+from celluniverse_napari_app.annotations import gt_save_transaction as transaction
+from celluniverse_napari_app.annotations.ground_truth_library import verify_library
 
 
 class SaveTransactionTests(unittest.TestCase):
@@ -161,6 +161,8 @@ class SaveTransactionTests(unittest.TestCase):
         self.prepare(self.one, self.two)
         self.two.chmod(0o444)
         self.addCleanup(self.two.chmod, 0o644)
+        if self.two.stat().st_mode & 0o222:
+            self.skipTest("Filesystem does not retain POSIX read-only file modes")
         with self.assertRaises(PermissionError):
             transaction.save_files({self.one: b"new", self.two: b"new"})
         self.assertEqual(self.one.read_bytes(), b"old f29.csv")

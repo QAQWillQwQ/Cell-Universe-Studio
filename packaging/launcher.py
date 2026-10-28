@@ -90,7 +90,7 @@ def run_worker(arguments: list[str], root: Path) -> int:
     if not args or args[0].startswith("-"):
         raise ValueError("A bundled algorithm script is required")
     script = Path(args.pop(0)).resolve(strict=True)
-    from celluniverse_napari_app.paths import algorithm_resource_roots
+    from celluniverse_napari_app.runtime.paths import algorithm_resource_roots
     if not any(script.is_relative_to(allowed) for allowed in algorithm_resource_roots(root)) or script.suffix != ".py":
         raise ValueError("Algorithm workers can only run bundled Python scripts")
     if getattr(sys, "frozen", False):
@@ -116,7 +116,7 @@ def self_test(root: Path, *, include_reference_gt: bool = False) -> dict:
     import torch
     import tifffile
     import yaml
-    from celluniverse_napari_app.codec_acceptance import verify_codecs
+    from celluniverse_napari_app.validation.codec_acceptance import verify_codecs
     from scipy import ndimage
     from scipy.fft import dct
     from scipy.optimize import linear_sum_assignment, milp
@@ -155,7 +155,7 @@ def self_test(root: Path, *, include_reference_gt: bool = False) -> dict:
     # there, even before a controller's GT-read instrumentation is installed.
     reference_gt = None
     if include_reference_gt:
-        from celluniverse_napari_app.ground_truth_library import verify_library
+        from celluniverse_napari_app.annotations.ground_truth_library import verify_library
         reference_gt = verify_library()
     return {"status": "passed", "frozen": bool(getattr(sys, "frozen", False)),
             "executable": sys.executable, "algorithms": str(root),
@@ -226,23 +226,23 @@ def _gui_self_test(output_parent: Path) -> dict:
     import qtpy
     import vispy
     from PyQt5 import QtCore, QtGui, QtWidgets
-    from celluniverse_napari_app.annotation_metadata import (
+    from celluniverse_napari_app.annotations.annotation_metadata import (
         apply_cell_label, cell_labels_json, parse_cell_labels,
     )
-    from celluniverse_napari_app.holographic_toggle import HolographicToggle
-    from celluniverse_napari_app.sculpted_buttons import SculptedActionButton
-    from celluniverse_napari_app.glow_save_button import GlowSaveButton
-    from celluniverse_napari_app.loading_indicators import OrbProgressDialog, frame_store
-    from celluniverse_napari_app.webgl_tracks import WebGLTracksPanel
-    from celluniverse_napari_app.local_app import CellUniverseLocalApp
-    from celluniverse_napari_app.dataset_gallery import DatasetCard, DatasetRecord
-    from celluniverse_napari_app.visual_style import apply_visual_style, fancy_effects_enabled
-    from celluniverse_napari_app.theme import apply_theme
-    from celluniverse_napari_app.theme_acceptance import popup_paint_acceptance
-    from celluniverse_napari_app.auto_lineage import propose_lineage
-    from celluniverse_napari_app.auto_lineage_dialog import AutoLineageDialog
-    from celluniverse_napari_app.startup_clear_glass import StartupSplash
-    from celluniverse_napari_app.startup_growing_glass import StartupSplash as GrowingSplash, PATHS as GLYPH_PATHS
+    from celluniverse_napari_app.ui.holographic_toggle import HolographicToggle
+    from celluniverse_napari_app.ui.sculpted_buttons import SculptedActionButton
+    from celluniverse_napari_app.ui.glow_save_button import GlowSaveButton
+    from celluniverse_napari_app.ui.loading_indicators import OrbProgressDialog, frame_store
+    from celluniverse_napari_app.replay.webgl_tracks import WebGLTracksPanel
+    from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
+    from celluniverse_napari_app.datasets.dataset_gallery import DatasetCard, DatasetRecord
+    from celluniverse_napari_app.ui.visual_style import apply_visual_style, fancy_effects_enabled
+    from celluniverse_napari_app.ui.theme import apply_theme
+    from celluniverse_napari_app.validation.theme_acceptance import popup_paint_acceptance
+    from celluniverse_napari_app.tracking.auto_lineage import propose_lineage
+    from celluniverse_napari_app.tracking.auto_lineage_dialog import AutoLineageDialog
+    from celluniverse_napari_app.startup.startup_clear_glass import StartupSplash
+    from celluniverse_napari_app.startup.startup_growing_glass import StartupSplash as GrowingSplash, PATHS as GLYPH_PATHS
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
@@ -426,7 +426,7 @@ def _gui_self_test(output_parent: Path) -> dict:
         writer.writeheader()
         writer.writerow({"file": "t001.tif", "name": "probe", "cellLabels": cell_labels_json(cell)})
         with tempfile.TemporaryDirectory(prefix="studio_acceptance_", dir=output_parent) as temporary:
-            from celluniverse_napari_app.lineage_creator import LineageCreatorPage
+            from celluniverse_napari_app.tracking.lineage_creator import LineageCreatorPage
             recovery_before = os.environ.get("CELL_GENESIS_RECOVERY_DIR")
             os.environ["CELL_GENESIS_RECOVERY_DIR"] = str(Path(temporary) / "recovery")
             try:
@@ -516,17 +516,17 @@ def main() -> int:
         # This tiny GUI helper must not import algorithms or initialize Napari.
         if sys.platform == "darwin" and getattr(sys, "frozen", False):
             os.environ["CELL_GENESIS_APP_CONTENTS"] = str(Path(sys.executable).resolve().parent.parent)
-        from celluniverse_napari_app.startup_entry import run_splash_process
+        from celluniverse_napari_app.startup.startup_entry import run_splash_process
         return int(run_splash_process(args[1:]))
     root = algorithm_root()
     configure_frozen_environment(root)
     if args and args[0] == "--studio-dataset-read-test":
-        from celluniverse_napari_app.dataset_acceptance import run_dataset_read_test
+        from celluniverse_napari_app.validation.dataset_acceptance import run_dataset_read_test
         return run_dataset_read_test(args)
     if args and args[0] == "--studio-gui-self-test":
         return run_gui_self_test(args)
-    modules = {"--studio-biophysics": "celluniverse_napari_app.biophysics_runner",
-               "--studio-biophysics-adapter": "celluniverse_napari_app.biophysics_script_adapter"}
+    modules = {"--studio-biophysics": "celluniverse_napari_app.algorithms.biophysics_runner",
+               "--studio-biophysics-adapter": "celluniverse_napari_app.algorithms.biophysics_script_adapter"}
     if args and args[0] in modules:
         module = modules[args[0]]
         sys.argv = [module, *args[1:]]
@@ -544,7 +544,7 @@ def main() -> int:
         return 0
     if args and (args[0] == "--studio-python" or args[0] in {"-E", "-B", "-u", "-s"} or args[0].endswith(".py")):
         return run_worker(args, root)
-    from celluniverse_napari_app.bootstrap import main as launch_gui
+    from celluniverse_napari_app.app.bootstrap import main as launch_gui
     return int(launch_gui())
 
 

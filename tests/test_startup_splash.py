@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 import numpy as np
 
-from celluniverse_napari_app.startup_splash import StartupSplash
+from celluniverse_napari_app.startup.startup_splash import StartupSplash
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -140,7 +140,7 @@ class StartupSplashTests(unittest.TestCase):
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONDONTWRITEBYTECODE="1",
                    PYTHONPATH=str(ROOT / "src"))
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "celluniverse_napari_app.startup_splash",
+            [sys.executable, "-B", "-m", "celluniverse_napari_app.startup.startup_splash",
              "--style", "minimal", "--theme", "dark"],
             input='', text=True, capture_output=True, timeout=15, env=env, cwd=ROOT,
         )
@@ -151,7 +151,7 @@ class StartupSplashTests(unittest.TestCase):
                    PYTHONPATH=str(ROOT / "src"))
         started = time.monotonic()
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "celluniverse_napari_app.startup_splash",
+            [sys.executable, "-B", "-m", "celluniverse_napari_app.startup.startup_splash",
              "--style", "minimal", "--theme", "dark"],
             input='{"complete": true}\n', text=True, capture_output=True, timeout=15,
             env=env, cwd=ROOT,

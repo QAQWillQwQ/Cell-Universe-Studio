@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from celluniverse_napari_app.dataset_ground_truth import find_geff_path
+from celluniverse_napari_app.datasets.dataset_ground_truth import find_geff_path
 
 
 class GeffAssociationTests(unittest.TestCase):

@@ -9,9 +9,9 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from qtpy import QtCore, QtWidgets
 
-from celluniverse_napari_app import algorithm_monitor as module
-from celluniverse_napari_app.algorithm_monitor import AlgorithmMonitor
-from celluniverse_napari_app.bootstrap import application_icon_path, create_startup_splash
+from celluniverse_napari_app.diagnostics.diagnostics import algorithm_monitor as module
+from celluniverse_napari_app.diagnostics.algorithm_monitor import AlgorithmMonitor
+from celluniverse_napari_app.app.bootstrap import application_icon_path, create_startup_splash
 
 
 class StartupMonitorLoaderTests(unittest.TestCase):

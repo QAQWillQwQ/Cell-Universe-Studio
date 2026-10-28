@@ -14,8 +14,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from celluniverse_napari_app import native_glass
-from celluniverse_napari_app import startup_clear_glass as module
+from celluniverse_napari_app.ui import native_glass
+from celluniverse_napari_app.startup import startup_clear_glass as module
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -198,7 +198,7 @@ class ClearStartupTests(unittest.TestCase):
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONDONTWRITEBYTECODE="1",
                    PYTHONPATH=str(ROOT / "src"))
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "celluniverse_napari_app.startup_clear_glass",
+            [sys.executable, "-B", "-m", "celluniverse_napari_app.startup.startup_clear_glass",
              "--style", "minimal", "--theme", "dark"],
             input="", text=True, capture_output=True, timeout=15, env=env, cwd=ROOT)
         self.assertEqual(result.returncode, 0, result.stderr)

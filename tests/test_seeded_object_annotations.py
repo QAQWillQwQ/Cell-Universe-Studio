@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from test_auto_lineage import Cell
-from celluniverse_napari_app.auto_lineage import LineageProposal, LineageEvent, LineageCancelled
-from celluniverse_napari_app.fixed_geometry_lineage import FixedLineageOptions, propose_lineage
-from celluniverse_napari_app.seeded_object_annotations import annotate_seeded_objects, LABEL
+from celluniverse_napari_app.tracking.auto_lineage import LineageProposal, LineageEvent, LineageCancelled
+from celluniverse_napari_app.tracking.fixed_geometry_lineage import FixedLineageOptions, propose_lineage
+from celluniverse_napari_app.annotations.seeded_object_annotations import annotate_seeded_objects, LABEL
 
 
 def proposal(cells, anchor=None, events=()):

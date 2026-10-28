@@ -139,7 +139,7 @@ class VerifiedAppInstallTests(unittest.TestCase):
         self.assertEqual(json.loads(self.receipt.read_text())["backup"], result["backup"])
 
     def test_python_workspaces_and_launchers_are_detected(self):
-        data = "1891 /python -m celluniverse_napari_app.bootstrap\n22 /tmp/Cell Genesis Studio.app/Contents/MacOS/CellGenesisStudio\n30 unrelated\n"
+        data = "1891 /python -m celluniverse_napari_app.app.bootstrap\n22 /tmp/Cell Genesis Studio.app/Contents/MacOS/CellGenesisStudio\n30 unrelated\n"
         with patch.object(installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, data, "")):
             self.assertEqual(installer.running_studio_processes(), [1891, 22])
 

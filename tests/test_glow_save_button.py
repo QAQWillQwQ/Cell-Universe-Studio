@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
-from celluniverse_napari_app.glow_save_button import GlowSaveButton
+from celluniverse_napari_app.ui.glow_save_button import GlowSaveButton
 
 
 class GlowSaveButtonTests(unittest.TestCase):

@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from celluniverse_napari_app import native_runtime as native
+from celluniverse_napari_app.algorithms import native_runtime as native
 
 
 class SelectedPlatformPresetTests(unittest.TestCase):
@@ -99,7 +99,7 @@ class SelectedPlatformPresetTests(unittest.TestCase):
             self.selected_runtime()
 
     def editor_method(self, name):
-        source = Path(__file__).resolve().parents[1] / "src/celluniverse_napari_app/initial_state_tool.py"
+        source = Path(__file__).resolve().parents[1] / "src/celluniverse_napari_app/editor/initial_state_tool.py"
         tree = ast.parse(source.read_text(encoding="utf-8"))
         method = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == name)
         namespace = {"Path": Path, "os": os, "runtime_for_config": native.runtime_for_config,

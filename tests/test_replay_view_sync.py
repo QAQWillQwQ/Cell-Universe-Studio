@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from qtpy import QtCore, QtGui, QtWidgets
 from vispy.util.event import EmitterGroup
-from celluniverse_napari_app.replay_view_sync import ReplayViewSync
+from celluniverse_napari_app.replay.replay_view_sync import ReplayViewSync
 
 
 class ViewSyncTests(unittest.TestCase):

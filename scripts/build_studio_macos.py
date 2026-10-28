@@ -114,6 +114,7 @@ def local_build(output, python, dataset_cases=None):
     for source, target in (("local_launcher.py", "local_launcher.py"), ("launcher.py", "standalone_entry.py")):
         shutil.copyfile(ROOT / "packaging" / source, resources / target)
     config = {"mode": "local", "python": str(python), "algorithms": str(ROOT / "algorithms/CellLumen"),
+              "algorithms_relative_to_repository": "algorithms/CellLumen",
               "note": "Requires this local environment and algorithm checkout. Not a distributable standalone App."}
     (resources / "local_runtime.json").write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n")
     script = """#!/bin/zsh
@@ -275,7 +276,10 @@ def install_local(report, output, dataset_cases=None):
         installer.require_closed()
         previous = TARGET.exists()
         if previous:
-            installer.exchange_bundles(staging, TARGET)
+            # Finder and Dock bookmarks follow the outer directory identity,
+            # including after the containing checkout has been renamed. Keep
+            # that directory and atomically exchange only its verified payload.
+            installer.exchange_bundles(staging / "Contents", TARGET / "Contents")
         else:
             staging.rename(TARGET)
         try:
@@ -286,7 +290,7 @@ def install_local(report, output, dataset_cases=None):
         except BaseException:
             if previous:
                 installer.require_closed()
-                installer.exchange_bundles(staging, TARGET)
+                installer.exchange_bundles(staging / "Contents", TARGET / "Contents")
             raise
         if legacy.exists():
             finish_product_rename(legacy, TARGET, installer)

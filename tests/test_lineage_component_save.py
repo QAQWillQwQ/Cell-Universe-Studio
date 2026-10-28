@@ -8,7 +8,7 @@ from unittest.mock import patch
 os.environ.setdefault("CELL_GENESIS_DISABLE_GLASS", "1")
 
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app.initial_state_tool import result_cells_from_csv_for_sequence
+from celluniverse_napari_app.editor.initial_state_tool import result_cells_from_csv_for_sequence
 from qtpy import QtWidgets
 
 
@@ -22,7 +22,7 @@ class LineageComponentSaveTests(unittest.TestCase):
 
     def test_middle_replacement_updates_saved_descendants_in_separate_csvs(self):
         import copy
-        from celluniverse_napari_app.manual_lineage import validate_lineage
+        from celluniverse_napari_app.tracking.manual_lineage import validate_lineage
         def linked(frame, node, parent=""):
             row = self.row(frame, nodeId=node, parentId=parent, lineageRoot="M",
                            lineageColor="#ff8000", manualLineageLinked="1")
@@ -57,7 +57,7 @@ class LineageComponentSaveTests(unittest.TestCase):
         self.assertEqual(self.editor._lineage_save_component(0), {0})
 
     def test_linked_shell_and_center_use_family_color_despite_uniform_display_override(self):
-        from celluniverse_napari_app.initial_state_tool import ManualCell
+        from celluniverse_napari_app.editor.initial_state_tool import ManualCell
         cell = ManualCell("family", 1, "mature", 1, 2, 3,
                           lineage_color_rgb=(1., .5, .1), manual_lineage_linked=True)
         self.editor._ellipsoid_shell_color_hex = "#00FFFF"

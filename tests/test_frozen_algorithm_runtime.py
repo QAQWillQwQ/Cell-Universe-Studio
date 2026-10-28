@@ -9,7 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from celluniverse_napari_app import native_runtime, paths, portable_config as portable
+from celluniverse_napari_app.algorithms import native_runtime
+from celluniverse_napari_app.runtime import paths, portable_config as portable
 
 
 class FrozenAlgorithmRuntimeTests(unittest.TestCase):

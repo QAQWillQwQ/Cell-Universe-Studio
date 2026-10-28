@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from celluniverse_napari_app.biophysics_runner import (
+from celluniverse_napari_app.algorithms.biophysics_runner import (
     convert_initial_prior,
     convert_summary,
     infer_frame_number,
@@ -78,6 +78,7 @@ class BiophysicsRunnerTests(unittest.TestCase):
                 Path(__file__).parents[1]
                 / "src"
                 / "celluniverse_napari_app"
+                / "algorithms"
                 / "biophysics_script_adapter.py"
             )
 

@@ -7,11 +7,11 @@ import math
 import numpy as np
 import pytest
 
-from celluniverse_napari_app.annotation_metadata import PAIR_LABEL
-from celluniverse_napari_app.auto_lineage import (
+from celluniverse_napari_app.annotations.annotation_metadata import PAIR_LABEL
+from celluniverse_napari_app.tracking.auto_lineage import (
     LineageCancelled, LineageOptions, _drift, _geometry, propose_lineage,
 )
-from celluniverse_napari_app.manual_lineage import validate_lineage
+from celluniverse_napari_app.tracking.manual_lineage import validate_lineage
 
 
 @dataclass

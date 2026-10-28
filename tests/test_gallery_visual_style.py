@@ -11,10 +11,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PIL import Image
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
-from celluniverse_napari_app.dataset_gallery import DatasetCard, DatasetGroupCard, DatasetRecord
-from celluniverse_napari_app.gallery_card_surface import GradientCardSurface
-from celluniverse_napari_app.theme import apply_theme
-from celluniverse_napari_app.visual_style import apply_visual_style
+from celluniverse_napari_app.datasets.dataset_gallery import DatasetCard, DatasetGroupCard, DatasetRecord
+from celluniverse_napari_app.ui.gallery_card_surface import GradientCardSurface
+from celluniverse_napari_app.ui.theme import apply_theme
+from celluniverse_napari_app.ui.visual_style import apply_visual_style
 
 
 class GalleryVisualStyleTests(unittest.TestCase):
@@ -75,8 +75,8 @@ class GalleryVisualStyleTests(unittest.TestCase):
     def test_native_glass_is_removed_and_restored_without_recreating_title(self):
         card = self.show(DatasetCard(self.record))
         title = card.title_label
-        with patch("celluniverse_napari_app.dataset_gallery.apply_macos_vibrancy", return_value=1) as install, \
-             patch("celluniverse_napari_app.dataset_gallery.remove_macos_vibrancy") as remove:
+        with patch("celluniverse_napari_app.datasets.dataset_gallery.apply_macos_vibrancy", return_value=1) as install, \
+             patch("celluniverse_napari_app.datasets.dataset_gallery.remove_macos_vibrancy") as remove:
             title.set_native_glass_active(True)
             self.app.processEvents()
             self.assertEqual(title._glass_result, 1)

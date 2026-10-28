@@ -11,8 +11,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from celluniverse_napari_app.dataset_gallery import DatasetGlassTitle
-from celluniverse_napari_app.native_glass import GLASS_DISABLE_ENV, glass_effects_enabled
+from celluniverse_napari_app.datasets.dataset_gallery import DatasetGlassTitle
+from celluniverse_napari_app.ui.native_glass import GLASS_DISABLE_ENV, glass_effects_enabled
 
 
 def _max_rss_mb() -> float:

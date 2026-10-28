@@ -4,11 +4,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from celluniverse_napari_app.gt_save_roots import (
+from celluniverse_napari_app.annotations.gt_save_roots import (
     ROOTS_SETTING, RootResolutionError, load_relative_directory, load_roots,
     normalize_root, resolve_directories, store_relative_directory, store_roots,
 )
-from celluniverse_napari_app.ground_truth_library import REFERENCE_DATASETS
+from celluniverse_napari_app.annotations.ground_truth_library import REFERENCE_DATASETS
 
 
 class Settings:
@@ -155,15 +155,15 @@ class GTSaveRootsTests(unittest.TestCase):
 
     def test_frozen_windows_library_is_read_only(self):
         library = self.folder("frozen/resources/ground_truth")
-        with patch("celluniverse_napari_app.gt_save_roots.reference_root", return_value=library), \
-                patch("celluniverse_napari_app.gt_save_roots.sys.frozen", True, create=True):
+        with patch("celluniverse_napari_app.annotations.gt_save_roots.reference_root", return_value=library), \
+                patch("celluniverse_napari_app.annotations.gt_save_roots.sys.frozen", True, create=True):
             with self.assertRaisesRegex(RootResolutionError, "read-only"):
                 normalize_root(library)
 
     def test_source_library_is_writable_when_explicitly_selected(self):
         library = self.folder("checkout/resources/ground_truth")
-        with patch("celluniverse_napari_app.gt_save_roots.reference_root", return_value=library), \
-                patch("celluniverse_napari_app.gt_save_roots.sys.frozen", False, create=True):
+        with patch("celluniverse_napari_app.annotations.gt_save_roots.reference_root", return_value=library), \
+                patch("celluniverse_napari_app.annotations.gt_save_roots.sys.frozen", False, create=True):
             self.assertEqual(store_roots(self.settings, [library.parent]), (library,))
 
     def test_ambiguous_existing_dataset_folders_require_manual_mapping(self):

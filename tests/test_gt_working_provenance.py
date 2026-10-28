@@ -74,14 +74,14 @@ class GTWorkingProvenanceTests(unittest.TestCase):
 
     def test_two_and_four_panes_draw_and_select_mixed_sources(self):
         from test_synced_review import MemoryStore, stub_renderer
-        from celluniverse_napari_app.synced_review import SynchronizedReviewWindow
+        from celluniverse_napari_app.editor.synced_review import SynchronizedReviewWindow
 
         _source, auto = self.import_gt_and_detection()
         e = self.editor
         gt = e._sequence_editable_cells_by_index[0][0]
         e.set_sequence_index(0)
         e._sequence_store = MemoryStore(4)
-        with patch("celluniverse_napari_app.synced_review._create_viewer", stub_renderer):
+        with patch("celluniverse_napari_app.editor.synced_review._create_viewer", stub_renderer):
             for count in (2, 4):
                 window = SynchronizedReviewWindow(e, count)
                 try:
@@ -347,7 +347,7 @@ class GTWorkingProvenanceTests(unittest.TestCase):
         fourth_cell.cell_labels = ("Diffused Chromatin",)
         e._mark_initializer_dirty()
         e._save_independent_gt_frame(fourth, 3)
-        from celluniverse_napari_app.initial_state_tool import result_cells_from_csv_for_sequence
+        from celluniverse_napari_app.editor.initial_state_tool import result_cells_from_csv_for_sequence
         saved = result_cells_from_csv_for_sequence(fourth, e.volume_paths, e.z_display_scale())
         self.assertEqual(saved[0][1].x, 13.5)
         self.assertEqual(saved[0][1].cell_labels, ("Diffused Chromatin",))

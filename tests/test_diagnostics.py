@@ -16,7 +16,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from celluniverse_napari_app.diagnostics import (
+from celluniverse_napari_app.diagnostics.diagnostics import (
     DiagnosticCell,
     DiagnosticNote,
     DiagnosticReport,
@@ -133,7 +133,7 @@ class DiagnosticModeTests(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
 
     def make_editor(self):
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             InitialStateBuilder,
             ManualCell,
         )
@@ -233,7 +233,7 @@ class LabelDialogTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def test_save_stays_disabled_until_something_is_written(self) -> None:
-        from celluniverse_napari_app.diagnostic_dialog import DiagnosticLabelDialog
+        from celluniverse_napari_app.diagnostics.diagnostic_dialog import DiagnosticLabelDialog
 
         dialog = DiagnosticLabelDialog(["cell_1  ·  x 1.0  y 2.0  z 3.0"])
         try:
@@ -245,7 +245,7 @@ class LabelDialogTests(unittest.TestCase):
             dialog.deleteLater()
 
     def test_presets_append_rather_than_overwrite(self) -> None:
-        from celluniverse_napari_app.diagnostic_dialog import DiagnosticLabelDialog
+        from celluniverse_napari_app.diagnostics.diagnostic_dialog import DiagnosticLabelDialog
 
         dialog = DiagnosticLabelDialog([], initial_text="already typed")
         try:
@@ -283,7 +283,7 @@ class DiagnosticPickTests(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
 
     def make_editor(self):
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             InitialStateBuilder,
             ManualCell,
         )
@@ -453,7 +453,7 @@ class QtCanvasPickTests(unittest.TestCase):
     def make_editor(self, *, ndisplay=3, cursor=(35.0, 30.0, 60.0), direction=None):
         from types import SimpleNamespace
 
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             InitialStateBuilder,
             ManualCell,
         )
@@ -619,7 +619,7 @@ class ReportsInGeneratedFilesTests(unittest.TestCase):
         return save_report(report)
 
     def test_a_saved_report_shows_up_as_a_generated_file(self) -> None:
-        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+        from celluniverse_napari_app.runtime.output_storage import scan_diagnostic_reports
 
         target = self.save_one()
         records = scan_diagnostic_reports()
@@ -635,13 +635,13 @@ class ReportsInGeneratedFilesTests(unittest.TestCase):
         self.assertGreater(record.size_bytes, 0)
 
     def test_one_label_is_not_pluralised(self) -> None:
-        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+        from celluniverse_napari_app.runtime.output_storage import scan_diagnostic_reports
 
         self.save_one(notes=1)
         self.assertIn("1 label", scan_diagnostic_reports()[0].output_type)
 
     def test_reports_for_several_frames_are_listed_separately(self) -> None:
-        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+        from celluniverse_napari_app.runtime.output_storage import scan_diagnostic_reports
 
         self.save_one(frame=7)
         self.save_one(frame=23)
@@ -651,7 +651,7 @@ class ReportsInGeneratedFilesTests(unittest.TestCase):
     def test_an_unreadable_report_is_listed_rather_than_dropped(self) -> None:
         """A corrupt file must still be visible so it can be deleted."""
 
-        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+        from celluniverse_napari_app.runtime.output_storage import scan_diagnostic_reports
 
         Path(self.temp_dir.name, "broken.json").write_text("{not json", encoding="utf-8")
         records = scan_diagnostic_reports()
@@ -659,12 +659,12 @@ class ReportsInGeneratedFilesTests(unittest.TestCase):
         self.assertEqual(records[0].output_type, "diagnostic")
 
     def test_no_reports_yet_is_not_an_error(self) -> None:
-        from celluniverse_napari_app.output_storage import scan_diagnostic_reports
+        from celluniverse_napari_app.runtime.output_storage import scan_diagnostic_reports
 
         self.assertEqual(scan_diagnostic_reports(), [])
 
     def test_deleting_a_report_removes_the_file(self) -> None:
-        from celluniverse_napari_app.output_storage import (
+        from celluniverse_napari_app.runtime.output_storage import (
             delete_stored_output,
             scan_diagnostic_reports,
         )
@@ -694,7 +694,7 @@ class LabelManagerTests(unittest.TestCase):
         ]
 
     def manager(self, **kwargs):
-        from celluniverse_napari_app.diagnostic_dialog import DiagnosticLabelManager
+        from celluniverse_napari_app.diagnostics.diagnostic_dialog import DiagnosticLabelManager
 
         dialog = DiagnosticLabelManager(self.notes(), parent=None, **kwargs)
         self.addCleanup(dialog.deleteLater)
@@ -702,7 +702,7 @@ class LabelManagerTests(unittest.TestCase):
 
     def test_editing_text_never_touches_the_originals(self) -> None:
         source = self.notes()
-        from celluniverse_napari_app.diagnostic_dialog import DiagnosticLabelManager
+        from celluniverse_napari_app.diagnostics.diagnostic_dialog import DiagnosticLabelManager
 
         dialog = DiagnosticLabelManager(source, parent=None)
         try:
@@ -764,14 +764,14 @@ class LabelManagerTests(unittest.TestCase):
 
 class NoteColorTests(unittest.TestCase):
     def test_colors_are_stable_and_cycle(self) -> None:
-        from celluniverse_napari_app.diagnostics import NOTE_COLORS, note_color
+        from celluniverse_napari_app.diagnostics.diagnostics import NOTE_COLORS, note_color
 
         self.assertEqual(note_color(0), note_color(0))
         self.assertNotEqual(note_color(0), note_color(1))
         self.assertEqual(note_color(len(NOTE_COLORS)), note_color(0))
 
     def test_every_color_is_a_hex_string(self) -> None:
-        from celluniverse_napari_app.diagnostics import NOTE_COLORS
+        from celluniverse_napari_app.diagnostics.diagnostics import NOTE_COLORS
 
         for value in NOTE_COLORS:
             self.assertRegex(value, r"^#[0-9A-Fa-f]{6}$")
@@ -794,7 +794,7 @@ class ImportAndOverwriteTests(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
 
     def make_editor(self):
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             InitialStateBuilder,
             ManualCell,
         )
@@ -837,7 +837,7 @@ class ImportAndOverwriteTests(unittest.TestCase):
         return save_report(DiagnosticReport(**values))
 
     def test_notes_survive_a_round_trip_through_the_file(self) -> None:
-        from celluniverse_napari_app.diagnostics import notes_from_payload
+        from celluniverse_napari_app.diagnostics.diagnostics import notes_from_payload
 
         target = self.saved_report()
         notes = notes_from_payload(load_report(target))
@@ -848,7 +848,7 @@ class ImportAndOverwriteTests(unittest.TestCase):
         self.assertAlmostEqual(notes[0].cells[0].x, 20.0)
 
     def test_a_malformed_report_yields_no_notes_rather_than_raising(self) -> None:
-        from celluniverse_napari_app.diagnostics import notes_from_payload
+        from celluniverse_napari_app.diagnostics.diagnostics import notes_from_payload
 
         self.assertEqual(notes_from_payload({"notes": [None, "junk", {}]})[0].cells, [])
         self.assertEqual(notes_from_payload({}), [])
@@ -879,7 +879,7 @@ class ImportAndOverwriteTests(unittest.TestCase):
         self.assertTrue(written.name.endswith(".json"))
 
     def test_cell_numbers_read_the_way_a_model_refers_to_them(self) -> None:
-        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+        from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
 
         short = InitialStateBuilder._short_cell_number
         self.assertEqual(short("t004_cell_029"), "29")
@@ -901,7 +901,7 @@ class NumberAndColourTests(unittest.TestCase):
     def make_editor(self, *, with_cells: bool):
         from types import SimpleNamespace
 
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             InitialStateBuilder,
             ManualCell,
         )
@@ -992,7 +992,7 @@ class NumberAndColourTests(unittest.TestCase):
     def test_palette_avoids_every_viridis_hue(self) -> None:
         """Viridis is purple, blue, teal, green, yellow. Stay out of all of it."""
 
-        from celluniverse_napari_app.diagnostics import NOTE_COLORS
+        from celluniverse_napari_app.diagnostics.diagnostics import NOTE_COLORS
 
         for value in NOTE_COLORS:
             colour = QtGui.QColor(value)
@@ -1005,7 +1005,7 @@ class NumberAndColourTests(unittest.TestCase):
             )
 
     def test_neighbouring_labels_never_share_a_colour(self) -> None:
-        from celluniverse_napari_app.diagnostics import NOTE_COLORS, note_color
+        from celluniverse_napari_app.diagnostics.diagnostics import NOTE_COLORS, note_color
 
         for index in range(len(NOTE_COLORS) * 2):
             self.assertNotEqual(note_color(index), note_color(index + 1))
@@ -1029,7 +1029,7 @@ class MultiFileImportTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def make_editor(self):
-        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+        from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
 
         settings = QtCore.QSettings(str(self.root / "s.ini"), QtCore.QSettings.IniFormat)
         editor = InitialStateBuilder(settings=settings, workspace_id="multi")
@@ -1105,7 +1105,7 @@ class MultiFileImportTests(unittest.TestCase):
         self.assertEqual(editor._diagnostic_report_path, report)
 
     def test_report_saves_every_detection_and_points_at_the_mask(self) -> None:
-        from celluniverse_napari_app.initial_state_tool import ManualCell
+        from celluniverse_napari_app.editor.initial_state_tool import ManualCell
 
         editor = self.make_editor()
         editor.cells = [
@@ -1145,7 +1145,7 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
     def make_editor(self):
         from types import SimpleNamespace
 
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             DIAGNOSTIC_LABELLED_LAYER_NAME,
             InitialStateBuilder,
             ManualCell,
@@ -1292,7 +1292,7 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
         self.assertEqual(len(captured["kwargs"]["vertex_colors"]), len(vertices))
 
     def test_the_unit_sphere_is_actually_a_sphere(self) -> None:
-        from celluniverse_napari_app.initial_state_tool import unit_sphere_mesh
+        from celluniverse_napari_app.editor.initial_state_tool import unit_sphere_mesh
 
         verts, faces = unit_sphere_mesh(2)
         radii = np.linalg.norm(verts, axis=1)
@@ -1327,7 +1327,7 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
 
         from types import SimpleNamespace
 
-        from celluniverse_napari_app.initial_state_tool import (
+        from celluniverse_napari_app.editor.initial_state_tool import (
             GALLERY_CELLS_CENTER_LAYER_NAME,
             MANUAL_CENTER_LAYER_NAME,
         )
@@ -1410,7 +1410,7 @@ class DiagnosticDisplayRowTests(unittest.TestCase):
         self.assertAlmostEqual(editor._diagnostic_center_opacity, 0.5, places=3)
 
     def test_padding_zero_is_dropped_from_the_number(self) -> None:
-        from celluniverse_napari_app.initial_state_tool import InitialStateBuilder
+        from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
 
         short = InitialStateBuilder._short_cell_number
         self.assertEqual(short("t004_cell_003"), "03")

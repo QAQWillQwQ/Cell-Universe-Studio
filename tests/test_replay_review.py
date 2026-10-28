@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from test_hayes_replay import trace_folder, geometry, event
-from celluniverse_napari_app.hayes_replay import TraceIndex
-from celluniverse_napari_app.replay_review import GTReview, COLORS
+from celluniverse_napari_app.replay.hayes_replay import TraceIndex
+from celluniverse_napari_app.replay.replay_review import GTReview, COLORS
 
 
 class ReviewTests(unittest.TestCase):
