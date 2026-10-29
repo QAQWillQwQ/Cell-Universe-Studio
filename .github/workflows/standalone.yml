@@ -12,6 +12,7 @@ on:
     paths:
       - "packaging/**"
       - "scripts/package_studio.py"
+      - "scripts/setup_standalone.py"
       - "scripts/prepare_platform_presets.py"
       - "scripts/verify_packaged_detection.py"
       - "scripts/native_portability_smoke.py"
@@ -19,8 +20,8 @@ on:
       - "*Windows.cmd"
       - "tests/test_windows_build.py"
       - "scripts/sync_reference_gt.py"
-      - "src/celluniverse_napari_app/ground_truth_library.py"
-      - "src/celluniverse_napari_app/resources/ground_truth/**"
+      - "src/celluniverse_napari_app/**"
+      - "tests/test_standalone_resources.py"
       - "tests/test_reference_gt_library.py"
       - "tests/test_windows_distribution.py"
       - "native/**"
@@ -47,6 +48,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install PyYAML pytest
+      - run: python -B scripts/setup_standalone.py --resources-only --require-tracked
+      - run: python -B -m unittest discover -s tests -p test_standalone_resources.py -v
       - run: python -B -m unittest discover -s tests -p test_standalone_packaging.py -v
       - run: python -B -m unittest discover -s tests -p test_windows_distribution.py -v
       - run: python -B -m unittest discover -s tests -p test_windows_build.py -v
@@ -164,7 +167,7 @@ jobs:
           import os, subprocess, sys
           from pathlib import Path
           command = [sys.executable, "packaging/windows/verify_candidate.py",
-              "--bundle", "output/standalone/dist/Cell Genesis Studio",
+              "--bundle", "output/standalone/dist/Cell Universe Studio",
               "--candidate-relative", os.environ["WINDOWS_PLATFORM_RELATIVE"],
               "--output", "output/windows-runtime-probe"]
           requested = os.environ.get("ACCEPTANCE_MANIFEST", "").strip()

@@ -1,14 +1,14 @@
 {
   "schema": "studio_reference_gt_v1",
   "source_directory_name": "Cell_Datasets_Ground_Truth",
-  "note": "Reference GT annotations only, including unfinished drafts. Algorithm metrics, diagnostics, change logs, tuning YAML and code are excluded.",
-  "csv_files": 238,
-  "csv_bytes": 6236788,
+  "note": "Reference annotation snapshots only, including unfinished drafts and unverified lineage candidates. Reference is an inventory status, not scientific validation; original NeedsReview and Predicted names are preserved. Algorithm metrics, diagnostics, change logs, tuning YAML and code are excluded.",
+  "csv_files": 249,
+  "csv_bytes": 9648980,
   "unfinished_csv_files": 4,
   "providers": {
     "A549 lung cancer": 1,
     "C.elegan_Developing_Embryo": 78,
-    "Dr.Pavac's Datasets": 156,
+    "Dr.Pavac's Datasets": 167,
     "Drosophila embryo": 1,
     "HL60": 2
   },
@@ -776,9 +776,57 @@
       "status": "reference"
     },
     {
-      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/35 pos1.csv",
-      "sha256": "4b905a1935d3885008773cd2fe7dceebc939507bc30cf8d8474dc33c7e79c5bd",
-      "bytes": 8815,
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/31_26cells pos1 10232026.1229.csv",
+      "sha256": "511e4d3be935dc4671bb651cf846ce2a77f94381f2ad5c69b172ad2a45b92a34",
+      "bytes": 10308,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/32_26cells pos1 10232026.1632.csv",
+      "sha256": "62fa6321ce12af2078b77d7d085ef4cc3c2c183c0f0435380d76fea0a53078b3",
+      "bytes": 10259,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/33_27cells pos1 10242026.2310.csv",
+      "sha256": "730a56e8a996eb5223d6a97cb95f8603e941babb9fcb6c3fd6619ff0d45aaf28",
+      "bytes": 10659,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/34_27cells pos1 10242026.2317.csv",
+      "sha256": "a1d7980c09545ad3fc6e5f603ecef9e2dee7a6d9d4cc6192ef1662f7342dbfa3",
+      "bytes": 10687,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/35_27cells pos1 10252026.1259.csv",
+      "sha256": "37ce359f95b5b2f49ddc3f8250309987e33fa109c1c7c886717449aab748c7d9",
+      "bytes": 24029,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/36_28cells pos1 10242026.2334.csv",
+      "sha256": "106cd2604964294a45d58fd4472637077162975118d6dbfee5fc3201d5d97697",
+      "bytes": 11058,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/37_29cells pos1 10242026.2349.csv",
+      "sha256": "ae0316f5acb9cad3a1d49ad6ebdd80f50893d49b71db6202578fb20cf8d0ed7a",
+      "bytes": 11458,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/38_29cells pos1 10242026.2359.csv",
+      "sha256": "4ebd7bfa1632b01739e721779801332cb2348a8fd613392453b87b77b13cca69",
+      "bytes": 11452,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/39_29cells pos1 10252026.0004.csv",
+      "sha256": "8b4d5de6fff78a51cd3fe8b705c3842284ba64c976bab33375e09460c8623df8",
+      "bytes": 11460,
       "status": "reference"
     },
     {
@@ -788,15 +836,39 @@
       "status": "reference"
     },
     {
-      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/40 pos1.csv",
-      "sha256": "023c7ee0352baa32e105b486f69767c4f8676fa32a3945633e0e57de1013f972",
-      "bytes": 9457,
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/40_29cells pos1 10252026.0055.csv",
+      "sha256": "03add62537d3a96288923215356aa52a5b012a510928e57052539e426a26c2b7",
+      "bytes": 25298,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/41_29cells pos1 10252026.1747.csv",
+      "sha256": "9527766ecb9bbf143252fd53dd94b19075ae3ec8b6cd044d9608dd34d55e67d3",
+      "bytes": 28332,
       "status": "reference"
     },
     {
       "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/4_pos1.csv",
       "sha256": "ce9ef8f74545794a52f6791a9bcb67164ca14bc667c366e1371e1a86421380a1",
       "bytes": 3690,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/50.csv",
+      "sha256": "4958c55c2b6dee9fece296666017481e8e7772b327e47ff0cdea21fb23f3721a",
+      "bytes": 14191,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/55.csv",
+      "sha256": "71461c875aec835caf4f968ced7e6e3ab3e981c01f02215314153faa1b04b951",
+      "bytes": 15592,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/57.csv",
+      "sha256": "5b22db6e26cf2586d4d16371a038bf597c948e5596198488ef017e6c281ddc7d",
+      "bytes": 15305,
       "status": "reference"
     },
     {
@@ -836,22 +908,10 @@
       "status": "reference"
     },
     {
-      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/Initial_050.csv",
-      "sha256": "4958c55c2b6dee9fece296666017481e8e7772b327e47ff0cdea21fb23f3721a",
-      "bytes": 14191,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/Initial_055.csv",
-      "sha256": "71461c875aec835caf4f968ced7e6e3ab3e981c01f02215314153faa1b04b951",
-      "bytes": 15592,
-      "status": "reference"
-    },
-    {
-      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/Initial_057.csv",
-      "sha256": "5b22db6e26cf2586d4d16371a038bf597c948e5596198488ef017e6c281ddc7d",
-      "bytes": 15305,
-      "status": "reference"
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/Pos1_f1_40_PredictedLineage_20261025.csv",
+      "sha256": "9ea45e1ddef8460547742dc6c87a216a94799fe7b21f6ad7f8bcead76cd785fc",
+      "bytes": 1099798,
+      "status": "candidate"
     },
     {
       "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/Unfinished/149_Yiding⚠️Unfinished_07292026.2240.csv",
@@ -872,16 +932,22 @@
       "status": "unfinished"
     },
     {
-      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/✅1~4_pos1.csv",
-      "sha256": "671a90eae27ad6cbbf80249a85af1ce787ea79f02e12943cd285b29e991103d0",
-      "bytes": 32368,
-      "status": "reference"
-    },
-    {
       "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~15✅pos1_Lineage.csv",
       "sha256": "c53ebf604986b728939d2cec3ae607a02e59ea8af40ec69010188824729a2893",
       "bytes": 156944,
       "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~32✅pos1_Lineage_10252026.1711.csv",
+      "sha256": "1b03e6ebc0351f0be282a6f3d9be3657f273e2c55e2de9d9aa4894d04e5f5b94",
+      "bytes": 791775,
+      "status": "reference"
+    },
+    {
+      "path": "Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~41⚠️Pos1_Lineage_NeedsReview_20261025.180744.csv",
+      "sha256": "9c826a002ba22b58625d4e13804a8185e778d72da352b721e9b6d4b5de4a165c",
+      "bytes": 1406259,
+      "status": "candidate"
     },
     {
       "path": "Dr.Pavac's Datasets/Pos2/10_9cells_0div_10022026.2033.csv",
@@ -1441,5 +1507,6 @@
       "bytes": 684,
       "status": "reference"
     }
-  ]
+  ],
+  "candidate_csv_files": 2
 }

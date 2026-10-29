@@ -48,15 +48,21 @@ def saved_profile(settings, source, *, pos0=False):
 
 class ReplayDisplay:
     def __init__(self, replay, settings=None):
-        # Import lazily: Initializer already uses Hayes from a lazy callback.
-        from ..editor.initial_state_tool import (
-            ViewerHostFrame, DatasetGammaSlider, DatasetContrastRangeSlider,
+        # Controls have no dependency on the editable workspace. Import the
+        # remaining editor defaults lazily to preserve the existing startup path.
+        from ..ui.value_controls import (
+            DatasetGammaSlider, DatasetContrastRangeSlider,
             MeasuredIntegerSlider, LiquidDisplayToggle, DisplayColorSwatchButton,
+        )
+        from ..ui.viewer_controls import (
+            ViewerHostFrame,
             CameraViewToolButton, OverlayVisibilityButton, DiagnosticModeToolButton,
             NapariToolsButton, FullscreenToolButton, NewViewerToolButton,
+        )
+        from ..ui.native_glass import prepare_canvas_overlay
+        from ..editor.initial_state_tool import (
             DEFAULT_ELLIPSOID_OPACITY, DEFAULT_ELLIPSOID_SHELL_WIDTH,
             DEFAULT_CENTER_POINT_SIZE, COLORMAP_OPTIONS,
-            prepare_canvas_overlay,
         )
         self.replay = replay
         self.settings = settings if settings is not None else QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")

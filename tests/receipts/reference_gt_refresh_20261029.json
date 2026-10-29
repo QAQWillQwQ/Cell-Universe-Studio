@@ -1,0 +1,77 @@
+{
+  "schema": "studio_reference_refresh_v1",
+  "date": "2026-10-29",
+  "source": "CellUniverse/C++/config/Cell_Datasets_Ground_Truth",
+  "source_csv_untouched": 266,
+  "gt_csv_files": 249,
+  "gt_csv_bytes": 9648980,
+  "unfinished_csv_files": 4,
+  "unverified_lineage_candidates": [
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/Pos1_f1_40_PredictedLineage_20261025.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~41⚠️Pos1_Lineage_NeedsReview_20261025.180744.csv"
+  ],
+  "added": [
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/31_26cells pos1 10232026.1229.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/32_26cells pos1 10232026.1632.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/33_27cells pos1 10242026.2310.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/34_27cells pos1 10242026.2317.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/35_27cells pos1 10252026.1259.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/36_28cells pos1 10242026.2334.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/37_29cells pos1 10242026.2349.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/38_29cells pos1 10242026.2359.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/39_29cells pos1 10252026.0004.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/40_29cells pos1 10252026.0055.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/41_29cells pos1 10252026.1747.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/50.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/55.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/57.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/Pos1_f1_40_PredictedLineage_20261025.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~32✅pos1_Lineage_10252026.1711.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~41⚠️Pos1_Lineage_NeedsReview_20261025.180744.csv"
+  ],
+  "retired": [
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/35 pos1.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/40 pos1.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/Initial_050.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/Initial_055.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/Initial_057.csv",
+    "Dr.Pavac's Datasets/Pos1/Human_Annotation/✅1~4_pos1.csv"
+  ],
+  "changed_same_name": [],
+  "excluded_diagnostics": 17,
+  "exact_gt_match": true,
+  "archive": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_onboarding_20261029/gt_sync/retired_reference_gt.zip",
+  "archive_sha256": "0f3bf37d3ceafb9a7b1aa8267f4c060798819cb4baf6bffff522fb241caf1c97",
+  "restore": "Extract retired_reference_gt.zip into a separate folder; see RESTORE.txt. Prior copies also remain in Studio git history.",
+  "manifest_sha256": "a133607b160294128ae4c727d2090cf0ec449f4bf883a555786a3d25b2677932",
+  "validation_seconds": 2.10504737500014,
+  "focused_tests": {
+    "passed": 31,
+    "seconds_reported_by_pytest": 2.49,
+    "followup_passed": 6,
+    "followup_seconds_reported_by_pytest": 0.36,
+    "note": "Initial 31 cases; 6 focused cases rerun after adding case-only rename protection and capturing expected destination bytes before refresh.",
+    "candidate_followup": {
+      "passed": 72,
+      "skipped": 1,
+      "seconds_reported_by_pytest": 8.92,
+      "collection_retry_seconds": 0.12,
+      "start_unix": null,
+      "end_unix": null,
+      "timing_note": "Exact UNIX boundaries were not captured. Test runs were sequential; durations are pytest wall time. One initial collection attempt needed tests added to PYTHONPATH. One skip is T9 POSIX permission support."
+    }
+  },
+  "candidate_csv_files": 2,
+  "candidate_status": "NeedsReview and Predicted files are candidate, kept for explicit review, excluded from finished reference counts. Unfinished folders remain unfinished.",
+  "candidate_source_metadata": {
+    "predicted_lineage": {
+      "rows": 746,
+      "not_reviewed": 746
+    },
+    "needs_review_lineage": {
+      "rows": 774,
+      "not_reviewed": 597,
+      "unmarked_existing_prefix_rows": 177
+    }
+  }
+}

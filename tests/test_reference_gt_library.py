@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from celluniverse_napari_app.annotations import ground_truth_library as library
@@ -59,6 +60,14 @@ class BundledReferenceTests(unittest.TestCase):
         self.assertIs(verified['passed'], True)
         self.assertEqual(verified['csv_files'], len(records))
         self.assertEqual(verified['unfinished_csv_files'], len(drafts))
+
+    def test_candidate_manifest_status_is_not_promoted_to_reference(self):
+        records = library.manifest()['files']
+        candidates = {record['path'] for record in records if record['status'] == 'candidate'}
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual(candidates, {record['path'] for record in records
+                                     if sync._audit.annotation_status(Path(record['path'])) == 'candidate'})
+        self.assertEqual(library.manifest()['candidate_csv_files'], 2)
 
     def test_pavac_provider_and_position_are_both_required(self):
         for number in range(9):
@@ -174,6 +183,79 @@ class ReferenceCopyTests(unittest.TestCase):
         self.assertEqual(old.read_bytes(), b'keep old data')
         self.assertFalse((self.destination / 'a-new.csv').exists())
 
+    def test_copy_distinguishes_candidates_and_unfinished_work(self):
+        data = b'file,x,y,z\nt001.tif,1,2,3\n'
+        self.write('Dataset/1_NeedsReview.csv', data)
+        self.write('Dataset/1_PredictedLineage.csv', data)
+        self.write('Dataset/Unfinished/1_Predicted.csv', data)
+        report = sync.copy_library(self.source, self.destination)
+        self.assertEqual(report['candidate_csv_files'], 2)
+        self.assertEqual(report['unfinished_csv_files'], 1)
+        self.assertEqual(library.verify_library(self.destination)['candidate_csv_files'], 2)
+
+    def test_refresh_archives_retired_and_changed_managed_gt_before_update(self):
+        retired = self.write('Dataset/old.csv', b'file,x,y,z\nt001.tif,1,2,3\n')
+        changed = self.write('Dataset/edit.csv', b'file,x,y,z\nt002.tif,4,5,6\n')
+        sync.copy_library(self.source, self.destination)
+        originals = {p.relative_to(self.source).as_posix(): p.read_bytes() for p in (retired, changed)}
+        retired.unlink()
+        changed.write_bytes(b'file,x,y,z\nt002.tif,7,8,9\n')
+        new = self.write('Dataset/f1_3_NeedsReview.csv', b'file,x,y,z\nt003.tif,1,2,3\n')
+        archive = self.root / 'history/previous.zip'
+        report = sync.copy_library(self.source, self.destination, refresh=True, archive=archive)
+        self.assertEqual(report['csv_files'], 2)
+        self.assertFalse((self.destination / 'Dataset/old.csv').exists())
+        self.assertEqual((self.destination / 'Dataset/edit.csv').read_bytes(), changed.read_bytes())
+        self.assertEqual((self.destination / new.relative_to(self.source)).read_bytes(), new.read_bytes())
+        with zipfile.ZipFile(archive) as saved:
+            for name, data in originals.items():
+                self.assertEqual(saved.read(name), data)
+            self.assertIn('RESTORE.txt', saved.namelist())
+        self.assertTrue(library.verify_library(self.destination)['passed'])
+
+    def test_refresh_refuses_to_retire_locally_edited_or_unmanaged_gt(self):
+        source = self.write('old.csv', b'file,x,y,z\nt001.tif,1,2,3\n')
+        sync.copy_library(self.source, self.destination)
+        source.unlink()
+        self.write('new.csv', b'file,x,y,z\nt002.tif,1,2,3\n')
+        old = self.destination / 'old.csv'
+        old.write_bytes(b'file,x,y,z\nt001.tif,9,8,7\n')
+        with self.assertRaisesRegex(ValueError, 'edited snapshot'):
+            sync.copy_library(self.source, self.destination, refresh=True, archive=self.root / 'history.zip')
+        self.assertFalse((self.root / 'history.zip').exists())
+        self.assertFalse((self.destination / 'new.csv').exists())
+        self.assertIn(b'9,8,7', old.read_bytes())
+
+    def test_default_sync_cannot_drop_retired_gt_from_manifest(self):
+        source = self.write('old.csv', b'file,x,y,z\nt001.tif,1,2,3\n')
+        sync.copy_library(self.source, self.destination)
+        manifest = (self.destination / 'manifest.json').read_bytes()
+        source.unlink()
+        self.write('new.csv', b'file,x,y,z\nt002.tif,1,2,3\n')
+        with self.assertRaisesRegex(ValueError, '--refresh --archive'):
+            sync.copy_library(self.source, self.destination)
+        self.assertEqual((self.destination / 'manifest.json').read_bytes(), manifest)
+        self.assertTrue((self.destination / 'old.csv').exists())
+        self.assertFalse((self.destination / 'new.csv').exists())
+
+    def test_case_only_rename_is_refused_before_removing_old_copy(self):
+        source = self.write('old.csv', b'file,x,y,z\nt001.tif,1,2,3\n')
+        sync.copy_library(self.source, self.destination)
+        source.rename(self.source / 'OLD.csv')
+        with self.assertRaisesRegex(ValueError, 'Case-only'):
+            sync.copy_library(self.source, self.destination, refresh=True, archive=self.root / 'history.zip')
+        self.assertTrue((self.destination / 'old.csv').exists())
+        self.assertFalse((self.root / 'history.zip').exists())
+
+    def test_refresh_needs_archive_outside_both_libraries(self):
+        source = self.write('one.csv', b'file,x,y,z\nt001.tif,1,2,3\n')
+        sync.copy_library(self.source, self.destination)
+        source.write_bytes(b'file,x,y,z\nt001.tif,9,8,7\n')
+        for archive in (None, self.source / 'history.zip', self.destination / 'history.zip'):
+            with self.subTest(archive=archive), self.assertRaises(ValueError):
+                sync.copy_library(self.source, self.destination, refresh=True, archive=archive)
+        self.assertEqual((self.destination / 'one.csv').read_bytes(), b'file,x,y,z\nt001.tif,1,2,3\n')
+
     def test_migration_ignores_metrics_even_when_they_have_xyz_columns(self):
         self.write('Dataset/1.csv', b'file,x,y,z\nt001.tif,1,2,3\n')
         self.write('Dataset/reports/frame_metrics.csv', b'frame,prediction_csv,detected,matched,miss\n1,output.csv,2,1,1\n')
@@ -286,7 +368,7 @@ class ReferenceCopyTests(unittest.TestCase):
         document = json.loads(manifest.read_text(encoding='utf-8'))
         document['files'][0]['status'] = 'reference'
         manifest.write_text(json.dumps(document), encoding='utf-8')
-        with self.assertRaisesRegex(ValueError, 'status differs from its directory'):
+        with self.assertRaisesRegex(ValueError, 'status differs from its review markers'):
             library.verify_library(self.destination)
 
 

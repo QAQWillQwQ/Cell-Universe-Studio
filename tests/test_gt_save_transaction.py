@@ -177,6 +177,18 @@ class SaveTransactionTests(unittest.TestCase):
         self.assertEqual(data["unfinished_csv_files"], 1)
         self.assertEqual(data["files"][0]["sha256"], hashlib.sha256(b"csv").hexdigest())
 
+    def test_manifest_save_preserves_candidate_status(self):
+        root, manifest_path = self.manifest()
+        candidate = root / 'Pavac/Pos1/f1_40_PredictedLineage.csv'
+        unfinished = root / 'Pavac/Pos1/Unfinished/f40.csv'
+        transaction.save_files({candidate: b'prediction', unfinished: b'draft'}, manifest_roots=(root,))
+        transaction.save_files({self.one: b'other save'}, manifest_roots=(root,))
+        report = verify_library(root)
+        self.assertEqual(report['candidate_csv_files'], 1)
+        self.assertEqual(report['unfinished_csv_files'], 1)
+        statuses = {item['path']: item['status'] for item in json.loads(manifest_path.read_bytes())['files']}
+        self.assertEqual(statuses[candidate.relative_to(root).as_posix()], 'candidate')
+
     def test_manifest_failure_rolls_back_both_csvs_and_keeps_manifest(self):
         root, manifest_path = self.manifest()
         old = manifest_path.read_bytes()

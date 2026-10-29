@@ -24,12 +24,15 @@ The reference snapshot lives inside the Studio package at:
 src/celluniverse_napari_app/resources/ground_truth/
 ```
 
-The audited snapshot contains **238 GT CSV files (6,236,788 bytes)** copied byte for byte
+The 2026-10-29 snapshot contains **249 annotation CSV files (9,648,980 bytes)** copied byte for byte
 from the selected `Cell_Datasets_Ground_Truth` tree, with a SHA256 manifest.
 Future explicit saves to a source library update this manifest and its totals.
 Original relative provider/position folders, Unicode names, labels, geometry,
 lineage columns, CSV precision and genuine annotation backups
-are preserved. The source library was not moved or deleted. Experimental YAML,
+are preserved. The source library was not moved or deleted. This refresh added 17 source files and
+retired six outdated snapshot names after archiving and checking their exact bytes;
+all 266 source CSVs (249 annotations plus 17 diagnostics) retained their hashes.
+See [refresh receipt](tests/receipts/reference_gt_refresh_20261029.json). Experimental YAML,
 algorithm code, caches and tuning executables were not copied into this library.
 The algorithm source/model package is separate and keeps its original pins.
 
@@ -59,13 +62,22 @@ On a frame with existing annotations, click the GT badge to import or compare
 versions. Imported references still allow manual editing and sync lineage work.
 Choose the correct dataset identity before relying on a frame notice.
 
-### Unfinished work
+### Unfinished work and lineage candidates
 
 All four unfinished source CSVs are included: Pavac Pos0 f107 and Pos1
 f92, f93 and f149. A frame with only unfinished work shows an amber
 **Unfinished GT Available** badge and resume guidance, not a completed-frame
-claim. Mixed references show separate reference/unfinished counts. Import menu
-entries identify both unfinished work and built-in origin.
+claim. The snapshot also preserves `Pos1_f1_40_PredictedLineage_20261025.csv`
+and `f1~41...Lineage_NeedsReview...csv` as unverified candidate files, with original
+filenames and CSV contents unchanged. Their presence is not an accuracy claim;
+review their lineage in synchronized 3D views before accepting it. Their manifest
+status is `candidate`, excluded from the finished reference count. The amber
+**Needs review** badge and import menu identify these files; users can still open
+them explicitly for editing. A candidate inside an Unfinished folder stays
+unfinished. Mixed notices show separate reference, unfinished and candidate
+counts. `reference` means an unmarked source annotation snapshot; copying a file
+does not verify its scientific accuracy. Gallery auto detection only associates
+label TIFF or GEFF sources; it does not silently import these CSV candidates.
 
 Folder discovery and CSV parsing run in the background with file signature
 caches. Moving the timeline reads the in-memory frame index; it does not read
@@ -131,10 +143,24 @@ CSV, including hidden historical backup folders. Packaging compares all CSV
 hashes and the exact manifest against source; an incomplete bundle fails instead
 of being presented as ready. Windows Git does not convert reference CSV bytes.
 
-`scripts/sync_reference_gt.py --source <selected-library>` performs an explicit,
-non-destructive CSV-only copy with checks. A differing existing destination is
-refused for review, not silently overwritten. Build scripts never fetch private
-TIFF data or read a second repository to discover missing models or GT.
+`python scripts/sync_reference_gt.py --source <selected-library>` performs an
+explicit CSV-only copy with checks. It refuses changed or retired destination
+files rather than silently losing their manifest entries. To refresh this
+maintained snapshot from an authoritative source, use:
+
+```sh
+python scripts/sync_reference_gt.py --source /path/to/Cell_Datasets_Ground_Truth \
+  --refresh --archive /path/to/history/previous-reference.zip
+```
+
+Choose a new archive path outside both libraries. Refresh replaces or retires
+only old files that still match their existing manifest; locally edited or
+unlisted files require manual review. Before any replacement, the old bytes and
+manifest are archived and their decompressed hashes checked. CSV and manifest
+changes use the editor's checked write transaction, which rolls back ordinary
+write failures. Source files are always read only. `RESTORE.txt` in the archive
+explains how to recover earlier copies. Build scripts never fetch private TIFF
+data or read a second repository to discover missing models or GT.
 
 The personal paths remaining in `paths.py` are existence-checked compatibility
 fallbacks for the original developer's data drive. Missing paths lead to user

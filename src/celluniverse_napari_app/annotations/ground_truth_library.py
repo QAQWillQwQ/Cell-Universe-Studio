@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 
 from .annotation_paths import dataset_directory, position
+from .annotation_status import annotation_status
 
 _REFERENCE_ROOT = RESOURCE_ROOT / 'ground_truth'
 
@@ -64,7 +65,7 @@ def verify_library(root: Path | None = None) -> dict:
     document = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     if document.get("schema") != "studio_reference_gt_v1" or not document.get("files"):
         raise ValueError("Missing reference GT manifest")
-    checked, total_bytes, unfinished_count = set(), 0, 0
+    checked, total_bytes, unfinished_count, candidate_count = set(), 0, 0, 0
     for record in document["files"]:
         relative = Path(record["path"])
         if relative.is_absolute() or ".." in relative.parts or "\\" in record["path"] or ":" in record["path"]:
@@ -78,12 +79,12 @@ def verify_library(root: Path | None = None) -> dict:
                 digest.update(block)
         if digest.hexdigest() != record["sha256"] or path.stat().st_size != record["bytes"]:
             raise ValueError(f"Reference GT file changed or is incomplete: {relative}")
-        unfinished = any(re.search(r"(?:^|[^a-z])(unfinished|incomplete|drafts?)(?:$|[^a-z])", part.casefold())
-                         for part in relative.parts[:-1])
-        if record.get("status") != ("unfinished" if unfinished else "reference"):
-            raise ValueError(f"Reference GT status differs from its directory: {relative}")
+        status = annotation_status(relative)
+        if record.get("status") != status:
+            raise ValueError(f"Reference GT status differs from its review markers: {relative}")
         total_bytes += path.stat().st_size
-        unfinished_count += unfinished
+        unfinished_count += status == "unfinished"
+        candidate_count += status == "candidate"
         if relative.as_posix().casefold() in checked:
             raise ValueError("Duplicate reference GT path")
         checked.add(relative.as_posix().casefold())
@@ -91,12 +92,13 @@ def verify_library(root: Path | None = None) -> dict:
               if p.is_file() and p.suffix.casefold() == ".csv" and not p.name.startswith(".")}
     if actual != checked or len(checked) != document.get("csv_files"):
         raise ValueError("Reference GT file list differs from its manifest")
-    if total_bytes != document.get("csv_bytes") or unfinished_count != document.get("unfinished_csv_files"):
+    if (total_bytes != document.get("csv_bytes") or unfinished_count != document.get("unfinished_csv_files")
+            or candidate_count != document.get("candidate_csv_files", 0)):
         raise ValueError("Reference GT manifest totals do not match its files")
     if any(p.suffix.casefold() in {".yaml", ".yml", ".py"} for p in root.rglob("*") if p.is_file()):
         raise ValueError("Reference GT library must not contain tuning YAML or code")
     return {"passed": True, "csv_files": len(checked), "unfinished_csv_files": document["unfinished_csv_files"],
-            "csv_bytes": document["csv_bytes"]}
+            "candidate_csv_files": candidate_count, "csv_bytes": document["csv_bytes"]}
 
 
 def choices() -> tuple[ReferenceDataset, ...]:

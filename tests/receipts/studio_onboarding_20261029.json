@@ -1,0 +1,253 @@
+{
+  "schema": "studio_onboarding_acceptance_v1",
+  "date": "2026-10-29",
+  "base_commit": "bcf1eed4f206eb054babe28aad4ea90c6e4d0587",
+  "platform": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "macos": "26.5"
+  },
+  "scope": "Source reorganization, reference data refresh, local functional acceptance and verified local App build and installation. No full standalone rebuild, Windows execution or biological accuracy acceptance.",
+  "architecture": {
+    "source_sha256": "eda4f9b7f45a62cfdbd28ef82071660d849fd8e11d8b8d2c0c98a3768c6fbb0d",
+    "modules": {
+      "value_controls": {
+        "symbols": [
+          "_forward_wheel_to_parent_scroll_area",
+          "WheelSafeSpinBox",
+          "WheelSafeDoubleSpinBox",
+          "WheelSafeSlider",
+          "_compact_float_text",
+          "DatasetContrastRangeSlider",
+          "DatasetGammaSlider",
+          "MeasuredIntegerSlider",
+          "LiquidDisplayToggle",
+          "DisplayColorSwatchButton",
+          "WheelSafeComboBox",
+          "ConfigHistoryComboBox",
+          "_collapse_hidden_form_rows"
+        ],
+        "lines_moved": 661,
+        "ast_equal": true
+      },
+      "sequence_controls": {
+        "symbols": [
+          "SequenceStepButton",
+          "SequencePlayButton",
+          "SequenceTimelineSlider",
+          "SliceTimelineSlider"
+        ],
+        "lines_moved": 475,
+        "ast_equal": true
+      },
+      "viewer_controls": {
+        "symbols": [
+          "GuardedHorizontalRow",
+          "CollapsibleSection",
+          "PanelHeightResizeHandle",
+          "ViewerHostFrame",
+          "DimensionModeToolButton",
+          "FullscreenToolButton",
+          "CameraViewToolButton",
+          "NapariToolsButton",
+          "DiagnosticModeToolButton",
+          "OverlayVisibilityButton",
+          "NewViewerToolButton"
+        ],
+        "lines_moved": 674,
+        "ast_equal": true
+      }
+    },
+    "remaining_editor_ast_equal": true,
+    "editor_lines_before": 24995,
+    "editor_lines_after": 23218,
+    "note": "AST comparison covers the pure control extraction. Later GT review-status UI changes are separately tested.",
+    "final_editor_lines": 23225
+  },
+  "algorithm_assets": {
+    "passed": true,
+    "presets": 7,
+    "hash_checks": 242,
+    "tracked_files": 1589,
+    "checkpoint_files": 3,
+    "note": "Code and actual model bytes belong to Studio; no second C++ repository required. Shared Python development dependencies used in this acceptance."
+  },
+  "gt": {
+    "gt_csv_files": 249,
+    "gt_csv_bytes": 9648980,
+    "unfinished_csv_files": 4,
+    "candidate_csv_files": 2,
+    "manifest_sha256": "a133607b160294128ae4c727d2090cf0ec449f4bf883a555786a3d25b2677932",
+    "source_csv_untouched": 266,
+    "exact_gt_match": true
+  },
+  "g2": {
+    "passed": true,
+    "ml_applied": true,
+    "detected_cells": 16,
+    "binary_sha256": "82d8c28684b0331fdfc4e12bb092e4b92d957348b1093f3cc23341b7b27f241c",
+    "yaml_sha256": "7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7",
+    "input_sha256": "3b42792e74b4334e0143205568c0438325d831d9451aefa2c215b78fb677a86d",
+    "csv_sha256": "1fa89f452788e9a44868fbc53ea2559031665fa1bcb35d1d741081a86aa86fb7",
+    "elapsed_seconds": 30.382468332994904,
+    "case": "Pos1 SPIMA_t017.tif, copied Studio algorithms, renamed YAML outside preset directory",
+    "model_forward_calls": 1,
+    "checkpoint_sha256": "3258c35b6b89acd3447f65e3817d512bf06e491857dc4fbbb317f5a49b6aacd0",
+    "gt_reads": 0,
+    "input_shape_zyx": [
+      50,
+      328,
+      500
+    ]
+  },
+  "lineage": {
+    "status": "passed",
+    "timing_seconds": {
+      "imports": 1.467182,
+      "load_selection": 0.368145,
+      "propose_lineage": 14.435274,
+      "export_proposal": 0.149842,
+      "reload_candidate": 0.37771,
+      "total_wall": 16.835231
+    },
+    "anchor_frame": 15,
+    "trusted_prefix": true,
+    "total_rows": 494,
+    "protected_prefix_rows": 177,
+    "generated_rows": 317,
+    "tiff_read_frames": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31
+    ],
+    "candidate_sha256": "cfd4634214061f775874a1092c35ccf5ac494683017fbff794f04d4fcd285cf9",
+    "assertions": [
+      "CSV input hashes unchanged",
+      "TIFF sizes and modification times unchanged",
+      "all selected observations and original geometry retained",
+      "trusted f1..15 object fields and original CSV field values unchanged",
+      "f16..31 exported as needs_review and not_reviewed",
+      "candidate reload covers exactly f1..31",
+      "full lineage graph validates before export and after reload",
+      "all 31 real TIFF stacks read using Studio reader"
+    ],
+    "limitation": "Functional acceptance only. Candidate links need visual review; no biological accuracy was measured."
+  },
+  "checks": {
+    "control_tests": {
+      "passed": 32,
+      "wall_seconds": 82.834
+    },
+    "build_and_resource_tests": {
+      "passed": 25,
+      "wall_seconds_including_resource_audit_and_targeted_retries": 14.728
+    },
+    "module_layout_tests": {
+      "passed": 10,
+      "wall_seconds": 4.298181959005888
+    },
+    "gt_tests": {
+      "passed": 31,
+      "seconds_reported_by_pytest": 2.49,
+      "followup_passed": 6,
+      "followup_seconds_reported_by_pytest": 0.36,
+      "note": "Initial 31 cases; 6 focused cases rerun after adding case-only rename protection and capturing expected destination bytes before refresh.",
+      "candidate_followup": {
+        "passed": 72,
+        "skipped": 1,
+        "seconds_reported_by_pytest": 8.92,
+        "collection_retry_seconds": 0.12,
+        "start_unix": null,
+        "end_unix": null,
+        "timing_note": "Exact UNIX boundaries were not captured. Test runs were sequential; durations are pytest wall time. One initial collection attempt needed tests added to PYTHONPATH. One skip is T9 POSIX permission support."
+      }
+    },
+    "gt_source_hash_audit_seconds": 2.10504737500014
+  },
+  "timing_note": "Per-group durations are reported separately. Parallel intervals were not captured for every group, so no sum is presented as total elapsed testing time. Lineage includes an earlier 15.882256 s harness run with a timestamp argument error; successful run 16.835231 s. Local App build and installation were subsequently measured separately below; build preparation time includes compilation, copying and signing, not only compiler execution.",
+  "limitations": [
+    "Offscreen Qt checks do not prove every interactive path or GPU rendering.",
+    "Windows 11 build and scientific acceptance require a Windows host; supplied historical backends are Apple Silicon.",
+    "Fresh-machine standalone acceptance was not rerun; T9 free space was below the 8 GiB build requirement.",
+    "One GT write-permission test skipped because T9 does not enforce POSIX permission bits.",
+    "New lineage connections remain unreviewed candidates."
+  ],
+  "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_onboarding_20261029",
+  "source_hashes": {
+    "src/celluniverse_napari_app/ui/value_controls.py": "4062fa9cbc2f2191c7a8244c21fc8526095ff22b39c5f0b903d796e99a011215",
+    "src/celluniverse_napari_app/ui/sequence_controls.py": "95320585693592b90e934f0ac743d3e7ec86c8e49cb59a76e954a90f4ad13baa",
+    "src/celluniverse_napari_app/ui/viewer_controls.py": "55128833626ea324dac0374550ac207953c070314230cd837181c27d7c71ce63",
+    "scripts/setup_standalone.py": "4bfd9e6b0a787dcc52b408a22154f8b21601004cbd4d8f22ddffa03279122ba4",
+    "scripts/build_studio_macos.py": "1f36ca79dbcc3f42eab03ea909de2f32124712258b8ad4110ea2c6e5c4715a7d",
+    "scripts/sync_reference_gt.py": "3fffd8c815f940cc9af753a3e125b417affb26f4272803d18811870af168db07",
+    "src/celluniverse_napari_app/annotations/annotation_status.py": "8ec556d079a4070460b1698b6d995730f94889751746fa73e7dd16e30b8ce61e"
+  },
+  "local_app": {
+    "status": "installed",
+    "mode": "local",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "artifact_bytes": 124888918,
+    "checks": {
+      "runtime": "passed",
+      "gui": "passed",
+      "datasets": "passed"
+    },
+    "dataset_cases": 22,
+    "source_input_files": 475,
+    "build_timing": {
+      "status": "completed",
+      "start_unix": 1793308118.63947,
+      "end_unix": 1793308206.275289,
+      "total_seconds": 87.63397666699893,
+      "runtime_gui_dataset_probe_seconds": [
+        26.86629145799816
+      ],
+      "build_and_other_validation_seconds": 60.767685209000774,
+      "dataset_case_count": 22
+    },
+    "install_timing": {
+      "status": "installed",
+      "start_unix": 1793308284.1393821,
+      "end_unix": 1793308305.7173629,
+      "total_seconds": 21.577525541993964,
+      "installed_runtime_gui_dataset_probe_seconds": [
+        17.510307249998732
+      ],
+      "install_and_other_validation_seconds": 4.067218291995232
+    },
+    "build_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261029_140838_onboarding_local",
+    "installation_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261029_140838_onboarding_local_install_36e3111c",
+    "retired_source_sha256": "bac56c6caef05d7f95dfe87b1bba15c8db633ed36a5c8891ff93e4f6e8928dee",
+    "candidate_removed": true,
+    "generated_caches_removed": true,
+    "note": "Installed bundle matches verified candidate. Checks are offscreen; no live desktop or Windows acceptance claimed."
+  }
+}

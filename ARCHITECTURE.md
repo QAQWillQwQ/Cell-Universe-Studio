@@ -1,6 +1,7 @@
 # Studio source structure and release boundaries
 
-Source layout updated on October 27, 2026. The resource audit described below
+Feature packages introduced on October 27, 2026; shared editor controls extracted
+and maintainer navigation reviewed on October 29, 2026. The resource audit below
 was performed on October 17. Organizing source, validating a desktop build and
 certifying a store release are separate milestones. Moving modules into feature
 packages does not establish Mac App Store or Microsoft Store compliance.
@@ -27,6 +28,50 @@ one directory rather than sharing a flat list of unrelated modules:
 | `export` | Video and movie output | [movie_pipeline.py](src/celluniverse_napari_app/export/movie_pipeline.py) |
 | `diagnostics` | User-facing diagnostic reports and Algorithm Monitor | [algorithm_monitor.py](src/celluniverse_napari_app/diagnostics/algorithm_monitor.py) |
 | `validation` | Codec, dataset and theme acceptance probes | [dataset_acceptance.py](src/celluniverse_napari_app/validation/dataset_acceptance.py) |
+
+### Start with the change you want to make
+
+The package table is a map of responsibilities, not a claim that every feature
+fits in one file. These routes identify the first file to read and the boundary
+that owns the result:
+
+| Change visible to a user | Read first | Follow the operation into |
+| --- | --- | --- |
+| Main tabs, a new page or application shutdown | `app/local_app.py` | The selected feature page; `editor/README.md` describes editor shutdown and recovery |
+| Dataset card, remembered TIFF folder or first-run source choice | `datasets/dataset_gallery.py` | `runtime/paths.py`, then `editor/initial_state_tool.py::open_gallery_dataset` |
+| Frame slider or playback button appearance | `ui/sequence_controls.py` | The editor supplies actual TIFF frame identities and handles loading |
+| Cell picking, ellipsoid dragging or playback behavior | [editor guide](src/celluniverse_napari_app/editor/README.md) | Exact editor symbols and their regression tests are listed there |
+| Save dialog, save as new, overwrite/rename or multiple destinations | `annotations/csv_save_confirmation.py` | Editor assembles the selected rows; `annotations/gt_save_transaction.py` writes them |
+| Automatic lineage, trusted frames, manual relinking or family colors | [tracking guide](src/celluniverse_napari_app/tracking/README.md) | Selection, inference, review and export have different owners |
+| Cell Lumen or G2 algorithm behavior | `algorithms/CellLumen/README.md` at repository root | Imported C++/Python/model resources; `src/.../algorithms` is the Studio adapter, not the detector implementation |
+| Fancy/minimal style, dark/light appearance or shared controls | [UI guide](src/celluniverse_napari_app/ui/README.md) | `visual_style.py`, `theme.py`, then the named control; retain both style paths |
+| Startup lettering, visibility or extra Dock icon | `startup/startup_process.py` | `startup/startup_growing_glass.py`, `ui/native_growing_glass.py` and `native/` |
+| Build, dependency collection or executable launch | `scripts/build_studio_macos.py`, `scripts/build_windows.py` | `packaging/`, `scripts/package_studio.py` and platform acceptance |
+
+Paths in this table are relative to `src/celluniverse_napari_app` unless they
+explicitly name the repository root. Search for the named symbol rather than
+relying on a line number that changes after an edit.
+
+### Rules for the next feature
+
+- Name a file after the responsibility a maintainer will search for. Prefer
+  `lineage_selection.py` or `gt_save_transaction.py` to `utils.py`, `manager.py`
+  or a new collection of unrelated helpers.
+- Put reusable calculations and data contracts below the page that uses them.
+  A new lineage scoring function belongs in `tracking`, not in a button's Qt
+  callback. A reusable control belongs in `ui`, not in the main window.
+- Keep one owner for a state transition. For example, synchronized review calls
+  the editor's edit transaction; it must not maintain a second independent
+  lineage graph or bypass recovery recording.
+- Pass paths, options and inputs explicitly at feature boundaries. Do not make
+  a new feature depend on the developer's checkout name, home directory or a
+  mounted research disk.
+- Reuse the shared resource anchor and save transaction. Keep the CSV schema,
+  legacy settings identity and recovery compatibility explicit when changing
+  a data contract.
+- Add the feature's starting point to this map and put its behavioral tests
+  beside the existing related tests. Folder rearrangement is not a substitute
+  for validating the operation it affects.
 
 ### Imports and resource locations
 
@@ -56,14 +101,37 @@ user data locations and recovery storage. The source checkout is now named
 `Cell_Universe_Studio`; the name of a checkout must not select the user's data or
 silently create a different recovery workspace.
 
-### Further extraction needs its own verification
+### Current limits and a safe extraction order
 
 The large [editor implementation](src/celluniverse_napari_app/editor/initial_state_tool.py)
-remains one behavior unit in this migration. Its editing state, Qt callbacks,
-frame navigation and save/recovery interactions are tightly connected. A later
-split into smaller controllers should be a separate change with targeted
-editing and recovery verification. Folder organization alone does not remove
-those dependencies or prove every desktop operation correct.
+is still the largest maintenance constraint. The independent display values,
+timelines and viewer controls now live in `ui/value_controls.py`,
+`ui/sequence_controls.py` and `ui/viewer_controls.py`. Their bodies are unchanged;
+old editor imports re-export the same objects. These UI modules can be imported
+without importing the editor or Napari.
+
+The editor still contains TIFF/CSV interpretation, surface construction and the `InitialStateBuilder`
+widget. Its editing state, Qt callbacks, frame navigation and save/recovery
+interactions are tightly connected. The existing package names are useful;
+moving them again would not address this coupling.
+
+When changing one of these areas, extract a coherent boundary in this order:
+
+1. Remaining self-contained pure data/geometry helpers, preserving their
+   existing call signatures and public import routes.
+2. TIFF sequence and CSV interpretation, with tests that pin file identity,
+   coordinate calibration and saved round trips before moving the code.
+3. Stateful editor operations, one transaction at a time: frame loading,
+   edit/undo/recovery, then save orchestration. Document the state each operation
+   reads and writes before separating it from the widget.
+
+Do not split a widget into arbitrary line ranges or a large collection of
+mixins that can all mutate the same fields. That makes files shorter without
+giving a human reader a reliable ownership model. A complete editor rewrite
+cannot be certified safe from import tests alone; real editing, playback,
+save/recovery and macOS/Windows acceptance are separate requirements. The
+[editor guide](src/celluniverse_napari_app/editor/README.md) makes the current
+boundaries searchable while those extractions are developed and verified.
 
 ## What Auto Detect runs
 

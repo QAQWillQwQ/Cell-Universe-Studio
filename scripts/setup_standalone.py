@@ -230,6 +230,48 @@ def check_resources(root: Path) -> dict:
     return result
 
 
+def check_tracked_algorithm_resources(repo: Path, root: Path) -> dict:
+    """Catch local-only assets and unexpanded LFS pointers before a teammate clones.
+
+    This deliberately checks the Git index only when requested. Exported source
+    archives and frozen applications have no Git metadata and use hash checks.
+    Import records identify source files, not their current hashes: reviewed
+    platform fixes may legitimately differ from the initial import.
+    """
+    result = {"checked_files": 0, "errors": []}
+    try:
+        repo, root = repo.resolve(), root.resolve()
+        top = Path(subprocess.check_output(["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
+                                          text=True, stderr=subprocess.PIPE).strip()).resolve()
+        if top != repo:
+            raise ValueError("Run the tracked-resource check in the Studio Git repository, not its parent repository")
+        tracked = set(subprocess.check_output(["git", "-C", str(repo), "ls-files", "-z"]).decode("utf-8").split("\0"))
+        names = {"SOURCE_IMPORT.json", "portable_releases_manifest.json"}
+        source = json.loads((root / "SOURCE_IMPORT.json").read_text(encoding="utf-8"))
+        # The import receipt also recorded Finder metadata and one old run log.
+        # They are evidence of the original copy, not source/runtime inputs.
+        names.update(name for name in source["files"]
+                     if Path(name).name != ".DS_Store" and not name.startswith("scripts/output/"))
+        releases = json.loads((root / "portable_releases_manifest.json").read_text(encoding="utf-8"))
+        names.update(releases["files"])  # Never exclude anything bound by a release.
+        for name in sorted(names):
+            path = local_path(root, name)
+            relative = path.relative_to(repo).as_posix()
+            result["checked_files"] += 1
+            if relative not in tracked:
+                result["errors"].append(f"Algorithm file is not tracked by Studio Git: {relative}")
+            if not path.is_file():
+                result["errors"].append(f"Missing tracked algorithm file: {relative}")
+                continue
+            with path.open("rb") as stream:
+                if stream.read(128).startswith(b"version https://git-lfs.github.com/spec/v1"):
+                    result["errors"].append(f"Unexpanded Git LFS pointer: {relative}; fetch actual assets before use")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+        result["errors"].append(str(exc))
+    result["passed"] = not result["errors"]
+    return result
+
+
 def check_python() -> dict:
     result = {"executable": sys.executable, "version": platform.python_version(), "errors": [], "versions": {}}
     if sys.version_info < (3, 11):
@@ -290,6 +332,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check resources, platform and Python (also the default)")
     parser.add_argument("--resources-only", action="store_true", help="Static hashes only; not proof an algorithm can run")
+    parser.add_argument("--require-tracked", action="store_true", help="Also require algorithm source and assets in this Studio Git index, with no LFS pointers")
     parser.add_argument("--algorithm-root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--preset", type=Path, help="Also verify a moved or renamed published preset against the explicit root")
     parser.add_argument("--json", type=Path, help="Save machine readable results to this file")
@@ -308,6 +351,9 @@ def main(argv=None) -> int:
     report = {"schema": "studio_standalone_check_v1", "scope": "static resources" if args.resources_only else "resources, platform and Python"}
     report["resources"] = check_resources(root)
     errors = list(report["resources"]["errors"])
+    if args.require_tracked:
+        report["tracked_resources"] = check_tracked_algorithm_resources(REPO, root)
+        errors.extend(report["tracked_resources"]["errors"])
     if args.preset:
         report["moved_preset"] = check_preset(args.preset.expanduser().resolve(), root)
         errors.extend(report["moved_preset"]["errors"])
@@ -328,6 +374,8 @@ def main(argv=None) -> int:
     for entry in report["resources"]["presets"]:
         print(f"{'PASS' if entry['passed'] else 'FAIL'} {entry['name']} ({entry['hash_checks']} checks)")
     print(f"Resources: {report['resources']['hash_checks']} SHA256 checks")
+    if args.require_tracked:
+        print(f"Git resource closure: {report['tracked_resources']['checked_files']} files checked")
     for error in errors:
         print("FAIL:", error)
     if args.json:

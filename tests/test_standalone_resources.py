@@ -23,6 +23,33 @@ class StandaloneResourcesTests(unittest.TestCase):
     def setUpClass(cls):
         cls.root = REPO / "algorithms/CellLumen"
 
+    def test_clone_check_rejects_local_only_assets_and_unexpanded_lfs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary).resolve()
+            root = repo / "algorithms/CellLumen"
+            root.mkdir(parents=True)
+            (root / "SOURCE_IMPORT.json").write_text(json.dumps({"files": {"source.cpp": "initial import hash"}}))
+            (root / "portable_releases_manifest.json").write_text(json.dumps({"files": {"model.pt": {"sha256": "model hash"}}}))
+            (root / "source.cpp").write_text("reviewed platform source")
+            (root / "model.pt").write_bytes(b"actual model data")
+            tracked = [p.relative_to(repo).as_posix() for p in root.iterdir() if p.name != "model.pt"]
+
+            def git_output(command, **kwargs):
+                if "rev-parse" in command:
+                    return str(repo) + "\n"
+                return ("\0".join(tracked) + "\0").encode("utf-8")
+
+            with patch.object(setup.subprocess, "check_output", side_effect=git_output):
+                report = setup.check_tracked_algorithm_resources(repo, root)
+                self.assertFalse(report["passed"])
+                self.assertIn("not tracked", " ".join(report["errors"]))
+                tracked.append("algorithms/CellLumen/model.pt")
+                self.assertTrue(setup.check_tracked_algorithm_resources(repo, root)["passed"])
+                (root / "model.pt").write_bytes(b"version https://git-lfs.github.com/spec/v1\noid sha256:123\n")
+                report = setup.check_tracked_algorithm_resources(repo, root)
+                self.assertFalse(report["passed"])
+                self.assertIn("Unexpanded Git LFS pointer", " ".join(report["errors"]))
+
     def test_all_published_presets_and_transitive_models_are_local_and_pinned(self):
         report = setup.check_resources(self.root)
         self.assertTrue(report["passed"], report["errors"])

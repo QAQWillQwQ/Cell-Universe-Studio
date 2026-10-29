@@ -138,6 +138,38 @@ class LocalBuildTests(unittest.TestCase):
                 builder.mounted_output(builder.BUILD_ROOT / "test")
             create.assert_not_called()
 
+    def test_explicit_build_root_preserves_existing_candidates_and_resources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            with patch.object(builder, "BUILD_ROOT", root):
+                candidate = builder.mounted_output(root / "first build")
+                self.assertEqual(candidate, root / "first build")
+                self.assertFalse(candidate.exists())
+                candidate.mkdir()
+                self.assertEqual(builder.mounted_output(candidate, existing=True), candidate)
+                with self.assertRaisesRegex(ValueError, "existing output is preserved"):
+                    builder.mounted_output(candidate)
+                for name in ("Required_Build_Resources/python", "Build_History/receipt"):
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, "cannot overwrite"):
+                        builder.mounted_output(root / name)
+
+    def test_explicit_local_build_root_does_not_require_any_external_drive(self):
+        root = Path("/chosen/StudioBuilds")
+        with patch.object(builder, "BUILD_ROOT", root), patch.object(Path, "is_dir", return_value=True), \
+                patch.object(Path, "is_mount") as mount:
+            self.assertEqual(builder.require_build_root(), root)
+            mount.assert_not_called()
+
+    def test_build_root_rejects_source_checkout_and_missing_locations(self):
+        with patch.object(builder, "BUILD_ROOT", builder.ROOT), self.assertRaisesRegex(ValueError, "dedicated build root"):
+            builder.require_build_root()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "missing"
+            with patch.object(builder, "BUILD_ROOT", root), patch.object(builder.time, "sleep"), \
+                    self.assertRaisesRegex(RuntimeError, "does not exist"):
+                builder.require_build_root()
+            self.assertFalse(root.exists())
+
     def test_local_boot_uses_bundled_code_and_pinned_shared_runtime(self):
         with tempfile.TemporaryDirectory() as temp:
             resources = Path(temp) / "Studio.app/Contents/Resources"

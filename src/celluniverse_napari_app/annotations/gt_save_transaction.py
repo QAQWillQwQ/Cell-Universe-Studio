@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import stat
 import sys
 import tempfile
@@ -120,6 +119,8 @@ def _manifest_writes(writes: Mapping[Path, bytes], removals: set[Path], roots: I
     """Generate metadata only for explicitly selected, unpackaged source roots."""
     result = {}
     for value in roots:
+        from .annotation_status import annotation_status
+
         root = _path(value)
         if root.parts[-4:] != ("src", "celluniverse_napari_app", "resources", "ground_truth"):
             raise ValueError(f"Manifest updates require a Studio source GT library: {root}")
@@ -147,13 +148,12 @@ def _manifest_writes(writes: Mapping[Path, bytes], removals: set[Path], roots: I
             if name.casefold() in seen:
                 raise ValueError(f"GT filenames differ only by case: {name}")
             seen.add(name.casefold())
-            unfinished = any(re.search(r"(?:^|[^a-z])(unfinished|incomplete|drafts?)(?:$|[^a-z])", part.casefold())
-                             for part in relative.parts[:-1])
             records.append({"path": name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
-                            "status": "unfinished" if unfinished else "reference"})
+                            "status": annotation_status(relative)})
             providers[relative.parts[0]] += 1
         document.update(files=records, csv_files=len(records), csv_bytes=sum(record["bytes"] for record in records),
                         unfinished_csv_files=sum(record["status"] == "unfinished" for record in records),
+                        candidate_csv_files=sum(record["status"] == "candidate" for record in records),
                         providers=dict(sorted(providers.items())))
         result[target] = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     return result

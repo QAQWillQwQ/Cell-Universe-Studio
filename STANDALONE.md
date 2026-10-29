@@ -22,7 +22,7 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[g2]"
-python scripts/setup_standalone.py --check
+python scripts/setup_standalone.py --check --require-tracked
 cell-genesis-studio
 ```
 
@@ -31,6 +31,11 @@ PyTorch is insufficient for G2. The check imports compiled dependencies and
 exercises the Torch/NumPy bridge, checkpoint loading, SciPy solver and OpenCV.
 It does not install anything, run inference, modify weights or alter release
 bindings. A successful check is not proof of accuracy or clean-machine support.
+`--require-tracked` also verifies that the imported algorithm source and every
+published model asset are in **Studio's** Git index, with no unexpanded Git LFS
+pointers. Omit this option for a source ZIP without `.git`; the normal resource
+hash checks still apply. This protects against a developer's local model file
+being available on their computer but missing from a teammate's clone.
 
 The original macOS native executables reference Homebrew OpenCV. For local
 source development, install the compiler tools and matching native dependencies:
@@ -45,6 +50,43 @@ Homebrew is a development prerequisite, not an acceptable runtime requirement
 for a self-contained store package. `--check` inspects binary format and
 architecture; it does not resolve every transitive dynamic library. A real
 Auto Detect run must still complete on the target machine.
+
+### Build a Mac app on your own computer
+
+Both build modes use the same Studio source and features. **Local** stores a
+reference to your complete Python environment and this checkout's algorithm
+folder; keep both at those locations. **Standalone** copies its dependencies
+into the app for distribution. Neither mode includes your TIFF datasets. Select
+their location on a Dataset Gallery card after launching.
+
+On a new developer computer, explicitly choose an existing output folder and
+the Python environment you just installed. A complete standalone build needs
+at least 8 GiB free on its output volume. Native glass is available on macOS 26;
+the current local launcher requires macOS 26. Use the separately checked
+standalone compatibility policy for other macOS versions.
+
+```sh
+python -m pip install -e ".[g2,packaging]"
+mkdir -p "$HOME/StudioBuilds"
+python scripts/build_studio_macos.py --mode local \
+  --python "$PWD/.venv/bin/python" --build-root "$HOME/StudioBuilds" --install
+
+# Or build a distributable candidate, without replacing Dist:
+python scripts/build_studio_macos.py --mode standalone \
+  --python "$PWD/.venv/bin/python" --build-root "$HOME/StudioBuilds"
+```
+
+The local installer refuses to replace a running app; save and quit it manually.
+To resume installing an already checked candidate, use the same `--build-root`
+plus `--mode local --install-existing --output "/full/path/to/candidate"`.
+
+`Build Studio Mac.command` offers the same two modes. It accepts
+`CELL_GENESIS_BUILD_PYTHON` and `CELL_GENESIS_BUILD_ROOT`, otherwise looks for a
+repository `.venv`, and asks for missing locations. The command line helper
+keeps the maintainer's T9 storage as its default, with no silent local-disk
+fallback. Teammates do not need a disk named T9 when specifying `--build-root`.
+Do not distribute a local app or a Python wheel as a full standalone release;
+the wheel does not include the outer `algorithms/CellLumen` source tree.
 
 ## Windows developer setup
 
@@ -62,7 +104,7 @@ Use a Python 3.11+ x64 environment and a matching C++ toolchain. From PowerShell
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -e ".[g2]"
-.\.venv\Scripts\python.exe scripts\setup_standalone.py --resources-only
+.\.venv\Scripts\python.exe scripts\setup_standalone.py --resources-only --require-tracked
 .\.venv\Scripts\python.exe scripts\setup_standalone.py --check
 ```
 

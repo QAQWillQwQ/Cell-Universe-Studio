@@ -34,20 +34,36 @@ def load(name, path):
     return module
 
 
-def mounted_output(output):
-    # Retry mount availability, never create a replacement /Volumes/T9 folder.
+def require_build_root():
+    """Require the chosen storage; never create a missing mounted volume."""
+    root = BUILD_ROOT.expanduser().absolute()
+    volume = Path(*root.parts[:3]) if root.parts[:2] == ("/", "Volumes") and len(root.parts) > 2 else None
     for attempt in range(3):
-        if Path("/Volumes/T9").is_mount() and BUILD_ROOT.is_dir():
+        if (volume is None or volume.is_mount()) and root.is_dir():
             break
         if attempt < 2:
             time.sleep(1)
     else:
-        raise RuntimeError("Connect T9 before building. No system disk fallback is used.")
+        if volume is not None and not volume.is_mount():
+            raise RuntimeError(f"Connect {volume.name} and ensure {root} exists before building. No system disk fallback is used.")
+        raise RuntimeError(f"Build root does not exist: {root}. Create it or explicitly choose --build-root.")
+    root = root.resolve()
+    if root == Path(root.anchor) or root == ROOT.resolve() or ROOT.resolve().is_relative_to(root) or root.is_relative_to(ROOT.resolve()):
+        raise ValueError("Choose a dedicated build root outside the Studio checkout, not a filesystem or source root")
+    return root
+
+
+def mounted_output(output, *, existing=False):
+    root = require_build_root()
     output = output.expanduser().resolve()
-    if not output.is_relative_to(BUILD_ROOT.resolve()) or output == BUILD_ROOT.resolve():
+    if not output.is_relative_to(root) or output == root:
         raise ValueError("New candidates must be inside " + str(BUILD_ROOT))
-    if output.exists():
+    if output.relative_to(root).parts[0] in {"Required_Build_Resources", "Build_History"}:
+        raise ValueError("Candidates cannot overwrite required build resources or historical evidence")
+    if output.exists() and not existing:
         raise ValueError("Choose a new build directory; existing output is preserved: " + str(output))
+    if existing and not output.is_dir():
+        raise ValueError("Completed candidate directory does not exist: " + str(output))
     return output
 
 
@@ -307,14 +323,18 @@ def install_local(report, output, dataset_cases=None):
 
 
 def main():
+    global BUILD_ROOT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("local", "standalone"), required=True)
     parser.add_argument("--python", type=Path, default=SHARED_PYTHON)
+    parser.add_argument("--build-root", type=Path, default=BUILD_ROOT,
+                        help="Existing dedicated build directory; defaults to this workstation's T9 storage")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--install", action="store_true", help="Install the validated local build at the fixed Dist path")
     parser.add_argument("--install-existing", action="store_true", help="Resume installing a completed local --output after closing Studio")
     parser.add_argument("--dataset-cases", type=Path)
     args = parser.parse_args()
+    BUILD_ROOT = args.build_root.expanduser().absolute()
     if sys.platform != "darwin":
         parser.error("Build Mac Apps on macOS. Windows uses Build Studio Windows.cmd.")
     if args.mode == "standalone" and args.install:
@@ -322,9 +342,7 @@ def main():
     if args.install_existing:
         if args.mode != "local" or args.output is None:
             parser.error("--install-existing requires --mode local and its completed --output")
-        output = args.output.resolve(strict=True)
-        if not output.is_relative_to(BUILD_ROOT.resolve()) or not Path("/Volumes/T9").is_mount():
-            parser.error("The completed candidate must be on T9 inside the Studio build root")
+        output = mounted_output(args.output, existing=True)
         report = json.loads((output / "package_report.json").read_text())
         if report.get("status") != "completed" or report.get("mode") != "local" or Path(report["artifact"]) != output / "dist/Cell Universe Studio.app":
             parser.error("Output does not contain a completed local candidate")

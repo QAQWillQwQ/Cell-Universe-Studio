@@ -6,6 +6,7 @@ from pathlib import Path
 from qtpy import QtCore
 from ..annotations.annotation_paths import dataset_directory, directories, human_score, position, words
 from ..annotations import ground_truth_library
+from ..annotations.annotation_status import annotation_status
 
 
 _EXCLUDED_FOLDERS = {'auto', 'algorithm', 'algorithms', 'output', 'outputs', 'backup',
@@ -16,8 +17,8 @@ _ANNOTATION_FOLDERS = {'initial', 'initials', 'annotation', 'annotations', 'anot
 _EMPTY_FRAME_NAME = re.compile(r'^[^\w]*(?:initial[_ -]*)?(\d+)_0cells(?![a-z0-9])', re.I)
 
 
-def is_unfinished(path):
-    """Classify a draft without touching disk, including on every frame change."""
+def review_status(path):
+    """Classify review markers without disk access during frame changes."""
     candidate = Path(path)
     try:
         relative = candidate.relative_to(ground_truth_library.reference_root())
@@ -30,8 +31,15 @@ def is_unfinished(path):
                           if parts[index].casefold() == 'resources'
                           and parts[index + 1].casefold() == 'ground_truth'), None)
         relative = Path(*parts[namespace + 2:]) if namespace is not None else candidate
-    return any(words(part) & {'unfinished', 'incomplete', 'draft', 'drafts'}
-               for part in relative.parts[:-1])
+    return annotation_status(relative)
+
+
+def is_unfinished(path):
+    return review_status(path) == 'unfinished'
+
+
+def is_candidate(path):
+    return review_status(path) == 'candidate'
 
 
 def _excluded(folder):
@@ -234,7 +242,10 @@ class GTInventory(QtCore.QObject):
         return self.frames.get(frame, ())
 
     def finished_files(self, frame):
-        return tuple(path for path in self.files(frame) if not is_unfinished(path))
+        return tuple(path for path in self.files(frame) if review_status(path) == 'reference')
 
     def unfinished_files(self, frame):
         return tuple(path for path in self.files(frame) if is_unfinished(path))
+
+    def candidate_files(self, frame):
+        return tuple(path for path in self.files(frame) if is_candidate(path))

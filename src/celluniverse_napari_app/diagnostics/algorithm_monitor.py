@@ -15,7 +15,8 @@ from ..runtime import paths
 from ..core.colors import ERROR_COLOR, GT_COLOR, frame_color_plan
 from ..runtime.file_dialog_history import choose_directory, choose_open_file
 from ..core.geometry import cell_center_zyx, make_all_rings
-from ..editor.initial_state_tool import COLORMAP_OPTIONS, ViewerHostFrame, native_contrast_limits
+from ..editor.initial_state_tool import COLORMAP_OPTIONS, native_contrast_limits
+from ..ui.viewer_controls import ViewerHostFrame
 from ..core.io import load_tif, read_cells, read_gt, resolve_frame_tif
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay

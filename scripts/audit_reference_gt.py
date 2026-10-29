@@ -12,11 +12,18 @@ from collections import Counter, defaultdict
 import csv
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import json
 import math
 from pathlib import Path
 import re
 import zipfile
+
+_status_path = Path(__file__).resolve().parents[1] / "src/celluniverse_napari_app/annotations/annotation_status.py"
+_status_spec = importlib.util.spec_from_file_location("studio_annotation_status", _status_path)
+_status = importlib.util.module_from_spec(_status_spec)
+_status_spec.loader.exec_module(_status)
+annotation_status = _status.annotation_status
 
 
 def _fold(value: str) -> str:
@@ -60,8 +67,7 @@ def _frame(value: str) -> int | None:
 
 
 def _unfinished(relative: Path) -> bool:
-    return any(re.search(r"(?:^|[^a-z])(unfinished|incomplete|drafts?)(?:$|[^a-z])", part.casefold())
-               for part in relative.parts[:-1])
+    return annotation_status(relative) == "unfinished"
 
 
 def inspect_csv(path: Path, root: Path) -> dict:
@@ -196,10 +202,11 @@ def prune_studio(original: Path, studio: Path, archive: Path) -> None:
                 break
             parent = parent.parent
     manifest["files"] = [{"path": item["path"], "sha256": item["sha256"], "bytes": item["bytes"],
-                          "status": "unfinished" if item["unfinished"] else "reference"} for item in keep.values()]
+                          "status": annotation_status(Path(item["path"]))} for item in keep.values()]
     manifest["csv_files"] = len(keep)
     manifest["csv_bytes"] = sum(item["bytes"] for item in keep.values())
     manifest["unfinished_csv_files"] = sum(item["unfinished"] for item in keep.values())
+    manifest["candidate_csv_files"] = sum(item["status"] == "candidate" for item in manifest["files"])
     manifest["providers"] = dict(sorted(Counter(Path(item["path"]).parts[0] for item in keep.values()).items()))
     manifest["note"] = "Reference GT annotations only, including unfinished drafts. Algorithm metrics, diagnostics, change logs, tuning YAML and code are excluded."
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 import test_synced_lineage_save as fixtures
-from celluniverse_napari_app.datasets.gt_availability import GTInventory, _Scan, is_unfinished, scan, search_roots
+from celluniverse_napari_app.datasets.gt_availability import GTInventory, _Scan, is_candidate, is_unfinished, review_status, scan, search_roots
 from celluniverse_napari_app.annotations import ground_truth_library
 
 
@@ -55,6 +55,17 @@ class InventoryTests(unittest.TestCase):
         index, _, _, _ = scan([self.root])
         self.assertEqual(set(index), {1, 15})
         self.assertEqual(index[15], [draft])
+
+    def test_predictions_are_candidates_and_still_available_for_manual_import(self):
+        predicted = self.write('Human/Pos1_f1_40_PredictedLineage_20261025.csv', 'file,x,y,z\nt001.tif,1,2,3\n')
+        needs_review = self.write('Human/🎞️f1~41⚠️Pos1_Lineage_NeedsReview.csv', 'file,x,y,z\nt001.tif,4,5,6\n')
+        draft = self.write('Human/Unfinished/1_Predicted.csv', 'file,x,y,z\nt001.tif,4,5,6\n')
+        index, _, _, _ = scan([self.root])
+        self.assertEqual(set(index[1]), {predicted, needs_review, draft})
+        self.assertTrue(is_candidate(predicted))
+        self.assertTrue(is_candidate(needs_review))
+        self.assertEqual(review_status(draft), 'unfinished')
+        self.assertFalse(is_candidate(draft))
 
     def test_bundled_status_ignores_drafts_named_install_parent_without_disk_io(self):
         reference = self.root / 'Drafts/Cell Genesis Studio.app/Contents/Resources/celluniverse_napari_app/resources/ground_truth'
@@ -176,14 +187,34 @@ class NoticeTests(unittest.TestCase):
     def test_inventory_status_queries_only_memory(self):
         finished = self.root / 'Human/29.csv'
         unfinished = self.root / 'Human/UNFINISHED/29.csv'
+        candidate = self.root / 'Human/29_NeedsReview.csv'
         inventory = GTInventory(self.editor)
-        inventory.frames = {29: [finished, unfinished]}
+        inventory.frames = {29: [finished, unfinished, candidate]}
         with patch.object(Path, 'open', side_effect=AssertionError('disk IO during status query')), \
              patch.object(Path, 'stat', side_effect=AssertionError('disk IO during status query')):
-            self.assertEqual(inventory.files(29), [finished, unfinished])
+            self.assertEqual(inventory.files(29), [finished, unfinished, candidate])
             self.assertEqual(inventory.finished_files(29), (finished,))
             self.assertEqual(inventory.unfinished_files(29), (unfinished,))
+            self.assertEqual(inventory.candidate_files(29), (candidate,))
             self.assertEqual(inventory.unfinished_files(30), ())
+
+    def test_candidate_notice_does_not_claim_a_verified_reference(self):
+        inventory = GTInventory(self.editor)
+        inventory.frames = {1: [self.root / 'Human/1_NeedsReview.csv']}
+        self.editor._gt_inventory = inventory
+        self.editor._refresh_existing_gt_notice()
+        self.assertEqual(self.editor.gt_existing_button.text(), 'Needs review · 1')
+        self.assertIn('0 reference CSV(s)', self.editor.gt_existing_notice.text())
+        self.assertIn('not verified GT', self.editor.gt_existing_notice.text())
+        self.assertFalse(self.editor.gt_existing_button.isHidden())
+
+    def test_mixed_notice_keeps_unfinished_and_candidates_separate(self):
+        inventory = GTInventory(self.editor)
+        inventory.frames = {1: [self.root / 'Human/1.csv', self.root / 'Human/1_Predicted.csv',
+                                self.root / 'Human/Unfinished/1.csv']}
+        self.editor._gt_inventory = inventory
+        self.editor._refresh_existing_gt_notice()
+        self.assertEqual(self.editor.gt_existing_button.text(), 'GT · 1 | Unfinished · 1 | Needs review · 1')
 
 
 if __name__ == '__main__':
