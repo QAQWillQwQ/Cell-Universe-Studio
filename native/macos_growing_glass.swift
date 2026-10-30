@@ -4,231 +4,278 @@ import AppKit
 import SwiftUI
 import ObjectiveC
 import QuartzCore
+import CryptoKit
 
 private struct GlyphDocument: Decodable {
     struct Row: Decodable {
         let bounds: [Double]
-        let contours: [[[Double]]]
-        let curves: [[[[Double]]]]?
+        let curves: [[[[Double]]]]
     }
     let size: [Double]
     let rows: [Row]
 }
 
-private enum GlyphError: Error {
-    case invalidDocument
-    case invalidGeometry
-    case invalidPath
+private struct HandwritingDocument: Decodable {
+    struct Stroke: Decodable {
+        let name: String
+        let row: Int
+        let width: Double
+        let start: [Double]
+        let curves: [[Double]]
+        let clip: [Double]
+        let kind: String?
+    }
+    let schema: Int
+    let size: [Double]
+    let row_split: Double
+    let pen_lift: Double
+    let strokes: [Stroke]
 }
 
-@available(macOS 26.0, *)
-private func glyphOutline(contours: [[CGPoint]], frontier: CGFloat? = nil) -> Path {
-    var path = Path()
-    for contour in contours where contour.count >= 3 {
-        var vertices = contour
-        if let frontier {
-            // Clip the vector contours before creating the glass shape. A
-            // vertical half-plane also handles concave outlines: coincident
-            // edges on the frontier cancel when normalized with even-odd fill.
-            vertices = []
-            var previous = contour[contour.count - 1]
-            for current in contour {
-                let wasInside = previous.x <= frontier
-                let isInside = current.x <= frontier
-                if wasInside != isInside {
-                    let fraction = (frontier - previous.x) / (current.x - previous.x)
-                    vertices.append(CGPoint(x: frontier,
-                                            y: previous.y + fraction * (current.y - previous.y)))
-                }
-                if isInside { vertices.append(current) }
-                previous = current
-            }
-        }
-        guard vertices.count >= 3 else { continue }
-        path.move(to: vertices[0])
-        for point in vertices.dropFirst() { path.addLine(to: point) }
-        path.closeSubpath()
-    }
-    // Give SwiftUI winding geometry, preserving letter counters under both
-    // fill rules. No post-render mask or system path intersection is needed.
-    return path.normalized(eoFill: true)
+private enum GlyphError: Error { case invalidDocument, invalidGeometry, invalidPath }
+
+// SwiftUI's lazy strokedPath can still expose an open centerline to Boolean
+// operations. Materialize the closed nib outline with Core Graphics first.
+private func penSweep(_ route: Path, width: CGFloat) -> Path {
+    Path(route.cgPath.copy(strokingWithWidth: width, lineCap: .round,
+                          lineJoin: .round, miterLimit: 10))
 }
 
-// Split curves at x extrema once, so each reveal only clips monotone pieces.
-// The original cubic tangents survive; no raster stair steps or per-frame
-// boolean normalization can introduce new facets in the glass boundary.
-private struct GlyphCubic {
-    let points: [CGPoint]
-    var start: CGPoint { points[0] }
-    var end: CGPoint { points[3] }
-
-    func split(_ t: CGFloat) -> (GlyphCubic, GlyphCubic) {
-        func mix(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
-            CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
-        }
-        let a = mix(points[0], points[1]), b = mix(points[1], points[2])
-        let c = mix(points[2], points[3]), d = mix(a, b), e = mix(b, c)
-        let f = mix(d, e)
-        return (GlyphCubic(points: [points[0], a, d, f]),
-                GlyphCubic(points: [f, e, c, points[3]]))
-    }
-
-    func monotonePieces() -> [GlyphCubic] {
-        let p = points.map(\.x)
-        let a = -p[0] + 3*p[1] - 3*p[2] + p[3]
-        let b = 2*(p[0] - 2*p[1] + p[2]), c = p[1] - p[0]
-        var roots: [CGFloat] = []
-        if abs(a) < 1e-10 {
-            if abs(b) > 1e-10 { roots = [-c/b] }
-        } else {
-            let discriminant = b*b - 4*a*c
-            if discriminant > 0 {
-                roots = [(-b - sqrt(discriminant))/(2*a), (-b + sqrt(discriminant))/(2*a)]
-            }
-        }
-        roots = roots.filter { $0 > 1e-8 && $0 < 1-1e-8 }.sorted()
-        var previous: CGFloat = 0, remainder = self, result: [GlyphCubic] = []
-        for root in roots where root - previous > 1e-8 {
-            let pieces = remainder.split((root - previous)/(1 - previous))
-            result.append(pieces.0); remainder = pieces.1; previous = root
-        }
-        result.append(remainder)
-        return result
-    }
-
-    func clipped(_ frontier: CGFloat) -> GlyphCubic? {
-        if min(start.x, end.x) > frontier { return nil }
-        if max(start.x, end.x) <= frontier { return self }
-        let increasing = end.x > start.x
-        var lo: CGFloat = 0, hi: CGFloat = 1
-        for _ in 0..<26 {
-            let t = (lo + hi)/2, u = 1-t
-            let x = u*u*u*points[0].x + 3*u*u*t*points[1].x
-                  + 3*u*t*t*points[2].x + t*t*t*points[3].x
-            if (x < frontier) == increasing { lo = t } else { hi = t }
-        }
-        let parts = split((lo + hi)/2)
-        return increasing ? parts.0 : parts.1
-    }
+// Keep Boolean operands materialized as CGPaths. SwiftUI's deferred Path
+// operations can return the uncut second operand when chained on macOS 26.
+// Core Graphics produces the actual closed outline, including letter holes.
+private func intersect(_ first: Path, _ second: Path) -> Path {
+    Path(first.cgPath.intersection(second.cgPath, using: .winding))
 }
 
-@available(macOS 26.0, *)
-private func glyphCurveOutline(_ contours: [[GlyphCubic]], frontier: CGFloat? = nil) -> Path {
-    var path = Path()
-    for contour in contours {
-        var began = false
-        for original in contour {
-            let candidate = frontier.map { original.clipped($0) } ?? original
-            guard let curve = candidate else { continue }
-            if !began { path.move(to: curve.start); began = true }
-            else if path.currentPoint != curve.start { path.addLine(to: curve.start) }
-            path.addCurve(to: curve.end, control1: curve.points[1], control2: curve.points[2])
-        }
-        if began { path.closeSubpath() }
-    }
-    return path
+private func unite(_ first: Path, _ second: Path) -> Path {
+    if first.isEmpty { return second }
+    if second.isEmpty { return first }
+    return Path(first.cgPath.union(second.cgPath, using: .winding))
 }
 
-@available(macOS 26.0, *)
-private struct GlyphArtwork {
-    struct Row {
-        let bounds: CGRect
-        let contours: [[CGPoint]]
-        let outline: Path
-        let curves: [[GlyphCubic]]?
-    }
-    let size: CGSize
-    let rows: [Row]
+// Cache vector outlines, never rendered glass or screenshots. The system
+// still computes the live material against the desktop at every refresh.
+// Offline geometry avoids a costly Boolean union on the animation thread.
+private struct HandwritingFrames {
+    static let magic = Data([67, 71, 83, 73, 78, 75, 49, 0])  // CGSINK1
+    let size = CGSize(width: 1672, height: 941)
+    let frames: [Path]
 
     init(path: String) throws {
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        guard data.count <= 16 * 1024 * 1024 else { throw GlyphError.invalidDocument }
-        let document = try JSONDecoder().decode(GlyphDocument.self, from: data)
-        guard document.size.count == 2,
-              document.size.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 16384 }),
-              document.rows.count == 2 else { throw GlyphError.invalidDocument }
-        size = CGSize(width: document.size[0], height: document.size[1])
-        let canvas = CGRect(origin: .zero, size: size).insetBy(dx: -1, dy: -1)
-        var decodedRows: [Row] = []
-        var pointCount = 0
-        for row in document.rows {
-            guard row.bounds.count == 4, row.bounds.allSatisfy(\.isFinite),
-                  row.bounds[2] > 0, row.bounds[3] > 0,
-                  !row.contours.isEmpty else { throw GlyphError.invalidGeometry }
-            let bounds = CGRect(x: row.bounds[0], y: row.bounds[1],
-                                width: row.bounds[2], height: row.bounds[3])
-            guard canvas.contains(bounds) else { throw GlyphError.invalidGeometry }
-            var contours: [[CGPoint]] = []
-            for contour in row.contours {
-                guard contour.count >= 3 else { throw GlyphError.invalidGeometry }
-                pointCount += contour.count
-                guard pointCount <= 100_000 else { throw GlyphError.invalidGeometry }
-                var points: [CGPoint] = []
-                for coordinates in contour {
-                    guard coordinates.count == 2, coordinates.allSatisfy(\.isFinite) else {
-                        throw GlyphError.invalidGeometry
-                    }
-                    let point = CGPoint(x: coordinates[0], y: coordinates[1])
-                    guard canvas.contains(point), bounds.insetBy(dx: -1, dy: -1).contains(point) else {
-                        throw GlyphError.invalidGeometry
-                    }
-                    points.append(point)
-                }
-                contours.append(points)
-            }
-            var curves: [[GlyphCubic]]? = nil
-            if let decoded = row.curves {
-                guard decoded.count == contours.count else { throw GlyphError.invalidGeometry }
-                var prepared: [[GlyphCubic]] = []
-                for curveContour in decoded {
-                    var pieces: [GlyphCubic] = []
-                    guard !curveContour.isEmpty else { throw GlyphError.invalidGeometry }
-                    for segment in curveContour {
-                        guard segment.count == 4 else { throw GlyphError.invalidGeometry }
-                        var points: [CGPoint] = []
-                        for xy in segment {
-                            guard xy.count == 2, xy.allSatisfy(\.isFinite) else { throw GlyphError.invalidGeometry }
-                            let point = CGPoint(x: xy[0], y: xy[1])
-                            guard canvas.insetBy(dx: -8, dy: -8).contains(point) else { throw GlyphError.invalidGeometry }
-                            points.append(point)
-                        }
-                        pointCount += 4
-                        guard pointCount <= 100_000 else { throw GlyphError.invalidGeometry }
-                        pieces.append(contentsOf: GlyphCubic(points: points).monotonePieces())
-                    }
-                    func joined(_ a: CGPoint, _ b: CGPoint) -> Bool {
-                        hypot(a.x - b.x, a.y - b.y) < 0.0001
-                    }
-                    guard let first = pieces.first, let last = pieces.last,
-                          joined(last.end, first.start),
-                          zip(pieces, pieces.dropFirst()).allSatisfy({ joined($0.end, $1.start) }) else {
-                        throw GlyphError.invalidGeometry
-                    }
-                    prepared.append(pieces)
-                }
-                curves = prepared
-            }
-            let outline = curves.map { glyphCurveOutline($0) } ?? glyphOutline(contours: contours)
-            guard !outline.isEmpty, outline.boundingRect.width > 0,
-                  outline.boundingRect.height > 0 else { throw GlyphError.invalidPath }
-            decodedRows.append(Row(bounds: bounds, contours: contours, outline: outline, curves: curves))
+        let url = URL(fileURLWithPath: path)
+        let folder = url.deletingLastPathComponent()
+        let geometry = try Data(contentsOf: url)
+        let routes = try Data(contentsOf: folder.appendingPathComponent("handwriting_strokes.json"))
+        let data = try Data(contentsOf: folder.appendingPathComponent("handwriting_paths.bin"), options: .mappedIfSafe)
+        guard data.count >= 48, data.count <= 64*1024*1024,
+              data.prefix(8) == Self.magic,
+              data[8..<40] == Data(SHA256.hash(data: geometry + routes)) else {
+            throw GlyphError.invalidDocument
         }
-        rows = decodedRows
+        var cursor = 40
+        func byte() throws -> UInt8 {
+            guard cursor < data.count else { throw GlyphError.invalidDocument }
+            defer { cursor += 1 }; return data[cursor]
+        }
+        func word() throws -> UInt32 {
+            let a = try byte(), b = try byte(), c = try byte(), d = try byte()
+            return UInt32(a) | UInt32(b)<<8 | UInt32(c)<<16 | UInt32(d)<<24
+        }
+        func point() throws -> CGPoint {
+            let x = Float(bitPattern: try word()), y = Float(bitPattern: try word())
+            guard x.isFinite, y.isFinite, (-8...1680).contains(x), (-8...949).contains(y) else {
+                throw GlyphError.invalidGeometry
+            }
+            return CGPoint(x: CGFloat(x), y: CGFloat(y))
+        }
+        let count = Int(try word())
+        guard (241...1201).contains(count) else { throw GlyphError.invalidDocument }
+        var decoded: [Path] = []; decoded.reserveCapacity(count)
+        for _ in 0..<count {
+            let commands = Int(try word())
+            guard commands <= 30_000 else { throw GlyphError.invalidGeometry }
+            var path = Path()
+            for _ in 0..<commands {
+                switch try byte() {
+                case 0: path.move(to: try point())
+                case 1: path.addLine(to: try point())
+                case 2:
+                    let control = try point(), end = try point()
+                    path.addQuadCurve(to: end, control: control)
+                case 3:
+                    let first = try point(), second = try point(), end = try point()
+                    path.addCurve(to: end, control1: first, control2: second)
+                case 4: path.closeSubpath()
+                default: throw GlyphError.invalidGeometry
+                }
+            }
+            decoded.append(path)
+        }
+        guard cursor == data.count, decoded.first!.isEmpty, !decoded.last!.isEmpty else {
+            throw GlyphError.invalidDocument
+        }
+        frames = decoded
     }
 
     func outline(progress: Double) -> Path {
         let value = min(1, max(0, progress.isFinite ? progress : 0))
-        let fractions = [min(value / 0.7, 1), max(0, (value - 0.7) / 0.3)]
+        return frames[min(frames.count-1, Int(value*Double(frames.count-1)))]
+    }
+}
+
+@available(macOS 26.0, *)
+private struct GlyphArtwork {
+    struct Row { let outline: Path }
+    struct Stroke {
+        let name: String
+        let route: Path
+        let region: Path
+        let before: Path
+        let after: Path
+        let origin: CGPoint
+        let width: CGFloat
+        let start: Double
+        let length: Double
+        let dot: Bool
+    }
+    let size: CGSize
+    let rows: [Row]
+    let strokes: [[Stroke]]
+    let totals: [Double]
+    let rowSplit: Double
+
+    init(path: String) throws {
+        let url = URL(fileURLWithPath: path)
+        let data = try Data(contentsOf: url)
+        let routeData = try Data(contentsOf: url.deletingLastPathComponent()
+            .appendingPathComponent("handwriting_strokes.json"))
+        guard data.count <= 16*1024*1024, routeData.count <= 1024*1024 else {
+            throw GlyphError.invalidDocument
+        }
+        let document = try JSONDecoder().decode(GlyphDocument.self, from: data)
+        let handwriting = try JSONDecoder().decode(HandwritingDocument.self, from: routeData)
+        guard document.size == [1672, 941], document.rows.count == 2,
+              handwriting.schema == 1, handwriting.size == document.size,
+              handwriting.row_split > 0, handwriting.row_split < 1,
+              handwriting.pen_lift.isFinite, handwriting.pen_lift >= 0,
+              handwriting.pen_lift <= 100, (1...100).contains(handwriting.strokes.count) else {
+            throw GlyphError.invalidDocument
+        }
+        size = CGSize(width: document.size[0], height: document.size[1])
+        rowSplit = handwriting.row_split
+        let canvas = CGRect(origin: .zero, size: size).insetBy(dx: -8, dy: -8)
+        func point(_ xy: [Double]) throws -> CGPoint {
+            guard xy.count == 2, xy.allSatisfy(\.isFinite) else { throw GlyphError.invalidGeometry }
+            let p = CGPoint(x: xy[0], y: xy[1])
+            guard canvas.contains(p) else { throw GlyphError.invalidGeometry }
+            return p
+        }
+        var decodedRows: [Row] = [], pointCount = 0
+        for row in document.rows {
+            var outline = Path()
+            guard !row.curves.isEmpty else { throw GlyphError.invalidGeometry }
+            for contour in row.curves {
+                guard let first = contour.first, first.count == 4 else { throw GlyphError.invalidGeometry }
+                let start = try point(first[0])
+                outline.move(to: start)
+                var previous = start
+                for curve in contour {
+                    guard curve.count == 4 else { throw GlyphError.invalidGeometry }
+                    let p = try curve.map(point)
+                    pointCount += 4
+                    guard pointCount <= 100_000,
+                          hypot(p[0].x-previous.x, p[0].y-previous.y) < 0.0001 else {
+                        throw GlyphError.invalidGeometry
+                    }
+                    outline.addCurve(to: p[3], control1: p[1], control2: p[2])
+                    previous = p[3]
+                }
+                guard hypot(start.x-previous.x, start.y-previous.y) < 0.0001 else {
+                    throw GlyphError.invalidGeometry
+                }
+                outline.closeSubpath()
+            }
+            decodedRows.append(Row(outline: outline))
+        }
+        rows = decodedRows
+        var prepared: [[Stroke]] = [[], []], distances = [0.0, 0.0]
+        for spec in handwriting.strokes {
+            guard (0...1).contains(spec.row), !spec.name.isEmpty,
+                  spec.width.isFinite, spec.width > 0, spec.width <= 200,
+                  spec.clip.count == 4, spec.clip.allSatisfy(\.isFinite),
+                  spec.clip[2] > 0, spec.clip[3] > 0,
+                  (1...100).contains(spec.curves.count),
+                  spec.kind == nil || spec.kind == "dot" else { throw GlyphError.invalidGeometry }
+            let origin = try point(spec.start)
+            var route = Path(); route.move(to: origin)
+            for c in spec.curves {
+                guard c.count == 6 else { throw GlyphError.invalidGeometry }
+                let p = try stride(from: 0, to: 6, by: 2).map { try point(Array(c[$0..<$0+2])) }
+                route.addCurve(to: p[2], control1: p[0], control2: p[1])
+            }
+            let clip = CGRect(x: spec.clip[0], y: spec.clip[1], width: spec.clip[2], height: spec.clip[3])
+            let region = intersect(rows[spec.row].outline, Path(clip))
+            let dot = spec.kind == "dot"
+            // Measure the route once by dense cubic samples. The native trim
+            // follows arc length, so loops don't accelerate at Bezier knots.
+            var length = 0.0, previous = origin
+            for c in spec.curves {
+                let a = previous, b = CGPoint(x: c[0], y: c[1])
+                let c2 = CGPoint(x: c[2], y: c[3]), end = CGPoint(x: c[4], y: c[5])
+                var last = a
+                for index in 1...64 {
+                    let t = Double(index)/64, u = 1-t
+                    let next = CGPoint(x: u*u*u*a.x + 3*u*u*t*b.x + 3*u*t*t*c2.x + t*t*t*end.x,
+                                       y: u*u*u*a.y + 3*u*u*t*b.y + 3*u*t*t*c2.y + t*t*t*end.y)
+                    length += hypot(next.x-last.x, next.y-last.y); last = next
+                }
+                previous = end
+            }
+            length = dot ? 90 : length
+            guard length.isFinite, length > 0 else { throw GlyphError.invalidGeometry }
+            let radius = spec.width/2
+            let sweep = dot ? Path(ellipseIn: CGRect(x: origin.x-radius, y: origin.y-radius,
+                                                     width: spec.width, height: spec.width))
+                : penSweep(route, width: spec.width)
+            let before = prepared[spec.row].last?.after ?? Path()
+            let after = unite(before, intersect(region, sweep))
+            prepared[spec.row].append(Stroke(name: spec.name, route: route, region: region,
+                before: before, after: after, origin: origin, width: spec.width,
+                start: distances[spec.row], length: length, dot: dot))
+            distances[spec.row] += length + handwriting.pen_lift
+        }
+        guard prepared.allSatisfy({ !$0.isEmpty }) else { throw GlyphError.invalidGeometry }
+        strokes = prepared; totals = distances
+    }
+
+    func outline(progress: Double) -> Path {
+        let value = min(1, max(0, progress.isFinite ? progress : 0))
+        let fractions = [min(value/rowSplit, 1), max(0, (value-rowSplit)/(1-rowSplit))]
         var result = Path()
-        for (row, fraction) in zip(rows, fractions) where fraction > 0 {
-            if fraction >= 1 {
-                result.addPath(row.outline)
-            } else {
-                let frontier = row.bounds.minX + row.bounds.width * fraction
-                // This changes the geometry supplied to the glass renderer.
-                // It is NOT a mask applied to a rectangular glass surface.
-                result.addPath(row.curves.map { glyphCurveOutline($0, frontier: frontier) }
-                               ?? glyphOutline(contours: row.contours, frontier: frontier))
+        for (index, fraction) in fractions.enumerated() where fraction > 0 {
+            if fraction >= 1 { result.addPath(rows[index].outline); continue }
+            let distance = fraction*totals[index]
+            // Offline preparation changes only the active nib intersection;
+            // finished letters and the original smooth wordmark stay fixed.
+            for (i, stroke) in strokes[index].enumerated() {
+                let local = distance-stroke.start
+                let nextStart = i+1 < strokes[index].count ? strokes[index][i+1].start : totals[index]
+                if distance >= nextStart { continue }
+                if local <= 0 { result.addPath(stroke.before) }
+                else if local >= stroke.length { result.addPath(stroke.after) }
+                else {
+                    let fraction = local/stroke.length
+                    let radius = stroke.width/2*sqrt(fraction)
+                    let sweep = stroke.dot
+                        ? Path(ellipseIn: CGRect(x: stroke.origin.x-radius, y: stroke.origin.y-radius,
+                                                width: 2*radius, height: 2*radius))
+                        : penSweep(stroke.route.trimmedPath(from: 0, to: fraction), width: stroke.width)
+                    // Intersect the actual vector geometry BEFORE glassEffect.
+                    // This is never a post-render mask over a glass rectangle.
+                    result.addPath(unite(stroke.before, intersect(stroke.region, sweep)))
+                }
+                break
             }
         }
         return result
@@ -297,7 +344,7 @@ private struct GrowingMotion {
 
 @available(macOS 26.0, *)
 private struct GrowingGlassContent: View {
-    let artwork: GlyphArtwork
+    let artwork: HandwritingFrames
     @ObservedObject var state: GrowingGlassState
 
     var body: some View {
@@ -350,9 +397,10 @@ private final class GrowingGlassHostingView: NSHostingView<GrowingGlassContent> 
 private final class GrowingGlassAttachment: NSObject {
     weak var host: NSView?
     let hosting: GrowingGlassHostingView
-    let artwork: GlyphArtwork
+    let artwork: HandwritingFrames
     let state: GrowingGlassState
     private var motion = GrowingMotion()
+    private var loadingProgress = 0.0
     private var displayLink: CADisplayLink?
     private var displayTarget: GrowingGlassDisplayTarget?
     private var lastTimestamp = 0.0
@@ -361,7 +409,7 @@ private final class GrowingGlassAttachment: NSObject {
     private var pathCosts: [Double] = []
     private var reported = false
 
-    init(host: NSView, artwork: GlyphArtwork) {
+    init(host: NSView, artwork: HandwritingFrames) {
         self.host = host
         self.artwork = artwork
         let viewState = GrowingGlassState()
@@ -383,7 +431,7 @@ private final class GrowingGlassAttachment: NSObject {
         let link = hosting.displayLink(target: target, selector: #selector(GrowingGlassDisplayTarget.tick(_:)))
         link.add(to: .main, forMode: .common)
         displayLink = link
-        NSLog("[native-growing-glass] clock=displayLink refreshHz=%ld appearance=%@ appActive=%d windowKey=%d windowMain=%d",
+        NSLog("[native-growing-glass] reveal=handwriting clock=displayLink refreshHz=%ld appearance=%@ appActive=%d windowKey=%d windowMain=%d",
               host.window?.screen?.maximumFramesPerSecond ?? 0,
               host.effectiveAppearance.name.rawValue, NSApp.isActive ? 1 : 0,
               host.window?.isKeyWindow == true ? 1 : 0, host.window?.isMainWindow == true ? 1 : 0)
@@ -409,7 +457,8 @@ private final class GrowingGlassAttachment: NSObject {
 
     func update(progress requested: Double) {
         guard requested.isFinite else { return }
-        motion.target = max(motion.target, min(1, max(0, requested)))
+        // Loading milestones must not skip handwriting when startup is fast.
+        loadingProgress = max(loadingProgress, min(1, max(0, requested)))
     }
 
     func tick(_ link: CADisplayLink) {
@@ -486,7 +535,7 @@ public func CGSInstallGrowingGlass(_ nativeHost: UnsafeMutableRawPointer?,
         guard let host = Unmanaged<AnyObject>.fromOpaque(nativeHost).takeUnretainedValue() as? NSView,
               host.superview != nil, host.window != nil, !host.bounds.isEmpty else { return 0 }
         do {
-            let artwork = try GlyphArtwork(path: String(cString: jsonPath))
+            let artwork = try HandwritingFrames(path: String(cString: jsonPath))
             if let old = objc_getAssociatedObject(host, &growingGlassAttachmentKey) as? GrowingGlassAttachment {
                 old.remove()
             }
@@ -563,76 +612,51 @@ public func CGSValidateGrowingGlass(_ jsonPath: UnsafePointer<CChar>?) -> Int32 
         let artwork = try GlyphArtwork(path: String(cString: jsonPath))
         let start = artwork.outline(progress: 0)
         let finish = artwork.outline(progress: 1)
-        let firstRow = artwork.outline(progress: 0.7)
-        // Compare the exact path at the row boundary. A boolean difference
-        // may retain path elements even for equal inputs, so its isEmpty
-        // property is not a reliable test of geometric equality.
+        let firstRow = artwork.outline(progress: artwork.rowSplit)
         guard start.isEmpty, !finish.isEmpty, firstRow == artwork.rows[0].outline else {
-            NSLog("[native-growing-glass] validation geometry: startEmpty=%d finishEmpty=%d firstRowEqual=%d",
-                  start.isEmpty ? 1 : 0, finish.isEmpty ? 1 : 0,
-                  firstRow == artwork.rows[0].outline ? 1 : 0)
-            return 0
+            NSLog("[native-growing-glass] invalid reveal endpoints"); return 0
         }
-        let donut: [[CGPoint]] = [
-            [CGPoint(x: 0, y: 0), CGPoint(x: 20, y: 0),
-             CGPoint(x: 20, y: 20), CGPoint(x: 0, y: 20)],
-            [CGPoint(x: 5, y: 5), CGPoint(x: 15, y: 5),
-             CGPoint(x: 15, y: 15), CGPoint(x: 5, y: 15)]
-        ]
-        let normalized = glyphOutline(contours: donut)
-        guard normalized.contains(CGPoint(x: 2, y: 2)),
-              !normalized.contains(CGPoint(x: 10, y: 10)) else {
-            NSLog("[native-growing-glass] validation counter: outer=%d hole=%d",
-                  normalized.contains(CGPoint(x: 2, y: 2)) ? 1 : 0,
-                  normalized.contains(CGPoint(x: 10, y: 10)) ? 1 : 0)
-            return 0
+        // A C starts at its upper-right curl and returns left. A horizontal
+        // reveal cannot include this curl while the left bowl is still absent.
+        let beginning = artwork.outline(progress: 0.01)
+        guard beginning.contains(CGPoint(x: 286, y: 310)),
+              !beginning.contains(CGPoint(x: 82, y: 430)) else {
+            NSLog("[native-growing-glass] invalid initial C stroke"); return 0
         }
-        // Known filled, hole and unrevealed points exercise the same vector
-        // clipping used for growth. The sideways U must split into two spans.
-        let clipped = glyphOutline(contours: donut, frontier: 12)
-        guard clipped.contains(CGPoint(x: 2, y: 2)),
-              !clipped.contains(CGPoint(x: 10, y: 10)),
-              !clipped.contains(CGPoint(x: 18, y: 2)) else {
-            NSLog("[native-growing-glass] validation failed: clipping changed counter geometry")
-            return 0
-        }
-        let sidewaysU = [[CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0),
-                          CGPoint(x: 10, y: 10), CGPoint(x: 0, y: 10),
-                          CGPoint(x: 0, y: 7), CGPoint(x: 7, y: 7),
-                          CGPoint(x: 7, y: 3), CGPoint(x: 0, y: 3)]]
-        let split = glyphOutline(contours: sidewaysU, frontier: 6)
-        guard split.contains(CGPoint(x: 2, y: 1)),
-              split.contains(CGPoint(x: 2, y: 9)),
-              !split.contains(CGPoint(x: 2, y: 5)),
-              !split.contains(CGPoint(x: 8, y: 1)) else {
-            NSLog("[native-growing-glass] validation failed: concave clipping joined separate spans")
-            return 0
-        }
-        func cubicPolygon(_ points: [CGPoint]) -> [GlyphCubic] {
-            zip(points, Array(points.dropFirst()) + [points[0]]).map { a, b in
-                GlyphCubic(points: [a,
-                    CGPoint(x: a.x + (b.x-a.x)/3, y: a.y + (b.y-a.y)/3),
-                    CGPoint(x: a.x + 2*(b.x-a.x)/3, y: a.y + 2*(b.y-a.y)/3), b])
+        // No foreground outside the artwork, no closed counters, no loss of
+        // already written material. Include row boundaries and delayed dots.
+        let boundary = penSweep(finish, width: 1)
+        var previousOutline = Path()
+        for progress in [0.01, 0.04, 0.12, 0.3, 0.55, 0.69, 0.7, 0.85, 0.99, 1.0] {
+            let current = artwork.outline(progress: progress)
+            for y in stride(from: 160.5, through: 875.5, by: 11) {
+                for x in stride(from: 43.5, through: 1654.5, by: 11) {
+                    let p = CGPoint(x: x, y: y)
+                    if current.contains(p) && !finish.contains(p) && !boundary.contains(p) {
+                        NSLog("[native-growing-glass] outside artwork p=%.3f x=%.1f y=%.1f", progress,x,y); return 0
+                    }
+                    if previousOutline.contains(p) && !current.contains(p) && !boundary.contains(p) {
+                        NSLog("[native-growing-glass] lost ink p=%.3f x=%.1f y=%.1f", progress,x,y); return 0
+                    }
+                }
             }
+            previousOutline = current
         }
-        let curveDonut = [cubicPolygon(donut[0]), cubicPolygon(Array(donut[1].reversed()))]
-        let curveClip = glyphCurveOutline(curveDonut, frontier: 12)
-        let curveSplit = glyphCurveOutline([cubicPolygon(sidewaysU[0])], frontier: 6)
-        guard curveClip.contains(CGPoint(x: 2, y: 2)),
-              !curveClip.contains(CGPoint(x: 10, y: 10)),
-              !curveClip.contains(CGPoint(x: 18, y: 2)),
-              curveSplit.contains(CGPoint(x: 2, y: 1)),
-              curveSplit.contains(CGPoint(x: 2, y: 9)),
-              !curveSplit.contains(CGPoint(x: 2, y: 5)),
-              !curveSplit.contains(CGPoint(x: 8, y: 1)) else { return 0 }
-        let turning = GlyphCubic(points: [CGPoint(x: 0, y: 0), CGPoint(x: 15, y: 2),
-                                          CGPoint(x: -5, y: 8), CGPoint(x: 10, y: 10)])
-        let monotone = turning.monotonePieces()
-        guard monotone.count == 3, monotone.first?.start == turning.start,
-              monotone.last?.end == turning.end else { return 0 }
-        for piece in monotone {
-            if let part = piece.clipped(5) {
-                guard max(part.start.x, part.end.x) <= 5.00001 else { return 0 }
+        for row in 0..<2 {
+            guard let completed = artwork.strokes[row].last?.after else { return 0 }
+            var total = 0, missing = 0
+            for y in stride(from: 160.5, through: 875.5, by: 4) {
+                for x in stride(from: 43.5, through: 1654.5, by: 4) {
+                    let p = CGPoint(x: x, y: y)
+                    if artwork.rows[row].outline.contains(p) {
+                        total += 1
+                        if !completed.contains(p) && !boundary.contains(p) { missing += 1 }
+                    }
+                }
+            }
+            guard total > 0, missing == 0 else {
+                NSLog("[native-growing-glass] incomplete pen coverage row=%d missing=%d total=%d", row, missing, total)
+                return 0
             }
         }
         // Timing integration keeps velocity on retarget and stays independent
@@ -675,24 +699,18 @@ public func CGSValidateGrowingGlass(_ jsonPath: UnsafePointer<CChar>?) -> Int32 
             guard waiting.position == 1 else { return 0 }
         }
 
-        // Real artwork samples must agree with full glyph membership on the
-        // revealed side, and must stay absent beyond either row's frontier.
-        for progress in [0.175, 0.35, 0.525, 0.85] {
-            let growing = artwork.outline(progress: progress)
-            let fractions = [min(progress / 0.7, 1), max(0, (progress - 0.7) / 0.3)]
-            for y in 0..<19 {
-                for x in 0..<37 {
-                    let point = CGPoint(x: artwork.size.width * (CGFloat(x) + 0.37) / 37,
-                                        y: artwork.size.height * (CGFloat(y) + 0.41) / 19)
-                    let expected = zip(artwork.rows, fractions).contains { row, fraction in
-                        fraction > 0 && point.x < row.bounds.minX + row.bounds.width * fraction &&
-                            row.outline.contains(point)
-                    }
-                    guard growing.contains(point) == expected else {
-                        NSLog("[native-growing-glass] validation failed: artwork clipping at progress %.3f point %@",
-                              progress, NSStringFromPoint(point))
-                        return 0
-                    }
+        let cache = try HandwritingFrames(path: String(cString: jsonPath))
+        guard cache.frames.count == 481 else { return 0 }
+        // Compare stored vectors with regenerated paths, allowing only Float32
+        // coordinate rounding. Check curves, counters and stroke boundaries.
+        for index in [0, 5, 38, 115, 249, 335, 336, 400, 465, 480] {
+            let expected = artwork.outline(progress: Double(index)/480)
+            let stored = cache.frames[index]
+            let edge = penSweep(expected, width: 0.1)
+            for y in stride(from: 160.5, through: 875.5, by: 13) {
+                for x in stride(from: 43.5, through: 1654.5, by: 13) {
+                    let point = CGPoint(x: x, y: y)
+                    if expected.contains(point) != stored.contains(point) && !edge.contains(point) { return 0 }
                 }
             }
         }
@@ -727,7 +745,7 @@ public func CGSBenchmarkGrowingGlass(_ jsonPath: UnsafePointer<CChar>?, _ sample
     guard let jsonPath, samples > 0, samples <= 10000 else { return -1 }
     guard #available(macOS 26.0, *) else { return -1 }
     do {
-        let artwork = try GlyphArtwork(path: String(cString: jsonPath))
+        let artwork = try HandwritingFrames(path: String(cString: jsonPath))
         let started = CACurrentMediaTime()
         var checksum = 0.0
         for index in 1...Int(samples) {
@@ -737,4 +755,57 @@ public func CGSBenchmarkGrowingGlass(_ jsonPath: UnsafePointer<CChar>?, _ sample
         guard checksum > 0 else { return -1 }
         return (CACurrentMediaTime() - started) * 1000 / Double(samples)
     } catch { return -1 }
+}
+
+// Development tool only. Both application package modes ship the same cache;
+// their launch path never invokes this expensive geometry preparation.
+@_cdecl("CGSExportHandwritingFrames")
+public func CGSExportHandwritingFrames(_ jsonPath: UnsafePointer<CChar>?,
+                                       _ outputPath: UnsafePointer<CChar>?) -> Int32 {
+    guard let jsonPath, let outputPath else { return 0 }
+    guard #available(macOS 26.0, *) else { return 0 }
+    do {
+        let input = String(cString: jsonPath), url = URL(fileURLWithPath: input)
+        let artwork = try GlyphArtwork(path: input)
+        let geometry = try Data(contentsOf: url)
+        let routes = try Data(contentsOf: url.deletingLastPathComponent().appendingPathComponent("handwriting_strokes.json"))
+        var data = HandwritingFrames.magic + Data(SHA256.hash(data: geometry + routes))
+        func word(_ value: UInt32) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        func point(_ value: CGPoint) {
+            word(Float(value.x).bitPattern); word(Float(value.y).bitPattern)
+        }
+        word(481)
+        for index in 0...480 {
+            let outline = artwork.outline(progress: Double(index)/480)
+            // SwiftUI represents an empty path's CGPath with an infinite
+            // sentinel rectangle. Store no commands for an empty stage.
+            if outline.isEmpty { word(0); continue }
+            let path = outline.cgPath
+            var count: UInt32 = 0
+            path.applyWithBlock { _ in count += 1 }
+            word(count)
+            path.applyWithBlock { element in
+                let e = element.pointee
+                data.append(UInt8(e.type.rawValue))
+                let n: Int
+                switch e.type {
+                case .moveToPoint, .addLineToPoint: n = 1
+                case .addQuadCurveToPoint: n = 2
+                case .addCurveToPoint: n = 3
+                case .closeSubpath: n = 0
+                @unknown default: n = 0
+                }
+                for i in 0..<n { point(e.points[i]) }
+            }
+        }
+        // This is a disposable candidate path. The Python tool validates it
+        // before promotion; Foundation's atomic metadata copy fails on exFAT.
+        try data.write(to: URL(fileURLWithPath: String(cString: outputPath)))
+        return 2
+    } catch {
+        NSLog("[native-growing-glass] export failed: %@", String(describing: error)); return 0
+    }
 }

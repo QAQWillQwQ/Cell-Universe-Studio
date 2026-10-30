@@ -54,33 +54,6 @@ def test_top_row_finishes_before_bottom_row_starts():
     assert module.row_progress(200) == pytest.approx((1., 1.))
 
 
-def test_counters_and_space_between_rows_stay_transparent():
-    # A hollow letter O plus a separated second row exposes accidental filled
-    # counters or a rectangular material plate without depending on font data.
-    rows = [
-        {"bounds": [0, 0, 100, 100], "contours": [
-            [[0, 0], [100, 0], [100, 100], [0, 100]],
-            [[25, 25], [75, 25], [75, 75], [25, 75]],
-        ]},
-        {"bounds": [0, 150, 100, 100], "contours": [
-            [[0, 150], [100, 150], [100, 250], [0, 250]],
-        ]},
-    ]
-    point = lambda x, y: QtCore.QPointF(x, y)
-    partial = module.glyph_path(rows, 35)
-    assert partial.contains(point(15, 50))
-    assert not partial.contains(point(85, 50))
-    assert not partial.contains(point(50, 50))
-    assert not partial.contains(point(15, 200))
-    complete = module.glyph_path(rows, 100)
-    assert complete.contains(point(15, 50))
-    assert complete.contains(point(85, 50))
-    assert complete.contains(point(15, 200))
-    assert not complete.contains(point(50, 50))
-    assert not complete.contains(point(50, 125))
-    assert not complete.contains(point(150, 50))
-
-
 def test_packaged_geometry_is_present_and_native_paint_has_no_bitmap_cover(art):
     document = json.loads(module.PATHS.read_text())
     assert document["size"] == [1672, 941]

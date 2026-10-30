@@ -1,0 +1,7 @@
+{
+  "note": "Accepted smooth native glass with horizontal reveal, archived before handwritten stroke animation. Restore these files to a separate checkout to inspect the old design.",
+  "files": {
+    "native/macos_growing_glass.swift": "daa68bd67f8db959e5909725b1bad11f5e66cc70d382286e38246eb6ce0ad16b",
+    "src/celluniverse_napari_app/startup/startup_growing_glass.py": "443f5ae3a67efc6602fee49d4f150cde7cb79f439acfca5134840f11ffb04c33"
+  }
+}

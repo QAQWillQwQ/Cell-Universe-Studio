@@ -1,4 +1,4 @@
-"""Handwritten native glass grows left to right, one row at a time.
+"""Native glass follows authored cursive pen strokes, one row at a time.
 
 SwiftUI receives the actual changing outline via glassEffect(in: Shape).
 No reflection bitmap, filled liquid, screenshot or background plate is drawn.
@@ -19,12 +19,14 @@ import time
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..ui import native_growing_glass
+from .handwriting import Handwriting
 from .startup_clear_glass import (
     ART_SIZE, TITLE, StartupSplash as LiquidSplash, _diagnostic,
     _mac_accessory_application,
 )
 
 PATHS = RESOURCE_ROOT / 'startup_growing/glyph_paths.json'
+STROKES = PATHS.with_name('handwriting_strokes.json')
 
 
 def row_progress(progress):
@@ -32,27 +34,6 @@ def row_progress(progress):
     fraction = max(0., min(1., float(progress) / 100.))
     return min(1., fraction / .7), max(0., (fraction - .7) / .3)
 
-
-def glyph_path(rows, progress):
-    """Portable geometry fallback, keeping counters and gaps transparent."""
-    result = QtGui.QPainterPath()
-    for row, fraction in zip(rows, row_progress(progress)):
-        if fraction <= 0:
-            continue
-        shape = QtGui.QPainterPath()
-        shape.setFillRule(QtCore.Qt.OddEvenFill)
-        for points in row["contours"]:
-            polygon = QtGui.QPolygonF([QtCore.QPointF(*xy) for xy in points])
-            shape.addPolygon(polygon)
-            shape.closeSubpath()
-        x, y, w, h = row["bounds"]
-        if fraction < 1:
-            front = x + w * fraction
-            envelope = QtGui.QPainterPath()
-            envelope.addRoundedRect(QtCore.QRectF(x - h, y - 2, front - x + h, h + 4), 14, 14)
-            shape = shape.intersected(envelope)
-        result = result.united(shape)
-    return result
 
 
 class StartupSplash(LiquidSplash):
@@ -87,6 +68,7 @@ class StartupSplash(LiquidSplash):
                 if document["size"] != [1672, 941] or len(document["rows"]) != 2:
                     raise ValueError("Unexpected wordmark geometry")
                 self._rows = document["rows"]
+                self._handwriting = Handwriting.load(self._rows, STROKES)
             except (OSError, KeyError, ValueError, TypeError) as error:
                 self.asset_error = f"Growing wordmark unavailable: {error}"
                 self.style = "minimal"
@@ -109,8 +91,8 @@ class StartupSplash(LiquidSplash):
         previous = self.progress
         super().set_progress(value, stage)
         if self.native_glass_result == 2 and self.progress != previous:
-            # Only true loading milestones cross the bridge. The native
-            # display clock smooths them without a second Python animation.
+            # Loading milestones are recorded separately. The native display
+            # clock writes every stroke even if the application is ready early.
             native_growing_glass.update(self._surface, self.progress / 100.)
 
     def complete(self):
@@ -161,7 +143,7 @@ class StartupSplash(LiquidSplash):
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.translate(rect.topLeft())
         painter.scale(rect.width() / ART_SIZE.width(), rect.height() / ART_SIZE.height())
-        shape = glyph_path(self._rows, progress)
+        shape = self._handwriting.outline(progress / 100.)
         painter.setBrush(QtGui.QColor(150, 150, 150, 24))
         painter.setPen(QtGui.QPen(QtGui.QColor(220, 220, 220, 200), 1.5))
         painter.drawPath(shape)

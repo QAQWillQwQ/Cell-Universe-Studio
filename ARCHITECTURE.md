@@ -45,7 +45,7 @@ that owns the result:
 | Automatic lineage, trusted frames, manual relinking or family colors | [tracking guide](src/celluniverse_napari_app/tracking/README.md) | Selection, inference, review and export have different owners |
 | Cell Lumen or G2 algorithm behavior | `algorithms/CellLumen/README.md` at repository root | Imported C++/Python/model resources; `src/.../algorithms` is the Studio adapter, not the detector implementation |
 | Fancy/minimal style, dark/light appearance or shared controls | [UI guide](src/celluniverse_napari_app/ui/README.md) | `visual_style.py`, `theme.py`, then the named control; retain both style paths |
-| Startup lettering, visibility or extra Dock icon | `startup/startup_process.py` | `startup/startup_growing_glass.py`, `ui/native_growing_glass.py` and `native/` |
+| Startup lettering, pen order, visibility or extra Dock icon | [startup guide](src/celluniverse_napari_app/startup/README.md) | Pen routes and vector cache, `startup_process.py`, `ui/native_growing_glass.py` and `native/` |
 | Build, dependency collection or executable launch | `scripts/build_studio_macos.py`, `scripts/build_windows.py` | `packaging/`, `scripts/package_studio.py` and platform acceptance |
 
 Paths in this table are relative to `src/celluniverse_napari_app` unless they

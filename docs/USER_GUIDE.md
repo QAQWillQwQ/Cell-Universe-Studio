@@ -34,8 +34,9 @@ editing, detection, lineage and save functions. Right-click a display slider and
 choose **Set Default** to remember it. Setting a value normally only changes the
 current view.
 
-The macOS Fancy startup grows the neutral handwritten glass title on a transparent
-window. The native material requires macOS 26; portable builds use the documented
+The macOS Fancy startup writes the neutral glass title along its cursive pen
+strokes: first Cell Universe, then Studio, including loops, dots and the t crossbar.
+The window is transparent. The native material requires macOS 26; portable builds use the documented
 vector fallback when it is unavailable. The reveal has its own clock, so a file
 permission prompt does not stop it halfway. A completed title can wait while the
 main application finishes initialization. Previous liquid designs are retained
