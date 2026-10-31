@@ -25,7 +25,7 @@ one directory rather than sharing a flat list of unrelated modules:
 | `startup` | Startup process, wordmark animation and startup handoff | [startup_process.py](src/celluniverse_napari_app/startup/startup_process.py) |
 | `runtime` | Paths, output storage, process identity and persistent diagnostics | [paths.py](src/celluniverse_napari_app/runtime/paths.py), [portable_config.py](src/celluniverse_napari_app/runtime/portable_config.py) |
 | `core` | Shared cell models, geometry, I/O and matching utilities | [models.py](src/celluniverse_napari_app/core/models.py), [geometry.py](src/celluniverse_napari_app/core/geometry.py) |
-| `export` | Video and movie output | [movie_pipeline.py](src/celluniverse_napari_app/export/movie_pipeline.py) |
+| `export` | CSV matching, Video Export page and movie rendering | [Export map](src/celluniverse_napari_app/export/README.md) |
 | `diagnostics` | User-facing diagnostic reports and Algorithm Monitor | [algorithm_monitor.py](src/celluniverse_napari_app/diagnostics/algorithm_monitor.py) |
 | `validation` | Codec, dataset and theme acceptance probes | [dataset_acceptance.py](src/celluniverse_napari_app/validation/dataset_acceptance.py) |
 

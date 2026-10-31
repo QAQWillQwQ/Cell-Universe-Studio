@@ -127,14 +127,21 @@ class LoaderIntegrationTests(unittest.TestCase):
         self.assertEqual(window.layout().indexOf(window.loading_indicator), -1)
 
     def test_failed_video_process_start_stops_loader_and_reenables_run(self):
-        window = SimpleNamespace(process=Mock(), log=Mock(), export_loading=Mock(),
-                                 run_btn=Mock(), stop_btn=Mock())
+        import time
+        window = VideoExportPanel()
+        self.addCleanup(self.dispose, window)
+        window.match = object()
+        window._started = time.monotonic()
+        window.process = Mock()
         window.process.errorString.return_value = "Missing executable"
-        VideoExportPanel._process_error(window, QtCore.QProcess.FailedToStart)
+        window.process.readAllStandardOutput.return_value = b""
+        window.export_loading.show()
+        window._error(QtCore.QProcess.FailedToStart)
         self.assertIsNone(window.process)
-        window.export_loading.setBusy.assert_called_once_with(False)
-        window.run_btn.setEnabled.assert_called_once_with(True)
-        window.stop_btn.setEnabled.assert_called_once_with(False)
+        self.assertTrue(window.export_loading.isHidden())
+        self.assertTrue(window.run_btn.isEnabled())
+        self.assertTrue(window.stop_btn.isHidden())
+        self.assertIn("Missing executable", window.log.toPlainText())
 
 
 if __name__ == "__main__":

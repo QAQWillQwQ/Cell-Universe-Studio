@@ -1,0 +1,54 @@
+{
+  "date": "2026-10-30",
+  "scope": "Video Export with one CSV and automatic TIFF matching",
+  "checks": {
+    "focused_suite": 76,
+    "final_video_suite": 13,
+    "real_data_frames": 41,
+    "encoded_frames": 246,
+    "movie_dimensions": [
+      1920,
+      1080
+    ],
+    "movie_fps": 24.0,
+    "first_frame_cells": 9,
+    "last_frame_cells": 29,
+    "candidate_links": "dashed; source manual confirmation flags unchanged"
+  },
+  "timing": {
+    "automated_tests_wall_seconds_including_retries": 47.352,
+    "final_packaged_export_wall_seconds": 33.71871116699185,
+    "final_build_wall_seconds": 69.15481383301085
+  },
+  "input_csv_sha256": "9c826a002ba22b58625d4e13804a8185e778d72da352b721e9b6d4b5de4a165c",
+  "movie_sha256": "ff19c3fc3ea3a81569a49b86b6945a5113810057b7013c73021aab12e5ef9e30",
+  "source_unchanged": true,
+  "limitations": [
+    "Qt layout checked offscreen; interactive desktop not automated",
+    "Local macOS package only; Windows runtime and full standalone build not rerun",
+    "CSV remains Needs Review; video does not establish biological correctness"
+  ],
+  "installation": {
+    "status": "installed",
+    "mode": "local",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "artifact_bytes": 131032986,
+    "checks": {
+      "runtime": "passed",
+      "gui": "passed"
+    },
+    "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261030_video_local_v2_install_f6a67a0f",
+    "wall_seconds": 27.504577290994348,
+    "candidate_removed": true,
+    "retired_source_archived": true
+  },
+  "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/video_export_20261030",
+  "source_sha256": {
+    "src/celluniverse_napari_app/export/video_export_panel.py": "1fe69ecfd5248b6c2327cadc631b387cf7d3da21ec30bcca989e48ec602e8aeb",
+    "src/celluniverse_napari_app/export/movie_pipeline.py": "669659ac9fd0c67760a91acc4341eea34d2175712904c1bccdbf5bd1158c718b",
+    "src/celluniverse_napari_app/export/__init__.py": "e14176e4b1b04e791bbbc10f610ca4512bf6c17404729ceab586c0236c57e5fc",
+    "src/celluniverse_napari_app/export/video_source.py": "0d0b1b594fc13fa0a1cb8522e694908ab54745388e48c05b8f34fdd22f1d4c89",
+    "src/celluniverse_napari_app/export/showcase.py": "52bd9145c86eb59aaad46592c433948633d50278769686d13c3298d32b319207",
+    "src/celluniverse_napari_app/export/video.py": "a337b29ad337de40a829021cb17055bb2048bdebda2fa14b518133a4fbab3fac"
+  }
+}

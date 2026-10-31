@@ -525,7 +525,8 @@ def main() -> int:
         return run_dataset_read_test(args)
     if args and args[0] == "--studio-gui-self-test":
         return run_gui_self_test(args)
-    modules = {"--studio-biophysics": "celluniverse_napari_app.algorithms.biophysics_runner",
+    modules = {"--studio-video-export": "celluniverse_napari_app.export.showcase",
+               "--studio-biophysics": "celluniverse_napari_app.algorithms.biophysics_runner",
                "--studio-biophysics-adapter": "celluniverse_napari_app.algorithms.biophysics_script_adapter"}
     if args and args[0] in modules:
         module = modules[args[0]]

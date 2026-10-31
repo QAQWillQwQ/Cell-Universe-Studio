@@ -55,7 +55,8 @@ def _evidence(path):
     return evidence
 
 
-def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None) -> CsvSelection:
+def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
+                          for_generation: bool = True) -> CsvSelection:
     """Inventory selected GTs before any TIFF or viewer has been opened."""
     from ..editor.initial_state_tool import infer_tiff_frame_number, resolve_csv_columns
     selected = tuple(dict.fromkeys(Path(p).expanduser().resolve() for p in paths))
@@ -162,7 +163,7 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None) ->
                     continue
                 if root and root == old_root and (not color or color == old_color):
                     linked_frames.update((before, after))
-                else:
+                elif for_generation:
                     raise ValueError(f"Repeated cell ID {node!r} in {source.name} has no consistent lineage root. Confirm its existing links before generating.")
         # A predicted relationship is useful for display and review, but cannot
         # silently lock the frame as a trusted input for another inference run.
@@ -193,7 +194,7 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None) ->
         # its old flags. Offer a concrete prefix choice, never infer approval
         # from manualLineageLinked=1: older generated files used that flag too.
         anchor = suggested
-    elif later_links and not gaps:
+    elif later_links and not gaps and for_generation:
         raise ValueError("Existing lineage appears after unlinked frames. Select a continuous trusted prefix, followed by unlinked GT frames.")
     position = next((item.split(":")[1] for item in evidence if item.startswith("position:")), "")
     if position:
@@ -205,7 +206,7 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None) ->
         provider = next((item.split(":", 1)[1] for item in sorted(evidence) if item.startswith("provider:")), "")
         label = reference or provider or "Dataset"
     warnings = []
-    if confirm_anchor:
+    if confirm_anchor and for_generation:
         warnings.append("Review markers or later links conflict with the selected lineage. Confirm the checked prefix before generating; all later connections will be inferred again.")
     scales = Counter(calibration)
     scale = scales.most_common(1)[0][0] if scales else None

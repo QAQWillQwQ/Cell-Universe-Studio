@@ -10,8 +10,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtWidgets
-from celluniverse_napari_app.diagnostics.diagnostics import algorithm_monitor
+from celluniverse_napari_app.diagnostics import algorithm_monitor
 from celluniverse_napari_app.app import local_app
+from celluniverse_napari_app.export import video_export_panel
 
 
 class FirstRunSourceTests(unittest.TestCase):
@@ -53,9 +54,7 @@ class FirstRunSourceTests(unittest.TestCase):
         self.assertFalse(monitor.scan_timer.isActive())
 
     def video(self):
-        missing = self.root / "missing"
-        with patch.object(local_app, "DEFAULT_TIF_DIR", missing), patch.object(local_app, "DEFAULT_LINEAGE_CSV", missing), \
-             patch.object(local_app, "DEFAULT_GT_CSV", missing), patch.object(local_app, "output_root", return_value=self.root / "User Files"):
+        with patch.object(video_export_panel, "output_root", return_value=self.root / "User Files"):
             panel = local_app.VideoExportPanel(settings=self.settings)
         self.addCleanup(panel.deleteLater)
         self.addCleanup(panel.close)
@@ -63,20 +62,23 @@ class FirstRunSourceTests(unittest.TestCase):
 
     def test_video_fresh_inputs_empty_and_output_uses_user_storage(self):
         panel = self.video()
-        for field in (panel.tif_dir, panel.lineage_csv, panel.gt_csv):
+        for field in (panel.tif_dir, panel.lineage_csv):
             self.assertEqual(field.text(), "")
             self.assertTrue(field.placeholderText())
         self.assertEqual(Path(panel.output_mp4.text()), self.root / "User Files/Videos/cell_showcase.mp4")
         self.assertEqual(panel.last_frame.value(), 1)
+        self.assertFalse(panel.run_btn.isEnabled())
 
     def test_video_saved_choices_are_not_erased_when_drive_offline(self):
         offline = self.root / "offline dataset"
         self.settings.setValue("video_export/tif_dir", str(offline))
         panel = self.video()
-        self.assertEqual(panel.tif_dir.text(), str(offline))
+        # Old preferences are retained, but never used as an unchecked match
+        # for a newly selected CSV.
+        self.assertEqual(panel.tif_dir.text(), "")
         self.assertEqual(self.settings.value("video_export/tif_dir"), str(offline))
 
-    def test_video_custom_inputs_do_not_assume_171_frames_and_saved_range_survives(self):
+    def test_video_old_frame_range_cannot_override_new_csv_selection(self):
         self.settings.setValue("video_export/tif_dir", str(self.root / "my images"))
         self.settings.setValue("video_export/lineage_csv", str(self.root / "my lineage.csv"))
         panel = self.video()
@@ -84,8 +86,8 @@ class FirstRunSourceTests(unittest.TestCase):
         self.settings.setValue("video_export/last_frame", 29)
         self.settings.setValue("video_export/display_last_frame", 40)
         resumed = self.video()
-        self.assertEqual(resumed.last_frame.value(), 29)
-        self.assertEqual(resumed.display_last_frame.value(), 40)
+        self.assertEqual(resumed.last_frame.value(), 1)
+        self.assertFalse(resumed.run_btn.isEnabled())
 
     def test_video_missing_inputs_prompt_before_starting_worker(self):
         panel = self.video()

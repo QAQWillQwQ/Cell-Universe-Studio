@@ -26,6 +26,28 @@ promise recovery after disk damage or a failed write. A visible recovery error
 needs attention before continuing. Original CSVs change only through an explicit
 save action.
 
+## Making a video
+
+1. Open **Video Export** and click **Choose GT CSV**. Select the single or
+   multi-frame annotation file you want to show.
+2. Check the matched dataset and frame range. Studio uses the CSV's image
+   references and known Gallery locations. If images are unavailable or several
+   acquisitions match, open **Adjust images or frame range** and choose
+   **Locate TIFF folder**. It does not guess between ambiguous folders.
+3. Choose **Full HD** or **4K** and a destination. Playback speed means dataset
+   frames per second: 41 frames at 4 per second gives a 10.25 second movie.
+4. Click **Export MP4**. The original TIFF, GT ellipsoids, their overlay and the
+   saved lineage appear in four panels. **Slow 3D rotation** can be turned off
+   in the optional settings. **Export details** shows the current frame and log.
+5. Use **Open video** when rendering finishes. The adjacent JSON receipt lists
+   the exact input frames, cell counts and calibration.
+
+Needs Review annotations keep that label in the video. The renderer shows saved
+connections and does not repair or generate lineage. Missing frames and changed
+source files require choosing the CSV again. Cancelled or failed exports leave
+an existing destination video intact; replacement requires confirmation and a
+successful complete encode. CSVs and original TIFFs are never modified.
+
 ## Appearance
 
 **Dark/Light/System** selects readable foreground and background colors.
