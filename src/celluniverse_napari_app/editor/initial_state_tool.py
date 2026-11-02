@@ -46,6 +46,7 @@ from ..algorithms.biohub_best_runtime import (
     load_merged_yaml,
     locate_frozen_best_frame,
 )
+from .axis_handle_drag import AxisHandleDrag
 from ..core.contour_tubes import tube_mesh
 from ..core.geometry import (
     make_cell_slice_contour,
@@ -4594,6 +4595,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._center_point_opacity = 0.94
         self._observation_saved_fine_shape_visible = False
         self._cell_rotation_mode = False
+        self._axis_handle_drag = AxisHandleDrag(self)
         self._cell_rotation_drag_active = False
         self._rotation_locked_cell_state: tuple[float, float, float, float, float, float] | None = None
         self._napari_rotation_canvas: QtCore.QObject | None = None
@@ -6281,8 +6283,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_camera_button.setFixedSize(30, 30)
         self.workspace_camera_button.setCheckable(True)
         self.workspace_camera_button.setChecked(False)
-        self.workspace_camera_button.setToolTip("Force 3D rotate mode")
-        self.workspace_camera_button.setAccessibleName("Force 3D rotate mode")
+        self.workspace_camera_button.setToolTip("Rotate view (drag empty space); click a cell or axis tip to edit")
+        self.workspace_camera_button.setAccessibleName("Rotate view (drag empty space); click a cell or axis tip to edit")
         self.workspace_camera_button.setProperty("toolAccent", "#33C7FF")
         self.workspace_camera_button.clicked.connect(self.activate_camera_rotation_mode)
         self.workspace_overlay_button = OverlayVisibilityButton(self.viewer_host)
@@ -6768,10 +6770,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self.set_control_panel_visible(not self._control_panel_visible)
 
-    def activate_camera_rotation_mode(self) -> None:
+    def activate_camera_rotation_mode(self, checked: bool | None = None) -> None:
         self._set_cell_rotation_mode(False, show_feedback=False)
-        self._camera_rotation_forced = True
+        self._camera_rotation_forced = True if checked is None else bool(checked)
         self._give_camera_mouse_control()
+        self._show_rotation_mode_feedback(
+            "Rotate view by dragging empty space. Cell centers and axis handles remain editable.", 2800)
 
     def toggle_dimension_mode(self) -> None:
         if self.napari_viewer is None:
@@ -8268,6 +8272,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._handle_diagnostic_canvas_event(watched, event):
             return True
         if self._prepare_napari_wheel_zoom(watched, event):
+            return True
+        if (event.type() == QtCore.QEvent.KeyPress and self._axis_handle_drag.state is not None
+                and event.key() not in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Alt,
+                                        QtCore.Qt.Key_Control, QtCore.Qt.Key_Meta)):
+            cancel_drag = event.key() == QtCore.Qt.Key_Escape or (
+                event.key() == QtCore.Qt.Key_Z
+                and event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier))
+            self._axis_handle_drag.finish(cancel=bool(cancel_drag))
+            if cancel_drag:
+                return True
+        if self._axis_handle_drag.canvas_event(watched, event):
             return True
         if self._handle_rotation_canvas_event(watched, event):
             return True
@@ -20193,7 +20208,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._layer_scale(),
         )
         points = [point.copy() for point in world_xyz[:, [2, 1, 0]]]
-        points = self._clamp_control_points(points)
+        # Axis tips represent the actual ellipsoid even at TIFF boundaries.
+        # Clipping them here changes the apparent axis direction during rotation.
         colors = [
             (0.10, 0.55, 1.0, 0.55),
             (0.10, 0.55, 1.0, 0.55),
@@ -20365,8 +20381,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         except Exception as exc:
             self._log_napari_error("_attach_control_layer_drag_callback", exc)
 
-    def _start_control_drag(self, point_index: int) -> None:
-        self._push_geometry_undo()
+    def _start_control_drag(self, point_index: int, *, push_undo: bool = True) -> None:
+        if push_undo:
+            self._push_geometry_undo()
         self._dragging_control_point = point_index
         self._drag_update_enabled = True
         self._pending_drag_moved_index = None
@@ -20400,6 +20417,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         moved_index = self._control_point_hit_index(event)
         if moved_index is None:
             return
+        if moved_index > 0 and self._axis_handle_drag.begin(moved_index, getattr(event, "pos", (0., 0.))):
+            yield
+            while getattr(event, "type", None) == "mouse_move":
+                self._axis_handle_drag.update(getattr(event, "pos", (0., 0.)),
+                    forced=self._axis_handle_drag.forced_mode(getattr(event, "modifiers", ())))
+                yield
+            self._axis_handle_drag.finish()
+            return
         self._start_control_drag(moved_index)
         yield
         while getattr(event, "type", None) == "mouse_move":
@@ -20425,6 +20450,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_live_control_drag(moved_index)
 
     def _stop_control_drag(self) -> None:
+        if self._axis_handle_drag.state is not None:
+            self._axis_handle_drag.finish()
+            return
         self._drag_feedback_timer.stop()
         self._pending_drag_moved_index = None
         self._drag_update_enabled = False
@@ -20842,9 +20870,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if event_type != "mouse_press":
             return
         self._record_last_world_click(event)
-        if self._camera_rotation_forced:
-            self._give_camera_mouse_control()
-            return
         button = getattr(event, "button", None)
         if not self._is_left_mouse_button(button):
             self._give_camera_mouse_control()

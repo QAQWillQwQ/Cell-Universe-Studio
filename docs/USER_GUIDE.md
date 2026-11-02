@@ -91,6 +91,19 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   with the pane when changing frames. Shells default to 0.15 opacity; their width follows the main editor.
   Family/category colors are locked; voxel calibration is shown read-only and
   can be changed in the main editor. Faces/edges preview ellipsoids, not voxel masks.
+- To correct an ellipsoid's direction, select its center, then drag any colored
+  axis-end ball **sideways**. The entire ellipsoid rotates around its fixed center;
+  all three half-axis lengths and its volume stay unchanged. Drag **along** the
+  same axis to change only that axis length. No rotation button is required.
+  A 6-pixel dead zone filters small hand movements. A drag within 30 degrees of
+  the projected axis resizes; at 60 degrees or more it rotates. Between these
+  boundaries it waits without changing geometry. Once chosen, the operation stays
+  locked until mouse release. Shift forces resize and Alt/Option forces rotation
+  before the direction is locked. If viewing straight along an axis, rotate the
+  view first or use an explicit modifier. Esc cancels a drag; Ctrl/Command+Z undoes
+  a completed drag. Release writes a recovery checkpoint; save CSV to finish.
+- The globe button rotates the **view** when dragging empty space. It toggles
+  off on another click, and explicit cell/handle clicks remain available.
 - **Line Width** controls every ellipsoid contour, including selected cells,
   synchronized panes and GT comparison. It ranges from 0.05 to 2.00 XY voxel
   units (default 0.16). These are physical round tubes: zoom changes apparent

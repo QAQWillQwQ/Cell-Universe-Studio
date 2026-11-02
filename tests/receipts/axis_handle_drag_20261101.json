@@ -1,0 +1,52 @@
+{
+  "date": "2026-11-01",
+  "scope": "Direct ellipsoid axis handle rotation and resizing",
+  "cause": "The globe button forced camera ownership and returned before cell or handle picking; its checkable state could not disable that forced mode.",
+  "behavior": {
+    "rotation": "Perpendicular handle motion applies a physical rigid rotation from the press snapshot; center and all three raw half axes remain fixed.",
+    "resize": "Axial motion changes only the chosen half axis.",
+    "intent": "6 logical pixel dead zone; <=30 degrees to projected axis resizes, >=60 rotates, neutral band remains unchanged; intent locks until release. Shift forces resize and Alt forces rotation before lock.",
+    "completion": "One undo per accepted gesture, Escape or Ctrl/Command+Z cancels active gesture; recovery flushes at release including a return to baseline.",
+    "boundaries": "True axis handles may extend past TIFF bounds; orientation is never calculated from clipped tips."
+  },
+  "checks": {
+    "distinct_passed": 50,
+    "execution_seconds": 140.841,
+    "includes_retry": true,
+    "batches": [
+      "baseline.xml",
+      "integration.xml",
+      "final.xml",
+      "recovery_final.log"
+    ],
+    "directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/axis_handle_drag_20261101",
+    "coverage": [
+      "six positive/negative tips",
+      "anisotropic physical pairwise distances and volume",
+      "mouse direction thresholds and locked intent",
+      "Qt canvas interception and native Napari callbacks",
+      "camera mode toggle and explicit picking",
+      "undo, cancellation and recovery consistency"
+    ]
+  },
+  "package": {
+    "mode": "local",
+    "status": "installed",
+    "installed": true,
+    "artifact": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261101_axis_handle_drag_local/dist/Cell Universe Studio.app",
+    "build_and_checks_seconds": 90.137,
+    "runtime": "passed",
+    "gui": "passed",
+    "installed_path": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "install_and_checks_seconds": 25.389
+  },
+  "source_sha256": {
+    "src/celluniverse_napari_app/editor/handle_gesture.py": "597324c1786423cb9d61af5b19c59162f7ba1eeaf1061bd41a15a0b93612bc04",
+    "src/celluniverse_napari_app/editor/axis_handle_drag.py": "d2c0d8cdcd15984943632659606eb9aaaa96407091b8d13b580b13ad7111eaf4",
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "c3d848f8c117cdb759471d225a49ae17a141eaef1c07e6aad0cf3860f65ab460"
+  },
+  "limits": [
+    "Qt event tests use a fixed projected test camera without GPU rendering; actual desktop mouse feel still needs review.",
+    "No Windows hardware or standalone rebuild in this task."
+  ]
+}

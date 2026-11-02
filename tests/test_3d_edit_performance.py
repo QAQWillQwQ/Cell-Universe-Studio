@@ -466,7 +466,7 @@ class EditLayerPerformanceTests(unittest.TestCase):
         finally:
             editor.close()
 
-    def test_forced_camera_mode_ignores_visible_edit_handles(self) -> None:
+    def test_forced_camera_mode_allows_explicit_handle_picks(self) -> None:
         editor = self.make_editor(10)
         try:
             viewer = editor.napari_viewer
@@ -482,10 +482,10 @@ class EditLayerPerformanceTests(unittest.TestCase):
                 mouse_event(type="mouse_press", position=world_position),
             )
 
-            self.assertTrue(editor._camera_rotation_forced)
-            self.assertEqual(editor._interaction_mode, "view")
-            self.assertIs(viewer.layers.selection.active, editor._napari_volume_layer())
-            self.assertEqual(getattr(control.mode, "value", control.mode), "pan_zoom")
+            self.assertFalse(editor._camera_rotation_forced)
+            self.assertEqual(editor._interaction_mode, "edit")
+            self.assertIs(viewer.layers.selection.active, control)
+            self.assertEqual(getattr(control.mode, "value", control.mode), "select")
             self.assertIsNone(editor._dragging_control_point)
             self.assertFalse(control._is_selecting)
             self.assertIsNone(control._drag_box)
