@@ -20943,6 +20943,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _camera_rotation_axes(self) -> tuple[np.ndarray, np.ndarray] | None:
         if self.napari_viewer is None:
             return None
+        try:
+            # Camera-local X/Y are screen right/up. Mapping vectors (w=0)
+            # through the live camera transform includes roll and orientation
+            # flips without translation or perspective projection. The scene
+            # uses calibrated XYZ, matching the ellipsoid rotation basis.
+            canvas = self._napari_qt_viewer_widget().canvas
+            directions = np.asarray(canvas.view.camera.transform.map(
+                [[1., 0., 0., 0.], [0., 1., 0., 0.]]), dtype=float)[:, :3]
+            right, up = directions
+            right = right / np.linalg.norm(right)
+            up = up - right * np.dot(up, right)
+            up = up / np.linalg.norm(up)
+            if np.isfinite(right).all() and np.isfinite(up).all():
+                return right, up
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass  # ViewerModel integrations have no rendered camera.
         camera = getattr(self.napari_viewer, "camera", None)
         if camera is None:
             return None
@@ -20970,12 +20986,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return None
         view_xyz /= view_norm
         up_xyz /= up_norm
-        right_xyz = np.cross(view_xyz, up_xyz)
+        # Reversing Napari ZYX into physical XYZ reverses handedness. Crossing
+        # view with up here mirrored screen X (default +X appeared as -X).
+        right_xyz = np.cross(up_xyz, view_xyz)
         right_norm = float(np.linalg.norm(right_xyz))
         if right_norm <= 1e-10:
             return None
         right_xyz /= right_norm
-        up_xyz = np.cross(right_xyz, view_xyz)
+        up_xyz = np.cross(view_xyz, right_xyz)
         up_norm = float(np.linalg.norm(up_xyz))
         if up_norm <= 1e-10:
             return None

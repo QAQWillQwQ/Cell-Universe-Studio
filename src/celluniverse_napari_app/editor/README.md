@@ -61,6 +61,13 @@ in count and thickness.
   clears suspended movers only on the internal handle layer. Normal native
   release lets Napari remove its own generators. Test both Qt and Napari in the
   same event chain, including ordinary mouse motion after release.
+- **Axis rotation follows the current camera plane.** Read screen right/up from
+  the rendered camera transform, then turn about their normal by the pointer's
+  angle around the projected cell center. Do not reconstruct tip depth from a
+  virtual sphere; that tilts cells into the screen and limits long drags. Apply
+  the change to the press snapshot in calibrated XYZ, retaining center/radii.
+  `test_camera_plane_rotation.py` checks pointer direction and rigid geometry;
+  `test_camera_render_basis.py` checks the real rendered camera, roll and flips.
 
 ## Files and boundaries
 

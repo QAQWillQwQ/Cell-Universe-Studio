@@ -1,0 +1,61 @@
+{
+  "date": "2026-11-02",
+  "scope": "Mouse guided ellipsoid rotation in the current camera plane",
+  "cause": [
+    "The virtual sphere reconstructed tip depth and clamped movement to its rim instead of constraining rotation to the screen plane.",
+    "The default model camera basis used the reversed horizontal direction after converting ZYX to XYZ; earlier gesture fixtures replaced that basis."
+  ],
+  "behavior": {
+    "rotation": "Use the pointer angle around the projected cell center to rotate the complete calibrated ellipsoid about the camera normal, always from the press snapshot.",
+    "camera": "Read right and up vectors from the actual Vispy camera transform, including roll and orientation flips; correct the default ViewerModel fallback handedness.",
+    "boundaries": "Hold the last accepted orientation within 3 logical pixels of the projected center. End on tips require another visible handle or a changed view.",
+    "shape": "Keep center, three half axes, volume, and physical depth relative to the camera unchanged. Resize classification and drag release ownership remain intact."
+  },
+  "checks": {
+    "distinct_passed": 81,
+    "before_fix_failures": 12,
+    "before_fix_passed": 1,
+    "regression_seconds": 70.901,
+    "batches": {
+      "baseline": 13.235,
+      "fixed_69_checks": 50.747,
+      "render_camera_12_checks": 6.919
+    },
+    "camera_probe_seconds": [
+      7.685,
+      6.818
+    ],
+    "directory": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/camera_plane_rotation_20261102",
+    "coverage": [
+      "positive and negative six axis tips",
+      "top, side, oblique and rolled camera views",
+      "mouse arcs through 90, 180, 360 and 405 degrees",
+      "real Vispy matrices with horizontal, vertical and depth orientation flips",
+      "fixed center, radii, physical depth, proper rotation and volume",
+      "near center hold, resizing, undo, recovery and release interruptions"
+    ]
+  },
+  "package": {
+    "mode": "local",
+    "status": "installed",
+    "installed": true,
+    "candidate": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261102_camera_plane_rotation_local",
+    "build_seconds": 80.544,
+    "runtime": "passed",
+    "gui": "passed",
+    "installed_path": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "install_seconds": 21.184
+  },
+  "source_sha256": {
+    "src/celluniverse_napari_app/editor/axis_handle_drag.py": "d1c248695d76c85f92200da45a5b588805a00491338cee3791f8d0de6939e92d",
+    "src/celluniverse_napari_app/editor/handle_gesture.py": "629accdef8e66c737634dc3e69f5439641ce0fd0e674287b628c7d234541c561",
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "95489eaca01f1bf7c16ef89ad96a3ac9d5e89689c4c12c5fe4af908d333bc17c",
+    "tests/test_camera_plane_rotation.py": "ead469ef51ac0c54f0df332d569707cc2da7e1f96f31fdbd556b6e58c4a004cd",
+    "tests/test_camera_render_basis.py": "709715ad9771e036091aeae4bf6e1ed2eeb976b992c5d019290c830872f96627"
+  },
+  "limits": [
+    "Camera matrix and Qt event tests run without drawing a real desktop GPU frame.",
+    "Exact pointer heading was checked in the default orthographic projection; perspective keeps the camera plane constraint but is not verified for exact off center pixel alignment.",
+    "No Windows hardware or standalone package rebuild in this task."
+  ]
+}

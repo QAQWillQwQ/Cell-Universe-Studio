@@ -101,6 +101,13 @@ class AxisHandleDrag:
                 s['hint'] = True
             e._refresh_control_layer_data(np.asarray(e._selected_control_points()[0], dtype=np.float32))
             return True
+        if mode == 'rotate' and (np.linalg.norm(s['axis_xy']) < 3
+                                or np.linalg.norm(s['axis_xy'] + delta) < 3):
+            # Close to the projected center the pointer has no stable angle.
+            # Keep the last accepted orientation instead of snapping to the
+            # press orientation or inventing an out-of-plane rotation.
+            e._refresh_control_layer_data(np.asarray(e._selected_control_points()[0], dtype=np.float32))
+            return True
         if not s['undo']:
             e._push_geometry_undo()
             s['undo'] = True
@@ -108,7 +115,8 @@ class AxisHandleDrag:
         for field, value in zip(_FIELDS, s['base']):
             setattr(cell, field, value)
         if mode == 'rotate':
-            change = screen_drag_rotation(s['vector'], delta, s['right'], s['up'], s['pixels_per_physical'])
+            change = screen_drag_rotation(s['vector'], delta, s['right'], s['up'],
+                                          s['pixels_per_physical'], projected_axis_xy=s['axis_xy'])
             cell.theta_x, cell.theta_y, cell.theta_z = e._rotation_matrix_to_euler(change @ s['matrix'])
         else:
             # Axial screen displacement only. Orthogonal pointer noise never
@@ -123,8 +131,10 @@ class AxisHandleDrag:
             setattr(cell, field, max(1., s['base'][_FIELDS.index(field)] * factor))
         s['changed'] = tuple(getattr(cell, field) for field in _FIELDS) != s['base']
         if previous != mode:
-            record_event('axis_drag_intent', owner=s['owner'], handle=s['index'], mode=mode)
-            e._show_rotation_mode_feedback('Rotate ellipsoid · shape locked' if mode == 'rotate' else 'Resize selected axis', 1500)
+            record_event('axis_drag_intent', owner=s['owner'], handle=s['index'], mode=mode,
+                         rotation_plane='camera' if mode == 'rotate' else None,
+                         camera_normal=np.cross(s['right'], s['up']).tolist() if mode == 'rotate' else None)
+            e._show_rotation_mode_feedback('Rotate in screen plane · shape locked' if mode == 'rotate' else 'Resize selected axis', 1500)
         e._refresh_cell_rotation_drag(finalize=False)
         if s['changed']:
             s['ever_changed'] = True

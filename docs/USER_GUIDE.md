@@ -93,14 +93,19 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   can be changed in the main editor. Faces/edges preview ellipsoids, not voxel masks.
 - To correct an ellipsoid's direction, select its center, then drag any colored
   axis-end ball **sideways**. The entire ellipsoid rotates around its fixed center;
-  all three half-axis lengths and its volume stay unchanged. Drag **along** the
+  all three half-axis lengths and its volume stay unchanged. Rotation follows
+  the pointer around the cell center in the current screen plane, including
+  oblique or rolled views. It does not tilt the cell into or out of the screen.
+  Move around the center to continue through a half or full turn. Drag **along** the
   same axis to change only that axis length. No rotation button is required.
   A 6-pixel dead zone filters small hand movements. A drag within 30 degrees of
   the projected axis resizes; at 60 degrees or more it rotates. Between these
   boundaries it waits without changing geometry. Once chosen, the operation stays
   locked until mouse release. Shift forces resize and Alt/Option forces rotation
-  before the direction is locked. If viewing straight along an axis, rotate the
-  view first or use an explicit modifier. Esc cancels a drag; Ctrl/Command+Z undoes
+  before the direction is locked. If viewing straight along an axis, use another
+  visible axis handle or rotate the view first. Close to the projected center,
+  rotation holds its last position until the pointer has a clear direction again.
+  Esc cancels a drag; Ctrl/Command+Z undoes
   a completed drag. Release writes a recovery checkpoint; save CSV to finish.
 - The globe button rotates the **view** when dragging empty space. It toggles
   off on another click, and explicit cell/handle clicks remain available.

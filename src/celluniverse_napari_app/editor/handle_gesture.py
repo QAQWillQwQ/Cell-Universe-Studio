@@ -107,16 +107,16 @@ def minimal_rotation(start_physical, end_physical):
 
 
 def screen_drag_rotation(start_axis_physical, delta_xy, right_xyz, up_xyz,
-                         pixels_per_physical):
-    """Map a tip drag onto a sphere around the cell center, without resizing.
+                         pixels_per_physical, *, projected_axis_xy=None):
+    """Rotate about the camera normal by the pointer's angle around the center.
 
-    The sphere radius is the initial physical half-axis length. Screen X points
-    right and Y down. Inside the projected disk, retain the initial front/back
-    hemisphere and reconstruct depth. Outside it, clamp to the disk rim. The
-    caller uses the returned matrix against the press-time cell rotation, not
-    against the previous mouse event, so event frequency cannot cause drift.
+    Screen Y points down. The complete physical ellipsoid turns in the screen
+    plane: its depth, center and radii stay fixed. Use the rendered tip vector
+    when available, so perspective and hit offsets do not set the initial angle
+    from an assumed voxel projection. Evaluate against the press snapshot; long
+    arcs can pass a half or full turn without a sphere rim or accumulated drift.
     """
-    start, radius = _vector3(start_axis_physical, 'Handle axis')
+    start, _ = _vector3(start_axis_physical, 'Handle axis')
     right, right_length = _vector3(right_xyz, 'Camera right')
     up, _ = _vector3(up_xyz, 'Camera up')
     right = right / right_length
@@ -125,21 +125,24 @@ def screen_drag_rotation(start_axis_physical, delta_xy, right_xyz, up_xyz,
     if up_length <= 1e-12:
         raise ValueError('Camera right and up must be independent')
     up = up / up_length
-    depth = np.cross(right, up)
+    normal = np.cross(right, up)
     delta = np.asarray(delta_xy, dtype=np.float64)
     if delta.shape != (2,) or not np.isfinite(delta).all():
         raise ValueError('Mouse displacement must contain two finite coordinates')
     scale = float(pixels_per_physical)
     if not math.isfinite(scale) or scale <= 0:
         raise ValueError('Screen scale must be positive and finite')
-    x = float(np.dot(start, right)) + float(delta[0]) / scale
-    y = float(np.dot(start, up)) - float(delta[1]) / scale
-    projected_length = math.hypot(x, y)
-    if projected_length >= radius:
-        x, y = x * radius / projected_length, y * radius / projected_length
-        z = 0.
-    else:
-        sign = -1. if np.dot(start, depth) < 0 else 1.
-        z = sign * math.sqrt(max(0., radius * radius - x * x - y * y))
-    target = right * x + up * y + depth * z
-    return minimal_rotation(start, target)
+    initial = (np.asarray([start @ right, -start @ up]) * scale
+               if projected_axis_xy is None else np.asarray(projected_axis_xy, dtype=float))
+    if initial.shape != (2,) or not np.isfinite(initial).all():
+        raise ValueError('Projected handle must contain two finite screen coordinates')
+    target = initial + delta
+    if np.linalg.norm(initial) <= 1e-8 or np.linalg.norm(target) <= 1e-8:
+        # An end-on tip or the exact center has no defined screen angle. The
+        # controller keeps its last accepted orientation near that singularity.
+        return np.eye(3, dtype=np.float64)
+    angle = -math.atan2(initial[0] * target[1] - initial[1] * target[0],
+                        float(initial @ target))
+    x, y, z = normal
+    skew = np.asarray([[0., -z, y], [z, 0., -x], [-y, x, 0.]])
+    return np.eye(3) + math.sin(angle) * skew + (1 - math.cos(angle)) * (skew @ skew)
