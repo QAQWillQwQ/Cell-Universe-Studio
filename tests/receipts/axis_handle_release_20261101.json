@@ -1,0 +1,50 @@
+{
+  "date": "2026-11-01",
+  "scope": "Axis handle drag release and interruption",
+  "cause": "A native Napari press started Points.select and the Studio axis generator, then the Qt filter consumed their release. Napari kept moving the selected point on hover with data events blocked.",
+  "behavior": {
+    "ownership": "Qt and Napari keep the route that received the press through the normal release.",
+    "interruption": "No held button, Escape, outside release, focus loss, hidden canvas, modal dialog, and changed active layer stop suspended handle movers and restore canonical points.",
+    "recovery": "Last accepted geometry flushes on completion or interruption; cancel restores the press geometry.",
+    "diagnostics": "Record drag begin, selected intent, end reason and removed generator count without logging every mouse movement."
+  },
+  "verification": {
+    "distinct_passed": 51,
+    "before_fix_reproduced_failures": 6,
+    "test_seconds": 109.944,
+    "includes_fixture_retry": true,
+    "evidence_directory": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/axis_handle_release_20261101",
+    "batches": [
+      "baseline",
+      "fixed",
+      "native_extra",
+      "active_layer_retry"
+    ],
+    "coverage": [
+      "mixed Qt and native Points.select release",
+      "rotation and resizing with post release hover",
+      "missing release, native hover without Qt",
+      "outside canvas and changed active layer release",
+      "Escape, focus, hide and modal interruptions",
+      "physical rigid rotation, resize intent and recovery"
+    ]
+  },
+  "package": {
+    "mode": "local",
+    "build_seconds": 84.509,
+    "runtime": "passed",
+    "gui": "passed",
+    "installed": true,
+    "installed_path": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "install_seconds": 20.581
+  },
+  "source_sha256": {
+    "src/celluniverse_napari_app/editor/axis_handle_drag.py": "9e215bf6c15136a97ce664129e7e542fbd1d0626f23a04960296567c37047c16",
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "c04ec1f9be106fbc2fc4dd8aaea17447261e2c677bc9295e728e97e92e215c16",
+    "tests/test_axis_handle_release.py": "6a5f03e7cf5aa05738d55dbf673748feb5562f1dd0238cd8df18e2b6c49ee241"
+  },
+  "limits": [
+    "Event tests use Qt events and real Napari callbacks with a fixed test camera, without desktop GPU rendering.",
+    "No Windows hardware or standalone rebuild in this task."
+  ]
+}

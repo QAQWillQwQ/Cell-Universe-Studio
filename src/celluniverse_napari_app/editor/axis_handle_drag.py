@@ -6,9 +6,10 @@ from the mouse-press snapshot, so pointer frequency cannot accumulate distortion
 from __future__ import annotations
 
 import numpy as np
-from qtpy import QtCore
+from qtpy import QtCore, QtWidgets
 
 from ..core.geometry import rotation_matrix
+from ..runtime.runtime_diagnostics import record_event
 from .handle_gesture import HandleGesture, screen_drag_rotation
 
 _FIELDS = ('x', 'y', 'z', 'a', 'b', 'c', 'theta_x', 'theta_y', 'theta_z')
@@ -45,10 +46,10 @@ class AxisHandleDrag:
         # Logical pixels, matching Qt/Vispy canvas coordinates on Retina too.
         return index if distances[index - 1] <= 12 else None
 
-    def begin(self, index, position):
+    def begin(self, index, position, *, owner='qt'):
         e = self.editor
         cell = e.selected_cell
-        if (cell is None or not 1 <= index <= 6 or e.napari_viewer is None
+        if (self.state is not None or cell is None or not 1 <= index <= 6 or e.napari_viewer is None
                 or e.napari_viewer.dims.ndisplay != 3 or e._cell_rotation_mode):
             return False
         axes = e._camera_rotation_axes()
@@ -73,11 +74,15 @@ class AxisHandleDrag:
         projected_length = np.hypot(vector @ right, vector @ up)
         pixels_per_physical = (np.linalg.norm(axis_xy) / projected_length
                                if projected_length > 1e-8 else e.napari_viewer.camera.zoom)
-        self.state = dict(cell=cell, index=index, start=np.asarray(position, dtype=float).copy(),
+        self.state = dict(cell=cell, index=index, owner=owner,
+            layer=e.napari_viewer.layers['selected 3D center and XYZ handles'],
+            start=np.asarray(position, dtype=float).copy(),
             axis_xy=axis_xy, vector=vector, right=right, up=up,
             pixels_per_physical=max(float(pixels_per_physical), 1e-6),
             base=tuple(getattr(cell, field) for field in _FIELDS), matrix=rotation_matrix(cell).astype(float),
             gesture=HandleGesture(), undo=False, changed=False, ever_changed=False, hint=False)
+        record_event('axis_drag_begin', owner=owner, handle=index,
+                     frame_index=e.current_volume_index)
         return True
 
     def update(self, position, *, forced=None):
@@ -118,6 +123,7 @@ class AxisHandleDrag:
             setattr(cell, field, max(1., s['base'][_FIELDS.index(field)] * factor))
         s['changed'] = tuple(getattr(cell, field) for field in _FIELDS) != s['base']
         if previous != mode:
+            record_event('axis_drag_intent', owner=s['owner'], handle=s['index'], mode=mode)
             e._show_rotation_mode_feedback('Rotate ellipsoid · shape locked' if mode == 'rotate' else 'Resize selected axis', 1500)
         e._refresh_cell_rotation_drag(finalize=False)
         if s['changed']:
@@ -125,11 +131,38 @@ class AxisHandleDrag:
             e._mark_initializer_dirty()
         return True
 
-    def finish(self, *, cancel=False):
+    @staticmethod
+    def _clear_native_drag(layer):
+        """Stop suspended movers on our internal handle layer, outside dispatch.
+
+        Napari advances stored drag generators even on an ordinary hover. A
+        missed release therefore must remove both the generator and its saved
+        event, not just reset Studio's selected handle. Other layers are untouched.
+        """
+        generators = getattr(layer, '_mouse_drag_gen', {})
+        persisted = getattr(layer, '_persisted_mouse_event', {})
+        pending = tuple(generators.values())
+        generators.clear()
+        for gen in pending:
+            persisted.pop(gen, None)
+            gen.close()
+        for field, value in (('_drag_start', None), ('_drag_box', None),
+                             ('_drag_normal', None), ('_drag_up', None),
+                             ('_is_selecting', False)):
+            if hasattr(layer, field):
+                setattr(layer, field, value)
+        layer._set_highlight(force=True)
+        return len(pending)
+
+    def finish(self, *, cancel=False, native_dispatch=False, reason='release'):
         s, e = self.state, self.editor
         if s is None:
             return
         self.state = None  # Clear before calling editor cleanup (which calls us).
+        # During a normal native release, Napari owns removal of the generator
+        # currently executing. Removing it here would make its dispatcher fail
+        # with KeyError. Cancellation/lost releases happen outside that dispatch.
+        cleared = 0 if native_dispatch else self._clear_native_drag(s['layer'])
         if cancel:
             for field, value in zip(_FIELDS, s['base']):
                 setattr(s['cell'], field, value)
@@ -143,6 +176,48 @@ class AxisHandleDrag:
                 stack.pop()
         e._stop_control_drag()
         e._hide_rotation_mode_feedback()
+        record_event('axis_drag_end', owner=s['owner'], handle=s['index'],
+                     mode=s['gesture'].mode, reason=reason, cancelled=cancel,
+                     changed=s['changed'], native_generators_cleared=cleared)
+
+    def observe_event(self, watched, event):
+        """Handle interruption before modal dialogs or another widget take input."""
+        if self.state is None:
+            return
+        canvas = getattr(self.editor, '_napari_rotation_canvas', None)
+        kind = event.type()
+        reason = None
+        if (kind == QtCore.QEvent.MouseMove
+                and not event.buttons() & QtCore.Qt.LeftButton):
+            reason = 'button_not_down'
+        elif (kind == QtCore.QEvent.MouseButtonRelease
+              and event.button() == QtCore.Qt.LeftButton and watched is not canvas):
+            # The position is relative to another widget, so keep the last
+            # accepted geometry instead of treating it as a canvas coordinate.
+            reason = 'release_outside_canvas'
+        elif (kind == QtCore.QEvent.MouseButtonRelease
+              and event.button() == QtCore.Qt.LeftButton
+              and self.state['owner'] == 'napari'
+              and self.editor.napari_viewer.layers.selection.active is not self.state['layer']):
+            reason = 'active_layer_changed'
+        elif kind == QtCore.QEvent.ApplicationDeactivate:
+            reason = 'application_deactivated'
+        elif canvas is not None and (
+                (watched is canvas and kind in (QtCore.QEvent.FocusOut, QtCore.QEvent.Hide))
+                or (watched is canvas.window() and kind in
+                    (QtCore.QEvent.WindowDeactivate, QtCore.QEvent.Hide))):
+            reason = 'canvas_interrupted'
+        elif QtWidgets.QApplication.activeModalWidget() is not None:
+            reason = 'modal_dialog'
+        if reason is not None:
+            self.finish(reason=reason)
+
+    def native_hover(self, layer, event):
+        # Napari runs hover callbacks before iterating its drag generators.
+        # This also protects the native fallback when there is no Qt filter.
+        if (self.state is not None and self.state['owner'] == 'napari'
+                and self.state['layer'] is layer and not event.is_dragging):
+            self.finish(reason='native_button_not_down')
 
     @staticmethod
     def forced_mode(modifiers):
@@ -158,6 +233,11 @@ class AxisHandleDrag:
             return False
         kind = event.type()
         if self.state is not None:
+            if self.state['owner'] == 'napari':
+                # This press passed through Qt and started native Points.select.
+                # Its moves AND release must follow that same route, otherwise
+                # the native mover survives release and drags a tip on hover.
+                return False
             if kind == QtCore.QEvent.MouseMove:
                 self.update(e._qt_mouse_event_position(event), forced=self.forced_mode(event.modifiers()))
             elif kind == QtCore.QEvent.MouseButtonRelease and event.button() == QtCore.Qt.LeftButton:

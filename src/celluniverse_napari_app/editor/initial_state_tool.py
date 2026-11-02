@@ -8234,6 +8234,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._drop_event_filter_installed = True
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        self._axis_handle_drag.observe_event(watched, event)
         review = getattr(self, "_synced_review_window", None)
         if review is not None and isinstance(watched, QtWidgets.QWidget) and watched.window() is review:
             # The separate review workspace owns its camera/selection keys.
@@ -20376,6 +20377,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 ):
                     callbacks.remove(callback)
             callbacks.append(self._on_control_layer_drag)
+            hover = self._axis_handle_drag.native_hover
+            if hover not in layer.mouse_move_callbacks:
+                layer.mouse_move_callbacks.append(hover)
             self._control_drag_layer = layer
             self._control_drag_callback_installed = True
         except Exception as exc:
@@ -20417,13 +20421,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
         moved_index = self._control_point_hit_index(event)
         if moved_index is None:
             return
-        if moved_index > 0 and self._axis_handle_drag.begin(moved_index, getattr(event, "pos", (0., 0.))):
-            yield
-            while getattr(event, "type", None) == "mouse_move":
-                self._axis_handle_drag.update(getattr(event, "pos", (0., 0.)),
-                    forced=self._axis_handle_drag.forced_mode(getattr(event, "modifiers", ())))
+        if moved_index > 0 and self._axis_handle_drag.begin(
+                moved_index, getattr(event, "pos", (0., 0.)), owner='napari'):
+            state = self._axis_handle_drag.state
+            try:
                 yield
-            self._axis_handle_drag.finish()
+                while (self._axis_handle_drag.state is state
+                       and getattr(event, "type", None) == "mouse_move"):
+                    if not getattr(event, "is_dragging", True):
+                        break
+                    self._axis_handle_drag.update(getattr(event, "pos", (0., 0.)),
+                        forced=self._axis_handle_drag.forced_mode(getattr(event, "modifiers", ())))
+                    yield
+            finally:
+                if self._axis_handle_drag.state is state:
+                    self._axis_handle_drag.finish(native_dispatch=True)
             return
         self._start_control_drag(moved_index)
         yield

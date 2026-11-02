@@ -20,7 +20,7 @@ targets; the table is not a recommendation to copy their logic elsewhere.
 | Cache a volume or preview, move to another frame, play a sequence | `TiffSequenceStore`, `set_sequence_index`, `_accept_loaded_sequence_frame`, `toggle_sequence_playback` | `test_tiff_sequence.py`, `test_replay_responsiveness.py` |
 | Import GT and keep edits separate from algorithm results | `load_gallery_result_cells_csv`, `_switch_editing_source`, `_store_sequence_editable_cells` | `test_annotation_working_separation.py`, `test_gt_working_provenance.py` |
 | Select a cell, clear selection or handle editor keys | `selected_cell`, `_handle_edit_key` | `test_initializer_explicit_selection.py`, `test_initializer_shortcuts.py` |
-| Drag a selected center, resize or rotate an ellipsoid | `axis_handle_drag.py::AxisHandleDrag`, `handle_gesture.py::HandleGesture`; editor `_on_control_layer_drag` | `test_axis_handle_drag.py`, `test_handle_gesture.py`, `test_3d_edit_performance.py` |
+| Drag a selected center, resize or rotate an ellipsoid | `axis_handle_drag.py::AxisHandleDrag`, `handle_gesture.py::HandleGesture`; editor `_on_control_layer_drag` | `test_axis_handle_drag.py`, `test_axis_handle_release.py`, `test_handle_gesture.py`, `test_3d_edit_performance.py` |
 | Change shell/face/edge/center display and defaults | `_configure_display_value_default`, `_save_display_value_default`, `update_napari_edit_layers` | `test_display_value_defaults.py`, `test_overlay_rendering_controls.py` |
 | Repair lineage from two views | `synced_review_link`, `_apply_review_lineage_edit`, `undo_synced_review_link` | `tracking/manual_lineage.py`; `test_imported_lineage_repair.py`, `test_manual_lineage.py` |
 | Persist and restore unsaved work | `_initializer_recovery_payload`, `_flush_initializer_recovery_draft`, `_restore_initializer_recovery` | `sequence_recovery.py`; `test_sequence_identity.py`, `test_lineage_creator.py` |
@@ -55,6 +55,12 @@ in count and thickness.
 - **Asynchronous frames may arrive out of order.** The generation/index checks
   around frame acceptance prevent an older request from replacing a newer
   view. Preserve those checks when separating frame loading from the widget.
+- **A drag keeps its input owner until release.** If Napari receives the press,
+  it must also receive the moves and release so its Points mover can finish.
+  `AxisHandleDrag.observe_event` handles interruption before modal filters and
+  clears suspended movers only on the internal handle layer. Normal native
+  release lets Napari remove its own generators. Test both Qt and Napari in the
+  same event chain, including ordinary mouse motion after release.
 
 ## Files and boundaries
 
