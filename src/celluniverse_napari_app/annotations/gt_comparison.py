@@ -7,6 +7,7 @@ import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
 from ..core.geometry import make_cell_rings
+from ..core.contour_tubes import tube_mesh
 
 
 class ComparisonSources:
@@ -87,6 +88,9 @@ class GTComparisonWindow(QtWidgets.QDialog):
         self.status = QtWidgets.QLabel('Remove only unloads this view. Local CSV files are never deleted or changed.')
         layout.addWidget(self.status)
         self._image_index = None
+        width_slider = getattr(editor, 'ellipsoid_line_width_slider', None)
+        if width_slider is not None:
+            width_slider.valueChanged.connect(self._apply_line_width)
 
     def import_files(self, paths):
         from ..editor.initial_state_tool import result_cells_from_csv_for_sequence
@@ -189,15 +193,36 @@ class GTComparisonWindow(QtWidgets.QDialog):
                 rings = [ring for cell in cells for ring in make_cell_rings(cell, segments=32,
                     rings_per_axis=1, radius_scale=1.0, layer_scale_zyx=scale)]
                 if rings:
-                    outlines = self.viewer.add_shapes(rings, shape_type='path', name=path.name + ' shells',
-                        scale=scale, edge_color=color, face_color='transparent', edge_width=0.5, opacity=0.65)
-                    outlines.editable = False
+                    rgba = np.r_[color, 1.0]
+                    points, offsets, faces, colors = tube_mesh(
+                        rings, [rgba] * len(rings), scale_zyx=scale)
+                    # Use the editor's global width; compensate voxel anisotropy
+                    # before napari applies the layer scale to the round tubes.
+                    width_getter = getattr(self.editor, '_ellipsoid_line_width_value', None)
+                    width = float(width_getter()) if callable(width_getter) else 0.16
+                    diameter = width * min(float(value) for value in scale[1:])
+                    if len(faces):
+                        layer = self.viewer.add_surface(
+                            (points + offsets * (diameter / 2), faces),
+                            name=path.name + ' shells', scale=scale,
+                            vertex_colors=colors, opacity=0.65, shading='none',
+                            blending='translucent_no_depth')
+                        layer._studio_contour_geometry = (points, offsets, faces, colors)
             self.status.setText('Read only comparison. Remove never deletes or changes local CSV files.')
         except Exception as exc:
             for layer in self.viewer.layers:
                 layer.visible = False  # Never show the previous frame as the requested frame.
             self.status.setText(f'Cannot display frame: {exc}')
             self.editor._log_napari_error('gt_comparison', str(exc))
+
+    def _apply_line_width(self, *_args):
+        width = self.editor._ellipsoid_line_width_value()
+        for layer in self.viewer.layers:
+            geometry = getattr(layer, '_studio_contour_geometry', None)
+            if geometry is not None:
+                points, offsets, faces, _colors = geometry
+                radius = width * min(tuple(layer.scale)[-2:]) / 2
+                layer.data = (points + offsets * radius, faces)
 
     def closeEvent(self, event):
         self.viewer._layer_slicer.shutdown()

@@ -503,7 +503,7 @@ class EditLayerPerformanceTests(unittest.TestCase):
             original_camera_center = np.asarray(viewer.camera.center, dtype=float).copy()
             ring_layer = viewer.layers["selected ellipsoid rings"]
             ring_scale = np.asarray(ring_layer.scale, dtype=float)
-            original_rings = [np.asarray(path).copy() for path in ring_layer.data]
+            original_rings = [np.asarray(path).copy() for path in ring_layer._studio_contour_paths]
 
             self.assertTrue(editor.toggle_cell_rotation_mode())
             self.assertTrue(editor._cell_rotation_mode)
@@ -527,7 +527,7 @@ class EditLayerPerformanceTests(unittest.TestCase):
             self.assertEqual((cell.x, cell.y, cell.z), original_center)
             self.assertEqual((cell.a, cell.b, cell.c), original_radii)
             np.testing.assert_allclose(viewer.camera.center, original_camera_center)
-            changed_rings = viewer.layers["selected ellipsoid rings"].data
+            changed_rings = viewer.layers["selected ellipsoid rings"]._studio_contour_paths
             self.assertTrue(any(not np.allclose(before, after) for before, after in zip(original_rings, changed_rings)))
             for before, after in zip(original_rings, changed_rings):
                 physical_before = np.asarray(before) * ring_scale

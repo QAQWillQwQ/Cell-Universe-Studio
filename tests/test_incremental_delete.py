@@ -56,7 +56,7 @@ class IncrementalDeleteTests(unittest.TestCase):
             self.assertEqual(owners.count(name), 3)
         for name, owners in editor._background_ring_layer_cells.items():
             if owners:
-                self.assertEqual(len(editor.napari_viewer.layers[name].data), len(owners))
+                self.assertEqual(len(editor.napari_viewer.layers[name]._studio_contour_paths), len(owners))
 
     def test_delete_does_not_sync_volume_or_rebuild_other_shells(self):
         editor = self.editor
@@ -79,7 +79,7 @@ class IncrementalDeleteTests(unittest.TestCase):
         self.assertEqual(writes["real frame volume"], 0)
         self.assertEqual(writes["manual ellipsoid rings"], 0)
         self.assertEqual(writes["manual ellipsoid rings 0002"], 0)
-        self.assertEqual(editor.selected_cell.name, "M0064")
+        self.assertIsNone(editor.selected_cell)  # Deleting a cell never selects another implicitly.
         self.assert_rings_match_cells()
 
     def test_delete_then_select_across_old_chunk_boundaries(self):
@@ -103,7 +103,7 @@ class IncrementalDeleteTests(unittest.TestCase):
         self.assertEqual(len(payload["working_cells_by_index"]["0"]), 129)
         editor.undo_last_lineage_repair()
         self.assertEqual(len(editor.cells), 130)
-        self.assertEqual(editor.selected_cell.name, "M0063")
+        self.assertIsNone(editor.selected_cell)  # Undo restores geometry, not an implicit user pick.
         self.assert_rings_match_cells()
 
     def test_delete_last_cell_and_empty_scene(self):
@@ -112,6 +112,7 @@ class IncrementalDeleteTests(unittest.TestCase):
         editor._mark_background_rings_dirty()
         editor._reload_list(select=1, refresh=False)
         for count in (1, 0):
+            editor._select_existing_cell(len(editor.cells) - 1)
             editor.delete_selected()
             self.assertEqual(len(editor.cells), count)
             self.assert_rings_match_cells()

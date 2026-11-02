@@ -1,0 +1,48 @@
+{
+  "date": "2026-11-01",
+  "scope": "Round ellipsoid contours and shared display width; no algorithm or CSV content changes",
+  "changes": [
+    "Selected, background and drag feedback retain three principal rings with the same width.",
+    "Round tube sections are computed in physical coordinates before inverse voxel scaling.",
+    "Line Width is shared by the editor, synchronized panes and GT comparison, supports explicit saved default and recovery display state.",
+    "Width changes reuse tube topology and do not reread TIFF data."
+  ],
+  "validation": {
+    "status": "passed",
+    "distinct_checks": 90,
+    "method": "Combined latest results of the completed 86-test batch, targeted reruns, interaction checks and final 11 geometry tests; all nongeometry failures resolved in targeted reruns.",
+    "groups": [
+      "11 geometry tests including physical circular sections, closed seams and shifted float32 coordinates",
+      "79 editor, renderer callback, comparison, synchronization, deletion and rotation checks"
+    ],
+    "main_batch_seconds": 159.961,
+    "targeted_rerun_seconds": 34.16,
+    "interaction_seconds": 28.012,
+    "geometry_seconds": 0.113,
+    "geometry_import_seconds": 1.768,
+    "collection_retry_seconds": 8.626,
+    "timing_note": "Geometry rerun overlapped the interaction run; do not add their wall times. Earlier interrupted unittest harness had no completion timing receipt."
+  },
+  "package": {
+    "mode": "local",
+    "path": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261101_round_contours_local/dist/Cell Universe Studio.app",
+    "bytes": 131047603,
+    "build_and_package_checks_seconds": 141.456,
+    "runtime_check": "passed",
+    "gui_check": "passed",
+    "installed": true,
+    "installed_path": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "install_and_checks_seconds": 27.571
+  },
+  "source_sha256": {
+    "src/celluniverse_napari_app/core/contour_tubes.py": "7a5513434a76b4e0d372c74b106e312663f8c97c311b80bfb238ad19d0baa9bf",
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "6b6344363406c53af74f6449092eedc3abf47fa5305ceafacb325831dd0ebe97",
+    "src/celluniverse_napari_app/editor/synced_review.py": "150cbcd5129863275a394cb81dec78139c4171c4a88e706b454fc48e15aed2eb",
+    "src/celluniverse_napari_app/annotations/gt_comparison.py": "2f9303fdb5db66d4b300338da6cf2a62abab869959bed0f12c7dd3faa36e88ce"
+  },
+  "limits": [
+    "Headless checks include actual napari Vispy layer callbacks; desktop appearance still needs review.",
+    "No Windows 11 hardware acceptance or standalone rebuild in this task."
+  ],
+  "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/ellipsoid_contours_20261101"
+}

@@ -46,6 +46,7 @@ from ..algorithms.biohub_best_runtime import (
     load_merged_yaml,
     locate_frozen_best_frame,
 )
+from ..core.contour_tubes import tube_mesh
 from ..core.geometry import (
     make_cell_slice_contour,
     make_cell_rings,
@@ -212,16 +213,17 @@ DISPLAY_VALUE_DEFAULTS = {
     "face_opacity": (DEFAULT_FINE_SHAPE_OPACITY, 0.0, 1.0),
     "edge_opacity": (0.42, 0.0, 1.0),
     "center_size": (DEFAULT_CENTER_POINT_SIZE, 1, 10),
+    "shell_width": (DEFAULT_ELLIPSOID_SHELL_WIDTH, 0.05, 2.0),
 }
 DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 7.0)
-BACKGROUND_RING_SEGMENTS = 24
+BACKGROUND_RING_SEGMENTS = 64
 BACKGROUND_RINGS_PER_AXIS = 1
 BACKGROUND_CELLS_PER_LAYER = 64
 DENSE_SCENE_CELL_THRESHOLD = 1500
 DENSE_SCENE_SHELL_BUDGET = 256
-SELECTED_RING_SEGMENTS = 48
-SELECTED_RINGS_PER_AXIS = 3
-DRAG_RING_SEGMENTS = 16
+SELECTED_RING_SEGMENTS = BACKGROUND_RING_SEGMENTS
+SELECTED_RINGS_PER_AXIS = BACKGROUND_RINGS_PER_AXIS
+DRAG_RING_SEGMENTS = BACKGROUND_RING_SEGMENTS
 DRAG_RINGS_PER_AXIS = 1
 DRAG_REFRESH_FPS = 60.0
 SELECTED_AXIS_WIDTH = 0.16
@@ -5383,6 +5385,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         opacity_hint.setObjectName("DisplayOpacityHint")
         opacity_hint.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         compact_display_layout.addWidget(opacity_hint, 0, 2)
+        self.ellipsoid_line_width_slider = MeasuredIntegerSlider(
+            display_scale=100.0, decimals=2, accessible_name="Ellipsoid line width",
+        )
+        self.ellipsoid_line_width_slider.setRange(5, 200)
+        self.ellipsoid_line_width_slider.setValue(int(round(self._saved_display_default_value("shell_width") * 100)))
+        self.ellipsoid_line_width_slider.setAccentColor(DEFAULT_SHELL_CONTROL_COLOR)
+        self.ellipsoid_line_width_slider.setToolTip(
+            "Diameter of all ellipsoid contour tubes, in XY voxel units. "
+            "The same width applies to selected cells and synchronized views."
+        )
+        self.ellipsoid_line_width_slider.valueChanged.connect(
+            lambda value: self.set_ellipsoid_line_width(value / 100.0)
+        )
         display_rows = (
             (
                 "Shell",
@@ -5390,6 +5405,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.ellipsoid_opacity_slider,
                 self.ellipsoid_visibility_button,
             ),
+            ("Line Width", None, self.ellipsoid_line_width_slider, None),
             (
                 # Says what it drives: the fill of each triangle face.
                 "Faces",
@@ -5415,7 +5431,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for kind, slider in (("shell_opacity", self.ellipsoid_opacity_slider),
                              ("face_opacity", self.fine_shape_opacity_slider),
                              ("edge_opacity", self.segmentation_gt_opacity_slider),
-                             ("center_size", self.center_point_size_slider)):
+                             ("center_size", self.center_point_size_slider),
+                             ("shell_width", self.ellipsoid_line_width_slider)):
             self._configure_display_value_default(slider, kind)
         # Outline controls only mean something while a Z plane is on screen,
         # so they live in the same grid and are shown by the mode switch.
@@ -5568,12 +5585,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             slider.setMinimumWidth(150)
             slider.setMaximumWidth(235)
             compact_display_layout.addWidget(label, row_index, 0)
-            compact_display_layout.addWidget(swatch, row_index, 1)
+            if swatch is not None:
+                compact_display_layout.addWidget(swatch, row_index, 1)
+                swatch.show()
             compact_display_layout.addWidget(slider, row_index, 2)
-            compact_display_layout.addWidget(toggle, row_index, 3)
-            swatch.show()
+            if toggle is not None:
+                compact_display_layout.addWidget(toggle, row_index, 3)
+                toggle.show()
             slider.show()
-            toggle.show()
         for offset, (title, slider, swatch) in enumerate(slice_rows):
             row_index = len(display_rows) + 1 + offset
             label = QtWidgets.QLabel(title)
@@ -7003,6 +7022,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         display = {
             "colormap": self.colormap_combo.currentText(),
             "shell_opacity": float(self.ellipsoid_opacity.value()),
+            "shell_width": self._ellipsoid_line_width_value(),
             "shell_color": self._ellipsoid_shell_color_hex,
             "shells_visible": bool(self._ellipsoid_shells_visible()),
             "selected_shell_when_hidden": bool(
@@ -7560,6 +7580,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.ellipsoid_opacity.setValue(
                     float(display.get("shell_opacity", self.ellipsoid_opacity.value()))
                 )
+                self.set_ellipsoid_line_width(display.get("shell_width", self._ellipsoid_line_width_value()))
                 recovered_shell_color = display.get("shell_color")
                 if recovered_shell_color is None:
                     self._ellipsoid_shell_color_hex = None
@@ -15683,13 +15704,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if not remove:
                     continue
                 layer = self.napari_viewer.layers[layer_name]
-                if len(layer.data) != len(owners):
+                paths = getattr(layer, "_studio_contour_paths", ())
+                colors = getattr(layer, "_studio_contour_colors", ())
+                if len(paths) != len(owners):
                     return False
-                # Shapes.remove_selected removes only these paths and their
-                # existing mesh entries, rather than tessellating all batches.
-                layer.selected_data = remove
-                layer.remove_selected()
-                layer.selected_data = set()
+                self._replace_contour_layer(layer_name,
+                    [path for i, path in enumerate(paths) if i not in remove],
+                    [color for i, color in enumerate(colors) if i not in remove],
+                    self._layer_scale(), opacity=self.ellipsoid_opacity.value())
                 self._background_ring_layer_cells[layer_name] = [
                     owner for i, owner in enumerate(owners) if i not in remove]
             for members in self._background_ring_chunk_members.values():
@@ -18756,6 +18778,36 @@ class InitialStateBuilder(QtWidgets.QWidget):
         except Exception:
             return False
 
+    def _ellipsoid_line_width_value(self) -> float:
+        slider = getattr(self, "ellipsoid_line_width_slider", None)
+        return slider.value() / 100.0 if slider is not None else DEFAULT_ELLIPSOID_SHELL_WIDTH
+
+    def set_ellipsoid_line_width(self, value: float) -> None:
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(value):
+            return
+        value = round(min(2.0, max(0.05, value)), 2)
+        slider = self.ellipsoid_line_width_slider
+        with QtCore.QSignalBlocker(slider):
+            slider.setValue(int(round(value * 100)))
+        if self.napari_viewer is not None:
+            for layer in self.napari_viewer.layers:
+                geometry = getattr(layer, "_studio_contour_geometry", None)
+                if geometry is None:
+                    continue
+                centers, offsets, faces, _colors = geometry
+                radius = value * min(tuple(layer.scale)[-2:]) / 2
+                layer.data = (centers + offsets * radius, faces)
+        review = getattr(self, "_synced_review_window", None)
+        for pane in getattr(review, "panes", ()):
+            spin = pane.display_controls["Shell width"][1]
+            with QtCore.QSignalBlocker(spin):
+                spin.setValue(value)
+            pane._apply_display()
+
     def set_ellipsoid_opacity_from_slider(self, value: int) -> None:
         if hasattr(self, "ellipsoid_opacity"):
             self.ellipsoid_opacity.blockSignals(True)
@@ -18774,7 +18826,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is None:
             return
         opacity = self.ellipsoid_opacity.value()
-        for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings"]:
+        for layer_name in [*self._background_ring_layer_names(), "selected ellipsoid rings", GALLERY_CELLS_RING_LAYER_NAME]:
             if layer_name in self.napari_viewer.layers:
                 self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "opacity", opacity)
 
@@ -19330,8 +19382,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 rings_per_axis=BACKGROUND_RINGS_PER_AXIS, radius_scale=1.0, layer_scale_zyx=scale)
             rings.extend(paths)
             colors.extend([self._rgba_for_ellipsoid_shell(cell, alpha=1.0)] * len(paths))
-        self._replace_shapes_layer(names[1], rings, colors, scale,
-            edge_width=DEFAULT_ELLIPSOID_SHELL_WIDTH, opacity=self.ellipsoid_opacity.value())
+        self._replace_contour_layer(names[1], rings, colors, scale,
+            opacity=self.ellipsoid_opacity.value())
         if names[1] in self.napari_viewer.layers:
             shell_layer = self.napari_viewer.layers[names[1]]
             shell_layer.editable = False
@@ -19674,6 +19726,42 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._selected_shell_visible():
             self._sync_selected_ring_layer(self._layer_scale())
 
+    def _replace_contour_layer(self, name, paths, colors, scale, *, opacity):
+        """Round tubes in physical space; opacity never writes a hidden depth mask."""
+        if not paths:
+            self._remove_napari_layer(name)
+            return
+        geometry = tube_mesh(paths, colors, scale_zyx=scale)
+        centers, offsets, faces, rgba = geometry
+        if not len(faces):
+            self._remove_napari_layer(name)
+            return
+        radius = self._ellipsoid_line_width_value() * min(scale[-2:]) / 2
+        vertices = centers + offsets * radius
+        layers = self.napari_viewer.layers
+        if name in layers and not hasattr(layers[name], "vertex_colors"):
+            self._remove_napari_layer(name)
+        if name in layers:
+            layer = layers[name]
+            # Keep the live layer identity during drags, and publish geometry
+            # and color buffers together to avoid stale per-vertex colors.
+            with layer.events.blocker_all():
+                layer.data = (vertices, faces)
+                layer.vertex_colors = rgba
+                layer.scale = scale
+            layer._refresh_sync(data_displayed=True, extent=True, force=True)
+            layer.opacity = opacity
+            layer.visible = True
+        else:
+            layer = self.napari_viewer.add_surface(
+                (vertices, faces), name=name, scale=scale, vertex_colors=rgba,
+                opacity=opacity, shading="none", blending="translucent_no_depth",
+            )
+        layer.blending = "translucent_no_depth"
+        layer._studio_contour_geometry = geometry
+        layer._studio_contour_paths = tuple(paths)
+        layer._studio_contour_colors = tuple(colors)
+
     def _replace_shapes_layer(
         self,
         name: str,
@@ -19799,6 +19887,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._background_selected_cell_index = selected_cell_index
             return
 
+        # Tube offsets are calibrated, so a voxel-scale change needs new
+        # perpendicular sections rather than just stretching the old mesh.
+        calibration_changed = any(tuple(self.napari_viewer.layers[name].scale) != tuple(scale)
+                                  for name in self._background_ring_layer_names())
+        if calibration_changed:
+            self._background_rings_dirty = True
         dense_scene = len(self.cells) > DENSE_SCENE_CELL_THRESHOLD
         displayed_indices = self._dense_background_ring_indices()
         dense_subset_changed = dense_scene and displayed_indices != self._background_ring_subset_indices
@@ -19876,14 +19970,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
                 ring_owner_ids.extend([cell.name] * len(cell_rings))
             layer_name = self._background_ring_layer_name(chunk_index)
-            self._replace_shapes_layer(
-                layer_name,
-                rings,
-                ring_colors,
-                scale,
-                edge_width=DEFAULT_ELLIPSOID_SHELL_WIDTH,
-                opacity=self.ellipsoid_opacity.value(),
-            )
+            self._replace_contour_layer(layer_name, rings, ring_colors, scale,
+                opacity=self.ellipsoid_opacity.value())
             if layer_name in self.napari_viewer.layers:
                 self._set_layer_attr_if_changed(self.napari_viewer.layers[layer_name], "visible", True)
             next_layer_cells[layer_name] = ring_owner_ids
@@ -19936,27 +20024,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             layer_scale_zyx=scale,
         )
         colors = [self._rgba_for_ellipsoid_shell(cell, alpha=1.0)] * len(paths)
-        if layer_name in self.napari_viewer.layers:
-            layer = self.napari_viewer.layers[layer_name]
-            layer.data = paths
-            if update_style:
-                self._set_layer_attr_if_changed(layer, "scale", scale)
-                self._set_layer_attr_if_changed(layer, "opacity", self.ellipsoid_opacity.value())
-                self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(colors))
-                self._set_layer_attr_if_changed(layer, "edge_width", 0.32)
-            # Drag feedback reuses this selected Shapes layer and may skip the
-            # other style writes, but it must still keep depth writes disabled.
-            self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
-            self._set_layer_attr_if_changed(layer, "visible", True)
-            return
-        self._replace_shapes_layer(
-            layer_name,
-            paths,
-            colors,
-            scale,
-            edge_width=0.32,
-            opacity=self.ellipsoid_opacity.value(),
-        )
+        self._replace_contour_layer(layer_name, paths, colors, scale,
+            opacity=self.ellipsoid_opacity.value())
 
     def _sync_selected_axis_layer(self, scale: tuple[float, float, float]) -> None:
         if self.napari_viewer is None:
@@ -19973,26 +20042,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not axis_paths:
             self._remove_napari_layer(layer_name)
             return
-        if layer_name in self.napari_viewer.layers:
-            layer = self.napari_viewer.layers[layer_name]
-            layer.data = axis_paths
-            self._set_layer_attr_if_changed(layer, "scale", scale)
-            self._set_layer_attr_if_changed(layer, "opacity", 1.0)
-            self._set_layer_attr_if_changed(layer, "edge_color", self._napari_color_argument(axis_colors))
-            # The selected axes share the same 3D path renderer as the rings.
-            # Keeping no-depth blending here prevents axis ribbons from making
-            # matching holes in a nearby FineShape triangle surface.
-            self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
-            self._set_layer_attr_if_changed(layer, "visible", True)
-            return
-        self._replace_shapes_layer(
-            layer_name,
-            axis_paths,
-            axis_colors,
-            scale,
-            edge_width=SELECTED_AXIS_WIDTH,
-            opacity=1.0,
-        )
+        self._replace_contour_layer(layer_name, axis_paths, axis_colors, scale, opacity=1.0)
 
     def _remove_manual_ring_entry(self, cell_name: str) -> None:
         """

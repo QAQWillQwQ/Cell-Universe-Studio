@@ -31,6 +31,11 @@ targets; the table is not a recommendation to copy their logic elsewhere.
 Test filenames are relative to the repository's `tests/` directory. The package
 paths in the last column are relative to `src/celluniverse_napari_app/`.
 
+Round ellipsoid contours are built by `core/contour_tubes.py`. The editor owns
+the shared Line Width value; synchronized and comparison viewers use the same
+physical-space tube construction. Keep selected and background rings identical
+in count and thickness.
+
 ## State that must stay consistent
 
 - **Dataset index and displayed frame are different values.** Index `0` means

@@ -137,7 +137,7 @@ class SyncedReviewTests(unittest.TestCase):
                     if count:
                         np.testing.assert_array_equal(pane.centers._indices_view, np.arange(count))
                         self.assertEqual(len(pane.centers._view_face_color), count)
-                        self.assertEqual(len(pane.viewer.layers["GT ellipsoids"]._view_vertex_colors), count * 3 * 39 * 4)
+                        self.assertEqual(len(pane.viewer.layers["GT ellipsoids"]._view_vertex_colors), count * 3 * 39 * 12)
                     else:
                         self.assertFalse(pane.centers.visible)
             finally:
@@ -263,7 +263,7 @@ class SyncedReviewTests(unittest.TestCase):
         left, right = window.panes
         shell = left.viewer.layers["GT ellipsoids"]
         self.assertEqual(shell.opacity, .15)
-        self.assertEqual(left._shell_width, .15)
+        self.assertEqual(left._shell_width, .16)
         left.display_controls["Shell"][1].setValue(.32)
         self.assertIs(left.viewer.layers["GT ellipsoids"], shell)
         self.assertEqual(right.viewer.layers["GT ellipsoids"].opacity, .15)
@@ -317,7 +317,7 @@ class SyncedReviewTests(unittest.TestCase):
             self.assertEqual(pane.image.gamma, 0.6)
             self.assertEqual(pane.viewer.dims.ndisplay, 3)
             self.assertFalse(pane.centers.editable)
-            self.assertEqual(len(pane.viewer.layers["GT ellipsoids"].data[0]), 9 * 39 * 4)
+            self.assertEqual(len(pane.viewer.layers["GT ellipsoids"].data[0]), 9 * 39 * 12)
         self.assertEqual(editor.calls, [])
 
     def test_conflicting_link_requires_explicit_replacement_and_cancel_keeps_selection(self):

@@ -17,6 +17,7 @@ import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
 from ..core.geometry import make_cell_rings
+from ..core.contour_tubes import tube_mesh
 from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY_CHOICES,
     populate_cell_label_menu, cell_labels_json, sync_abnormal_markers, is_abnormal_spheroid)
 from ..ui.liquid_glass import paint_liquid_glass
@@ -56,31 +57,15 @@ class ReviewGeometryCache:
         self.bytes += size
 
 
-def _ring_mesh(paths, path_colors):
-    """Batch thin ring tubes, avoiding Shapes' per-path triangulation/slicing."""
-    centers, normals, faces, colors = [], [], [], []
-    offset = 0
-    for path, color in zip(paths, path_colors):
-        points = np.asarray(path[:-1], dtype=np.float32)  # closing point repeats
-        tangent = np.roll(points, -1, axis=0) - np.roll(points, 1, axis=0)
-        radial = points - points.mean(axis=0)
-        normal = np.cross(tangent, radial)
-        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
-        side = np.cross(normal, tangent)
-        side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-12)
-        directions = np.stack((normal, side, -normal, -side), axis=1)
-        centers.append(np.repeat(points, 4, axis=0))
-        normals.append(directions.reshape(-1, 3))
-        grid = np.arange(len(points) * 4).reshape(-1, 4)
-        nxt = np.roll(grid, -1, axis=0)
-        across = np.roll(grid, -1, axis=1)
-        diagonal = np.roll(nxt, -1, axis=1)
-        faces.append(np.concatenate((np.stack((grid, nxt, across), axis=-1).reshape(-1, 3),
-                                     np.stack((across, nxt, diagonal), axis=-1).reshape(-1, 3))) + offset)
-        colors.append(np.tile(color, (len(points) * 4, 1)))
-        offset += len(points) * 4
-    return (np.concatenate(centers).astype(np.float32), np.concatenate(normals).astype(np.float32),
-            np.concatenate(faces).astype(np.int32), np.concatenate(colors).astype(np.float32))
+def _ring_mesh(paths, path_colors, scale_zyx=(1.0, 1.0, 1.0)):
+    """Round physical-space tubes shared with the main editor."""
+    return tube_mesh(paths, path_colors, scale_zyx=scale_zyx)
+
+
+def _tube_vertices(geometry, width, scale):
+    points, normals, _faces, _colors = geometry
+    # Width is expressed in XY voxel units in every editing window.
+    return points + normals * (width * min(tuple(scale)[-2:]) / 2.0)
 
 
 def canonical_review_indices(paths) -> list[int]:
@@ -278,6 +263,8 @@ class ReviewPane(QtWidgets.QWidget):
         self.geometry_cache = ReviewGeometryCache()
         self._shell_geometry = None
         self._shell_width = None
+        self._edge_geometry = None
+        self._edge_width = None
         self.viewer, self.viewer_widget = _create_viewer()
         self.viewer.mouse_drag_callbacks.append(self._shift_click)
         self.setMinimumSize(180, 140)
@@ -309,7 +296,7 @@ class ReviewPane(QtWidgets.QWidget):
         self.display_panel = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(self.display_panel)
         self.display_controls = {}
-        for name, value, maximum in (("Shell", .15, 1), ("Shell width", .15, 2),
+        for name, value, maximum in (("Shell", .15, 1), ("Shell width", .16, 2),
                                       ("Faces", .5, 1), ("Edges", .25, 1),
                                       ("Center size", 10, 20)):
             row = QtWidgets.QHBoxLayout()
@@ -324,7 +311,7 @@ class ReviewPane(QtWidgets.QWidget):
             color.setToolTip("Colors are locked to lineage families or object categories")
             row.addWidget(color)
             spin = QtWidgets.QDoubleSpinBox()
-            spin.setRange(.01 if maximum > 1 else 0, maximum)
+            spin.setRange(.05 if name == "Shell width" else (.01 if maximum > 1 else 0), maximum)
             spin.setDecimals(2)
             spin.setSingleStep(.05 if maximum <= 2 else 1)
             spin.setValue(value)
@@ -416,8 +403,14 @@ class ReviewPane(QtWidgets.QWidget):
                     width = self.display_controls["Shell width"][1].value()
                     if width != self._shell_width and self._shell_geometry is not None:
                         points, normals, faces, colors = self._shell_geometry
-                        layer.data = (points + normals * (width / 2), faces)
+                        layer.data = (_tube_vertices(self._shell_geometry, width, layer.scale), faces)
                         self._shell_width = width
+                elif name == "Edges" and self._edge_geometry is not None:
+                    width = self.display_controls["Shell width"][1].value()
+                    if width != self._edge_width:
+                        _points, _normals, faces, _colors = self._edge_geometry
+                        layer.data = (_tube_vertices(self._edge_geometry, width, layer.scale), faces)
+                        self._edge_width = width
         if self.centers is not None:
             enabled, spin = self.display_controls["Center size"]
             self.centers.visible = enabled.isChecked()
@@ -449,11 +442,14 @@ class ReviewPane(QtWidgets.QWidget):
                                             scale=scale, name="GT faces", blending="translucent")
         else:
             edges = np.unique(np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1), axis=0)
-            layer = self.viewer.add_shapes(list(vertices[edges]), shape_type="path", scale=scale,
-                edge_color=np.asarray(colors)[edges[:, 0]], edge_width=.1,
+            self._edge_geometry = tube_mesh(list(vertices[edges]), np.asarray(colors)[edges[:, 0]],
+                                            scale_zyx=scale)
+            self._edge_width = self.display_controls["Shell width"][1].value()
+            _points, _normals, tube_faces, rgba = self._edge_geometry
+            layer = self.viewer.add_surface(
+                (_tube_vertices(self._edge_geometry, self._edge_width, scale), tube_faces),
+                scale=scale, vertex_colors=rgba, shading="none",
                 name="GT edges", blending="translucent_no_depth")
-            layer.editable = False
-            layer.mode = "pan_zoom"
         self._annotation_layers.append(layer)
         self.viewer.layers.selection.active = self.image
 
@@ -468,6 +464,8 @@ class ReviewPane(QtWidgets.QWidget):
         self._selection_layer = None
         self._shell_geometry = None
         self._shell_width = None
+        self._edge_geometry = None
+        self._edge_width = None
         self.viewer.layers.clear()
         self.label.setText(text)
 
@@ -528,6 +526,8 @@ class ReviewPane(QtWidgets.QWidget):
                 self.viewer.layers.remove(layer)
                 self._annotation_layers.remove(layer)
         self._geometry_key = None
+        self._edge_geometry = None
+        self._edge_width = None
         self.cells = list(cells)
         if not cells:
             for layer in self._annotation_layers:
@@ -540,12 +540,12 @@ class ReviewPane(QtWidgets.QWidget):
             for cell, color in zip(cells, colors):
                 paths.extend(make_cell_rings(cell, segments=40, rings_per_axis=1, layer_scale_zyx=scale))
                 path_colors.extend([color] * 3)
-            geometry = _ring_mesh(paths, path_colors)
+            geometry = _ring_mesh(paths, path_colors, scale)
             self.geometry_cache.put(geometry_key, geometry)
         self._shell_geometry = geometry
         points, normals, faces, rgba = geometry
         self._shell_width = self.display_controls["Shell width"][1].value()
-        vertices = points + normals * (self._shell_width / 2)
+        vertices = _tube_vertices(geometry, self._shell_width, scale)
         if "GT ellipsoids" in self.viewer.layers:
             rings = self.viewer.layers["GT ellipsoids"]
             with rings.events.blocker_all():
@@ -805,6 +805,13 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             for _ in range(2):
                 pane = ReviewPane(row)
                 pane.geometry_cache = geometry_cache
+                width_getter = getattr(editor, "_ellipsoid_line_width_value", None)
+                width_setter = getattr(editor, "set_ellipsoid_line_width", None)
+                width_spin = pane.display_controls["Shell width"][1]
+                if callable(width_getter):
+                    width_spin.setValue(width_getter())
+                if callable(width_setter):
+                    width_spin.valueChanged.connect(width_setter)
                 pane.cellPicked.connect(self.select_cell)
                 pane.annotationRequested.connect(self.show_annotation_menu)
                 pane.editRequested.connect(self.edit_frame)

@@ -1,5 +1,6 @@
 import os
 import unittest
+import numpy as np
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -74,6 +75,11 @@ class ComparisonWindowTests(unittest.TestCase):
             self.assertFalse('Cannot' in window.status.text(), window.status.text())
             self.assertEqual(len(window.viewer.layers), 5)  # image + two independent pairs
             self.assertEqual(window.model.cells(a, 0)[0].x, 123)
+            shell = window.viewer.layers[a.name + ' shells']
+            vertices = shell.data[0].copy()
+            self.editor.ellipsoid_line_width_slider.setValue(40, emit=True)
+            self.assertIs(window.viewer.layers[a.name + ' shells'], shell)
+            self.assertFalse(np.array_equal(vertices, shell.data[0]))
             first = window.tree.topLevelItem(0)
             first.setCheckState(0, QtCore.Qt.Unchecked)
             self.assertEqual(len(window.viewer.layers), 3)

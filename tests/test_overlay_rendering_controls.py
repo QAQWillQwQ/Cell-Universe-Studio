@@ -60,6 +60,12 @@ class FakeViewer:
         self.layers = FakeLayers()
         self.dims = Dims(ndim=3, ndisplay=3)
 
+    def add_surface(self, data, **kwargs):
+        from napari.layers import Surface
+        layer = Surface(data, **kwargs)
+        self.layers.add(layer)
+        return layer
+
     def add_shapes(self, data, **kwargs) -> FakeLayer:
         layer = FakeLayer(kwargs.pop("name"), data, **kwargs)
         self.layers.add(layer)
@@ -132,24 +138,22 @@ class OverlayRenderingControlTests(unittest.TestCase):
         self.assertEqual(layer.blending, "translucent_no_depth")
 
     def test_fast_refresh_paths_cannot_restore_depth_occlusion(self) -> None:
-        background = FakeLayer("manual ellipsoid rings")
-        selected = FakeLayer("selected ellipsoid rings")
-        axes = FakeLayer("selected XYZ axes")
-        for layer in (background, selected, axes):
-            self.editor.napari_viewer.layers.add(layer)
-
-        self.editor._background_rings_dirty = False
-        self.editor._background_selected_cell_id = self.cell.name
-        self.editor._background_selected_cell_index = 0
+        from napari.components import ViewerModel
+        self.editor.napari_viewer = ViewerModel(ndisplay=3)
         scale = self.editor._layer_scale()
-
+        self.editor._sync_background_ring_layer(scale, force=True)
+        self.editor._sync_selected_ring_layer(scale)
+        self.editor._sync_selected_axis_layer(scale)
+        for name in ("selected ellipsoid rings", "selected XYZ axes"):
+            self.editor.napari_viewer.layers[name].blending = "translucent"
         self.editor._sync_background_ring_layer(scale, force=False)
         self.editor._sync_selected_ring_layer(scale, update_style=False)
         self.editor._sync_selected_axis_layer(scale)
-
-        self.assertEqual(background.blending, "translucent_no_depth")
-        self.assertEqual(selected.blending, "translucent_no_depth")
-        self.assertEqual(axes.blending, "translucent_no_depth")
+        for name in ("selected ellipsoid rings", "selected XYZ axes"):
+            layer = self.editor.napari_viewer.layers[name]
+            self.assertEqual(layer.blending, "translucent_no_depth")
+            self.assertEqual(layer._type_string, "surface")
+        self.editor.napari_viewer._layer_slicer.shutdown()
 
     def test_face_fill_leaves_the_wireframe_alone(self) -> None:
         """Used to assert both followed fine_shape_opacity.

@@ -88,11 +88,17 @@ an automatic reference overlay. Unannotated frames show no leftover shells.
   the next TIFF frame, then `Link selected cells`. Shift is not required.
 - Each review pane has a `Voxel & display` panel with independent shell opacity
   and width, ellipsoid faces/edges, center size, contrast and gamma. Settings stay
-  with the pane when changing frames. Shells default to 0.15 opacity and width.
+  with the pane when changing frames. Shells default to 0.15 opacity; their width follows the main editor.
   Family/category colors are locked; voxel calibration is shown read-only and
   can be changed in the main editor. Faces/edges preview ellipsoids, not voxel masks.
-- In the main editor, Center Size starts at 2. Right-click the Shell, Faces,
-  Edges or Center Size slider and choose `Set Default` to remember its current
+- **Line Width** controls every ellipsoid contour, including selected cells,
+  synchronized panes and GT comparison. It ranges from 0.05 to 2.00 XY voxel
+  units (default 0.16). These are physical round tubes: zoom changes apparent
+  size, while changing the viewing angle no longer turns a flat ribbon sideways.
+  Selected and unselected ellipsoids both show three principal rings at the same
+  width; selection adds only the editing handles and axes.
+- In the main editor, Center Size starts at 2. Right-click the Shell, Line Width,
+  Faces, Edges or Center Size slider and choose `Set Default` to remember its current
   value for new workspaces and future launches. Normal slider changes and
   dismissing the menu do not overwrite saved defaults. The small popup follows
   Fancy/Minimal and Dark/Light appearance; it keeps an opaque, readable backing.
