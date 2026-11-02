@@ -67,6 +67,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._video = None
         self._movie: QtGui.QMovie | None = None
         self._running_requested = True
+        self._scroll_active = False
         self._activity_monitor = ui_activity_monitor()
         self._activity_monitor.activityChanged.connect(self._synchronize_playback)
         self._fallback = QtWidgets.QLabel(self)
@@ -113,10 +114,15 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._running_requested = running
         self._synchronize_playback()
 
+    def set_scroll_active(self, active: bool) -> None:
+        self._scroll_active = bool(active)
+        self._synchronize_playback()
+
     def _synchronize_playback(self) -> None:
         should_run = (
             fancy_effects_enabled()
             and self._running_requested
+            and not self._scroll_active
             and self.isVisible()
             and self._activity_monitor.active
             and not self.window().isMinimized()
@@ -194,6 +200,11 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         self.pages.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         self.pages.setAutoFillBackground(False)
         self.pages.currentChanged.connect(self._synchronize_backdrop_playback)
+        for index in range(self.pages.count()):
+            page = self.pages.widget(index)
+            signal = getattr(page, "scrollingChanged", None)
+            if signal is not None:
+                signal.connect(lambda _active: self._synchronize_backdrop_playback(self.pages.currentIndex()))
         self._glass_result = 0
         visual_style_controller().styleChanged.connect(self._style_changed)
         self._style_changed()
@@ -216,6 +227,7 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
             if explicit is not None
             else page is not None and type(page).__name__ in self._ANIMATED_PAGE_TYPES
         )
+        self.backdrop.set_scroll_active(bool(getattr(page, "_scroll_active", False)))
         self.backdrop.set_running(enabled)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:

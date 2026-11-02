@@ -59,6 +59,8 @@ class GradientCardSurface(QtWidgets.QFrame):
         pass
 
     def setMotionEnabled(self, enabled):
+        if self._glow_motion_enabled == bool(enabled):
+            return
         self._glow_motion_enabled = bool(enabled)
         if not enabled:
             self._glow_animation.stop()

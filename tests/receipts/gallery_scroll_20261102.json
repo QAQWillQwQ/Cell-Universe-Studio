@@ -1,0 +1,124 @@
+{
+  "date": "2026-11-02",
+  "scope": "Gallery scrolling prioritizes input over decorative animation",
+  "cause": [
+    "GUI thread QMovie decoding and repaint of translucent cards and full workspace background compete with scrolling.",
+    "Viewport visibility refresh was delayed until scrolling stopped, leaving old previews active throughout the scrolling burst."
+  ],
+  "changes": [
+    "Pause card GIFs, hover glow and shared backdrop once per scrolling burst, holding current frames.",
+    "Resume only visible cards after 140ms without scroll changes; respect inactive and hidden pages.",
+    "Defer external storage polling and preview generation starts while scrolling.",
+    "Avoid redundant glow resets when motion state is unchanged. Preserve existing preview display size."
+  ],
+  "verification": {
+    "passed": 48,
+    "test_wall_seconds": 45.758,
+    "before": {
+      "median_step_ms": 31.068521000634064,
+      "p95_step_ms": 50.57579200001783,
+      "max_step_ms": 79.34691700029362,
+      "gif_frames_during_scroll": 365,
+      "paint_events": 3393,
+      "movie_sizes": [
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ]
+      ]
+    },
+    "after": {
+      "median_step_ms": 12.818167000659741,
+      "p95_step_ms": 13.496208999640658,
+      "max_step_ms": 19.857208000757964,
+      "gif_frames_during_scroll": 4,
+      "paint_events": 1241,
+      "movie_sizes": [
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ],
+        [
+          394,
+          222
+        ]
+      ]
+    },
+    "evidence_directory": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/gallery_scroll_20261102",
+    "notes": [
+      "Software Qt rendering with 8 real animated previews and shared background; not a real desktop GPU FPS measurement.",
+      "Early benchmark teardown exited abnormally after output; explicit Qt destruction fixed the harness. Initial logs retained.",
+      "An interrupted scroll hide test failed once, then lifecycle fix passed all 39 Gallery checks and 9 shared background checks.",
+      "Comparison made again after concurrent compilation finished to reduce timing interference."
+    ]
+  },
+  "package": {
+    "mode": "local",
+    "installed": true,
+    "status": "installed",
+    "candidate": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261102_gallery_scroll_local",
+    "build": {
+      "seconds": 131.1216097079996,
+      "exit_code": 0
+    },
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "install_seconds": 23.982
+  },
+  "source_sha256": {
+    "src/celluniverse_napari_app/datasets/dataset_gallery.py": "a39b931b7af5cb249bfd6e749c291b61863eb0b64a376604aa4a82cc96455d51",
+    "src/celluniverse_napari_app/ui/visual_shell.py": "39b519dc61316e6a98b8d0988b605c9c459f9e091004a41e6f977d46fc234d5f",
+    "src/celluniverse_napari_app/ui/gallery_card_surface.py": "893421d68a1490ad5e40cfd6ef1262b1613bca60e35ad378627c4b1fb580efeb"
+  }
+}

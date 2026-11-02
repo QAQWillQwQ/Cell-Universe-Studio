@@ -312,3 +312,7 @@ existing recovery draft and shows a nonmodal warning after the callback ends.
 Native process faults may still terminate the app; a separate fault log captures
 available Python stacks. Both package modes use this same protection.
 
+
+### Gallery scrolling
+
+While scrolling, animated card previews and the shared background hold their current frame so navigation gets priority. When scrolling stops, visible previews resume automatically. Hidden cards and pages stay paused.
