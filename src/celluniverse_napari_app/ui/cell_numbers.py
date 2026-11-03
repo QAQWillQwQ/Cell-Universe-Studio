@@ -23,24 +23,25 @@ def _text_color(color):
                 color = None
     try:
         rgb = np.asarray(color, dtype=float).reshape(-1)[:3]
-        bright = len(rgb) == 3 and float(np.dot(rgb, [.2126, .7152, .0722])) > .48
+        if len(rgb) == 3 and np.isfinite(rgb).all():
+            return tuple(np.clip(rgb, 0, 1)) + (1.0,)
     except (TypeError, ValueError):
-        bright = False
-    return (0.035, 0.055, 0.08, 1.0) if bright else (1.0, 1.0, 1.0, 1.0)
+        pass
+    return (0.8, 0.8, 0.8, 1.0)
 
 
 def number_text_size(center_size: float, zoom: float, longest: int) -> float:
-    """Fit the complete label, including parent, with a readable screen floor."""
+    """Fit the short number inside the projected center; never force a large font."""
     diameter = max(0.0, float(center_size)) * max(.001, float(zoom))
-    desired = diameter * .8 / max(1.0, .62 * int(longest))
-    return max(8.0, min(18.0, desired)) if math.isfinite(desired) else 8.0
+    desired = diameter * .38 / max(1.0, .62 * int(longest))
+    return max(1.0, min(7.0, desired)) if math.isfinite(desired) else 1.0
 
 
 class CellNumberOverlay:
     """Keep labels over the original colored center markers.
 
     No sphere replacement, scientific ID mutation, or mouse callback is used.
-    Font size follows zoom but stops shrinking before digits become unreadable.
+    Font size follows the projected center diameter and stays small.
     The caller controls visibility independently of diagnostic annotation mode.
     """
 
@@ -80,7 +81,7 @@ class CellNumberOverlay:
         if not entries:
             self.hide()
             return
-        labels = [item.label for _, _, item in entries]
+        labels = [str(item.number) for _, _, item in entries]
         points = np.asarray([(cell.z, cell.y, cell.x) for _, cell, _ in entries], dtype=np.float32)
         properties = {
             "label": labels,
@@ -98,6 +99,11 @@ class CellNumberOverlay:
         layers = viewer.layers
         selection = getattr(layers, "selection", None)
         active = getattr(selection, "active", None)
+        # Napari slices points asynchronously. Replacing a count-changing label
+        # layer avoids publishing new features against stale slice indices.
+        if self.layer is not None and self.layer in layers and len(self.layer.data) != len(points):
+            layers.remove(self.layer)
+            self.layer = None
         if self.layer is None or self.layer not in layers:
             self.layer = viewer.add_points(
                 points, name=CELL_NUMBER_LAYER, scale=scale, size=0,

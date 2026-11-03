@@ -64,7 +64,8 @@ def build_history_geometry(
     """Build all available history through ``current_frame``, without a frame cap.
 
     Selected tracks include their real ancestors, never their unrelated siblings.
-    With no selection all observations are included. Repeated IDs in one frame
+    Without selection, trajectories follow current cells and their ancestors;
+    outlines include all past observations. Repeated IDs in one frame
     are ambiguous and cannot produce trajectories. Gaps stay explicit straight
     path segments between observations; no missing ellipsoids are synthesized.
     """
@@ -100,8 +101,9 @@ def build_history_geometry(
                     parents[node] = parent
 
     wanted = None
-    if selected_node_ids is not None:
-        wanted = set(map(str, selected_node_ids))
+    if mode == TRAJECTORIES or selected_node_ids is not None:
+        wanted = (set(map(str, selected_node_ids)) if selected_node_ids is not None
+                  else {node for frame, node, _, _ in rows if frame == current_frame and node})
         pending = list(wanted)
         while pending:
             parent = parents.get(pending.pop())
@@ -111,6 +113,7 @@ def build_history_geometry(
 
     segments, colors = [], []
     historical = 0
+    landmarks = set()
     if mode == TRAJECTORIES:
         for node, observations in tracks.items():
             if node in ambiguous or (wanted is not None and node not in wanted):
@@ -120,15 +123,26 @@ def build_history_geometry(
                     segments.append(np.stack((before[2], after[2])))
                     colors.append(_color(after[1], color_for_cell))
             parent = parents.get(node)
+            if parent not in tracks:
+                landmarks.add((observations[0][0], node))
             if parent in tracks and parent not in ambiguous:
                 earlier = [row for row in tracks[parent] if row[0] < observations[0][0]]
                 if earlier:
                     segments.append(np.stack((earlier[-1][2], observations[0][2])))
                     colors.append(_color(observations[0][1], color_for_cell))
-    else:
+                    # A branching mother is represented at its final observed
+                    # position before the daughter appears.
+                    children = [child for child, mother in parents.items() if mother == parent
+                                and child not in ambiguous]
+                    if len(children) >= 2:
+                        landmarks.add((earlier[-1][0], parent))
+    if mode == GHOSTS or landmarks:
         first = min(frames, default=current_frame)
         for frame, node, cell, _center in rows:
-            if frame >= current_frame or (wanted is not None and node not in wanted):
+            if mode == TRAJECTORIES:
+                if (frame, node) not in landmarks:
+                    continue
+            elif frame >= current_frame or (wanted is not None and node not in wanted):
                 continue
             values = [getattr(cell, key, float("nan")) for key in
                       ("a", "b", "c", "theta_x", "theta_y", "theta_z")]
@@ -174,7 +188,7 @@ def _geometry_key(cells_by_frame, current_frame, mode, kwargs):
                 rows.append((identity, bool(np.isfinite(xyz).all())))
                 continue
             shape = (tuple(float(getattr(cell, key, float("nan"))) for key in
-                           ("a", "b", "c", "theta_x", "theta_y", "theta_z")) if mode == GHOSTS else ())
+                           ("a", "b", "c", "theta_x", "theta_y", "theta_z")) if mode in (GHOSTS, TRAJECTORIES) else ())
             rows.append((identity, xyz, shape, tuple(_color(cell, get_color))))
     return (mode, current_frame, tuple(kwargs.get("scale_zyx", (1., 1., 1.))), selected, tuple(rows))
 
@@ -282,7 +296,12 @@ class CellHistoryOverlay:
             self._line.visible = (not self._closed and self.mode != OFF and
                                   self.geometry.segment_count > 0 and self.viewer.dims.ndisplay == 3
                                   and self._displayed_axes() is not None)
-        self.canvas.update()
+        self._request_draw()
+
+    def _request_draw(self):
+        # napari 0.6 wraps SceneCanvas in VispyCanvas, which has no update().
+        canvas = getattr(self.canvas, "_scene_canvas", self.canvas)
+        canvas.update()
 
     def close(self):
         if self._closed:
@@ -296,4 +315,4 @@ class CellHistoryOverlay:
             self._line = None
         self._source = None
         self._geometry_key = self._scene_key = None
-        self.canvas.update()
+        self._request_draw()

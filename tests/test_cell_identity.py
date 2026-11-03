@@ -113,7 +113,7 @@ class CellNumberOverlayTests(unittest.TestCase):
         overlay = CellNumberOverlay(viewer)
         overlay.refresh(cells, identity=identity, center_size=2, scale=(4, 1, 1),
                         colors=original.face_color)
-        self.assertEqual(list(overlay.layer.features["label"]), ["0", "1\u21900"])
+        self.assertEqual(list(overlay.layer.features["label"]), ["0", "1"])
         np.testing.assert_array_equal(original.face_color, old_colors)
         np.testing.assert_array_equal(original.size, old_size)
         self.assertIs(viewer.layers.selection.active, original)
@@ -121,7 +121,14 @@ class CellNumberOverlayTests(unittest.TestCase):
         self.assertEqual(overlay.layer.text.anchor, "center")
         self.assertEqual(overlay.layer.text.blending, "translucent_no_depth")
         viewer.camera.zoom = 40
-        self.assertTrue(8 <= overlay.layer.text.size <= 18)
+        self.assertTrue(1 <= overlay.layer.text.size <= 7)
+        np.testing.assert_allclose(overlay.layer.text.color._values[:, :3], original.face_color[:, :3])
+        previous = overlay.layer
+        # Reproduce a stale asynchronous slice from the larger previous frame.
+        previous._indices_view = np.array([0, 1])
+        overlay.refresh(cells[:1], identity=identity, center_size=2)
+        self.assertIsNot(overlay.layer, previous)
+        self.assertEqual(list(overlay.layer._view_text), ["0"])
         overlay.refresh(cells, identity=identity, visible=False)
         self.assertFalse(overlay.layer.visible)
         viewer.layers.clear()

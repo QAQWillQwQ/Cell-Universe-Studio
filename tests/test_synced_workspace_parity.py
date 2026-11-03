@@ -158,6 +158,10 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         self.window.show_range(self.window.timeline.value())
         self.assertEqual([pane.frame_index for pane in self.window.panes], [2, 3])
         self.assertEqual(left.editor.ellipsoid_opacity.value(), .63)
+        self.assertTrue(right.editor.sequence_controls.isHidden())
+        self.assertTrue(left.editor.sequence_controls.isHidden())
+        self.assertTrue(right.editor.sequence_overlay_toggle.isHidden())
+        right.editor.cell_view_tools.numbers_button.click()
         self.assertIsNotNone(right.editor.cell_view_tools.numbers.layer)
         for expected in (1, 2, 0):
             right.editor.cell_view_tools.cycle_history()

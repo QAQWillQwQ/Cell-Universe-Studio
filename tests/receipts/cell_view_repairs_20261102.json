@@ -1,0 +1,102 @@
+{
+  "schema": "cell_view_repairs_v1",
+  "status": "installed",
+  "baseline": "766b548023eeab63fe364f86cc5624560f3fb933",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_history_repairs_local_install_d011f1d6/install_receipt.json",
+  "scope": [
+    "Small decimal numbers only, default off, family color; mother metadata retained",
+    "Recreate number overlay on count changes to avoid stale napari slice indices",
+    "Use underlying SceneCanvas refresh for history mode, frame update and disposal",
+    "Single shared timeline in 2 and 4 synchronized views",
+    "Current cell ancestry trajectories with dashed origin and division mother landmarks; all prior outlines mode preserved"
+  ],
+  "checks": {
+    "focused_tests_passed": 28,
+    "candidate_runtime": "passed",
+    "candidate_gui_offscreen": "passed",
+    "installed_runtime": "passed",
+    "installed_gui_offscreen": "passed",
+    "installed_changed_sources_match": true,
+    "one_installed_app": true,
+    "candidate_copy_removed": true
+  },
+  "timing": {
+    "test": {
+      "seconds": 20.993,
+      "exit": 0
+    },
+    "build": {
+      "seconds": 68.202,
+      "exit": 0
+    },
+    "install": {
+      "seconds": 20.505,
+      "exit": 0
+    },
+    "real_canvas": {
+      "seconds": 6.25,
+      "exit": 1
+    },
+    "real_canvas_retry": {
+      "seconds": 6.282,
+      "exit": -11
+    }
+  },
+  "probe_seconds": {
+    "candidate_runtime": 3.68,
+    "candidate_gui": 11.9,
+    "installed_runtime": 3.14,
+    "installed_gui": 11.44
+  },
+  "limitations": [
+    "No GPU rendering or visual screenshot acceptance in this environment",
+    "Additional real canvas probe stopped at unavailable monitor DPI; retry with diagnostic DPI=96 failed creating offscreen OpenGL context (exit -11), not counted as pass",
+    "No inference, GT modification or invented lineage links"
+  ],
+  "data_audit": {
+    "source": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~41⚠️Pos1_Lineage_NeedsReview_20261025.180744.csv",
+    "frame": 13,
+    "current_cells": 15,
+    "excluded_ended_tracks": [
+      {
+        "node": "SPIMA_t001_cell_005_1",
+        "last_frame": "SPIMA_t010.tif",
+        "color": "#2ebeff"
+      },
+      {
+        "node": "SPIMA_t001_cell_006_1",
+        "last_frame": "SPIMA_t010.tif",
+        "color": "#fbff2e"
+      },
+      {
+        "node": "SPIMA_t001_cell_008_1",
+        "last_frame": "SPIMA_t008.tif",
+        "color": "#2eff89"
+      },
+      {
+        "node": "SPIMA_t001_cell_009_1",
+        "last_frame": "SPIMA_t008.tif",
+        "color": "#ff4c2e"
+      },
+      {
+        "node": "SPIMA_t009_cell_013_1",
+        "last_frame": "SPIMA_t011.tif",
+        "color": "#89ff2e"
+      },
+      {
+        "node": "SPIMA_t009_cell_014_1",
+        "last_frame": "SPIMA_t011.tif",
+        "color": "#ff2ec6"
+      }
+    ]
+  },
+  "changed_source_sha256": {
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "cc0112e0dd8a8e24489044f70c1b3f6d3a0d4c4fd4d2468bd2438905855b997b",
+    "src/celluniverse_napari_app/ui/README.md": "2234404f6e44a4cc9518986b181b893e45d5a95aaca50f1448b604fc629aca2d",
+    "src/celluniverse_napari_app/ui/cell_history.py": "903a0edbe73c07e2c4c89f510ab89666f405233f4a1e6f7034aef156381b76d1",
+    "src/celluniverse_napari_app/ui/cell_numbers.py": "7b155f9e13f31ce18f2e50292e1f948ad90f6e4dc30a34663bca3adf5c9379fd",
+    "src/celluniverse_napari_app/ui/cell_view_tools.py": "0ded74990fa3f1c74116168105220eeb618bddf3dc76cbd3e244f41e45c65b1e"
+  },
+  "cleanup": "No experiment output created in cpp_tmp; reviewed large files are unique event evidence and preserved."
+}

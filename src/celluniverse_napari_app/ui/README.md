@@ -71,8 +71,8 @@ these controls is pushed commit `cca3917`; validation receipts retain exact
 restored file hashes without freezing future explicitly requested UI changes.
 
 `CellViewTools` adds independent number and history actions to every 3D entry
-point. `#` toggles compact display numbers; a daughter such as `3←0` names its
-immediate mother without extending a binary ancestry string each generation.
+point. `#` toggles compact display numbers, off by default. Only the cell number
+is drawn, in its cell color; mother identity stays in label metadata.
 Scientific IDs, stored CSVs and family colors stay unchanged. Numbers are
 allocated across the loaded workspace and retained as observations arrive;
 reopening a different partial dataset can give different display numbers.
@@ -86,3 +86,7 @@ Missing frames are not synthesized. History visuals hide in 2D and cannot edit
 or select scientific layers. Synchronized workspaces reuse InitialStateBuilder
 controls with one shared cell, save and recovery session and separate cameras
 whose orientation/zoom/pan are synchronized.
+
+Trajectory mode follows current cells back through their recorded ancestors. It
+marks starts and branching mothers with dashed ellipsoids, and excludes ended
+branches with no current descendant. Sync panes use only the shared timeline.

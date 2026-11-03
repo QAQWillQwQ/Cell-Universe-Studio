@@ -62,9 +62,12 @@ class CellViewToolsTests(unittest.TestCase):
         viewer = ViewerModel(ndisplay=3)
         original = viewer.add_points([[3, 2, 2]], name="Editable centers")
         self.tools.refresh(viewer)
+        self.assertIsNone(self.tools.numbers.layer)
+        self.assertFalse(self.tools.numbers_button.isChecked())
+        self.tools.numbers_button.click()
         identity = self.owner._cell_identity_index
         self.assertIs(viewer.layers.selection.active, original)
-        self.assertEqual(list(self.tools.numbers.layer.text.values), ["1←0"])
+        self.assertEqual(list(self.tools.numbers.layer.text.values), ["1"])
         self.state["centers_visible"] = False
         self.tools.refresh()
         self.assertFalse(self.tools.numbers.layer.visible)

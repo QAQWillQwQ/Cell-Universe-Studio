@@ -10832,10 +10832,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         expanded = not hasattr(self, "sequence_overlay_toggle") or bool(
             self.sequence_overlay_toggle.isChecked()
         )
-        self.sequence_controls.setVisible(expanded and (count > 1 or is_2d))
+        self.sequence_controls.setVisible(not getattr(self, "_review_window", None) and expanded and (count > 1 or is_2d))
         self._sync_sequence_native_glass()
         if hasattr(self, "sequence_overlay_toggle"):
-            self.sequence_overlay_toggle.setVisible(count > 1 or is_2d)
+            self.sequence_overlay_toggle.setVisible(not getattr(self, "_review_window", None) and (count > 1 or is_2d))
             self.viewer_host.position_bottom_overlay_widgets()
             self._schedule_voxel_panel_resize()
         self.sequence_play_button.setEnabled(count > 1)
@@ -18507,14 +18507,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self.sequence_overlay_toggle.isChecked()
             )
             self.sequence_controls.setVisible(
-                expanded
+                not getattr(self, "_review_window", None) and expanded
                 and self.volume is not None
                 and (is_2d or len(self.volume_paths) > 1)
             )
             self._sync_sequence_native_glass()
         if hasattr(self, "sequence_overlay_toggle"):
             self.sequence_overlay_toggle.setVisible(
-                self.volume is not None and (is_2d or len(self.volume_paths) > 1)
+                not getattr(self, "_review_window", None) and self.volume is not None and (is_2d or len(self.volume_paths) > 1)
             )
             self.viewer_host.position_bottom_overlay_widgets()
             self._schedule_voxel_panel_resize()

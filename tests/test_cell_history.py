@@ -23,11 +23,20 @@ class HistoryGeometryTests(unittest.TestCase):
                  2: [cell("a", "m", x=4), cell("b", "m", x=5)],
                  3: [cell("a", "m", x=99)]}
         result = build_history_geometry(cells, 2, TRAJECTORIES)
-        self.assertEqual(result.segment_count, 3)
+        self.assertEqual(result.segment_count, 3 + 2 * 72)
+        self.assertEqual(result.historical_cell_count, 2)
         self.assertEqual(result.frame_count, 3)
-        np.testing.assert_array_equal(result.segments[:, :, 2], [[0, 2], [2, 4], [2, 5]])
-        np.testing.assert_array_equal(result.colors, [[0, 1, 0, 1]] * 3)
+        np.testing.assert_array_equal(result.segments[:3, :, 2], [[0, 2], [2, 4], [2, 5]])
+        np.testing.assert_array_equal(result.colors[:3], [[0, 1, 0, 1]] * 3)
         self.assertEqual(cells[1][0].x, 2)  # A display operation never edits cells.
+
+    def test_ended_branch_does_not_float_without_a_current_descendant(self):
+        frames = {0: [cell("live"), cell("ended", x=50)],
+                  1: [cell("live", x=1), cell("ended", x=60)],
+                  2: [cell("live", x=2)]}
+        result = build_history_geometry(frames, 2, TRAJECTORIES)
+        self.assertLess(result.segments[:, :, 2].max(), 10)
+        self.assertEqual(result.historical_cell_count, 1)
 
     def test_unlinked_rows_and_duplicate_nodes_are_not_joined(self):
         self.assertEqual(build_history_geometry({0: [cell(x=0)], 1: [cell(x=1)]},
@@ -40,7 +49,7 @@ class HistoryGeometryTests(unittest.TestCase):
         result = build_history_geometry({0: [cell("m")], 1: [cell("m", x=1)],
                                          2: [cell("a", "m", x=2), cell("b", "m", x=3)]},
                                         2, TRAJECTORIES, selected_node_ids={"a"})
-        np.testing.assert_array_equal(result.segments[:, :, 2], [[0, 1], [1, 2]])
+        np.testing.assert_array_equal(result.segments[:2, :, 2], [[0, 1], [1, 2]])
 
     def test_selected_unlinked_target_does_not_show_other_cells_history(self):
         frames = {0: [cell("linked")], 1: [cell("linked", x=3), cell()]}
@@ -89,7 +98,7 @@ class FakeLine:
 class HistoryOverlayTests(unittest.TestCase):
     def test_ghost_cache_ignores_current_geometry_but_refreshes_prior_edits(self):
         dims = SimpleNamespace(ndisplay=3, events=SimpleNamespace(ndisplay=Event()))
-        canvas = SimpleNamespace(view=SimpleNamespace(scene=object()), update=lambda: None)
+        canvas = SimpleNamespace(view=SimpleNamespace(scene=object()), _scene_canvas=SimpleNamespace(update=lambda: None))
         overlay = CellHistoryOverlay(SimpleNamespace(dims=dims), canvas, line_factory=FakeLine)
         overlay.set_mode(GHOSTS)
         frames = {0: [cell("m")], 1: [cell("m", x=3)]}
@@ -112,14 +121,14 @@ class HistoryOverlayTests(unittest.TestCase):
     def test_reordered_spatial_axes_follow_napari_including_4d_time_offset(self):
         dims = SimpleNamespace(ndisplay=3, ndim=4, displayed=(1, 2, 3),
                                events=SimpleNamespace(ndisplay=Event(), order=Event()))
-        canvas = SimpleNamespace(view=SimpleNamespace(scene=object()), update=lambda: None)
+        canvas = SimpleNamespace(view=SimpleNamespace(scene=object()), _scene_canvas=SimpleNamespace(update=lambda: None))
         overlay = CellHistoryOverlay(SimpleNamespace(dims=dims), canvas, line_factory=FakeLine)
         overlay.set_mode(TRAJECTORIES)
         overlay.update({0: [cell("m")], 1: [cell("m", x=1)]}, 1, scale_zyx=(7, 2, 1))
-        np.testing.assert_array_equal(overlay._line.data["pos"], [[0, 4, 21], [1, 4, 21]])
+        np.testing.assert_array_equal(overlay._line.data["pos"][:2], [[0, 4, 21], [1, 4, 21]])
         dims.displayed = (3, 1, 2)
         dims.events.order.callbacks[0]()
-        np.testing.assert_array_equal(overlay._line.data["pos"], [[4, 21, 0], [4, 21, 1]])
+        np.testing.assert_array_equal(overlay._line.data["pos"][:2], [[4, 21, 0], [4, 21, 1]])
         dims.displayed = (0, 1, 2)  # Time displayed as space is not one 3D frame.
         dims.events.order.callbacks[0]()
         self.assertFalse(overlay._line.visible)
@@ -129,13 +138,13 @@ class HistoryOverlayTests(unittest.TestCase):
     def test_cycles_calibration_2d_visibility_and_disposal_without_layers(self):
         dims = SimpleNamespace(ndisplay=3, events=SimpleNamespace(ndisplay=Event()))
         viewer = SimpleNamespace(dims=dims)
-        canvas = SimpleNamespace(view=SimpleNamespace(scene=object()), update=lambda: None)
+        canvas = SimpleNamespace(view=SimpleNamespace(scene=object()), _scene_canvas=SimpleNamespace(update=lambda: None))
         overlay = CellHistoryOverlay(viewer, canvas, line_factory=FakeLine)
         overlay.update({0: [cell("m")], 1: [cell("m", x=1)]}, 1, scale_zyx=(7, 2, 1))
         self.assertIsNone(overlay._line)
         self.assertEqual(overlay.cycle(), 1)
         line = overlay._line
-        np.testing.assert_array_equal(line.data["pos"], [[0, 4, 21], [1, 4, 21]])
+        np.testing.assert_array_equal(line.data["pos"][:2], [[0, 4, 21], [1, 4, 21]])
         self.assertEqual(line.data["connect"], "segments")
         self.assertEqual(overlay.cycle(), 2)
         self.assertEqual(overlay.geometry.historical_cell_count, 1)
@@ -153,7 +162,7 @@ class HistoryOverlayTests(unittest.TestCase):
 
     def test_no_identity_reports_limitation_and_removes_stale_visual(self):
         dims = SimpleNamespace(ndisplay=3, events=SimpleNamespace(ndisplay=Event()))
-        canvas = SimpleNamespace(view=SimpleNamespace(scene=object()), update=lambda: None)
+        canvas = SimpleNamespace(view=SimpleNamespace(scene=object()), _scene_canvas=SimpleNamespace(update=lambda: None))
         overlay = CellHistoryOverlay(SimpleNamespace(dims=dims), canvas, line_factory=FakeLine)
         overlay.set_mode(TRAJECTORIES)
         overlay.update({0: [cell("a")], 1: [cell("a", x=3)]}, 1)

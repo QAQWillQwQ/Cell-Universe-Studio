@@ -60,9 +60,9 @@ class CellViewTools(QtCore.QObject):
         self.identity = None
         self.history_button = CellViewButton("history", host)
         self.numbers_button = CellViewButton("numbers", host)
-        self.numbers_button.setChecked(True)
-        self.numbers_button.setToolTip("Cell numbers: child ← mother. Colors still show the founding family. Click to hide.")
-        self.numbers_button.setAccessibleName("Show cell numbers and mother numbers")
+        self.numbers_button.setChecked(False)
+        self.numbers_button.setToolTip("Cell numbers: compact IDs in cell colors. Click to show or hide.")
+        self.numbers_button.setAccessibleName("Show compact cell numbers")
         self.history_button.clicked.connect(self.cycle_history)
         self.numbers_button.clicked.connect(self.refresh)
         self._update_history_tip()
