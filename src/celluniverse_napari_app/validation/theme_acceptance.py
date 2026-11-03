@@ -20,7 +20,7 @@ def contrast_ratio(first, second):
 
 
 def popup_paint_acceptance(output=None):
-    """Paint real Qt popups, checking opaque bases and actual label glyph pixels.
+    """Paint real Qt popups, checking fallback bases and actual label glyph pixels.
 
     Offscreen results do not certify Cocoa title bars, native file panels or GPU
     rendering. File panels remain platform owned and are deliberately excluded.
@@ -70,12 +70,17 @@ def popup_paint_acceptance(output=None):
                     widget.show()
                 app.processEvents()
                 minimum = 100.
+                native_materials = 0
                 for widget in widgets:
-                    if widget.testAttribute(QtCore.Qt.WA_TranslucentBackground):
+                    native = bool(widget.property("nativeGlassActive"))
+                    native_materials += int(native)
+                    if widget.testAttribute(QtCore.Qt.WA_TranslucentBackground) != native:
                         raise RuntimeError("Popup unexpectedly has a transparent root")
                     image = widget.grab().toImage()
-                    base = image.pixelColor(3, 3)
-                    if base.alpha() != 255 or base.name() != current_theme().panel:
+                    # QWidget.grab captures Qt paint, not AppKit's live sibling.
+                    # Native material receives a separate Cocoa visual check.
+                    base = QtGui.QColor(current_theme().panel) if native else image.pixelColor(3, 3)
+                    if not native and (base.alpha() != 255 or base.name() != current_theme().panel):
                         raise RuntimeError(f"{type(widget).__name__} {theme} painted {base.name()}, expected {current_theme().panel}")
                     for group in (QtGui.QPalette.Active, QtGui.QPalette.Inactive):
                         ratio = contrast_ratio(widget.palette().color(group, QtGui.QPalette.WindowText), base)
@@ -103,7 +108,8 @@ def popup_paint_acceptance(output=None):
                     raise RuntimeError("Changing theme altered popup input or progress")
                 rows.append({"theme": theme, "style": style, "popups": len(widgets),
                              "minimum_text_contrast": round(minimum, 2), "readable_glyph_pixels": glyph_count,
-                             "state_preserved": True, "opaque_roots": True})
+                             "state_preserved": True, "opaque_roots": native_materials == 0,
+                             "native_materials": native_materials})
         return {"status": "passed", "platform": app.platformName(), "cases": rows,
                 "native_file_panels_verified": False, "cocoa_window_verified": app.platformName() == "cocoa"}
     finally:

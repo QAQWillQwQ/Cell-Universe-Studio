@@ -3,9 +3,10 @@ from __future__ import annotations
 from .._locations import RESOURCE_ROOT
 
 import os
+import weakref
 from pathlib import Path
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 
 from .native_glass import (
     apply_macos_vibrancy,
@@ -297,35 +298,52 @@ class PageGlassController(QtCore.QObject):
         "WebGLWorkspaceSurface",
         "VideoExportFormSurface",
         "VideoExportOutputSurface",
+        "ControlPanel",
+        "LineageWorkflowCard",
     }
 
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
         super().__init__(parent)
         self._results: dict[QtWidgets.QWidget, int] = {}
+        self._pending: set[QtWidgets.QWidget] = set()
+        self._sync_timer = QtCore.QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.timeout.connect(self._flush_pending)
         visual_style_controller().styleChanged.connect(self._style_changed)
 
     def _style_changed(self, *_args):
         self.remove_all()
+        for widget in tuple(self._results):
+            if not sip.isdeleted(widget) and widget.isVisible():
+                self._schedule_sync(widget)
 
     def prepare_page(self, page: QtWidgets.QWidget) -> None:
-        for widget in page.findChildren(QtWidgets.QWidget):
+        for widget in (page, *page.findChildren(QtWidgets.QWidget)):
             if widget.objectName() not in self.SURFACE_NAMES:
                 continue
             # This describes the panel's role, not whether Cocoa glass is on.
             # Fresh Minimal pages need the same opaque stylesheet surface.
             if not widget.property("pageGlassSurface"):
                 widget.setProperty("pageGlassSurface", True)
+                widget.installEventFilter(self)
+                owner, target = weakref.ref(self), weakref.ref(widget)
+                def forget(_=None, owner=owner, target=target):
+                    controller, host = owner(), target()
+                    if controller is not None and host is not None:
+                        controller._forget(host)
+                widget.destroyed.connect(forget)
                 widget.style().unpolish(widget)
                 widget.style().polish(widget)
+            self._results.setdefault(widget, 0)
             if not fancy_effects_enabled():
                 continue
-            if widget not in self._results:
+            if not widget.property("pageGlassPrepared"):
                 if os.environ.get("CELL_GENESIS_APP_CONTENTS"):
                     widget.setAttribute(QtCore.Qt.WA_NativeWindow, True)
                     widget.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
                 widget.setAutoFillBackground(False)
-                self._results[widget] = 0
-            if self._results[widget] not in (1, 2):
+                widget.setProperty("pageGlassPrepared", True)
+            if widget.isVisible() and self._results[widget] not in (1, 2):
                 result = 0
                 if os.environ.get("CELL_GENESIS_APP_CONTENTS"):
                     tint = _page_glass_tint(widget)
@@ -336,19 +354,56 @@ class PageGlassController(QtCore.QObject):
                         tint_green=tint[1],
                         tint_blue=tint[2],
                         tint_alpha=tint[3],
+                        dark_theme=_uses_dark_theme(widget),
+                        clear_style=True,
+                        behind_window=widget.objectName() == "ControlPanel",
                     )
                 self._results[widget] = result
                 set_native_glass_state(widget, result)
 
     def remove_all(self) -> None:
         for widget, result in tuple(self._results.items()):
+            if sip.isdeleted(widget):
+                self._forget(widget)
+                continue
             if result in (1, 2):
                 remove_macos_vibrancy(widget)
             set_native_glass_state(widget, 0)
-        self._results.clear()
+            self._results[widget] = 0
+
+    def _forget(self, widget) -> None:
+        self._results.pop(widget, None)
+        self._pending.discard(widget)
+
+    def _schedule_sync(self, widget) -> None:
+        if widget in self._pending:
+            return
+        self._pending.add(widget)
+        self._sync_timer.start(0)
+
+    def _flush_pending(self) -> None:
+        pending, self._pending = self._pending, set()
+        for widget in pending:
+            if not sip.isdeleted(widget) and widget.isVisible():
+                self.synchronize_page(widget)
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QtCore.QEvent.Show, QtCore.QEvent.Resize,
+                            QtCore.QEvent.Move, QtCore.QEvent.ParentChange):
+            self._schedule_sync(watched)
+        elif event.type() in (QtCore.QEvent.Hide, QtCore.QEvent.Close):
+            self._pending.discard(watched)
+            if self._results.get(watched, 0) in (1, 2):
+                remove_macos_vibrancy(watched)
+                self._results[watched] = 0
+                set_native_glass_state(watched, 0)
+        return False
 
     def synchronize_page(self, page: QtWidgets.QWidget) -> None:
         for widget, result in tuple(self._results.items()):
+            if sip.isdeleted(widget):
+                self._forget(widget)
+                continue
             if result in (1, 2) and (widget is page or page.isAncestorOf(widget)):
                 if synchronize_macos_vibrancy(widget):
                     continue

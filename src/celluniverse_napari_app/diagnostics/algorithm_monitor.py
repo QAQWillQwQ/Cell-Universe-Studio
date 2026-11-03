@@ -638,6 +638,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.napari_viewer = napari.Viewer(title="Cell Universe Studio Algorithm Monitor", ndisplay=3, show=False)
         except TypeError:
             self.napari_viewer = napari.Viewer(title="Cell Universe Studio Algorithm Monitor", ndisplay=3)
+        from ..ui.camera_gesture import install_camera_gesture_guard
+        install_camera_gesture_guard(self.napari_viewer.window.qt_viewer.canvas)
         self._embed_napari_window()
 
     def _embed_napari_window(self) -> None:

@@ -1,0 +1,179 @@
+{
+  "schema": "studio_native_glass_acceptance_v1",
+  "date_local": "2026-11-02",
+  "status": "installed_targeted_checks_passed_visual_review_blocked",
+  "installed_application": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "package_mode": "local; requires shared Python on T9 and repository algorithms",
+  "source_identity": {
+    "package_report": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_full_native_glass_final_local/package_report.json",
+    "package_report_sha256": "ffa8ea8870f2e664fb09c47e07163a3ec0a4d803eab4c752cb8f24a094993a1a",
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_full_native_glass_final_local_install_aaeb2869/install_receipt.json",
+    "install_receipt_sha256": "7ebdb35a031be1bdcf133f5806807244c06c7369607eacd9993ac7ff14f03562",
+    "copied_source_and_resources_checked": true,
+    "signature_checked": true,
+    "installed_matches_candidate": true
+  },
+  "changes": [
+    "Theme matched public NSGlassEffectView for navigation, page surfaces, full sidebar, dialogs, menus, combo lists and tooltips",
+    "One sidebar material with transparent scrolling sections and readable input controls",
+    "Native attachment hide, clipping, reparent and destruction lifecycle; startup glyph opacity preserved",
+    "Camera gesture baselines reset across modifiers, releases, focus and 2D or 3D changes in all viewer creation paths",
+    "Editor application input filters removed only on accepted close; cancelled close preserves workspace and input"
+  ],
+  "checks": {
+    "native_appkit_structural": {
+      "passed": 21,
+      "scope": "actual native NSGlassEffectView objects, passthrough, hide, alpha, resize, clipping, reparent, removal and glyph opacity; no desktop rendering"
+    },
+    "native_python_lifetime": {
+      "passed": 8
+    },
+    "camera_and_existing_axis_handle_regressions": {
+      "passed": 23,
+      "focused_final_switch_and_fixture_reruns_passed": true
+    },
+    "popup_loader_save": {
+      "passed": 16,
+      "scope": "ten component tests plus six direct readability, cancel, completion, layout, theme and save checks"
+    },
+    "editor_input_lifecycle": {
+      "passed": 3
+    },
+    "sidebar_controller_lifecycle": {
+      "passed": 3
+    },
+    "related_ui_regressions": {
+      "scope": "seven visual style cases, three render diagnostics, five sidebar or progress cases and four navigation or appearance cases",
+      "status": "passed across bounded processes"
+    },
+    "packaged_runtime": "passed",
+    "packaged_gui": "passed",
+    "installed_runtime": "passed",
+    "installed_gui": "passed",
+    "dock_target": "correct fixed Dist path"
+  },
+  "limitations": [
+    "Cocoa screen review was authorized by user but the computer tool twice returned: Computer Use was not approved to use Cell Universe Studio. Desktop appearance and real GPU rendering were not verified.",
+    "Scientific canvas overlays intentionally retain Qt composition and glass styling because native siblings previously disrupted redraws. They are not reported as NSGlassEffectView.",
+    "Offscreen checks use synthetic viewer models. No new real dataset inference or full algorithm regression suite was run.",
+    "An initial broad layout batch was interrupted and is not counted as passing. Final acceptance is limited to the named UI and camera scopes."
+  ],
+  "timing": {
+    "recorded_test_union_seconds": 422.64100980758667,
+    "timing_intervals": [
+      [
+        1793667597.699639,
+        1793667600.809
+      ],
+      [
+        1793667607.435006,
+        1793667611.753
+      ],
+      [
+        1793667652.248312,
+        1793667939.846119
+      ],
+      [
+        1793667941.645761,
+        1793667943.467
+      ],
+      [
+        1793668026.044468,
+        1793668063.17
+      ],
+      [
+        1793668167.0313542,
+        1793668168.195986
+      ],
+      [
+        1793668204.539307,
+        1793668230.5031848
+      ],
+      [
+        1793668273.342581,
+        1793668288.873148
+      ],
+      [
+        1793668392.53,
+        1793668397.18
+      ],
+      [
+        1793668397.55,
+        1793668415.68
+      ],
+      [
+        1793668447.63,
+        1793668451.43
+      ],
+      [
+        1793668451.8,
+        1793668471.23
+      ]
+    ],
+    "packaged_self_checks": [
+      {
+        "folder": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_full_native_glass_local",
+        "check": "runtime",
+        "start": 1793668034.56,
+        "end": 1793668039.47,
+        "seconds": 4.9100000858306885
+      },
+      {
+        "folder": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_full_native_glass_local",
+        "check": "gui",
+        "start": 1793668039.88,
+        "end": 1793668063.17,
+        "seconds": 23.289999961853027
+      },
+      {
+        "folder": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_full_native_glass_final_local",
+        "check": "runtime",
+        "start": 1793668392.53,
+        "end": 1793668397.18,
+        "seconds": 4.650000095367432
+      },
+      {
+        "folder": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_full_native_glass_final_local",
+        "check": "gui",
+        "start": 1793668397.55,
+        "end": 1793668415.68,
+        "seconds": 18.130000114440918
+      },
+      {
+        "folder": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_full_native_glass_final_local_install_aaeb2869",
+        "check": "runtime",
+        "start": 1793668447.63,
+        "end": 1793668451.43,
+        "seconds": 3.799999952316284
+      },
+      {
+        "folder": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_full_native_glass_final_local_install_aaeb2869",
+        "check": "gui",
+        "start": 1793668451.8,
+        "end": 1793668471.23,
+        "seconds": 19.430000066757202
+      }
+    ],
+    "build_and_packaging_seconds_excluding_self_checks": 196.34371185302734,
+    "installation_wall_seconds": 30.80842924118042,
+    "unplaced_agent_test_seconds": {
+      "native_all_attempts": 15.9,
+      "camera_initial_environment_attempts_approx": 32
+    },
+    "note": "Intervals use recorded process times and packaged check log creation/report modification times. Parallel intervals merged. Native and initial camera setup durations have no epoch ranges, so are listed separately, not added and double counted."
+  },
+  "cleanup": {
+    "obsolete_preview_source_archive": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_native_glass_preview_source/preview_source.zip",
+    "preview_app_removed": true,
+    "final_candidate_removed_after_install": true,
+    "reproducible_build_caches_removed": true,
+    "cpp_tmp": "Reviewed existing 1.3 GiB scientific evidence, no recognizable inactive reproducible build cache; evidence retained."
+  },
+  "git": {
+    "studio_base": "33f7ec2",
+    "main_base": "63cd3523",
+    "committed": false,
+    "pushed": false,
+    "main_existing_pending_changes": "Pos1 Human_Annotation frames42 to55 named CSVs; old50.csv and55.csv removed. Read only during this task; row counts match filenames."
+  }
+}

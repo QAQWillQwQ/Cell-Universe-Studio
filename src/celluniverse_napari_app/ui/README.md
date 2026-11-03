@@ -42,6 +42,22 @@ Keep functional behavior available in both Fancy and Minimal, Dark and Light,
 macOS and Windows. Native glass is optional presentation; a widget's action or
 value must not depend on that platform feature being available.
 
+Fancy mode uses public `NSGlassEffectView` on macOS 26 for navigation, page
+surfaces, the full control sidebar and transient dialogs, menus, combo lists
+and tooltips. Qt keeps the original controls and event handling above that
+material. Theme matched translucent paint reveals the verified native surface;
+dialogs retain an opaque readable fallback when the bridge is unavailable.
+The sidebar shares one native backing plane, so expanding and scrolling its
+sections never creates a separate native window for each field. Native
+attachments follow host visibility, clipping, reparenting and destruction.
+
+Scientific OpenGL canvas overlays stay in Qt's composition tree: adding Cocoa
+siblings there previously interrupted image redraws. Their translucent styling
+and existing glass lenses are deliberate, and are not reported as native
+`NSGlassEffectView`. Offscreen tests verify controls and paint, while the native
+smoke program in `native/verification/macos_glass_smoke.m` checks AppKit objects,
+clipping and mouse passthrough; neither substitutes for a Cocoa visual check.
+
 Relevant behavioral tests include `test_initializer_visual_style.py`,
 `test_display_value_defaults.py`, `test_sequence_identity.py` and
 `test_initializer_layout_controls.py`. `test_editor_widget_modules.py` guards

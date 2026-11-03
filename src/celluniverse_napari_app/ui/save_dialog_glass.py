@@ -1,4 +1,4 @@
-"""Cached frosted glass for Save, with a theme-owned opaque backing plate."""
+"""System material for Save, with cached frosted glass as a Qt fallback."""
 from PyQt5 import QtCore, QtGui
 
 from .liquid_glass import paint_liquid_glass
@@ -31,7 +31,8 @@ class SaveDialogGlass(QtCore.QObject):
         # Capture once per opening. Hovering buttons must never capture or
         # redraw the source 3D viewer continuously.
         parent = self.dialog.parentWidget()
-        if not fancy_effects_enabled() or parent is None or not parent.isVisible():
+        if (bool(self.dialog.property("nativeGlassActive")) or not fancy_effects_enabled()
+                or parent is None or not parent.isVisible()):
             return
         position = parent.mapFromGlobal(self.dialog.mapToGlobal(QtCore.QPoint()))
         area = QtCore.QRect(position, self.dialog.size()).intersected(parent.rect())
@@ -44,6 +45,10 @@ class SaveDialogGlass(QtCore.QObject):
             self.key = None
 
     def paint(self, painter):
+        # AppKit already supplies a live backdrop. Painting our opaque cached
+        # screenshot here would hide that material, including desktop motion.
+        if bool(self.dialog.property("nativeGlassActive")):
+            return
         theme = current_theme()
         size = self.dialog.size()
         fancy = fancy_effects_enabled()

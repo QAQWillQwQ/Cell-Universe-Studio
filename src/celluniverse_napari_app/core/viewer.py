@@ -28,6 +28,8 @@ def open_review_viewer(
     colors, missing_labels, _, extra_names = frame_color_plan(cells, gt, frame)
 
     viewer = napari.Viewer(title=f"f{frame} CellUniverse review", ndisplay=3)
+    from ..ui.camera_gesture import install_camera_gesture_guard
+    install_camera_gesture_guard(viewer.window.qt_viewer.canvas)
     if real_tif is not None and real_tif.is_file():
         viewer.add_image(load_tif(real_tif), name=f"{frame}_real", colormap="gray", opacity=1.0)
     if synth_tif is not None and synth_tif.is_file():

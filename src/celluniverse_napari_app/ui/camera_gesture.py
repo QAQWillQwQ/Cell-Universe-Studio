@@ -1,0 +1,127 @@
+"""Keep Vispy's shared drag baseline local to one camera gesture.
+
+Vispy stores a 2D position, a 3D center, a zoom pair or a scalar FOV in
+``_event_value``. Changing Shift during a drag can reuse a value of the wrong
+shape. A release consumed by an editor or a popup can also leave it behind.
+This adapter rebases a changed gesture at the current view and pointer, without
+changing any camera operation or modifying the original mouse event.
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import numpy as np
+from qtpy import QtCore, QtWidgets
+from vispy.util import keys
+
+
+class _AnchoredMouseEvent:
+    def __init__(self, event, anchor):
+        self._event = event
+        self.press_event = SimpleNamespace(pos=anchor)
+
+    def __getattr__(self, name):
+        return getattr(self._event, name)
+
+
+class CameraGestureGuard(QtCore.QObject):
+    def __init__(self, camera, native):
+        super().__init__(native)
+        self.camera = camera
+        self.native = native
+        self.original_handler = camera.viewbox_mouse_event
+        self._press = None
+        self._mode = None
+        self._anchor = None
+        # Reconnect the existing view, and replace the instance method so
+        # Vispy's later 2D/3D viewbox switches use the same guarded callback.
+        view = camera._viewbox
+        names = ('mouse_press', 'mouse_release', 'mouse_move', 'mouse_wheel',
+                 'gesture_zoom', 'gesture_rotate')
+        if view is not None:
+            for name in names:
+                getattr(view.events, name).disconnect(self.original_handler)
+        camera.viewbox_mouse_event = self.mouse_event
+        if view is not None:
+            for name in names:
+                getattr(view.events, name).connect(camera.viewbox_mouse_event)
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+    def reset(self, event=None):
+        self.camera._event_value = None
+        self._press = self._mode = self._anchor = None
+
+    @staticmethod
+    def _gesture(event):
+        buttons = event.buttons
+        modifiers = event.mouse_event.modifiers
+        if 1 in buttons and 2 in buttons:
+            return None
+        if 1 in buttons and not modifiers:
+            return 'rotate'
+        if 2 in buttons and not modifiers:
+            return 'zoom'
+        if keys.SHIFT in modifiers:
+            return 'pan' if 1 in buttons else 'fov' if 2 in buttons else None
+        return None
+
+    def mouse_event(self, event):
+        camera = self.camera
+        if event.type in ('mouse_press', 'mouse_release'):
+            self.reset()  # Even an already handled release ends our baseline.
+            if event.type == 'mouse_press' and not event.handled:
+                self._press = event.mouse_event
+            return self.original_handler(event)
+        if event.type != 'mouse_move':
+            return self.original_handler(event)
+        if (event.handled or not camera.interactive or not camera.mouse_pan
+                or event.press_event is None or not event.buttons):
+            self.reset()
+            return self.original_handler(event)
+        mode = self._gesture(event)
+        press = event.mouse_event.press_event
+        if mode is None:
+            self.reset()
+            return self.original_handler(event)
+        if self._mode != mode or self._press is not press:
+            camera._event_value = None
+            # A genuine press starts from its original position. A modifier
+            # switch or interrupted drag starts at the current position, so
+            # the current view never jumps or receives the previous movement.
+            origin = press.pos if self._mode is None and self._press is press else event.mouse_event.pos
+            self._anchor = np.asarray(origin, dtype=float).copy()
+            self._mode, self._press = mode, press
+        local = event.copy()
+        local.mouse_event = _AnchoredMouseEvent(event.mouse_event, self._anchor)
+        local.handled = event.handled
+        self.original_handler(local)
+        event.handled = local.handled
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QtCore.QEvent.MouseButtonPress:
+            # This runs before Studio can consume an editing press.
+            self.reset()
+        elif kind == QtCore.QEvent.MouseButtonRelease:
+            self.reset()
+        elif kind == QtCore.QEvent.MouseMove and not event.buttons():
+            self.reset()
+        elif kind == QtCore.QEvent.ApplicationDeactivate:
+            self.reset()
+        elif watched is self.native and kind in (QtCore.QEvent.FocusOut, QtCore.QEvent.Hide):
+            self.reset()
+        elif watched is self.native.window() and kind in (QtCore.QEvent.WindowDeactivate, QtCore.QEvent.Hide):
+            self.reset()
+        return False
+
+
+def install_camera_gesture_guard(canvas):
+    """Install once for a Napari canvas; 2D cameras keep their usual behavior."""
+    guard = getattr(canvas.native, '_studio_camera_gesture_guard', None)
+    if guard is None:
+        guard = CameraGestureGuard(canvas.camera._3D_camera, canvas.native)
+        canvas.camera._dims.events.ndisplay.connect(guard.reset)
+        canvas.native._studio_camera_gesture_guard = guard
+    return guard

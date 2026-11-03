@@ -1,12 +1,14 @@
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from celluniverse_napari_app.ui.dialog_glass import install_dialog_glass
+from celluniverse_napari_app.ui.save_dialog_glass import SaveDialogGlass
+from celluniverse_napari_app.ui.theme import apply_theme
 
 
 class DialogGlassTests(unittest.TestCase):
@@ -15,7 +17,7 @@ class DialogGlassTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         cls.manager = install_dialog_glass(cls.app)
 
-    def test_message_box_owns_an_opaque_theme_surface(self):
+    def test_message_box_retains_opaque_theme_surface_without_cocoa(self):
         dialog = QtWidgets.QMessageBox()
         with patch(
             "celluniverse_napari_app.ui.native_glass.apply_macos_vibrancy",
@@ -36,6 +38,90 @@ class DialogGlassTests(unittest.TestCase):
         self.assertFalse(bool(dialog.property("appLiquidGlass")))
         apply_glass.assert_not_called()
 
+    def test_native_dialog_preserves_input_and_matches_each_theme(self):
+        dialog = QtWidgets.QInputDialog()
+        dialog.setTextValue("frame 54 unsaved label")
+        flags = dialog.windowFlags()
+        try:
+            for theme in ("dark", "light"):
+                apply_theme(self.app, theme)
+                with patch.object(type(self.manager), "_native_requested", return_value=True), patch(
+                    "celluniverse_napari_app.ui.native_glass.apply_macos_vibrancy", return_value=2,
+                ) as install:
+                    self.manager._prepare(dialog)
+                    self.manager._install(dialog)
+                self.assertTrue(dialog.property("nativeGlassActive"))
+                self.assertTrue(dialog.testAttribute(QtCore.Qt.WA_TranslucentBackground))
+                self.assertEqual(install.call_args.kwargs["dark_theme"], theme == "dark")
+                self.assertTrue(install.call_args.kwargs["behind_window"])
+                self.assertEqual(dialog.textValue(), "frame 54 unsaved label")
+                self.assertEqual(dialog.windowFlags(), flags)
+        finally:
+            self.manager._remove(dialog)
+            dialog.deleteLater()
+
+    def test_rejected_native_surface_restores_readable_opaque_base(self):
+        dialog = QtWidgets.QMessageBox()
+        try:
+            with patch.object(type(self.manager), "_native_requested", return_value=True), patch(
+                "celluniverse_napari_app.ui.native_glass.apply_macos_vibrancy", return_value=0,
+            ):
+                self.manager._prepare(dialog)
+                self.manager._install(dialog)
+            self.assertFalse(dialog.property("nativeGlassActive"))
+            self.assertFalse(dialog.property("appLiquidGlass"))
+            self.assertFalse(dialog.testAttribute(QtCore.Qt.WA_TranslucentBackground))
+            for group in (QtGui.QPalette.Active, QtGui.QPalette.Inactive):
+                self.assertEqual(dialog.palette().color(group, QtGui.QPalette.WindowText),
+                                 self.app.palette().color(group, QtGui.QPalette.WindowText))
+        finally:
+            dialog.deleteLater()
+
+    def test_hide_removes_native_backdrop_and_resize_keeps_it_aligned(self):
+        dialog = QtWidgets.QDialog()
+        try:
+            dialog.setProperty("nativeGlassActive", True)
+            dialog.setProperty("nativeGlassResult", 2)
+            with patch("celluniverse_napari_app.ui.native_glass.synchronize_macos_vibrancy") as synchronize:
+                self.manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Resize))
+                synchronize.assert_called_once_with(dialog)
+            with patch("celluniverse_napari_app.ui.native_glass.remove_macos_vibrancy") as remove:
+                self.manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Hide))
+                self.manager.eventFilter(dialog, QtCore.QEvent(QtCore.QEvent.Close))
+                remove.assert_called_once_with(dialog)
+            self.assertFalse(dialog.property("nativeGlassActive"))
+        finally:
+            dialog.deleteLater()
+
+    def test_combo_popup_is_included_but_regular_list_is_unchanged(self):
+        combo = QtWidgets.QComboBox()
+        combo.addItems(["Auto match", "Choose GT"])
+        plain = QtWidgets.QListWidget()
+        try:
+            self.assertTrue(self.manager._handles(combo.view().window()))
+            self.assertFalse(self.manager._handles(plain))
+            self.assertEqual(combo.currentText(), "Auto match")
+        finally:
+            combo.deleteLater()
+            plain.deleteLater()
+
+    def test_save_sheet_does_not_cover_live_native_material_with_a_cached_image(self):
+        parent = QtWidgets.QWidget()
+        dialog = QtWidgets.QDialog(parent)
+        surface = SaveDialogGlass(dialog)
+        dialog.setProperty("nativeGlassActive", True)
+        painter = Mock()
+        try:
+            with patch.object(parent, "grab") as capture:
+                surface.capture()
+                capture.assert_not_called()
+            surface.paint(painter)
+            self.assertFalse(painter.mock_calls)
+        finally:
+            dialog.setProperty("nativeGlassActive", False)
+            dialog.deleteLater()
+            parent.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -48,7 +134,7 @@ class MenuGlassTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
-    def test_menu_is_prepared_as_an_opaque_surface(self) -> None:
+    def test_menu_without_cocoa_is_prepared_as_an_opaque_surface(self) -> None:
         manager = install_dialog_glass(self.app)
         menu = QtWidgets.QMenu()
         menu.addAction("Aqua")
@@ -59,6 +145,28 @@ class MenuGlassTests(unittest.TestCase):
             self.assertFalse(menu.testAttribute(QtCore.Qt.WA_TranslucentBackground))
             self.assertTrue(menu.testAttribute(QtCore.Qt.WA_StyledBackground))
         finally:
+            menu.deleteLater()
+
+    def test_native_menu_keeps_action_enabled_state_and_shortcuts(self):
+        manager = install_dialog_glass(self.app)
+        menu = QtWidgets.QMenu()
+        action = menu.addAction("Save edits")
+        action.setShortcut("Ctrl+S")
+        disabled = menu.addAction("Unavailable")
+        disabled.setEnabled(False)
+        try:
+            with patch.object(type(manager), "_native_requested", return_value=True), patch(
+                "celluniverse_napari_app.ui.native_glass.apply_macos_vibrancy", return_value=2,
+            ):
+                manager._prepare(menu)
+                manager._install(menu)
+            self.assertTrue(menu.property("nativeGlassActive"))
+            self.assertTrue(action.isEnabled())
+            self.assertEqual(action.shortcut().toString(), "Ctrl+S")
+            self.assertFalse(disabled.isEnabled())
+            self.assertFalse(manager.eventFilter(menu, QtCore.QEvent(QtCore.QEvent.KeyPress)))
+        finally:
+            manager._remove(menu)
             menu.deleteLater()
 
     def test_file_dialog_is_still_left_native(self) -> None:

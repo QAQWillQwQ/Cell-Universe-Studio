@@ -14,6 +14,8 @@ from ..ui.loading_indicators import LoadingIndicator, OrbProgressDialog
 from ..ui.native_glass import (
     apply_macos_vibrancy,
     remove_macos_vibrancy,
+    set_native_glass_state,
+    synchronize_macos_vibrancy,
     system_uses_dark_appearance,
 )
 from ..runtime.output_storage import (
@@ -964,6 +966,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             if not window.builder.prepare_for_application_close():
                 event.ignore()
                 return
+        if initializer is not None and not initializer.close():
+            initializer._close_approved = False
+            event.ignore()
+            return
         if lineage_index is not None:
             self.pages.widget(lineage_index).editor.close()
         self._remove_top_navigation_glass()
@@ -1027,12 +1033,16 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             tint_blue=tint[2],
             tint_alpha=tint[3],
             dark_theme=theme_is_dark,
+            clear_style=True,
+            behind_window=True,
         )
+        set_native_glass_state(toolbar, self._top_native_glass_result)
 
     def _remove_top_navigation_glass(self) -> None:
         toolbar = getattr(self, "appearance_toolbar", None)
         if toolbar is not None and self._top_native_glass_result:
             remove_macos_vibrancy(toolbar)
+            set_native_glass_state(toolbar, 0)
         self._top_native_glass_result = 0
         self._top_native_glass_install_pending = False
 
@@ -1363,6 +1373,11 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         # Only the redundant app title disappears; features stay available.
         if hasattr(self, "_navigation_title"):
             self._navigation_title.setVisible(self.width() >= 1220)
+        if getattr(self, "_top_native_glass_result", 0) in (1, 2):
+            if not synchronize_macos_vibrancy(self.appearance_toolbar):
+                self._top_native_glass_result = 0
+                set_native_glass_state(self.appearance_toolbar, 0)
+                self._schedule_top_navigation_glass()
 
     def _visual_style_changed(self, *_args) -> None:
         style = normalize_visual_style(self.visual_style_combo.currentData())

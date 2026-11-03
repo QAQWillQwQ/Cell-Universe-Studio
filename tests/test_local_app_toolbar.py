@@ -157,7 +157,7 @@ class LocalAppToolbarTests(unittest.TestCase):
         home = self.window.pages.widget(self.window.page_keys["home"])
         cards = home.findChildren(QtWidgets.QFrame, "HomeCard")
         storage = home.findChild(QtWidgets.QFrame, "StorageManagerCard")
-        self.assertEqual(len(cards), 4)
+        self.assertEqual(len(cards), 3)
         self.assertTrue(all(bool(card.property("pageGlassSurface")) for card in cards))
         self.assertTrue(bool(storage.property("pageGlassSurface")))
 

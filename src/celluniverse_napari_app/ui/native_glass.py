@@ -5,10 +5,75 @@ import os
 import sys
 from pathlib import Path
 
-from PyQt5 import QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 
 GLASS_DISABLE_ENV = "CELL_GENESIS_DISABLE_GLASS"
+
+
+class _NativeGlassLifetime(QtCore.QObject):
+    """Follow a Qt host without creating new native views during teardown.
+
+    A Cocoa material is a sibling of its Qt host, so hiding the Qt widget does
+    not hide the sibling automatically. Geometry alone is not enough either:
+    scrolling changes the host's visible rectangle and Qt can replace its
+    native view during reparenting. Keep these changes on the UI event loop and
+    remove the old attachment while that native pointer is still valid.
+    """
+
+    def __init__(self, widget: QtWidgets.QWidget) -> None:
+        super().__init__(widget)
+        self._native_view = 0
+        self._bridge = None
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._synchronize)
+        widget.installEventFilter(self)
+
+    def bind(self, bridge, native_view: int) -> None:
+        self._bridge = bridge
+        self._native_view = native_view
+
+    def detach(self) -> bool:
+        self._timer.stop()
+        native_view, self._native_view = self._native_view, 0
+        if not native_view or self._bridge is None:
+            return False
+        self._bridge.CGSRemoveGlass(ctypes.c_void_p(native_view))
+        return True
+
+    def eventFilter(self, watched, event) -> bool:
+        kind = event.type()
+        surface_destroyed = (
+            kind == QtCore.QEvent.PlatformSurface
+            and event.surfaceEventType() == QtGui.QPlatformSurfaceEvent.SurfaceAboutToBeDestroyed
+        )
+        if kind == QtCore.QEvent.ParentAboutToChange or surface_destroyed:
+            self.detach()
+        elif kind in {
+            QtCore.QEvent.Show, QtCore.QEvent.Hide,
+            QtCore.QEvent.ShowToParent, QtCore.QEvent.HideToParent,
+            QtCore.QEvent.Move, QtCore.QEvent.Resize,
+            QtCore.QEvent.ParentChange, QtCore.QEvent.ZOrderChange,
+        } and self._native_view:
+            # Wait until Qt has finished changing its QNSView hierarchy. One
+            # queued update also coalesces a resize or scroll burst.
+            self._timer.start(0)
+        return False
+
+    def _synchronize(self) -> None:
+        if self._native_view and self._bridge is not None:
+            self._bridge.CGSSynchronizeGlass(ctypes.c_void_p(self._native_view))
+
+
+def _track_native_host(widget: QtWidgets.QWidget, bridge, native_view: int) -> None:
+    if not isinstance(widget, QtWidgets.QWidget):
+        return
+    tracker = getattr(widget, "_native_glass_lifetime", None)
+    if tracker is None:
+        tracker = _NativeGlassLifetime(widget)
+        widget._native_glass_lifetime = tracker
+    tracker.bind(bridge, native_view)
 
 
 def _has_cocoa_window() -> bool:
@@ -191,6 +256,8 @@ def apply_macos_vibrancy(
                 int(bool(behind_window)),
             )
         )
+        if result in (1, 2):
+            _track_native_host(widget, bridge, native_view)
         if result == 2:
             _report(widget, "result=2 NSGlassEffectView active")
         elif result == 1:
@@ -242,6 +309,8 @@ def apply_macos_glyph_glass(
             os.fsencode(mask_path),
             int(resolved_dark_theme),
         ))
+        if result in (1, 2):
+            _track_native_host(widget, bridge, native_view)
         if result == 2:
             _report(widget, "glyph result=2 masked NSGlassEffectView active")
         elif result == 1:
@@ -287,6 +356,12 @@ def remove_macos_vibrancy(widget: QtWidgets.QWidget) -> bool:
     if bridge is None:
         return False
     try:
+        tracker = getattr(widget, "_native_glass_lifetime", None)
+        if tracker is not None:
+            removed = tracker.detach()
+            if removed:
+                _report(widget, "removed")
+            return removed
         native_view = int(widget.winId())
         if native_view == 0:
             return False

@@ -1,0 +1,137 @@
+"""Replay real Vispy camera events without needing a GPU frame."""
+from __future__ import annotations
+
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+os.environ.setdefault('CELL_GENESIS_USE_TMP_NAPARI_DIRS', '1')
+os.environ.setdefault('CELL_GENESIS_DISABLE_GLASS', '1')
+
+import numpy as np
+import pytest
+from celluniverse_napari_app.editor import initial_state_tool  # Redirect test Napari caches before its import.
+from napari._vispy.camera import VispyCamera
+from napari.components import Camera, Dims
+from qtpy import QtCore, QtGui, QtWidgets
+from vispy import scene
+from vispy.app.canvas import MouseEvent
+from vispy.scene.events import SceneMouseEvent
+from vispy.util import keys
+
+from celluniverse_napari_app.ui.camera_gesture import install_camera_gesture_guard
+
+
+@pytest.fixture
+def rendered():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    canvas = scene.SceneCanvas(size=(800, 600), show=False, dpi=96)
+    view = canvas.central_widget.add_view()
+    dims = Dims(ndim=3, ndisplay=3)
+    adapter = VispyCamera(view, Camera(), dims)
+    adapter._on_ndisplay_change()
+    adapter.perspective = 45.
+    facade = SimpleNamespace(native=canvas.native, camera=adapter)
+    guard = install_camera_gesture_guard(facade)
+    yield SimpleNamespace(app=app, canvas=canvas, view=view, dims=dims,
+                          adapter=adapter, camera=adapter._3D_camera,
+                          guard=guard, facade=facade)
+    canvas.close()
+
+
+def event(rendered, kind, pos=(300., 200.), *, press=None, button=1,
+          modifiers=(), handled=False):
+    mouse = MouseEvent(kind, pos=pos, button=button if kind != 'mouse_move' else None,
+                       buttons=[] if kind != 'mouse_move' else [button],
+                       modifiers=modifiers, press_event=press)
+    result = SceneMouseEvent(mouse, rendered.view)
+    result.handled = handled
+    return result
+
+
+def send(rendered, kind, *args, **kwargs):
+    result = event(rendered, kind, *args, **kwargs)
+    getattr(rendered.view.events, kind)(result)
+    return result
+
+
+def state(camera):
+    return np.r_[camera.center, camera.scale_factor, camera.fov,
+                 np.asarray(camera._get_rotation_tr()).ravel()]
+
+
+def test_original_pan_then_rotate_reproduces_reported_underlying_error(rendered):
+    press = event(rendered, 'mouse_press').mouse_event
+    rendered.guard.original_handler(event(rendered, 'mouse_move', (320., 220.),
+                                           press=press, modifiers=(keys.SHIFT,)))
+    assert len(rendered.camera._event_value) == 3
+    with pytest.raises(ValueError, match='too many values to unpack'):
+        rendered.guard.original_handler(event(rendered, 'mouse_move', (330., 230.), press=press))
+
+
+@pytest.mark.parametrize('first,second', [
+    ((1, (keys.SHIFT,)), (1, ())),       # Pan -> rotate: the reported failure.
+    ((1, ()), (1, (keys.SHIFT,))),       # Rotate -> pan must not jump.
+    ((2, ()), (2, (keys.SHIFT,))),       # Zoom -> FOV uses a scalar baseline.
+    ((2, (keys.SHIFT,)), (2, ())),       # FOV -> zoom uses a pair baseline.
+])
+def test_mode_switch_rebases_without_jumping_and_next_move_works(rendered, first, second):
+    camera = rendered.camera
+    press = send(rendered, 'mouse_press', button=first[0], modifiers=first[1]).mouse_event
+    send(rendered, 'mouse_move', (320., 220.), press=press, button=first[0], modifiers=first[1])
+    send(rendered, 'mouse_move', (340., 240.), press=press, button=first[0], modifiers=first[1])
+    before_switch = state(camera)
+    send(rendered, 'mouse_move', (350., 250.), press=press, button=second[0], modifiers=second[1])
+    np.testing.assert_allclose(state(camera), before_switch, atol=1e-12)
+    send(rendered, 'mouse_move', (370., 270.), press=press, button=second[0], modifiers=second[1])
+    assert not np.allclose(state(camera), before_switch)
+    np.testing.assert_array_equal(press.pos, (300., 200.))
+    send(rendered, 'mouse_release', press=press, button=second[0], handled=True)
+    assert camera._event_value is None
+
+
+@pytest.mark.parametrize('interruption', ['outside_release', 'deactivate', 'editing_press', 'hover'])
+def test_interruption_clears_baseline_before_next_rotation(rendered, interruption):
+    press = send(rendered, 'mouse_press', modifiers=(keys.SHIFT,)).mouse_event
+    send(rendered, 'mouse_move', (350., 250.), press=press, modifiers=(keys.SHIFT,))
+    assert len(rendered.camera._event_value) == 3
+    outside = QtWidgets.QWidget()
+    if interruption == 'outside_release':
+        qt_event = QtGui.QMouseEvent(QtCore.QEvent.MouseButtonRelease, QtCore.QPointF(2, 2),
+                                    QtCore.Qt.LeftButton, QtCore.Qt.NoButton, QtCore.Qt.NoModifier)
+    elif interruption == 'editing_press':
+        qt_event = QtGui.QMouseEvent(QtCore.QEvent.MouseButtonPress, QtCore.QPointF(2, 2),
+                                    QtCore.Qt.LeftButton, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+    elif interruption == 'hover':
+        qt_event = QtGui.QMouseEvent(QtCore.QEvent.MouseMove, QtCore.QPointF(2, 2),
+                                    QtCore.Qt.NoButton, QtCore.Qt.NoButton, QtCore.Qt.NoModifier)
+    else:
+        qt_event = QtCore.QEvent(QtCore.QEvent.ApplicationDeactivate)
+    assert not rendered.guard.eventFilter(outside, qt_event)
+    assert rendered.camera._event_value is None
+    before = state(rendered.camera)
+    # Even if Vispy still carries the old press, it starts a fresh baseline.
+    send(rendered, 'mouse_move', (360., 260.), press=press)
+    np.testing.assert_allclose(state(rendered.camera), before, atol=1e-12)
+    send(rendered, 'mouse_move', (380., 280.), press=press)
+    assert not np.allclose(state(rendered.camera), before)
+    outside.deleteLater()
+
+
+def test_guard_stays_installed_through_2d_3d_switch_and_wheel_zoom(rendered):
+    assert install_camera_gesture_guard(rendered.facade) is rendered.guard
+    press = send(rendered, 'mouse_press', modifiers=(keys.SHIFT,)).mouse_event
+    send(rendered, 'mouse_move', (350., 250.), press=press, modifiers=(keys.SHIFT,))
+    assert rendered.camera._event_value is not None
+    rendered.dims.ndisplay = 2
+    assert rendered.camera._event_value is None
+    rendered.dims.ndisplay = 3
+    assert rendered.view.camera is rendered.camera
+    press = send(rendered, 'mouse_press', modifiers=(keys.SHIFT,)).mouse_event
+    send(rendered, 'mouse_move', (350., 250.), press=press, modifiers=(keys.SHIFT,))
+    send(rendered, 'mouse_move', (360., 260.), press=press)
+    send(rendered, 'mouse_release', press=press)
+    initial = rendered.camera.scale_factor
+    wheel = SceneMouseEvent(MouseEvent('mouse_wheel', delta=(0., 1.)), rendered.view)
+    rendered.view.events.mouse_wheel(wheel)
+    assert rendered.camera.scale_factor == pytest.approx(initial / 1.1)

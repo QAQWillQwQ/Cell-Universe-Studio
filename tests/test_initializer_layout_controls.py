@@ -445,9 +445,12 @@ class InitializerLayoutControlTests(unittest.TestCase):
         ) as refresh, patch.object(
             self.editor,
             "_schedule_glass_diagnostic_burst",
-        ):
+        ), patch(
+            "celluniverse_napari_app.ui.camera_gesture.install_camera_gesture_guard",
+        ) as install_guard:
             self.editor._install_napari_rotation_canvas_filter()
 
+        install_guard.assert_called_once_with(self.editor.napari_viewer.window.qt_viewer.canvas)
         refresh.assert_called_once_with()
         self.assertIs(self.editor._napari_rotation_canvas, canvas)
 

@@ -138,6 +138,10 @@ class CollapsibleSection(QtWidgets.QFrame):
         self.set_expanded(not self._expanded)
 
     def _refresh_toggle_button(self) -> None:
+        self.setProperty("expanded", self._expanded)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
         if self._expanded:
             self.toggle_button.setArrowType(QtCore.Qt.DownArrow)
             action = "Collapse"

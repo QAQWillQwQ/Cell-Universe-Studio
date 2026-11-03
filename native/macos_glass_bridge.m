@@ -60,7 +60,13 @@ static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
 @interface CGSGlassAttachment : NSObject
 @property(nonatomic, weak) NSView *host;
 @property(nonatomic, strong) NSView *effect;
+@property(nonatomic) CGFloat materialAlpha;
+@property(nonatomic) BOOL clipsToVisibleRect;
+@property(nonatomic) NSRect lastVisibleRect;
+@property(nonatomic) NSRect lastHostBounds;
+@property(nonatomic) BOOL hasVisibleRect;
 - (void)synchronizeFrame;
+- (void)synchronizeClipping;
 - (BOOL)isStackedDirectlyBelowHost;
 - (void)hostFrameDidChange:(NSNotification *)notification;
 @end
@@ -95,6 +101,54 @@ static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
     }
     if (effect.hidden != host.hidden) {
         effect.hidden = host.hidden;
+    }
+    effect.alphaValue = self.materialAlpha * host.alphaValue;
+    [self synchronizeClipping];
+}
+
+- (void)synchronizeClipping {
+    NSView *host = self.host;
+    if (!self.clipsToVisibleRect || host == nil || self.effect == nil) return;
+    NSRect visible = NSIntersectionRect(host.bounds, host.visibleRect);
+    // Native siblings do not inherit Qt's clipping of the host itself. A
+    // scrolled or collapsed panel must not leave its blur across nearby UI.
+    if (NSIsEmptyRect(visible)) self.effect.hidden = YES;
+    if (self.hasVisibleRect && NSEqualRects(visible, self.lastVisibleRect) &&
+        NSEqualRects(host.bounds, self.lastHostBounds)) return;
+    self.lastVisibleRect = visible;
+    self.lastHostBounds = host.bounds;
+    self.hasVisibleRect = YES;
+    NSVisualEffectView *effect = (NSVisualEffectView *)self.effect;
+    BOOL clipped = !NSEqualRects(visible, host.bounds);
+    NSRect localVisible = NSOffsetRect(visible, -host.bounds.origin.x, -host.bounds.origin.y);
+    if (host.flipped != effect.flipped) {
+        localVisible.origin.y = host.bounds.size.height - NSMaxY(localVisible);
+    }
+    NSImage *mask = nil;
+    if (clipped && !NSIsEmptyRect(host.bounds)) {
+        mask = [[NSImage alloc] initWithSize:host.bounds.size];
+        [mask lockFocus];
+        [NSColor.whiteColor setFill];
+        NSRectFill(localVisible);
+        [mask unlockFocus];
+    }
+    effect.maskImage = mask;
+    if (@available(macOS 26.0, *)) {
+        for (NSView *child in effect.subviews) {
+            if (![child isKindOfClass:NSGlassEffectView.class]) continue;
+            // maskImage clips the vibrancy sampler, not its glass subview.
+            // Give the latter the same public Core Animation shape mask.
+            if (clipped) {
+                CAShapeLayer *glassMask = [CAShapeLayer layer];
+                glassMask.frame = child.bounds;
+                CGPathRef path = CGPathCreateWithRect(NSRectToCGRect(localVisible), NULL);
+                glassMask.path = path;
+                CGPathRelease(path);
+                child.layer.mask = glassMask;
+            } else {
+                child.layer.mask = nil;
+            }
+        }
     }
 }
 
@@ -417,6 +471,7 @@ int CGSInstallGlass(void *nativeView,
                 glass.style = clearStyle ? NSGlassEffectViewStyleClear
                                          : NSGlassEffectViewStyleRegular;
                 glass.appearance = requestedAppearance;
+                glass.wantsLayer = YES;
                 // The glass paints its own rounded shape, so a popup asks for
                 // square corners and takes its bottom rounding from the blur
                 // layer's mask above. Otherwise it would round all four again
@@ -463,11 +518,19 @@ int CGSInstallGlass(void *nativeView,
             CGSGlassAttachment *attachment = [CGSGlassAttachment new];
             attachment.host = host;
             attachment.effect = effect;
+            attachment.materialAlpha = 1.0;
+            attachment.clipsToVisibleRect = YES;
             host.postsFrameChangedNotifications = YES;
+            host.postsBoundsChangedNotifications = YES;
             [[NSNotificationCenter defaultCenter]
                 addObserver:attachment
                    selector:@selector(hostFrameDidChange:)
                        name:NSViewFrameDidChangeNotification
+                     object:host];
+            [[NSNotificationCenter defaultCenter]
+                addObserver:attachment
+                   selector:@selector(hostFrameDidChange:)
+                       name:NSViewBoundsDidChangeNotification
                      object:host];
             objc_setAssociatedObject(
                 host,
@@ -570,6 +633,7 @@ int CGSInstallGlyphGlass(void *nativeView,
             CGSGlassAttachment *attachment = [CGSGlassAttachment new];
             attachment.host = host;
             attachment.effect = effect;
+            attachment.materialAlpha = 0.32;
             host.postsFrameChangedNotifications = YES;
             [[NSNotificationCenter defaultCenter]
                 addObserver:attachment

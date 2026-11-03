@@ -4517,6 +4517,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         workspace_id: str = "main",
     ) -> None:
         super().__init__(parent)
+        self._editor_event_filters_active = False
         self._workspace_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", workspace_id) or "main"
         self.settings = (
             settings
@@ -7869,6 +7870,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self._close_approved and not self.prepare_for_application_close():
             event.ignore()
             return
+        # QObject teardown can emit events while Python is collecting the
+        # editor's fields. Stop application callbacks before child cleanup;
+        # a cancelled close above keeps all editing input active.
+        self._remove_input_event_filters()
         self._flush_initializer_recovery_draft(force=True)
         comparison = getattr(self, '_gt_comparison_window', None)
         if comparison is not None:
@@ -7914,17 +7919,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sequence_preview_thread_pool.clear()
         self._stop_sequence_playback(restore_full=False)
         self._terminate_auto_detection()
-        if self._napari_rotation_canvas is not None:
-            try:
-                self._napari_rotation_canvas.removeEventFilter(self)
-            except (RuntimeError, TypeError):
-                pass
-            self._napari_rotation_canvas = None
-            self._napari_rotation_canvas_bound = False
-        app = QtWidgets.QApplication.instance()
-        if app is not None and self._drop_event_filter_installed:
-            app.removeEventFilter(self)
-            self._drop_event_filter_installed = False
         super().closeEvent(event)
 
     def _terminate_auto_detection(self) -> None:
@@ -8243,11 +8237,31 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         app = QtWidgets.QApplication.instance()
         if app is not None:
+            self._editor_event_filters_active = True
             app.installEventFilter(self)
             self._drop_event_filter_installed = True
 
+    def _remove_input_event_filters(self) -> None:
+        self._editor_event_filters_active = False
+        app = QtWidgets.QApplication.instance()
+        if app is not None and self._drop_event_filter_installed:
+            app.removeEventFilter(self)
+            self._drop_event_filter_installed = False
+        if self._napari_rotation_canvas is not None:
+            try:
+                self._napari_rotation_canvas.removeEventFilter(self)
+            except (RuntimeError, TypeError):
+                pass
+            self._napari_rotation_canvas = None
+            self._napari_rotation_canvas_bound = False
+
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
-        self._axis_handle_drag.observe_event(watched, event)
+        axis_drag = getattr(self, "_axis_handle_drag", None)
+        if axis_drag is None or not getattr(self, "_editor_event_filters_active", False):
+            # Both construction and cyclic GC can expose a QObject wrapper
+            # before/after its Python fields. Never enter editing callbacks.
+            return False
+        axis_drag.observe_event(watched, event)
         review = getattr(self, "_synced_review_window", None)
         if review is not None and isinstance(watched, QtWidgets.QWidget) and watched.window() is review:
             # The separate review workspace owns its camera/selection keys.
@@ -20821,6 +20835,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             canvas = getattr(getattr(qt_viewer, "canvas", None), "native", None)
             if canvas is None:
                 return
+            from ..ui.camera_gesture import install_camera_gesture_guard
+            install_camera_gesture_guard(qt_viewer.canvas)
             if self._napari_rotation_canvas is canvas:
                 return
             if self._napari_rotation_canvas is not None:

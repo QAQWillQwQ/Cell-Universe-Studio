@@ -230,6 +230,8 @@ def _create_viewer():
 
     model = ViewerModel(ndisplay=3)
     widget = QtViewer(model)
+    from ..ui.camera_gesture import install_camera_gesture_guard
+    install_camera_gesture_guard(widget.canvas)
     widget.dims.hide()  # All panes use the one range slider below the grid.
     # Review is deliberately read-only apart from the explicit Link action.
     # Instance bindings take priority over napari's global default keymap.

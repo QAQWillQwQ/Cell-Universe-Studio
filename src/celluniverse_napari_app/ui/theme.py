@@ -152,6 +152,12 @@ def stylesheet(theme: Theme) -> str:
         overlay_button_active = "rgba(247, 249, 255, 72)"
         overlay_button_hover = "rgba(255, 255, 255, 205)"
         advanced_panel = "rgba(239, 242, 250, 138)"
+        control_input = "rgba(255, 255, 255, 158)"
+        control_input_focus = "rgba(255, 255, 255, 218)"
+        button_top = "rgba(255, 255, 255, 172)"
+        button_bottom = "rgba(226, 235, 247, 136)"
+        section_top = "rgba(255, 255, 255, 116)"
+        section_bottom = "rgba(221, 232, 249, 56)"
     else:
         workspace_wash = (
             "qlineargradient(x1:0, y1:0, x2:1, y2:1, "
@@ -181,6 +187,12 @@ def stylesheet(theme: Theme) -> str:
         overlay_button_active = "rgba(29, 37, 50, 34)"
         overlay_button_hover = "rgba(93, 112, 140, 160)"
         advanced_panel = "rgba(8, 13, 21, 88)"
+        control_input = "rgba(9, 14, 24, 142)"
+        control_input_focus = "rgba(20, 30, 46, 190)"
+        button_top = "rgba(180, 203, 233, 56)"
+        button_bottom = "rgba(74, 98, 132, 40)"
+        section_top = "rgba(191, 212, 242, 28)"
+        section_bottom = "rgba(41, 63, 92, 22)"
     return f"""
     QMainWindow, QDialog {{
         background: {theme.window};
@@ -201,23 +213,34 @@ def stylesheet(theme: Theme) -> str:
 
     QScrollArea#ControlsScroll,
     QScrollArea[glassControlsScroll="true"] {{
-        background: {theme.window};
+        background: transparent;
         border: 0;
     }}
 
     QScrollArea#ControlsScroll > QWidget > QWidget,
     QScrollArea[glassControlsScroll="true"] > QWidget > QWidget {{
-        background: {theme.window};
+        background: transparent;
     }}
 
-    QFrame#ControlPanel, QWidget#ControlPanelContents {{
-        background: {theme.window};
+    QFrame#ControlPanel {{
+        background: {glass_panel};
+        border: 0;
+        border-right: 1px solid {glass_border};
+    }}
+
+    QFrame#ControlPanel[nativeGlassActive="true"] {{
+        background: {glass_panel_active};
+        border-right-color: {glass_border_active};
+    }}
+
+    QWidget#ControlPanelContents {{
+        background: transparent;
     }}
 
     QFrame#ControlsHeader {{
-        background: {theme.panel};
+        background: {section_top};
         border: 0;
-        border-bottom: 1px solid {theme.border};
+        border-bottom: 1px solid {glass_border};
     }}
 
     QLabel#ControlsTitle {{
@@ -227,10 +250,10 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QToolButton#ControlPanelToggleButton {{
-        background: {theme.panel};
-        color: {theme.muted};
-        border: 1px solid {theme.border};
-        border-radius: 7px;
+        background: {overlay_button};
+        color: {theme.text};
+        border: 1px solid {glass_border};
+        border-radius: 10px;
         padding: 0;
     }}
 
@@ -241,9 +264,14 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QFrame#CollapsibleSection {{
-        background: {theme.panel};
-        border: 1px solid {theme.border};
-        border-radius: 10px;
+        background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                    stop:0 {section_top}, stop:1 {section_bottom});
+        border: 1px solid {glass_border};
+        border-radius: 14px;
+    }}
+
+    QFrame#CollapsibleSection[expanded="true"] {{
+        border-color: {overlay_border};
     }}
 
     QFrame#SectionHeader, QWidget#SectionBody {{
@@ -252,7 +280,7 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QLabel#SectionTitle {{
-        color: {theme.muted};
+        color: {theme.text};
         font-weight: 700;
     }}
 
@@ -851,7 +879,7 @@ def stylesheet(theme: Theme) -> str:
 
     QPushButton {{
         background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
-                                    stop: 0 {theme.button_hover}, stop: 1 {theme.button});
+                                    stop: 0 {button_top}, stop: 1 {button_bottom});
         color: {theme.text};
         border: 1px solid {theme.border_strong};
         border-radius: 8px;
@@ -897,7 +925,7 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QPushButton:hover {{
-        background: {theme.button_hover};
+        background: {overlay_button_hover};
         border-color: {theme.accent};
     }}
 
@@ -969,7 +997,7 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
-        background: {theme.input_bg};
+        background: {control_input};
         color: {theme.text};
         border: 1px solid {theme.border};
         border-radius: 8px;
@@ -980,7 +1008,7 @@ def stylesheet(theme: Theme) -> str:
     QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus,
     QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
         border-color: {theme.accent};
-        background: {theme.input_alt};
+        background: {control_input_focus};
     }}
 
     QPlainTextEdit {{
@@ -1202,7 +1230,9 @@ def stylesheet(theme: Theme) -> str:
 
 
 def popup_stylesheet(theme: Theme) -> str:
-    """A readable base is opaque even when decorative Fancy effects are active."""
+    """Opaque fallback; only a verified native material reveals the backdrop."""
+    native_wash = "rgba(14, 20, 32, 28)" if theme.name == "dark" else "rgba(250, 252, 255, 45)"
+    native_border = "rgba(244, 249, 255, 104)" if theme.name == "dark" else "rgba(255, 255, 255, 196)"
     return f"""
     QDialog, QMessageBox, QProgressDialog, QInputDialog {{
         background-color: {theme.panel}; color: {theme.text};
@@ -1222,6 +1252,19 @@ def popup_stylesheet(theme: Theme) -> str:
         background-color: {theme.panel}; color: {theme.text};
         border: 1px solid {theme.border_strong};
     }}
+    QDialog[appLiquidGlass="true"][nativeGlassActive="true"],
+    QMenu[appLiquidGlass="true"][nativeGlassActive="true"],
+    QComboBoxPrivateContainer[appLiquidGlass="true"][nativeGlassActive="true"],
+    QLabel[appLiquidGlass="true"][nativeGlassActive="true"] {{
+        background-color: {native_wash}; color: {theme.text};
+        border: 1px solid {native_border}; border-radius: 12px;
+    }}
+    QDialog[nativeGlassActive="true"] QScrollArea,
+    QDialog[nativeGlassActive="true"] QScrollArea > QWidget > QWidget,
+    QComboBoxPrivateContainer[nativeGlassActive="true"] QAbstractItemView,
+    QComboBoxPrivateContainer[nativeGlassActive="true"] QAbstractItemView > QWidget {{
+        background-color: transparent; color: {theme.text}; border: 0;
+    }}
     QLabel[themeTextRole="warning"] {{ color: {theme.danger}; }}
     """
 
@@ -1229,9 +1272,12 @@ def popup_stylesheet(theme: Theme) -> str:
 def busy_surface_stylesheet(theme: Theme, fancy: bool) -> str:
     active_bg = ("#7133ae" if theme.name == "dark" else "#e9dcf8") if fancy else theme.accent
     active_text = ("#ffffff" if theme.name == "dark" else "#38204e") if fancy else "#ffffff"
+    native_panel = "rgba(20, 28, 44, 38)" if theme.name == "dark" else "rgba(250, 252, 255, 65)"
     return f"""
     QFrame#AutoDetectGlassPanel {{ background: {theme.panel}; color: {theme.text};
         border: 1px solid {theme.border_strong}; border-radius: {12 if fancy else 6}px; }}
+    QDialog[nativeGlassActive="true"] QFrame#AutoDetectGlassPanel {{
+        background: {native_panel}; border-color: rgba(210, 228, 255, 95); }}
     QLabel {{ background: transparent; color: {theme.text}; border: 0; }}
     QLabel#AutoDetectDialogTitle {{ font-size: {20 if fancy else 18}px; font-weight: 700; }}
     QLabel#AutoStageChip {{ background: {theme.panel_alt}; color: {theme.muted};
