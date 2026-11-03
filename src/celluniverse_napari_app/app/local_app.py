@@ -11,6 +11,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from ..runtime.file_dialog_history import choose_directory, choose_open_file, choose_save_file
 from ..ui.liquid_glass import paint_liquid_glass, widget_uses_dark_glass
 from ..ui.loading_indicators import LoadingIndicator, OrbProgressDialog
+from ..ui.appearance_combo import AppearanceComboBox
 from ..ui.native_glass import (
     apply_macos_vibrancy,
     remove_macos_vibrancy,
@@ -1325,7 +1326,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         appearance_label = QtWidgets.QLabel("Appearance")
         appearance_label.setObjectName("MutedLabel")
 
-        self.theme_combo = QtWidgets.QComboBox()
+        self.theme_combo = AppearanceComboBox()
         self.theme_combo.setMinimumWidth(82)
         self.theme_combo.setMaximumWidth(90)
         self.theme_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
@@ -1338,7 +1339,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.theme_combo.setCurrentIndex(max(0, saved_index))
         self.theme_combo.currentIndexChanged.connect(self._theme_changed)
 
-        self.visual_style_combo = QtWidgets.QComboBox()
+        self.visual_style_combo = AppearanceComboBox()
         self.visual_style_combo.setObjectName("VisualStyleCombo")
         self.visual_style_combo.setAccessibleName("Visual style")
         self.visual_style_combo.setToolTip("Fancy: glow, glass and motion. Professional Minimal: plain controls, same functions.")
