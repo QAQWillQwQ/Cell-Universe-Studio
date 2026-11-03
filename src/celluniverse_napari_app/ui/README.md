@@ -51,25 +51,21 @@ The sidebar shares one native backing plane, so expanding and scrolling its
 sections never creates a separate native window for each field. Native
 attachments follow host visibility, clipping, reparenting and destruction.
 
-Scientific OpenGL canvas overlays keep their Qt input and layout ownership.
-Decorative `NativeGlassRegion` views attach to the existing top level content
-view instead of introducing native Qt child windows, which previously broke
-image redraws. Offscreen tests verify controls and plain fallback paint; native
-smoke programs check actual AppKit objects, clipping and mouse passthrough.
-Neither substitutes for a Cocoa visual check.
+Scientific OpenGL canvas overlays stay in Qt's composition tree: adding Cocoa
+siblings there previously interrupted image redraws. Their translucent styling
+and existing glass lenses are deliberate, and are not reported as native
+`NSGlassEffectView`. Offscreen tests verify controls and paint, while the native
+smoke program in `native/verification/macos_glass_smoke.m` checks AppKit objects,
+clipping and mouse passthrough; neither substitutes for a Cocoa visual check.
 
 Relevant behavioral tests include `test_initializer_visual_style.py`,
 `test_display_value_defaults.py`, `test_sequence_identity.py` and
 `test_initializer_layout_controls.py`. `test_editor_widget_modules.py` guards
 the independent imports and compatibility object identity.
 
-
-Native controls use `NativeGlassRegion`: it maps a decorative public AppKit
-`NSGlassEffectView` into the existing window without creating native Qt child
-windows over scientific OpenGL canvases. Native text and SF Symbols remain on
-the same material plane. Qt still owns the buttons, slider values, shortcuts
-and all scientific actions. Color swatches intentionally show the exact flat
-scientific color. A missing native implementation means ordinary flat UI,
-never sampled screenshots, synthetic refraction, glossy beads or painted glass.
-The old `paint_liquid_glass` name remains import compatible as plain fallback;
-`refract_backdrop` no longer samples imagery and drag deformation is disabled.
+The native `NativeGlassRegion` overlay is used by page navigation and its own
+tooltips. Other controls retain their original renderers and interaction
+effects. Navigation work must not replace shared paint helpers, migrate editing
+controls, or change startup and save presentation. The restoration baseline for
+these controls is pushed commit `cca3917`; validation receipts retain exact
+restored file hashes without freezing future explicitly requested UI changes.

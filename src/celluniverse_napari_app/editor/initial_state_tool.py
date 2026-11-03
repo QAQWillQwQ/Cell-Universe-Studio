@@ -18922,14 +18922,47 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     @staticmethod
     def _display_color_icon(color: str) -> QtGui.QIcon:
-        """Keep scientific color menu chips exact, without an optical effect."""
-        pixmap = QtGui.QPixmap(20, 20)
+        """Match the swatch button, so the list reads as the same material."""
+
+        size = 20
+        layer = QtGui.QImage(size, size, QtGui.QImage.Format_ARGB32)
+        layer.fill(QtCore.Qt.transparent)
+        body = QtCore.QRectF(2.0, 2.0, size - 4.0, size - 4.0)
+        swatch = QtGui.QColor(color)
+        painter = QtGui.QPainter(layer)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        if not fancy_effects_enabled():
+            painter.setPen(QtGui.QPen(QtGui.QColor(128, 128, 128), 1.0))
+            painter.setBrush(swatch)
+            painter.drawRoundedRect(body, 3.0, 3.0)
+            painter.end()
+            return QtGui.QIcon(QtGui.QPixmap.fromImage(layer))
+        disc = QtGui.QRadialGradient(
+            QtCore.QPointF(body.center().x() - 2.4, body.center().y() - 2.8),
+            body.width(),
+        )
+        disc.setColorAt(0.0, QtGui.QColor(swatch).lighter(132))
+        disc.setColorAt(0.58, swatch)
+        disc.setColorAt(1.0, QtGui.QColor(swatch).darker(142))
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(disc)
+        painter.drawEllipse(body)
+        painter.end()
+
+        pixmap = QtGui.QPixmap(size, size)
         pixmap.fill(QtCore.Qt.transparent)
         painter = QtGui.QPainter(pixmap)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtGui.QPen(QtGui.QColor(128, 128, 128), 1.))
-        painter.setBrush(QtGui.QColor(color))
-        painter.drawRoundedRect(QtCore.QRectF(2., 2., 16., 16.), 3., 3.)
+        painter.drawImage(0, 0, layer)
+        tint = QtGui.QColor(swatch)
+        tint.setAlpha(68)
+        paint_liquid_glass(
+            painter,
+            body,
+            body.height() / 2.0,
+            dark=True,
+            backdrop=layer,
+            tint=tint,
+        )
         painter.end()
         return QtGui.QIcon(pixmap)
 

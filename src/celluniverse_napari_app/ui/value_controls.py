@@ -13,6 +13,8 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from .holographic_toggle import HolographicToggle
 from .liquid_glass import (
     GlassDragDeformation,
+    paint_liquid_glass,
+    widget_uses_dark_glass as _widget_uses_dark_glass,
 )
 from .visual_style import fancy_effects_enabled
 
@@ -369,32 +371,85 @@ class DatasetGammaSlider(QtWidgets.QWidget):
         _forward_wheel_to_parent_scroll_area(self, event)
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        del event
+        widget_painter = QtGui.QPainter(self)
+        widget_painter.setRenderHint(QtGui.QPainter.Antialiasing)
         left, right, track_y = self._track_geometry()
         value_x = self._position_for_value(self._value)
+        track = QtGui.QColor(151, 163, 180, 95)
         active = self.accentColor()
-        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Mid), 3., QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+
+        if not fancy_effects_enabled():
+            # The accent still identifies the scientific layer this slider controls.
+            widget_painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Mid), 3.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+            widget_painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y))
+            widget_painter.setPen(QtGui.QPen(active, 3.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+            widget_painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(value_x, track_y))
+            widget_painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.WindowText), 1.0))
+            widget_painter.setBrush(self.palette().color(QtGui.QPalette.Base))
+            widget_painter.drawEllipse(QtCore.QPointF(value_x, track_y), 6.0, 6.0)
+            label_font = QtGui.QFont(self.font())
+            label_font.setPointSizeF(max(8.0, label_font.pointSizeF() - 1.0))
+            widget_painter.setFont(label_font)
+            label_width = max(50.0, float(widget_painter.fontMetrics().horizontalAdvance(self._format_value())) + 10.0)
+            label_left = float(np.clip(value_x - label_width / 2.0, 0.0, self.width() - label_width))
+            widget_painter.drawText(QtCore.QRectF(label_left, 25.0, label_width, 16.0), QtCore.Qt.AlignCenter, self._format_value())
+            return
+
+        # Same idea as the timeline: the coloured track goes onto its own
+        # layer so the handle has something real to bend. A radial gradient
+        # ball cannot react to the track colour under it, which is why these
+        # handles read as plastic beads.
+        ratio = float(self.devicePixelRatioF())
+        layer = QtGui.QImage(
+            max(1, int(round(self.width() * ratio))),
+            max(1, int(round(self.height() * ratio))),
+            QtGui.QImage.Format_ARGB32,
+        )
+        layer.setDevicePixelRatio(ratio)
+        layer.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(layer)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setPen(QtGui.QPen(track, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
         painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y))
-        painter.setPen(QtGui.QPen(active, 3., QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.setPen(QtGui.QPen(active, 5.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
         painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(value_x, track_y))
-        from .native_glass import NativeGlassRegion
-        region = getattr(self, "_native_material", None)
-        if region is None:
-            region = self._native_material = NativeGlassRegion(self)
-        body = QtCore.QRectF(value_x - 8., track_y - 8., 16., 16.)
-        if not region.update(body, color=active, hovered=self.underMouse(), pressed=self._dragging):
-            painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.WindowText), 1.))
-            painter.setBrush(self.palette().color(QtGui.QPalette.Base))
-            painter.drawEllipse(body)
-        # Measurement remains exact, independent of native presentation.
-        font = QtGui.QFont(self.font())
-        font.setPointSizeF(max(8., font.pointSizeF() - 1.))
-        painter.setFont(font)
-        painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
-        width = max(50., float(painter.fontMetrics().horizontalAdvance(self._format_value())) + 10.)
-        x = float(np.clip(value_x - width / 2., 0., self.width() - width))
-        painter.drawText(QtCore.QRectF(x, 25., width, 16.), QtCore.Qt.AlignCenter, self._format_value())
+        painter.end()
+
+        widget_painter.drawImage(0, 0, layer)
+        painter = widget_painter
+
+        radius = 9.5 if self._dragging else 8.0
+        body = self._deformation.apply(
+            QtCore.QRectF(
+                value_x - radius, track_y - radius, radius * 2.0, radius * 2.0
+            )
+        )
+        cast = QtGui.QColor(active)
+        cast.setAlpha(96 if self._dragging else 64)
+        paint_liquid_glass(
+            painter,
+            body,
+            body.height() / 2.0,
+            dark=_widget_uses_dark_glass(self),
+            backdrop=layer,
+            tint=cast,
+            pressed=self._dragging,
+        )
+
+        label_font = QtGui.QFont(self.font())
+        label_font.setPointSizeF(max(8.0, label_font.pointSizeF() - 1.0))
+        label_font.setBold(True)
+        painter.setFont(label_font)
+        value_text = self._format_value()
+        width = max(50.0, float(painter.fontMetrics().horizontalAdvance(value_text)) + 10.0)
+        left_edge = float(np.clip(value_x - width / 2.0, 0.0, self.width() - width))
+        rect = QtCore.QRectF(left_edge, 25.0, width, 16.0)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor(7, 11, 18, 150))
+        painter.drawRoundedRect(rect, 5.0, 5.0)
+        painter.setPen(QtGui.QColor(240, 244, 249, 240))
+        painter.drawText(rect, QtCore.Qt.AlignCenter, value_text)
 
 
 class MeasuredIntegerSlider(DatasetGammaSlider):
@@ -466,20 +521,74 @@ class DisplayColorSwatchButton(QtWidgets.QToolButton):
         return QtGui.QColor(self._swatch_color)
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        # A swatch represents data, so its exact chosen color stays flat and
-        # is never altered by highlights, refraction or native material tint.
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        del event
+        widget_painter = QtGui.QPainter(self)
+        widget_painter.setRenderHint(QtGui.QPainter.Antialiasing)
         color = QtGui.QColor(self._swatch_color)
         if not self.isEnabled():
             color.setAlpha(85)
-        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Mid), 1.))
-        painter.setBrush(color)
-        painter.drawRoundedRect(QtCore.QRectF(6., 6., self.width() - 12., self.height() - 12.), 4., 4.)
-        if self.hasFocus():
-            painter.setBrush(QtCore.Qt.NoBrush)
-            painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Highlight), 1.5))
-            painter.drawRoundedRect(QtCore.QRectF(3., 3., self.width() - 6., self.height() - 6.), 5., 5.)
+
+        if not fancy_effects_enabled():
+            # Color is data here: remove the material, never the selected color.
+            widget_painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Mid), 1.0))
+            widget_painter.setBrush(color)
+            widget_painter.drawRoundedRect(QtCore.QRectF(6.0, 6.0, self.width() - 12.0, self.height() - 12.0), 4.0, 4.0)
+            if self.hasFocus():
+                widget_painter.setBrush(QtCore.Qt.NoBrush)
+                widget_painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Highlight), 1.5))
+                widget_painter.drawRoundedRect(QtCore.QRectF(3.0, 3.0, self.width() - 6.0, self.height() - 6.0), 5.0, 5.0)
+            return
+
+        # The colour disc goes to its own layer so the glass above it has
+        # something real to bend, same as the timeline knob. The old version
+        # was a radial gradient pretending to be glass, which is why it read
+        # as a plastic bead.
+        ratio = float(self.devicePixelRatioF())
+        layer = QtGui.QImage(
+            max(1, int(round(self.width() * ratio))),
+            max(1, int(round(self.height() * ratio))),
+            QtGui.QImage.Format_ARGB32,
+        )
+        layer.setDevicePixelRatio(ratio)
+        layer.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(layer)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        # Centred now. The old centre was pushed 1.5px left to make room for
+        # the arrow that is gone.
+        center = QtCore.QPointF(self.width() / 2.0, self.height() / 2.0)
+        radius = 12.0
+        disc = QtGui.QRadialGradient(
+            QtCore.QPointF(center.x() - radius * 0.28, center.y() - radius * 0.32),
+            radius * 1.7,
+        )
+        disc.setColorAt(0.0, QtGui.QColor(color).lighter(132))
+        disc.setColorAt(0.58, color)
+        disc.setColorAt(1.0, QtGui.QColor(color).darker(142))
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(disc)
+        painter.drawEllipse(center, radius, radius)
+        painter.end()
+
+        widget_painter.drawImage(0, 0, layer)
+
+        body = QtCore.QRectF(
+            center.x() - radius, center.y() - radius, radius * 2.0, radius * 2.0
+        )
+        cast = QtGui.QColor(color)
+        cast.setAlpha(104 if self.isDown() else 68)
+        paint_liquid_glass(
+            widget_painter,
+            body,
+            radius,
+            dark=_widget_uses_dark_glass(self),
+            backdrop=layer,
+            tint=cast,
+            pressed=self.isDown(),
+        )
+
+        # No dropdown marker of any kind. The ball is the control: clicking it
+        # opens the colour list, and a 4px triangle parked off its edge only
+        # ever read as a stray white speck.
 
 
 class WheelSafeComboBox(QtWidgets.QComboBox):

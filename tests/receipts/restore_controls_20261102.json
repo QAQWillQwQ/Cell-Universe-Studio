@@ -1,0 +1,122 @@
+{
+  "schema": "restore_non_navigation_effects_v1",
+  "date_local": "2026-11-02",
+  "status": "installed",
+  "regression_commit": "d56e4dc",
+  "restoration_baseline": "cca3917",
+  "starting_head": "4dd747c",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "package_mode": "local; shared T9 Python and repository algorithms required",
+  "verified_restored_implementations": {
+    "src/celluniverse_napari_app/ui/liquid_glass.py": {
+      "baseline_and_source_sha256": "a4bc5aaf23cb42085cd115573b6e4eebed5110cd93e2cd2eab3a58afef2d7c65",
+      "installed_sha256": "a4bc5aaf23cb42085cd115573b6e4eebed5110cd93e2cd2eab3a58afef2d7c65"
+    },
+    "src/celluniverse_napari_app/ui/holographic_toggle.py": {
+      "baseline_and_source_sha256": "9a75fd12fbac10ae3e3dfca55f75fbdb18abee574c6cce758cf6dc438fe1189f",
+      "installed_sha256": "9a75fd12fbac10ae3e3dfca55f75fbdb18abee574c6cce758cf6dc438fe1189f"
+    },
+    "src/celluniverse_napari_app/ui/sculpted_buttons.py": {
+      "baseline_and_source_sha256": "ac50d50be27e1a2c12cd175e3cf61efd9f7b398e1f2e73b1dfc3e55f304e1a46",
+      "installed_sha256": "ac50d50be27e1a2c12cd175e3cf61efd9f7b398e1f2e73b1dfc3e55f304e1a46"
+    },
+    "src/celluniverse_napari_app/ui/sequence_controls.py": {
+      "baseline_and_source_sha256": "95320585693592b90e934f0ac743d3e7ec86c8e49cb59a76e954a90f4ad13baa",
+      "installed_sha256": "95320585693592b90e934f0ac743d3e7ec86c8e49cb59a76e954a90f4ad13baa"
+    },
+    "src/celluniverse_napari_app/ui/value_controls.py": {
+      "baseline_and_source_sha256": "4062fa9cbc2f2191c7a8244c21fc8526095ff22b39c5f0b903d796e99a011215",
+      "installed_sha256": "4062fa9cbc2f2191c7a8244c21fc8526095ff22b39c5f0b903d796e99a011215"
+    },
+    "src/celluniverse_napari_app/ui/viewer_controls.py": {
+      "baseline_and_source_sha256": "b662372e30e698c1254ecbafa436942d3564ab2d4b3a5425f51adb56334756a9",
+      "installed_sha256": "b662372e30e698c1254ecbafa436942d3564ab2d4b3a5425f51adb56334756a9"
+    },
+    "src/celluniverse_napari_app/ui/save_dialog_glass.py": {
+      "baseline_and_source_sha256": "2eadf7b7f5feb5f7f6f6669376c98aae3108f872be9b8bffa00e7a00cf5c8d24",
+      "installed_sha256": "2eadf7b7f5feb5f7f6f6669376c98aae3108f872be9b8bffa00e7a00cf5c8d24"
+    },
+    "src/celluniverse_napari_app/startup/startup_clear_glass.py": {
+      "baseline_and_source_sha256": "7d01ce757c3a96a771bff8ae8745794b6c9bde978e4a0ded1b047ffbdfd8f8c3",
+      "installed_sha256": "7d01ce757c3a96a771bff8ae8745794b6c9bde978e4a0ded1b047ffbdfd8f8c3"
+    },
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": {
+      "baseline_and_source_sha256": "4f915a892240156c16e10c4fc3c8bd0fa71a9f96c8ebca55e407255989039726",
+      "installed_sha256": "4f915a892240156c16e10c4fc3c8bd0fa71a9f96c8ebca55e407255989039726"
+    }
+  },
+  "preserved_navigation_source_differences": [
+    "src/celluniverse_napari_app/app/local_app.py",
+    "src/celluniverse_napari_app/ui/README.md",
+    "src/celluniverse_napari_app/ui/dialog_glass.py",
+    "src/celluniverse_napari_app/ui/native_glass.py",
+    "src/celluniverse_napari_app/ui/navigation.py"
+  ],
+  "previous_functional_fixes": "Camera gesture and editor input lifetime fixes from7f995ad remain; appearance dropdown fix fromcca3917 remains.",
+  "scope_protection": [
+    "AGENTS rule restricts tab appearance work to top navigation and its own tooltips unless user explicitly expands scope",
+    "AST regression rejects NativeGlassRegion references outside navigation, its tooltip manager and backend",
+    "Rendering regression verifies existing action button, toggle, numeric and frame controls do not install navigation material",
+    "Tooltip routing regression checks ordinary controls keep original path while navigation retains its dedicated native tooltip"
+  ],
+  "tests": {
+    "focused_passed": 23,
+    "unit_wall_seconds": 11.953757047653198,
+    "initial_runner_selection_error": "Incorrect startup test class name corrected; zero tests ran in initial attempt",
+    "initial_runner_wall_seconds": 1.2195000648498535,
+    "candidate_runtime": "passed",
+    "candidate_gui": "passed",
+    "installed_runtime": "passed",
+    "installed_gui": "passed",
+    "probes": [
+      {
+        "scope": "20261102_restore_controls_local",
+        "kind": "runtime",
+        "start": 1793674418.24,
+        "end": 1793674421.7,
+        "seconds": 3.4600000381469727
+      },
+      {
+        "scope": "20261102_restore_controls_local",
+        "kind": "gui",
+        "start": 1793674422.01,
+        "end": 1793674434.23,
+        "seconds": 12.22000002861023
+      },
+      {
+        "scope": "20261102_restore_controls_local_install_995519aa",
+        "kind": "runtime",
+        "start": 1793674475.58,
+        "end": 1793674482.52,
+        "seconds": 6.940000057220459
+      },
+      {
+        "scope": "20261102_restore_controls_local_install_995519aa",
+        "kind": "gui",
+        "start": 1793674482.86,
+        "end": 1793674496.34,
+        "seconds": 13.480000019073486
+      }
+    ],
+    "test_wall_seconds_including_probes": 49.2732572555542,
+    "build_excluding_probes_seconds": 53.50963592529297,
+    "installation_wall_seconds": 28.65867018699646
+  },
+  "historical_evidence": "Prior native_controls receipt retained unchanged; this receipt supersedes its non-navigation migration. Removed only the two tests which enforced that rejected migration.",
+  "limitations": [
+    "No desktop screenshot comparison or real GPU rendering verified; restoration is byte identical to the pushed baseline in source and installed resources.",
+    "No model inference or scientific algorithm change in this task."
+  ],
+  "cleanup": {
+    "candidate_removed": true,
+    "build_caches_removed": true,
+    "previous_source_archive": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_restore_controls_local_install_995519aa/previous_source.zip"
+  },
+  "evidence": {
+    "package_report": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_restore_controls_local/package_report.json",
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_restore_controls_local_install_995519aa/install_receipt.json",
+    "baseline_hash_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_restore_control_effects_validation/restored_source_hashes.json"
+  },
+  "committed": false,
+  "pushed": false
+}

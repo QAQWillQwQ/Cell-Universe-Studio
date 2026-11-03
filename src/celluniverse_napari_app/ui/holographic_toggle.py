@@ -1,8 +1,8 @@
-"""A bounded state switch with real AppKit track and thumb materials.
+"""Native, bounded-motion adaptation of the Uiverse switch by reglobby.
 
-The Uiverse design's blue OFF and green ON identity remains. Qt retains the
-same drag and click behavior; no luminous bead, scan line or fake glass is
-painted. Attribution: resources/notices/UiverseHolographicToggle.txt.
+The supplied design's blue OFF / green ON track, luminous core and scan line
+are painted locally, never through a web view or a GL graphics effect.
+Attribution: resources/notices/UiverseHolographicToggle.txt.
 """
 from __future__ import annotations
 
@@ -154,26 +154,108 @@ class HolographicToggle(QtWidgets.QPushButton):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
-        from .native_glass import NativeGlassRegion
-        region = getattr(self, "_native_material", None)
-        if region is None:
-            region = self._native_material = NativeGlassRegion(self)
-            self._native_thumb = NativeGlassRegion(self)
-        track = QtCore.QRectF(2., 2., self.width() - 4., self.height() - 4.)
-        color = QtGui.QColor("#22c55e" if self.isChecked() else "#38bdf8")
-        diameter = self.height() - 10.
-        x = 5. + self._knob_position * (self.width() - 10. - diameter)
-        thumb = QtCore.QRectF(x, 5., diameter, diameter)
-        native_track = region.update(track, color=color, active=self.isChecked(),
-                                     hovered=self._hovered, pressed=self.isDown())
-        native_thumb = self._native_thumb.update(thumb, symbol="checkmark" if self.isChecked() else "minus",
-                                                color=color, active=self.isChecked(),
-                                                hovered=self._hovered, pressed=self.isDown())
-        if native_track and native_thumb:
+        if not fancy_effects_enabled():
+            self._paint_minimal()
             return
-        region.hide()
-        self._native_thumb.hide()
-        self._paint_minimal()
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        dark = widget_uses_dark_glass(self)
+        position = self._knob_position
+        accent = QtGui.QColor(0, round(150 + 70 * position), round(255 - 115 * position))
+        if not self.isEnabled():
+            painter.setOpacity(.52)
+        track = QtCore.QRectF(2., 2., self.width() - 4., self.height() - 4.)
+        radius = track.height() / 2
+        painter.setBrush(QtCore.Qt.NoBrush)
+        for width, alpha in ((4., 12), (2., 30)):
+            halo = QtGui.QColor(accent)
+            halo.setAlpha(alpha + (8 if self._hovered else 0))
+            painter.setPen(QtGui.QPen(halo, width))
+            painter.drawRoundedRect(track, radius, radius)
+        fill = QtGui.QLinearGradient(track.topLeft(), track.bottomLeft())
+        if dark:
+            fill.setColorAt(0., QtGui.QColor(7, round(22 + 9 * position), round(40 - 15 * position)))
+            fill.setColorAt(.48, QtGui.QColor(17, round(42 + 7 * position), round(62 - 20 * position)))
+            fill.setColorAt(1., QtGui.QColor(4, round(15 + 9 * position), round(25 - 11 * position)))
+        else:
+            fill.setColorAt(0., QtGui.QColor(89, round(116 + 12 * position), round(138 - 20 * position)))
+            fill.setColorAt(.48, QtGui.QColor(145, round(167 + 7 * position), round(184 - 21 * position)))
+            fill.setColorAt(1., QtGui.QColor(83, round(111 + 11 * position), round(130 - 22 * position)))
+        rim = QtGui.QColor(accent)
+        rim.setAlpha(135)
+        painter.setPen(QtGui.QPen(rim, .8))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(track, radius, radius)
+        # Recessed upper rim and the dashed energy track.
+        inset = track.adjusted(1.2, 1.2, -1.2, -1.2)
+        painter.setBrush(QtCore.Qt.NoBrush)
+        painter.setPen(QtGui.QPen(QtGui.QColor(0, 10, 25, 55), 1.5))
+        painter.drawRoundedRect(inset, radius - 1, radius - 1)
+        line = QtGui.QColor(accent)
+        line.setAlpha(105)
+        pen = QtGui.QPen(line, .7, QtCore.Qt.DashLine)
+        pen.setDashPattern([3, 7])
+        painter.setPen(pen)
+        painter.drawLine(QtCore.QPointF(track.left() + 5, track.center().y()),
+                         QtCore.QPointF(track.right() - 5, track.center().y()))
+        diameter = self.height() - 6.
+        center = QtCore.QPointF(3. + diameter / 2 + position * (self.width() - 6. - diameter), self.height() / 2)
+        font = QtGui.QFont(self.font())
+        font.setBold(True)
+        font.setPixelSize(max(9, min(12, round(self.height() * .32))))
+        font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing, .7)
+        painter.setFont(font)
+        text_rect = QtCore.QRectF(track)
+        if self.isChecked():
+            text_rect.setLeft(track.left() + 5)
+            text_rect.setRight(self.width() - diameter - 6)
+            label = 'ON'
+        else:
+            text_rect.setLeft(diameter + 6)
+            text_rect.setRight(track.right() - 5)
+            label = 'OFF'
+        ink = QtGui.QColor(('#6af5b9' if dark else '#034e2d') if self.isChecked()
+                           else ('#65beff' if dark else '#064c80'))
+        painter.setPen(ink)
+        painter.drawText(text_rect, QtCore.Qt.AlignCenter, label)
+        ball = QtCore.QRectF(center.x() - diameter / 2, center.y() - diameter / 2, diameter, diameter)
+        gradient = QtGui.QRadialGradient(center, diameter * .58)
+        gradient.setColorAt(0., QtGui.QColor(3, round(46 + 41 * position), round(92 - 50 * position)))
+        gradient.setColorAt(.72, QtGui.QColor(0, round(49 + 49 * position), round(96 - 55 * position)))
+        gradient.setColorAt(.96, accent.darker(110))
+        gradient.setColorAt(1., accent)
+        painter.setBrush(gradient)
+        painter.setPen(QtGui.QPen(accent.lighter(115), .7))
+        painter.drawEllipse(ball)
+        painter.save()
+        clip = QtGui.QPainterPath()
+        clip.addEllipse(ball.adjusted(.5, .5, -.5, -.5))
+        painter.setClipPath(clip)
+        core = QtGui.QRadialGradient(center, diameter * .41)
+        core.setColorAt(0., QtGui.QColor(225, 255, 255, 200))
+        core.setColorAt(.42, QtGui.QColor(147, 232, 255, 145) if position < .5 else QtGui.QColor(142, 255, 208, 145))
+        glow = QtGui.QColor(accent)
+        glow.setAlpha(0)
+        core.setColorAt(1., glow)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(core)
+        painter.drawEllipse(center, diameter * .43, diameter * .43)
+        phase = self._animation.currentTime() / self._animation.duration() if self._animation.state() == QtCore.QAbstractAnimation.Running else .78
+        scan_y = ball.top() + diameter * (.15 + .72 * phase)
+        scan = QtGui.QLinearGradient(ball.left(), 0, ball.right(), 0)
+        scan.setColorAt(0., glow)
+        scan.setColorAt(.5, QtGui.QColor(190, 250, 255, 150))
+        scan.setColorAt(1., glow)
+        painter.fillRect(QtCore.QRectF(ball.left(), scan_y, diameter, 1.4), scan)
+        for x, y in ((.29, .23), (.63, .18), (.77, .56)):
+            painter.setBrush(QtGui.QColor(180, 245, 255, 85))
+            painter.drawEllipse(QtCore.QPointF(ball.left() + diameter * x, ball.top() + diameter * y), .35, .35)
+        painter.restore()
+        if self.hasFocus():
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.setPen(QtGui.QPen(accent.lighter(140), 1., QtCore.Qt.DotLine))
+            painter.drawRoundedRect(track.adjusted(2., 2., -2., -2.), radius - 2, radius - 2)
+        painter.end()
 
     def _paint_minimal(self):
         painter = QtGui.QPainter(self)

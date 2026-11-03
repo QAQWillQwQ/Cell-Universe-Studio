@@ -53,21 +53,18 @@ class ClearStartupTests(unittest.TestCase):
         painter.end()
         return image
 
-    def test_missing_native_material_is_plain_and_native_path_adds_no_fake_reflections(self):
-        self.art.native_glass_result = 0
-        fallback = pixels(self.render(0))
-        self.assertEqual(int(fallback[0, 0, 3]), 255)
+    def test_empty_glass_is_neutral_and_everything_outside_letters_is_transparent(self):
         mask = pixels(self.art._mask)[:, :, 3]
-        try:
-            self.art.native_glass_result = 2
-            for value in (0, 50, 100):
-                result = pixels(self.render(value))
-                self.assertFalse(np.any(result[:, :, 3][mask == 0]))
-            # Empty vessels are supplied by AppKit; Qt must add no reflection
-            # bitmap, specular sheen or opaque plate over the native material.
-            self.assertFalse(np.any(pixels(self.render(0))[:, :, 3]))
-        finally:
-            self.art.native_glass_result = 0
+        for value in (0, 50, 100):
+            result = pixels(self.render(value))
+            self.assertFalse(np.any(result[:, :, 3][mask == 0]), "A background plate or caption escaped the glyphs")
+        empty = pixels(self.render(0))
+        self.assertGreater(np.count_nonzero(empty[:, :, 3]), 1000)
+        self.assertTrue(np.array_equal(empty[:, :, 0], empty[:, :, 1]))
+        self.assertTrue(np.array_equal(empty[:, :, 1], empty[:, :, 2]))
+        self.assertLess(int(empty[:, :, 3].max()), 200, "Empty glass should transmit its background")
+        self.assertTrue(self.art.testAttribute(QtCore.Qt.WA_TranslucentBackground))
+        self.assertFalse(self.art.autoFillBackground())
 
     def test_status_is_accessible_without_becoming_a_visible_caption(self):
         before = self.render(50, 1.25)

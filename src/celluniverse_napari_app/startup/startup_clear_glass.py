@@ -308,12 +308,24 @@ class StartupSplash(QtWidgets.QWidget):
         p.translate(rect.topLeft())
         p.scale(rect.width() / ART_SIZE.width(), rect.height() / ART_SIZE.height())
         canvas = QtCore.QRectF(0, 0, ART_SIZE.width(), ART_SIZE.height())
-        if self.style == "minimal" or self.native_glass_result != 2:
+        if self.style == "minimal":
             self._paint_minimal(p, canvas, progress)
         else:
-            # Public AppKit material owns the glass. The colored liquid is
-            # authored animation only; no bitmap reflection or fake sheen.
+            # No background, particles, drop shadow, plate or visible text.
             p.drawImage(0, 0, self._paint_liquid(progress, seconds))
+            p.drawImage(0, 0, self._reflections)
+            self._shine.fill(QtCore.Qt.transparent)
+            shine = QtGui.QPainter(self._shine)
+            x = (seconds * 110) % 2200 - 250
+            gradient = QtGui.QLinearGradient(x, 0, x + 320, 941)
+            gradient.setColorAt(0, QtGui.QColor(255, 255, 255, 0))
+            gradient.setColorAt(.5, QtGui.QColor(255, 255, 255, 32))
+            gradient.setColorAt(1, QtGui.QColor(255, 255, 255, 0))
+            shine.fillRect(canvas, gradient)
+            shine.setCompositionMode(QtGui.QPainter.CompositionMode_DestinationIn)
+            shine.drawImage(0, 0, self._reflections)
+            shine.end()
+            p.drawImage(0, 0, self._shine)
         p.restore()
 
     def _paint_minimal(self, painter, canvas, progress):

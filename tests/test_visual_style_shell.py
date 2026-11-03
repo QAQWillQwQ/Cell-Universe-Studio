@@ -101,18 +101,24 @@ class VisualStyleShellTests(unittest.TestCase):
         apply_visual_style(self.app, "fancy")
         self.assertTrue(surface.backdrop.isVisible())
 
-    def test_style_switch_does_not_restore_synthetic_drag_deformation(self):
+    def test_drag_animation_stops_and_restores(self):
         owner = QtWidgets.QWidget()
         self.widgets.append(owner)
         deformation = GlassDragDeformation(owner)
-        original = QtCore.QRectF(3, 4, 32, 20)
-        for style in ("fancy", "minimal", "fancy"):
-            apply_visual_style(self.app, style)
-            deformation.begin(0)
-            deformation.track(20)
-            deformation.release()
-            self.assertFalse(deformation._timer.isActive())
-            self.assertEqual(deformation.apply(original), original)
+        deformation.begin(0)
+        deformation.track(20)
+        self.assertTrue(deformation._timer.isActive())
+        apply_visual_style(self.app, "minimal")
+        self.assertFalse(deformation._timer.isActive())
+        self.assertEqual(deformation.amount, 0)
+        deformation.begin(0)
+        deformation.track(20)
+        deformation.release()
+        self.assertFalse(deformation._timer.isActive())
+        apply_visual_style(self.app, "fancy")
+        deformation.begin(0)
+        deformation.track(20)
+        self.assertTrue(deformation._timer.isActive())
 
     def test_shadows_restore_previous_enabled_state_and_new_widgets_stay_plain(self):
         for originally_enabled in (True, False):

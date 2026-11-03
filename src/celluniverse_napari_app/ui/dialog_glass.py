@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from . import native_glass
 from .theme import current_theme, theme_notifier
@@ -43,10 +43,16 @@ class DialogGlassManager(QtCore.QObject):
 
         event_type = event.type()
         if watched.inherits("QTipLabel") and event_type == QtCore.QEvent.Paint:
+            owner = QtWidgets.QApplication.widgetAt(QtGui.QCursor.pos())
+            while owner is not None and owner.objectName() != "NavButton":
+                owner = owner.parentWidget()
             region = getattr(watched, "_tooltip_native_region", None)
+            if owner is None:
+                if region is not None:
+                    region.hide()
+                return False
             if region is None:
                 region = watched._tooltip_native_region = native_glass.NativeGlassRegion(watched, role="tooltip")
-            from PyQt5 import QtGui
             document = QtGui.QTextDocument()
             document.setHtml(watched.text())
             if region.update(QtCore.QRectF(watched.rect()), text=document.toPlainText()):
