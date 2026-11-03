@@ -11,6 +11,7 @@ from qtpy import QtCore, QtWidgets
 from ..core.geometry import rotation_matrix
 from ..runtime.runtime_diagnostics import record_event
 from .handle_gesture import HandleGesture, screen_drag_rotation
+from . import slice_edit
 
 _FIELDS = ('x', 'y', 'z', 'a', 'b', 'c', 'theta_x', 'theta_y', 'theta_z')
 
@@ -24,21 +25,73 @@ class AxisHandleDrag:
         """Project raw ZYX anchors with the actual rendered layer transform."""
         e = self.editor
         layer = e.napari_viewer.layers['selected 3D center and XYZ handles']
+        return self.project_points(layer, layer.data)
+
+    def project_points(self, layer, data):
+        e = self.editor
         qt_viewer = e._napari_qt_viewer_widget()
         visual = qt_viewer.layer_to_visual[layer]
         transform = visual.node.get_transform(map_from='visual', map_to='canvas')
-        mapped = np.asarray(transform.map(np.asarray(layer.data)[:, ::-1]), dtype=float)
+        data = np.asarray(data)
+        if e.napari_viewer.dims.ndisplay == 2:
+            displayed = np.asarray(e.napari_viewer.dims.displayed) - (e.napari_viewer.dims.ndim - 3)
+            data = data[:, displayed]
+        mapped = np.asarray(transform.map(data[:, ::-1]), dtype=float)
         if mapped.shape[1] > 3:
             mapped = mapped[:, :3] / mapped[:, 3:4]
         if not np.isfinite(mapped[:, :2]).all():
             raise ValueError('Axis controls are outside the camera projection')
         return mapped[:, :2]
 
+    def select_slice_cell(self, position):
+        """Pick editable section outlines, not projected off-slice 3D centers."""
+        e = self.editor
+        info = slice_edit.context(e)
+        if info is None or not e.ellipsoid_visibility_button.isChecked():
+            return False
+        from ..core.geometry import make_cell_slice_contour
+        # The image and contours share the same spatial scale. The section
+        # Shapes visual is the authoritative map into logical canvas pixels.
+        layers = e.napari_viewer.layers
+        if 'ellipsoid slice outlines' not in layers:
+            return False
+        layer = layers['ellipsoid slice outlines']
+        best = (10., None)
+        for i, cell in enumerate(e.cells):
+            path = make_cell_slice_contour(cell, info[1], axis=info[0], layer_scale_zyx=e._layer_scale())
+            if path is None:
+                continue
+            try:
+                points = self.project_points(layer, path)
+            except (AttributeError, KeyError, RuntimeError, ValueError):
+                return False
+            a, vectors = points[:-1], np.diff(points, axis=0)
+            t = np.clip(np.sum((position - a) * vectors, axis=1) /
+                        np.maximum(np.sum(vectors*vectors, axis=1), 1e-12), 0, 1)
+            distance = np.min(np.linalg.norm(a + t[:, None]*vectors - position, axis=1))
+            # Also allow an explicit click near the geometric section center.
+            distance = min(distance, np.linalg.norm(points[:-1].mean(axis=0) - position))
+            if distance < best[0]:
+                best = (distance, i)
+        if best[1] is None:
+            return False
+        e.set_interaction_mode('edit')
+        e._select_existing_cell(best[1])
+        return True
+
     def hit(self, position):
+        layers = self.editor.napari_viewer.layers
+        name = 'selected 3D center and XYZ handles'
+        if name not in layers or not layers[name].visible:
+            return None
         try:
             points = self.project_controls()
         except (AttributeError, KeyError, RuntimeError, ValueError):
             return None
+        if self.editor.napari_viewer.dims.ndisplay == 2:
+            distances = np.linalg.norm(points - position, axis=1)
+            index = int(np.argmin(distances))
+            return index if distances[index] <= 12 else None
         distances = np.linalg.norm(points[1:7] - position, axis=1)
         index = int(np.argmin(distances)) + 1
         if np.linalg.norm(points[0] - position) <= distances[index - 1]:
@@ -49,6 +102,9 @@ class AxisHandleDrag:
     def begin(self, index, position, *, owner='qt'):
         e = self.editor
         cell = e.selected_cell
+        if (self.state is None and cell is not None and e.napari_viewer is not None
+                and e.napari_viewer.dims.ndisplay == 2):
+            return slice_edit.begin(self, index, position, owner)
         if (self.state is not None or cell is None or not 1 <= index <= 6 or e.napari_viewer is None
                 or e.napari_viewer.dims.ndisplay != 3 or e._cell_rotation_mode):
             return False
@@ -89,6 +145,8 @@ class AxisHandleDrag:
         s, e = self.state, self.editor
         if s is None:
             return False
+        if 'slice_context' in s:
+            return slice_edit.update(self, position, forced)
         if e.selected_cell is not s['cell']:
             self.finish()
             return False
@@ -260,12 +318,15 @@ class AxisHandleDrag:
             event.accept()
             return True
         if (kind != QtCore.QEvent.MouseButtonPress or event.button() != QtCore.Qt.LeftButton
-                or not e._selected_shell_visible() or e._cell_rotation_mode
-                or e.napari_viewer is None or e.napari_viewer.dims.ndisplay != 3):
+                or e._cell_rotation_mode
+                or e.napari_viewer is None):
             return False
         position = e._qt_mouse_event_position(event)
-        index = self.hit(position)
+        index = self.hit(position) if e._selected_shell_visible() else None
         if index is not None and self.begin(index, position):
+            event.accept()
+            return True
+        if e.napari_viewer.dims.ndisplay == 2 and self.select_slice_cell(position):
             event.accept()
             return True
         return False

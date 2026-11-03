@@ -26,6 +26,34 @@ promise recovery after disk damage or a failed write. A visible recovery error
 needs attention before continuing. Original CSVs change only through an explicit
 save action.
 
+## Editing an ellipsoid in 2D slices
+
+Switch the viewer to **2D** and use the **Z slice** slider to inspect individual
+TIFF planes. Click a cell's section outline or section center to select it.
+Only the active editable source can be changed; imported reference annotations
+must first be opened with **Edit imported GT**.
+
+The selected section has a center and four tips on its two ellipse axes:
+
+- Drag the center to move the whole ellipsoid within the slice plane.
+- Drag a tip along its axis to change the section width in that direction.
+- Drag a tip sideways to rotate the whole ellipsoid in the slice plane.
+- Hold **Shift** for resize or **Alt** for rotation when the drag direction is
+  ambiguous. The first clear direction locks the operation until release.
+- **Escape** cancels the active drag. **Ctrl/Command+Z** undoes a completed edit.
+
+Every edit updates **one complete 3D ellipsoid**, so the outlines on other Z
+slices change together. The Z position and total Z extent remain unchanged.
+Resizing changes the cell volume; moving and rotating do not. A single section
+cannot uniquely determine the original 3D shape, so this rule is a constrained
+edit, not an automatic reconstruction of the cell. Use 3D handles to adjust its
+depth or tilt, then return to 2D to check the sections.
+
+No finite ring exists outside the ellipsoid or exactly at its tangent tip;
+move to a slice with a visible section before editing. Existing labels and
+lineage links stay attached to the same cell. Saving uses the normal CSV save
+sheet, and accepted edits use the same recovery draft as 3D edits.
+
 ## Making a video
 
 1. Open **Video Export** and click **Choose GT CSV**. Select the single or

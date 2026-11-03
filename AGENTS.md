@@ -6,6 +6,7 @@
 - Give frequent, concise progress updates in plain Chinese. Report each meaningful small advance, test result, newly found issue, or plan change while continuing the main task. Keep the user informed during long builds; do not invent progress if nothing changed.
 - Explain technical terms with concrete examples and do not imply the user configured something when it is an internal build detail.
 - Avoid excessive repeated checks. Choose focused tests for each requested change, reuse unchanged verification evidence, and rerun only affected checks after a failure. Track and report testing wall time for every modification task; distinguish tests from compilation time and do not count parallel test durations twice when reporting elapsed time.
+- Testing preference reaffirmed 2026-11-02: perform only necessary tests directly related to the change. Once those pass, stop testing unless a new edit, failure or unresolved issue justifies a focused follow-up. Do not expand or repeat suites for reassurance.
 
 ## One installed Mac app, fixed location
 

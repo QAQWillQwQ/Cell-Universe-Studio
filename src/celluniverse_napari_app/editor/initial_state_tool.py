@@ -47,6 +47,7 @@ from ..algorithms.biohub_best_runtime import (
     locate_frozen_best_frame,
 )
 from .axis_handle_drag import AxisHandleDrag
+from . import slice_edit
 from ..core.contour_tubes import tube_mesh
 from ..core.geometry import (
     make_cell_slice_contour,
@@ -6531,6 +6532,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_frame_label.setObjectName("SequenceFrameLabel")
         self.sequence_frame_label.hide()
         self.slice_slider = SliceTimelineSlider(self.sequence_controls)
+        self.slice_slider.setToolTip(
+            'Z slice: click an ellipsoid outline to edit. Drag its center to move the whole cell; '
+            'drag a tip along its axis to resize, sideways to rotate. All slices update together. '
+            'Shift: resize; Alt: rotate; Escape: cancel; Ctrl/Command+Z: undo.'
+        )
         self.slice_slider.setObjectName("SliceSlider")
         self.slice_slider.setRange(0, 0)
         self.slice_slider.valueChanged.connect(self._on_slice_slider_changed)
@@ -6538,6 +6544,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         sequence_layout.addWidget(self.sequence_navigation, 0, 0, 2, 1)
         sequence_layout.addWidget(self.slice_slider, 0, 1)
         sequence_layout.addWidget(self.sequence_slider, 1, 1)
+        self.slice_edit_hint = QtWidgets.QLabel(
+            '2D ellipsoid edit: click a ring; drag center to move, tip along axis to resize, sideways to rotate. All slices follow.',
+            self.sequence_controls,
+        )
+        self.slice_edit_hint.setWordWrap(True)
+        self.slice_edit_hint.hide()
+        sequence_layout.addWidget(self.slice_edit_hint, 2, 1)
         self.gt_existing_button = QtWidgets.QPushButton("GT available")
         self.gt_existing_button.setStyleSheet("QPushButton { color: #70e0ca; border: 1px solid #3c9683; border-radius: 8px; padding: 5px 8px; }")
         self.gt_existing_button.clicked.connect(self._show_existing_gt_menu)
@@ -18339,8 +18352,55 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._syncing_slice_outlines = True
         try:
             self._sync_ellipsoid_slice_outlines_impl()
+            self._sync_slice_edit_controls()
         finally:
             self._syncing_slice_outlines = False
+
+    def _sync_slice_edit_controls(self) -> None:
+        viewer = self.napari_viewer
+        if viewer is None:
+            return
+        controller = self._axis_handle_drag
+        if controller.state is not None and 'slice_context' in controller.state:
+            if slice_edit.context(self) != controller.state['slice_context']:
+                controller.finish(reason='slice_changed')
+        # Native tube surfaces are useful in 3D but their plane intersections
+        # leave fragments in 2D. Only the analytic section belongs in 2D.
+        slicing = viewer.dims.ndisplay == 2
+        if hasattr(self, 'slice_edit_hint'):
+            self.slice_edit_hint.setVisible(slicing)
+        if not slicing and not getattr(self, '_slice_edit_display_active', False):
+            return
+        self._slice_edit_display_active = slicing
+        for layer in list(viewer.layers):
+            if hasattr(layer, '_studio_contour_geometry'):
+                if slicing:
+                    if not hasattr(layer, '_studio_visible_before_slice'):
+                        layer._studio_visible_before_slice = layer.visible
+                    layer.visible = False
+                elif hasattr(layer, '_studio_visible_before_slice'):
+                    layer.visible = (self._selected_shell_visible() if layer.name == 'selected ellipsoid rings'
+                                     else self._ellipsoid_shells_visible())
+                    del layer._studio_visible_before_slice
+        name = 'selected 3D center and XYZ handles'
+        points, colors, sizes = self._selected_control_points()
+        if name in viewer.layers or points:
+            existed = name in viewer.layers
+            layer = viewer.layers[name] if existed else None
+            if layer is not None:
+                layer.visible = bool(points)
+            if points:
+                previous = self._syncing_napari
+                self._syncing_napari = True
+                try:
+                    layer = self._replace_points_layer(name, np.asarray(points), colors, sizes, self._layer_scale())
+                    if not existed:
+                        self._attach_control_layer_drag_callback(layer)
+                    layer.visible = True
+                    self._style_high_priority_point_layer(layer)
+                    self._last_control_data = np.asarray(points, dtype=float)
+                finally:
+                    self._syncing_napari = previous
 
     def _sync_ellipsoid_slice_outlines_impl(self) -> None:
         viewer = self.napari_viewer
@@ -20243,6 +20303,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell = self.selected_cell
         if cell is None or not self._selected_shell_visible():
             return [], [], []
+        if self.napari_viewer is not None and self.napari_viewer.dims.ndisplay == 2:
+            points = slice_edit.controls(self)
+            if points is None:
+                return [], [], []
+            colors = [self._rgba_for_center(cell, alpha=.94),
+                      (.10, .55, 1., .8), (.10, .55, 1., .8),
+                      (.22, 1., .25, .8), (.22, 1., .25, .8)]
+            return list(points), colors, [max(2., float(self._center_point_size_value()))] + [4.8]*4
         handle_points, handle_colors = self._selected_handle_points()
         center = np.asarray([cell.z, cell.y, cell.x], dtype=float)
         center_visible = self._cell_centers_visible()
@@ -20421,7 +20489,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         moved_index = self._control_point_hit_index(event)
         if moved_index is None:
             return
-        if moved_index > 0 and self._axis_handle_drag.begin(
+        if (moved_index > 0 or self.napari_viewer.dims.ndisplay == 2) and self._axis_handle_drag.begin(
                 moved_index, getattr(event, "pos", (0., 0.)), owner='napari'):
             state = self._axis_handle_drag.state
             try:
@@ -20437,6 +20505,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if self._axis_handle_drag.state is state:
                     self._axis_handle_drag.finish(native_dispatch=True)
             return
+        if self.napari_viewer.dims.ndisplay == 2:
+            return  # A failed section gesture must never edit hidden 3D tips.
         self._start_control_drag(moved_index)
         yield
         while getattr(event, "type", None) == "mouse_move":
@@ -20932,6 +21002,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             update_style=finalize,
         )
         self._sync_selected_axis_layer(scale)
+        self._sync_ellipsoid_slice_outlines()
         points, _colors, _sizes = self._selected_control_points()
         if points:
             self._refresh_control_layer_data(np.asarray(points, dtype=np.float32))

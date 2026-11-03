@@ -1,0 +1,62 @@
+{
+  "date": "2026-11-02",
+  "feature": "Edit ellipsoid sections in 2D, updating one complete ellipsoid",
+  "constraint": "Physical affine map confined to displayed plane; hidden center and extent unchanged. Moving and rotation preserve volume; resizing changes volume.",
+  "interaction": "Click section to select, center drag to move, axial tip drag to resize, lateral tip drag to rotate, Shift/Alt overrides, Escape cancels, normal geometry undo and recovery.",
+  "verification": {
+    "distinct_related_checks_passed": 37,
+    "tests_wall_seconds_including_failed_attempts": 103.53186254199954,
+    "attempts": {
+      "initial": {
+        "seconds": 41.693596208000145,
+        "exit_code": 1
+      },
+      "corrected": {
+        "seconds": 14.135971458999848,
+        "exit_code": 0
+      },
+      "final": {
+        "seconds": 1.3258571249998568,
+        "exit_code": 4
+      },
+      "final_checked": {
+        "seconds": 38.0328347919999,
+        "exit_code": 0
+      },
+      "metadata": {
+        "seconds": 8.343602957999792,
+        "exit_code": 0
+      }
+    },
+    "scope": [
+      "Analytic intersections in all three planes with isotropic and anisotropic voxel spacing",
+      "Move, resize and rotate with Z extent preserved; other sections lie on updated ellipsoid",
+      "Slice changes and 3D switch; no finite section hides handles",
+      "Undo, cancel, recovery JSON, preserved labels and lineage fields",
+      "Native mouse release and Qt lost release; no geometry changes on hover",
+      "Existing 3D gestures, explicit selection and round contour geometry"
+    ],
+    "limitations": [
+      "No real desktop mouse or GPU visual acceptance in this run",
+      "Windows and full standalone package not rebuilt; shared application code unchanged across packaging modes"
+    ]
+  },
+  "build": {
+    "seconds": 70.641857333,
+    "exit_code": 0,
+    "output": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_slice_edit_local"
+  },
+  "installation": {
+    "seconds": 22.715622292,
+    "exit_code": 0,
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "status": "installed"
+  },
+  "runtime_source_sha256": {
+    "src/celluniverse_napari_app/editor/slice_edit.py": "0fb32a07843d6533fff3fcace521305cf07d18ecb187c9f87d3f2bbd4c629238",
+    "src/celluniverse_napari_app/editor/axis_handle_drag.py": "5b30aa02d8a9b0dabf992c33d84adc4039c65c4f7a03d184588934bfc5df3e0b",
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "c929122c2fb0442fe85336f6ae01d26b7997ce8c9b1c9c9e344c7655caab2335"
+  },
+  "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/slice_edit_20261102",
+  "cleanup_review": "cpp_tmp contains unique historical evidence only; nothing removed."
+}
