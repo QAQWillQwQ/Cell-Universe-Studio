@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..runtime.file_dialog_history import choose_directory, choose_open_file, choose_save_file
-from ..ui.liquid_glass import paint_liquid_glass, widget_uses_dark_glass
+from ..ui.navigation import GlassNavButton
 from ..ui.loading_indicators import LoadingIndicator, OrbProgressDialog
 from ..ui.appearance_combo import AppearanceComboBox
 from ..ui.native_glass import (
@@ -549,181 +549,14 @@ class StandaloneInitializerWindow(QtWidgets.QMainWindow):
         fallback.start()
 
 
-class GlassNavButton(QtWidgets.QPushButton):
-    """Page tab drawn as a real piece of glass instead of a styled rectangle.
-
-    The stylesheet version was a flat rounded fill, which read as painted-on
-    next to the rest of the window. This runs the same lens path as the
-    timeline knob, so the label underneath is what the glass bends.
-    """
-
-    def __init__(self, text: str, parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__(text, parent)
-        self.setCursor(QtCore.Qt.PointingHandCursor)
-        self.setAttribute(QtCore.Qt.WA_Hover, True)
-
-    def sizeHint(self) -> QtCore.QSize:
-        metrics = QtGui.QFontMetrics(self._label_font())
-        return QtCore.QSize(metrics.horizontalAdvance(self.text()) + 28, 30)
-
-    def _label_font(self) -> QtGui.QFont:
-        font = QtGui.QFont(self.font())
-        # Pixel size, not point size, so the tabs match the rest of the app's
-        # 13px text exactly instead of landing wherever the widget default
-        # happened to be.
-        font.setPixelSize(13)
-        font.setWeight(QtGui.QFont.DemiBold if self.isChecked() else QtGui.QFont.Normal)
-        return font
-
-    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        if not fancy_effects_enabled():
-            return super().paintEvent(event)
-        del event
-        widget_painter = QtGui.QPainter(self)
-        widget_painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        dark = widget_uses_dark_glass(self)
-        accent = self.palette().color(QtGui.QPalette.Highlight)
-        active = self.isChecked()
-        hovered = self.underMouse() and self.isEnabled()
-        body = QtCore.QRectF(self.rect()).adjusted(1.0, 3.0, -1.0, -3.0)
-        radius = body.height() / 2.0
-
-        # Only the colour wash goes under the glass. The label used to go in
-        # there too, so the lens bent the letters themselves and the text came
-        # out soft and warped. Glass belongs behind type, never over it.
-        ratio = float(self.devicePixelRatioF())
-        layer = QtGui.QImage(
-            max(1, int(round(self.width() * ratio))),
-            max(1, int(round(self.height() * ratio))),
-            QtGui.QImage.Format_ARGB32,
-        )
-        layer.setDevicePixelRatio(ratio)
-        layer.fill(QtCore.Qt.transparent)
-        painter = QtGui.QPainter(layer)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        if active:
-            wash = QtGui.QLinearGradient(body.topLeft(), body.bottomLeft())
-            top = QtGui.QColor(accent)
-            top.setAlpha(150 if dark else 130)
-            bottom = QtGui.QColor(accent)
-            bottom.setAlpha(70 if dark else 60)
-            wash.setColorAt(0.0, top)
-            wash.setColorAt(1.0, bottom)
-            painter.setPen(QtCore.Qt.NoPen)
-            painter.setBrush(QtGui.QBrush(wash))
-            painter.drawRoundedRect(body, radius, radius)
-        painter.end()
-
-        widget_painter.drawImage(0, 0, layer)
-        if active or hovered or self.isDown():
-            cast = QtGui.QColor(accent)
-            cast.setAlpha(96 if active else 52)
-            paint_liquid_glass(
-                widget_painter,
-                body,
-                radius,
-                dark=dark,
-                backdrop=layer,
-                tint=cast,
-                pressed=self.isDown(),
-            )
-
-        # Text last, straight onto the widget, so it stays exactly as sharp as
-        # ordinary Qt text.
-        widget_painter.setRenderHint(QtGui.QPainter.TextAntialiasing, True)
-        widget_painter.setFont(self._label_font())
-        label_color = self.palette().color(QtGui.QPalette.WindowText)
-        if not self.isEnabled():
-            label_color.setAlpha(110)
-        elif active:
-            # The wash under an active tab darkens the plate, so the label
-            # needs the contrast colour that pairs with it.
-            label_color = self.palette().color(QtGui.QPalette.HighlightedText)
-        widget_painter.setPen(label_color)
-        widget_painter.drawText(
-            QtCore.QRectF(self.rect()), QtCore.Qt.AlignCenter, self.text()
-        )
-
-
 class GlassTitleLabel(QtWidgets.QLabel):
-    """The app name set as glass lettering rather than flat system text."""
-
-    def __init__(self, text: str, parent: QtWidgets.QWidget | None = None) -> None:
+    """Sharp application title; the navigation surface supplies real material."""
+    def __init__(self, text, parent=None):
         super().__init__(text, parent)
-        self.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-
-    def _title_font(self) -> QtGui.QFont:
         font = QtGui.QFont(self.font())
-        font.setPointSizeF(16.5)
-        font.setWeight(QtGui.QFont.Black)
-        font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing, 0.4)
-        return font
-
-    def sizeHint(self) -> QtCore.QSize:
-        metrics = QtGui.QFontMetrics(self._title_font())
-        return QtCore.QSize(metrics.horizontalAdvance(self.text()) + 12, 34)
-
-    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        if not fancy_effects_enabled():
-            return super().paintEvent(event)
-        del event
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        painter.setRenderHint(QtGui.QPainter.TextAntialiasing, True)
-        dark = widget_uses_dark_glass(self)
-        font = self._title_font()
-        metrics = QtGui.QFontMetrics(font)
-        baseline = (self.height() + metrics.capHeight()) / 2.0
-
-        glyphs = QtGui.QPainterPath()
-        glyphs.addText(QtCore.QPointF(4.0, baseline), font, self.text())
-
-        # Drop shadow first, so the letters sit above the bar rather than in it.
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(0, 0, 0, 120 if dark else 46))
-        painter.translate(0.0, 1.2)
-        painter.drawPath(glyphs)
-        painter.translate(0.0, -1.2)
-
-        # Glass body: bright at the top where light enters, thinner through
-        # the middle, picking the accent back up along the bottom edge.
-        accent = self.palette().color(QtGui.QPalette.Highlight)
-        bounds = glyphs.boundingRect()
-        fill = QtGui.QLinearGradient(bounds.topLeft(), bounds.bottomLeft())
-        if dark:
-            fill.setColorAt(0.0, QtGui.QColor(255, 255, 255, 255))
-            fill.setColorAt(0.48, QtGui.QColor(226, 234, 248, 214))
-            fill.setColorAt(0.78, QtGui.QColor(196, 208, 230, 236))
-            fill.setColorAt(1.0, QtGui.QColor(accent.red(), accent.green(), accent.blue(), 232))
-        else:
-            fill.setColorAt(0.0, QtGui.QColor(96, 108, 132, 255))
-            fill.setColorAt(0.46, QtGui.QColor(38, 48, 70, 255))
-            fill.setColorAt(0.80, QtGui.QColor(22, 30, 48, 255))
-            fill.setColorAt(1.0, QtGui.QColor(accent.red(), accent.green(), accent.blue(), 226))
-        painter.setBrush(QtGui.QBrush(fill))
-        painter.drawPath(glyphs)
-
-        # A specular band clipped to the letters is what sells them as glass
-        # rather than as a gradient fill.
-        painter.save()
-        painter.setClipPath(glyphs)
-        sheen_rect = QtCore.QRectF(
-            bounds.left(), bounds.top(), bounds.width(), bounds.height() * 0.44
-        )
-        sheen = QtGui.QLinearGradient(sheen_rect.topLeft(), sheen_rect.bottomLeft())
-        sheen.setColorAt(0.0, QtGui.QColor(255, 255, 255, 210 if dark else 150))
-        sheen.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
-        painter.setBrush(QtGui.QBrush(sheen))
-        painter.drawRect(sheen_rect)
-        painter.restore()
-
-        # Hairline rim, brighter on top, the same edge the panels carry.
-        rim = QtGui.QLinearGradient(bounds.topLeft(), bounds.bottomLeft())
-        rim.setColorAt(0.0, QtGui.QColor(255, 255, 255, 190 if dark else 210))
-        rim.setColorAt(1.0, QtGui.QColor(255, 255, 255, 60 if dark else 96))
-        painter.setBrush(QtCore.Qt.NoBrush)
-        painter.setPen(QtGui.QPen(QtGui.QBrush(rim), 0.9))
-        painter.drawPath(glyphs)
+        font.setPixelSize(17)
+        font.setWeight(QtGui.QFont.DemiBold)
+        self.setFont(font)
 
 
 class CellUniverseLocalApp(QtWidgets.QMainWindow):
@@ -1298,7 +1131,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             ("video", "Video Export"),
         ]
         for key, label in nav_specs:
-            button = GlassNavButton(label)
+            button = GlassNavButton(label, page_key=key)
             button.setObjectName("NavButton")
             button.setCheckable(True)
             button.clicked.connect(lambda checked=False, page_key=key: self.open_page(page_key))
@@ -1363,17 +1196,32 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         appearance_layout.addWidget(appearance_label)
         appearance_layout.addWidget(self.theme_combo)
 
-        toolbar.addWidget(navigation_area)
-        toolbar.addWidget(spacer)
-        toolbar.addWidget(appearance_area)
+        # Keep one toolbar action: otherwise QToolBar caches the full label
+        # width and moves Appearance into its overflow menu after a resize.
+        bar_contents = QtWidgets.QWidget()
+        bar_contents.setObjectName("NavigationBarContents")
+        bar_contents.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        bar_layout = QtWidgets.QHBoxLayout(bar_contents)
+        bar_layout.setContentsMargins(0, 0, 0, 0)
+        bar_layout.setSpacing(0)
+        bar_layout.addWidget(navigation_area)
+        bar_layout.addWidget(spacer, 1)
+        bar_layout.addWidget(appearance_area)
+        toolbar.addWidget(bar_contents)
         self.addToolBar(QtCore.Qt.TopToolBarArea, toolbar)
 
     def resizeEvent(self, event):
-        super().resizeEvent(event)
         # Preserve all six page buttons and theme controls on laptop screens.
         # Only the redundant app title disappears; features stay available.
         if hasattr(self, "_navigation_title"):
-            self._navigation_title.setVisible(self.width() >= 1220)
+            self._navigation_title.setVisible(self.width() >= 1480)
+        for button in getattr(self, "nav_buttons", {}).values():
+            button.set_compact(self.width() < 1340)
+        toolbar = getattr(self, "appearance_toolbar", None)
+        if toolbar is not None:
+            toolbar.layout().invalidate()
+            toolbar.layout().activate()
+        super().resizeEvent(event)
         if getattr(self, "_top_native_glass_result", 0) in (1, 2):
             if not synchronize_macos_vibrancy(self.appearance_toolbar):
                 self._top_native_glass_result = 0

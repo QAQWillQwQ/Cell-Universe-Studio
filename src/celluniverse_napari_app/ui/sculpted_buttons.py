@@ -1,4 +1,4 @@
-"""Native Qt adaptation of Marcelo Dolza's Uiverse Join Button.
+"""AppKit material with the actions from Marcelo Dolza's Uiverse Join Button.
 
 Reference: https://uiverse.io/marcelodolza/stupid-vampirebat-24
 MIT attribution is bundled in resources/notices/UiverseJoinButton.txt.
@@ -124,73 +124,18 @@ class _SculptedMotion:
         return path.simplified()
 
     def paintEvent(self, event):
-        if not fancy_effects_enabled():
-            self._paint_minimal()
+        from .native_glass import NativeGlassRegion
+        region = getattr(self, "_native_material", None)
+        if region is None:
+            region = self._native_material = NativeGlassRegion(self)
+        face = QtCore.QRectF(self.rect()).adjusted(1., 4., -1., -4.)
+        color = QtGui.QColor(PALETTES[self.tone][2])
+        symbol = "chevron.down" if self.glyph == "menu" else "arrow.right" if self.glyph == "arrow" else ""
+        if region.update(face, text=self.text().replace("&", ""), symbol=symbol,
+                         color=color, active=self.isChecked(), hovered=self._hovered,
+                         pressed=self.isDown()):
             return
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        colors = PALETTES[self.tone] if self.isEnabled() else (
-            '#76798c', '#505365', '#37394a', '#252735', '#c3c5d1')
-        rim, top, bottom, base, ink = map(QtGui.QColor, colors)
-        progress = min(1., self._clock.elapsed() / 850.) if self._effect else 0.
-        pulse = math.sin(progress * math.pi) if self._effect else 0.
-        hovered = self._hovered and self.isEnabled()
-        down = self.isDown()
-        left = 0. if self.split_edge == 'right' else 4.
-        right = 0. if self.split_edge == 'left' else 4.
-        rect = QtCore.QRectF(left, 7., max(1., self.width() - left - right), max(1., self.height() - 13.))
-        # Shadows are clipped to the button's own bounds, never a GL sibling.
-        painter.setPen(QtCore.Qt.NoPen)
-        for offset, alpha in ((5, 18), (3, 28), (1, 44)):
-            shadow = QtGui.QColor(base)
-            shadow.setAlpha(alpha)
-            painter.fillPath(self._face_path(rect.translated(0, offset + 2)), shadow)
-        painter.fillPath(self._face_path(rect.translated(0, 3)), base)
-        lift = 2. if hovered and self._motion_enabled else 0.
-        face = rect.translated(0, 2. if down else -lift)
-        shape = self._face_path(face)
-        gradient = QtGui.QLinearGradient(face.topLeft(), face.bottomLeft())
-        gradient.setColorAt(0., top.lighter(110 if hovered else 100))
-        gradient.setColorAt(.55, bottom.lighter(112 if hovered else 100))
-        gradient.setColorAt(1., bottom.darker(118 if down else 105))
-        painter.fillPath(shape, gradient)
-        border = QtGui.QLinearGradient(face.topLeft(), face.bottomLeft())
-        border.setColorAt(0., rim)
-        border.setColorAt(1., bottom)
-        painter.setPen(QtGui.QPen(QtGui.QBrush(border), 1.5))
-        painter.drawPath(shape)
-        painter.save()
-        painter.setClipPath(shape)
-        gloss = QtGui.QLinearGradient(face.topLeft(), face.bottomLeft())
-        gloss.setColorAt(0, QtGui.QColor(255, 255, 255, 40))
-        gloss.setColorAt(.45, QtGui.QColor(255, 255, 255, 7))
-        gloss.setColorAt(1, QtCore.Qt.transparent)
-        painter.fillRect(face, gloss)
-        if self._effect:
-            center = face.left() - 40 + (face.width() + 80) * progress
-            sheen = QtGui.QLinearGradient(center - 40, face.top(), center + 40, face.bottom())
-            sheen.setColorAt(0, QtCore.Qt.transparent)
-            sheen.setColorAt(.5, QtGui.QColor(255, 255, 255, int(65 * pulse)))
-            sheen.setColorAt(1, QtCore.Qt.transparent)
-            painter.fillRect(face, sheen)
-        painter.restore()
-        if self._effect:
-            glow = QtGui.QConicalGradient(face.center(), 360 * progress)
-            glow.setColorAt(0, QtCore.Qt.transparent)
-            glow.setColorAt(.18, QtGui.QColor(255, 255, 255, int(220 * pulse)))
-            glow.setColorAt(.35, QtCore.Qt.transparent)
-            painter.setPen(QtGui.QPen(QtGui.QBrush(glow), 2.))
-            painter.drawPath(shape)
-        if self.split_edge == 'right':
-            painter.setPen(QtGui.QPen(QtGui.QColor(255, 231, 255, 75), 1))
-            painter.drawLine(QtCore.QPointF(face.left(), face.top() + 7),
-                             QtCore.QPointF(face.left(), face.bottom() - 7))
-        self._paint_content(painter, face, ink, progress)
-        if self.hasFocus():
-            painter.setBrush(QtCore.Qt.NoBrush)
-            painter.setPen(QtGui.QPen(rim.lighter(125), 1.5, QtCore.Qt.DashLine))
-            painter.drawPath(self._face_path(face.adjusted(3, 3, -3, -3)))
-        painter.end()
+        self._paint_minimal()
 
     def _paint_minimal(self):
         painter = QtGui.QPainter(self)

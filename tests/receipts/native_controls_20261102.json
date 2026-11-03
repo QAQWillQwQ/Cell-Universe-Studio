@@ -1,0 +1,146 @@
+{
+  "schema": "studio_native_controls_v1",
+  "date_local": "2026-11-02",
+  "status": "installed",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "mode": "local; shared Python on T9 plus repository algorithms required",
+  "source_base": "cca3917",
+  "native_api": "public macOS26 NSGlassEffectView, native SF Symbols and NSTextField, one pass through window overlay plane",
+  "navigation": {
+    "home": "house.fill amber",
+    "gallery": "square.grid.2x2.fill blue",
+    "initializer": "circle.hexagongrid.fill teal",
+    "lineage_creator": "arrow.triangle.branch violet",
+    "monitor": "waveform.path.ecg orange",
+    "video": "film.fill coral",
+    "hover": "native accent glow; selected clear native material",
+    "compact": "inactive labels collapse to accessible icons below1340px; active label retained; appearance remains visible at1024px"
+  },
+  "controls": "Frame and slice value handles, playback, viewer tools, action buttons, toggles and numeric handles route to NativeGlassRegion without native Qt child windows. Qt retains signals, data and keyboard actions. Scientific swatches stay exact flat colors.",
+  "removed": "Synthetic image refraction, rim sheen, glossy fallback, simulated drag deformation, Save screenshot material, title gradient lettering and legacy startup bitmap sheen. Unavailable native material and Minimal use ordinary flat controls.",
+  "checks": {
+    "native_appkit_structural": 17,
+    "region_python_lifecycle": 3,
+    "sequence_focused": 4,
+    "shared_controls": "19 initial plus two startup/style and two toggle checks; one toggle regression repeated after native thumb change",
+    "navigation": "2 new native content/keyboard cases, page selection/theme checks and final1024px layout check passed after fixing toolbar cache overflow",
+    "native_panel_not_covered": "passed",
+    "packaged_runtime": "passed",
+    "packaged_gui": "passed",
+    "installed_runtime": "passed",
+    "installed_gui": "passed"
+  },
+  "limitations": [
+    "Computer Use was not approved to use Cell Universe Studio; actual desktop glass appearance not visually verified.",
+    "Offscreen Qt checks exercise plain fallback and mocked routing. Native checks instantiate actual AppKit glass but do not certify real GPU image rendering.",
+    "No new model inference, real dataset detection or clean machine test."
+  ],
+  "timing": {
+    "recorded_test_intervals_merged_seconds": 94.87583541870117,
+    "recorded_intervals": [
+      [
+        1793671684.591199,
+        1793671689.776278
+      ],
+      [
+        1793671747.091397,
+        1793671753.289313
+      ],
+      [
+        1793671777.518595,
+        1793671778.362745
+      ],
+      [
+        1793671801.3439202,
+        1793671803.89838
+      ],
+      [
+        1793671817.040129,
+        1793671838.554712
+      ],
+      [
+        1793671898.055379,
+        1793671906.3382888
+      ],
+      [
+        1793671983.766517,
+        1793671984.740258
+      ],
+      [
+        1793672189.944205,
+        1793672193.054582
+      ],
+      [
+        1793672237.7560499,
+        1793672238.334242
+      ],
+      [
+        1793672306.689597,
+        1793672307.224024
+      ],
+      [
+        1793672386.94,
+        1793672396.91
+      ],
+      [
+        1793672397.32,
+        1793672416.4
+      ],
+      [
+        1793672504.39,
+        1793672508.12
+      ],
+      [
+        1793672508.54,
+        1793672520.86
+      ]
+    ],
+    "additional_root_pytest_seconds_without_epoch_intervals": [
+      5.4,
+      12.46
+    ],
+    "build_total_including_probes_seconds": 100.50432205200195,
+    "build_excluding_probes_seconds": 71.45432186126709,
+    "native_backend_compile_attempts_seconds": 45.3001008034,
+    "install_wall_seconds": 22.75189995765686,
+    "packaged_probe_seconds": [
+      {
+        "scope": "20261102_native_controls_local",
+        "kind": "runtime",
+        "seconds": 9.97000002861023
+      },
+      {
+        "scope": "20261102_native_controls_local",
+        "kind": "gui",
+        "seconds": 19.080000162124634
+      },
+      {
+        "scope": "20261102_native_controls_local_install_7b9ff1b2",
+        "kind": "runtime",
+        "seconds": 3.7299997806549072
+      },
+      {
+        "scope": "20261102_native_controls_local_install_7b9ff1b2",
+        "kind": "gui",
+        "seconds": 12.319999933242798
+      }
+    ],
+    "note": "Parallel test intervals merged, duplicate receipts deduplicated by interval union. Root direct pytest durations listed separately instead of inventing epoch ranges."
+  },
+  "evidence": {
+    "package_report": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_native_controls_local/package_report.json",
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_native_controls_local_install_7b9ff1b2/install_receipt.json",
+    "package_report_sha256": "d2c80d420e441eb366c2d5b5f43929ed0496d3f5cc4ab33be9b2d372bea35182",
+    "native_checks": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/native_regions_20261102/final_native_timings.json",
+    "sequence_checks": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_native_sequence_checks/sequence_checks.json",
+    "shared_checks": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_no_fake_glass_validation/summary.json"
+  },
+  "cleanup": {
+    "candidate_removed_after_verified_install": true,
+    "native_build_cache_removed": true,
+    "old_source_archive": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_native_controls_local_install_7b9ff1b2/previous_source.zip",
+    "cpp_tmp": "Existing scientific evidence retained; no reproducible cache identified in previous review."
+  },
+  "committed": false,
+  "pushed": false
+}

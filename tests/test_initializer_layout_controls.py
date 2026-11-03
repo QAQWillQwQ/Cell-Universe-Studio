@@ -454,7 +454,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
         refresh.assert_called_once_with()
         self.assertIs(self.editor._napari_rotation_canvas, canvas)
 
-    def test_sequence_navigation_buttons_use_qt_glass_lenses(self) -> None:
+    def test_sequence_navigation_buttons_use_native_regions_without_child_windows(self) -> None:
         controls = self.editor._native_glass_controls
 
         self.assertNotIn(self.editor.sequence_previous_button, controls)

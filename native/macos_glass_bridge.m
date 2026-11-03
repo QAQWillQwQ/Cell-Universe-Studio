@@ -6,6 +6,66 @@
 // application can use native macOS glass without depending on PyObjC.
 
 static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
+static void *CGSGlassRegionPlaneKey = &CGSGlassRegionPlaneKey;
+
+@interface CGSNativeGlassPlane : NSView
+@property(nonatomic, weak) NSView *coordinateRoot;
+- (void)keepAboveQt:(NSNotification *)notification;
+@end
+
+@implementation CGSNativeGlassPlane
+- (BOOL)isFlipped { return YES; }
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+- (BOOL)acceptsFirstResponder { return NO; }
+- (void)keepAboveQt:(NSNotification *)notification {
+    (void)notification;
+    NSView *root = self.coordinateRoot;
+    if (root != nil && root.subviews.lastObject != self) {
+        [root addSubview:self positioned:NSWindowAbove relativeTo:nil];
+    }
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:NSWindowDidUpdateNotification object:nil];
+    if (self.window != nil) {
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keepAboveQt:)
+            name:NSWindowDidUpdateNotification object:self.window];
+    }
+}
+- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
+@end
+
+static CGSNativeGlassPlane *CGSRegionPlaneForHost(NSView *host) {
+    NSView *root = host.window.contentView;
+    if (root == nil) return nil;
+    CGSNativeGlassPlane *plane = objc_getAssociatedObject(root, CGSGlassRegionPlaneKey);
+    if (plane == nil) {
+        plane = [[CGSNativeGlassPlane alloc] initWithFrame:root.bounds];
+        plane.coordinateRoot = root;
+        plane.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        plane.wantsLayer = YES;
+        plane.layer.backgroundColor = NSColor.clearColor.CGColor;
+        objc_setAssociatedObject(root, CGSGlassRegionPlaneKey, plane, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [root addSubview:plane positioned:NSWindowAbove relativeTo:nil];
+    }
+    [plane keepAboveQt:nil];
+    return plane;
+}
+
+// A region belongs to the existing top-level window, never to a Qt child
+// window. This keeps scientific QOpenGLWidget backing stores untouched.
+@interface CGSNativeGlassRegion : NSView
+@property(nonatomic, weak) NSView *coordinateHost;
+@property(nonatomic, strong) NSView *glass;
+@property(nonatomic, strong) NSTextField *label;
+@property(nonatomic, strong) NSImageView *symbol;
+@end
+
+@implementation CGSNativeGlassRegion
+- (BOOL)isFlipped { return YES; }
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+- (BOOL)acceptsFirstResponder { return NO; }
+@end
 
 // Glass views are decorative siblings below their Qt host.  AppKit normally
 // includes NSVisualEffectView and its children in hit testing, which can make
@@ -696,5 +756,145 @@ int CGSSynchronizeGlass(void *nativeView) {
             NSLog(@"Cell Genesis native glass sync failed: %@", exception);
             return 0;
         }
+    }
+}
+
+// Optional ABI 10 extension. A missing extension means plain controls, never
+// synthetic refraction. The caller owns exactly one retained region pointer.
+__attribute__((visibility("default")))
+void *CGSCreateGlassRegion(void *nativeView) {
+    if (nativeView == NULL || !NSThread.isMainThread) return NULL;
+    @autoreleasepool {
+        @try {
+            if (@available(macOS 26.0, *)) {
+                NSView *host = (__bridge NSView *)nativeView;
+                if (![host isKindOfClass:NSView.class] || host.window.contentView == nil) return NULL;
+                CGSNativeGlassRegion *region = [[CGSNativeGlassRegion alloc] initWithFrame:NSZeroRect];
+                region.coordinateHost = host;
+                region.wantsLayer = YES;
+                NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
+                glass.style = NSGlassEffectViewStyleClear;
+                glass.wantsLayer = YES;
+                NSView *content = [[NSView alloc] initWithFrame:NSZeroRect];
+                content.wantsLayer = YES;
+                content.layer.backgroundColor = NSColor.clearColor.CGColor;
+                glass.contentView = content;
+                region.glass = glass;
+                [region addSubview:glass];
+                region.label = [NSTextField labelWithString:@""];
+                region.label.alignment = NSTextAlignmentCenter;
+                region.label.lineBreakMode = NSLineBreakByTruncatingTail;
+                region.label.selectable = NO;
+                region.symbol = [[NSImageView alloc] initWithFrame:NSZeroRect];
+                region.symbol.imageScaling = NSImageScaleProportionallyUpOrDown;
+                [region addSubview:region.symbol];
+                [region addSubview:region.label];
+                region.hidden = YES;
+                [CGSRegionPlaneForHost(host) addSubview:region];
+                return (__bridge_retained void *)region;
+            }
+        } @catch (NSException *exception) {
+            NSLog(@"Cell Universe native region creation failed: %@", exception);
+        }
+        return NULL;
+    }
+}
+
+__attribute__((visibility("default")))
+int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double height,
+                         const char *jsonConfig) {
+    if (pointer == NULL || jsonConfig == NULL || !NSThread.isMainThread) return 0;
+    @autoreleasepool {
+        @try {
+            if (@available(macOS 26.0, *)) {
+                CGSNativeGlassRegion *region = (__bridge CGSNativeGlassRegion *)pointer;
+                NSView *host = region.coordinateHost;
+                NSView *parent = CGSRegionPlaneForHost(host);
+                if (host == nil || parent == nil) { region.hidden = YES; return 0; }
+                NSData *data = [[NSString stringWithUTF8String:jsonConfig] dataUsingEncoding:NSUTF8StringEncoding];
+                NSDictionary *config = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                if (![config isKindOfClass:NSDictionary.class]) return 0;
+                BOOL visible = [config[@"visible"] boolValue] && width > 0 && height > 0;
+                if (!visible) { region.hidden = YES; return 2; }
+                NSRect local = NSMakeRect(x, host.flipped ? y : host.bounds.size.height-y-height, width, height);
+                NSRect frame = [host convertRect:local toView:parent];
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                region.frame = frame;
+                region.glass.frame = region.bounds;
+                [CATransaction commit];
+                if (region.superview != parent) {
+                    [region removeFromSuperviewWithoutNeedingDisplay];
+                    [parent addSubview:region positioned:NSWindowAbove relativeTo:nil];
+                }
+                region.hidden = NO;
+                NSArray *clip = config[@"clip"];
+                if ([clip isKindOfClass:NSArray.class] && clip.count == 4) {
+                    NSRect visibleRect = NSMakeRect([clip[0] doubleValue], [clip[1] doubleValue],
+                        [clip[2] doubleValue], [clip[3] doubleValue]);
+                    if (!NSEqualRects(visibleRect, region.bounds)) {
+                        CAShapeLayer *mask = [CAShapeLayer layer];
+                        mask.frame = region.bounds;
+                        CGPathRef path = CGPathCreateWithRect(NSRectToCGRect(visibleRect), NULL);
+                        mask.path = path;
+                        CGPathRelease(path);
+                        region.layer.mask = mask;
+                    } else {
+                        region.layer.mask = nil;
+                    }
+                }
+                BOOL dark = [config[@"dark"] boolValue];
+                BOOL hovered = [config[@"hovered"] boolValue];
+                BOOL active = [config[@"active"] boolValue];
+                BOOL pressed = [config[@"pressed"] boolValue];
+                BOOL enabled = config[@"enabled"] == nil || [config[@"enabled"] boolValue];
+                NSColor *accent = [NSColor colorWithSRGBRed:[config[@"red"] doubleValue]
+                    green:[config[@"green"] doubleValue] blue:[config[@"blue"] doubleValue] alpha:1];
+                NSGlassEffectView *glass = (NSGlassEffectView *)region.glass;
+                glass.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+                glass.cornerRadius = fmin(width,height)/2.;
+                glass.tintColor = [accent colorWithAlphaComponent:pressed ? .25 : hovered ? .18 : active ? .12 : .045];
+                region.layer.shadowColor = accent.CGColor;
+                region.layer.shadowRadius = hovered ? 13. : 7.;
+                region.layer.shadowOffset = CGSizeMake(0, 0);
+                region.layer.shadowOpacity = hovered ? .42 : active ? .19 : 0.;
+                NSString *text = config[@"text"] ?: @"";
+                NSString *name = config[@"symbol"] ?: @"";
+                NSString *role = config[@"role"] ?: @"control";
+                BOOL navigation = [role isEqualToString:@"navigation"];
+                glass.hidden = navigation && !(hovered || active || pressed);
+                region.alphaValue = enabled ? 1. : .45;
+                NSImage *image = name.length ? [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil] : nil;
+                region.symbol.image = image;
+                region.symbol.contentTintColor = accent;
+                region.symbol.hidden = image == nil;
+                region.label.stringValue = text;
+                region.label.textColor = dark ? NSColor.whiteColor : [NSColor colorWithSRGBRed:.08 green:.11 blue:.17 alpha:1];
+                region.label.font = [NSFont systemFontOfSize:13 weight:(active || !navigation) ? NSFontWeightSemibold : NSFontWeightRegular];
+                BOOL labeledSymbol = image != nil && text.length > 0;
+                CGFloat iconSize = navigation || labeledSymbol ? 18. : fmin(23.,height-10.);
+                CGFloat iconX = labeledSymbol ? 10. : (width-iconSize)/2.;
+                region.symbol.frame = NSMakeRect(iconX,(height-iconSize)/2.,iconSize,iconSize);
+                CGFloat textX = labeledSymbol ? 35. : 5.;
+                region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
+                return 2;
+            }
+        } @catch (NSException *exception) {
+            NSLog(@"Cell Universe native region update failed: %@", exception);
+        }
+        return 0;
+    }
+}
+
+__attribute__((visibility("default")))
+void CGSRemoveGlassRegion(void *pointer) {
+    if (pointer == NULL || !NSThread.isMainThread) return;
+    CGSNativeGlassRegion *region = (__bridge_transfer CGSNativeGlassRegion *)pointer;
+    CGSNativeGlassPlane *plane = (CGSNativeGlassPlane *)region.superview;
+    [region removeFromSuperview];
+    if ([plane isKindOfClass:CGSNativeGlassPlane.class] && plane.subviews.count == 0) {
+        NSView *root = plane.coordinateRoot;
+        [plane removeFromSuperview];
+        objc_setAssociatedObject(root, CGSGlassRegionPlaneKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }

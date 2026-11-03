@@ -382,8 +382,10 @@ class DimensionModeToolButton(QtWidgets.QToolButton):
         # Glass plate instead of the stylesheet rectangle. These float
         # over the 3D canvas, where a flat chip reads as pasted on.
         glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
+        native = paint_glass_tool_button(self, glass_painter)
         glass_painter.end()
+        if native:
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
         color = self.palette().color(QtGui.QPalette.ButtonText)
@@ -427,8 +429,10 @@ class FullscreenToolButton(QtWidgets.QToolButton):
         # Glass plate instead of the stylesheet rectangle. These float
         # over the 3D canvas, where a flat chip reads as pasted on.
         glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
+        native = paint_glass_tool_button(self, glass_painter)
         glass_painter.end()
+        if native:
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
         color = (QtGui.QColor(self.property("toolAccent") or "#34D399")
@@ -468,8 +472,10 @@ class CameraViewToolButton(QtWidgets.QToolButton):
         # Glass plate instead of the stylesheet rectangle. These float
         # over the 3D canvas, where a flat chip reads as pasted on.
         glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
+        native = paint_glass_tool_button(self, glass_painter)
         glass_painter.end()
+        if native:
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
 
@@ -518,8 +524,10 @@ class NapariToolsButton(QtWidgets.QToolButton):
         # Glass plate instead of the stylesheet rectangle. These float
         # over the 3D canvas, where a flat chip reads as pasted on.
         glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
+        native = paint_glass_tool_button(self, glass_painter)
         glass_painter.end()
+        if native:
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
 
@@ -562,7 +570,9 @@ class DiagnosticModeToolButton(QtWidgets.QToolButton):
         del event
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        paint_glass_tool_button(self, painter)
+        if paint_glass_tool_button(self, painter):
+            painter.end()
+            return
         # Keep this tool's orange identity visible while the active fill makes
         # its state easy to spot at a glance.
         on = self.isChecked() and self.isEnabled()
@@ -623,8 +633,10 @@ class OverlayVisibilityButton(QtWidgets.QToolButton):
         # Glass plate instead of the stylesheet rectangle. These float
         # over the 3D canvas, where a flat chip reads as pasted on.
         glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
+        native = paint_glass_tool_button(self, glass_painter)
         glass_painter.end()
+        if native:
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
         color = (QtGui.QColor(self.property("toolAccent") or "#A78BFA")

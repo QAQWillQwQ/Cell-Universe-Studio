@@ -1,14 +1,192 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import sys
+import weakref
 from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 
 GLASS_DISABLE_ENV = "CELL_GENESIS_DISABLE_GLASS"
+
+
+class NativeGlassRegion(QtCore.QObject):
+    """Actual AppKit decoration over an existing Qt window, with native text.
+
+    No native child QWidget is created. Qt continues receiving every pointer,
+    keyboard, focus and accessibility action. The decorative Cocoa view has
+    hitTest=nil and owns its sharp system symbol and text above live glass.
+    Unavailable material means a plain caller supplied control, never a lens.
+    """
+
+    def __init__(self, widget, *, role="control"):
+        super().__init__(widget)
+        self._widget_ref = weakref.ref(widget)
+        self.role = role
+        self._rect = QtCore.QRectF()
+        self._state = {}
+        self._handle = 0
+        self._bridge = None
+        self._window_ref = None
+        self._active = False
+        self._shown = False
+        self._last_payload = None
+        self._watched = []
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._synchronize)
+        self._watch_ancestors()
+        widget.destroyed.connect(self.close)
+        from .theme import theme_notifier
+        from .visual_style import visual_style_controller
+        theme_notifier().changed.connect(self._schedule)
+        visual_style_controller().styleChanged.connect(self._schedule)
+
+    @property
+    def active(self):
+        return self._active
+
+    @property
+    def widget(self):
+        return self._widget_ref()
+
+    def _watch_ancestors(self):
+        from PyQt5 import sip
+        for reference in self._watched:
+            watched = reference()
+            if watched is not None and not sip.isdeleted(watched):
+                watched.removeEventFilter(self)
+        self._watched = []
+        watched = self.widget
+        while watched is not None:
+            watched.installEventFilter(self)
+            self._watched.append(weakref.ref(watched))
+            watched = watched.parentWidget()
+
+    def update(self, rect, *, text="", symbol="", color=None,
+               active=False, hovered=False, pressed=False):
+        self._rect = QtCore.QRectF(rect)
+        self._shown = not self._rect.isEmpty()
+        color = QtGui.QColor(color) if color is not None else self.widget.palette().color(QtGui.QPalette.Highlight)
+        self._state = dict(text=str(text), symbol=str(symbol), role=self.role,
+                           red=color.redF(), green=color.greenF(), blue=color.blueF(),
+                           active=bool(active), hovered=bool(hovered), pressed=bool(pressed))
+        self._synchronize()
+        return self._active
+
+    def hide(self):
+        self._shown = False
+        self._synchronize()
+
+    def close(self, *_args):
+        from PyQt5 import sip
+        if not sip.isdeleted(self._timer):
+            self._timer.stop()
+        handle, self._handle = self._handle, 0
+        if handle and self._bridge is not None:
+            self._bridge.CGSRemoveGlassRegion(ctypes.c_void_p(handle))
+        self._window_ref = None
+        self._last_payload = None
+        self._active = False
+        if not _args and self.widget is not None and not sip.isdeleted(self.widget):
+            self.widget.setProperty("nativeRegionActive", False)
+            self.widget.update()
+
+    def _schedule(self, *_args):
+        self._timer.start(0)
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QtCore.QEvent.ParentAboutToChange and watched is self.widget:
+            self.close()
+        if kind == QtCore.QEvent.ParentChange and watched is self.widget:
+            self._watch_ancestors()
+        if kind in (QtCore.QEvent.Show, QtCore.QEvent.Hide,
+                    QtCore.QEvent.ShowToParent, QtCore.QEvent.HideToParent,
+                    QtCore.QEvent.Move, QtCore.QEvent.Resize,
+                    QtCore.QEvent.LayoutRequest, QtCore.QEvent.ParentChange,
+                    QtCore.QEvent.WindowStateChange, QtCore.QEvent.ZOrderChange,
+                    QtCore.QEvent.ChildAdded, QtCore.QEvent.ChildRemoved):
+            self._last_payload = None
+            self._schedule()
+        return False
+
+    def _set_active(self, active):
+        if self._active == active:
+            return
+        self._active = active
+        self.widget.setProperty("nativeRegionActive", active)
+        self.widget.update()
+
+    def _synchronize(self):
+        from PyQt5 import sip
+        if self.widget is None or sip.isdeleted(self.widget):
+            return
+        requested = _has_cocoa_window() and glass_effects_enabled()
+        visible = requested and self._shown and self.widget.isVisible() and not self.widget.window().isMinimized()
+        window = self.widget.window()
+        previous_window = self._window_ref() if self._window_ref is not None else None
+        if previous_window is not None and previous_window is not window:
+            self.close()
+        if not self._handle and visible:
+            bridge = _load_bridge(self.widget)
+            if bridge is None or not _configure_region_bridge(bridge):
+                self._set_active(False)
+                return
+            # Only the existing top-level window gets a native ID. Never ask
+            # for the owner's winId, which would change the OpenGL hierarchy.
+            handle = bridge.CGSCreateGlassRegion(ctypes.c_void_p(int(window.winId())))
+            if not handle:
+                self._set_active(False)
+                return
+            self._bridge, self._handle, self._window_ref = bridge, int(handle), weakref.ref(window)
+        if not self._handle:
+            self._set_active(False)
+            return
+        origin = self.widget.mapTo(window, QtCore.QPoint())
+        rect = self._rect.translated(origin)
+        state = dict(self._state, visible=visible, dark=_app_uses_dark_theme(self.widget), enabled=self.widget.isEnabled())
+        state["hovered"] = bool(state.get("hovered")) and state["enabled"]
+        # Qt clips non-native children to their ancestors. The top-level
+        # decoration mirrors that clipping, including scrolling viewports.
+        clip = QtCore.QRectF(self.widget.rect())
+        ancestor = self.widget.parentWidget()
+        while ancestor is not None:
+            pos = self.widget.mapFrom(ancestor, QtCore.QPoint())
+            clip = clip.intersected(QtCore.QRectF(ancestor.rect()).translated(pos))
+            ancestor = ancestor.parentWidget()
+        clip = clip.intersected(self._rect)
+        state["clip"] = [clip.x()-self._rect.x(), clip.y()-self._rect.y(), clip.width(), clip.height()]
+        if clip.isEmpty():
+            state["visible"] = False
+        payload = (rect.x(), rect.y(), rect.width(), rect.height(), json.dumps(state).encode("utf-8"))
+        if payload == self._last_payload:
+            return
+        result = self._bridge.CGSUpdateGlassRegion(ctypes.c_void_p(self._handle), *payload)
+        if int(result) != 2:
+            self.close()
+            return
+        self._last_payload = payload
+        self._set_active(int(result) == 2 and bool(state["visible"]))
+
+
+def _configure_region_bridge(bridge):
+    if getattr(bridge, "_studio_regions_configured", False):
+        return True
+    try:
+        bridge.CGSCreateGlassRegion.argtypes = [ctypes.c_void_p]
+        bridge.CGSCreateGlassRegion.restype = ctypes.c_void_p
+        bridge.CGSUpdateGlassRegion.argtypes = [ctypes.c_void_p, *([ctypes.c_double] * 4), ctypes.c_char_p]
+        bridge.CGSUpdateGlassRegion.restype = ctypes.c_int
+        bridge.CGSRemoveGlassRegion.argtypes = [ctypes.c_void_p]
+        bridge.CGSRemoveGlassRegion.restype = None
+        bridge._studio_regions_configured = True
+        return True
+    except AttributeError:
+        return False
 
 
 class _NativeGlassLifetime(QtCore.QObject):

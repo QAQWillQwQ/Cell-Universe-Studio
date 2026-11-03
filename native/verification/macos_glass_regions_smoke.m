@@ -1,0 +1,58 @@
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+#include <dlfcn.h>
+#include <stdio.h>
+static void check(BOOL ok, const char *message) {
+    if (!ok) { fprintf(stderr,"FAIL %s\n",message); exit(1); }
+    printf("PASS %s\n",message);
+}
+int main(int argc, const char **argv) {
+    @autoreleasepool {
+        check(argc == 2,"bridge path provided");
+        void *library=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+        check(library != NULL,"bridge loads");
+        void *(*create)(void *)=dlsym(library,"CGSCreateGlassRegion");
+        int (*update)(void *,double,double,double,double,const char *)=dlsym(library,"CGSUpdateGlassRegion");
+        void (*remove)(void *)=dlsym(library,"CGSRemoveGlassRegion");
+        check(create && update && remove,"region ABI exports present");
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        NSWindow *window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,640,420)
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        NSView *root=window.contentView;
+        // This represents the existing Qt/GL child: the bridge must not
+        // reparent it or insert any sibling into its own content hierarchy.
+        NSView *canvas=[[NSView alloc] initWithFrame:root.bounds];
+        [root addSubview:canvas];
+        void *pointer=create((__bridge void *)root);
+        check(pointer != NULL,"native region created");
+        NSView *region=(__bridge NSView *)pointer;
+        NSView *plane = region.superview;
+        check(plane.superview == root && root.subviews.lastObject == plane,"shared region plane sits above existing canvas");
+        check(canvas.superview == root && canvas.subviews.count == 0,"canvas hierarchy remains untouched");
+        const char *nav="{\"visible\":true,\"dark\":true,\"role\":\"navigation\",\"text\":\"Gallery\",\"symbol\":\"photo.on.rectangle\",\"red\":0.2,\"green\":0.8,\"blue\":0.6,\"active\":true,\"hovered\":true,\"enabled\":true,\"clip\":[0,0,140,28]}";
+        check(update(pointer,20,30,140,28,nav)==2,"region reports actual macOS 26 glass");
+        NSGlassEffectView *glass=(NSGlassEffectView *)region.subviews[0];
+        check([glass isKindOfClass:NSGlassEffectView.class] && glass.style==NSGlassEffectViewStyleClear,"public clear system material");
+        check([region hitTest:NSMakePoint(40,40)]==nil && !region.acceptsFirstResponder,"decoration passes all input through");
+        NSTextField *label=(NSTextField *)region.subviews[2];
+        NSImageView *icon=(NSImageView *)region.subviews[1];
+        check([label.stringValue isEqualToString:@"Gallery"] && icon.image != nil,"native text and SF Symbol rendered in region");
+        check(NSMaxX(icon.frame)<NSMinX(label.frame),"native icon and text have independent nonoverlapping layout");
+        check(region.layer.shadowOpacity > .4,"hover uses native accent glow");
+        NSView *lateCanvas = [[NSView alloc] initWithFrame:NSMakeRect(0,0,100,100)];
+        [root addSubview:lateCanvas positioned:NSWindowAbove relativeTo:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidUpdateNotification object:window];
+        check(root.subviews.lastObject == plane,"one native plane returns above later Qt surfaces");
+        [lateCanvas removeFromSuperview];
+        const char *disabled="{\"visible\":true,\"dark\":true,\"role\":\"timeline\",\"text\":\"54\",\"red\":0.2,\"green\":0.8,\"blue\":0.6,\"enabled\":false,\"clip\":[5,0,70,28]}";
+        check(update(pointer,70,50,80,28,disabled)==2 && fabs(region.alphaValue-.45)<.001,"disabled state keeps native material distinct");
+        check(region.layer.mask != nil && [label.stringValue isEqualToString:@"54"],"slider clipping and native frame number applied");
+        check(update(pointer,70,50,80,28,"{\"visible\":false}")==2 && region.hidden,"hidden control immediately hides region");
+        remove(pointer);
+        check(root.subviews.count==1 && root.subviews[0]==canvas,"removal releases decoration and preserves canvas");
+        [window orderOut:nil];
+        printf("Native region structural acceptance passed. GPU appearance not tested.\n");
+    }
+    return 0;
+}
