@@ -54,7 +54,11 @@ class GlassNavButton(QtWidgets.QPushButton):
 
     def sizeHint(self):
         label = self._visible_label()
-        return QtCore.QSize(QtGui.QFontMetrics(self._label_font()).horizontalAdvance(label) + (48 if label else 38), 30)
+        # AppKit uses point sized SF text, not Qt's pixel sized font metrics.
+        # Reserve a conservative native text budget, including NSTextField's
+        # cell insets, instead of clipping the native label to Qt's estimate.
+        width = QtGui.QFontMetrics(self._label_font()).horizontalAdvance(label)
+        return QtCore.QSize(int(width * 1.35) + (64 if label else 38), 30)
 
     def minimumSizeHint(self):
         return self.sizeHint()

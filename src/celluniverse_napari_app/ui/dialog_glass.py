@@ -42,6 +42,15 @@ class DialogGlassManager(QtCore.QObject):
             return False
 
         event_type = event.type()
+        if watched.inherits("QTipLabel") and event_type == QtCore.QEvent.Paint:
+            region = getattr(watched, "_tooltip_native_region", None)
+            if region is None:
+                region = watched._tooltip_native_region = native_glass.NativeGlassRegion(watched, role="tooltip")
+            from PyQt5 import QtGui
+            document = QtGui.QTextDocument()
+            document.setHtml(watched.text())
+            if region.update(QtCore.QRectF(watched.rect()), text=document.toPlainText()):
+                return True
         if event_type == QtCore.QEvent.Polish:
             self._prepare(watched)
         elif event_type == QtCore.QEvent.Show:
