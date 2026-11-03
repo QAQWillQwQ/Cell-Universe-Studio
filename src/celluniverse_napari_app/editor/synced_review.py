@@ -678,6 +678,139 @@ class _LoadSignals(QtCore.QObject):
     finished = QtCore.Signal(int, int, object, str)
 
 
+class EditorReviewPane(QtWidgets.QWidget):
+    """A synchronized pane containing the real, complete initializer editor."""
+    cellPicked = QtCore.Signal(int, int)
+    annotationRequested = QtCore.Signal(int, int)
+    expandRequested = QtCore.Signal(object)
+    editRequested = QtCore.Signal(int, int)
+
+    def __init__(self, owner, review, parent=None):
+        super().__init__(parent)
+        from .synced_workspace import SynchronizedWorkspaceEditor
+        import napari
+        self.frame_index = None
+        self._image_frame_index = None
+        self.move_center = None
+        self.color_for_cell = None
+        self._selection_layer = None
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(0)
+        header = QtWidgets.QHBoxLayout()
+        self.label = QtWidgets.QLabel("Loading…", self)
+        self.label.setMinimumWidth(0)
+        self.label.setTextFormat(QtCore.Qt.PlainText)
+        header.addWidget(self.label, 1)
+        self.expand = QtWidgets.QToolButton(self)
+        self.expand.setText("⛶")
+        self.expand.setCheckable(True)
+        self.expand.setToolTip("Expand this pane / restore grid (Esc)")
+        self.expand.clicked.connect(lambda: self.expandRequested.emit(self))
+        header.addWidget(self.expand)
+        layout.addLayout(header)
+        self.editor = SynchronizedWorkspaceEditor(owner, review, self, self)
+        layout.addWidget(self.editor, 1)
+        self.viewer = napari.Viewer(ndisplay=3, show=False)
+        self.editor.napari_viewer = self.viewer
+        self.editor._install_napari_key_bindings()
+        self.editor._install_napari_auto_mouse_gate()
+        self.editor._embed_napari_window()
+        self.editor._install_napari_rotation_canvas_filter()
+        self.viewer_widget = self.editor._napari_qt_viewer_widget()
+        self.viewer_widget.dims.hide()
+        # Existing line-width notifications use this adapter; the visible
+        # control remains the initializer's original measured slider.
+        width = QtWidgets.QDoubleSpinBox(self)
+        width.setRange(.05, 2)
+        width.setDecimals(2)
+        width.setValue(owner._ellipsoid_line_width_value())
+        width.hide()
+        width.valueChanged.connect(self.editor.set_ellipsoid_line_width)
+        self.display_controls = {
+            "Shell": (self.editor.ellipsoid_visibility_button, self.editor.ellipsoid_opacity),
+            "Shell width": (self.editor.ellipsoid_visibility_button, width),
+            "Center size": (self.editor.center_visibility_button, self.editor.center_point_size),
+        }
+        self.display_panel = self.editor.voxel_display_panel
+        self.loading_indicator = self.editor.sequence_loading_indicator
+        self.setMinimumSize(180, 140)
+
+    @property
+    def cells(self):
+        return self.editor.cells
+
+    @property
+    def image(self):
+        return self.editor._napari_volume_layer()
+
+    @property
+    def centers(self):
+        from .initial_state_tool import MANUAL_CENTER_LAYER_NAME
+        return self.viewer.layers[MANUAL_CENTER_LAYER_NAME] if MANUAL_CENTER_LAYER_NAME in self.viewer.layers else None
+
+    def set_loading(self, active):
+        self.loading_indicator.setBusy(bool(active))
+
+    def prepare_frame(self, frame_index, text):
+        self.set_loading(False)
+        self.editor._stop_control_drag()
+        self.editor.setEnabled(False)
+        self.frame_index = frame_index
+        self.label.setText(text)
+        for layer in self.viewer.layers:
+            layer.visible = False
+
+    def set_volume(self, data, scale, contrast, gamma):
+        self.set_loading(False)
+        self.editor.setEnabled(True)
+        self.editor.set_review_frame(self.frame_index, data)
+        self._image_frame_index = self.frame_index
+
+    def set_cells(self, cells, scale, selected=()):
+        editor = self.editor
+        editor._review_refreshing = True
+        try:
+            if editor.cells is not cells:
+                editor.cells = cells
+                editor._reload_list(select=-1, refresh=False)
+            editor._review_bound_cells = cells
+            editor._mark_background_rings_dirty()
+            editor._sync_napari_cells()
+            editor._refresh_multi_frame_save_visibility()
+            self._set_selection(selected)
+        finally:
+            editor._review_refreshing = False
+
+    def _set_selection(self, selected):
+        positions = np.asarray([(self.cells[i].z, self.cells[i].y, self.cells[i].x)
+                                for i in selected if 0 <= i < len(self.cells)], dtype=np.float32).reshape((-1, 3))
+        if not len(positions):
+            if self._selection_layer is not None:
+                self._selection_layer.visible = False
+            return
+        size = self.editor._center_point_size_value()
+        if self._selection_layer is None:
+            self._selection_layer = self.viewer.add_points(positions, name="Review selection",
+                scale=self.editor._layer_scale(), size=max(size * 1.8, size + 6),
+                face_color="transparent", border_color="#b84dff", border_width=.3,
+                blending="translucent_no_depth")
+            self._selection_layer.editable = False
+        else:
+            _update_review_points(self._selection_layer, positions,
+                scale=self.editor._layer_scale(), size=max(size * 1.8, size + 6))
+            self._selection_layer.visible = True
+
+    def _apply_display(self, *_args):
+        if self.image is not None:
+            self.editor._apply_ellipsoid_opacity_to_layers()
+            self.editor._apply_center_point_style_to_layers()
+
+    def close_renderer(self):
+        self.editor.close()
+        self.viewer.close()
+
+
 class _SplitHandle(QtWidgets.QSplitterHandle):
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -706,7 +839,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if pane_count not in (2, 4):
             raise ValueError("Choose two or four synchronized panes.")
         super().__init__(parent, QtCore.Qt.Window)
-        from .initial_state_tool import infer_tiff_frame_number
+        from .initial_state_tool import infer_tiff_frame_number, InitialStateBuilder
 
         self.editor = editor
         self._annotation_source = self._uses_annotations()
@@ -723,6 +856,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.frame_numbers = [self._frame_numbers_by_index[index] for index in self.sequence_indices]
         self._generation = 0
         self._closed = False
+        self._shared_refresh_timer = QtCore.QTimer(self)
+        self._shared_refresh_timer.setSingleShot(True)
+        self._shared_refresh_timer.timeout.connect(self.refresh_cells)
+        self._playback_timer = QtCore.QTimer(self)
+        self._playback_timer.setInterval(160)
+        self._playback_timer.timeout.connect(self._playback_step)
         self._jobs: list[Future] = []
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="synced-tiff")
         self._signals = _LoadSignals(self)
@@ -740,12 +879,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1300, 800)
         self.setStyleSheet("SynchronizedReviewWindow {background: palette(window); color: palette(window-text);}"
-                           "QLabel {color: palette(window-text); padding: 4px;}"
-                           "QCheckBox {color: palette(window-text); spacing: 6px;}"
-                           "QToolButton, QPushButton {padding: 6px; color: palette(button-text); background: palette(button); border-radius: 5px;}"
-                           "QPushButton:disabled {color: palette(mid);}"
-                           "QSplitter::handle {background: palette(mid);}"
-                           "QSplitter::handle:hover {background: palette(highlight);}")
+                           "SynchronizedReviewWindow > QLabel {color: palette(window-text); padding: 4px;}"
+                           "SynchronizedReviewWindow > QCheckBox {color: palette(window-text); spacing: 6px;}"
+                           "SynchronizedReviewWindow > QToolButton, SynchronizedReviewWindow > QPushButton {padding: 6px; color: palette(button-text); background: palette(button); border-radius: 5px;}"
+                           "SynchronizedReviewWindow > QPushButton:disabled {color: palette(mid);}"
+                           "_ReviewSplitter::handle {background: palette(mid);}"
+                           "_ReviewSplitter::handle:hover {background: palette(highlight);}")
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(4)
@@ -805,7 +944,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.rows.append(row)
             row.splitterMoved.connect(lambda position, index, source=row: self._align_columns(source))
             for _ in range(2):
-                pane = ReviewPane(row)
+                pane = (EditorReviewPane(editor, self, row)
+                        if isinstance(editor, InitialStateBuilder) else ReviewPane(row))
                 pane.geometry_cache = geometry_cache
                 width_getter = getattr(editor, "_ellipsoid_line_width_value", None)
                 width_setter = getattr(editor, "set_ellipsoid_line_width", None)
@@ -826,6 +966,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             row.setSizes([640, 640])
             self.grid.addWidget(row)
         self.grid.setSizes([400] * len(self.rows))
+        if any(isinstance(pane, EditorReviewPane) for pane in self.panes):
+            # Full editors already provide their original center and XYZ
+            # handles; the old reduced renderer's drag mode does not apply.
+            self.move_mode.hide()
         layout.addWidget(self.grid, 1)
         self.status = QtWidgets.QLabel("Family color is inherited; a white center outline marks an established link.")
         self.status.setWordWrap(True)
@@ -860,6 +1004,32 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             hint.setText("Select cells for labels or categories. Save writes all available Auto Detect / manual frames. Import GT to build lineage links.")
         self.show_range(self.timeline.value())
 
+    def queue_shared_refresh(self):
+        if not self._closed:
+            self._shared_refresh_timer.start(0)
+
+    def seek_from_pane(self, pane, index):
+        if index not in self.sequence_indices or pane not in self.panes:
+            return
+        start = self.sequence_indices.index(index) - self.panes.index(pane)
+        self.timeline.setValue(min(max(0, start), self.timeline.maximum()))
+
+    def toggle_playback(self):
+        active = not self._playback_timer.isActive()
+        if active:
+            self._playback_timer.start()
+        else:
+            self._playback_timer.stop()
+        for pane in self.panes:
+            if isinstance(pane, EditorReviewPane):
+                pane.editor.sequence_play_button.set_playback_state("pause" if active else "play")
+
+    def _playback_step(self):
+        if self.timeline.value() >= self.timeline.maximum():
+            self.toggle_playback()
+        else:
+            self.timeline.setValue(self.timeline.value() + 1)
+
     def _set_center_drag(self, enabled):
         for pane in self.panes:
             pane.move_center = self._move_center if enabled else None
@@ -892,12 +1062,27 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 and QtWidgets.QApplication.activeModalWidget() is None
                 and event.key() in (QtCore.Qt.Key_N, QtCore.Qt.Key_S, QtCore.Qt.Key_Z)
                 and event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)):
+            active_pane = next((pane for pane in self.panes if isinstance(pane, EditorReviewPane)
+                               and pane.editor._belongs_to_initializer(watched)), None)
+            if active_pane is not None and event.key() == QtCore.Qt.Key_N:
+                return False
+            if event.key() == QtCore.Qt.Key_Z and isinstance(QtWidgets.QApplication.focusWidget(),
+                    (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)):
+                return False
             event.accept()
             if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
                 if event.key() == QtCore.Qt.Key_S:
-                    self.save(confirm=True)
+                    if active_pane is not None:
+                        active_pane.editor.show_save_confirmation()
+                    else:
+                        self.save(confirm=True)
                 elif event.key() == QtCore.Qt.Key_Z:
-                    self.undo_link()
+                    if self._selection_history or self._annotation_selection_history:
+                        self.undo_link()
+                    elif active_pane is not None:
+                        active_pane.editor.undo_last_lineage_repair()
+                    else:
+                        self.undo_link()
             return True
         return super().eventFilter(watched, event)
 
@@ -984,6 +1169,21 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if self._closed or not self._editor_matches():
             return
         self._seek_timer.stop()
+        for pane in self.panes:
+            process = getattr(getattr(pane, "editor", None), "auto_process", None)
+            if process is not None and process.state() != QtCore.QProcess.NotRunning:
+                self.status.setText("Auto detection is running. Wait or cancel before changing synchronized frames.")
+                with QtCore.QSignalBlocker(self.timeline):
+                    first = self.panes[0].frame_index
+                    if first in self.sequence_indices:
+                        self.timeline.setValue(self.sequence_indices.index(first))
+                return
+            if isinstance(pane, EditorReviewPane) and not pane.editor._resolve_pending_auto_result("opening another synchronized frame"):
+                with QtCore.QSignalBlocker(self.timeline):
+                    first = self.panes[0].frame_index
+                    if first in self.sequence_indices:
+                        self.timeline.setValue(self.sequence_indices.index(first))
+                return
         start = min(max(0, start), self.timeline.maximum())
         record_event("sync_review_range", start=start,
                      frames=[self._frame_numbers_by_index[index]
@@ -1074,7 +1274,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
     def _refresh_pane(self, pane) -> None:
         if pane.frame_index is None or pane.image is None or not pane.image.visible:
             return
-        cells = self.review_cells.get(pane.frame_index, [])
+        if isinstance(pane, EditorReviewPane):
+            grouped = (pane.editor._sequence_editable_cells_by_index if pane.editor._editing_annotations()
+                       else pane.editor._working_cells_by_index)
+            cells = grouped.get(pane.frame_index, [])
+        else:
+            cells = self.review_cells.get(pane.frame_index, [])
         selected = [cell for frame, cell in self.selected_objects()
                     if frame == pane.frame_index]
         pane.set_cells(cells, self.editor._layer_scale(), selected)
@@ -1310,7 +1515,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
     def edit_frame(self, frame, index=0) -> None:
         if self._editor_matches():
             picked = [i for f, i in ([self.mother] if self.mother else []) + self.children if f == frame]
-            self.editor.edit_synced_review_frame(frame, picked[-1] if picked else index)
+            pane = next((pane for pane in self.panes if pane.frame_index == frame), None)
+            if isinstance(pane, EditorReviewPane):
+                pane.editor.select_cell(picked[-1] if picked else index)
+                pane.editor.set_control_panel_visible(True)
+            else:
+                self.editor.edit_synced_review_frame(frame, picked[-1] if picked else index)
 
     def repair_earlier_division(self) -> None:
         if not self._editor_matches() or self.mother is None or len(self.children) != 2:
@@ -1359,7 +1569,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
     def closeEvent(self, event) -> None:
         if not self._closed:
+            if not self.prepare_for_close():
+                event.ignore()
+                return
             self._closed = True
+            self._shared_refresh_timer.stop()
+            self._playback_timer.stop()
             self._seek_timer.stop()
             application = QtWidgets.QApplication.instance()
             if application is not None:
@@ -1372,4 +1587,24 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.camera_sync.close()
             for pane in self.panes:
                 pane.close_renderer()
+            if any(isinstance(pane, EditorReviewPane) for pane in self.panes):
+                self.editor._load_sequence_editable_cells(self.editor.current_volume_index)
+                self.editor._refresh_editing_source_controls()
+                self.editor._configure_sequence_controls()
+                self.editor.refresh_views()
         event.accept()
+
+    def prepare_for_close(self):
+        if self._closed:
+            return True
+        for pane in self.panes:
+            editor = getattr(pane, "editor", None)
+            if editor is None:
+                continue
+            process = editor.auto_process
+            if process is not None and process.state() != QtCore.QProcess.NotRunning:
+                self.status.setText("Auto detection is running. Wait or cancel it before closing synchronized views.")
+                return False
+            if not editor._resolve_pending_auto_result("closing the synchronized workspace"):
+                return False
+        return True

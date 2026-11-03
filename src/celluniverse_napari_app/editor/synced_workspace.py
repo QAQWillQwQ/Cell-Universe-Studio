@@ -1,0 +1,377 @@
+"""Full initializer workspaces sharing one review session.
+
+Only view state (camera, display controls and selection) belongs to a pane.
+Cell lists, CSV provenance, undo and recovery belong to the original editor.
+This keeps synchronized panes on the same controls and editing code as a
+single workspace instead of maintaining a reduced second editor.
+"""
+from __future__ import annotations
+
+from qtpy import QtCore, QtWidgets
+
+from .initial_state_tool import InitialStateBuilder, _frame_number_from_path
+
+
+SESSION_FIELDS = (
+    "volume_paths", "volume_source_path", "_sequence_store", "_sequence_shape",
+    "_sequence_editable_cells_by_index", "_sequence_selected_cell_by_index",
+    "_working_cells_by_index", "_working_selected_by_index", "_working_undo_stack",
+    "_working_saved_fingerprints", "_gallery_result_cells", "_gallery_result_source",
+    "_gallery_csv_sources", "_empty_gt_source_frames", "_gallery_row_sources",
+    "_gallery_source_restore_conflict", "_gallery_result_frame_indices",
+    "_gallery_result_csv_fieldnames", "_gallery_result_csv_rows",
+    "_gallery_result_original_geometry", "_gallery_result_original_identity",
+    "_gallery_source_row_frame_index", "_gallery_result_divisions_by_index",
+    "_gallery_deleted_source_rows", "_lineage_repair_undo_stack",
+    "_lineage_repair_messages", "_gallery_lineage_editable", "_gallery_lineage_reason",
+    "_manual_lineage_mode", "_lineage_columns_need_save", "_gt_link_edges",
+    "_promoted_working_indices", "_pair_counter", "_cell_counter",
+    "_annotation_source", "_gallery_gt_points_tzyx", "_gallery_gt_node_ids",
+    "_gallery_gt_source", "_segmentation_gt_source", "_segmentation_gt_by_frame",
+    "_segmentation_gt_cache", "_annotation_labels", "_annotation_centers_zyx",
+    "_annotation_mask_path", "_annotation_match_active",
+)
+
+
+def _session_property(name):
+    def get(self):
+        if self.__dict__.get("_review_session_attached", False):
+            return getattr(self._review_session_owner, name)
+        try:
+            return self.__dict__[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def set_(self, value):
+        if self.__dict__.get("_review_session_attached", False):
+            setattr(self._review_session_owner, name, value)
+        else:
+            self.__dict__[name] = value
+    return property(get, set_)
+
+
+class SynchronizedWorkspaceEditor(InitialStateBuilder):
+    """The ordinary editor with a shared annotation session and scoped input."""
+
+    def __init__(self, owner, review, pane, parent=None):
+        self._review_session_attached = False
+        self._review_session_owner = owner
+        self._review_window = review
+        self._review_pane = pane
+        self._review_refreshing = True
+        super().__init__(settings=owner.settings, workspace_id=owner._workspace_id, parent=parent)
+        self._recovery_prompt_handled = True
+        self._review_session_attached = True
+        self._calibration_connections = []
+        self.output_dir.setText(owner.output_dir.text())
+        self.auto_config_path.setText(owner.auto_config_path.text())
+        for source, target in zip((owner.voxel_x, owner.voxel_y, owner.voxel_z),
+                                  (self.voxel_x, self.voxel_y, self.voxel_z)):
+            with QtCore.QSignalBlocker(target):
+                target.setValue(source.value())
+            source.valueChanged.connect(target.setValue)
+            target.valueChanged.connect(source.setValue)
+            self._calibration_connections.append((source, target))
+        self.colormap_combo.setCurrentText(owner.colormap_combo.currentText())
+        self.ellipsoid_opacity.setValue(owner.ellipsoid_opacity.value())
+        self.center_point_size.setValue(owner.center_point_size.value())
+        self.set_ellipsoid_line_width(owner._ellipsoid_line_width_value())
+        self.newViewerRequested.connect(owner.newViewerRequested.emit)
+        self.lineageCreatorRequested.connect(owner.lineageCreatorRequested.emit)
+        # A grid starts with its scientific image unobscured; opening either
+        # drawer still uses the exact single-workspace panel and handlers.
+        self.set_control_panel_visible(False)
+        self.voxel_display_panel.hide()
+        self.dataset_display_panel.hide()
+        self._refresh_voxel_display_toggle()
+        self._refresh_dataset_display_toggle()
+        self._review_refreshing = False
+
+    def _belongs_to_initializer(self, watched):
+        # Four editors have one top-level window. A key belongs to the actual
+        # pane under focus, never to all four because window() is identical.
+        try:
+            while watched is not None:
+                if watched is self:
+                    return True
+                watched = watched.parent()
+        except RuntimeError:
+            return False
+        return False
+
+    def eventFilter(self, watched, event):
+        if not getattr(self, "_editor_event_filters_active", False):
+            return False
+        if not self._belongs_to_initializer(watched):
+            return False
+        return super().eventFilter(watched, event)
+
+    def _offer_initializer_recovery(self):
+        # The original workspace is the sole recovery owner.
+        self._recovery_prompt_handled = True
+
+    def _sync_idle_resources(self, *_args):
+        # A hidden sibling must not put the shared TIFF store to sleep.
+        return
+
+    def _flush_initializer_recovery_draft(self, *, force=False):
+        if self.__dict__.get("_review_session_attached", False):
+            return self._review_session_owner._flush_initializer_recovery_draft(force=force)
+        return False
+
+    def _mark_initializer_dirty(self, *, immediate=False):
+        if not self.__dict__.get("_review_session_attached", False) or self._review_refreshing:
+            return
+        self._store_sequence_editable_cells()
+        owner = self._review_session_owner
+        owner._mark_initializer_dirty(immediate=immediate)
+        # A committed edit is newer than pending picks. Subsequent picks can
+        # still be undone first, but old selection history must not hide it.
+        self._review_window._selection_history = []
+        self._review_window._annotation_selection_history = []
+        # Defer repaint until the mutating handler has finished updating its
+        # own selection/handles. Recovery above observes the accepted edit.
+        self._review_window.queue_shared_refresh()
+
+    def _store_sequence_editable_cells(self):
+        if self.__dict__.get("_review_session_attached", False):
+            grouped = self._sequence_editable_cells_by_index if self._editing_annotations() else self._working_cells_by_index
+            bound = getattr(self, "_review_bound_cells", None)
+            if (bound is not None and self.cells is bound
+                    and grouped.get(self.current_volume_index) is not bound):
+                # An import/undo in another pane replaced the session list.
+                # Closing or saving this stale view must not write it back.
+                self.cells = grouped.setdefault(self.current_volume_index, [])
+                self._review_bound_cells = self.cells
+                self._rebind_owner_cells()
+                return
+        super()._store_sequence_editable_cells()
+        self._review_bound_cells = self.cells
+        if self.__dict__.get("_review_session_attached", False):
+            self._rebind_owner_cells()
+
+    def _rebind_owner_cells(self):
+        # Shared undo may replace another frame, and automatic detection can
+        # install a new list without marking a manual edit. Recovery/save in
+        # the owner must never store its previous list over either result.
+        owner = self._review_session_owner
+        grouped = owner._sequence_editable_cells_by_index if owner._editing_annotations() else owner._working_cells_by_index
+        owner.cells = grouped.setdefault(owner.current_volume_index, [])
+
+    def _mark_initializer_saved(self, *, clear_recovery_draft=False):
+        if not self.__dict__.get("_review_session_attached", False):
+            return super()._mark_initializer_saved(clear_recovery_draft=clear_recovery_draft)
+        if not self._review_refreshing and self.volume is not None:
+            self._store_sequence_editable_cells()
+            self._review_window.queue_shared_refresh()
+
+    def _rgba_for_cell(self, cell, *, alpha):
+        if self.__dict__.get("_review_session_attached", False):
+            return self._review_session_owner._rgba_for_cell(cell, alpha=alpha)
+        return super()._rgba_for_cell(cell, alpha=alpha)
+
+    def set_review_frame(self, index, volume):
+        self._review_refreshing = True
+        try:
+            changed = self.current_volume_index != index or self.volume is None
+            if changed:
+                self._stop_control_drag()
+                self._clear_fine_topology_layer()
+            self.current_volume_index = self._loaded_volume_index = index
+            self.volume_path = self.volume_paths[index]
+            self.volume = volume
+            self._sequence_volume = None  # One shared decoded 3D array per pane.
+            self._editing_source = "annotations" if self._frame_has_gt_annotations(index) else "working"
+            self.frame_spin.setValue(_frame_number_from_path(self.volume_path, index))
+            self.tif_path.setText(str(self.volume_path))
+            self._volume_contrast_limits = self._volume_contrast_limits or self._review_session_owner._volume_contrast_limits
+            if changed:
+                self._volume_gamma = self._review_session_owner._volume_gamma
+                self._load_sequence_editable_cells(index)
+            self._review_bound_cells = self.cells
+            self._refresh_editing_source_controls()
+            self._configure_sequence_controls()
+            self._sync_napari_volume(force=False)
+            self.sync_napari()
+        finally:
+            self._review_refreshing = False
+
+    def select_cell(self, index):
+        super().select_cell(index)
+        if (self.__dict__.get("_review_session_attached", False) and not self._review_refreshing
+                and index >= 0):
+            if self.cells is self._review_window.review_cells.get(self.current_volume_index):
+                self._review_pane.cellPicked.emit(self.current_volume_index, index)
+            else:
+                self._review_window.status.setText("Editing working cells. Switch to imported GT to select lineage connections for this frame.")
+
+    def _cell_label_context_menu(self, global_position):
+        if (self.cells is self._review_window.review_cells.get(self.current_volume_index)
+                and not self.diagnostic_mode_enabled()):
+            index, _ = self._diagnostic_cell_under_cursor()
+            if index is not None:
+                self._review_pane.annotationRequested.emit(self.current_volume_index, index)
+            return
+        return super()._cell_label_context_menu(global_position)
+
+    def _switch_editing_source(self, source):
+        super()._switch_editing_source(source)
+        if self.__dict__.get("_review_session_attached", False):
+            self._review_bound_cells = self.cells
+            self._review_window.clear_selection()
+
+    def _on_sequence_slider_changed(self, index):
+        if self.__dict__.get("_review_session_attached", False):
+            if not self._review_refreshing:
+                self._review_window.seek_from_pane(self._review_pane, index)
+            return
+        return super()._on_sequence_slider_changed(index)
+
+    def _on_sequence_slider_released(self):
+        self._review_window.show_range(self._review_window.timeline.value())
+
+    def set_sequence_index(self, index, **kwargs):
+        if self.__dict__.get("_review_session_attached", False):
+            self._review_window.seek_from_pane(self._review_pane, index)
+            return
+        return super().set_sequence_index(index, **kwargs)
+
+    def toggle_sequence_playback(self):
+        self._review_window.toggle_playback()
+
+    def toggle_workspace_fullscreen(self):
+        self._review_window.toggle_pane(self._review_pane)
+
+    def open_synced_review(self, pane_count):
+        if pane_count == self._review_window.pane_count:
+            self._review_window.restore_grid()
+        else:
+            self._owner_at_frame().open_synced_review(pane_count)
+
+    def toggle_control_panel(self):
+        if not self._control_panel_visible and self.width() < 980:
+            self._review_window.toggle_pane(self._review_pane)
+        super().toggle_control_panel()
+
+    def toggle_voxel_display_panel(self, visible=None):
+        opening = self.voxel_display_panel.isHidden() if visible is None else bool(visible)
+        if opening and self.viewer_host.width() < 560:
+            self._review_window.toggle_pane(self._review_pane)
+        super().toggle_voxel_display_panel(visible)
+
+    def _owner_at_frame(self):
+        owner = self._review_session_owner
+        owner._store_sequence_editable_cells()
+        self._store_sequence_editable_cells()
+        owner.current_volume_index = self.current_volume_index
+        owner.volume = self.volume
+        owner.volume_path = self.volume_path
+        owner._loaded_volume_index = self.current_volume_index
+        owner._editing_source = self._editing_source
+        owner._load_sequence_editable_cells(self.current_volume_index)
+        with QtCore.QSignalBlocker(owner.frame_spin):
+            owner.frame_spin.setValue(_frame_number_from_path(self.volume_path, self.current_volume_index))
+        owner.tif_path.setText(str(self.volume_path))
+        owner._configure_sequence_controls()
+        owner.output_dir.setText(self.output_dir.text())
+        return owner
+
+    def show_save_confirmation(self, *, parent=None):
+        self._owner_at_frame().show_save_confirmation(parent=parent or self)
+        self._refresh_shared_sources()
+
+    def save_csv(self):
+        self._owner_at_frame().save_csv()
+        self._refresh_shared_sources()
+
+    def save_multi_frame_gt(self, **kwargs):
+        self._owner_at_frame().save_multi_frame_gt(**kwargs)
+        self._refresh_shared_sources()
+
+    def save_synced_review_csv(self, **kwargs):
+        self._owner_at_frame().save_synced_review_csv(**kwargs)
+        self._refresh_shared_sources()
+
+    def _refresh_shared_sources(self):
+        for pane in self._review_window.panes:
+            editor = getattr(pane, "editor", None)
+            if editor is not None and pane.frame_index is not None:
+                editor._editing_source = "annotations" if editor._frame_has_gt_annotations(pane.frame_index) else "working"
+                editor._refresh_editing_source_controls()
+        self._review_window.queue_shared_refresh()
+
+    def choose_tif(self):
+        self._owner_at_frame().choose_tif()
+
+    def choose_tiff_folder(self):
+        self._owner_at_frame().choose_tiff_folder()
+
+    def load_tiff_paths(self, *args, **kwargs):
+        return self._owner_at_frame().load_tiff_paths(*args, **kwargs)
+
+    def choose_initial_csv(self):
+        self._owner_at_frame().choose_initial_csv()
+        self._refresh_shared_sources()
+
+    def choose_annotation_source(self):
+        self._owner_at_frame().choose_annotation_source()
+        self._refresh_shared_sources()
+
+    def show_recovery_drafts(self):
+        self._owner_at_frame().show_recovery_drafts()
+
+    def _confirm_workspace_replacement(self, **kwargs):
+        return self._owner_at_frame()._confirm_workspace_replacement(**kwargs)
+
+    def load_initial_csv(self, path):
+        result = self._owner_at_frame().load_initial_csv(path)
+        self._refresh_shared_sources()
+        return result
+
+    def load_gallery_result_cells_csv(self, *args, **kwargs):
+        result = self._owner_at_frame().load_gallery_result_cells_csv(*args, **kwargs)
+        self._refresh_shared_sources()
+        return result
+
+    def clear_annotations(self):
+        self._owner_at_frame().clear_annotations()
+        self._refresh_shared_sources()
+
+    def close_annotation_source(self):
+        self._owner_at_frame().close_annotation_source()
+        self._refresh_shared_sources()
+
+    def import_generated_files(self, paths):
+        result = self._owner_at_frame().import_generated_files(paths)
+        self._refresh_shared_sources()
+        return result
+
+    def _set_auto_detect_running(self, running):
+        super()._set_auto_detect_running(running)
+        if running and self._review_window._playback_timer.isActive():
+            self._review_window.toggle_playback()
+
+    def _refresh_synced_lineage_state(self):
+        if self.__dict__.get("_review_session_attached", False):
+            self._review_session_owner._refresh_synced_lineage_state()
+            self._review_window.queue_shared_refresh()
+        else:
+            super()._refresh_synced_lineage_state()
+
+    def closeEvent(self, event):
+        if not self._resolve_pending_auto_result("closing the synchronized workspace"):
+            event.ignore()
+            return
+        if self._review_session_attached:
+            self._store_sequence_editable_cells()
+            self._review_session_attached = False
+        for source, target in self._calibration_connections:
+            source.valueChanged.disconnect(target.setValue)
+            target.valueChanged.disconnect(source.setValue)
+        self._calibration_connections.clear()
+        self._close_approved = True
+        super().closeEvent(event)
+
+
+for _field in SESSION_FIELDS:
+    setattr(SynchronizedWorkspaceEditor, _field, _session_property(_field))

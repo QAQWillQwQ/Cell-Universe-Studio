@@ -6,7 +6,83 @@ import numpy as np
 
 from .colors import ERROR_COLOR, GT_COLOR, frame_color_plan
 from .geometry import cell_center_zyx, make_all_rings
-from .io import load_tif, read_cells, read_gt, resolve_frame_tif
+from .io import CellSequenceReader, load_tif, read_cells, read_gt, resolve_frame_tif
+
+
+def install_review_cell_tools(viewer, sequence, cells_csv, frame, colors):
+    """Attach the shared actions to a standalone viewer's canvas and lifetime."""
+    from qtpy import QtCore, QtWidgets
+    from ..ui.cell_view_tools import CellViewTools
+    from ..tracking.cell_identity import node_id, root_id
+    from ..tracking.lineage import color_for_key
+
+    qt_viewer = viewer.window.qt_viewer
+    host = qt_viewer.canvas.native
+
+    def state():
+        centers = viewer.layers["prediction centers"] if "prediction centers" in viewer.layers else None
+        size = float(np.max(centers.size)) if centers is not None and len(centers.data) else 3.0
+        return {"frames": sequence.read(cells_csv), "current_frame": frame,
+                "scale": tuple(centers.scale[-3:]) if centers is not None else (1., 1., 1.),
+                "center_size": size, "centers_visible": centers is not None and centers.visible,
+                "color_for_cell": lambda cell: colors.get(cell.name,
+                    color_for_key(root_id(cell) or node_id(cell) or cell.name)),
+                "source_key": str(Path(cells_csv).resolve())}
+
+    tools = CellViewTools(host, state)
+    row = QtWidgets.QWidget(host)
+    layout = QtWidgets.QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(6)
+    layout.addWidget(tools.numbers_button)
+    layout.addWidget(tools.history_button)
+    row.adjustSize()
+
+    class OverlayLifetime(QtCore.QObject):
+        def __init__(self):
+            super().__init__(host)
+            self.connections = []
+            self.closed = False
+            host.installEventFilter(self)
+            qt_viewer.window().installEventFilter(self)
+            if "prediction centers" in viewer.layers:
+                events = viewer.layers["prediction centers"].events
+                for field in ("visible", "size", "scale"):
+                    emitter = getattr(events, field, None)
+                    if emitter is not None:
+                        callback = lambda event: tools.refresh()
+                        emitter.connect(callback)
+                        self.connections.append((emitter, callback))
+
+        def position(self):
+            row.move(max(8, host.width() - row.width() - 10), 10)
+            row.raise_()
+
+        def close(self):
+            if self.closed:
+                return
+            self.closed = True
+            for emitter, callback in self.connections:
+                emitter.disconnect(callback)
+            self.connections.clear()
+            tools.close()
+
+        def eventFilter(self, watched, event):
+            if event.type() in (QtCore.QEvent.Resize, QtCore.QEvent.Show):
+                self.position()
+            elif event.type() == QtCore.QEvent.Close:
+                self.close()
+            return False
+
+    lifetime = OverlayLifetime()
+    # Viewer retention keeps callbacks alive until its Qt window closes.
+    viewer._cell_view_tools = tools
+    viewer._cell_view_lifetime = lifetime
+    viewer._cell_view_toolbar = row
+    row.show()
+    lifetime.position()
+    tools.refresh(viewer)
+    return tools
 
 
 def open_review_viewer(
@@ -23,6 +99,9 @@ def open_review_viewer(
         real_tif = real_tif or resolve_frame_tif(run_dir, frame, "real")
         synth_tif = synth_tif or resolve_frame_tif(run_dir, frame, "synth")
 
+    sequence = CellSequenceReader()
+    # Auxiliary history validation must not change the original scene's CSV
+    # handling (including its missing-file error and per-frame filtering).
     cells = read_cells(cells_csv, frame)
     gt = read_gt(gt_csv, frame) if gt_csv is not None else []
     colors, missing_labels, _, extra_names = frame_color_plan(cells, gt, frame)
@@ -71,4 +150,5 @@ def open_review_viewer(
             out_of_slice_display=True,
         )
 
+    install_review_cell_tools(viewer, sequence, cells_csv, frame, colors)
     return viewer

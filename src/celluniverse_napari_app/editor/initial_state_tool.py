@@ -6337,6 +6337,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         view_menu.addAction("Separate independent window", self.newViewerRequested.emit)
         self.workspace_new_viewer_button.setMenu(view_menu)
         self.workspace_new_viewer_button.doubleClicked.connect(self.newViewerRequested.emit)
+        from ..ui.cell_view_tools import CellViewTools
+        self.cell_view_tools = CellViewTools(self.viewer_host, self._cell_view_state)
         self.dataset_display_toggle_button = QtWidgets.QToolButton(self.viewer_host)
         self.dataset_display_toggle_button.setObjectName("DatasetDisplayToggleButton")
         self.dataset_display_toggle_button.setFixedSize(30, 30)
@@ -6457,6 +6459,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.workspace_camera_button,
             self.workspace_overlay_button,
             self.diagnostic_mode_button,
+            self.cell_view_tools.numbers_button,
+            self.cell_view_tools.history_button,
             self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
             self.workspace_new_viewer_button,
@@ -7683,6 +7687,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def prepare_for_application_close(self) -> bool:
         """Give normal close paths a save choice while preserving a crash draft."""
+        review = getattr(self, "_synced_review_window", None)
+        if review is not None and hasattr(review, "prepare_for_close") and not review.prepare_for_close():
+            return False
         lineage_dialog = getattr(self, "_auto_lineage_dialog", None)
         if lineage_dialog is not None and lineage_dialog.running:
             lineage_dialog.show()
@@ -7870,10 +7877,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self._close_approved and not self.prepare_for_application_close():
             event.ignore()
             return
+        if self._synced_review_window is not None and not self._synced_review_window.close():
+            self._close_approved = False
+            event.ignore()
+            return
         # QObject teardown can emit events while Python is collecting the
         # editor's fields. Stop application callbacks before child cleanup;
         # a cancelled close above keeps all editing input active.
         self._remove_input_event_filters()
+        self.cell_view_tools.close()
         self._flush_initializer_recovery_draft(force=True)
         comparison = getattr(self, '_gt_comparison_window', None)
         if comparison is not None:
@@ -7885,8 +7897,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
         render_probe = getattr(self, "_render_diagnostics", None)
         if render_probe is not None:
             render_probe.unbind()
-        if self._synced_review_window is not None:
-            self._synced_review_window.close()
         self._remove_initializer_overlay_glass()
         self._remove_native_glass_controls()
         self._recovery_autosave_timer.stop()
@@ -9167,8 +9177,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._manual_lineage_mode = True
             self._gallery_lineage_editable = True
             self._refresh_lineage_repair_ui()
-        if self._synced_review_window is not None:
-            self._synced_review_window.close()
+        if self._synced_review_window is not None and not self._synced_review_window.close():
+            return
         window = SynchronizedReviewWindow(self, pane_count)
         self._synced_review_window = window
         window.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
@@ -9490,8 +9500,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self._confirm_workspace_replacement():
             return False
         if self._synced_review_window is not None:
-            review, self._synced_review_window = self._synced_review_window, None
-            review.close()
+            review = self._synced_review_window
+            if not review.close():
+                return False
+            self._synced_review_window = None
 
         # Persist the old dataset before replacing its source and frame list.
         self._save_current_recent_tiff_position()
@@ -16233,6 +16245,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_diagnostic_number_layer()
         self._sync_diagnostic_only_controls()
         self._apply_diagnostic_center_style()
+        self._refresh_cell_view_tools()
         self._show_rotation_mode_feedback(
             "Diagnostic mode on. Shift click cells, then right click to label."
             if enabled
@@ -19376,6 +19389,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._apply_diagnostic_center_style()
         self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
+        self._refresh_cell_view_tools()
         layer_name = "selected 3D center and XYZ handles"
         if layer_name in self.napari_viewer.layers:
             control_points, colors, sizes = self._selected_control_points()
@@ -19436,6 +19450,36 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._apply_diagnostic_center_style()
 
         self._sync_ellipsoid_slice_outlines()
+
+        self._refresh_cell_view_tools()
+
+    def _cell_view_state(self):
+        owner = getattr(self, "_review_session_owner", self)
+        frames = dict(owner._sequence_editable_cells_by_index if self._editing_annotations()
+                      else owner._working_cells_by_index)
+        frames[self.current_volume_index] = self.cells
+        from ..tracking.cell_identity import node_id
+        selected = self.selected_cell
+        selected_id = node_id(selected) if selected is not None else ""
+        return {
+            "frames": frames,
+            "identity_owner": owner,
+            "current_frame": self.current_volume_index,
+            "source_key": (tuple(map(str, owner.volume_paths)), self._editing_annotations(),
+                           str(getattr(owner, "_gallery_result_source", ""))),
+            "scale": self._layer_scale(),
+            "center_size": self._diagnostic_center_marker_size(),
+            "centers_visible": (self._cell_centers_visible()
+                                and bool(self._diagnostic_centers_visible)
+                                and not self.diagnostic_mode_enabled()),
+            "color_for_cell": lambda cell: self._rgba_for_center(cell, alpha=1.0),
+            "selected_node_ids": ([selected_id] if selected_id else []) if selected is not None else None,
+        }
+
+    def _refresh_cell_view_tools(self):
+        tools = getattr(self, "cell_view_tools", None)
+        if tools is not None and self.napari_viewer is not None:
+            tools.refresh(self.napari_viewer)
 
     def _sync_inactive_cell_source(self, scale: tuple[float, float, float]) -> None:
         """Draw the other source as a reference, never as editable handles."""

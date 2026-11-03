@@ -69,3 +69,20 @@ effects. Navigation work must not replace shared paint helpers, migrate editing
 controls, or change startup and save presentation. The restoration baseline for
 these controls is pushed commit `cca3917`; validation receipts retain exact
 restored file hashes without freezing future explicitly requested UI changes.
+
+`CellViewTools` adds independent number and history actions to every 3D entry
+point. `#` toggles compact display numbers; a daughter such as `3←0` names its
+immediate mother without extending a binary ancestry string each generation.
+Scientific IDs, stored CSVs and family colors stay unchanged. Numbers are
+allocated across the loaded workspace and retained as observations arrive;
+reopening a different partial dataset can give different display numbers.
+
+The history action and Ctrl/Command+Option+P cycle off, trajectories, earlier
+dashed ellipsoids, then off. A selected tracked cell includes its ancestors;
+without a selection the view shows all available history up to its own frame.
+Only recorded identities and parent links create trajectories. Independent
+unlinked detections still have historical ellipsoids, but never invented paths.
+Missing frames are not synthesized. History visuals hide in 2D and cannot edit
+or select scientific layers. Synchronized workspaces reuse InitialStateBuilder
+controls with one shared cell, save and recovery session and separate cameras
+whose orientation/zoom/pan are synchronized.

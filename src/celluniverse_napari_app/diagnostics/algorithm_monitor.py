@@ -17,7 +17,7 @@ from ..runtime.file_dialog_history import choose_directory, choose_open_file
 from ..core.geometry import cell_center_zyx, make_all_rings
 from ..editor.initial_state_tool import COLORMAP_OPTIONS, native_contrast_limits
 from ..ui.viewer_controls import ViewerHostFrame
-from ..core.io import load_tif, read_cells, read_gt, resolve_frame_tif
+from ..core.io import CellSequenceReader, load_tif, read_cells, read_gt, resolve_frame_tif
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay
 
@@ -215,6 +215,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._rendering = False
         self._monitoring_requested = False
         self._updating_slider = False
+        self._cell_sequence = CellSequenceReader()
+        self._cell_view_colors = {}
+        self._displayed_cells_csv = None
         self._build_ui()
 
         self.scan_timer = QtCore.QTimer(self)
@@ -385,6 +388,10 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.viewer_host_layout = QtWidgets.QVBoxLayout(self.viewer_host)
         self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
         self.viewer_host_layout.addWidget(self.workspace_status, 1)
+        from ..ui.cell_view_tools import CellViewTools
+        self.cell_view_tools = CellViewTools(self.viewer_host, self._cell_view_state)
+        self.viewer_host.set_corner_widgets(self.cell_view_tools.numbers_button,
+                                            self.cell_view_tools.history_button)
         self.loading_indicator = LoadingIndicator(self.viewer_host, compact=True)
         prepare_canvas_overlay(self.loading_indicator)
         self.loading_indicator.setFixedSize(240, 154)
@@ -606,6 +613,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._position_loading()  # A newly embedded viewer is now a sibling.
             self._replace_layers(frame, real_tif, synth_tif, data)
             self._current_frame = frame
+            self._displayed_cells_csv = self._run_dir() / "cells.csv"
+            cells = self._cell_sequence.read(self._displayed_cells_csv).get(frame, ())
+            self._cell_view_colors = {cell.name: tuple(color) for cell, color in
+                                      zip(cells, data.pred_center_colors)}
+            self.cell_view_tools.refresh(self.napari_viewer)
             self._rendered_frames.add(frame)
             self._updating_slider = True
             try:
@@ -714,6 +726,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             cells = []
         else:
             self._append_log(f"Frame {frame}: reading prediction cells from cells.csv.")
+            # Preserve the established primary-frame parser. The strict cached
+            # sequence is only for optional history/number aids, so an unfinished
+            # later CSV row cannot blank a valid scientific frame here.
             cells = read_cells(cells_csv, frame)
 
         gt = []
@@ -1039,6 +1054,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
                     self.napari_viewer.layers[name].scale = overlay_scale
                 except Exception:
                     pass
+        self._refresh_cell_view_tools()
 
     def apply_layer_visibility(self) -> None:
         if hasattr(self, "outline_button"):
@@ -1054,6 +1070,29 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         for name in (PRED_CENTER_LAYER_NAME, GT_CENTER_LAYER_NAME):
             if name in self.napari_viewer.layers:
                 self.napari_viewer.layers[name].visible = center_visible
+        self._refresh_cell_view_tools()
+
+    def _cell_view_state(self):
+        from ..tracking.cell_identity import node_id, root_id
+        from ..tracking.lineage import color_for_key
+        source = self._displayed_cells_csv or self._run_dir() / "cells.csv"
+        return {"frames": self._cell_sequence.read(source),
+                "current_frame": self._current_frame if self._current_frame is not None else -1,
+                "scale": self._overlay_layer_scale(), "center_size": 3.0,
+                "centers_visible": self.center_button.isChecked(),
+                "color_for_cell": lambda cell: self._cell_view_colors.get(cell.name,
+                    color_for_key(root_id(cell) or node_id(cell) or cell.name)),
+                "source_key": str(source.resolve())}
+
+    def _refresh_cell_view_tools(self):
+        # Layer replacement sets the new frame after the upload completes.
+        if self.napari_viewer is not None and self._current_frame is not None and not self._rendering:
+            self.cell_view_tools.refresh(self.napari_viewer)
+
+    def closeEvent(self, event):
+        self.cell_view_tools.close()
+        self.stop_monitoring()
+        super().closeEvent(event)
 
     def _remove_monitor_layers(self) -> None:
         if self.napari_viewer is None:

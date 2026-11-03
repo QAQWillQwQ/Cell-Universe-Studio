@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
+
+import numpy as np
+from qtpy import QtCore, QtGui, QtWidgets
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, ManualCell
+from celluniverse_napari_app.editor.initial_state_tool import _redirect_napari_appdirs_to_tmp
+_redirect_napari_appdirs_to_tmp()
+from napari.components import ViewerModel
+from vispy.scene import Node
+from celluniverse_napari_app.editor.synced_review import EditorReviewPane, SynchronizedReviewWindow
+
+
+class ModelViewer(ViewerModel):
+    """Actual layer/camera model with a Qt host; no unavailable GL context."""
+    def __init__(self, **kwargs):
+        super().__init__(ndisplay=kwargs.get("ndisplay", 3))
+        widget = QtWidgets.QWidget()
+        widget.dims = QtWidgets.QWidget(widget)
+        widget.canvas = SimpleNamespace(native=QtWidgets.QWidget(widget),
+            view=SimpleNamespace(scene=Node()), update=lambda: None)
+        object.__setattr__(self, "_test_window", SimpleNamespace(_qt_window=widget, qt_viewer=widget))
+
+    @property
+    def window(self):
+        return self._test_window
+
+    def close(self):
+        self._layer_slicer.shutdown()
+        self.layers.clear()
+        self.window._qt_window.close()
+
+
+class MemoryStore:
+    preview_enabled = False
+    shape = (8, 12, 14)
+    dtype = np.dtype("uint8")
+
+    def __init__(self):
+        self.arrays = [np.full(self.shape, index + 1, dtype=self.dtype) for index in range(5)]
+
+    def peek(self, index):
+        return self.arrays[index]
+
+    load = peek
+
+    def set_idle(self, *args):
+        pass
+
+
+class SyncedWorkspaceParityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.env = patch.dict(os.environ, {"CELL_GENESIS_RECOVERY_DIR": str(self.root / "recovery")})
+        self.env.start()
+        self.viewer_factory = patch("napari.Viewer", ModelViewer)
+        self.viewer_factory.start()
+        owner_class = InitialStateBuilder
+        if self._testMethodName == "test_four_panes_use_full_controls_and_one_camera_group":
+            from celluniverse_napari_app.tracking.lineage_creator import LineageWorkspaceEditor
+            owner_class = LineageWorkspaceEditor
+        self.owner = owner_class(settings=QtCore.QSettings(str(self.root / "ui.ini"), QtCore.QSettings.IniFormat))
+        self.owner._recovery_prompt_handled = True
+        self.owner.volume_paths = [self.root / f"t{index + 1:03}.tif" for index in range(5)]
+        self.owner._sequence_store = MemoryStore()
+        self.owner._sequence_shape = MemoryStore.shape
+        self.owner.volume = self.owner._sequence_store.peek(0)
+        self.owner.volume_path = self.owner.volume_paths[0]
+        self.owner._volume_contrast_limits = (0., 10.)
+        self.owner._working_cells_by_index = {
+            frame: [ManualCell(f"c{frame}", frame + 1, "mature", 6, 5, 3, a=2, b=2, c=1, finalized=True)]
+            for frame in range(5)}
+        self.owner.cells = self.owner._working_cells_by_index[0]
+        self.window = None
+
+    def tearDown(self):
+        if self.window is not None:
+            self.window.close()
+            self.window.deleteLater()
+        self.owner._close_approved = True
+        self.owner.close()
+        self.owner.deleteLater()
+        self.app.processEvents()
+        self.env.stop()
+        self.viewer_factory.stop()
+        self.temp.cleanup()
+
+    def test_complete_controls_share_edits_and_keep_display_independent(self):
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        left, right = self.window.panes
+        self.assertTrue(self.window.move_mode.isHidden())
+        self.assertNotIn("}QLabel {", self.window.styleSheet())
+        self.assertIsNone(getattr(left.editor, "_segmentation_gt_source", None))
+        self.assertIsInstance(left, EditorReviewPane)
+        for pane in self.window.panes:
+            self.assertNotIn("Display error", pane.label.text())
+            for name in ("voxel_display_panel", "dataset_display_panel", "control_panel",
+                         "workspace_camera_button", "workspace_overlay_button", "diagnostic_mode_button",
+                         "workspace_napari_tools_button", "workspace_fullscreen_button",
+                         "dimension_mode_button", "sequence_controls", "auto_detect_button"):
+                self.assertIsNotNone(getattr(pane.editor, name), name)
+            self.assertIs(pane.cells, self.owner._working_cells_by_index[pane.frame_index])
+            self.assertIs(pane.image.data, self.owner._sequence_store.peek(pane.frame_index))
+            self.assertFalse(pane.editor._control_panel_visible)
+        left.editor.ellipsoid_opacity.setValue(.63)
+        left.editor.center_point_size.setValue(6)
+        self.assertNotEqual(right.editor.ellipsoid_opacity.value(), .63)
+        self.assertEqual(left.editor.center_point_size.value(), 6)
+        with patch.object(self.owner, "_mark_initializer_dirty") as dirty:
+            left.editor._review_refreshing = True
+            left.editor.select_cell(0)
+            left.editor._review_refreshing = False
+            left.editor.nudge_selected(dx=1)
+            self.assertEqual(self.owner.cells[0].x, 7)
+            dirty.assert_called()
+        # Undo from another pane can replace the owner's current list.
+        right.editor.undo_last_lineage_repair()
+        self.assertIs(self.owner.cells, self.owner._working_cells_by_index[0])
+        self.owner._store_sequence_editable_cells()
+        self.assertTrue(self.owner._flush_initializer_recovery_draft(force=True))
+        recovery = json.loads(self.owner._initializer_recovery_path().read_text())
+        self.assertEqual(recovery["working_cells_by_index"]["0"][0]["x"], 6)
+        self.assertEqual(recovery["cells"][0]["x"], 6)
+        self.window.refresh_cells()
+        self.assertEqual(self.owner._working_cells_by_index[0][0].x, 6)
+        self.assertIs(left.cells, self.owner._working_cells_by_index[0])
+        self.assertFalse(left.editor._belongs_to_initializer(right.editor.center_point_size_slider))
+        self.assertTrue(left.editor._belongs_to_initializer(left.editor.center_point_size_slider))
+        self.window.annotation_mode.setChecked(True)
+        left.editor.select_cell(0)
+        right.editor.select_cell(0)
+        self.assertEqual(self.window.selected_objects(), [(0, 0), (1, 0)])
+        # A second click on the same center must still toggle its batch pick.
+        left.editor.select_cell(0)
+        self.assertEqual(self.window.selected_objects(), [(1, 0)])
+        left.editor.select_cell(0)
+        with patch.object(right.editor, "_diagnostic_cell_under_cursor", return_value=(0, None)), \
+                patch.object(QtWidgets.QMenu, "exec_", return_value=None) as menu:
+            right.editor._cell_label_context_menu(QtCore.QPoint())
+            menu.assert_called_once()
+        self.assertEqual(set(self.window.selected_objects()), {(0, 0), (1, 0)})
+        self.window.seek_from_pane(right, 3)
+        self.window.show_range(self.window.timeline.value())
+        self.assertEqual([pane.frame_index for pane in self.window.panes], [2, 3])
+        self.assertEqual(left.editor.ellipsoid_opacity.value(), .63)
+        self.assertIsNotNone(right.editor.cell_view_tools.numbers.layer)
+        for expected in (1, 2, 0):
+            right.editor.cell_view_tools.cycle_history()
+            self.assertEqual(right.editor.cell_view_tools.mode, expected)
+
+    def test_owner_save_calibration_pending_results_and_stale_views(self):
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        left, right = self.window.panes
+        right.editor.voxel_z.setValue(3.25)
+        self.assertEqual((self.owner.voxel_z.value(), left.editor.voxel_z.value()), (3.25, 3.25))
+        with patch.object(self.owner, "show_save_confirmation") as save:
+            right.editor.show_save_confirmation()
+            save.assert_called_once_with(parent=right.editor)
+            self.assertEqual(self.owner.current_volume_index, 1)
+            self.assertEqual(self.owner.frame_spin.value(), 2)
+            self.assertEqual(self.owner.tif_path.text(), str(self.owner.volume_paths[1]))
+            self.assertIs(self.owner.cells, right.cells)
+        replacement = [ManualCell("replacement", 1, "mature", 2, 3, 4, a=1, b=1, c=1)]
+        self.owner._working_cells_by_index[0] = replacement
+        left.editor._store_sequence_editable_cells()
+        self.assertIs(self.owner._working_cells_by_index[0], replacement)
+        # Detection imports a new list, but intentionally does not mark it as
+        # a manual edit. A later owner save must retain those detections too.
+        imported = [ManualCell("detected", 2, "mature", 8, 4, 3, a=1, b=1, c=1)]
+        right.editor.cells = imported
+        right.editor._store_sequence_editable_cells()
+        right.editor._mark_initializer_saved()
+        self.owner._store_sequence_editable_cells()
+        self.assertIs(self.owner.cells, imported)
+        self.assertIs(self.owner._working_cells_by_index[1], imported)
+        with patch.object(right.editor, "_resolve_pending_auto_result", return_value=False):
+            event = QtGui.QCloseEvent()
+            self.window.closeEvent(event)
+            self.assertFalse(event.isAccepted())
+            self.assertFalse(self.window._closed)
+            self.assertTrue(right.editor._review_session_attached)
+            with QtCore.QSignalBlocker(self.window.timeline):
+                self.window.timeline.setValue(2)
+            self.window.show_range(2)
+            self.assertEqual(self.window.timeline.value(), 0)
+            self.assertEqual([pane.frame_index for pane in self.window.panes], [0, 1])
+        right.editor.auto_process = SimpleNamespace(state=lambda: QtCore.QProcess.Running)
+        try:
+            self.window.show_range(2)
+            self.assertEqual([pane.frame_index for pane in self.window.panes], [0, 1])
+        finally:
+            right.editor.auto_process = None
+        left.prepare_frame(0, "Loading")
+        self.assertFalse(left.editor.isEnabled())
+        left.set_volume(self.owner._sequence_store.peek(0), self.owner._layer_scale(), (0, 10), 1)
+        self.assertTrue(left.editor.isEnabled())
+
+    def test_four_panes_use_full_controls_and_one_camera_group(self):
+        self.window = SynchronizedReviewWindow(self.owner, 4)
+        self.assertEqual(len(self.window.panes), 4)
+        for index, pane in enumerate(self.window.panes):
+            self.assertIsInstance(pane.editor, InitialStateBuilder)
+            self.assertEqual(pane.frame_index, index)
+            self.assertIsNotNone(pane.image)
+        pane = self.window.panes[2]
+        pane.editor.center_point_size.setValue(7)
+        pane.editor.ellipsoid_opacity.setValue(.44)
+        self.assertTrue(np.all(pane.centers.size == pane.editor._diagnostic_center_marker_size()))
+        shells = [layer for layer in pane.viewer.layers if hasattr(layer, "_studio_contour_geometry")]
+        self.assertTrue(shells, [layer.name for layer in pane.viewer.layers])
+        self.assertTrue(any(abs(layer.opacity - .44) < 1e-5 for layer in shells))
+        self.window.panes[3].viewer.camera.zoom = 3.5
+        self.assertEqual([pane.viewer.camera.zoom for pane in self.window.panes], [3.5] * 4)
+        self.window.toggle_pane(self.window.panes[2])
+        self.assertIs(self.window._expanded, self.window.panes[2])
+        self.window.restore_grid()
+        self.assertIsNone(self.window._expanded)

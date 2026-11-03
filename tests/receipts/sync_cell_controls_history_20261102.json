@@ -1,0 +1,262 @@
+{
+  "schema": "sync_cell_controls_history_v1",
+  "date_local": "2026-11-02",
+  "status": "installed",
+  "baseline": "31c9b1b6597fbff935ed6ab3158cbf1511e4e2d3",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "package_mode": "local; requires shared T9 Python and repository algorithms",
+  "install_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_sync_cells_local_install_8b158615/install_receipt.json",
+  "features": [
+    "2 and 4 synchronized views reuse full Initializer controls and editor with shared session, undo, recovery and save ownership",
+    "Lineage Creator uses same editor controls; source button effects preserved",
+    "Compact decimal display numbers retain family colors; child number points to immediate mother; scientific IDs unchanged",
+    "History cycles off, trajectories, all earlier dashed ellipsoids; Control or Command plus Option plus P; scoped to active viewer",
+    "Initializer, synchronized views, Lineage Creator, Algorithm Monitor and standalone viewer share numbers and history controls"
+  ],
+  "checks": {
+    "distinct_focused_tests_passed": 45,
+    "new_tests_passed": 32,
+    "existing_related_tests_passed": 13,
+    "candidate_runtime": "passed",
+    "candidate_gui_offscreen": "passed",
+    "installed_runtime": "passed",
+    "installed_gui_offscreen": "passed",
+    "installed_changed_source_hashes_match": true,
+    "original_paint_helpers_match_baseline": true,
+    "only_one_installed_app": true,
+    "candidate_app_removed": true
+  },
+  "test_files": [
+    {
+      "file": "tests/test_cell_history.py",
+      "sha256": "3e4e5011b25387e4ffca0c5d5519c62ed396e4ab4d4c120f4330ec61ed3c6c1c"
+    },
+    {
+      "file": "tests/test_cell_identity.py",
+      "sha256": "1d50a2fec38660e6f8e1e18ed70c18ecd855fdce435a9ff1229253d45e1aa5a0"
+    },
+    {
+      "file": "tests/test_cell_view_tools.py",
+      "sha256": "51053ef8e7dbcf5acc18febb608c28444b68a4a616e08e76383e5af86dab3c39"
+    },
+    {
+      "file": "tests/test_history_entry_points.py",
+      "sha256": "bed86a51b323afc7727039291060c5395c71857dca09c95df67283e8c47801a2"
+    },
+    {
+      "file": "tests/test_synced_workspace_parity.py",
+      "sha256": "554a910e6b9ad617dcadc506e02fe1132326080996a6df431b87910b0f705712"
+    }
+  ],
+  "installed_changed_source_sha256": {
+    "src/celluniverse_napari_app/core/io.py": "f11a3dc76a150adb0a3d232d8f0bc7a0e85739cc325e517a1e9e09ce5d72430c",
+    "src/celluniverse_napari_app/core/viewer.py": "727b614a679e2df547a5e7ba74e2701f482ed04d3944e71a0c52a23dc2b6c810",
+    "src/celluniverse_napari_app/diagnostics/algorithm_monitor.py": "847f5c355af29d1e9a8e48d5a093532e819bb934fcc94e4a38a29acd4d8f4640",
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "95d52079760b7a5379065bbf8ca16ce8168a519ff19552431e4c5579bbc5655c",
+    "src/celluniverse_napari_app/editor/synced_review.py": "5851bae82e114946bb923ac644985f58d655b658535aecd598e0f93968a1a6c2",
+    "src/celluniverse_napari_app/ui/README.md": "910b531dc9a27846dc826f2ff747568d57cf8914bf5c42792b1774a57604ebdb",
+    "src/celluniverse_napari_app/editor/synced_workspace.py": "9c627c77b20645f482cc8d441a487d36029516a6b0fa8ee54165cfe903f8518c",
+    "src/celluniverse_napari_app/tracking/cell_identity.py": "84ba9f7bc788a2d857c9f698fd7c67d19e85486f3f6a4e2916abf2df70efe556",
+    "src/celluniverse_napari_app/ui/cell_history.py": "26c76a6d4d7413980e4c4d02d95d81a2989995bb6d5e46efb22509bf05eedea6",
+    "src/celluniverse_napari_app/ui/cell_numbers.py": "ac087768c5bff0cfd92da38fb997d66d854d21ae1b5950117be2f0e43297f347",
+    "src/celluniverse_napari_app/ui/cell_view_tools.py": "0f198dcef7e2e6d0ffdea60cf349b2a34ed845393750bfa9e5fea3e28a39e440"
+  },
+  "preserved_effects_sha256": {
+    "src/celluniverse_napari_app/ui/liquid_glass.py": "a4bc5aaf23cb42085cd115573b6e4eebed5110cd93e2cd2eab3a58afef2d7c65",
+    "src/celluniverse_napari_app/ui/holographic_toggle.py": "9a75fd12fbac10ae3e3dfca55f75fbdb18abee574c6cce758cf6dc438fe1189f",
+    "src/celluniverse_napari_app/ui/sculpted_buttons.py": "ac50d50be27e1a2c12cd175e3cf61efd9f7b398e1f2e73b1dfc3e55f304e1a46",
+    "src/celluniverse_napari_app/ui/sequence_controls.py": "95320585693592b90e934f0ac743d3e7ec86c8e49cb59a76e954a90f4ad13baa",
+    "src/celluniverse_napari_app/ui/value_controls.py": "4062fa9cbc2f2191c7a8244c21fc8526095ff22b39c5f0b903d796e99a011215",
+    "src/celluniverse_napari_app/ui/viewer_controls.py": "b662372e30e698c1254ecbafa436942d3564ab2d4b3a5425f51adb56334756a9",
+    "src/celluniverse_napari_app/ui/save_dialog_glass.py": "2eadf7b7f5feb5f7f6f6669376c98aae3108f872be9b8bffa00e7a00cf5c8d24"
+  },
+  "timing": {
+    "unit_and_integration_wall_union_seconds_approx": 280.1,
+    "test_wall_union_including_candidate_and_installed_probes_seconds_approx": 319.05,
+    "build_wall_including_probes_seconds": 100.91,
+    "compile_package_and_sign_excluding_probes_seconds_approx": 85.17,
+    "install_wall_including_probes_seconds": 31.83,
+    "method": "Union of wall intervals; includes failed attempts, excludes idle and editing time. Initial identity interval bounded approximately. Probe durations estimated from fresh log birthtime to last write; do not add build totals to test totals.",
+    "test_intervals": [
+      {
+        "start": 1793682682.9613519,
+        "end": 1793682685.604836,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_cell_view_validation/tools_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793682800.6968372,
+        "end": 1793682808.7075179,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_cell_view_validation/tools_retry_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793683243.221623,
+        "end": 1793683249.211673,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_cell_view_validation/identity_sources_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793683484.136514,
+        "end": 1793683489.649535,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_cell_view_validation/lifetime_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793682660.414803,
+        "end": 1793682666.48273,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_cell_identity_validation/overlay_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793683231.244145,
+        "end": 1793683231.453204,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_cell_identity_validation/serial_guard_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793682509.239887,
+        "end": 1793682509.877998,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_history_validation/timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793682851.428087,
+        "end": 1793682853.7113101,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_history_validation/entry_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793683018.230152,
+        "end": 1793683021.0999238,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_history_validation/partial_csv_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793683463.8474061,
+        "end": 1793683464.426323,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_history_validation/review_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793683833.700407,
+        "end": 1793683835.1965241,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_history_validation/primary_parser_timing.json",
+        "estimated": false
+      },
+      {
+        "start": 1793682681.256,
+        "end": 1793682689.846,
+        "evidence": "sync_controls command completion records; run 1",
+        "estimated": false
+      },
+      {
+        "start": 1793682726.878,
+        "end": 1793682734.705,
+        "evidence": "sync_controls command completion records; run 2",
+        "estimated": false
+      },
+      {
+        "start": 1793682772.316,
+        "end": 1793682797.52,
+        "evidence": "sync_controls command completion records; run 3",
+        "estimated": false
+      },
+      {
+        "start": 1793682939.819,
+        "end": 1793682960.874,
+        "evidence": "sync_controls command completion records; run 4",
+        "estimated": false
+      },
+      {
+        "start": 1793683166.196,
+        "end": 1793683171.781,
+        "evidence": "sync_controls command completion records; run 5",
+        "estimated": false
+      },
+      {
+        "start": 1793683210.235,
+        "end": 1793683222.376,
+        "evidence": "sync_controls command completion records; run 6",
+        "estimated": false
+      },
+      {
+        "start": 1793683310.098,
+        "end": 1793683344.67,
+        "evidence": "sync_controls command completion records; run 7",
+        "estimated": false
+      },
+      {
+        "start": 1793683450.241,
+        "end": 1793683469.737,
+        "evidence": "sync_controls command completion records; run 8",
+        "estimated": false
+      },
+      {
+        "start": 1793683621.112,
+        "end": 1793683666.004,
+        "evidence": "sync_controls command completion records; run 9",
+        "estimated": false
+      },
+      {
+        "start": 1793683972.272,
+        "end": 1793683999.481,
+        "evidence": "sync_controls command completion records; run 10",
+        "estimated": false
+      },
+      {
+        "start": 1793684076.694,
+        "end": 1793684098.6,
+        "evidence": "sync_controls command completion records; run 11",
+        "estimated": false
+      },
+      {
+        "start": 1793684153.557,
+        "end": 1793684167.497,
+        "evidence": "sync_controls command completion records; run 12",
+        "estimated": false
+      },
+      {
+        "start": 1793682588.77,
+        "end": 1793682593.38,
+        "evidence": "initial identity setup attempt; filesystem and tool duration containing interval",
+        "estimated": true
+      }
+    ],
+    "probe_intervals": [
+      {
+        "start": 1793684350.78,
+        "end": 1793684354.64,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_sync_cells_local/checked_runtime.log",
+        "estimated": true
+      },
+      {
+        "start": 1793684354.65,
+        "end": 1793684366.53,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261102_sync_cells_local/checked_gui.log",
+        "estimated": true
+      },
+      {
+        "start": 1793684490.91,
+        "end": 1793684496.6,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_sync_cells_local_install_8b158615/checked_runtime.log",
+        "estimated": true
+      },
+      {
+        "start": 1793684496.6,
+        "end": 1793684514.12,
+        "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261102_sync_cells_local_install_8b158615/checked_gui.log",
+        "estimated": true
+      }
+    ]
+  },
+  "limitations": [
+    "Qt controls and napari models verified with minimal test canvas; real desktop GPU rendering and screenshot comparison not verified. Computer Use denied access to Studio.",
+    "Offscreen GL attempts failed at environment setup; final parity tests use actual controls and ViewerModel without real GL.",
+    "Display numbers stable within session and deterministic for same complete dataset; a different partial dataset may allocate different display numbers.",
+    "Trajectories require explicit tracking identity or parent links; no guessed correspondence for unrelated frame local serials. Only loaded earlier observations are shown.",
+    "Tests use synthetic data, not algorithm inference on a real dataset."
+  ],
+  "cleanup": "Installer removed candidate app, inactive native and temporary build caches after verifying replacement; archived previous source in Build_History. Scientific cpp_tmp evidence preserved.",
+  "git": "Not committed or pushed. Main CellUniverse GT edits existed before this task and were not changed."
+}
