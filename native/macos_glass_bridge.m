@@ -1,9 +1,38 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
 
 // Keep the Cocoa implementation behind a C ABI so the packaged Qt/Python
 // application can use native macOS glass without depending on PyObjC.
+
+// Prepared once off the main thread, shared by all loader layers (~58 MB).
+static NSArray *CGSLoaderImages;
+__attribute__((visibility("default")))
+int CGSPrepareLoaderFrames(const unsigned char *bytes, size_t size) {
+    @autoreleasepool {
+        NSMutableArray *frames = [NSMutableArray array];
+        size_t offset = 0;
+        while (offset + 4 <= size) {
+            uint32_t length = 0; memcpy(&length, bytes + offset, 4); offset += 4;
+            length = CFSwapInt32LittleToHost(length);
+            if (length == 0 || length > size - offset) return 0;
+            NSData *data = [NSData dataWithBytes:bytes + offset length:length]; offset += length;
+            CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+            if (!source) return 0;
+            NSDictionary *options = @{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                (id)kCGImageSourceThumbnailMaxPixelSize:@200,
+                (id)kCGImageSourceShouldCacheImmediately:@YES};
+            CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+            CFRelease(source);
+            if (!image) return 0;
+            [frames addObject:(__bridge id)image]; CGImageRelease(image);
+        }
+        if (offset != size || frames.count != 360) return 0;
+        @synchronized (NSProcessInfo.processInfo) { CGSLoaderImages = [frames copy]; }
+        return (int)frames.count;
+    }
+}
 
 static void *CGSGlassAttachmentKey = &CGSGlassAttachmentKey;
 static void *CGSGlassRegionPlaneKey = &CGSGlassRegionPlaneKey;
@@ -59,6 +88,9 @@ static CGSNativeGlassPlane *CGSRegionPlaneForHost(NSView *host) {
 @property(nonatomic, strong) NSView *glass;
 @property(nonatomic, strong) NSTextField *label;
 @property(nonatomic, strong) NSImageView *symbol;
+@property(nonatomic, strong) CALayer *loaderOrb;
+@property(nonatomic, strong) CALayer *loaderTrack;
+@property(nonatomic, strong) CALayer *loaderFill;
 @end
 
 @implementation CGSNativeGlassRegion
@@ -882,6 +914,52 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 CGFloat textX = labeledSymbol ? 35. : 5.;
                 region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
                 if (tooltip) region.label.frame = NSInsetRect(region.bounds, 7., 5.);
+                if ([role isEqualToString:@"loader"]) {
+                    region.alphaValue = 1.;
+                    NSArray *frames;
+                    @synchronized (NSProcessInfo.processInfo) { frames = CGSLoaderImages; }
+                    if (!frames.count) return 0;
+                    [CATransaction begin]; [CATransaction setDisableActions:YES];
+                    if (!region.loaderOrb) {
+                        region.loaderOrb = [CALayer layer];
+                        region.loaderTrack = [CALayer layer];
+                        region.loaderFill = [CALayer layer];
+                        [region.layer addSublayer:region.loaderOrb];
+                        [region.layer addSublayer:region.loaderTrack];
+                        [region.loaderTrack addSublayer:region.loaderFill];
+                        region.loaderOrb.contentsGravity = kCAGravityResizeAspect;
+                        region.loaderOrb.contents = frames.firstObject;
+                        CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:@"contents"];
+                        animation.values = frames; animation.duration = 6.;
+                        animation.calculationMode = kCAAnimationDiscrete;
+                        animation.repeatCount = HUGE_VALF;
+                        [region.loaderOrb addAnimation:animation forKey:@"orb"];
+                    }
+                    CGFloat orb = fmin([config[@"orbSize"] doubleValue], height-36.);
+                    region.loaderOrb.frame = CGRectMake((width-orb)/2., 0., orb, orb);
+                    region.loaderTrack.frame = CGRectMake(12.,height-15.,fmax(1.,width-24.),5.);
+                    region.loaderTrack.backgroundColor = [NSColor colorWithWhite:dark ? 1. : 0. alpha:.14].CGColor;
+                    region.loaderTrack.cornerRadius = 2.5;
+                    region.loaderTrack.masksToBounds = YES;
+                    double fraction = [config[@"fraction"] doubleValue];
+                    CGFloat trackWidth = region.loaderTrack.bounds.size.width;
+                    region.loaderFill.backgroundColor = [NSColor colorWithSRGBRed:1. green:.28 blue:.43 alpha:1.].CGColor;
+                    region.loaderFill.cornerRadius = 2.5;
+                    region.loaderFill.frame = CGRectMake(0.,0.,trackWidth*(fraction < 0 ? .24 : fmax(0.,fmin(1.,fraction))),5.);
+                    if (fraction < 0) {
+                        CABasicAnimation *oldBusy = (id)[region.loaderFill animationForKey:@"busy"];
+                        if (!oldBusy || fabs([oldBusy.toValue doubleValue]-trackWidth*.76) > .1) {
+                            CABasicAnimation *busy = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+                            busy.fromValue = @0; busy.toValue = @(trackWidth*.76);
+                            busy.duration = 1.; busy.autoreverses = YES; busy.repeatCount = HUGE_VALF;
+                            busy.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+                            [region.loaderFill addAnimation:busy forKey:@"busy"];
+                        }
+                    } else [region.loaderFill removeAnimationForKey:@"busy"];
+                    region.label.frame = NSMakeRect(5.,height-35.,width-10.,18.);
+                    glass.cornerRadius = 18.;
+                    [CATransaction commit];
+                }
                 return 2;
             }
         } @catch (NSException *exception) {

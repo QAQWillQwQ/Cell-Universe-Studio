@@ -750,7 +750,9 @@ class EditorReviewPane(QtWidgets.QWidget):
         return self.viewer.layers[MANUAL_CENTER_LAYER_NAME] if MANUAL_CENTER_LAYER_NAME in self.viewer.layers else None
 
     def set_loading(self, active):
+        self.editor._position_sequence_loading()
         self.loading_indicator.setBusy(bool(active))
+        self.loading_indicator.raise_()
 
     def prepare_frame(self, frame_index, text):
         self.set_loading(False)
@@ -1354,6 +1356,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         action = "continuation" if len(self.children) == 1 else "division" if self.children else "choose children"
         self.status.setText(f"Mother: {mother.name} (frame {self._frame_numbers_by_index[mother_frame]}) · "
                             f"{len(self.children)} child selections · {action}. Click Link selected cells to apply.")
+        record_event("sync_review_pick", frame=self._frame_numbers_by_index[frame],
+                     cell_index=index, mother=self.mother, children=list(self.children))
         self.refresh_cells()
 
     def selected_objects(self):

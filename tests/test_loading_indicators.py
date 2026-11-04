@@ -60,6 +60,18 @@ class LoadingIndicatorTests(unittest.TestCase):
             self.assertEqual((dialog.minimum(), dialog.maximum()), bounds)
             self.assertEqual((dialog._orb_bar.minimum(), dialog._orb_bar.maximum()), bounds)
 
+    def test_dialog_cpp_progress_updates_native_player_and_range(self):
+        dialog = self.keep(loading.OrbProgressDialog("Reading", "Cancel", 0, 10))
+        sync = Mock()
+        dialog._orb_bar._native_loader.synchronize = sync
+        dialog.setValue(4)
+        self.assertEqual(dialog._orb_bar.progress_fraction(), .4)
+        self.assertGreater(sync.call_count, 0)
+        sync.reset_mock()
+        dialog.setRange(0, 0)
+        sync.assert_called()
+        self.assertIsNone(dialog._orb_bar.progress_fraction())
+
     def test_nonzero_minimum_uses_actual_completed_fraction(self):
         bar = self.keep(loading.GlowProgressBar())
         bar.setRange(20, 40)

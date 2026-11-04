@@ -197,12 +197,31 @@ class GlowProgressBar(QtWidgets.QProgressBar):
         super().__init__(parent)
         self.setTextVisible(True)
         self._orb_size = orb_size
+        self._native_loader = None
         self.orb_widget = OrbWidget(self, size=orb_size) if with_orb else None
         self.setFixedHeight(orb_size + 36 if with_orb else 36)
         self.setMinimumWidth(100)
         self.setAccessibleName("Loading progress")
         visual_style_controller().styleChanged.connect(self._visual_style_changed)
         self._visual_style_changed()
+        if self.orb_widget is not None:
+            from .native_loader import NativeLoader
+            self._native_loader = NativeLoader(self)
+            # QProgressDialog changes its bar from C++, bypassing Python's
+            # setValue override. The Qt signal still carries real progress.
+            self.valueChanged.connect(self._sync_native_loader)
+
+    def _sync_native_loader(self):
+        if self._native_loader is not None:
+            self._native_loader.synchronize()
+
+    def setRange(self, minimum, maximum):
+        super().setRange(minimum, maximum)
+        self._sync_native_loader()
+
+    def setValue(self, value):
+        super().setValue(value)
+        self._sync_native_loader()
 
     def _visual_style_changed(self, *_args):
         fancy = fancy_effects_enabled()
@@ -219,6 +238,7 @@ class GlowProgressBar(QtWidgets.QProgressBar):
         """)
         _watch(self, fancy and self.isVisible())
         self.updateGeometry()
+        self._sync_native_loader()
         self.update()
 
     def sizeHint(self):
@@ -227,15 +247,18 @@ class GlowProgressBar(QtWidgets.QProgressBar):
     def showEvent(self, event):
         super().showEvent(event)
         _watch(self, True)
+        self._sync_native_loader()
 
     def hideEvent(self, event):
         _watch(self, False)
         super().hideEvent(event)
+        self._sync_native_loader()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self.orb_widget:
             self.orb_widget.move((self.width() - self.orb_widget.width()) // 2, 0)
+        self._sync_native_loader()
 
     def progress_fraction(self):
         if self.minimum() == self.maximum():
@@ -243,6 +266,8 @@ class GlowProgressBar(QtWidgets.QProgressBar):
         return max(0., min(1., (self.value() - self.minimum()) / (self.maximum() - self.minimum())))
 
     def paintEvent(self, event):
+        if self._native_loader is not None and self._native_loader.active:
+            return  # AppKit glass and Core Animation own every loader pixel.
         if not fancy_effects_enabled():
             super().paintEvent(event)
             return
@@ -331,6 +356,11 @@ class OrbProgressDialog(QtWidgets.QProgressDialog):
             label.setTextFormat(QtCore.Qt.PlainText)
             label.setWordWrap(True)
         visual_style_controller().styleChanged.connect(self._visual_style_changed)
+
+    def setRange(self, minimum, maximum):
+        super().setRange(minimum, maximum)
+        if hasattr(self, "_orb_bar"):
+            self._orb_bar._sync_native_loader()
 
     def _visual_style_changed(self, *_args):
         self._fit_contents()

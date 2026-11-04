@@ -67,13 +67,15 @@ class NativeGlassRegion(QtCore.QObject):
             watched = watched.parentWidget()
 
     def update(self, rect, *, text="", symbol="", color=None,
-               active=False, hovered=False, pressed=False):
+               active=False, hovered=False, pressed=False, details=None):
         self._rect = QtCore.QRectF(rect)
         self._shown = not self._rect.isEmpty()
         color = QtGui.QColor(color) if color is not None else self.widget.palette().color(QtGui.QPalette.Highlight)
         self._state = dict(text=str(text), symbol=str(symbol), role=self.role,
                            red=color.redF(), green=color.greenF(), blue=color.blueF(),
                            active=bool(active), hovered=bool(hovered), pressed=bool(pressed))
+        if details:
+            self._state.update(details)
         self._synchronize()
         return self._active
 

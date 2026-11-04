@@ -10877,7 +10877,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _position_sequence_loading(self) -> None:
         indicator = self.sequence_loading_indicator
-        indicator.move(12, max(0, self.viewer_host.height() - self.sequence_controls.height() - indicator.height() - 12))
+        indicator.move(max(0, (self.viewer_host.width() - indicator.width()) // 2),
+                       max(0, (self.viewer_host.height() - indicator.height()) // 2))
         indicator.raise_()
 
     def _sync_sequence_loading(self) -> None:

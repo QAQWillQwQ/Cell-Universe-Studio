@@ -97,7 +97,10 @@ class LoaderIntegrationTests(unittest.TestCase):
         self.assertFalse(pane._loading_timer.isActive())
 
     def test_hayes_completion_or_stale_result_cannot_hide_another_job(self):
-        window = HayesReplayWindow(viewer_factory=stub_renderer)
+        # Catalog refresh is now its own asynchronous loading job. These
+        # cases isolate TIFF and review jobs rather than scanning user files.
+        with patch.object(HayesReplayWindow, "refresh_catalog"):
+            window = HayesReplayWindow(viewer_factory=stub_renderer)
         self.addCleanup(self.dispose, window)
         window._generation.update(image=2, review=1)
         window._loading_jobs.update(image=2, review=1)
@@ -112,7 +115,10 @@ class LoaderIntegrationTests(unittest.TestCase):
         self.assertTrue(window.loading_indicator.isHidden())
 
     def test_hayes_return_to_cached_image_clears_obsolete_image_busy_state(self):
-        window = HayesReplayWindow(viewer_factory=stub_renderer)
+        # Catalog refresh is now its own asynchronous loading job. These
+        # cases isolate TIFF and review jobs rather than scanning user files.
+        with patch.object(HayesReplayWindow, "refresh_catalog"):
+            window = HayesReplayWindow(viewer_factory=stub_renderer)
         self.addCleanup(self.dispose, window)
         window._image_frame = 1
         window._requested_image_frame = 2

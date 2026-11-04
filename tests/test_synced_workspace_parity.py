@@ -191,6 +191,15 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                     patch.object(pane.editor, "_control_point_hit_index", return_value=0), \
                     patch.object(pane.editor, "_record_selected_cell_world_click"):
                 pane.editor._napari_auto_mouse_gate(pane.viewer, event)
+            # Vispy dispatches the native Points callback after the viewer press.
+            # The points array has just changed: point 0 is now a different cell.
+            from celluniverse_napari_app.editor.initial_state_tool import MANUAL_CENTER_LAYER_NAME
+            if MANUAL_CENTER_LAYER_NAME in pane.viewer.layers:
+                layer = pane.viewer.layers[MANUAL_CENTER_LAYER_NAME]
+                before = list(self.window.selected_objects())
+                layer.selected_data = set()
+                layer.selected_data = {0}
+                self.assertEqual(self.window.selected_objects(), before)
         self.assertEqual(self.window.selected_objects(), [(0, 0), (1, 0), (1, 1)])
         self.assertTrue(self.window.link_button.isEnabled())
         # Repeated click removes and re-adds only that daughter.
@@ -207,6 +216,19 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 self.assertEqual(cell.lineage_root_id, mother.lineage_root_id)
                 self.assertEqual(cell.lineage_color_rgb, mother.lineage_color_rgb)
         self.assertEqual({c.source_parent_id for c in frames[1]}, {mother.source_node_id})
+
+    def test_every_waiting_pane_has_a_centered_loader_after_resize(self):
+        self.window = SynchronizedReviewWindow(self.owner, 4)
+        for pane in self.window.panes:
+            pane.editor.viewer_host.resize(700, 500)
+            pane.set_loading(True)
+            host, loader = pane.editor.viewer_host, pane.loading_indicator
+            self.assertFalse(loader.isHidden())
+            self.assertLessEqual(abs(loader.geometry().center().x()-host.rect().center().x()), 1)
+            self.assertLessEqual(abs(loader.geometry().center().y()-host.rect().center().y()), 1)
+            self.assertIsNotNone(loader.progress_bar._native_loader)
+            pane.set_loading(False)
+            self.assertTrue(loader.isHidden())
 
     def test_owner_save_calibration_pending_results_and_stale_views(self):
         self.window = SynchronizedReviewWindow(self.owner, 2)

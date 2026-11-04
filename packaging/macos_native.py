@@ -93,7 +93,7 @@ def build_glass_bridge(root: Path, workspace: Path) -> Path:
     env = dict(os.environ, TMPDIR=str(temporary), CLANG_MODULE_CACHE_PATH=str(workspace / "clang_cache"))
     bridge = workspace / "libCellGenesisGlass.dylib"
     subprocess.run(["/usr/bin/clang", "-dynamiclib", "-fobjc-arc", "-mmacosx-version-min=26.0",
-                    "-framework", "AppKit", "-framework", "QuartzCore", "-Wl,-install_name,@rpath/libCellGenesisGlass.dylib",
+                    "-framework", "AppKit", "-framework", "QuartzCore", "-framework", "ImageIO", "-Wl,-install_name,@rpath/libCellGenesisGlass.dylib",
                     str(root / "native/macos_glass_bridge.m"), "-o", str(bridge)], env=env, check=True)
     return bridge
 

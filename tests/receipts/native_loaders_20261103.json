@@ -1,0 +1,120 @@
+{
+  "schema": "native_loaders_and_review_events_v1",
+  "baseline": "cb1a50ab89420d8dc42797d43a55f5760f3a85ad",
+  "status": "installed",
+  "changes": [
+    "Loader PNG preparation runs on one shared worker; original 360 frames played with CAKeyframeAnimation, not Qt repaint timers on supported macOS",
+    "NSGlassEffectView hosts each native loader above the existing GL canvas without new QWidget native children",
+    "Each waiting synchronized pane centers its own loader, including after resize; cached panes keep their image",
+    "Dialog C++ progress changes update native progress; unknown progress never reports a fake percentage",
+    "Synchronized review ignores trailing Points selected_data notifications after explicit mouse picks; those indices may refer to rebuilt center arrays",
+    "Diagnostic log records mother and daughter selections for real session follow-up"
+  ],
+  "audited_entry_points": [
+    "Dataset opening dialog",
+    "Gallery card and group preview",
+    "Initializer TIFF restore and GT cache",
+    "2 and 4 sync panes",
+    "ML detection progress",
+    "Algorithm Monitor",
+    "Hayes replay and saved WebGL viewer",
+    "Video export",
+    "Automatic lineage dialog",
+    "Sequence loading bar"
+  ],
+  "checks": {
+    "unique_focused_tests_passed": 35,
+    "native_structural": "passed against final candidate library; NSGlassEffectView, 360 original frames at 6 second cycle, busy and real progress, disabled host and hide",
+    "native_decode": {
+      "frames": 360,
+      "seconds": 0.8806577500000001
+    },
+    "candidate_runtime": "passed",
+    "candidate_gui_offscreen": "passed",
+    "standard_entry_runtime": "passed",
+    "installed_runtime": "passed",
+    "installed_gui_offscreen": "passed"
+  },
+  "limitations": [
+    "Computer Use denied access to Studio: Computer Use was not approved; no physical mouse click acceptance or screenshot comparison",
+    "Real display frame pacing was not measured; native checks verify material class and Core Animation configuration",
+    "Standard entry runtime test uses shared environment, not a new standalone distribution build"
+  ],
+  "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261103_loaders",
+  "cleanup": "Obsolete candidate Python archived with byte comparison; runnable copies and inactive build caches removed. Reproducible packed PNG stream removed. cpp_tmp reviewed; large unique evidence preserved.",
+  "timing": {
+    "native_timing": {
+      "start": 1793776956.75844,
+      "end": 1793776959.943582,
+      "exit": 0
+    },
+    "tests_timing": {
+      "start": 1793776916.88167,
+      "end": 1793776965.0872152,
+      "exit": -11
+    },
+    "loader_integrations_timing": {
+      "start": 1793777192.8917608,
+      "end": 1793777206.528206,
+      "exit": 1
+    },
+    "synced_workspace_parity_timing": {
+      "start": 1793777192.891901,
+      "end": 1793777246.381848,
+      "exit": 0
+    },
+    "integrations_final_timing": {
+      "start": 1793777484.81219,
+      "end": 1793777519.531831,
+      "exit": 0
+    },
+    "final_timing": {
+      "start": 1793777609.5118022,
+      "end": 1793777817.576726,
+      "exit": 0
+    },
+    "progress_signal_timing": {
+      "start": 1793777875.1582341,
+      "end": 1793777884.749223,
+      "exit": 0
+    },
+    "build_timing": {
+      "start": 1793777609.514956,
+      "end": 1793777942.1712692,
+      "exit": 1
+    },
+    "build_final_timing": {
+      "start": 1793778044.448801,
+      "end": 1793778131.6088011,
+      "exit": 0
+    },
+    "standalone_entry_timing": {
+      "start": 1793778265.144564,
+      "end": 1793778269.397491,
+      "exit": 0
+    },
+    "native_final_timing": {
+      "start": 1793778361.4941812,
+      "end": 1793778363.022618,
+      "exit": 0
+    },
+    "install_timing": {
+      "start": 1793778481.137007,
+      "end": 1793778511.180855,
+      "exit": 0
+    }
+  },
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261103_loaders_final_local_install_d3b6de62/install_receipt.json",
+  "installed_source_sha256": {
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "0c25fe7a4371f2599812af54d45fbc0ee3af1803453498f6400eee56537d2cd1",
+    "src/celluniverse_napari_app/editor/synced_review.py": "91acb2c924aa8d968c06d96b7969f69bbdfc1103e9635fe723467181bcea9dff",
+    "src/celluniverse_napari_app/editor/synced_workspace.py": "f3a3100f901207a1c53ea7fbbedbd61cea8f9e3e0a4a82a9fe40af0350b9ba68",
+    "src/celluniverse_napari_app/ui/loading_indicators.py": "faaaeba7e78171cbfbb1cf08fae6c9729d7166f668da2af21881dde5a32af4e8",
+    "src/celluniverse_napari_app/ui/native_glass.py": "10ad92b1033d7c31b3a45e7aaa4de547e236407b1dd782e6ad8c3ac9212113b9",
+    "src/celluniverse_napari_app/ui/native_loader.py": "62a9c5338b7f16b8e94ac69c2b0d4d003ac80c3e381dbb7bb96bff118bc2075d"
+  },
+  "one_installed_app": true,
+  "candidate_copies_removed": true,
+  "testing_wall_seconds_including_failed_attempts": 450.46
+}

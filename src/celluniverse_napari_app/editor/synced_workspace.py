@@ -196,6 +196,14 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         finally:
             self._review_refreshing = False
 
+    def _napari_cell_selection_changed(self, event=None):
+        # A native Points selection can arrive after our press callback has
+        # rebuilt the center layer (excluding the selected center). Its index
+        # then refers to another cell. Only the explicit press owns review picks.
+        if self._review_session_attached:
+            return
+        return super()._napari_cell_selection_changed(event)
+
     def _napari_auto_mouse_gate(self, viewer, event):
         # Review picks accumulate across panes. A selected cell's center is
         # also control point 0; the single editor's handle-first route swallowed
