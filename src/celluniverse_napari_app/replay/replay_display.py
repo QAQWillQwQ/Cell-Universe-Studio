@@ -216,7 +216,7 @@ class ReplayDisplay:
 
     def reset_colors(self):
         self.shell_color = self.center_color = None
-        for key, attribute, color in (("context", "edge_color", "#9b9bad"), ("tracked", "face_color", "#eeeeee")):
+        for key, attribute, color in (("context", "edge_color", "#5b9dff"), ("tracked", "face_color", "#b79bff")):
             if key in self.replay.layers:
                 setattr(self.replay.layers[key], attribute, color)
         # The next render restores semantic colors before applying appearance.
@@ -297,17 +297,24 @@ class ReplayDisplay:
         width = self.shell_width.value() / 100.
         ready = self.replay._requested_image_frame in (None, self.replay._image_frame)
         for key, layer in self.replay.layers.items():
-            if key in ("previous", "proposed", "accepted", "context", "gt_final", "gt_missing"):
+            if key in ("previous", "proposed", "accepted", "context", "final_output", "gt_final", "gt_missing"):
                 set_if_changed(layer, 'opacity', self.shell.value() / 100.)
                 set_if_changed(layer, 'edge_width', width)
                 visible = self.shell_on.isChecked() and len(layer.data) > 0
                 final_only = self.replay.review is not None and self.replay.show_final_review.isChecked() and not self.replay.show_trial_overlay.isChecked()
-                if key in ('previous', 'proposed', 'accepted') and final_only:
+                if key in ('proposed', 'accepted') and final_only:
                     visible = False
-                if key in ('context', 'gt_final', 'gt_missing'):
+                if key in ('context', 'final_output', 'gt_final', 'gt_missing'):
                     visible = visible and ready
                     final = self.replay.review is not None and self.replay.show_final_review.isChecked()
-                    visible = visible and (not final if key == 'context' else final)
+                    if key != 'context':
+                        visible = visible and (not final if key == 'final_output' else final)
+                if key == 'context':
+                    visible = visible and self.replay.show_input.isChecked()
+                elif key in ('final_output', 'gt_final') or (key == 'accepted' and getattr(self.replay, '_event_is_final', False)):
+                    visible = visible and self.replay.show_output.isChecked()
+                elif key == 'previous':
+                    visible = visible and self.replay.show_previous.isChecked()
                 set_if_changed(layer, 'visible', visible)
                 if self.shell_color and not self.replay.review:
                     from vispy.color import Color
@@ -316,6 +323,7 @@ class ReplayDisplay:
                 set_if_changed(layer, 'size', self.centers.value())
                 set_if_changed(layer, 'visible', self.centers_on.isChecked() and len(layer.data) > 0
                                and (ready or key != 'tracked')
+                               and (key != 'tracked' or self.replay.show_output.isChecked())
                                and not (key == 'centers' and self.replay.review is not None and self.replay.show_final_review.isChecked() and not self.replay.show_trial_overlay.isChecked()))
                 if self.center_color and not self.replay.review:
                     from vispy.color import Color

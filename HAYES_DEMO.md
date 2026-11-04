@@ -151,3 +151,35 @@ first, applies its frame and cell selection together, then draws the target once
 The view stays paused for inspection. Fast slider movements keep only the latest
 requested location. An older TIFF load cannot overwrite a newer selection.
 These changes affect replay only, not saved event order or inference results.
+
+## Diagnostics workspace
+
+The Diagnostics navigation tab hosts the saved algorithm replay. The Initializer's
+Open saved algorithm demo button opens that same page. Blue outlines show current
+Cell Lumen input, purple outlines show saved final output, and teal outlines show
+locally retained trial state. Gray previous-frame geometry is hidden by default.
+Input, final output and previous-frame overlays have separate visibility controls.
+GT assessment colors are a separate view: matching a center does not validate shape.
+
+Opening a replay searches the matching acquisition's annotation folder in a worker.
+Only lineage references covering every replay frame are eligible; predicted CSVs
+are excluded. The explicitly requested Pos1 NeedsReview file remains provisional,
+and its discrepancies require human confirmation. Each selected finding shows the
+matching criterion, available center distance, incoming lineage links and recorded
+final decision. This is posthoc comparison, never GT-guided inference.
+
+Decision-only archives display their scope and missing perturbation history above
+the viewer. They must not be interpreted as a reconstruction of unrecorded trials.
+Historical event ROI identity includes frame, cell and hypothesis; the fixed ROI
+consistency check still rejects changes within one cell's hypothesis.
+
+The Saved replays selector lists dataset, frame range, recording type and completion
+status. Selecting a row pauses playback before loading its manifest asynchronously.
+The central pointer catalog is
+`/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/Algorithm_Replays/catalog.json`
+(`CELL_UNIVERSE_REPLAY_CATALOG` can override it). Its schema is
+`celluniverse_replay_catalog_v1` with `entries` containing `manifest_path`, `dataset`,
+`frame_start`, `frame_end`, `replay_scope`, `status`, and optional `label`.
+Only this bounded index and the most recent 20 opened replays are listed; original
+event files are never duplicated. Refresh list reloads the catalog. A successful
+Run sequence opens its generated manifest and remembers it automatically.

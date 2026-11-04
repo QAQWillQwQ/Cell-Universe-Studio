@@ -26,7 +26,7 @@ from ..ui.loading_indicators import LoadingIndicator, OrbProgressDialog
 from ..ui.native_glass import prepare_canvas_overlay
 
 TRACE_SCHEMA = "celluniverse_hayes_demo_v1"
-ROLE_COLORS = {"previous": "#94a3b8", "proposed": "#42c9ea", "accepted": "#b79bff"}
+ROLE_COLORS = {"previous": "#94a3b8", "proposed": "#42c9ea", "accepted": "#54d7c2"}
 
 
 @dataclass(frozen=True)
@@ -193,7 +193,7 @@ class TraceIndex:
                                           str(event.get("cell_id", "")), terms.get("exact_full_roi") is True,
                                           str(event.get("hypothesis_id", "")), str(event.get("kind", ""))))
                 if isinstance(event.get("roi"), dict):
-                    key = (frame, event.get("hypothesis_id"))
+                    key = (frame, event.get("cell_id"), event.get("hypothesis_id"))
                     if key in hypothesis_rois and hypothesis_rois[key] != event["roi"]:
                         raise ValueError("A hypothesis changed its fixed ROI; cannot reconstruct its residual safely")
                     hypothesis_rois[key] = event["roi"]
@@ -449,10 +449,13 @@ class HayesReplayWindow(QtWidgets.QDialog):
     """
     def __init__(self, parent=None, context_provider: Callable[[], dict] | None = None,
                  command_builder: Callable[[HayesRunRequest], HayesCommand] | None = None,
-                 viewer_factory=None):
+                 viewer_factory=None, embedded=False):
         super().__init__(parent)
+        self._embedded = bool(embedded)
+        if embedded:
+            self.setWindowFlags(QtCore.Qt.Widget)
         self.setWindowTitle("Perturb & Residual Cost")
-        self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, not embedded)
         self.resize(1500, 950)
         self.context_provider = context_provider or (lambda: {})
         self.command_builder = command_builder
@@ -472,7 +475,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self._signals = _WorkerSignals(self)
         self._signals.ready.connect(self._worker_ready)
         self._signals.failed.connect(self._worker_failed)
-        self._generation = {"trace": 0, "image": 0, "residual": 0, "review": 0}
+        self._generation = {"trace": 0, "image": 0, "residual": 0, "review": 0, "reference": 0, "catalog": 0}
         self._pending_futures = {}
         self._loading_jobs = {}
         self._cancelled = threading.Event()
@@ -494,7 +497,9 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self._render_timer = QtCore.QTimer(self)
         self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self.render_event)
+        self._reference_note = ""
         self._build_ui(viewer_factory)
+        self.refresh_catalog()
         QtWidgets.QApplication.instance().aboutToQuit.connect(self.shutdown)
 
     def _build_ui(self, viewer_factory):
@@ -503,6 +508,11 @@ class HayesReplayWindow(QtWidgets.QDialog):
             "Replay the actual evaluated trials in order. Open a saved run to play it again without inference.")
         introduction.setWordWrap(True)
         layout.addWidget(introduction)
+        self.scope_notice = QtWidgets.QLabel()
+        self.scope_notice.setWordWrap(True)
+        self.scope_notice.setStyleSheet("color: #ffbf69; padding: 4px;")
+        self.scope_notice.hide()
+        layout.addWidget(self.scope_notice)
         files = QtWidgets.QHBoxLayout()
         self.run_button = QtWidgets.QPushButton("Run sequence...")
         self.run_button.clicked.connect(self.show_run_dialog)
@@ -519,6 +529,17 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.trace_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         files.addWidget(self.trace_label, 1)
         layout.addLayout(files)
+        library = QtWidgets.QHBoxLayout()
+        library.addWidget(QtWidgets.QLabel("Saved replays"))
+        self.replay_picker = QtWidgets.QComboBox()
+        self.replay_picker.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.replay_picker.addItem("Choose dataset, frames and recording type…", None)
+        self.replay_picker.activated.connect(self._catalog_selected)
+        library.addWidget(self.replay_picker, 1)
+        self.catalog_refresh = QtWidgets.QPushButton("Refresh list")
+        self.catalog_refresh.clicked.connect(self.refresh_catalog)
+        library.addWidget(self.catalog_refresh)
+        layout.addLayout(library)
         filters = QtWidgets.QHBoxLayout()
         self.frame_filter, self.cell_filter = QtWidgets.QComboBox(), QtWidgets.QComboBox()
         self.frame_filter.addItem("All frames", None)
@@ -538,6 +559,18 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.speed.valueChanged.connect(self._speed_changed)
         filters.addWidget(self.speed)
         layout.addLayout(filters)
+        layers_row = QtWidgets.QHBoxLayout()
+        self.show_input = QtWidgets.QCheckBox("Blue: Cell Lumen input")
+        self.show_input.setChecked(True)
+        self.show_output = QtWidgets.QCheckBox("Purple: final output")
+        self.show_output.setChecked(True)
+        self.show_previous = QtWidgets.QCheckBox("Gray: previous frame")
+        self.show_previous.setChecked(False)
+        for control in (self.show_input, self.show_output, self.show_previous):
+            control.toggled.connect(lambda: self.render_event())
+            layers_row.addWidget(control)
+        layers_row.addStretch()
+        layout.addLayout(layers_row)
         splitter = QtWidgets.QSplitter()
         if viewer_factory is None:
             from ..editor.synced_review import _create_viewer
@@ -555,7 +588,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.event_summary.setWordWrap(True)
         self.event_summary.setTextFormat(QtCore.Qt.PlainText)
         side_layout.addWidget(self.event_summary)
-        self.legend = QtWidgets.QLabel('<span style="color:#ff5263">Red: center unmatched</span> | <span style="color:#f472d0">Pink: center matched, lineage wrong</span><br><span style="color:#59dc91">Green: matched, no scored link error</span><br><span style="color:#94a3b8">Gray: previous frame, NOT GT</span><br><span style="color:#ffee45">Yellow: two-body trial</span> | <span style="color:#42c9ea">Cyan: trial</span><br><span style="color:#b79bff">Purple: retained, unverified</span> | <span style="color:#ffaf38">Orange: related trial or missing GT</span>')
+        self.legend = QtWidgets.QLabel('<span style="color:#ff5263">Red: center unmatched</span> | <span style="color:#f472d0">Pink: center matched, lineage wrong</span><br><span style="color:#59dc91">Green: matched, no scored link error</span><br><span style="color:#5b9dff">Blue: Cell Lumen input</span> | <span style="color:#b79bff">Purple: final output (unverified)</span><br><span style="color:#94a3b8">Gray: previous frame, NOT GT</span><br><span style="color:#ffee45">Yellow: two-body trial</span> | <span style="color:#42c9ea">Cyan: trial</span><br><span style="color:#54d7c2">Teal: retained local trial, not final</span> | <span style="color:#ffaf38">Orange: related trial or missing GT</span>')
         self.legend.setWordWrap(True)
         side_layout.addWidget(self.legend)
         tabs = QtWidgets.QTabWidget()
@@ -574,18 +607,18 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.review_status.setWordWrap(True)
         review_layout.addWidget(self.review_status)
         self.show_final_review = QtWidgets.QCheckBox("Show final algorithm output (GT assessed)")
-        self.show_final_review.setToolTip("Retrospective final output, separate from the current intermediate trial. Uncheck to see Cell Lumen input context.")
+        self.show_final_review.setToolTip("Color saved final output by reference comparison. Blue Cell Lumen input remains independently selectable.")
         self.show_final_review.toggled.connect(lambda: self.render_event())
         review_layout.addWidget(self.show_final_review)
         self.show_trial_overlay = QtWidgets.QCheckBox("Overlay previous frame and current trial")
-        self.show_trial_overlay.setToolTip("Off: final output only during GT review. Gray is previous algorithm geometry, never manual GT.")
+        self.show_trial_overlay.setToolTip("Off: hide intermediate trials during reference review. Previous-frame outlines have their own toggle; gray is never manual GT.")
         self.show_trial_overlay.toggled.connect(lambda: self.render_event())
         review_layout.addWidget(self.show_trial_overlay)
         self.error_list = QtWidgets.QListWidget()
         self.error_list.currentRowChanged.connect(self.select_finding)
         review_layout.addWidget(self.error_list, 1)
         jumps = QtWidgets.QHBoxLayout()
-        for label, callback in (("First error", self.first_error), ("Related trials", self.jump_trial), ("Final decision", self.jump_decision)):
+        for label, callback in (("First mismatch", self.first_error), ("Related trials", self.jump_trial), ("Final decision", self.jump_decision)):
             button = QtWidgets.QPushButton(label)
             button.clicked.connect(callback)
             jumps.addWidget(button)
@@ -593,7 +626,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.finding_text = QtWidgets.QLabel("GT is used only after inference. Orange marks a related hypothesis, not a proven causal perturbation.")
         self.finding_text.setWordWrap(True)
         review_layout.addWidget(self.finding_text)
-        tabs.addTab(self.review_tab, "GT errors")
+        tabs.addTab(self.review_tab, "Reference checks")
         cost_tab = QtWidgets.QWidget()
         cost_layout = QtWidgets.QVBoxLayout(cost_tab)
         self.cost_plot = CostHistoryPlot()
@@ -690,7 +723,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
 
     def _sync_loading_jobs(self):
         labels = {"trace": "Reading saved replay", "image": "Loading TIFF", "review": "Comparing GT",
-                  "residual": "Reconstructing pixel residual"}
+                  "residual": "Reconstructing pixel residual", "reference": "Finding dataset reference", "catalog": "Reading replay list"}
         self.loading_indicator.setRange(0, 0)
         self.loading_indicator.setLabelText(" · ".join(labels[kind] for kind in self._loading_jobs))
         self._position_loading()
@@ -743,6 +776,55 @@ class HayesReplayWindow(QtWidgets.QDialog):
                     pass
         future.add_done_callback(completed)
 
+    def refresh_catalog(self):
+        from .replay_catalog import catalog_path, read_catalog, RECENT_KEY
+        settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        try:
+            recents = json.loads(str(settings.value(RECENT_KEY, "[]")))
+            if not isinstance(recents, list):
+                recents = []
+        except (ValueError, TypeError):
+            recents = []
+        path = catalog_path()
+        self.replay_picker.setToolTip(str(path))
+        self._submit("catalog", lambda: read_catalog(path, recents))
+
+    def _catalog_selected(self, index):
+        path = self.replay_picker.itemData(index)
+        if path:
+            self.pause()
+            self.load_trace(Path(path))
+
+    def _install_catalog(self, result):
+        from .replay_catalog import entry_label
+        rows, note = result
+        selected = str(self.trace.path) if self.trace else None
+        self.replay_picker.blockSignals(True)
+        self.replay_picker.clear()
+        self.replay_picker.addItem("Choose dataset, frames and recording type…", None)
+        for row in rows:
+            self.replay_picker.addItem(entry_label(row), row['manifest_path'])
+            self.replay_picker.setItemData(self.replay_picker.count() - 1, row['manifest_path'], QtCore.Qt.ToolTipRole)
+        if selected:
+            self.replay_picker.setCurrentIndex(max(0, self.replay_picker.findData(selected)))
+        self.replay_picker.blockSignals(False)
+        if note:
+            self.replay_picker.setToolTip(note)
+
+    def _remember_replay(self, trace):
+        from .replay_catalog import RECENT_KEY, trace_entry
+        settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        try:
+            rows = json.loads(str(settings.value(RECENT_KEY, "[]")))
+            if not isinstance(rows, list):
+                rows = []
+        except (ValueError, TypeError):
+            rows = []
+        entry = trace_entry(trace)
+        rows = [entry] + [row for row in rows if isinstance(row, dict) and row.get('manifest_path') != entry['manifest_path']]
+        settings.setValue(RECENT_KEY, json.dumps(rows[:20]))
+        self.refresh_catalog()
+
     def choose_trace(self):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open recorded Hayes run", "",
                                                        "Replay manifest (manifest.json);;JSON (*.json)")
@@ -752,6 +834,9 @@ class HayesReplayWindow(QtWidgets.QDialog):
     def load_trace(self, path: Path):
         self.pause()
         self._cancelled.set()
+        for kind in ("reference", "review"):
+            self._generation[kind] += 1
+            self._finish_loading_job(kind)
         self._cancelled = threading.Event()
         cancelled = self._cancelled
         self.status.setText("Reading the saved event index...")
@@ -762,7 +847,17 @@ class HayesReplayWindow(QtWidgets.QDialog):
         if self._closed or generation != self._generation[kind]:
             return
         self._finish_loading_job(kind, generation)
-        if kind == "review":
+        if kind == "catalog":
+            self._install_catalog(result)
+        elif kind == "reference":
+            if result is not None:
+                path, note = result
+                self._reference_note = note
+                self.log.appendPlainText(f"Automatic reference: {path}\n{note}")
+                self.load_gt(path)
+            else:
+                self.review_status.setText("No matching lineage reference found. Choose a GT CSV to compare.")
+        elif kind == "review":
             self.review = result
             self.review_mode_changed()
         elif kind == "trace":
@@ -802,10 +897,18 @@ class HayesReplayWindow(QtWidgets.QDialog):
 
     def _install_trace(self, trace):
         self.trace = trace
+        self._remember_replay(trace)
+        limitation = trace.manifest.get("limitation", "")
+        if trace.manifest.get("replay_scope") == "recorded_final_decisions_only":
+            limitation = limitation or "Final decisions only. Original perturbation history was not recorded."
+        self.scope_notice.setText(str(limitation))
+        self.scope_notice.setVisible(bool(limitation))
         self._geometry_keys.clear()
         self._gt_geometry_key = None
         self.review = None
         self._generation["review"] += 1
+        self._generation["reference"] += 1
+        self._reference_note = ""
         self._finish_loading_job("review")
         self.error_list.clear()
         self.review_status.setText("No GT loaded. No cell is marked correct or wrong.")
@@ -827,7 +930,8 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.log.appendPlainText(f"Opened {len(trace.events)} recorded events, status={trace.manifest.get('status')}")
         self.log.appendPlainText("Event SHA256 verified against manifest." if trace.manifest.get("events_sha256") else
                                  "No event hash supplied; this replay has not been integrity verified.")
-        self.status.setText("Click a center to select its tracked cell. Purple means algorithm retained, not GT verified.")
+        self.status.setText("Click a center to select its tracked cell. Purple is saved final output; teal is local retained state. Neither means GT verified.")
+        loaded_reference = False
         review_path = trace.path.parent / "evaluation" / "evaluation.json"
         if review_path.is_file():
             try:
@@ -835,8 +939,13 @@ class HayesReplayWindow(QtWidgets.QDialog):
                 gt = Path(saved["gt_path"])
                 if saved.get("prediction_sha256") == trace.manifest.get("lineage_sha256") and gt.is_file() and file_sha256(gt) == saved.get("gt_sha256"):
                     self.load_gt(gt)
+                    loaded_reference = True
             except (ValueError, KeyError, OSError):
                 self.review_status.setText("Saved GT reference unavailable. Choose a GT CSV to compare.")
+
+        if not loaded_reference:
+            from .replay_reference import discover_reference
+            self._submit("reference", lambda: discover_reference(trace))
 
     def choose_gt(self):
         if not self.trace:
@@ -844,10 +953,16 @@ class HayesReplayWindow(QtWidgets.QDialog):
             return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Compare recorded output with lineage GT", "", "Studio lineage CSV (*.csv)")
         if path:
+            self._reference_note = ""
             self.load_gt(Path(path))
 
     def load_gt(self, path):
+        # Explicit selection wins over discovery already running in a worker.
+        self._generation["reference"] += 1
+        self._finish_loading_job("reference")
         trace = self.trace
+        if "needsreview" in Path(path).name.lower():
+            self._reference_note = "Provisional reference (NeedsReview): discrepancies require manual confirmation."
         self.review_status.setText("Comparing saved predictions with GT; inference is unchanged...")
         self._submit("review", lambda: GTReview(trace, path))
 
@@ -858,7 +973,9 @@ class HayesReplayWindow(QtWidgets.QDialog):
         totals = self.review.results[self.review.mode]['totals']
         first = self.review.findings[0].frame if self.review.findings else None
         self.review_status.setText(f"All {len(self.trace.frames)} frames: {totals['matched']} matched | {totals['missing']} missing | {totals['extra']} extra\n"
-                                   f"First observed error: {'frame ' + str(first) if first is not None else 'none under this criterion'}. Unknown objects excluded.")
+                                   f"First reference mismatch: {'frame ' + str(first) if first is not None else 'none under this criterion'}. Unknown objects excluded.")
+        if self._reference_note:
+            self.review_status.setText(self.review_status.text() + "\n" + self._reference_note)
         self.review_status.setToolTip(f"GT: {self.review.gt_path}\nSHA256: {self.review.gt_hash}\nCenter and explicit link checks only; shape accuracy is not verified.")
         self.error_list.blockSignals(True)
         self.error_list.clear()
@@ -873,7 +990,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
     def first_error(self):
         self.pause()
         if not self.review or not self.review.findings:
-            self.status.setText("Load lineage GT to locate the first observed error.")
+            self.status.setText("No reference mismatch under the selected criterion." if self.review else "Choose a lineage reference to locate its first discrepancy.")
             return
         self.error_list.blockSignals(True)
         self.error_list.setCurrentRow(0)
@@ -895,7 +1012,27 @@ class HayesReplayWindow(QtWidgets.QDialog):
         later = self.review.descendants(finding)
         native = self.review.baseline.get(finding.frame, {}).get(self.review.mode)
         baseline = (f"\nCell Lumen input: {native['missing']} missing, {native['extra']} extra in this frame." if native else '')
-        self.finding_text.setText(finding.explanation + baseline +
+        result = next((row for row in self.review.results[self.review.mode]['frames']
+                       if row['frame'] == finding.frame), {})
+        evidence = (f"Frame {finding.frame}: {len(result.get('pairs', []))} matched, "
+                    f"{len(result.get('missing_gt', []))} missing, {len(result.get('extra_predictions', []))} extra.\n")
+        pair = self.review.matched.get((finding.frame, finding.cell))
+        if pair:
+            evidence += f"Center distance: {pair['center_distance']:.3f} calibrated units; GT ellipsoid radius ratio: {pair['ellipsoid_rho']:.3f}.\n"
+        evidence += f"Matching criterion: {self.review_mode.currentText()}.\n"
+        incoming = [edge for edge in self.review.edges if edge[1] == (finding.frame, finding.cell)]
+        if incoming:
+            evidence += "Predicted incoming: " + "; ".join(
+                f"f{edge[0][0]} {edge[0][1]} ({edge[2]})" for edge in sorted(incoming)) + "\n"
+        gt_id = pair['gt']['cell_id'] if pair else finding.gt_cell
+        if gt_id:
+            expected = [edge for edge in self.review.gt_edges if edge[1] == (finding.frame, gt_id)]
+            evidence += "Reference incoming: " + ("; ".join(
+                f"f{edge[0][0]} {edge[0][1]} ({edge[2]})" for edge in sorted(expected)) or "none annotated") + "\n"
+        if finding.event_index is not None:
+            recorded = self.trace.event(finding.event_index)
+            evidence += f"Final decision event {recorded['seq']}: {recorded.get('reason', 'No reason recorded')}\n"
+        self.finding_text.setText(evidence + finding.explanation + baseline +
             f"\nLater errors on this predicted branch: {len(later)}. Shared ancestry is evidence of a possible cascade, not proof of cause." +
             ("\n" + "; ".join(f"f{f.frame} {f.cell}: {f.title}" for f in later[:4]) if later else '') +
             "\nRed means unmatched center. Pink means matched center with wrong lineage. Neither is a shape overlap test. Gray is previous algorithm geometry, not GT.")
@@ -945,7 +1082,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
                 if key in self.layers:
                     self.layers[key].visible = False
             if 'tracked' in self.layers and self.review:
-                set_if_changed(self.layers['tracked'], 'face_color', (238/255, 238/255, 238/255, 1.))
+                set_if_changed(self.layers['tracked'], 'face_color', (183/255, 155/255, 1., 1.))
             return
         key = (id(self.review), self.review.mode, frame)
         if self._gt_geometry_key == key:
@@ -1189,13 +1326,20 @@ class HayesReplayWindow(QtWidgets.QDialog):
             self.log.appendPlainText(self.status.text())
 
     def _draw_event(self, event):
+        self._event_is_final = (event.get("kind") in ("decision", "initialization", "birth")
+                                and event.get("decision") == "accepted")
+        has_final_frame = self._event_is_final and event['frame'] in self.trace.lineage_frames
         centers, ids, colors = [], [], []
         for role, color in ROLE_COLORS.items():
-            if self.review:
+            if self.review and role != "accepted":
                 color = self.review.event_color(event, role)
             elif role == "proposed" and len(event.get(role, [])) == 2:
                 color = COLORS['division']
             geometries = event.get(role, [])
+            if has_final_frame and role in ("proposed", "accepted"):
+                geometries = []  # Saved final output already draws these states once.
+            elif self._event_is_final and role == "accepted":
+                color = COLORS['unverified']  # Preserve a recorded final state if lineage is absent.
             geometry_key = tuple((tuple(g['center_xyz']), tuple(tuple(row) for row in g['shape_matrix']))
                                  for g in geometries)
             changed = role not in self.layers or self._geometry_keys.get(role) != geometry_key
@@ -1210,9 +1354,15 @@ class HayesReplayWindow(QtWidgets.QDialog):
             elif changed:
                 self.layers[role].data = rings
             self._geometry_keys[role] = geometry_key
+            if role == "accepted":
+                self.layers[role].name = "Recorded final state" if self._event_is_final else "Retained local state"
             set_if_changed(self.layers[role], 'scale', self.trace.scale_zyx)
             set_if_changed(self.layers[role], 'edge_color', QtGui.QColor(color).getRgbF())
             for geometry in geometries:
+                if role == "previous" and not self.show_previous.isChecked():
+                    continue
+                if role == "accepted" and self._event_is_final and not self.show_output.isChecked():
+                    continue
                 centers.append(geometry["center_xyz"][::-1])
                 ids.append(str(geometry.get("cell_id")) if not (str(geometry.get("cell_id", "")).startswith("d") and str(geometry.get("cell_id", ""))[1:2].isdigit()) else str(event.get("cell_id", geometry.get("cell_id", ""))))
                 colors.append(color)
@@ -1233,9 +1383,16 @@ class HayesReplayWindow(QtWidgets.QDialog):
                 set_if_changed(layer, 'face_color', [QtGui.QColor(c).getRgbF() for c in colors])
         self.refresh_gt_layers(event["frame"])
         self.display.apply_overlays()
-        # Napari only dispatches point picking to the active layer.
+        self._activate_pick_layer()
+
+    def _activate_pick_layer(self):
+        # Final decisions have no duplicate event points; select saved final centers.
         if hasattr(self.viewer.layers, "selection"):
-            self.viewer.layers.selection.active = layer
+            for key in ("centers", "tracked"):
+                layer = self.layers.get(key)
+                if layer is not None and layer.visible and len(layer.data):
+                    self.viewer.layers.selection.active = layer
+                    return
 
     def _ensure_image(self, frame):
         if frame == self._image_frame:
@@ -1256,7 +1413,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
             return
         self._requested_image_frame = frame
         # A new geometry must never be shown over the previous frame's image.
-        for name in ("raw", "context", "tracked", "gt_final", "gt_missing"):
+        for name in ("raw", "context", "final_output", "tracked", "gt_final", "gt_missing"):
             if name in self.layers:
                 self.layers[name].visible = False
         trace, root = self.trace, self._image_root
@@ -1299,20 +1456,30 @@ class HayesReplayWindow(QtWidgets.QDialog):
         rings = [ring for geometry in context for ring in geometry_rings(geometry)]
         if "context" not in self.layers:
             self.layers["context"] = self.viewer.add_shapes(
-                rings, ndim=3, shape_type="path", edge_color="#9b9bad", edge_width=self.display.shell_width.value() / 100.,
+                rings, ndim=3, shape_type="path", edge_color="#5b9dff", edge_width=self.display.shell_width.value() / 100.,
                 face_color="transparent", scale=self.trace.scale_zyx, opacity=0.28,
-                name="Cell Lumen detections")
+                name="Cell Lumen input (blue)")
             self.layers["context"].editable = False
         else:
             self.layers["context"].data = rings
             self.layers["context"].scale = self.trace.scale_zyx
         self.layers["context"].visible = bool(rings)
         tracked = self.trace.lineage_frames.get(frame, [])
+        final_rings = [ring for cell in tracked for ring in geometry_rings(cell)]
+        if "final_output" not in self.layers:
+            self.layers["final_output"] = self.viewer.add_shapes(final_rings, ndim=3,
+                shape_type="path", edge_color="#b79bff", face_color="transparent",
+                edge_width=self.display.shell_width.value() / 100., scale=self.trace.scale_zyx,
+                name="Final algorithm output (purple, not GT)")
+            self.layers["final_output"].editable = False
+        else:
+            self.layers["final_output"].data = final_rings
+            self.layers["final_output"].scale = self.trace.scale_zyx
         points = np.asarray([cell["center_xyz"][::-1] for cell in tracked], dtype=float).reshape(-1, 3)
         self._tracked_ids = [str(cell["cell_id"]) for cell in tracked]
         if "tracked" not in self.layers:
             layer = self.viewer.add_points(points, name="Tracked cell centers", ndim=3, size=6,
-                                           face_color="#eeeeee", scale=self.trace.scale_zyx)
+                                           face_color="#b79bff", scale=self.trace.scale_zyx)
             layer.editable = False
             self.layers["tracked"] = layer
         else:
@@ -1326,8 +1493,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.refresh_gt_layers(frame)
         self.display.apply_overlays()
         self._sync_residual_button()
-        if "centers" in self.layers and hasattr(self.viewer.layers, "selection"):
-            self.viewer.layers.selection.active = self.layers["centers"]
+        self._activate_pick_layer()
         if not getattr(self, "_camera_fitted", False):
             self.viewer.reset_view()
             self._camera_fitted = True
@@ -1367,7 +1533,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         if not self._image_verified or self._image_frame != event["frame"]:
             self.status.setText("Load the original TIFF and verify its recorded hash before pixel inspection.")
             return
-        roi = event.get("roi") or self.trace.hypothesis_rois.get((event["frame"], event.get("hypothesis_id")))
+        roi = event.get("roi") or self.trace.hypothesis_rois.get((event["frame"], event.get("cell_id"), event.get("hypothesis_id")))
         if not roi:
             self.status.setText("This event has no recorded ROI; a pixel residual cannot be reconstructed.")
             return
@@ -1599,6 +1765,10 @@ class HayesReplayWindow(QtWidgets.QDialog):
         if self._closing_after_process:
             QtCore.QTimer.singleShot(0, self.close)
 
+    def hideEvent(self, event):
+        self.pause()
+        super().hideEvent(event)
+
     def closeEvent(self, event):
         if self.process is not None and self.process.state() != QtCore.QProcess.NotRunning:
             self._closing_after_process = True
@@ -1621,7 +1791,10 @@ class HayesReplayWindow(QtWidgets.QDialog):
         event.accept()
 
     def reject(self):
-        # Escape must follow the same cancellation path as the close button.
+        # Escape pauses an embedded page; it must not destroy its reusable viewer.
+        if self._embedded:
+            self.pause()
+            return
         self.close()
 
     def shutdown(self):

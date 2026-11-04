@@ -33,6 +33,7 @@ class GTReview:
         payload, frames, predictions, edges = metrics.read_predictions(lineage)
         gt, excluded = metrics.read_gt(gt_path, frames)
         gt_edges, issues = metrics.gt_graph(gt)
+        self.gt_edges = gt_edges
         self.results = metrics.evaluate(predictions, gt, frames, edges, gt_edges)
         if before != metrics.sha256(lineage) or gt_hash != metrics.sha256(gt_path):
             raise ValueError("Prediction or GT changed during comparison")

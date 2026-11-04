@@ -603,6 +603,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             "initializer": self._build_initializer_panel,
             "lineage_creator": self._build_lineage_creator_panel,
             "monitor": self._build_algorithm_monitor_panel,
+            "diagnostics": self._build_algorithm_diagnostics_panel,
             "video": VideoExportPanel,
         }
         self._add_page("home", HomePage(self.open_page, self.settings))
@@ -661,6 +662,22 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         page = DatasetGalleryPage(settings=self.settings)
         page.datasetRequested.connect(self._open_gallery_dataset)
         page.synchronizedDatasetRequested.connect(self._open_synchronized_gallery_dataset)
+        return page
+
+    def _build_algorithm_diagnostics_panel(self):
+        from ..replay.hayes_replay import HayesReplayWindow
+        from ..algorithms.hayes_integration import build_hayes_command
+        return HayesReplayWindow(parent=self, embedded=True,
+            context_provider=lambda: (self._existing_initializer()._hayes_demo_context()
+                if self._existing_initializer() is not None else {}),
+            command_builder=build_hayes_command)
+
+    def open_algorithm_diagnostics(self, *, saved=False):
+        page = self.open_page("diagnostics")
+        if saved:
+            page.choose_trace()
+        else:
+            page.show_run_dialog()
         return page
 
     def _build_algorithm_monitor_panel(self) -> QtWidgets.QWidget:
@@ -806,6 +823,12 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             return
         if lineage_index is not None:
             self.pages.widget(lineage_index).editor.close()
+        diagnostics_index = self.page_keys.get("diagnostics")
+        if diagnostics_index is not None:
+            diagnostics = self.pages.widget(diagnostics_index)
+            if hasattr(diagnostics, "shutdown"):
+                diagnostics.shutdown()
+                diagnostics.close()
         self._remove_top_navigation_glass()
         self._page_glass.remove_all()
         super().closeEvent(event)
@@ -1128,6 +1151,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             ("initializer", "Cell Initializer"),
             ("lineage_creator", "Lineage Creator"),
             ("monitor", "Algorithm Monitor"),
+            ("diagnostics", "Diagnostics"),
             ("video", "Video Export"),
         ]
         for key, label in nav_specs:

@@ -39,6 +39,29 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.window.deleteLater()
         self.app.processEvents()
 
+    def test_diagnostics_opens_as_embedded_page_and_reuses_navigation(self) -> None:
+        from celluniverse_napari_app.replay.hayes_replay import HayesReplayWindow
+        from celluniverse_napari_app.editor.initial_state_tool import _redirect_napari_appdirs_to_tmp
+        _redirect_napari_appdirs_to_tmp()
+        from napari.components import ViewerModel
+        with patch('celluniverse_napari_app.editor.synced_review._create_viewer',
+                   side_effect=lambda: (ViewerModel(ndisplay=3), QtWidgets.QWidget())):
+            page = self.window.open_page('diagnostics')
+        try:
+            self.assertIsInstance(page, HayesReplayWindow)
+            self.assertFalse(page.isWindow())
+            self.assertIn('diagnostics', self.window.nav_buttons)
+            self.assertIsInstance(page.context_provider(), dict)
+            with patch.object(page, 'choose_trace') as choose:
+                self.assertIs(self.window.open_algorithm_diagnostics(saved=True), page)
+                choose.assert_called_once()
+            page._playing = True
+            self.window.open_page('home')
+            self.app.processEvents()
+            self.assertFalse(page._playing)
+        finally:
+            page.close()
+
     def test_toolbar_groups_use_compact_explicit_spacing(self) -> None:
         self.assertIsNotNone(self.toolbar)
         self.assertEqual(self.navigation_area.layout().spacing(), 16)

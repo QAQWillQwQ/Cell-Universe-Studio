@@ -12248,6 +12248,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         }
 
     def open_hayes_demo(self, *, saved: bool = False) -> None:
+        host = self.window()
+        if hasattr(host, "open_algorithm_diagnostics"):
+            host.open_algorithm_diagnostics(saved=saved)
+            return
         from ..replay.hayes_replay import HayesReplayWindow
         from ..algorithms.hayes_integration import build_hayes_command
         window = getattr(self, '_hayes_replay_window', None)

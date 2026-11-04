@@ -79,6 +79,19 @@ class TraceTests(unittest.TestCase):
         self.assertIn('Change (after minus before): -1.15', description)
         self.assertIn('not a confirmed division', description)
 
+    def test_roi_identity_includes_cell_and_still_rejects_changed_cell_roi(self):
+        first, second = event(0), event(1, cell='cell_B')
+        first['roi'] = {'origin_xyz': [0, 0, 0]}
+        second['roi'] = {'origin_xyz': [5, 0, 0]}
+        data = self.folder / 'events.jsonl'
+        data.write_text(''.join(json.dumps(e) + '\n' for e in (first, second)))
+        trace = TraceIndex.load(self.path)
+        self.assertEqual(len(trace.hypothesis_rois), 2)
+        second['cell_id'] = first['cell_id']
+        data.write_text(''.join(json.dumps(e) + '\n' for e in (first, second)))
+        with self.assertRaisesRegex(ValueError, 'changed its fixed ROI'):
+            TraceIndex.load(self.path)
+
     def test_raw_tensor_drawing_preserves_anisotropic_coordinates(self):
         angle = np.pi / 4
         rotation = np.asarray([[np.cos(angle), 0, np.sin(angle)], [0, 1, 0],
@@ -215,7 +228,7 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(self.window.timer.isActive())
         self.open_trace()
         self.assertEqual(identities, {key: id(value) for key, value in self.window.layers.items()})
-        self.assertEqual(len(self.window.viewer.layers), 7)
+        self.assertEqual(len(self.window.viewer.layers), 8)
 
     def test_single_record_explains_no_animation_and_history_expands_frames(self):
         self.open_trace()
@@ -281,7 +294,7 @@ class ReplayTests(unittest.TestCase):
         self.window.residual_mode.setCurrentIndex(1)
         self.window.residual_mode.setCurrentIndex(3)
         self.assertIs(layer, self.window.layers['residual'])
-        self.assertEqual(len(self.window.viewer.layers), 8)
+        self.assertEqual(len(self.window.viewer.layers), 9)
         self.window.step(1)
         self.assertFalse(layer.visible)
         self.assertTrue(self.window.layers['raw'].visible)

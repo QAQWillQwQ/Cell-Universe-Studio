@@ -10,6 +10,7 @@ PAGE_APPEARANCE = {
     'initializer': ('circle.hexagongrid.fill', '#38d6be'),
     'lineage_creator': ('arrow.triangle.branch', '#b08aff'),
     'monitor': ('waveform.path.ecg', '#ff9864'),
+    'diagnostics': ('magnifyingglass.circle.fill', '#42c9ea'),
     'video': ('film.fill', '#ff6579'),
 }
 
@@ -112,6 +113,8 @@ class GlassNavButton(QtWidgets.QPushButton):
             p.drawLine(9,2,9,8); p.drawLine(3,8,15,8)
             p.drawLine(3,8,3,15); p.drawLine(15,8,15,15)
             for x,y in [(9,2),(3,15),(15,15)]: p.drawEllipse(QtCore.QPointF(x,y),2,2)
+        elif key == 'diagnostics':
+            p.drawEllipse(QtCore.QPointF(7,7),6,6); p.drawLine(12,12,18,18)
         elif key == 'monitor':
             p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(x,y) for x,y in [(0,10),(4,10),(6,3),(9,16),(12,6),(14,10),(18,10)]]))
         else:

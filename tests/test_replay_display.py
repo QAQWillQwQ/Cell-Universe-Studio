@@ -33,6 +33,20 @@ class DisplayTests(ReplayTests):
         self.window.render_event()
         self.assertFalse(self.window.layers['proposed'].visible)
 
+    def test_input_final_previous_roles_are_independently_visible(self):
+        self.open_trace()
+        window = self.window
+        self.assertTrue(window.layers['context'].visible)
+        self.assertTrue(window.layers['final_output'].visible)
+        self.assertFalse(window.layers['previous'].visible)
+        window.show_input.setChecked(False)
+        self.assertFalse(window.layers['context'].visible)
+        self.assertTrue(window.layers['final_output'].visible)
+        window.show_previous.setChecked(True)
+        self.assertTrue(window.layers['previous'].visible)
+        window.show_output.setChecked(False)
+        self.assertFalse(window.layers['final_output'].visible)
+
     def test_defaults_and_bad_profile(self):
         from celluniverse_napari_app.editor.initial_state_tool import DEFAULT_CENTER_POINT_SIZE, DEFAULT_ELLIPSOID_OPACITY
         self.open_trace()

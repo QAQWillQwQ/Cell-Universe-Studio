@@ -1,0 +1,86 @@
+{
+  "scope": "Diagnostics tab, geometry roles, automatic provisional reference, trace ROI identity",
+  "tests": [
+    {
+      "selection": "reference + DisplayTests + responsiveness",
+      "passed": 20,
+      "failed": 1,
+      "seconds": 94.04,
+      "failure": "Expected layer count needed updating for added final output layer; resolved and rerun"
+    },
+    {
+      "selection": "reference + TraceTests + pixel persistence + stale reference race + direct navigation",
+      "passed": 10,
+      "failed": 2,
+      "seconds": 84.31,
+      "failure": "10 sec asynchronous image timeout and macOS offscreen Quartz zero DPI; isolated retry and model canvas navigation passed"
+    },
+    {
+      "selection": "pixel diagnostic persistence + first mismatch navigation + embedded Diagnostics direct navigation",
+      "passed": 3,
+      "failed": 0,
+      "seconds": 66.11
+    },
+    {
+      "selection": "reference view input/final toggle semantics + unchanged geometry cache",
+      "passed": 2,
+      "failed": 0,
+      "seconds": 36.29
+    },
+    {
+      "selection": "manual reference selection invalidates pending automatic discovery",
+      "passed": 1,
+      "failed": 0,
+      "seconds": 7.91
+    },
+    {
+      "selection": "final decision geometry does not duplicate local trial overlays",
+      "passed": 1,
+      "failed": 0,
+      "seconds": 54.83
+    },
+    {
+      "selection": "extended final decision picking and missing lineage fallback",
+      "passed": 0,
+      "failed": 1,
+      "seconds": 119.51,
+      "failure": "Existing 10 second image readiness timeout before assertions during concurrent build; isolated retry extended only fixture wait"
+    },
+    {
+      "selection": "extended final decision picking and missing lineage fallback retry",
+      "passed": 1,
+      "failed": 0,
+      "seconds": 131.09
+    },
+    {
+      "selection": "catalog labels, pointer dedup, bounded fallback and async selection",
+      "passed": 4,
+      "failed": 0,
+      "seconds": 37.24
+    }
+  ],
+  "manual_checks": [
+    "Actual Pos1 1..40 reference discovery selects requested f1~41 NeedsReview CSV and marks provisional",
+    "py_compile passed; git diff --check passed",
+    "Actual reference discovery without explicit C++ root found requested Pos1 f1~41 NeedsReview CSV through sibling project ancestry, despite bundled runtime resource selection.",
+    "Root agent verified actual central catalog with 7 entries; catalog pointers do not copy original event files."
+  ],
+  "limits": [
+    "Tests use real napari model with offscreen QWidget canvas, not physical GPU rendering",
+    "Automatic reference only supported for unambiguous Pos acquisition paths and full frame coverage",
+    "NeedsReview reference is not independently validated GT"
+  ],
+  "timing_interpretation": "Individual test invocation elapsed times, with overlapping selections and retries. Do not sum these as unique test count or total task duration.",
+  "shutdown_harness": {
+    "initial": "Offscreen screenshot saved successfully, then standalone harness exited 139 during interpreter teardown without explicit deferred widget deletion.",
+    "repeat": "Same synthetic QLabel canvas and loaded trace; actual parent close returned True and replay._closed was True. With deleteLater, sendPostedEvents(DeferredDelete), and processEvents, process exited 0.",
+    "interpretation": "Harness lifecycle issue was not reproduced after proper Qt cleanup. No source fix was needed. Physical GPU shutdown was not tested."
+  },
+  "historical_trace_validation": {
+    "frames": 32,
+    "events": 157251,
+    "seconds": 83.11,
+    "verified": "event and lineage SHA256 plus index load after cell identity included in ROI cache key",
+    "external_receipt": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/diagnostic_replays_20261103/historical32_reader_validation.json"
+  }
+}
