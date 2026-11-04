@@ -167,6 +167,47 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
             right.editor.cell_view_tools.cycle_history()
             self.assertEqual(right.editor.cell_view_tools.mode, expected)
 
+    def test_mouse_picks_selected_centers_before_handles_and_links_working_division(self):
+        import copy
+        from celluniverse_napari_app.tracking.manual_lineage import initialize_roots
+        frames = self.owner._working_cells_by_index
+        for frame in range(1, 5):
+            frames[frame] = [copy.deepcopy(frames[frame][0]), copy.deepcopy(frames[frame][0])]
+            for i, cell in enumerate(frames[frame]):
+                cell.name = cell.source_node_id = "daughter" + str(i)
+                cell.x += i * 5
+        frames[0][0].source_node_id = "mother"
+        initialize_roots(frames)
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        left, right = self.window.panes
+        self.window.annotation_mode.setChecked(False)
+        event = SimpleNamespace(type="mouse_press", button=1)
+        # Both panes already have the first cell selected for geometry editing.
+        # Reproduce overlap with its center control and an adjacent axis tip.
+        for pane, index in ((left, 0), (right, 0), (right, 1)):
+            points = pane.editor._center_layer_cell_indices
+            hit = points.index(index) if index in points else None
+            with patch.object(pane.editor, "_center_point_hit_index", return_value=hit), \
+                    patch.object(pane.editor, "_control_point_hit_index", return_value=0), \
+                    patch.object(pane.editor, "_record_selected_cell_world_click"):
+                pane.editor._napari_auto_mouse_gate(pane.viewer, event)
+        self.assertEqual(self.window.selected_objects(), [(0, 0), (1, 0), (1, 1)])
+        self.assertTrue(self.window.link_button.isEnabled())
+        # Repeated click removes and re-adds only that daughter.
+        with patch.object(right.editor, "_center_point_hit_index", return_value=None), \
+                patch.object(right.editor, "_control_point_hit_index", return_value=0), \
+                patch.object(right.editor, "_record_selected_cell_world_click"):
+            right.editor._napari_auto_mouse_gate(right.viewer, event)
+            self.assertEqual(self.window.children, [(1, 0)])
+            right.editor._napari_auto_mouse_gate(right.viewer, event)
+        self.window.link_selected()
+        mother = frames[0][0]
+        for frame in range(1, 5):
+            for cell in frames[frame]:
+                self.assertEqual(cell.lineage_root_id, mother.lineage_root_id)
+                self.assertEqual(cell.lineage_color_rgb, mother.lineage_color_rgb)
+        self.assertEqual({c.source_parent_id for c in frames[1]}, {mother.source_node_id})
+
     def test_owner_save_calibration_pending_results_and_stale_views(self):
         self.window = SynchronizedReviewWindow(self.owner, 2)
         left, right = self.window.panes

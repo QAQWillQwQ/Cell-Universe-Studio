@@ -196,6 +196,26 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         finally:
             self._review_refreshing = False
 
+    def _napari_auto_mouse_gate(self, viewer, event):
+        # Review picks accumulate across panes. A selected cell's center is
+        # also control point 0; the single editor's handle-first route swallowed
+        # that click instead of forwarding it to the lineage selection.
+        if (self._review_session_attached and not self._review_refreshing
+                and getattr(event, "type", None) == "mouse_press"
+                and self._is_left_mouse_button(getattr(event, "button", None))
+                and not self._cell_rotation_mode):
+            index = self._center_point_hit_index(event)
+            if index is not None:
+                self._stop_control_drag()
+                self._select_cell_from_center_point(index)
+                return
+            if self._control_point_hit_index(event) == 0 and self.selected_index >= 0:
+                self._stop_control_drag()
+                self._select_existing_cell(self.selected_index)
+                self.set_interaction_mode("view")
+                return
+        return super()._napari_auto_mouse_gate(viewer, event)
+
     def select_cell(self, index):
         super().select_cell(index)
         if (self.__dict__.get("_review_session_attached", False) and not self._review_refreshing

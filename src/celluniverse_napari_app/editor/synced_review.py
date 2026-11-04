@@ -1362,8 +1362,6 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
     def _selected_link(self):
         """Derive the same valid link for either selection mode, without mutation."""
         selected = self.selected_objects()
-        if not self._uses_annotations():
-            return None
         if len(selected) not in (2, 3) or len(set(selected)) != len(selected):
             return None
         by_frame = {}

@@ -1,0 +1,70 @@
+{
+  "schema": "sync_lineage_selection_repair_v1",
+  "baseline": "799a66428350aed043e70aaaeb6523cf4a27257e",
+  "status": "installed",
+  "cause": "Full synchronized editors inherited handle-first input: selected centers live in control point 0 and never reached cross-frame review picks. A legacy annotations-only Link guard also blocked working cells.",
+  "changes": [
+    "Prioritize actual centers in synchronized pane mouse press, forward selected control center to batch review selection",
+    "Permit valid adjacent mother and 1 or 2 daughter selections from working or annotation sources"
+  ],
+  "verified": {
+    "focused_unique_checks": 44,
+    "selection_integration": "Mouse callback -> one mother and two daughters -> toggle one daughter -> Link -> same family through next 3 frames",
+    "propagation": "Existing tests passed: later descendants through frame 171, later divisions, founder color, replace continuation with division, preserve unrelated cells and geometry"
+  },
+  "test_scope": "Real Napari layer model with Qt host, synthetic ray hits; no GPU rendering assertion",
+  "logs": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261103_sync_link",
+  "test_file_sha256": {
+    "tests/test_synced_workspace_parity.py": "696028bfd536edc7ecfb370665dfffe4775ef942ed3fc800e181ea070e0d3e0b",
+    "tests/test_manual_lineage.py": "06c1329c03d6d92b8c1f58b048030018af7ac1bc187ab9c934983ea7d1d098a6"
+  },
+  "data_changes": "No user annotations changed by this repair. Future propagation requires recorded track continuity or parent links; no invented spatial matches.",
+  "timing": {
+    "tests_timing": {
+      "start": 1793774440.83521,
+      "end": 1793774449.684368,
+      "exit": 2
+    },
+    "tests_retry_timing": {
+      "start": 1793774624.378516,
+      "end": 1793774667.547209,
+      "exit": 1
+    },
+    "selection_timing": {
+      "start": 1793774872.994317,
+      "end": 1793774888.388472,
+      "exit": 1
+    },
+    "selection_final_timing": {
+      "start": 1793775006.2598531,
+      "end": 1793775018.955936,
+      "exit": 0
+    },
+    "build_timing": {
+      "start": 1793775074.4231439,
+      "end": 1793775216.609243,
+      "exit": 0
+    },
+    "install_timing": {
+      "start": 1793775469.9107242,
+      "end": 1793775492.2362208,
+      "exit": 0
+    }
+  },
+  "candidate_checks": {
+    "runtime": "passed",
+    "gui_offscreen": "passed"
+  },
+  "installed_source_sha256": {
+    "src/celluniverse_napari_app/editor/synced_workspace.py": "c236de4658ca02734d7130d0a7203d388b8948c6ad06aca6c6af575a278e50ed",
+    "src/celluniverse_napari_app/editor/synced_review.py": "0d2f0c9231b570860d419fffc707648e99017ebf351aa4dda1c8c50585926e78"
+  },
+  "install_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261103_sync_link_local_install_6676ce7a/install_receipt.json",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "one_installed_app": true,
+  "candidate_removed": true,
+  "installed_checks": {
+    "runtime": "passed",
+    "gui_offscreen": "passed"
+  }
+}
