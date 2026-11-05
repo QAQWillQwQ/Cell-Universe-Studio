@@ -1,0 +1,40 @@
+{
+  "baseline": "3e3e8d4",
+  "status": "installed",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "scope": [
+    "Separate pending lineage picks from full ellipsoid geometry editing.",
+    "Remove Mother and Child scene text. Reuse center styles and one bounded highlight surface per pane.",
+    "Native macOS glass memory orb, scrollable page detail estimates, Settings toggle and screen edge snapping."
+  ],
+  "verification": {
+    "selection_cases": 6,
+    "memory_checks": "10 distinct functions, including 3 short-screen parameters; affected checks rerun only after changes.",
+    "app_settings_integration": "passed",
+    "repeated_picks_and_camera_events": 40,
+    "repeated_pick_layer_count": "stable",
+    "repeated_pick_surface_buffer_bytes": "stable",
+    "mother_and_two_children": "preserved in 2 and 4 panes",
+    "geometry_edit_and_descendant_links": "passed",
+    "runtime_and_hidden_gui_checks": "candidate and installed app passed",
+    "installed_source_files_matched": 445,
+    "signature": "passed"
+  },
+  "timing": {
+    "focused_tests_wall_seconds_union_including_failed_attempts": 109.856,
+    "parallel_test_time_counted_twice": false,
+    "build_with_candidate_checks_seconds": 96.40920150000056,
+    "install_with_installed_checks_seconds": 26.088438208000298
+  },
+  "limits": [
+    "No actual GPU rendering or desktop appearance verification was available. CPU events are not proof of real interactive frame rate.",
+    "4.86GB from the user screenshot does not prove an application memory leak. System memory pressure and nearly full internal storage also contributed.",
+    "OS physical footprint is measured for Studio and live child jobs. Page values estimate known NumPy buffers; shared allocations are counted once. Python, Qt, native graphics and other unattributed allocations are reported separately."
+  ],
+  "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261104_sync_selected_lag",
+  "cleanup": {
+    "candidate_app_removed": true,
+    "build_scratch_removed": true,
+    "cpp_tmp_review": "534MB goal_revalidation_20261022 evidence preserved; no reproducible inactive cache found."
+  }
+}

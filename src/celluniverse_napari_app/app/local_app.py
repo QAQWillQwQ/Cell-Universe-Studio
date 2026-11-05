@@ -623,7 +623,41 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._activity_monitor.activityChanged.connect(self._synchronize_appearance_polling)
         self._apply_selected_theme(force=True)
         self.open_page("home")
+        self._install_memory_monitor()
         progress(94, "Workspace ready")
+
+    def _memory_pages(self):
+        """Return existing models only; inspecting RAM must never open a page."""
+        names = {
+            "home": "Home", "gallery": "Gallery", "initializer": "Cell Initializer",
+            "lineage_creator": "Lineage Creator", "monitor": "Algorithm Monitor",
+            "diagnostics": "Diagnostics", "video": "Video Export",
+        }
+        pages = {
+            names.get(key, key): self.pages.widget(index)
+            for key, index in self.page_keys.items()
+        }
+        for number, window in enumerate(self._initializer_windows, 1):
+            pages[f"Extra workspace {number}"] = window.builder
+        return pages
+
+    def _install_memory_monitor(self):
+        from ..ui.memory_monitor import MemoryMonitor
+
+        self.memory_monitor = MemoryMonitor(self, self.settings, self._memory_pages)
+        menu = self.menuBar().addMenu("Settings")
+        self.memory_monitor_action = menu.addAction("Show memory monitor")
+        self.memory_monitor_action.setCheckable(True)
+        self.memory_monitor_action.setChecked(self.memory_monitor.is_enabled())
+        self.memory_monitor_action.toggled.connect(self.memory_monitor.set_enabled)
+        self.memory_monitor.enabledChanged.connect(self.memory_monitor_action.setChecked)
+        details_action = menu.addAction("Memory details...")
+        details_action.triggered.connect(self._show_memory_details)
+
+    def _show_memory_details(self):
+        self.memory_monitor.set_enabled(True)
+        if not self.memory_monitor.details.isVisible():
+            self.memory_monitor.toggle_details()
 
     def _add_page(self, key: str, widget: QtWidgets.QWidget) -> None:
         self.page_keys[key] = self.pages.addWidget(widget)
@@ -829,6 +863,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             if hasattr(diagnostics, "shutdown"):
                 diagnostics.shutdown()
                 diagnostics.close()
+        self.memory_monitor.shutdown()
         self._remove_top_navigation_glass()
         self._page_glass.remove_all()
         super().closeEvent(event)

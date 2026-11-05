@@ -765,6 +765,8 @@ class EditorReviewPane(QtWidgets.QWidget):
     def prepare_frame(self, frame_index, text):
         self.set_loading(False)
         self.editor._stop_control_drag()
+        self._restore_selection_center_style()
+        self._selection_feedback_key = None
         self.editor.setEnabled(False)
         self.frame_index = frame_index
         self.label.setText(text)
@@ -781,6 +783,8 @@ class EditorReviewPane(QtWidgets.QWidget):
 
     def set_cells(self, cells, scale, selected=()):
         editor = self.editor
+        self._restore_selection_center_style()
+        self._selection_feedback_key = None
         editor._review_refreshing = True
         try:
             if editor.cells is not cells:
@@ -794,59 +798,119 @@ class EditorReviewPane(QtWidgets.QWidget):
         finally:
             editor._review_refreshing = False
 
-    def _set_selection(self, selected):
-        selected = [i for i in selected if 0 <= i < len(self.cells)]
-        positions = np.asarray([(self.cells[i].z, self.cells[i].y, self.cells[i].x)
-                                for i in selected], dtype=np.float32).reshape((-1, 3))
-        if not len(positions):
-            self.selection_badge.clear()
-            self.selection_badge.hide()
-            if self._selection_layer is not None:
-                self._selection_layer.visible = False
+    def _restore_selection_center_style(self):
+        saved = getattr(self, "_center_selection_base", None)
+        self._center_selection_base = None
+        if saved is None:
             return
-        roles = self.editor._review_window.selection_roles(self.frame_index, selected)
-        size = self.editor._diagnostic_center_marker_size()
-        key = (self.frame_index, tuple(selected), tuple(roles), positions.tobytes(),
-               tuple(self.editor._layer_scale()), size)
-        if (getattr(self, "_selection_feedback_key", None) == key
-                and self._selection_layer is not None and self._selection_layer.visible):
+        layer, sizes, borders, widths = saved
+        if layer not in self.viewer.layers or len(layer.data) != len(sizes):
+            return
+        self._publish_center_style(layer, sizes, borders, widths)
+
+    @staticmethod
+    def _publish_center_style(layer, sizes, borders, widths):
+        if (np.array_equal(layer.size, sizes) and np.array_equal(layer.border_color, borders)
+                and np.array_equal(layer.border_width, widths)):
+            return
+        # One complete style publication: positions, family colors, camera and
+        # active layer are unchanged, with no transient text or point indices.
+        with (layer.events.blocker_all(), layer._face.events.blocker_all(),
+              layer._border.events.blocker_all(), layer.text.events.blocker_all()):
+            layer.size = sizes
+            layer.border_color = borders
+            layer.border_width = widths
+        layer.events.set_data()
+
+    def _set_selection(self, selected):
+        selected = tuple(i for i in selected if 0 <= i < len(self.cells))
+        editor, centers = self.editor, self.centers
+        size = editor._diagnostic_center_marker_size()
+        scale = tuple(editor._layer_scale())
+        width = max(.3, editor._ellipsoid_line_width_value() * 2.4)
+        cells = [self.cells[i] for i in selected]
+        colors = [editor._rgba_for_ellipsoid_shell(cell, alpha=1.) for cell in cells]
+        key = (self.frame_index, selected, tuple(editor._gallery_ring_fingerprint(cell) for cell in cells),
+               tuple(colors), scale, width, size, id(centers),
+               tuple(getattr(editor, "_center_layer_cell_indices", ())),
+               bool(editor._ellipsoid_shells_visible()), self.viewer.dims.ndisplay)
+        if key == getattr(self, "_selection_feedback_key", None):
             return
         self._selection_feedback_key = key
-        if all(role.startswith("Child") for role in roles):
+        roles = editor._review_window.selection_roles(self.frame_index, selected)
+        if all(role.startswith("Child") for role in roles) and roles:
             badge = f"{len(roles)} daughter{'s' if len(roles) != 1 else ''} selected"
         elif roles == ["Mother"]:
             badge = "Mother selected"
         else:
-            badge = f"{len(roles)} selected"
+            badge = f"{len(roles)} selected" if roles else ""
         self.selection_badge.setText(badge)
-        self.selection_badge.show()
-        # The ordinary center style multiplies the numeric control by 2.5.
-        # Using its raw value made the old halo smaller than the actual dot.
-        halo_size = max(size * 1.8, size + 8)
-        features = {"role": np.asarray(roles, dtype=str)}
-        text = {"string": "  {role}", "size": 11, "color": "#fff3a8", "anchor": "lower_left"}
-        active = self.viewer.layers.selection.active
-        if self._selection_layer is None:
-            self._selection_layer = self.viewer.add_points(positions, name="Review selection",
-                scale=self.editor._layer_scale(), size=halo_size, features=features, text=text,
-                face_color="transparent", border_color="#ffe26b", border_width=.18,
-                blending="translucent_no_depth")
-            self._selection_layer.editable = False
-        else:
-            _update_review_points(self._selection_layer, positions,
-                scale=self.editor._layer_scale(), size=halo_size, features=features, text=text)
-            self._selection_layer.visible = True
-        # The overlay is feedback only; it must never acquire edit focus.
-        self.viewer.layers.selection.active = active
+        self.selection_badge.setVisible(bool(selected))
+
+        saved = getattr(self, "_center_selection_base", None)
+        if centers is not None:
+            if saved is None or saved[0] is not centers or len(saved[1]) != len(centers.data):
+                saved = (centers, np.array(centers.size, copy=True),
+                         np.array(centers.border_color, copy=True), np.array(centers.border_width, copy=True))
+                self._center_selection_base = saved
+            sizes, borders, widths = (np.array(value, copy=True) for value in saved[1:])
+            for point_index, cell_index in enumerate(editor._center_layer_cell_indices):
+                if cell_index in selected:
+                    sizes[point_index] = max(sizes[point_index] * 1.35, sizes[point_index] + 3)
+                    borders[point_index] = (1., .886, .42, 1.)
+                    widths[point_index] = .24
+            self._publish_center_style(centers, sizes, borders, widths)
+        if not selected:
+            self._center_selection_base = None
+            if self._selection_layer is not None:
+                self._selection_layer.visible = False
+            return
+
+        # Only selected outlines get a small immutable feedback mesh. Ordinary
+        # shells and volume textures are reused; there are no text visuals or
+        # seven-handle geometry editors attached to a pending lineage pick.
+        outline_key = (self.frame_index, selected, key[2], tuple(colors), scale, width)
+        if (outline_key != getattr(self, "_selection_outline_key", None)
+                or self._selection_layer is None or self._selection_layer not in self.viewer.layers):
+            paths, path_colors = [], []
+            for cell, color in zip(cells, colors):
+                rings = make_cell_rings(cell, segments=40, rings_per_axis=1, layer_scale_zyx=scale)
+                paths.extend(rings)
+                # Preserve family identity, with a brighter, thicker contour.
+                bright = tuple(.7 * channel + .3 for channel in color[:3]) + (1.,)
+                path_colors.extend([bright] * len(rings))
+            geometry = _ring_mesh(paths, path_colors, scale)
+            vertices = _tube_vertices(geometry, width, scale)
+            _points, _normals, faces, rgba = geometry
+            if self._selection_layer is None or self._selection_layer not in self.viewer.layers:
+                active = self.viewer.layers.selection.active
+                with self.viewer.layers.selection.events.blocker_all():
+                    self._selection_layer = self.viewer.add_surface((vertices, faces),
+                        name="Review selection outlines", scale=scale, vertex_colors=rgba,
+                        opacity=1., shading="none", blending="translucent_no_depth")
+                    self.viewer.layers.selection.active = active
+                self._selection_layer._studio_review_feedback = True
+            else:
+                layer = self._selection_layer
+                with layer.events.blocker_all():
+                    layer.data = (vertices, faces)
+                    layer.vertex_colors = rgba
+                    layer.scale = scale
+                layer._refresh_sync(data_displayed=True, extent=True, force=True)
+            self._selection_outline_key = outline_key
+        self._selection_layer.visible = bool(editor._ellipsoid_shells_visible() and self.viewer.dims.ndisplay == 3)
         self._raise_review_selection()
 
     def _raise_review_selection(self):
         layer = self._selection_layer
         viewer = getattr(self, "viewer", None)
         if viewer is not None and layer is not None and layer.visible:
-            layers = viewer.layers
-            if layer in layers and layers[-1] is not layer:
-                layers.move(list(layers).index(layer), len(layers))
+            layers, centers = viewer.layers, self.centers
+            if layer in layers and centers is not None and centers in layers:
+                current, target = list(layers).index(layer), list(layers).index(centers)
+                # Center disks and explicit editing handles remain above lines.
+                if current != target - 1:
+                    layers.move(current, target if current > target else target - 1)
 
     def _apply_display(self, *_args):
         if self.image is not None:
@@ -1607,7 +1671,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             picked = [i for f, i in ([self.mother] if self.mother else []) + self.children if f == frame]
             pane = next((pane for pane in self.panes if pane.frame_index == frame), None)
             if isinstance(pane, EditorReviewPane):
-                pane.editor.select_cell(picked[-1] if picked else index)
+                pane.editor.focus_review_cell_for_edit(picked[-1] if picked else index)
                 pane.editor.set_control_panel_visible(True)
             else:
                 self.editor.edit_synced_review_frame(frame, picked[-1] if picked else index)

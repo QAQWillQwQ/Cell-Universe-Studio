@@ -123,9 +123,7 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         self.assertNotEqual(right.editor.ellipsoid_opacity.value(), .63)
         self.assertEqual(left.editor.center_point_size.value(), 6)
         with patch.object(self.owner, "_mark_initializer_dirty") as dirty:
-            left.editor._review_refreshing = True
-            left.editor.select_cell(0)
-            left.editor._review_refreshing = False
+            left.editor.focus_review_cell_for_edit(0)
             left.editor.nudge_selected(dx=1)
             self.assertEqual(self.owner.cells[0].x, 7)
             dirty.assert_called()
@@ -142,6 +140,7 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         self.assertIs(left.cells, self.owner._working_cells_by_index[0])
         self.assertFalse(left.editor._belongs_to_initializer(right.editor.center_point_size_slider))
         self.assertTrue(left.editor._belongs_to_initializer(left.editor.center_point_size_slider))
+        left.editor.set_interaction_mode("view")
         self.window.annotation_mode.setChecked(True)
         left.editor.select_cell(0)
         right.editor.select_cell(0)
@@ -183,8 +182,8 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         left, right = self.window.panes
         self.window.annotation_mode.setChecked(False)
         event = SimpleNamespace(type="mouse_press", button=1)
-        # Both panes already have the first cell selected for geometry editing.
-        # Reproduce overlap with its center control and an adjacent axis tip.
+        # Pending lineage picks must win over native point selection without
+        # activating the separate ellipsoid editing tools.
         for pane, index in ((left, 0), (right, 0), (right, 1)):
             with patch.object(pane.editor, "_review_center_hit_index", return_value=index), \
                     patch.object(pane.editor, "_control_point_hit_index", return_value=0), \
@@ -286,9 +285,7 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         self.owner._synced_review_window = self.window
         self.window.annotation_mode.setChecked(False)
         left, right = self.window.panes[:2]
-        right.editor._review_refreshing = True
-        right.editor.select_cell(0)
-        right.editor._review_refreshing = False
+        right.editor.focus_review_cell_for_edit(0)
         surface_name = "selected ellipsoid rings"
         old_vertices = right.viewer.layers[surface_name].data[0].copy()
         right.editor.nudge_selected(dx=2)
@@ -351,9 +348,7 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         self.window = SynchronizedReviewWindow(self.owner, 2)
         pane = self.window.panes[1]
         editor = pane.editor
-        editor._review_refreshing = True
-        editor.select_cell(0)
-        editor._review_refreshing = False
+        editor.focus_review_cell_for_edit(0)
         scale = editor._layer_scale()
         name = "selected ellipsoid rings"
         with patch.object(editor, "_replace_contour_layer", wraps=editor._replace_contour_layer) as replace:
@@ -404,10 +399,11 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
             regenerated()
             self.assertIsNot(pane.viewer.layers[name], removed)
 
-    def test_native_mouse_dispatch_shows_both_daughter_picks_and_keeps_geometry_focus(self):
-        """Real ray picking and Vispy callbacks, not substituted hit indices."""
+    def test_native_mouse_dispatch_keeps_picks_light_and_explicit_editing_available(self):
+        """Real ray picking with the actual Vispy surface event adapter."""
         import copy
-        from napari._vispy.layers.points import VispyPointsLayer
+        from napari._vispy.layers.surface import VispySurfaceLayer
+        from napari.layers import Points, Surface
         from napari.utils._proxies import ReadOnlyWrapper
         from napari.utils.interactions import mouse_press_callbacks, mouse_release_callbacks
         from celluniverse_napari_app.tracking.manual_lineage import initialize_roots
@@ -431,10 +427,6 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                     dims_displayed=[0, 1, 2], button=1, modifiers=modifiers,
                     pos=np.array((0., 0.)), is_dragging=False), exceptions=("handled",))
             press = event("mouse_press")
-            if modifiers == ("Control",):
-                # The front Z tip overlaps the center in this real ray view.
-                self.assertEqual(pane.editor._control_point_hit_index(press), 5)
-                self.assertEqual(pane.editor._review_center_hit_index(press), index)
             mouse_press_callbacks(pane.viewer, press)
             active = pane.viewer.layers.selection.active
             if active is not None:
@@ -449,58 +441,97 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 self.window.annotation_mode.setChecked(False)
                 geometry = {frame: [(cell.x, cell.y, cell.z, cell.a, cell.b, cell.c) for cell in cells]
                             for frame, cells in frames.items()}
+                base = [(pane.centers.size.copy(), pane.centers.border_color.copy(),
+                         pane.centers.border_width.copy(), pane.centers.face_color.copy())
+                        for pane in (left, right)]
+                active = [pane.viewer.layers.selection.active for pane in (left, right)]
+                camera = [tuple(pane.viewer.camera.angles) for pane in (left, right)]
                 # Only the hardware capability query needs a headless stub.
-                # The actual Vispy adapter observes all subsequent layer/text
-                # updates, including the hidden 2 -> 1 -> 2 point changes.
+                # This verifies layer events and buffers, not actual GPU FPS.
                 with patch("napari._vispy.layers.base.get_max_texture_sizes", return_value=(16384, 2048)):
-                    click(left, 0)
-                    click(right, 0)
-                    visual = VispyPointsLayer(right._selection_layer)
-                    try:
+                    with ExitStack() as stack:
+                        scientific_updates = []
+                        for pane in (left, right):
+                            scientific_updates.extend(stack.enter_context(patch.object(pane.editor, name,
+                                wraps=getattr(pane.editor, name))) for name in (
+                                "_sync_napari_cells", "_sync_napari_volume", "_replace_contour_layer",
+                                "_cell_to_controls", "update_napari_edit_layers"))
+                        click(left, 0)
+                        click(right, 0)
+                        visual = VispySurfaceLayer(right._selection_layer)
                         click(right, 1)
                         self.assertEqual(self.window.selected_objects(), [(0, 0), (1, 0), (1, 1)])
-                        self.assertEqual(list(right._selection_layer.features["role"]), ["Child 1", "Child 2"])
-                        self.assertEqual(list(left._selection_layer.features["role"]), ["Mother"])
+                        self.assertIsInstance(right._selection_layer, Surface)
                         self.assertEqual(right.selection_badge.text(), "2 daughters selected")
                         self.assertEqual(left.selection_badge.text(), "Mother selected")
-                        self.assertIs(right.viewer.layers[-1], right._selection_layer)
-                        self.assertTrue(np.all(right._selection_layer.size > right.editor._diagnostic_center_marker_size()))
-                        self.assertEqual(right.editor.selected_index, 1)
-                        self.assertNotEqual(right.viewer.layers.selection.active, right._selection_layer)
                         self.assertTrue(self.window.link_button.isEnabled())
-                        click(right, 0)
+                        for pane, old_active, old_angles, original in zip((left, right), active, camera, base):
+                            self.assertEqual(pane.editor.selected_index, -1)
+                            self.assertIs(pane.viewer.layers.selection.active, old_active)
+                            self.assertEqual(tuple(pane.viewer.camera.angles), old_angles)
+                            self.assertEqual(len(pane.centers.data), len(pane.cells))
+                            np.testing.assert_array_equal(pane.centers.face_color, original[3])
+                            self.assertTrue(np.all(pane.centers.size > original[0]))
+                            layers = list(pane.viewer.layers)
+                            self.assertEqual(layers.index(pane._selection_layer), layers.index(pane.centers) - 1)
+                            for name in ("selected 3D center and XYZ handles", "selected XYZ axes", "selected ellipsoid rings"):
+                                self.assertNotIn(name, pane.viewer.layers)
+                            for layer in layers:
+                                if isinstance(layer, Points):
+                                    self.assertTrue(all(not str(text) for text in np.asarray(layer.text.values).reshape(-1)))
+                        count_after_selection = len(right.viewer.layers)
+                        buffers = tuple(array.nbytes for array in right._selection_layer.data)
+                        feedback = []
+                        right._selection_layer.events.data.connect(lambda event: feedback.append(event))
+                        # Repeated clicks and view changes retain one feedback
+                        # surface and never recreate scientific meshes/textures.
+                        for angle in range(40):
+                            click(right, angle % 2)
+                            left.viewer.camera.angles = (0., float(angle), 90.)
+                        self.assertEqual(feedback, [])
+                        self.assertEqual(len(right.viewer.layers), count_after_selection)
+                        self.assertEqual(tuple(array.nbytes for array in right._selection_layer.data), buffers)
                         self.assertEqual(self.window.children, [(1, 0), (1, 1)])
-                        self.assertEqual(right.editor.selected_index, 0)
-                        # Exterior axis tips remain ordinary editing handles.
-                        cell = right.cells[0]
-                        tip = tuple(np.asarray((cell.z, cell.y, cell.x + cell.a)) * right.editor._layer_scale())
-                        click(right, 0, position=tip)
-                        self.assertEqual(self.window.children, [(1, 0), (1, 1)])
-                        self.assertEqual(right.viewer.layers["selected 3D center and XYZ handles"].selected_data, {2})
-                        click(right, 1, ("Shift",))
-                        self.assertEqual(self.window.children, [(1, 0), (1, 1)])
-                        right.editor.center_point_size.setValue(8)
-                        self.window.refresh_cells()
-                        self.assertIs(right.viewer.layers[-1], right._selection_layer)
-                        self.assertTrue(np.all(right._selection_layer.size > 20))
                         click(right, 0, ("Control",))
                         self.assertEqual(self.window.children, [(1, 1)])
                         self.assertEqual(right.selection_badge.text(), "1 daughter selected")
+                        np.testing.assert_array_equal(right.centers.size[0], base[1][0][0])
+                        np.testing.assert_array_equal(right.centers.border_color[0], base[1][1][0])
                         click(right, 0)
                         self.assertEqual(self.window.children, [(1, 1), (1, 0)])
-                        self.assertEqual(len(right._selection_layer._indices_view), 2)
-                        self.window.link_button.click()
-                        mother = frames[0][0]
-                        self.assertEqual({cell.source_parent_id for cell in frames[1]}, {mother.source_node_id})
-                        for frame, cells in frames.items():
-                            for cell in cells:
-                                self.assertEqual(cell.lineage_root_id, mother.lineage_root_id)
-                                self.assertEqual(cell.lineage_color_rgb, mother.lineage_color_rgb)
-                            self.assertEqual([(cell.x, cell.y, cell.z, cell.a, cell.b, cell.c) for cell in cells], geometry[frame])
-                        self.assertTrue(right.selection_badge.isHidden())
-                        self.assertFalse(right._selection_layer.visible)
-                    finally:
-                        visual.close()
+                        self.window.clear_selection()
+                        for pane, original in zip((left, right), base):
+                            for value, expected in zip((pane.centers.size, pane.centers.border_color,
+                                                       pane.centers.border_width, pane.centers.face_color), original):
+                                np.testing.assert_array_equal(value, expected)
+                        for update in scientific_updates:
+                            update.assert_not_called()
+                        click(left, 0)
+                        click(right, 0)
+                        click(right, 1)
+                    visual.close()
+                    # The explicit edit action remains the only path into
+                    # singular XYZ geometry tools, choosing the last clicked cell.
+                    self.window.edit_frame(1)
+                    self.assertEqual(right.editor.selected_index, 1)
+                    self.assertIn("selected 3D center and XYZ handles", right.viewer.layers)
+                    pending = self.window.selected_objects()
+                    cell = right.cells[1]
+                    tip = tuple(np.asarray((cell.z, cell.y, cell.x + cell.a)) * right.editor._layer_scale())
+                    click(right, 1, position=tip)
+                    self.assertEqual(self.window.selected_objects(), pending)
+                    self.assertEqual(right.viewer.layers["selected 3D center and XYZ handles"].selected_data, {2})
+                    right.editor.set_interaction_mode("view")
+                    self.window.link_button.click()
+                    mother = frames[0][0]
+                    self.assertEqual({cell.source_parent_id for cell in frames[1]}, {mother.source_node_id})
+                    for frame, cells in frames.items():
+                        for cell in cells:
+                            self.assertEqual(cell.lineage_root_id, mother.lineage_root_id)
+                            self.assertEqual(cell.lineage_color_rgb, mother.lineage_color_rgb)
+                        self.assertEqual([(cell.x, cell.y, cell.z, cell.a, cell.b, cell.c) for cell in cells], geometry[frame])
+                    self.assertTrue(right.selection_badge.isHidden())
+                    self.assertFalse(right._selection_layer.visible)
                 self.window.close()
                 self.window.deleteLater()
                 self.window = None
@@ -520,6 +551,29 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
             self.assertIsNotNone(loader.progress_bar._native_loader)
             pane.set_loading(False)
             self.assertTrue(loader.isHidden())
+
+    def test_pending_highlights_follow_display_controls_and_restore_new_center_style(self):
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        pane = self.window.panes[0]
+        self.window.select_cell(0, 0)
+        outlines = pane._selection_layer
+        self.assertTrue(outlines.visible)
+        pane.editor.center_point_size.setValue(8)
+        expected_size = pane.editor._diagnostic_center_marker_size()
+        self.assertGreater(float(pane.centers.size[0]), expected_size)
+        pane.editor.ellipsoid_visibility_button.setChecked(False)
+        pane.editor.toggle_ellipsoid_shells()
+        self.assertFalse(outlines.visible)
+        pane.editor.ellipsoid_visibility_button.setChecked(True)
+        pane.editor.toggle_ellipsoid_shells()
+        self.assertTrue(outlines.visible)
+        pane.viewer.dims.ndisplay = 2
+        self.assertFalse(outlines.visible)
+        pane.viewer.dims.ndisplay = 3
+        self.assertTrue(outlines.visible)
+        self.window.clear_selection()
+        np.testing.assert_array_equal(pane.centers.size, [expected_size])
+        self.assertFalse(outlines.visible)
 
     def test_owner_save_calibration_pending_results_and_stale_views(self):
         self.window = SynchronizedReviewWindow(self.owner, 2)

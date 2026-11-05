@@ -894,7 +894,10 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 NSString *name = config[@"symbol"] ?: @"";
                 NSString *role = config[@"role"] ?: @"control";
                 BOOL navigation = [role isEqualToString:@"navigation"];
-                BOOL tooltip = [role isEqualToString:@"tooltip"];
+                BOOL memoryDetails = [role isEqualToString:@"memory_details"];
+                BOOL memoryOrb = [role isEqualToString:@"memory_orb"];
+                BOOL tooltip = [role isEqualToString:@"tooltip"] || memoryDetails;
+                if (memoryDetails) glass.cornerRadius = 18.;
                 glass.hidden = navigation && !(hovered || active || pressed);
                 region.alphaValue = enabled ? 1. : .45;
                 NSImage *image = name.length ? [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil] : nil;
@@ -903,7 +906,9 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 region.symbol.hidden = image == nil;
                 region.label.stringValue = text;
                 region.label.textColor = dark ? NSColor.whiteColor : [NSColor colorWithSRGBRed:.08 green:.11 blue:.17 alpha:1];
-                region.label.font = [NSFont systemFontOfSize:13 weight:(active || !navigation) ? NSFontWeightSemibold : NSFontWeightRegular];
+                region.label.font = [NSFont systemFontOfSize:memoryDetails ? 12. : memoryOrb ? 15. : 13.
+                    weight:memoryDetails ? NSFontWeightRegular : (active || !navigation) ? NSFontWeightSemibold : NSFontWeightRegular];
+                region.label.alignment = memoryDetails ? NSTextAlignmentLeft : NSTextAlignmentCenter;
                 region.label.maximumNumberOfLines = tooltip ? 0 : 1;
                 region.label.cell.wraps = tooltip;
                 region.label.lineBreakMode = tooltip ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
@@ -914,6 +919,7 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 CGFloat textX = labeledSymbol ? 35. : 5.;
                 region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
                 if (tooltip) region.label.frame = NSInsetRect(region.bounds, 7., 5.);
+                if (memoryDetails) region.label.frame = NSInsetRect(region.bounds, 16., 16.);
                 if ([role isEqualToString:@"loader"]) {
                     region.alphaValue = 1.;
                     NSArray *frames;

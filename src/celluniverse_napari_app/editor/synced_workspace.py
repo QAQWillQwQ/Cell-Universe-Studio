@@ -65,6 +65,8 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         self._review_refreshing = True
         self._review_remove_pick = False
         self._review_center_targets = None
+        self._review_focus_index = -1
+        self._review_geometry_editing = False
         super().__init__(settings=owner.settings, workspace_id=owner._workspace_id, parent=parent)
         self._recovery_prompt_handled = True
         self._review_session_attached = True
@@ -240,6 +242,8 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             if changed:
                 self._stop_control_drag()
                 self._clear_fine_topology_layer()
+                self._review_focus_index = -1
+                self._review_geometry_editing = False
             self.current_volume_index = self._loaded_volume_index = index
             self.volume_path = self.volume_paths[index]
             self.volume = volume
@@ -251,6 +255,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             if changed:
                 self._volume_gamma = self._review_session_owner._volume_gamma
                 self._load_sequence_editable_cells(index)
+                self.set_interaction_mode("view")
             self._review_bound_cells = self.cells
             self._refresh_editing_source_controls()
             self._configure_sequence_controls()
@@ -273,6 +278,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         # exactly onto the focused center: the seven-handle layer then reports
         # the tip, not control point 0, even for an exact center click.
         if (self._review_session_attached and not self._review_refreshing
+                and not self._review_geometry_editing
                 and getattr(event, "type", None) == "mouse_press"
                 and self._is_left_mouse_button(getattr(event, "button", None))
                 and not self._cell_rotation_mode):
@@ -284,7 +290,6 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
                 self._stop_control_drag()
                 self._record_selected_cell_world_click(index)
                 self._pick_review_center(event, lambda: self._select_existing_cell(index))
-                self.set_interaction_mode("view")
                 return
         return super()._napari_auto_mouse_gate(viewer, event)
 
@@ -316,9 +321,18 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             self._review_remove_pick = False
 
     def select_cell(self, index):
-        super().select_cell(index)
-        if (self.__dict__.get("_review_session_attached", False) and not self._review_refreshing
-                and index >= 0):
+        if not self.__dict__.get("_review_session_attached", False):
+            return super().select_cell(index)
+        if self._review_refreshing:
+            return super().select_cell(index if self._review_geometry_editing else -1)
+        if self._review_geometry_editing:
+            self._review_focus_index = index
+            return super().select_cell(index)
+        if index >= 0:
+            # A lineage pick is not a request to resize an ellipsoid. Keep the
+            # camera and existing scientific layers untouched; geometry tools
+            # are activated only by the explicit Edit action below.
+            self._review_focus_index = index
             if self.cells is self._review_window.review_cells.get(self.current_volume_index):
                 if self._review_remove_pick:
                     self._review_window.select_cell(self.current_volume_index, index, remove=True)
@@ -326,6 +340,62 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
                     self._review_pane.cellPicked.emit(self.current_volume_index, index)
             else:
                 self._review_window.status.setText("Editing working cells. Switch to imported GT to select lineage connections for this frame.")
+
+    def focus_review_cell_for_edit(self, index):
+        self._review_focus_index = index
+        self.set_interaction_mode("edit")
+
+    def set_interaction_mode(self, mode):
+        if self.__dict__.get("_review_session_attached", False):
+            was_editing = self._review_geometry_editing
+            self._review_geometry_editing = mode == "edit"
+            if self._review_geometry_editing:
+                index = self._review_focus_index
+                if not 0 <= index < len(self.cells):
+                    index = 0 if self.cells else -1
+                super().select_cell(index)
+            elif was_editing:
+                super().select_cell(-1)
+        result = super().set_interaction_mode(mode)
+        self._refresh_review_selection()
+        return result
+
+    def _refresh_review_selection(self):
+        pane = self._review_pane
+        if (self.__dict__.get("_review_session_attached", False)
+                and hasattr(pane, "editor") and pane.frame_index is not None
+                and not self._review_refreshing):
+            self._review_window.refresh_selection()
+
+    def _apply_center_point_style_to_layers(self):
+        pane = self._review_pane
+        attached = self.__dict__.get("_review_session_attached", False) and hasattr(pane, "editor")
+        if attached:
+            pane._restore_selection_center_style()
+            pane._selection_feedback_key = None
+        result = super()._apply_center_point_style_to_layers()
+        if attached:
+            self._refresh_review_selection()
+        return result
+
+    def set_ellipsoid_line_width(self, value):
+        result = super().set_ellipsoid_line_width(value)
+        self._refresh_review_selection()
+        return result
+
+    def toggle_ellipsoid_shells(self):
+        pane = self._review_pane
+        if self.__dict__.get("_review_session_attached", False) and hasattr(pane, "editor"):
+            pane._restore_selection_center_style()
+            pane._selection_feedback_key = None
+        result = super().toggle_ellipsoid_shells()
+        self._refresh_review_selection()
+        return result
+
+    def _update_napari_dimension_controls(self, *args):
+        result = super()._update_napari_dimension_controls(*args)
+        self._refresh_review_selection()
+        return result
 
     def _cell_label_context_menu(self, global_position):
         if (self.cells is self._review_window.review_cells.get(self.current_volume_index)
