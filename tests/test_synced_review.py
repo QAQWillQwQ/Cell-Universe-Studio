@@ -570,7 +570,7 @@ class SyncedReviewTests(unittest.TestCase):
         self.assertTrue(pane.centers.properties["linked"][1])
         np.testing.assert_allclose(pane.centers.face_color[1], (0.1, 0.8, 0.5, 1))
 
-    def test_selection_rejects_wrong_frame_or_third_child_and_toggles(self):
+    def test_selection_rejects_wrong_frame_or_third_child_and_removes_explicitly(self):
         window, _ = self.window(count=4)
         window.select_cell(0, 0)
         window.select_cell(2, 0)
@@ -580,9 +580,13 @@ class SyncedReviewTests(unittest.TestCase):
         window.select_cell(1, 2)
         self.assertEqual(window.children, [(1, 0), (1, 1)])
         window.select_cell(1, 0)
+        self.assertEqual(window.children, [(1, 0), (1, 1)])
+        window.select_cell(1, 0, remove=True)
         self.assertEqual(window.children, [(1, 1)])
         window.timeline.setValue(1)
-        QtTest.QTest.qWait(120)
+        # This check concerns selection bounds, not timer scheduling under
+        # offscreen Qt while earlier renderer fixtures are being destroyed.
+        window.show_range(window.timeline.value())
         self.assertIsNone(window.mother)
 
     def test_shift_drag_remains_pan_and_plain_click_does_not_link(self):

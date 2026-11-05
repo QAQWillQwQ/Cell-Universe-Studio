@@ -703,6 +703,11 @@ def stylesheet(theme: Theme) -> str:
         background: {backdrop_tint_active};
     }}
 
+    QScrollArea#RecentFilesScroll, QWidget#RecentFilesViewport {{
+        background: transparent;
+        border: 0;
+    }}
+
     QFrame#RecentTiffPanel {{
         background: {glass_panel};
         border: 1px solid {glass_border};
@@ -710,7 +715,7 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QFrame#RecentTiffPanel[nativeGlassActive="true"] {{
-        background: {glass_panel_active};
+        background: transparent;
         border-color: {glass_border_active};
     }}
 
@@ -737,6 +742,10 @@ def stylesheet(theme: Theme) -> str:
         padding: 0;
     }}
 
+    QToolButton#RecentTiffExpandButton[nativeGlassActive="true"] {{
+        background: transparent;
+    }}
+
     QPushButton#RecentTiffButton {{
         text-align: left;
         padding: 10px 16px;
@@ -748,7 +757,7 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QPushButton#RecentTiffButton[nativeGlassActive="true"] {{
-        background: {overlay_button_active};
+        background: transparent;
         border-color: {overlay_border_active};
     }}
 

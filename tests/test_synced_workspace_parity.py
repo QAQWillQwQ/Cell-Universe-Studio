@@ -185,9 +185,7 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         # Both panes already have the first cell selected for geometry editing.
         # Reproduce overlap with its center control and an adjacent axis tip.
         for pane, index in ((left, 0), (right, 0), (right, 1)):
-            points = pane.editor._center_layer_cell_indices
-            hit = points.index(index) if index in points else None
-            with patch.object(pane.editor, "_center_point_hit_index", return_value=hit), \
+            with patch.object(pane.editor, "_review_center_hit_index", return_value=index), \
                     patch.object(pane.editor, "_control_point_hit_index", return_value=0), \
                     patch.object(pane.editor, "_record_selected_cell_world_click"):
                 pane.editor._napari_auto_mouse_gate(pane.viewer, event)
@@ -202,12 +200,17 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 self.assertEqual(self.window.selected_objects(), before)
         self.assertEqual(self.window.selected_objects(), [(0, 0), (1, 0), (1, 1)])
         self.assertTrue(self.window.link_button.isEnabled())
-        # Repeated click removes and re-adds only that daughter.
-        with patch.object(right.editor, "_center_point_hit_index", return_value=None), \
+        # Refocusing a daughter must keep both lineage picks. Explicit
+        # Ctrl/Command-click removes one without affecting its sibling.
+        with patch.object(right.editor, "_review_center_hit_index", return_value=1), \
                 patch.object(right.editor, "_control_point_hit_index", return_value=0), \
                 patch.object(right.editor, "_record_selected_cell_world_click"):
             right.editor._napari_auto_mouse_gate(right.viewer, event)
+            self.assertEqual(self.window.children, [(1, 0), (1, 1)])
+            event.modifiers = ("Control",)
+            right.editor._napari_auto_mouse_gate(right.viewer, event)
             self.assertEqual(self.window.children, [(1, 0)])
+            event.modifiers = ()
             right.editor._napari_auto_mouse_gate(right.viewer, event)
         self.window.link_selected()
         mother = frames[0][0]
@@ -216,6 +219,110 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 self.assertEqual(cell.lineage_root_id, mother.lineage_root_id)
                 self.assertEqual(cell.lineage_color_rgb, mother.lineage_color_rgb)
         self.assertEqual({c.source_parent_id for c in frames[1]}, {mother.source_node_id})
+
+    def test_native_mouse_dispatch_shows_both_daughter_picks_and_keeps_geometry_focus(self):
+        """Real ray picking and Vispy callbacks, not substituted hit indices."""
+        import copy
+        from napari._vispy.layers.points import VispyPointsLayer
+        from napari.utils._proxies import ReadOnlyWrapper
+        from napari.utils.interactions import mouse_press_callbacks, mouse_release_callbacks
+        from celluniverse_napari_app.tracking.manual_lineage import initialize_roots
+        frames = self.owner._working_cells_by_index
+        for frame in range(1, 5):
+            frames[frame] = [copy.deepcopy(frames[frame][0]), copy.deepcopy(frames[frame][0])]
+            for index, cell in enumerate(frames[frame]):
+                cell.name = cell.source_node_id = f"daughter{index}"
+                cell.x = 4 + index * 30
+                cell.a = 10
+        frames[0][0].source_node_id = "mother"
+        initialize_roots(frames)
+
+        def click(pane, index, modifiers=(), position=None):
+            cell = pane.cells[index]
+            if position is None:
+                position = tuple(np.asarray((cell.z, cell.y, cell.x)) * pane.editor._layer_scale())
+            def event(kind):
+                return ReadOnlyWrapper(SimpleNamespace(type=kind, position=position,
+                    view_direction=(1., 0., 0.), up_direction=(0., 1., 0.),
+                    dims_displayed=[0, 1, 2], button=1, modifiers=modifiers,
+                    pos=np.array((0., 0.)), is_dragging=False), exceptions=("handled",))
+            press = event("mouse_press")
+            if modifiers == ("Control",):
+                # The front Z tip overlaps the center in this real ray view.
+                self.assertEqual(pane.editor._control_point_hit_index(press), 5)
+                self.assertEqual(pane.editor._review_center_hit_index(press), index)
+            mouse_press_callbacks(pane.viewer, press)
+            active = pane.viewer.layers.selection.active
+            if active is not None:
+                mouse_press_callbacks(active, press)
+                mouse_release_callbacks(active, event("mouse_release"))
+            mouse_release_callbacks(pane.viewer, event("mouse_release"))
+
+        for count in (2, 4):
+            with self.subTest(panes=count):
+                self.window = SynchronizedReviewWindow(self.owner, count)
+                left, right = self.window.panes[:2]
+                self.window.annotation_mode.setChecked(False)
+                geometry = {frame: [(cell.x, cell.y, cell.z, cell.a, cell.b, cell.c) for cell in cells]
+                            for frame, cells in frames.items()}
+                # Only the hardware capability query needs a headless stub.
+                # The actual Vispy adapter observes all subsequent layer/text
+                # updates, including the hidden 2 -> 1 -> 2 point changes.
+                with patch("napari._vispy.layers.base.get_max_texture_sizes", return_value=(16384, 2048)):
+                    click(left, 0)
+                    click(right, 0)
+                    visual = VispyPointsLayer(right._selection_layer)
+                    try:
+                        click(right, 1)
+                        self.assertEqual(self.window.selected_objects(), [(0, 0), (1, 0), (1, 1)])
+                        self.assertEqual(list(right._selection_layer.features["role"]), ["Child 1", "Child 2"])
+                        self.assertEqual(list(left._selection_layer.features["role"]), ["Mother"])
+                        self.assertEqual(right.selection_badge.text(), "2 daughters selected")
+                        self.assertEqual(left.selection_badge.text(), "Mother selected")
+                        self.assertIs(right.viewer.layers[-1], right._selection_layer)
+                        self.assertTrue(np.all(right._selection_layer.size > right.editor._diagnostic_center_marker_size()))
+                        self.assertEqual(right.editor.selected_index, 1)
+                        self.assertNotEqual(right.viewer.layers.selection.active, right._selection_layer)
+                        self.assertTrue(self.window.link_button.isEnabled())
+                        click(right, 0)
+                        self.assertEqual(self.window.children, [(1, 0), (1, 1)])
+                        self.assertEqual(right.editor.selected_index, 0)
+                        # Exterior axis tips remain ordinary editing handles.
+                        cell = right.cells[0]
+                        tip = tuple(np.asarray((cell.z, cell.y, cell.x + cell.a)) * right.editor._layer_scale())
+                        click(right, 0, position=tip)
+                        self.assertEqual(self.window.children, [(1, 0), (1, 1)])
+                        self.assertEqual(right.viewer.layers["selected 3D center and XYZ handles"].selected_data, {2})
+                        click(right, 1, ("Shift",))
+                        self.assertEqual(self.window.children, [(1, 0), (1, 1)])
+                        right.editor.center_point_size.setValue(8)
+                        self.window.refresh_cells()
+                        self.assertIs(right.viewer.layers[-1], right._selection_layer)
+                        self.assertTrue(np.all(right._selection_layer.size > 20))
+                        click(right, 0, ("Control",))
+                        self.assertEqual(self.window.children, [(1, 1)])
+                        self.assertEqual(right.selection_badge.text(), "1 daughter selected")
+                        click(right, 0)
+                        self.assertEqual(self.window.children, [(1, 1), (1, 0)])
+                        self.assertEqual(len(right._selection_layer._indices_view), 2)
+                        self.window.link_button.click()
+                        mother = frames[0][0]
+                        self.assertEqual({cell.source_parent_id for cell in frames[1]}, {mother.source_node_id})
+                        for frame, cells in frames.items():
+                            for cell in cells:
+                                self.assertEqual(cell.lineage_root_id, mother.lineage_root_id)
+                                self.assertEqual(cell.lineage_color_rgb, mother.lineage_color_rgb)
+                            self.assertEqual([(cell.x, cell.y, cell.z, cell.a, cell.b, cell.c) for cell in cells], geometry[frame])
+                        self.assertTrue(right.selection_badge.isHidden())
+                        self.assertFalse(right._selection_layer.visible)
+                    finally:
+                        visual.close()
+                self.window.close()
+                self.window.deleteLater()
+                self.window = None
+                self.app.processEvents()
+                self.owner.undo_synced_review_link()
+                frames = self.owner._working_cells_by_index
 
     def test_every_waiting_pane_has_a_centered_loader_after_resize(self):
         self.window = SynchronizedReviewWindow(self.owner, 4)

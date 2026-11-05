@@ -83,7 +83,7 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
         for index, row in enumerate(rows):
             if None in row or any(value is None for value in row.values()):
                 raise ValueError(f"Malformed CSV row in {source.name}, row {index + 2}")
-            _validate_row(row, source, index)
+            _validate_row(row, source, index, require_shape=for_generation)
             columns = resolve_csv_columns(k for k, v in row.items() if str(v).strip())
             values = {_key(key): str(value).strip() for key, value in row.items()}
             image = row.get(columns.get("file", ""), "").strip().replace("\\", "/")

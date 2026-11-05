@@ -5946,7 +5946,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_panel.setObjectName("WorkspacePanel")
         self.workspace_layout = QtWidgets.QVBoxLayout(self.workspace_panel)
         self.workspace_layout.setContentsMargins(2, 2, 2, 2)
-        self.workspace_status = QtWidgets.QLabel("Recent TIFF")
+        self.workspace_status = QtWidgets.QLabel("Recent TIFF & GT CSV")
         self.workspace_status.setWordWrap(True)
         self.workspace_status.setAlignment(QtCore.Qt.AlignCenter)
         self.workspace_status.setObjectName("RecentTiffTitle")
@@ -5962,7 +5962,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         empty_page_layout.addStretch(1)
         self.recent_tiff_panel = QtWidgets.QFrame(self.workspace_empty_page)
         self.recent_tiff_panel.setObjectName("RecentTiffPanel")
-        prepare_canvas_overlay(self.recent_tiff_panel)
+        # This page contains ordinary Qt content, not a GL canvas overlay.
+        # Allow a real AppKit underlay instead of permanently opting it out.
+        self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        self.recent_tiff_panel.setAutoFillBackground(False)
         self.recent_tiff_panel.setMinimumWidth(620)
         self.recent_tiff_panel.setMaximumWidth(820)
         # Theme owns the complete panel style. Keeping a dark local stylesheet here
@@ -5982,13 +5985,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.recent_tiff_expand_button.setFixedSize(30, 30)
         self.recent_tiff_expand_button.setToolTip("Show recent TIFF history")
         recent_header_layout.addWidget(self.recent_tiff_expand_button)
+        self._prepare_native_glass_control(self.recent_tiff_expand_button)
         recent_panel_layout.addWidget(recent_header)
         self.recent_tiff_details = QtWidgets.QWidget(self.recent_tiff_panel)
         recent_details_layout = QtWidgets.QVBoxLayout(self.recent_tiff_details)
         recent_details_layout.setContentsMargins(0, 0, 0, 0)
         recent_details_layout.setSpacing(10)
         recent_hint = QtWidgets.QLabel(
-            "Open a recent TIFF frame or sequence. You can also drag TIFF data anywhere here."
+            "Open a recent TIFF or GT CSV. Drag a CSV here to open its dataset and annotations."
         )
         recent_hint.setObjectName("RecentTiffHint")
         recent_hint.setAlignment(QtCore.Qt.AlignCenter)
@@ -5999,7 +6003,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.recent_tiff_list_layout.setContentsMargins(0, 0, 0, 0)
         self.recent_tiff_list_layout.setSpacing(8)
         recent_list_host.setLayout(self.recent_tiff_list_layout)
-        recent_details_layout.addWidget(recent_list_host)
+        self.recent_files_scroll = QtWidgets.QScrollArea(self.recent_tiff_details)
+        self.recent_files_scroll.setObjectName("RecentFilesScroll")
+        self.recent_files_scroll.viewport().setObjectName("RecentFilesViewport")
+        self.recent_files_scroll.viewport().setAutoFillBackground(False)
+        self.recent_files_scroll.setWidgetResizable(True)
+        self.recent_files_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.recent_files_scroll.setMinimumHeight(96)
+        self.recent_files_scroll.setMaximumHeight(420)
+        self.recent_files_scroll.setWidget(recent_list_host)
+        recent_details_layout.addWidget(self.recent_files_scroll)
         recent_panel_layout.addWidget(self.recent_tiff_details)
         recent_expanded = str(
             self.settings.value("initializer/recent_tiff_expanded", "false")
@@ -8046,7 +8059,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 QtCore.Qt.DownArrow if expanded else QtCore.Qt.RightArrow
             )
             button.setToolTip(
-                "Hide recent TIFF history" if expanded else "Show recent TIFF history"
+                "Hide recent files" if expanded else "Show recent TIFF and GT CSV files"
             )
             button.blockSignals(False)
         if persist:
@@ -8084,6 +8097,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._opening_recent_tiff:
             return
         self._remember_recent_tiff_source()
+        from .csv_open import remember_csv_annotation
+        for source in self._gallery_csv_sources:
+            remember_csv_annotation(self, source)
 
     def _remembered_sequence_index_for_source(
         self,
@@ -8120,7 +8136,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         if self.volume is not None:
             return
-        entries = self._recent_tiff_entries()
+        from .csv_open import recent_csv_entries
+        entries = [*recent_csv_entries(self.settings), *self._recent_tiff_entries()]
         signature = tuple(
             (
                 str(entry["path"]),
@@ -8139,7 +8156,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._unprepare_native_glass_control(widget)
                 widget.deleteLater()
         if not entries:
-            empty = QtWidgets.QLabel("No recent TIFF yet")
+            empty = QtWidgets.QLabel("No recent TIFF or GT CSV yet")
             empty.setObjectName("RecentTiffHint")
             empty.setAlignment(QtCore.Qt.AlignCenter)
             empty.setMinimumHeight(60)
@@ -8150,7 +8167,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             available = path.exists()
             count = int(entry["count"])
             frame = int(entry["frame"])
-            source_type = "TIFF sequence" if count > 1 or entry["kind"] == "folder" else "TIFF frame"
+            source_type = ("GT CSV" if entry["kind"] == "csv" else
+                           "TIFF sequence" if count > 1 or entry["kind"] == "folder" else "TIFF frame")
             state = "" if available else "  ·  Path unavailable"
             button = QtWidgets.QPushButton(
                 f"{path.name or str(path)}   ·   {source_type}   ·   last frame {frame}{state}\n{path}"
@@ -8170,6 +8188,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
 
     def _open_recent_tiff(self, entry: dict[str, object]) -> None:
+        if entry.get("kind") == "csv":
+            from .csv_open import open_csv_with_error_dialog
+            open_csv_with_error_dialog(self, Path(str(entry["path"])))
+            return
         path = Path(str(entry.get("path", ""))).expanduser()
         if not path.exists():
             self._recent_tiff_panel_signature = None
@@ -8373,13 +8395,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if not self._accepts_global_drop_for(watched):
                 return super().eventFilter(watched, event)
         if event.type() in (QtCore.QEvent.DragEnter, QtCore.QEvent.DragMove):
-            if self._tiff_inputs_from_mime(event.mimeData()):
+            if self._visualizer_inputs_from_mime(event.mimeData()):
                 event.acceptProposedAction()
                 return True
         if event.type() == QtCore.QEvent.Drop:
-            if self._tiff_inputs_from_mime(event.mimeData()):
+            if self._visualizer_inputs_from_mime(event.mimeData()):
                 event.acceptProposedAction()
-                self._load_tiff_mime_with_error_dialog(event.mimeData())
+                self._load_visualizer_mime_with_error_dialog(event.mimeData())
                 return True
         return super().eventFilter(watched, event)
 
@@ -8736,23 +8758,37 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return False
 
     def dragEnterEvent(self, event: QtGui.QDragEnterEvent) -> None:
-        if self._tiff_inputs_from_mime(event.mimeData()):
+        if self._visualizer_inputs_from_mime(event.mimeData()):
             event.acceptProposedAction()
         else:
             super().dragEnterEvent(event)
 
     def dragMoveEvent(self, event: QtGui.QDragMoveEvent) -> None:
-        if self._tiff_inputs_from_mime(event.mimeData()):
+        if self._visualizer_inputs_from_mime(event.mimeData()):
             event.acceptProposedAction()
         else:
             super().dragMoveEvent(event)
 
     def dropEvent(self, event: QtGui.QDropEvent) -> None:
-        if self._tiff_inputs_from_mime(event.mimeData()):
+        if self._visualizer_inputs_from_mime(event.mimeData()):
             event.acceptProposedAction()
-            self._load_tiff_mime_with_error_dialog(event.mimeData())
+            self._load_visualizer_mime_with_error_dialog(event.mimeData())
         else:
             super().dropEvent(event)
+
+    def _visualizer_inputs_from_mime(self, mime) -> bool:
+        from .csv_open import csv_inputs_from_mime
+        return bool(csv_inputs_from_mime(mime) or self._tiff_inputs_from_mime(mime))
+
+    def _load_visualizer_mime_with_error_dialog(self, mime) -> bool:
+        from .csv_open import csv_inputs_from_mime, open_csv_with_error_dialog
+        paths = csv_inputs_from_mime(mime)
+        if paths:
+            if len(paths) != 1:
+                QtWidgets.QMessageBox.warning(self, "Open GT CSV", "Drop one GT CSV at a time.")
+                return False
+            return open_csv_with_error_dialog(self, paths[0])
+        return self._load_tiff_mime_with_error_dialog(mime)
 
     def _tiff_inputs_from_mime(self, mime: QtCore.QMimeData) -> list[Path]:
         candidates: list[str] = []
@@ -10544,6 +10580,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._on_sequence_slider_changed(target)
         if self._synced_review_window is not None:
             self._synced_review_window.refresh_cells()
+        if _recovery_snapshots is None and added_count:
+            from .csv_open import remember_csv_annotation
+            for path, _parsed, _fields, _rows in pending:
+                remember_csv_annotation(self, path)
         return added_count
 
     @staticmethod
@@ -17503,7 +17543,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtCore.QTimer.singleShot(120, self._install_voxel_display_native_glass)
 
     def _prepare_native_glass_control(self, control: QtWidgets.QWidget) -> None:
-        """Paint every canvas control in Qt, including timeline transport."""
+        """Keep canvas controls in Qt; recent files live outside the GL view."""
+        if control.objectName() in {"RecentTiffButton", "RecentTiffExpandButton"}:
+            control.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+            control.setAutoFillBackground(False)
+            control.setProperty("nativeGlassControl", True)
+            self._native_glass_controls[control] = (0, 0)
+            return
         prepare_canvas_overlay(control)
         control.setProperty("nativeGlassControl", False)
 
@@ -17554,6 +17600,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             tint_blue=theme_tint[2],
             tint_alpha=tint_alpha,
             dark_theme=self._uses_dark_theme(),
+            clear_style=control.objectName() in {"RecentTiffButton", "RecentTiffExpandButton"},
         )
         self._native_glass_controls[control] = (result, attempts)
         set_native_glass_state(control, result)
@@ -17584,6 +17631,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         corner_radius: float,
         tint: tuple[float, float, float, float],
         allow_hidden: bool = False,
+        clear_style: bool = False,
+        behind_window: bool = False,
     ) -> None:
         if not fancy_effects_enabled():
             return
@@ -17606,6 +17655,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             tint_blue=tint[2],
             tint_alpha=tint[3],
             dark_theme=self._uses_dark_theme(),
+            clear_style=clear_style,
+            behind_window=behind_window,
         )
         setattr(self, result_name, result)
         set_native_glass_state(panel, result)
@@ -17632,6 +17683,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             corner_radius=18.0,
             tint=self._overlay_glass_tint("recent"),
             allow_hidden=allow_hidden,
+            clear_style=True,
+            behind_window=True,
         )
 
     def _sync_recent_tiff_native_glass(self) -> None:

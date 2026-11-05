@@ -702,6 +702,11 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.label.setMinimumWidth(0)
         self.label.setTextFormat(QtCore.Qt.PlainText)
         header.addWidget(self.label, 1)
+        self.selection_badge = QtWidgets.QLabel(self)
+        self.selection_badge.setTextFormat(QtCore.Qt.PlainText)
+        self.selection_badge.setToolTip("All highlighted centers stay selected. Ctrl/Command-click a center to remove it; Clear selection starts again.")
+        self.selection_badge.hide()
+        header.addWidget(self.selection_badge)
         self.expand = QtWidgets.QToolButton(self)
         self.expand.setText("⛶")
         self.expand.setCheckable(True)
@@ -760,6 +765,8 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.editor.setEnabled(False)
         self.frame_index = frame_index
         self.label.setText(text)
+        self.selection_badge.clear()
+        self.selection_badge.hide()
         for layer in self.viewer.layers:
             layer.visible = False
 
@@ -785,23 +792,52 @@ class EditorReviewPane(QtWidgets.QWidget):
             editor._review_refreshing = False
 
     def _set_selection(self, selected):
+        selected = [i for i in selected if 0 <= i < len(self.cells)]
         positions = np.asarray([(self.cells[i].z, self.cells[i].y, self.cells[i].x)
-                                for i in selected if 0 <= i < len(self.cells)], dtype=np.float32).reshape((-1, 3))
+                                for i in selected], dtype=np.float32).reshape((-1, 3))
         if not len(positions):
+            self.selection_badge.clear()
+            self.selection_badge.hide()
             if self._selection_layer is not None:
                 self._selection_layer.visible = False
             return
-        size = self.editor._center_point_size_value()
+        roles = self.editor._review_window.selection_roles(self.frame_index, selected)
+        if all(role.startswith("Child") for role in roles):
+            badge = f"{len(roles)} daughter{'s' if len(roles) != 1 else ''} selected"
+        elif roles == ["Mother"]:
+            badge = "Mother selected"
+        else:
+            badge = f"{len(roles)} selected"
+        self.selection_badge.setText(badge)
+        self.selection_badge.show()
+        # The ordinary center style multiplies the numeric control by 2.5.
+        # Using its raw value made the old halo smaller than the actual dot.
+        size = self.editor._diagnostic_center_marker_size()
+        halo_size = max(size * 1.8, size + 8)
+        features = {"role": np.asarray(roles, dtype=str)}
+        text = {"string": "  {role}", "size": 11, "color": "#fff3a8", "anchor": "lower_left"}
+        active = self.viewer.layers.selection.active
         if self._selection_layer is None:
             self._selection_layer = self.viewer.add_points(positions, name="Review selection",
-                scale=self.editor._layer_scale(), size=max(size * 1.8, size + 6),
-                face_color="transparent", border_color="#b84dff", border_width=.3,
+                scale=self.editor._layer_scale(), size=halo_size, features=features, text=text,
+                face_color="transparent", border_color="#ffe26b", border_width=.18,
                 blending="translucent_no_depth")
             self._selection_layer.editable = False
         else:
             _update_review_points(self._selection_layer, positions,
-                scale=self.editor._layer_scale(), size=max(size * 1.8, size + 6))
+                scale=self.editor._layer_scale(), size=halo_size, features=features, text=text)
             self._selection_layer.visible = True
+        # The overlay is feedback only; it must never acquire edit focus.
+        self.viewer.layers.selection.active = active
+        self._raise_review_selection()
+
+    def _raise_review_selection(self):
+        layer = self._selection_layer
+        viewer = getattr(self, "viewer", None)
+        if viewer is not None and layer is not None and layer.visible:
+            layers = viewer.layers
+            if layer in layers and layers[-1] is not layer:
+                layers.move(list(layers).index(layer), len(layers))
 
     def _apply_display(self, *_args):
         if self.image is not None:
@@ -891,7 +927,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(4)
         toolbar = QtWidgets.QHBoxLayout()
-        hint = QtWidgets.QLabel("Click mother, then 1 or 2 children in the next frame. Ctrl/⌘+Z undoes a pick or edit; Shift-drag pans.")
+        hint = QtWidgets.QLabel("Click mother, then 1 or 2 children in the next frame. Picks stay highlighted; Ctrl/⌘-click removes a pick. Ctrl/⌘+Z undoes; Shift-drag pans.")
         hint.setWordWrap(True)
         toolbar.addWidget(hint, 1)
         self.annotation_mode = QtWidgets.QCheckBox("Select for labels / categories")
@@ -1309,7 +1345,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if refresh:
             self.refresh_cells()
 
-    def select_cell(self, frame: int, index: int) -> None:
+    def select_cell(self, frame: int, index: int, *, remove=False) -> None:
         if not self._editor_matches():
             return
         cells = self.review_cells.get(frame, [])
@@ -1327,19 +1363,25 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.status.setText(f"{len(self.annotation_selection)} objects selected across frames. {hint}")
             self.refresh_cells()
             return
+        item = (frame, index)
+        if (item in self.selected_objects()) != bool(remove):
+            # The visible geometry editor focuses one cell. Focusing it again
+            # must not silently cancel one of the accumulated lineage picks.
+            self.refresh_cells()
+            return
         before = (self.mother, list(self.children))
         if self.mother is None or frame == self.mother[0]:
-            self.mother = None if self.mother == (frame, index) else (frame, index)
+            self.mother = None if remove else (frame, index)
             self.children = []
         elif (self.mother[0] in self.sequence_indices and frame in self.sequence_indices
               and self.sequence_indices.index(frame) == self.sequence_indices.index(self.mother[0]) + 1):
             item = (frame, index)
-            if item in self.children:
+            if remove:
                 self.children.remove(item)
             elif len(self.children) < 2:
                 self.children.append(item)
             else:
-                self.status.setText("A division has two children. Click a selected child to remove it first.")
+                self.status.setText("Two daughters are already selected. Ctrl/Command-click a highlighted daughter to remove it first.")
                 return
         else:
             self.status.setText("Choose children in the immediately following TIFF frame, or clear the selection to start again.")
@@ -1359,6 +1401,21 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         record_event("sync_review_pick", frame=self._frame_numbers_by_index[frame],
                      cell_index=index, mother=self.mother, children=list(self.children))
         self.refresh_cells()
+
+    def selection_roles(self, frame, indices):
+        """Name every accumulated pick independently from geometry focus."""
+        if self.annotation_mode.isChecked():
+            link = self._selected_link()
+            if link is None:
+                return ["Selected" for _ in indices]
+            mother_frame, mother_index, child_frame, children = link
+            mother = (mother_frame, mother_index)
+            children = [(child_frame, index) for index in children]
+        else:
+            mother, children = self.mother, self.children
+        return ["Mother" if (frame, index) == mother else
+                f"Child {children.index((frame, index)) + 1}" if (frame, index) in children else
+                "Selected" for index in indices]
 
     def selected_objects(self):
         return list(self.annotation_selection) if self.annotation_mode.isChecked() else ([self.mother] if self.mother else []) + self.children

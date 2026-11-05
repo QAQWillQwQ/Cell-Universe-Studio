@@ -7,6 +7,7 @@ single workspace instead of maintaining a reduced second editor.
 """
 from __future__ import annotations
 
+import numpy as np
 from qtpy import QtCore, QtWidgets
 
 from .initial_state_tool import InitialStateBuilder, _frame_number_from_path
@@ -59,6 +60,8 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         self._review_window = review
         self._review_pane = pane
         self._review_refreshing = True
+        self._review_remove_pick = False
+        self._review_center_targets = None
         super().__init__(settings=owner.settings, workspace_id=owner._workspace_id, parent=parent)
         self._recovery_prompt_handled = True
         self._review_session_attached = True
@@ -167,8 +170,30 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
 
     def _rgba_for_cell(self, cell, *, alpha):
         if self.__dict__.get("_review_session_attached", False):
-            return self._review_session_owner._rgba_for_cell(cell, alpha=alpha)
+            from ..ui.review_colors import review_color
+            review = self._review_window
+            first = review.sequence_indices[0]
+            return (*review_color(cell, frame_index=self.current_volume_index,
+                first_frame_index=first, founders=review.review_cells.get(first, ())), alpha)
         return super()._rgba_for_cell(cell, alpha=alpha)
+
+    def _rgba_for_center(self, cell, *, alpha):
+        if self.__dict__.get("_review_session_attached", False):
+            return self._rgba_for_cell(cell, alpha=alpha)
+        return super()._rgba_for_center(cell, alpha=alpha)
+
+    def _rgba_for_ellipsoid_shell(self, cell, *, alpha):
+        if self.__dict__.get("_review_session_attached", False):
+            return self._rgba_for_cell(cell, alpha=alpha)
+        return super()._rgba_for_ellipsoid_shell(cell, alpha=alpha)
+
+    def _raise_interaction_point_layers(self):
+        super()._raise_interaction_point_layers()
+        # Geometry focus is intentionally singular, while review picks span
+        # panes. Keep the separate accumulated selection visible above it.
+        raise_selection = getattr(self._review_pane, "_raise_review_selection", None)
+        if callable(raise_selection):
+            raise_selection()
 
     def set_review_frame(self, index, volume):
         self._review_refreshing = True
@@ -205,31 +230,62 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         return super()._napari_cell_selection_changed(event)
 
     def _napari_auto_mouse_gate(self, viewer, event):
-        # Review picks accumulate across panes. A selected cell's center is
-        # also control point 0; the single editor's handle-first route swallowed
-        # that click instead of forwarding it to the lineage selection.
+        # Review selection uses complete centers, independent of the singular
+        # geometry focus. Looking along an XYZ axis can project its front tip
+        # exactly onto the focused center: the seven-handle layer then reports
+        # the tip, not control point 0, even for an exact center click.
         if (self._review_session_attached and not self._review_refreshing
                 and getattr(event, "type", None) == "mouse_press"
                 and self._is_left_mouse_button(getattr(event, "button", None))
                 and not self._cell_rotation_mode):
-            index = self._center_point_hit_index(event)
+            if "Shift" in getattr(event, "modifiers", ()):
+                self._give_camera_mouse_control()
+                return
+            index = self._review_center_hit_index(event)
             if index is not None:
                 self._stop_control_drag()
-                self._select_cell_from_center_point(index)
-                return
-            if self._control_point_hit_index(event) == 0 and self.selected_index >= 0:
-                self._stop_control_drag()
-                self._select_existing_cell(self.selected_index)
+                self._record_selected_cell_world_click(index)
+                self._pick_review_center(event, lambda: self._select_existing_cell(index))
                 self.set_interaction_mode("view")
                 return
         return super()._napari_auto_mouse_gate(viewer, event)
+
+    def _review_center_hit_index(self, event):
+        if not self._cell_centers_visible() or not self.cells:
+            return None
+        from napari.layers import Points
+        from ..ui.napari_updates import update_points
+        positions = np.asarray([(cell.z, cell.y, cell.x) for cell in self.cells], dtype=np.float32)
+        size, scale = self._diagnostic_center_marker_size(), self._layer_scale()
+        targets = self._review_center_targets
+        if targets is None:
+            # This model has no visual, cannot capture gestures or alter the
+            # layer list. It uses Napari's own 2D/3D ray picker at actual dot
+            # size, rather than picking the larger feedback halos or axis tips.
+            targets = self._review_center_targets = Points(positions, ndim=3, size=size, scale=scale)
+        elif (not np.array_equal(targets.data, positions) or tuple(targets.scale) != tuple(scale)
+                or not np.all(targets.size == size)):
+            update_points(targets, positions, size=size, scale=scale)
+        targets._slice_dims(self.napari_viewer.dims, force=True)
+        return self._pick_layer_point_index(event, targets)
+
+    def _pick_review_center(self, event, select):
+        modifiers = {str(value).lower() for value in getattr(event, "modifiers", ())}
+        self._review_remove_pick = bool(modifiers.intersection({"control", "meta", "command"}))
+        try:
+            select()
+        finally:
+            self._review_remove_pick = False
 
     def select_cell(self, index):
         super().select_cell(index)
         if (self.__dict__.get("_review_session_attached", False) and not self._review_refreshing
                 and index >= 0):
             if self.cells is self._review_window.review_cells.get(self.current_volume_index):
-                self._review_pane.cellPicked.emit(self.current_volume_index, index)
+                if self._review_remove_pick:
+                    self._review_window.select_cell(self.current_volume_index, index, remove=True)
+                else:
+                    self._review_pane.cellPicked.emit(self.current_volume_index, index)
             else:
                 self._review_window.status.setText("Editing working cells. Switch to imported GT to select lineage connections for this frame.")
 

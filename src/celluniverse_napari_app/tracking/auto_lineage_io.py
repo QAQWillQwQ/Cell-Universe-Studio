@@ -97,7 +97,7 @@ def _check_identities(evidence: set[str]) -> None:
             raise ValueError("Selected CSVs contain different dataset identities: " + ", ".join(sorted(values)))
 
 
-def _validate_row(row: Mapping[str, str], path: Path, row_index: int) -> None:
+def _validate_row(row: Mapping[str, str], path: Path, row_index: int, *, require_shape: bool = True) -> None:
     from ..editor.initial_state_tool import resolve_csv_columns
     columns = resolve_csv_columns(k for k, v in row.items() if str(v or "").strip())
     required = {"x", "y"}
@@ -105,7 +105,7 @@ def _validate_row(row: Mapping[str, str], path: Path, row_index: int) -> None:
         raise ValueError(f"Missing cell center geometry in {path.name}, row {row_index + 2}")
     ellipsoid = {"a", "c"}.issubset(columns)
     bbox = all("bbox_" + axis + "_" + side in columns for axis in "xyz" for side in ("min", "max"))
-    if not ellipsoid and not bbox:
+    if require_shape and not ellipsoid and not bbox:
         raise ValueError(f"3D shape is required, not centroid only: {path.name}, row {row_index + 2}")
     numeric_roles = {"x", "y", "z", "z_raw", "z_scaled", "a", "b", "c", "display_c",
                      "theta_x", "theta_y", "theta_z"}

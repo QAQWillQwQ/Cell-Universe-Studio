@@ -1,0 +1,82 @@
+{
+  "baseline": "bc992e7",
+  "status": "focused_checks_passed",
+  "checks_passed": 76,
+  "scope": [
+    "Actual Napari mouse dispatch in 2 and 4 panes: mother, two daughters, Link, descendant inheritance, exterior editing handles, Shift pan, unchanged geometry.",
+    "Persistent visible selection rings, Mother and Child role labels, per-pane selection count, repeated clicks retain lineage picks and explicit removal.",
+    "Manual review colors distinguish founders, linked descendants, category labels and unlinked observations without mutating annotations.",
+    "CSV resolution, calibration, ambiguity, cancel, history and strict generation compatibility; actual editor reads TIFF pixels and imports visible GT.",
+    "Nested recent viewport accepts CSV drops; recent panel and entries allow native NSGlassEffectView installation rather than GL overlay opt-out."
+  ],
+  "actual_csv_readonly": {
+    "Pos0_rows": 324,
+    "Pos0_frames": 30,
+    "Pos0_first_open": "Two matching acquisitions require a choice; saved choice resolves later opens.",
+    "Pos2_rows": 223,
+    "Pos2_frames": 23,
+    "Pos2_match": "Pos2/SPIMA",
+    "source_hashes_unchanged": true
+  },
+  "timing_note": "Group process wall times are reported individually; overlapping parallel groups are not added as elapsed time. Compilation is separate.",
+  "test_wall_seconds": {
+    "csv_module_and_resolver": 6.715,
+    "csv_actual_editor": 14.48,
+    "review_colors_and_manual_lineage": 0.344,
+    "sync_final_affected": 28.88,
+    "sync_all_diagnostic_attempts": 86.709
+  },
+  "root_ui_runs": {
+    "recent_ui_timing.json": {
+      "wall_seconds": 8.362,
+      "exit": 0
+    },
+    "recent_ui_final_timing.json": {
+      "wall_seconds": 5.225,
+      "exit": 0
+    },
+    "recent_native_timing.json": {
+      "wall_seconds": 1.921,
+      "exit": -6
+    }
+  },
+  "limits": [
+    "Physical desktop mouse and optical appearance were not verified: CUA denied Studio access; separate Cocoa probe could not create a screen in this execution environment. Native bridge ABI and implementation were unchanged.",
+    "Known future lineage connections are rebased; no unobserved biological identity is invented."
+  ],
+  "evidence": [
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/sync_selection_validation_20261104/selection_receipt.json",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261104_csv_open/tests.json",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261104_csv_open/actual_editor_test.json",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261104_csv_open/real_csv_resolver.json",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261104_review_color_audit/timing.json",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261104_csv_review/recent_ui_final.log",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261104_csv_review/recent_native.log"
+  ],
+  "cleanup": "cpp_tmp reviewed; large remaining files are unique algorithm evidence and were preserved.",
+  "build": {
+    "mode": "local",
+    "wall_seconds": 73.586,
+    "runtime_check": "passed",
+    "gui_structure_check": "passed",
+    "signature": "verified",
+    "artifact_bytes": 131289552,
+    "status": "installed_and_verified"
+  },
+  "installation": {
+    "status": "installed",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "mode": "local",
+    "installed_src_files_verified": 443,
+    "dist_apps": [
+      "Cell Universe Studio.app"
+    ],
+    "candidate_app_removed": true,
+    "install_wall_seconds": 22.125,
+    "checks": {
+      "runtime": "passed",
+      "gui": "passed"
+    },
+    "history_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261104_sync_csv_local_install_31bcac9d/install_receipt.json"
+  }
+}
