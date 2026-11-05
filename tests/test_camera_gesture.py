@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('CELL_GENESIS_USE_TMP_NAPARI_DIRS', '1')
@@ -14,6 +15,7 @@ from celluniverse_napari_app.editor import initial_state_tool  # Redirect test N
 from napari._vispy.camera import VispyCamera
 from napari.components import Camera, Dims
 from qtpy import QtCore, QtGui, QtWidgets
+from PyQt5 import sip
 from vispy import scene
 from vispy.app.canvas import MouseEvent
 from vispy.scene.events import SceneMouseEvent
@@ -36,7 +38,8 @@ def rendered():
     yield SimpleNamespace(app=app, canvas=canvas, view=view, dims=dims,
                           adapter=adapter, camera=adapter._3D_camera,
                           guard=guard, facade=facade)
-    canvas.close()
+    if not sip.isdeleted(canvas.native):
+        canvas.close()
 
 
 def event(rendered, kind, pos=(300., 200.), *, press=None, button=1,
@@ -135,3 +138,58 @@ def test_guard_stays_installed_through_2d_3d_switch_and_wheel_zoom(rendered):
     wheel = SceneMouseEvent(MouseEvent('mouse_wheel', delta=(0., 1.)), rendered.view)
     rendered.view.events.mouse_wheel(wheel)
     assert rendered.camera.scale_factor == pytest.approx(initial / 1.1)
+
+
+def test_native_canvas_destruction_disconnects_guard_from_live_app(rendered):
+    guard = rendered.guard
+    # Delete the actual Qt backend, then let a different live window receive
+    # deactivate/hide events, as in the user's recorded traceback.
+    native = rendered.canvas.native
+    original = guard.original_handler
+    native.deleteLater()
+    rendered.app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    assert sip.isdeleted(native)
+    assert guard._closed
+    assert guard.native is None
+    assert guard._dims_event is None
+    assert rendered.camera.viewbox_mouse_event == original
+    outside = QtWidgets.QWidget()
+    for kind in (QtCore.QEvent.WindowDeactivate, QtCore.QEvent.Hide,
+                 QtCore.QEvent.ApplicationDeactivate):
+        rendered.app.sendEvent(outside, QtCore.QEvent(kind))
+        # A previously queued Python callback is harmless after detachment.
+        assert not guard.eventFilter(outside, QtCore.QEvent(kind))
+    guard.reset()
+    guard.mouse_event(event(rendered, 'mouse_move'))
+    guard.close()
+    outside.deleteLater()
+
+
+def test_unrelated_app_events_never_query_native_window(rendered):
+    native = rendered.canvas.native
+    original = native.window
+    native.window = Mock(side_effect=AssertionError('queried canvas on unrelated app event'))
+    outside = QtWidgets.QWidget()
+    try:
+        for kind in (QtCore.QEvent.Paint, QtCore.QEvent.LayoutRequest,
+                     QtCore.QEvent.WindowDeactivate, QtCore.QEvent.Hide):
+            assert not rendered.guard.eventFilter(outside, QtCore.QEvent(kind))
+    finally:
+        native.window = original
+        outside.deleteLater()
+
+
+def test_reparent_updates_cached_window_for_deactivation_reset(rendered):
+    old_window = QtWidgets.QWidget()
+    new_window = QtWidgets.QWidget()
+    native = rendered.canvas.native
+    native.setParent(old_window)
+    assert rendered.guard._window is old_window
+    native.setParent(new_window)
+    assert rendered.guard._window is new_window
+    rendered.camera._event_value = (1, 2, 3)
+    assert not rendered.guard.eventFilter(new_window, QtCore.QEvent(QtCore.QEvent.WindowDeactivate))
+    assert rendered.camera._event_value is None
+    native.setParent(None)
+    old_window.deleteLater()
+    new_window.deleteLater()

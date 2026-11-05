@@ -10,7 +10,10 @@ from __future__ import annotations
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
-from .initial_state_tool import InitialStateBuilder, _frame_number_from_path
+from .initial_state_tool import (
+    InitialStateBuilder, SELECTED_RING_SEGMENTS, SELECTED_RINGS_PER_AXIS,
+    _frame_number_from_path,
+)
 
 
 SESSION_FIELDS = (
@@ -170,11 +173,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
 
     def _rgba_for_cell(self, cell, *, alpha):
         if self.__dict__.get("_review_session_attached", False):
-            from ..ui.review_colors import review_color
-            review = self._review_window
-            first = review.sequence_indices[0]
-            return (*review_color(cell, frame_index=self.current_volume_index,
-                first_frame_index=first, founders=review.review_cells.get(first, ())), alpha)
+            return (*self._review_window.color_for_cell(cell, self.current_volume_index), alpha)
         return super()._rgba_for_cell(cell, alpha=alpha)
 
     def _rgba_for_center(self, cell, *, alpha):
@@ -187,7 +186,46 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             return self._rgba_for_cell(cell, alpha=alpha)
         return super()._rgba_for_ellipsoid_shell(cell, alpha=alpha)
 
+    def _sync_selected_ring_layer(self, scale, *, segments=SELECTED_RING_SEGMENTS,
+                                  rings_per_axis=SELECTED_RINGS_PER_AXIS, update_style=True):
+        cell = self.selected_cell
+        layers = getattr(self.napari_viewer, "layers", ())
+        name = "selected ellipsoid rings"
+        layer = layers[name] if name in layers else None
+        key = None
+        if cell is not None and self._selected_shell_visible():
+            key = (self.current_volume_index, cell.name, self._gallery_ring_fingerprint(cell),
+                   tuple(scale), self._ellipsoid_line_width_value(),
+                   self._rgba_for_ellipsoid_shell(cell, alpha=1.0),
+                   self.ellipsoid_opacity.value(), segments, rings_per_axis)
+        # Applying view mode asks for the same selected mesh a second time.
+        # Reuse only an identical, still live layer. Shape/style/calibration
+        # edits and layer replacement must continue through the normal path.
+        if (key is not None and key == getattr(self, "_review_selected_ring_key", None)
+                and layer is getattr(self, "_review_selected_ring_layer", None)
+                and layer is not None and layer.visible):
+            return
+        super()._sync_selected_ring_layer(scale, segments=segments,
+            rings_per_axis=rings_per_axis, update_style=update_style)
+        self._review_selected_ring_key = key
+        self._review_selected_ring_layer = layers[name] if name in layers else None
+
     def _raise_interaction_point_layers(self):
+        if self.napari_viewer is not None:
+            layers = self.napari_viewer.layers
+            # Frame controls may create shells before the first volume is
+            # inserted. A later opaque image then hides those valid meshes.
+            # Repair only this inverted order; ordinary picks do not reorder
+            # a correctly stacked scientific view.
+            for name in self._background_ring_layer_names():
+                if name not in layers:
+                    continue
+                images = [list(layers).index(layer) for layer in
+                          (self._napari_volume_layer(), self._napari_preview_layer())
+                          if layer is not None]
+                index = list(layers).index(layers[name])
+                if images and index < max(images):
+                    layers.move(index, max(images) + 1)
         super()._raise_interaction_point_layers()
         # Geometry focus is intentionally singular, while review picks span
         # panes. Keep the separate accumulated selection visible above it.

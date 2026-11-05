@@ -102,7 +102,7 @@ class CameraSynchronizer:
                 emitter = getattr(viewer.camera.events, field, None)
                 if emitter is None:
                     continue
-                callback = lambda event, source=viewer: self.copy_from(source)
+                callback = lambda event, source=viewer, field=field: self.copy_from(source, fields=(field,))
                 emitter.connect(callback)
                 self._connections.append((emitter, callback))
 
@@ -121,12 +121,15 @@ class CameraSynchronizer:
     @staticmethod
     def restore(viewer, state: dict) -> None:
         for field, value in state.items():
-            setattr(viewer.camera, field, value)
+            if getattr(viewer.camera, field) != value:
+                setattr(viewer.camera, field, value)
 
-    def copy_from(self, source) -> None:
+    def copy_from(self, source, *, fields=CAMERA_FIELDS) -> None:
         if self._blocked:
             return
-        state = self.state(source)
+        # A rotation event changes angles, not every camera property. Sending
+        # the whole model for every event repeats validation and canvas work.
+        state = {field: getattr(source.camera, field) for field in fields}
         with self.paused():
             for viewer in self.viewers:
                 if viewer is not source:
@@ -802,6 +805,13 @@ class EditorReviewPane(QtWidgets.QWidget):
                 self._selection_layer.visible = False
             return
         roles = self.editor._review_window.selection_roles(self.frame_index, selected)
+        size = self.editor._diagnostic_center_marker_size()
+        key = (self.frame_index, tuple(selected), tuple(roles), positions.tobytes(),
+               tuple(self.editor._layer_scale()), size)
+        if (getattr(self, "_selection_feedback_key", None) == key
+                and self._selection_layer is not None and self._selection_layer.visible):
+            return
+        self._selection_feedback_key = key
         if all(role.startswith("Child") for role in roles):
             badge = f"{len(roles)} daughter{'s' if len(roles) != 1 else ''} selected"
         elif roles == ["Mother"]:
@@ -812,7 +822,6 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.selection_badge.show()
         # The ordinary center style multiplies the numeric control by 2.5.
         # Using its raw value made the old halo smaller than the actual dot.
-        size = self.editor._diagnostic_center_marker_size()
         halo_size = max(size * 1.8, size + 8)
         features = {"role": np.asarray(roles, dtype=str)}
         text = {"string": "  {role}", "size": 11, "color": "#fff3a8", "anchor": "lower_left"}
@@ -894,6 +903,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.frame_numbers = [self._frame_numbers_by_index[index] for index in self.sequence_indices]
         self._generation = 0
         self._closed = False
+        self._review_color_palette = None
         self._shared_refresh_timer = QtCore.QTimer(self)
         self._shared_refresh_timer.setSingleShot(True)
         self._shared_refresh_timer.timeout.connect(self.refresh_cells)
@@ -1323,15 +1333,34 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         pane.set_cells(cells, self.editor._layer_scale(), selected)
         linked = sum(bool(getattr(cell, "manual_lineage_linked", False)) for cell in cells)
         categorized = sum(bool(getattr(cell, "object_category", "")) for cell in cells)
-        pane.label.setText(f"Frame {self._frame_numbers_by_index[pane.frame_index]} · {len(cells)} objects · {linked} linked · {categorized} categorized")
+        pane.label.setText(f"Frame {self._frame_numbers_by_index[pane.frame_index]} · {len(cells)} objects · {linked} reviewed · {categorized} categorized")
         pane.label.setToolTip(str(self.paths[pane.frame_index]))
 
     def refresh_cells(self) -> None:
         if not self._closed and self._editor_matches():
+            self._review_color_palette = None
             self.link_button.setEnabled(self._selected_link() is not None)
             with self.camera_sync.paused():
                 for pane in self.panes:
                     self._refresh_pane(pane)
+
+    def color_for_cell(self, cell, frame):
+        from ..ui.review_colors import ReviewColorPalette, review_color
+        first = self.sequence_indices[0]
+        if self._review_color_palette is None:
+            self._review_color_palette = ReviewColorPalette(self.review_cells.get(first, ()))
+        return review_color(cell, frame_index=frame, first_frame_index=first,
+                            palette=self._review_color_palette)
+
+    def refresh_selection(self):
+        """Pending picks change only feedback, never scientific tube meshes."""
+        if self._closed or not self._editor_matches():
+            return
+        self.link_button.setEnabled(self._selected_link() is not None)
+        selected = self.selected_objects()
+        for pane in self.panes:
+            if pane.frame_index is not None and pane.image is not None and pane.image.visible:
+                pane._set_selection([index for frame, index in selected if frame == pane.frame_index])
 
     def clear_selection(self, checked=False, *, refresh=True) -> None:
         self.mother = None
@@ -1343,7 +1372,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.status.setText("Select objects, then right-click for Category / Description." if self.annotation_mode.isChecked() else
                             "Click mother, then 1 or 2 next-frame children; click Link. Gray = unmarked; color = family or category.")
         if refresh:
-            self.refresh_cells()
+            self.refresh_selection()
 
     def select_cell(self, frame: int, index: int, *, remove=False) -> None:
         if not self._editor_matches():
@@ -1361,13 +1390,13 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self.annotation_selection.append(item)
             hint = "Click Link selected cells to connect them; right-click for category or description." if self._selected_link() else "Right-click to add category or description. Link needs one mother and 1–2 children in the next TIFF frame."
             self.status.setText(f"{len(self.annotation_selection)} objects selected across frames. {hint}")
-            self.refresh_cells()
+            self.refresh_selection()
             return
         item = (frame, index)
         if (item in self.selected_objects()) != bool(remove):
             # The visible geometry editor focuses one cell. Focusing it again
             # must not silently cancel one of the accumulated lineage picks.
-            self.refresh_cells()
+            self.refresh_selection()
             return
         before = (self.mother, list(self.children))
         if self.mother is None or frame == self.mother[0]:
@@ -1391,7 +1420,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._selection_history = self._selection_history[-30:]
         if self.mother is None:
             self.status.setText("Selection cancelled. Click a mother center to start again.")
-            self.refresh_cells()
+            self.refresh_selection()
             return
         mother_frame, mother_index = self.mother
         mother = self.review_cells[mother_frame][mother_index]
@@ -1400,7 +1429,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                             f"{len(self.children)} child selections · {action}. Click Link selected cells to apply.")
         record_event("sync_review_pick", frame=self._frame_numbers_by_index[frame],
                      cell_index=index, mother=self.mother, children=list(self.children))
-        self.refresh_cells()
+        self.refresh_selection()
 
     def selection_roles(self, frame, indices):
         """Name every accumulated pick independently from geometry focus."""
@@ -1449,7 +1478,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             else:
                 self.clear_selection(refresh=False)
                 self.mother = (frame, index)
-                self.refresh_cells()
+                self.refresh_selection()
         menu = QtWidgets.QMenu(self)
         selected = self.selected_objects()
         targets = [self.review_cells[f][i] for f, i in selected]
@@ -1552,7 +1581,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         except (ValueError, RuntimeError) as exc:
             QtWidgets.QMessageBox.warning(self, "Lineage link", str(exc))
             return
-        self.clear_selection()
+        self.clear_selection(refresh=False)
+        self.refresh_cells()
         self.status.setText("Link applied, but recovery draft could not be written. Save the CSV now." if getattr(self.editor, "_recovery_write_error_fingerprint", "") else
                             "Lineage link applied. Recovery draft updated; Save writes the CSV files.")
 
@@ -1560,16 +1590,17 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if self._editor_matches():
             if self._annotation_selection_history:
                 self.annotation_selection = self._annotation_selection_history.pop()
-                self.refresh_cells()
+                self.refresh_selection()
                 return
             if self._selection_history:
                 self.mother, self.children = self._selection_history.pop()
                 self.link_button.setEnabled(bool(self.children))
                 self.status.setText("Last selection undone.")
-                self.refresh_cells()
+                self.refresh_selection()
                 return
             self.editor.undo_synced_review_link()
-            self.clear_selection()
+            self.clear_selection(refresh=False)
+            self.refresh_cells()
 
     def edit_frame(self, frame, index=0) -> None:
         if self._editor_matches():
@@ -1595,7 +1626,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         except (ValueError, RuntimeError) as exc:
             QtWidgets.QMessageBox.warning(self, "Cannot repair division", str(exc))
             return
-        self.clear_selection()
+        self.clear_selection(refresh=False)
+        self.refresh_cells()
         self.status.setText(result.message)
 
     def detach_selected(self) -> None:
@@ -1610,7 +1642,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         except (ValueError, RuntimeError) as exc:
             QtWidgets.QMessageBox.warning(self, "Cannot detach branch", str(exc))
             return
-        self.clear_selection()
+        self.clear_selection(refresh=False)
+        self.refresh_cells()
         self.status.setText(result.message)
 
     def save(self, *, confirm=False) -> None:

@@ -3,26 +3,41 @@ from __future__ import annotations
 import copy
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from celluniverse_napari_app.annotations.annotation_metadata import UNMARKED_COLOR, annotation_color
-from celluniverse_napari_app.ui.review_colors import founder_palette, review_color
+from celluniverse_napari_app.ui.review_colors import ReviewColorPalette, founder_palette, review_color
 
 
 def cell(name, color=None, **kwargs):
     values = dict(name=name, source_node_id=name, lineage_root_id=name,
                   lineage_color_rgb=color, manual_lineage_linked=False,
-                  lineage_color_mode="family", object_category="")
+                  lineage_color_mode="", object_category="")
     values.update(kwargs)
     return SimpleNamespace(**values)
 
 
 class ReviewColorTests(unittest.TestCase):
-    def test_unlinked_predictions_are_gray_only_in_manual_review(self):
+    def test_observations_without_family_or_category_metadata_are_gray(self):
         prediction = cell("daughter", (1., .5, 0.))
-        self.assertEqual(annotation_color(prediction), (1., .5, 0.))
+        self.assertEqual(annotation_color(prediction), UNMARKED_COLOR)
         self.assertEqual(review_color(prediction, frame_index=1, first_frame_index=0), UNMARKED_COLOR)
         self.assertFalse(prediction.manual_lineage_linked)
-        self.assertEqual(prediction.lineage_color_mode, "family")
+        self.assertEqual(prediction.lineage_color_mode, "")
+
+    def test_saved_algorithm_family_survives_without_manual_confirmation(self):
+        founder = cell("root", (71/255., 125/255., 1.), lineage_color_mode="family")
+        daughter = cell("branch0", founder.lineage_color_rgb, lineage_root_id="root",
+                        source_parent_id="root", lineage_color_mode="family")
+        before = copy.deepcopy(vars(daughter))
+        color = review_color(daughter, frame_index=26, first_frame_index=0,
+                             founders=[founder])
+        self.assertEqual(color, annotation_color(daughter))
+        self.assertEqual(color, founder.lineage_color_rgb)
+        self.assertEqual(vars(daughter), before)
+        self.assertFalse(daughter.manual_lineage_linked)
+        # Partial imports still retain explicitly saved family display colors.
+        self.assertEqual(review_color(daughter, frame_index=26, first_frame_index=0), color)
 
     def test_starting_founders_distinct_and_order_stable_without_metadata_edits(self):
         founders = [cell("B", (.2, .9, .3)), cell("A", (.2, .9, .3)), cell("C", (float("nan"), 0., 0.))]
@@ -53,6 +68,17 @@ class ReviewColorTests(unittest.TestCase):
         self.assertNotEqual(color, UNMARKED_COLOR)
         categorized.manual_lineage_linked = True
         self.assertEqual(review_color(categorized, frame_index=2, first_frame_index=0), (1., .2, .2))
+
+    def test_cached_palette_is_reused_for_all_frame_cells(self):
+        founders = [cell("A", (.2, .9, .3)), cell("B", (.8, .2, .9))]
+        with patch('celluniverse_napari_app.ui.review_colors.founder_palette', wraps=founder_palette) as build:
+            palette = ReviewColorPalette(founders)
+            for i in range(100):
+                daughter = cell(f"daughter{i}", (1., 0., 0.), lineage_root_id="B",
+                                manual_lineage_linked=True)
+                self.assertEqual(review_color(daughter, frame_index=27,
+                    first_frame_index=0, palette=palette), (.8, .2, .9))
+            build.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -1,8 +1,7 @@
-"""Display policy for manual synchronized lineage review, without cell edits.
+"""Preserve imported family display metadata without granting review trust.
 
-Prediction-family colors remain available in other workspaces. Manual review
-uses gray to distinguish an unlinked, uncategorized observation from a reviewed
-relationship, while the first dataset frame identifies its founder families.
+Gray still identifies observations without family or category display metadata.
+An algorithm's saved family color is independent of manual link confirmation.
 """
 from __future__ import annotations
 
@@ -10,7 +9,7 @@ import colorsys
 import math
 from types import SimpleNamespace
 
-from ..annotations.annotation_metadata import UNMARKED_COLOR, annotation_color
+from ..annotations.annotation_metadata import UNMARKED_COLOR, annotation_color, uses_lineage_color
 
 
 def _stored_color(cell):
@@ -49,20 +48,44 @@ def founder_palette(founders):
     return tuple(colors)
 
 
-def review_color(cell, *, frame_index, first_frame_index, founders=()):
+class ReviewColorPalette:
+    """Build founder lookups once per changed review, then resolve in O(1).
+
+    The owner invalidates this view-only palette when founder identity or color
+    changes. No cells, lineage links or CSV fields are modified.
+    """
+
+    def __init__(self, founders=()):
+        founders = tuple(founders)
+        colors = founder_palette(founders)
+        self.by_object = {id(cell): color for cell, color in zip(founders, colors)}
+        by_root = {}
+        duplicates = set()
+        for cell, color in zip(founders, colors):
+            root = _root(cell)
+            if root in by_root:
+                duplicates.add(root)
+            else:
+                by_root[root] = color
+        self.by_root = {root: color for root, color in by_root.items() if root not in duplicates}
+
+
+def review_color(cell, *, frame_index, first_frame_index, founders=(), palette=None):
     """Return RGB for this view; first_frame_index is the dataset's first frame."""
-    founders = tuple(founders)
     if frame_index == first_frame_index:
-        for index, founder in enumerate(founders):
-            if founder is cell:
-                return founder_palette(founders)[index]
+        palette = palette if palette is not None else ReviewColorPalette(founders)
+        color = palette.by_object.get(id(cell))
+        if color is not None:
+            return color
         return _stored_color(cell) or (1., .5736, .18)
-    if bool(getattr(cell, "manual_lineage_linked", False)):
+    if uses_lineage_color(cell):
         # Inherit a founder's displayed color even if invalid/duplicate imported
-        # colors needed a distinct display palette on the starting frame.
-        matches = [index for index, founder in enumerate(founders) if _root(founder) == _root(cell)]
-        if len(matches) == 1:
-            return founder_palette(founders)[matches[0]]
+        # colors needed a distinct display palette on the starting frame. A
+        # saved family display mode must survive unreviewed algorithm links.
+        palette = palette if palette is not None else ReviewColorPalette(founders)
+        color = palette.by_root.get(_root(cell))
+        if color is not None:
+            return color
         color = _stored_color(cell)
         if color is not None:
             return color

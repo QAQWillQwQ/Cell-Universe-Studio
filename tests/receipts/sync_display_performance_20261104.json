@@ -1,0 +1,121 @@
+{
+  "baseline": "f708582",
+  "status": "installed_and_verified",
+  "checks_passed": 34,
+  "diagnosis": [
+    "Explicit saved family display metadata was incorrectly treated as unmarked unless manual review was confirmed.",
+    "Frame controls created contour surfaces before volume creation; the subsequently inserted opaque volume occluded ordinary shells.",
+    "Pending picks rebuilt scientific layers in every pane, and view mode repeated the same selected shell mesh.",
+    "An application event filter accessed a destroyed native canvas after a sync window closed."
+  ],
+  "changes": [
+    "Saved family colors survive review without changing manual flags or scientific CSVs; founder lookup reused until genuine edits.",
+    "Sync shells are ordered above the real volume and preview; existing opacity, width and other button appearances preserved.",
+    "Selection refresh updates feedback only; accepted geometry and lineage edits still refresh scientific layers and later descendants.",
+    "Identical selected shell meshes reused, with geometry, color, width, opacity, scale, visibility and layer identity invalidation.",
+    "Camera sync sends only changed fields; canvas destruction disconnects the application, camera and dimensions callbacks."
+  ],
+  "verification": [
+    "Real Napari mouse dispatch retains one mother and two daughters in 2 and 4 panes, with unchanged geometry and working handles.",
+    "Pending picks, clear and undo avoid full scientific sync; genuine shape and Link edits repaint descendant family colors.",
+    "Shells above volume on initial and changed frames in 2 and 4 panes; correct order avoids layer moves.",
+    "Real Qt canvas deletion followed by window events no longer accesses deleted canvas; gestures and dimensions behavior retained."
+  ],
+  "real_csv_readonly": {
+    "rows": 324,
+    "saved_colors_preserved": 324,
+    "gray_count": 0,
+    "manual_review_flags_unchanged": true,
+    "color_lookup_ms": 0.11412499952712096,
+    "csv_hash_unchanged": true,
+    "csv_sha256": "ac9e17944ceaf428b995c257fc92e0eb57d5c8db3b513d77470b292cf198e21f"
+  },
+  "cpu_model_profile": {
+    "scope": "CPU model only; actual Pos0 CSV and TIFF, actual editor and Napari layers; no GPU timing",
+    "pane_counts": [
+      14,
+      16
+    ],
+    "samples": 6,
+    "baseline_click_ms": [
+      188.018,
+      164.802,
+      140.643,
+      140.504,
+      116.344,
+      120.936
+    ],
+    "final_click_ms": [
+      122.708,
+      69.748,
+      35.581,
+      29.653,
+      30.762,
+      31.91
+    ],
+    "baseline_median_ms": 140.573,
+    "final_median_ms": 33.746,
+    "baseline_mesh_generations": 69,
+    "final_mesh_generations": 18,
+    "limitation": "CPU model replay with real Pos0 CSV and TIFF; no physical GPU or desktop frame rate claim."
+  },
+  "test_process_timings": {
+    "colors/timing.json": {
+      "start": 1793844624.37039,
+      "end": 1793844624.7439501,
+      "wall_seconds": 0.37356019020080566,
+      "exit": 0
+    },
+    "camera_guard/timing.json": {
+      "start": 1793845210.875338,
+      "end": 1793845217.9717991,
+      "exit": 0
+    },
+    "sync_tests/timing.json": {
+      "start": 1793847343.897105,
+      "end": 1793847451.285507,
+      "wall_seconds": 107.38840198516846,
+      "exit": 1
+    },
+    "sync_tests/followup_timing.json": {
+      "start": 1793847763.905233,
+      "end": 1793847788.437056,
+      "wall_seconds": 24.53182315826416,
+      "exit": 0
+    },
+    "sync_tests/selected_mesh_timing.json": {
+      "start": 1793848302.087475,
+      "end": 1793848312.108545,
+      "wall_seconds": 10.021070003509521,
+      "exit": 0
+    }
+  },
+  "timing_note": "Individual process wall times; the first sync test attempt had one fixture mode assertion failure. Only affected cases rerun after explicit lineage mode. Parallel intervals are not added as elapsed time. Build timing separate.",
+  "limits": [
+    "CUA denied Studio access: Computer Use was not approved. Physical desktop mouse, optical appearance and GPU frame rate not verified."
+  ],
+  "evidence": [
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261104_sync_regressions",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/sync_review_20261104"
+  ],
+  "cleanup": "cpp_tmp reviewed; remaining 534 MB are unique algorithm evidence, preserved.",
+  "build": {
+    "status": "installed_and_verified",
+    "mode": "local",
+    "wall_seconds": 68.167,
+    "runtime_check": "passed",
+    "gui_structure_check": "passed",
+    "signature": "verified",
+    "artifact_bytes": 131296511
+  },
+  "installation": {
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "source_files_verified": 443,
+    "dist_apps": [
+      "Cell Universe Studio.app"
+    ],
+    "candidate_app_removed": true,
+    "install_wall_seconds": 20.294,
+    "history_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261104_sync_display_local_install_3afc7106/install_receipt.json"
+  }
+}

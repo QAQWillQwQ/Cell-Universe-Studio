@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -219,6 +220,189 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 self.assertEqual(cell.lineage_root_id, mother.lineage_root_id)
                 self.assertEqual(cell.lineage_color_rgb, mother.lineage_color_rgb)
         self.assertEqual({c.source_parent_id for c in frames[1]}, {mother.source_node_id})
+
+    def test_pending_picks_undo_and_clear_leave_scientific_meshes_untouched(self):
+        import copy
+        frames = self.owner._working_cells_by_index
+        frames[1].append(copy.deepcopy(frames[1][0]))
+        frames[1][1].name = frames[1][1].source_node_id = "second daughter"
+        frames[1][1].x += 5
+        for count in (2, 4):
+            with self.subTest(panes=count):
+                self.window = SynchronizedReviewWindow(self.owner, count)
+                self.window.annotation_mode.setChecked(False)
+                snapshots = [[(layer, layer.data[0], layer.data[1])
+                              for layer in pane.viewer.layers
+                              if hasattr(layer, "_studio_contour_geometry")]
+                             for pane in self.window.panes]
+                self.assertTrue(all(snapshots))
+                with ExitStack() as stack:
+                    updates = []
+                    for pane in self.window.panes:
+                        updates.extend((
+                            stack.enter_context(patch.object(pane, "set_cells", wraps=pane.set_cells)),
+                            stack.enter_context(patch.object(pane.editor, "_sync_napari_cells", wraps=pane.editor._sync_napari_cells)),
+                            stack.enter_context(patch.object(pane.editor, "_mark_background_rings_dirty", wraps=pane.editor._mark_background_rings_dirty)),
+                        ))
+                    self.window.select_cell(0, 0)
+                    self.window.select_cell(1, 0)
+                    self.window.select_cell(1, 1)
+                    self.assertEqual(self.window.selected_objects(), [(0, 0), (1, 0), (1, 1)])
+                    self.assertTrue(self.window.link_button.isEnabled())
+                    right = self.window.panes[1]
+                    feedback = []
+                    callback = lambda event: feedback.append(event)
+                    right._selection_layer.events.data.connect(callback)
+                    self.window.select_cell(1, 1)
+                    self.assertEqual(feedback, [])
+                    self.window.undo_link()
+                    self.assertEqual(self.window.children, [(1, 0)])
+                    self.window.clear_selection()
+                    self.assertEqual(self.window.selected_objects(), [])
+                    for update in updates:
+                        update.assert_not_called()
+                for surfaces in snapshots:
+                    for layer, vertices, faces in surfaces:
+                        self.assertTrue(layer.visible)
+                        self.assertIs(layer.data[0], vertices)
+                        self.assertIs(layer.data[1], faces)
+                self.window.close()
+                self.window.deleteLater()
+                self.window = None
+                self.app.processEvents()
+
+    def test_shape_edit_and_link_refresh_geometry_and_descendant_display_colors(self):
+        import copy
+        from celluniverse_napari_app.tracking.manual_lineage import initialize_roots
+        frames = self.owner._working_cells_by_index
+        for frame in range(1, 5):
+            frames[frame] = [copy.deepcopy(frames[frame][0]), copy.deepcopy(frames[frame][0])]
+            for index, cell in enumerate(frames[frame]):
+                cell.name = cell.source_node_id = "daughter" + str(index)
+                cell.x += index * 5
+        frames[0][0].source_node_id = "mother"
+        initialize_roots(frames)
+        self.window = SynchronizedReviewWindow(self.owner, 4)
+        self.owner._synced_review_window = self.window
+        self.window.annotation_mode.setChecked(False)
+        left, right = self.window.panes[:2]
+        right.editor._review_refreshing = True
+        right.editor.select_cell(0)
+        right.editor._review_refreshing = False
+        surface_name = "selected ellipsoid rings"
+        old_vertices = right.viewer.layers[surface_name].data[0].copy()
+        right.editor.nudge_selected(dx=2)
+        self.assertTrue(self.window._shared_refresh_timer.isActive())
+        # Flush the accepted edit's queued redraw, not an unrelated full sync.
+        self.window._shared_refresh_timer.stop()
+        self.window.refresh_cells()
+        self.assertEqual(frames[1][0].x, 8)
+        self.assertFalse(np.array_equal(right.viewer.layers[surface_name].data[0], old_vertices))
+        self.window.select_cell(0, 0)
+        self.window.select_cell(1, 0)
+        self.window.select_cell(1, 1)
+        with patch.object(self.window, "refresh_cells", wraps=self.window.refresh_cells) as refresh:
+            self.window.link_selected()
+            refresh.assert_called()
+        mother = frames[0][0]
+        self.assertEqual({cell.source_parent_id for cell in frames[1]}, {mother.source_node_id})
+        for frame, cells in frames.items():
+            for cell in cells:
+                self.assertEqual(cell.lineage_root_id, mother.lineage_root_id)
+                self.assertEqual(cell.lineage_color_rgb, mother.lineage_color_rgb)
+        for pane in self.window.panes:
+            if pane.centers is not None:
+                np.testing.assert_allclose(pane.centers.face_color[:, :3],
+                    np.tile(mother.lineage_color_rgb, (len(pane.centers.data), 1)))
+            for name in pane.editor._background_ring_layer_names():
+                surface = pane.viewer.layers[name]
+                self.assertTrue(surface.visible)
+                np.testing.assert_allclose(surface.vertex_colors[:, :3],
+                    np.tile(mother.lineage_color_rgb, (len(surface.vertex_colors), 1)))
+
+    def test_shells_stay_above_volume_in_two_and_four_panes_without_reordering_each_pick(self):
+        from napari.layers import Image
+        for count in (2, 4):
+            with self.subTest(panes=count):
+                self.window = SynchronizedReviewWindow(self.owner, count)
+                for start in (0, 1):
+                    if start:
+                        self.window.show_range(start)
+                    for pane in self.window.panes:
+                        layers = list(pane.viewer.layers)
+                        image_top = max(index for index, layer in enumerate(layers) if isinstance(layer, Image))
+                        shells = [layer for layer in layers if hasattr(layer, "_studio_contour_geometry")]
+                        self.assertTrue(shells)
+                        for shell in shells:
+                            self.assertTrue(shell.visible)
+                            self.assertGreater(layers.index(shell), image_top)
+                        with patch.object(pane.viewer.layers, "move", wraps=pane.viewer.layers.move) as move:
+                            pane.editor._raise_interaction_point_layers()
+                            move.assert_not_called()
+                self.window.close()
+                self.window.deleteLater()
+                self.window = None
+                self.app.processEvents()
+
+    def test_selected_shell_reuses_identical_mesh_but_refreshes_shape_style_and_lifetime_changes(self):
+        cell = self.owner._working_cells_by_index[1][0]
+        cell.lineage_color_mode = "family"
+        cell.lineage_color_rgb = (.9, .2, .1)
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        pane = self.window.panes[1]
+        editor = pane.editor
+        editor._review_refreshing = True
+        editor.select_cell(0)
+        editor._review_refreshing = False
+        scale = editor._layer_scale()
+        name = "selected ellipsoid rings"
+        with patch.object(editor, "_replace_contour_layer", wraps=editor._replace_contour_layer) as replace:
+            def unchanged():
+                calls = replace.call_count
+                layer = pane.viewer.layers[name]
+                vertices = layer.data[0]
+                editor._sync_selected_ring_layer(scale)
+                self.assertEqual(replace.call_count, calls)
+                self.assertIs(pane.viewer.layers[name], layer)
+                self.assertIs(layer.data[0], vertices)
+
+            def regenerated():
+                calls = replace.call_count
+                editor._sync_selected_ring_layer(scale)
+                self.assertEqual(replace.call_count, calls + 1)
+                self.assertTrue(pane.viewer.layers[name].visible)
+                unchanged()
+
+            unchanged()
+            vertices = pane.viewer.layers[name].data[0].copy()
+            cell.x += 1
+            regenerated()
+            self.assertFalse(np.array_equal(pane.viewer.layers[name].data[0], vertices))
+            vertices = pane.viewer.layers[name].data[0].copy()
+            cell.theta_x = .4
+            regenerated()
+            self.assertFalse(np.array_equal(pane.viewer.layers[name].data[0], vertices))
+            cell.lineage_color_rgb = (.1, .8, .4)
+            regenerated()
+            colors = pane.viewer.layers[name].vertex_colors
+            np.testing.assert_allclose(colors[:, :3], np.tile(cell.lineage_color_rgb, (len(colors), 1)))
+            vertices = pane.viewer.layers[name].data[0].copy()
+            with QtCore.QSignalBlocker(editor.ellipsoid_line_width_slider):
+                editor.ellipsoid_line_width_slider.setValue(52)
+            regenerated()
+            self.assertFalse(np.array_equal(pane.viewer.layers[name].data[0], vertices))
+            with QtCore.QSignalBlocker(editor.ellipsoid_opacity):
+                editor.ellipsoid_opacity.setValue(.58)
+            regenerated()
+            self.assertAlmostEqual(pane.viewer.layers[name].opacity, .58)
+            scale = tuple(value * 1.25 for value in scale)
+            regenerated()
+            np.testing.assert_allclose(pane.viewer.layers[name].scale, scale)
+            pane.viewer.layers[name].visible = False
+            regenerated()
+            removed = pane.viewer.layers.pop(list(pane.viewer.layers).index(pane.viewer.layers[name]))
+            regenerated()
+            self.assertIsNot(pane.viewer.layers[name], removed)
 
     def test_native_mouse_dispatch_shows_both_daughter_picks_and_keeps_geometry_focus(self):
         """Real ray picking and Vispy callbacks, not substituted hit indices."""

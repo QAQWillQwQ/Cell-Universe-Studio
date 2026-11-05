@@ -64,6 +64,30 @@ def stub_renderer():
 
 
 class CameraSyncTests(unittest.TestCase):
+    def test_rotation_copies_only_angles_and_skips_unchanged_camera_values(self):
+        viewers = [ViewerModel(ndisplay=3) for _ in range(4)]
+        sync = CameraSynchronizer(viewers)
+        seen = []
+        callbacks = []
+        for index, viewer in enumerate(viewers):
+            for field in CAMERA_FIELDS:
+                callback = lambda event, index=index, field=field: seen.append((index, field))
+                getattr(viewer.camera.events, field).connect(callback)
+                callbacks.append(callback)
+        try:
+            with patch.object(sync, "restore", wraps=sync.restore) as restore:
+                viewers[2].camera.angles = (31., 42., 53.)
+                self.assertEqual(restore.call_count, 3)
+                self.assertTrue(all(tuple(call.args[1]) == ("angles",) for call in restore.call_args_list))
+                self.assertEqual(sorted(seen), [(index, "angles") for index in range(4)])
+                self.assertTrue(all(viewer.camera.angles == (31., 42., 53.) for viewer in viewers))
+                # Restoring a full saved view should also avoid unchanged
+                # setters; otherwise one rotation schedules redundant work.
+                sync.copy_from(viewers[2])
+                self.assertEqual(len(seen), 4)
+        finally:
+            sync.close()
+
     def test_every_camera_direction_and_property_is_bidirectional(self):
         viewers = [ViewerModel(ndisplay=3) for _ in range(4)]
         sync = CameraSynchronizer(viewers)
@@ -566,7 +590,7 @@ class SyncedReviewTests(unittest.TestCase):
         editor._sequence_editable_cells_by_index[0][1].lineage_color_rgb = (0.1, 0.8, 0.5)
         window.refresh_cells()
         self.assertIs(pane.image.data, data)
-        self.assertIn("1 linked", pane.label.text())
+        self.assertIn("1 reviewed", pane.label.text())
         self.assertTrue(pane.centers.properties["linked"][1])
         np.testing.assert_allclose(pane.centers.face_color[1], (0.1, 0.8, 0.5, 1))
 

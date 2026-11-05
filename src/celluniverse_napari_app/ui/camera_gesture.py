@@ -26,9 +26,17 @@ class _AnchoredMouseEvent:
 
 class CameraGestureGuard(QtCore.QObject):
     def __init__(self, camera, native):
-        super().__init__(native)
+        # Vispy keeps our bound method after the Qt canvas is destroyed. The
+        # guard must stay a live QObject until it can disconnect those Python
+        # callbacks, rather than becoming a deleted child of that canvas.
+        app = QtWidgets.QApplication.instance()
+        super().__init__(app)
         self.camera = camera
         self.native = native
+        self._window = native.window()
+        self._app = app
+        self._closed = False
+        self._dims_event = None
         self.original_handler = camera.viewbox_mouse_event
         self._press = None
         self._mode = None
@@ -36,8 +44,9 @@ class CameraGestureGuard(QtCore.QObject):
         # Reconnect the existing view, and replace the instance method so
         # Vispy's later 2D/3D viewbox switches use the same guarded callback.
         view = camera._viewbox
-        names = ('mouse_press', 'mouse_release', 'mouse_move', 'mouse_wheel',
-                 'gesture_zoom', 'gesture_rotate')
+        self._view = view
+        names = self._event_names = ('mouse_press', 'mouse_release', 'mouse_move', 'mouse_wheel',
+                                    'gesture_zoom', 'gesture_rotate')
         if view is not None:
             for name in names:
                 getattr(view.events, name).disconnect(self.original_handler)
@@ -45,12 +54,37 @@ class CameraGestureGuard(QtCore.QObject):
         if view is not None:
             for name in names:
                 getattr(view.events, name).connect(camera.viewbox_mouse_event)
-        app = QtWidgets.QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
+        native.destroyed.connect(self.close)
+
+    def close(self, *_args):
+        """Detach every callback while the guard's QObject is still alive."""
+        if self._closed:
+            return
+        self.reset()
+        self._closed = True
+        app, self._app = self._app, None
+        if app is not None:
+            app.removeEventFilter(self)
+        if self._dims_event is not None:
+            self._dims_event.disconnect(self.reset)
+            self._dims_event = None
+        views = [self._view, getattr(self.camera, '_viewbox', None)]
+        for index, view in enumerate(views):
+            if view is None or any(view is previous for previous in views[:index]):
+                continue
+            for name in self._event_names:
+                getattr(view.events, name).disconnect(self.mouse_event)
+        if self.camera.viewbox_mouse_event == self.mouse_event:
+            self.camera.viewbox_mouse_event = self.original_handler
+        self.native = self._window = self._view = None
+        self.camera = self.original_handler = None
+        self.deleteLater()
 
     def reset(self, event=None):
-        self.camera._event_value = None
+        if not self._closed:
+            self.camera._event_value = None
         self._press = self._mode = self._anchor = None
 
     @staticmethod
@@ -68,6 +102,8 @@ class CameraGestureGuard(QtCore.QObject):
         return None
 
     def mouse_event(self, event):
+        if self._closed:
+            return
         camera = self.camera
         if event.type in ('mouse_press', 'mouse_release'):
             self.reset()  # Even an already handled release ends our baseline.
@@ -100,6 +136,8 @@ class CameraGestureGuard(QtCore.QObject):
         event.handled = local.handled
 
     def eventFilter(self, watched, event):
+        if self._closed:
+            return False
         kind = event.type()
         if kind == QtCore.QEvent.MouseButtonPress:
             # This runs before Studio can consume an editing press.
@@ -112,16 +150,22 @@ class CameraGestureGuard(QtCore.QObject):
             self.reset()
         elif watched is self.native and kind in (QtCore.QEvent.FocusOut, QtCore.QEvent.Hide):
             self.reset()
-        elif watched is self.native.window() and kind in (QtCore.QEvent.WindowDeactivate, QtCore.QEvent.Hide):
+        elif watched is self._window and kind in (QtCore.QEvent.WindowDeactivate, QtCore.QEvent.Hide):
             self.reset()
+        elif watched is self.native and kind == QtCore.QEvent.ParentChange:
+            # Resolve the window only on reparenting, never for every paint,
+            # mouse or layout event delivered anywhere in the application.
+            self.reset()
+            self._window = self.native.window()
         return False
 
 
 def install_camera_gesture_guard(canvas):
     """Install once for a Napari canvas; 2D cameras keep their usual behavior."""
     guard = getattr(canvas.native, '_studio_camera_gesture_guard', None)
-    if guard is None:
+    if guard is None or guard._closed:
         guard = CameraGestureGuard(canvas.camera._3D_camera, canvas.native)
-        canvas.camera._dims.events.ndisplay.connect(guard.reset)
+        guard._dims_event = canvas.camera._dims.events.ndisplay
+        guard._dims_event.connect(guard.reset)
         canvas.native._studio_camera_gesture_guard = guard
     return guard
