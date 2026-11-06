@@ -362,9 +362,9 @@ class SequenceTimelineSlider(WheelSafeSlider):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
         painter = QtGui.QPainter(self)
-        painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
-        painter.fillRect(self.rect(), QtCore.Qt.transparent)
-        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
+        # Qt has already composed the canvas and ancestor backgrounds here.
+        # Source-clearing this child punches a rectangular hole through that
+        # backing store, leaving a hard seam beside the playback buttons.
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         left, right, track_y = self._track_geometry()
         text = self.palette().color(QtGui.QPalette.WindowText)

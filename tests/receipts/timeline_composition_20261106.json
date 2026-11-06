@@ -1,0 +1,30 @@
+{
+  "status": "installed",
+  "baseline": "9b88c92",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "cause": "Timeline paint used CompositionMode_Source to clear its rectangular child area. This erased the already composed parent background, leaving the old Qt frame only around navigation.",
+  "fix": "Keep the composed backdrop in sequence, Z slice and synchronized sliders. Remove the legacy Qt frame from SequenceControls and SequenceNavigation in Fancy and Minimal modes. Native button and timeline materials are unchanged.",
+  "verification": {
+    "focused_tests_passed": 32,
+    "focused_seconds": 1.67,
+    "matrix": "4 timeline types, dark and light, Fancy and Minimal, 3 widths and frame positions; clear lanes retain exact backdrop colors and opaque alpha. Native material lifetime and button action tests passed.",
+    "candidate_runtime": "passed",
+    "candidate_gui": "passed",
+    "installed_checks": {
+      "runtime": "passed",
+      "gui": "passed"
+    },
+    "native_button_evidence": "Installed source matched native implementation. User screenshot shows SF Symbols with end bars; plain fallback draws bare triangles.",
+    "limitations": "No live desktop access was authorized. Before and after renders verify Qt composition, not native glass optical appearance or real GPU rendering."
+  },
+  "timing": {
+    "compile_seconds": 48.4130961894989,
+    "candidate_runtime_validation_seconds": 18.24428415298462,
+    "candidate_build_total_seconds": 71.47352290153503,
+    "installation_including_checks_seconds": 24.35830307006836
+  },
+  "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_timeline_seam_20261106",
+  "installation_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261106_timeline_seam_local_install_be4ad9c7/install_receipt.json",
+  "cleanup": "Installer preserved verified old source and removed candidate bundle and inactive build caches. Historical cpp_tmp evidence remains 534 MiB; no new large cache was created there.",
+  "git": "No commit or push performed by this task; prior Studio work was already pushed as 9b88c92."
+}

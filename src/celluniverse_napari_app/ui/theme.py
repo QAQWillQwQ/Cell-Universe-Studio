@@ -788,15 +788,10 @@ def stylesheet(theme: Theme) -> str:
         border-color: {overlay_border_active};
     }}
 
-    QWidget#SequenceControls {{
-        background: {sequence_panel};
-        border: 1px solid {overlay_border};
-        border-radius: 11px;
-    }}
-
-    QWidget#SequenceControls[nativeGlassActive="true"] {{
-        background: {sequence_panel_active};
-        border-color: {overlay_border_active};
+    QWidget#SequenceControls,
+    QWidget#SequenceNavigation {{
+        background: transparent;
+        border: 0;
     }}
 
     QFrame#VoxelDisplayPanel QLabel,
@@ -1316,6 +1311,9 @@ def minimal_stylesheet(theme: Theme) -> str:
     QFrame#HomeCard, QFrame#CreateDatasetCard, QFrame#StorageManagerCard,
     QWidget[pageGlassSurface="true"], QWidget[qtCanvasOverlay="true"] {{
         background: {theme.panel}; border: 1px solid {theme.border}; border-radius: 5px;
+    }}
+    QWidget#SequenceControls, QWidget#SequenceNavigation {{
+        background: transparent; border: 0;
     }}
     QFrame#DatasetCard {{ background: transparent; border: 0; }}
     QFrame#DatasetPreviewHost, QLabel#DatasetPreview {{ background: #05070b; border: 0; color: #d5d8de; }}

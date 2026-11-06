@@ -310,9 +310,8 @@ class FrameRangeSlider(QtWidgets.QSlider):
 
     def paintEvent(self, event) -> None:
         painter = QtGui.QPainter(self)
-        painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
-        painter.fillRect(self.rect(), QtCore.Qt.transparent)
-        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
+        # Preserve Qt's already composed backdrop. Clearing this non-native
+        # child would cut a rectangle out of the shared timeline background.
         y = self.height() / 2
         track = QtCore.QRectF(12, y - 2, max(1, self.width() - 24), 4)
         body = QtCore.QRectF(self._center_for_value() - self._handle_width() / 2, y - 17,
