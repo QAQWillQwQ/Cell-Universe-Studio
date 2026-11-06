@@ -256,6 +256,28 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(canvas.resize_calls, [])
         self.assertEqual(canvas.size(), QtCore.QSize(640, 480))
 
+    def test_display_resume_uses_live_napari_scene_not_cached_canvas(self) -> None:
+        from unittest.mock import Mock
+
+        stale = QtWidgets.QWidget(self.editor.viewer_host)
+        live = QtWidgets.QWidget(self.editor.viewer_host)
+        scene_update = Mock()
+        scene = SimpleNamespace(native=live, update=scene_update)
+        wrapper = SimpleNamespace(native=live, _scene_canvas=scene)
+        viewer = SimpleNamespace(window=SimpleNamespace(qt_viewer=SimpleNamespace(canvas=wrapper)))
+        self.editor._napari_rotation_canvas = stale
+        with patch.object(self.editor, "napari_viewer", viewer), \
+                patch.object(self.editor, "isVisible", return_value=True), \
+                patch.object(self.editor, "_queue_render_diagnostics") as diagnostics, \
+                patch.object(stale, "update") as stale_update:
+            self.editor._refresh_after_display_change()
+            scene_update.assert_called_once_with()
+            stale_update.assert_not_called()
+            diagnostics.assert_called_once_with("canvas-exposed")
+            self.editor._canvas_refresh_closed = True
+            self.editor._refresh_after_display_change()
+            scene_update.assert_called_once_with()
+
     def test_automatic_cells_and_display_changes_do_not_count_as_manual_edits(self) -> None:
         self.editor.volume = np.zeros((4, 8, 8), dtype=np.uint16)
         self.editor.cells = [

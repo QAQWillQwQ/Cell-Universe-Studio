@@ -1,0 +1,37 @@
+{
+  "baseline": "e37630d",
+  "scope": "Restore the live Initializer canvas after synchronized review releases the window",
+  "evidence": {
+    "runtime_session": "studio_session_20261105_111137_149953_65043.log",
+    "loaded_frame": 82,
+    "visible_frame_in_user_screenshot": 21,
+    "latest_session_checked": "studio_session_20261105_135509_135121_70646.log",
+    "limitation": "Existing session logs lack completed draw and presentation counters. No live GPU root cause claim."
+  },
+  "verification": {
+    "canvas_refresh_checks": 6,
+    "return_lifecycle_checks": 8,
+    "render_diagnostics_checks": 4,
+    "editor_refresh_checks": 2,
+    "status": "passed",
+    "main_test_execution_seconds": 6.455,
+    "timing_note": "Main test execution only, including the initial obsolete overlay scope assertion failure. Parallel agent runs not added. Dependency import wall time not measured separately.",
+    "test_scope": "Actual installed Vispy scheduler and Napari wrapper with fake backend; real Qt hide, close and exposure events with no GL context. Not a GPU render test.",
+    "initial_failure": "Existing overlay assertion included the recent files panel and transport controls. Scoped the assertion to actual scientific canvas overlays, without changing product styling.",
+    "desktop_validation": "pending; computer use access rejected"
+  },
+  "changes": [
+    "Wait for review hide and owner exposure before the return refresh",
+    "Resolve current canvas and resume actual Vispy scene via public base update",
+    "Skip closed, deleted and detached canvas backends",
+    "Persist paint, draw and swap counters in the runtime session log"
+  ],
+  "installation": {
+    "status": "installed",
+    "mode": "local",
+    "receipt": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/EditorCanvasReturn_20261105_1440_install_be638190/install_receipt.json",
+    "build_seconds": 72.82,
+    "installation_and_probes_seconds": 25.16,
+    "signature_cleanup": "50 unsealed generated pyc files with retained py sources removed from old app before signature verification; no source removed."
+  }
+}

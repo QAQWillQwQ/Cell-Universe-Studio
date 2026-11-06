@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import traceback
+import weakref
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -28,6 +29,83 @@ from ..runtime.runtime_diagnostics import record_event
 
 
 CAMERA_FIELDS = ("center", "angles", "zoom", "perspective", "orientation")
+
+
+class _EditorReturnRefresh(QtCore.QObject):
+    """Request one live canvas refresh after the review releases the screen."""
+
+    _EXPOSURE_EVENTS = {
+        QtCore.QEvent.Hide, QtCore.QEvent.Show, QtCore.QEvent.Expose,
+        QtCore.QEvent.WindowActivate, QtCore.QEvent.WindowStateChange,
+    }
+
+    def __init__(self, owner, review):
+        super().__init__(owner)
+        self._owner = weakref.ref(owner)
+        self._review = weakref.ref(review)
+        self._done = False
+        self._watched = []
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._refresh_when_exposed)
+        window = owner.window()
+        for watched in (owner, window, window.windowHandle(), review):
+            if watched is not None and not any(watched is old for old in self._watched):
+                watched.installEventFilter(self)
+                self._watched.append(watched)
+        # closeEvent runs while the full-screen review is still visible. The
+        # first attempt must run after Qt has finished accepting that close.
+        self._timer.start(0)
+
+    def _finish(self):
+        if self._done:
+            return
+        self._done = True
+        self._timer.stop()
+        for watched in self._watched:
+            try:
+                watched.removeEventFilter(self)
+            except RuntimeError:
+                pass  # Qt already destroyed this window during its close.
+        self._watched.clear()
+        self.deleteLater()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QtCore.QEvent.Close and watched is not self._review():
+            self._finish()
+        elif not self._done and event.type() in self._EXPOSURE_EVENTS:
+            self._timer.start(0)
+        return False
+
+    def _refresh_when_exposed(self):
+        owner = self._owner()
+        if self._done or owner is None:
+            return
+        try:
+            if getattr(owner, "_canvas_refresh_closed", False):
+                self._finish()
+                return
+            review = self._review()
+            active_review = getattr(owner, "_synced_review_window", None)
+            if active_review is not None and active_review is not review and not active_review._closed:
+                self._finish()
+                return
+            try:
+                review_visible = review is not None and review.isVisible()
+            except RuntimeError:
+                review_visible = False
+            window = owner.window()
+            handle = window.windowHandle()
+            if review_visible or not owner.isVisible() or (handle is not None and not handle.isExposed()):
+                # Native full-screen exit can finish later than QWidget.close.
+                # Wait for its actual exposure event, without an idle timer.
+                return
+            refresh = getattr(owner, "_schedule_display_refresh", None)
+            self._finish()
+            if callable(refresh):
+                refresh()
+        except RuntimeError:
+            self._finish()  # Owner was deleted before the queued request ran.
 
 
 class ReviewGeometryCache:
@@ -1748,6 +1826,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self.editor._refresh_editing_source_controls()
                 self.editor._configure_sequence_controls()
                 self.editor.refresh_views()
+            if callable(getattr(self.editor, "_schedule_display_refresh", None)):
+                _EditorReturnRefresh(self.editor, self)
         event.accept()
 
     def prepare_for_close(self):

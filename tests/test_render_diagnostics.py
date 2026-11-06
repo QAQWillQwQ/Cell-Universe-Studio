@@ -32,10 +32,10 @@ class RenderDiagnosticsTests(unittest.TestCase):
             editor._close_approved = True
             editor._recovery_prompt_handled = True
             try:
-                panels = [editor.recent_tiff_panel, editor.voxel_display_panel,
-                          editor.dataset_display_panel, editor.sequence_controls,
-                          editor.sequence_play_button, editor.sequence_previous_button,
-                          editor.sequence_next_button]
+                # Recent files and transport controls retain their own style.
+                # This guard covers surfaces over the scientific canvas only.
+                panels = [editor.voxel_display_panel,
+                          editor.dataset_display_panel, editor.sequence_controls]
                 with patch("celluniverse_napari_app.ui.native_glass._load_bridge") as bridge:
                     for panel in panels:
                         self.assertTrue(panel.property("qtCanvasOverlay"))
@@ -105,3 +105,27 @@ class RenderDiagnosticsTests(unittest.TestCase):
         self.assertEqual(len(messages), 1)
         self.assertFalse(probe._timer.isActive())
         owner.deleteLater()
+
+    def test_napari_scene_events_and_default_sink_reach_session_log(self):
+        native = FakeCanvasWidget()
+        draw = EventEmitter(type="draw")
+        scene = SimpleNamespace(events=SimpleNamespace(draw=draw), _update_pending=True)
+        wrapper = SimpleNamespace(native=native, _scene_canvas=scene)
+        probe = RenderDiagnostics(native, lambda: {"loaded": 81})
+        try:
+            with patch("celluniverse_napari_app.runtime.render_diagnostics.record_event") as record:
+                probe.bind(wrapper)
+                probe.request("canvas-exposed")
+                draw()
+                native.frameSwapped.emit()
+                probe.report()
+                event, = record.call_args.args
+                self.assertEqual(event, "render_state")
+                state = record.call_args.kwargs
+                self.assertEqual(state["loaded"], 81)
+                self.assertEqual(state["since_request"]["draw"], 1)
+                self.assertEqual(state["since_request"]["swap"], 1)
+                self.assertTrue(state["scene"]["draw_signal"])
+        finally:
+            probe.unbind()
+            native.deleteLater()

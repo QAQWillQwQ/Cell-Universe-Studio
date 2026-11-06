@@ -6,19 +6,34 @@ One report is emitted after a burst of user frame requests settles.
 from __future__ import annotations
 
 import json
-import sys
 from datetime import datetime
 
 from PyQt5 import QtCore
+
+from .canvas_refresh import resolve_scene_canvas
+from .runtime_diagnostics import record_event
+
+
+def _persist_render_state(message):
+    """Finder launches do not save stderr to the Studio session log."""
+    prefix = "[render-state] "
+    payload = message.removeprefix(prefix)
+    try:
+        state = json.loads(payload)
+    except (TypeError, ValueError):
+        record_event("render_diagnostic_failed", detail=payload)
+    else:
+        record_event("render_state", **state)
 
 
 class RenderDiagnostics(QtCore.QObject):
     def __init__(self, owner, state, sink=None):
         super().__init__(owner)
         self._state = state
-        self._sink = sink or (lambda value: print(value, file=sys.stderr, flush=True))
+        self._sink = sink or _persist_render_state
         self._native = None
         self._draw_event = None
+        self._scene = None
         self._counts = dict(paint=0, resize=0, draw=0, swap=0)
         self._baseline = dict(self._counts)
         self._timer = QtCore.QTimer(self)
@@ -29,11 +44,13 @@ class RenderDiagnostics(QtCore.QObject):
 
     def bind(self, canvas):
         native = getattr(canvas, "native", None)
-        draw = getattr(getattr(canvas, "events", None), "draw", None)
+        scene = resolve_scene_canvas(canvas)
+        draw = getattr(getattr(scene, "events", None), "draw", None)
         if native is self._native and draw is self._draw_event:
             return
         self.unbind()
         self._native, self._draw_event = native, draw
+        self._scene = scene
         if native is not None:
             native.installEventFilter(self)
             swapped = getattr(native, "frameSwapped", None)
@@ -55,6 +72,7 @@ class RenderDiagnostics(QtCore.QObject):
             except (RuntimeError, TypeError):
                 pass  # The old Qt canvas may already have been destroyed.
         self._native = self._draw_event = None
+        self._scene = None
 
     def _drawn(self, _event=None):
         self._counts["draw"] += 1
@@ -93,6 +111,11 @@ class RenderDiagnostics(QtCore.QObject):
             state.update(time=datetime.now().astimezone().isoformat(), reason=self._reason,
                          total=dict(self._counts),
                          since_request={k: v - self._baseline[k] for k, v in self._counts.items()})
+            state["scene"] = {
+                "class": type(self._scene).__name__,
+                "draw_signal": self._draw_event is not None,
+                "update_pending": getattr(self._scene, "_update_pending", None),
+            }
             self._sink("[render-state] " + json.dumps(state, ensure_ascii=False, default=str))
         except Exception as exc:
             self._sink(f"[render-state] diagnostic failed: {type(exc).__name__}: {exc}")

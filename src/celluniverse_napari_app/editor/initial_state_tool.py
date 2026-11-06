@@ -4590,6 +4590,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._creating_candidate = False
         self._drop_event_filter_installed = False
         self._display_refresh_pending = False
+        self._canvas_refresh_closed = False
         self._display_window_handle: QtGui.QWindow | None = None
         self._interaction_mode = "view"
         self._camera_rotation_forced = False
@@ -6674,6 +6675,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_idle_resources()
         self._refresh_recent_tiff_panel()
         self._bind_display_change_signal()
+        self._schedule_display_refresh()
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
         QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
         QtCore.QTimer.singleShot(0, self._install_dataset_display_native_glass)
@@ -7897,6 +7899,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # QObject teardown can emit events while Python is collecting the
         # editor's fields. Stop application callbacks before child cleanup;
         # a cancelled close above keeps all editing input active.
+        self._canvas_refresh_closed = True
         self._remove_input_event_filters()
         self.cell_view_tools.close()
         self._flush_initializer_recovery_draft(force=True)
@@ -8541,8 +8544,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             print(f"[refresh-trace] {message}", file=sys.stderr, flush=True)
 
     def _schedule_display_refresh(self) -> None:
-        """Coalesce macOS display scale changes into one canvas repair."""
+        """Resume the live canvas after display or window exposure changes."""
 
+        if self._canvas_refresh_closed:
+            return
         if self._display_refresh_pending:
             self._trace_refresh("schedule skipped, one is already pending")
             return
@@ -8555,7 +8560,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _refresh_after_display_change(self) -> None:
         self._display_refresh_pending = False
-        if not self.isVisible():
+        if self._canvas_refresh_closed or not self.isVisible():
             self._trace_refresh("refresh aborted, builder reports itself not visible")
             return
         self._trace_refresh("refresh running")
@@ -8571,10 +8576,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.viewer_host.update()
 
         qt_window = self._embedded_napari_widget
-        canvas = getattr(self, "_napari_rotation_canvas", None)
-        if canvas is None and self.napari_viewer is not None:
-            qt_viewer = getattr(getattr(self.napari_viewer, "window", None), "qt_viewer", None)
-            canvas = getattr(getattr(qt_viewer, "canvas", None), "native", None)
+        canvas = self._live_napari_canvas()
         if not isinstance(canvas, QtWidgets.QWidget):
             self._trace_refresh(f"no canvas widget to pulse, got {type(canvas).__name__}")
         if isinstance(canvas, QtWidgets.QWidget):
@@ -8585,16 +8587,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             window_handle = canvas.windowHandle()
             if window_handle is not None:
                 window_handle.requestUpdate()
-        if self.napari_viewer is not None:
-            qt_viewer = getattr(
-                getattr(self.napari_viewer, "window", None),
-                "qt_viewer",
-                None,
-            )
-            vispy_canvas = getattr(qt_viewer, "canvas", None)
-            update_canvas = getattr(vispy_canvas, "update", None)
-            if callable(update_canvas):
-                update_canvas()
+        from ..runtime.canvas_refresh import request_canvas_redraw
+
+        qt_viewer = self._napari_qt_viewer_widget()
+        vispy_canvas = getattr(qt_viewer, "canvas", None)
+        self._queue_render_diagnostics("canvas-exposed")
+        # Napari's VispyCanvas is a wrapper with no update() method. Resume
+        # its SceneCanvas after exposure, including a request lost while hidden.
+        # This queues a normal Qt paint; it never draws GL from a timer callback.
+        request_canvas_redraw(vispy_canvas, native=canvas, resume=True)
         if qt_window is not None:
             qt_window.updateGeometry()
             qt_window.update()
@@ -9070,14 +9071,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         """
 
         strategy = self._canvas_repair_strategy()
-        if strategy == "none":
+        if strategy == "none" or self._canvas_refresh_closed:
             return "disabled"
         window = self.window()
         if window is None:
             return "no-window"
-        canvas = self._live_napari_canvas()
-        if canvas is not None:
-            canvas.update()
+        from ..runtime.canvas_refresh import request_canvas_redraw
+
+        qt_viewer = self._napari_qt_viewer_widget()
+        request_canvas_redraw(getattr(qt_viewer, "canvas", None),
+                              native=self._live_napari_canvas(), resume=True)
         window.update()
         outcome = "update-requested"
         if self._canvas_probe_enabled() or self._canvas_diagnostics_enabled():
@@ -9150,14 +9153,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _restore_canvas_interaction_after_dataset_switch(self) -> None:
         """Return input and repaint ownership to Vispy after swapping layers."""
 
-        canvas = getattr(self, "_napari_rotation_canvas", None)
-        if canvas is None and self.napari_viewer is not None:
-            qt_viewer = getattr(
-                getattr(self.napari_viewer, "window", None),
-                "qt_viewer",
-                None,
-            )
-            canvas = getattr(getattr(qt_viewer, "canvas", None), "native", None)
+        canvas = self._live_napari_canvas()
         if isinstance(canvas, QtWidgets.QWidget):
             canvas.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, False)
             canvas.setEnabled(True)
@@ -9502,6 +9498,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.window().show()
         self.window().raise_()
         self.window().activateWindow()
+        from .synced_review import _EditorReturnRefresh
+        if review is not None:
+            _EditorReturnRefresh(self, review)
+        else:
+            self._schedule_display_refresh()
         self._show_rotation_mode_feedback("Edit this frame; use + → Return to synchronized review when ready", 4000)
 
     def resume_synced_review(self) -> None:
