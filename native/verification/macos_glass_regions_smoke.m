@@ -49,6 +49,33 @@ int main(int argc, const char **argv) {
         check(update(pointer,70,50,80,28,disabled)==2 && fabs(region.alphaValue-.45)<.001,"disabled state keeps native material distinct");
         check(region.layer.mask != nil && [label.stringValue isEqualToString:@"54"],"slider clipping and native frame number applied");
         check(update(pointer,70,50,80,28,"{\"visible\":false}")==2 && region.hidden,"hidden control immediately hides region");
+        void *trackPointer = create((__bridge void *)root);
+        void *handlePointer = create((__bridge void *)root);
+        NSView *trackRegion = (__bridge NSView *)trackPointer;
+        NSView *handleRegion = (__bridge NSView *)handlePointer;
+        const char *rail = "{\"visible\":true,\"dark\":true,\"role\":\"timeline_track\",\"fraction\":0.25,\"red\":0.2,\"green\":0.8,\"blue\":0.6}";
+        const char *handle = "{\"visible\":true,\"dark\":true,\"role\":\"timeline_handle\",\"fontSize\":13,\"text\":\"75\",\"active\":true}";
+        check(update(trackPointer,20,100,400,4,rail)==2 &&
+              update(handlePointer,110,88,54,28,handle)==2,"timeline rail and numbered handle use actual system glass");
+        NSGlassEffectView *trackGlass = (id)trackRegion.subviews[0];
+        NSGlassEffectView *handleGlass = (id)handleRegion.subviews[0];
+        check([trackGlass isKindOfClass:NSGlassEffectView.class] &&
+              [handleGlass isKindOfClass:NSGlassEffectView.class] &&
+              trackGlass.style == NSGlassEffectViewStyleClear &&
+              handleGlass.style == NSGlassEffectViewStyleClear,"both timeline materials are public clear NSGlassEffectViews");
+        CALayer *fill = trackGlass.contentView.layer.sublayers.lastObject;
+        check(fill != nil && fabs(fill.frame.size.width - 100.) < .01,"native rail tint follows timeline fraction");
+        NSUInteger regionCount = plane.subviews.count;
+        check(update(handlePointer,230,88,54,28,handle)==2 && plane.subviews.count==regionCount,
+              "moving timeline reuses the one handle region");
+        check([[(NSTextField *)handleRegion.subviews[2] stringValue] isEqualToString:@"75"] &&
+              [handleRegion hitTest:NSMakePoint(10,10)]==nil,"native number remains sharp and pointer input passes through");
+        const char *end = "{\"visible\":true,\"role\":\"timeline_track\",\"fraction\":0.75}";
+        update(trackPointer,20,100,400,4,end);
+        check(trackGlass.contentView.layer.sublayers.lastObject==fill && fabs(fill.frame.size.width-300.)<.01 &&
+              fill.animationKeys.count==0,"rail updates reuse one layer without stale animation");
+        remove(trackPointer);
+        remove(handlePointer);
         remove(pointer);
         check(root.subviews.count==1 && root.subviews[0]==canvas,"removal releases decoration and preserves canvas");
         [window orderOut:nil];

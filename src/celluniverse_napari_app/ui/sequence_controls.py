@@ -8,13 +8,12 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .liquid_glass import (
-    GlassDragDeformation,
     paint_liquid_glass,
     widget_uses_dark_glass as _widget_uses_dark_glass,
 )
 from .loading_indicators import GlowProgressBar
 from .value_controls import WheelSafeSlider
-from .visual_style import fancy_effects_enabled
+from .native_timeline import NativeTimelineMaterial
 
 
 class SequenceStepButton(QtWidgets.QPushButton):
@@ -165,8 +164,9 @@ class SequenceTimelineSlider(WheelSafeSlider):
     previousFrameRequested = QtCore.pyqtSignal()
     nextFrameRequested = QtCore.pyqtSignal()
 
-    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+    def __init__(self, parent: QtWidgets.QWidget | None = None, *, playback_shortcuts=True) -> None:
         super().__init__(QtCore.Qt.Horizontal, parent)
+        self._playback_shortcuts = playback_shortcuts
         self._frame_numbers: list[int] = []
         # Keep the timeline easy to use while giving more vertical room to the viewer.
         self.setMinimumHeight(46)
@@ -174,20 +174,11 @@ class SequenceTimelineSlider(WheelSafeSlider):
         self.setMouseTracking(True)
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
-        # The current-frame bubble is drawn by this widget's own paintEvent.
-        # It deliberately has no child overlay widget of its own: a separate
-        # translucent child is a second composited surface, and this slider
-        # lives inside SequenceControls, which is both a native window
-        # (WA_NativeWindow, for the Cocoa glass sibling) and the source of a
-        # QGraphicsDropShadowEffect. Qt renders an effect's source subtree
-        # into a cached offscreen pixmap and invalidates only the sub-rect a
-        # child reports dirty, so the previously drawn bubble stayed in that
-        # cache and composited alongside the new one -- two frame labels on
-        # one bar, surviving both update() and repaint() on the child.
-        # Painting the bubble here means one widget, one surface, one bubble.
+        # Cocoa decorates the existing window; no separate Qt surface or
+        # cached refraction image can retain a previous frame number.
+        self._material = NativeTimelineMaterial(self)
         self._bubble_text = ""
         self._bubble_rect = QtCore.QRect()
-        self._deformation = GlassDragDeformation(self)
         self.valueChanged.connect(self._position_value_bubble)
         self.rangeChanged.connect(self._position_value_bubble)
         QtCore.QTimer.singleShot(0, self._position_value_bubble)
@@ -290,15 +281,14 @@ class SequenceTimelineSlider(WheelSafeSlider):
             return
         self.setFocus(QtCore.Qt.MouseFocusReason)
         self.setSliderDown(True)
-        self._deformation.begin(event.localPos().x())
         self.setSliderPosition(self._value_for_position(event.localPos().x()))
+        self.update()
         event.accept()
 
     def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
         if not self.isSliderDown():
             super().mouseMoveEvent(event)
             return
-        self._deformation.track(event.localPos().x())
         self.setSliderPosition(self._value_for_position(event.localPos().x()))
         self.update()
         event.accept()
@@ -309,12 +299,14 @@ class SequenceTimelineSlider(WheelSafeSlider):
             return
         self.setSliderPosition(self._value_for_position(event.localPos().x()))
         self.setSliderDown(False)
-        self._deformation.release()
         self._position_value_bubble()
         self.update()
         event.accept()
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
+        if not self._playback_shortcuts:
+            QtWidgets.QSlider.keyPressEvent(self, event)
+            return
         if event.modifiers() not in (QtCore.Qt.NoModifier, QtCore.Qt.KeypadModifier):
             super().keyPressEvent(event)
             return
@@ -334,41 +326,36 @@ class SequenceTimelineSlider(WheelSafeSlider):
             return
         super().keyPressEvent(event)
 
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        if self._playback_shortcuts:
+            super().wheelEvent(event)
+        else:
+            QtWidgets.QSlider.wheelEvent(self, event)
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self.update()
+
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
-        widget_painter = QtGui.QPainter(self)
-        # This widget paints over translucent native glass. Clear its previous
-        # backing-store pixels first or the old value bubble remains visible
-        # after the handle moves (for example both frame 0 and frame 7).
-        widget_painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
-        widget_painter.fillRect(self.rect(), QtCore.Qt.transparent)
-        widget_painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
-
-        # Everything under the knob goes to its own layer first. The knob then
-        # has something real to bend, which is what separates glass from a
-        # gradient painted to look like glass.
-        ratio = float(self.devicePixelRatioF())
-        layer = QtGui.QImage(
-            max(1, int(round(self.width() * ratio))),
-            max(1, int(round(self.height() * ratio))),
-            QtGui.QImage.Format_ARGB32,
-        )
-        layer.setDevicePixelRatio(ratio)
-        layer.fill(QtCore.Qt.transparent)
-        painter = QtGui.QPainter(layer)
+        painter = QtGui.QPainter(self)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
+        painter.fillRect(self.rect(), QtCore.Qt.transparent)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         left, right, track_y = self._track_geometry()
-        active = self.palette().color(QtGui.QPalette.Highlight)
-        track = self.palette().color(QtGui.QPalette.Mid)
         text = self.palette().color(QtGui.QPalette.WindowText)
         muted = self.palette().color(QtGui.QPalette.Mid)
-        background = self.palette().color(QtGui.QPalette.Base)
-        current_x = self._position_for_value(self.value())
-
-        painter.setPen(QtGui.QPen(track, 2.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
-        painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(right, track_y))
-        painter.setPen(QtGui.QPen(active, 3.0, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
-        painter.drawLine(QtCore.QPointF(left, track_y), QtCore.QPointF(current_x, track_y))
+        track = QtCore.QRectF(left, track_y - 2.0, right - left, 4.0)
+        handle = QtCore.QRectF(self._bubble_rect)
+        fraction = (self.value() - self.minimum()) / max(1, self.maximum() - self.minimum())
+        native = self._material.update(track, handle, self._bubble_text, fraction)
+        if not native:
+            self._material.paint_plain(painter, track, handle, self._bubble_text, fraction)
 
         knob = QtCore.QRectF(self._bubble_rect)
         range_size = max(0, self.maximum() - self.minimum())
@@ -405,73 +392,12 @@ class SequenceTimelineSlider(WheelSafeSlider):
         end_text = str(self.displayed_frame_number(self.maximum()))
         # The moving bubble already shows the current frame. Drawing minimum at
         # the same x position left a second stale-looking "0" after dragging.
-        painter.drawText(
-            QtCore.QRectF(right - 24.0, track_y - 8.0, 48.0, 16.0),
-            QtCore.Qt.AlignHCenter | QtCore.Qt.AlignVCenter,
-            end_text,
-        )
+        end_width = QtGui.QFontMetrics(edge_font).horizontalAdvance(end_text) + 4
+        end_box = QtCore.QRectF(self.width() - end_width - 2, track_y - 8, end_width, 16)
+        if not knob.adjusted(-3, -3, 3, 3).intersects(end_box):
+            painter.drawText(end_box, QtCore.Qt.AlignCenter, end_text)
 
         painter.end()
-
-        # Bar first, then the knob refracting the bar that is now behind it.
-        widget_painter.drawImage(0, 0, layer)
-        widget_painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        self._paint_value_knob(widget_painter, layer, track_y, active)
-
-    def _paint_value_knob(
-        self,
-        painter: QtGui.QPainter,
-        layer: QtGui.QImage,
-        track_y: float,
-        active: QtGui.QColor,
-    ) -> None:
-        """Draw the glass handle carrying the current frame number.
-
-        This shares the slider's one paintEvent, so the knob cannot outlive
-        the surface it was drawn on: the whole widget rect is repainted every
-        time, and the previous position is overwritten rather than left
-        behind in a separate child surface or a cached effect pixmap.
-        """
-
-        if not self._bubble_rect or self._bubble_rect.isEmpty():
-            return
-        dark = _widget_uses_dark_glass(self)
-        body = QtCore.QRectF(self._bubble_rect)
-        if self.isSliderDown():
-            body = body.adjusted(-1.0, -1.0, 1.0, 1.0)
-        body = self._deformation.apply(body)
-        radius = body.height() / 2.0
-
-        cast = QtGui.QColor(active)
-        cast.setAlpha(72 if self.isSliderDown() else 46)
-        paint_liquid_glass(
-            painter,
-            body,
-            radius,
-            dark=dark,
-            backdrop=layer,
-            tint=cast,
-            pressed=self.isSliderDown(),
-        )
-
-        knob_font = QtGui.QFont(self.font())
-        knob_font.setBold(True)
-        painter.setFont(knob_font)
-        # Dark glass stays translucent, so the number needs a legible shadow
-        # rather than a solid plate behind it.
-        if fancy_effects_enabled():
-            painter.setPen(QtGui.QColor(0, 0, 0, 120 if dark else 46))
-            painter.drawText(
-                body.adjusted(0.0, 1.0, 0.0, 1.0),
-                QtCore.Qt.AlignCenter,
-                self._bubble_text,
-            )
-            painter.setPen(
-                QtGui.QColor(255, 255, 255, 246) if dark else QtGui.QColor(23, 32, 51)
-            )
-        else:
-            painter.setPen(self.palette().color(QtGui.QPalette.ButtonText))
-        painter.drawText(body, QtCore.Qt.AlignCenter, self._bubble_text)
 
 
 class SliceTimelineSlider(SequenceTimelineSlider):

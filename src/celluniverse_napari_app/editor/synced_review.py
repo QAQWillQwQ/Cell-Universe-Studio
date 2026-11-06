@@ -21,7 +21,7 @@ from ..core.geometry import make_cell_rings
 from ..core.contour_tubes import tube_mesh
 from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY_CHOICES,
     populate_cell_label_menu, cell_labels_json, sync_abnormal_markers, is_abnormal_spheroid)
-from ..ui.liquid_glass import paint_liquid_glass
+from ..ui.native_timeline import NativeTimelineMaterial
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay
 from ..ui.napari_updates import update_points as _update_review_points
@@ -227,6 +227,7 @@ class FrameRangeSlider(QtWidgets.QSlider):
         super().__init__(QtCore.Qt.Horizontal, parent)
         self.frame_numbers = frame_numbers
         self.pane_count = pane_count
+        self._maximum_frame_digits = max((len(str(n)) for n in frame_numbers), default=1)
         self.setRange(0, max(0, len(frame_numbers) - pane_count))
         self.setMinimumHeight(48)
         self.setMinimumWidth(220)
@@ -234,6 +235,8 @@ class FrameRangeSlider(QtWidgets.QSlider):
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.valueChanged.connect(self.update)
         self.setAccessibleName("Shared frame range")
+        self._material = NativeTimelineMaterial(self)
+        self.setMouseTracking(True)
 
     def range_text(self) -> str:
         if not self.frame_numbers:
@@ -243,7 +246,12 @@ class FrameRangeSlider(QtWidgets.QSlider):
         return f"{self.frame_numbers[first]}–{self.frame_numbers[last]}"
 
     def _handle_width(self) -> float:
-        return min(max(104.0, self.width() * self.pane_count / max(self.pane_count, len(self.frame_numbers))),
+        font = QtGui.QFont(self.font())
+        font.setBold(True)
+        widest = "8" * self._maximum_frame_digits
+        label_width = QtGui.QFontMetrics(font).horizontalAdvance(f"Frames {widest}–{widest}") + 24
+        return min(max(104.0, label_width,
+                       self.width() * self.pane_count / max(self.pane_count, len(self.frame_numbers))),
                    max(104.0, self.width() - 24.0))
 
     def _center_for_value(self) -> float:
@@ -261,6 +269,7 @@ class FrameRangeSlider(QtWidgets.QSlider):
             self.setFocus()
             self.setSliderDown(True)
             self._seek(event.pos().x())
+            self.update()
             event.accept()
         else:
             super().mousePressEvent(event)
@@ -273,8 +282,10 @@ class FrameRangeSlider(QtWidgets.QSlider):
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        if event.button() == QtCore.Qt.LeftButton:
+        if event.button() == QtCore.Qt.LeftButton and self.isSliderDown():
+            self._seek(event.pos().x())
             self.setSliderDown(False)
+            self.update()
             event.accept()
         else:
             super().mouseReleaseEvent(event)
@@ -286,21 +297,27 @@ class FrameRangeSlider(QtWidgets.QSlider):
         else:
             event.ignore()
 
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self.update()
+
     def paintEvent(self, event) -> None:
         painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
+        painter.fillRect(self.rect(), QtCore.Qt.transparent)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
         y = self.height() / 2
-        painter.setPen(QtGui.QPen(QtGui.QColor(180, 185, 209, 90), 3))
-        painter.drawLine(QtCore.QPointF(12, y), QtCore.QPointF(self.width() - 12, y))
+        track = QtCore.QRectF(12, y - 2, max(1, self.width() - 24), 4)
         body = QtCore.QRectF(self._center_for_value() - self._handle_width() / 2, y - 17,
                             self._handle_width(), 34)
-        paint_liquid_glass(painter, body, 9, dark=True,
-                           tint=QtGui.QColor(132, 157, 222, 52), pressed=self.isSliderDown())
-        painter.setPen(QtGui.QColor("white"))
-        font = painter.font()
-        font.setBold(True)
-        painter.setFont(font)
-        painter.drawText(body, QtCore.Qt.AlignCenter, f"Frames {self.range_text()}")
+        text = f"Frames {self.range_text()}"
+        fraction = self.value() / max(1, self.maximum())
+        if not self._material.update(track, body, text, fraction):
+            self._material.paint_plain(painter, track, body, text, fraction)
         painter.end()
 
 

@@ -20,6 +20,7 @@ from ..ui.viewer_controls import ViewerHostFrame
 from ..core.io import CellSequenceReader, load_tif, read_cells, read_gt, resolve_frame_tif
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay
+from ..ui.sequence_controls import SequenceTimelineSlider
 
 
 PROJECT_ROOT = paths.project_root()
@@ -401,7 +402,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.frame_label = QtWidgets.QLabel("Frame: none")
         self.frame_label.setMinimumWidth(140)
         self.frame_label.setObjectName("MutedLabel")
-        self.frame_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.frame_slider = SequenceTimelineSlider(playback_shortcuts=False)
         self.frame_slider.setEnabled(False)
         self.frame_slider.valueChanged.connect(self._frame_slider_changed)
         self.frame_slider.sliderReleased.connect(self.render_slider_frame)

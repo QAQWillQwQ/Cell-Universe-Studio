@@ -11,6 +11,7 @@ their own operations. Import the specific module; `ui/__init__.py` stays light.
 | Contrast, gamma, shell opacity, center size, color swatches | [`value_controls.py`](value_controls.py): `DatasetContrastRangeSlider`, `DatasetGammaSlider`, `MeasuredIntegerSlider`, `DisplayColorSwatchButton` |
 | Numeric inputs that scroll the panel without changing a value | [`value_controls.py`](value_controls.py): `WheelSafeSpinBox`, `WheelSafeDoubleSpinBox`, `WheelSafeSlider`, `WheelSafeComboBox` |
 | Frame slider, previous/next, play/pause or Z slice slider | [`sequence_controls.py`](sequence_controls.py): `SequenceTimelineSlider`, `SequenceStepButton`, `SequencePlayButton`, `SliceTimelineSlider` |
+| System glass rail and numbered timeline handle | [`native_timeline.py`](native_timeline.py): `NativeTimelineMaterial`; shared by sequence, slice, synchronized review, monitor and replay timelines |
 | Viewer corner actions, expandable sections or adjustable panel | [`viewer_controls.py`](viewer_controls.py): `ViewerHostFrame`, `CollapsibleSection`, `PanelHeightResizeHandle` and named `*ToolButton` classes |
 | Fancy or minimal presentation | [`visual_style.py`](visual_style.py): shared style state; controls query `fancy_effects_enabled` |
 | Dark, light or system appearance | [`theme.py`](theme.py): application palette and dialog styling |
@@ -24,6 +25,13 @@ their own operations. Import the specific module; `ui/__init__.py` stays light.
 `sequence_controls.py` receives frame numbers from its caller. A slider index is
 not a biological frame number: index 0 can refer to a TIFF named frame 1 or
 frame 20. Frame selection, loading and matching GT remain editor operations.
+
+Timeline rails and numbered handles use `NativeTimelineMaterial`: public
+`NSGlassEffectView` regions on the existing Cocoa window in macOS 26 Fancy
+mode. Do not create native Qt child windows around a Napari canvas, capture
+backdrops, or reintroduce painted glass for these controls. Minimal mode and
+systems without the native material use a plain flat control. Playback buttons
+and scientific value sliders keep their separate presentation.
 
 `value_controls.py` emits changed values and default-setting requests. It does
 not decide which dataset is edited or persist settings. Editor settings code

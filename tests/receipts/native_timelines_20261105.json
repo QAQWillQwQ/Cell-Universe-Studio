@@ -1,0 +1,31 @@
+{
+  "task": "Native frame timelines",
+  "baseline": "2d08bca",
+  "status": "targeted checks passed",
+  "pytest_passed": 29,
+  "native_structure_checks_passed": 23,
+  "final_pytest_wall_seconds": 8.96,
+  "native_structure_wall_seconds": 1.45,
+  "all_test_attempts_wall_seconds": 45.08,
+  "material": "public NSGlassEffectViewStyleClear on macOS 26",
+  "timeline_types": [
+    "sequence",
+    "Z slice",
+    "2 pane range",
+    "4 pane range",
+    "algorithm monitor",
+    "Hayes replay"
+  ],
+  "preserved": [
+    "Qt input ownership",
+    "frame mapping",
+    "playback shortcuts",
+    "unrelated button renderers"
+  ],
+  "limitations": [
+    "Real Cocoa Qt integration could not run: environment has no accessible screens.",
+    "GPU appearance and actual desktop interaction not verified."
+  ],
+  "logs": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/NativeTimelines_20261105_182728",
+  "build_workspace": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/NativeTimelines_20261105_182728"
+}

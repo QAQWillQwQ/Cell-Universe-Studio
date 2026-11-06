@@ -24,6 +24,7 @@ from .replay_review import GTReview, COLORS
 from .replay_display import set_if_changed
 from ..ui.loading_indicators import LoadingIndicator, OrbProgressDialog
 from ..ui.native_glass import prepare_canvas_overlay
+from ..ui.sequence_controls import SequenceTimelineSlider
 
 TRACE_SCHEMA = "celluniverse_hayes_demo_v1"
 ROLE_COLORS = {"previous": "#94a3b8", "proposed": "#42c9ea", "accepted": "#54d7c2"}
@@ -699,7 +700,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.next_button = QtWidgets.QPushButton("Step")
         self.next_button.clicked.connect(lambda: self.step(1))
         timeline.addWidget(self.next_button)
-        self.slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.slider = SequenceTimelineSlider(playback_shortcuts=False)
         self.slider.setRange(0, 0)
         self.slider.valueChanged.connect(self._seek)
         timeline.addWidget(self.slider, 1)
@@ -1140,6 +1141,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.cursor = 0
         self.slider.blockSignals(True)
         self.slider.setRange(0, max(0, len(self.filtered) - 1))
+        self.slider.set_frame_numbers([self.trace.events[index].frame for index in self.filtered])
         self.slider.setValue(0)
         self.slider.blockSignals(False)
         self._set_playback_enabled(bool(self.filtered))

@@ -12,12 +12,13 @@ from celluniverse_napari_app.ui.dialog_glass import DialogGlassManager
 from celluniverse_napari_app.ui.sculpted_buttons import SculptedActionButton
 from celluniverse_napari_app.ui.holographic_toggle import HolographicToggle
 from celluniverse_napari_app.ui.value_controls import DatasetGammaSlider
-from celluniverse_napari_app.ui.sequence_controls import SequenceTimelineSlider
+from celluniverse_napari_app.ui.sequence_controls import SequencePlayButton, SequenceStepButton
 
 
-def test_native_region_call_sites_are_limited_to_navigation_and_its_tooltips():
+def test_native_region_call_sites_stay_with_explicitly_migrated_controls():
     source = Path(__file__).resolve().parents[1] / 'src/celluniverse_napari_app'
-    allowed = {'ui/native_glass.py', 'ui/navigation.py', 'ui/dialog_glass.py'}
+    allowed = {'ui/native_glass.py', 'ui/navigation.py', 'ui/dialog_glass.py',
+               'ui/native_loader.py', 'ui/memory_monitor.py', 'ui/native_timeline.py'}
     for path in source.rglob('*.py'):
         if path.relative_to(source).as_posix() in allowed:
             continue
@@ -26,13 +27,13 @@ def test_native_region_call_sites_are_limited_to_navigation_and_its_tooltips():
                       if (isinstance(node, ast.Name) and node.id == 'NativeGlassRegion')
                       or (isinstance(node, ast.Attribute) and node.attr == 'NativeGlassRegion')
                       or (isinstance(node, ast.alias) and node.name == 'NativeGlassRegion')]
-        assert not references, f'Navigation material expanded outside its scope: {path}'
+        assert not references, f'Native material expanded outside its approved controls: {path}'
 
 
 def test_existing_control_renderers_do_not_install_navigation_material():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     controls = [SculptedActionButton('Auto Detect'), HolographicToggle(),
-                DatasetGammaSlider(), SequenceTimelineSlider()]
+                DatasetGammaSlider(), SequencePlayButton(), SequenceStepButton(1)]
     try:
         with patch.object(native_glass, 'NativeGlassRegion', side_effect=AssertionError('Unrelated control migrated')):
             for control in controls:

@@ -91,6 +91,7 @@ static CGSNativeGlassPlane *CGSRegionPlaneForHost(NSView *host) {
 @property(nonatomic, strong) CALayer *loaderOrb;
 @property(nonatomic, strong) CALayer *loaderTrack;
 @property(nonatomic, strong) CALayer *loaderFill;
+@property(nonatomic, strong) CALayer *timelineFill;
 @end
 
 @implementation CGSNativeGlassRegion
@@ -896,6 +897,8 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 BOOL navigation = [role isEqualToString:@"navigation"];
                 BOOL memoryDetails = [role isEqualToString:@"memory_details"];
                 BOOL memoryOrb = [role isEqualToString:@"memory_orb"];
+                BOOL timelineTrack = [role isEqualToString:@"timeline_track"];
+                BOOL timelineHandle = [role isEqualToString:@"timeline_handle"];
                 BOOL tooltip = [role isEqualToString:@"tooltip"] || memoryDetails;
                 if (memoryDetails) glass.cornerRadius = 18.;
                 glass.hidden = navigation && !(hovered || active || pressed);
@@ -908,6 +911,10 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 region.label.textColor = dark ? NSColor.whiteColor : [NSColor colorWithSRGBRed:.08 green:.11 blue:.17 alpha:1];
                 region.label.font = [NSFont systemFontOfSize:memoryDetails ? 12. : memoryOrb ? 15. : 13.
                     weight:memoryDetails ? NSFontWeightRegular : (active || !navigation) ? NSFontWeightSemibold : NSFontWeightRegular];
+                if (timelineHandle) {
+                    CGFloat fontSize = fmax(10., fmin(height - 8., [config[@"fontSize"] doubleValue]));
+                    region.label.font = [NSFont systemFontOfSize:fontSize weight:NSFontWeightSemibold];
+                }
                 region.label.alignment = memoryDetails ? NSTextAlignmentLeft : NSTextAlignmentCenter;
                 region.label.maximumNumberOfLines = tooltip ? 0 : 1;
                 region.label.cell.wraps = tooltip;
@@ -920,6 +927,27 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
                 if (tooltip) region.label.frame = NSInsetRect(region.bounds, 7., 5.);
                 if (memoryDetails) region.label.frame = NSInsetRect(region.bounds, 16., 16.);
+                if (timelineTrack) {
+                    // Both rail and handle are public NSGlassEffectViews.
+                    // Only the progress tint is a layer inside the material.
+                    // Reuse it on every seek, with no implicit position trail.
+                    [CATransaction begin];
+                    [CATransaction setDisableActions:YES];
+                    region.layer.shadowOpacity = 0.;
+                    region.label.hidden = YES;
+                    glass.contentView.frame = glass.bounds;
+                    glass.contentView.layer.cornerRadius = height / 2.;
+                    glass.contentView.layer.masksToBounds = YES;
+                    if (!region.timelineFill) {
+                        region.timelineFill = [CALayer layer];
+                        [glass.contentView.layer addSublayer:region.timelineFill];
+                    }
+                    CGFloat fraction = fmax(0., fmin(1., [config[@"fraction"] doubleValue]));
+                    region.timelineFill.frame = CGRectMake(0., 0., width * fraction, height);
+                    region.timelineFill.cornerRadius = height / 2.;
+                    region.timelineFill.backgroundColor = [accent colorWithAlphaComponent:.55].CGColor;
+                    [CATransaction commit];
+                }
                 if ([role isEqualToString:@"loader"]) {
                     region.alphaValue = 1.;
                     NSArray *frames;

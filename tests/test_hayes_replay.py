@@ -214,6 +214,7 @@ class ReplayTests(unittest.TestCase):
         self.window.step(1)
         self.window.step(1)
         self.until(lambda: self.window._image_frame == 2)
+        self.assertEqual(self.window.slider.bubble_text(), "2")
         self.assertEqual(identities, {key: id(value) for key, value in self.window.layers.items()})
         self.assertEqual(self.window.layers['raw'].data[0, 0, 0], 2)
         self.window.frame_filter.setCurrentIndex(1)
