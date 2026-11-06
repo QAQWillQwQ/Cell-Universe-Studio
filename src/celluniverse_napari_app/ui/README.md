@@ -12,6 +12,7 @@ their own operations. Import the specific module; `ui/__init__.py` stays light.
 | Numeric inputs that scroll the panel without changing a value | [`value_controls.py`](value_controls.py): `WheelSafeSpinBox`, `WheelSafeDoubleSpinBox`, `WheelSafeSlider`, `WheelSafeComboBox` |
 | Frame slider, previous/next, play/pause or Z slice slider | [`sequence_controls.py`](sequence_controls.py): `SequenceTimelineSlider`, `SequenceStepButton`, `SequencePlayButton`, `SliceTimelineSlider` |
 | System glass rail and numbered timeline handle | [`native_timeline.py`](native_timeline.py): `NativeTimelineMaterial`; shared by sequence, slice, synchronized review, monitor and replay timelines |
+| Previous annotations at the bottom right of the canvas | [`annotation_available.py`](annotation_available.py): `PreviousAnnotationButton`; clear system glass and an upward inventory menu |
 | Viewer corner actions, expandable sections or adjustable panel | [`viewer_controls.py`](viewer_controls.py): `ViewerHostFrame`, `CollapsibleSection`, `PanelHeightResizeHandle` and named `*ToolButton` classes |
 | Fancy or minimal presentation | [`visual_style.py`](visual_style.py): shared style state; controls query `fancy_effects_enabled` |
 | Dark, light or system appearance | [`theme.py`](theme.py): application palette and dialog styling |
@@ -30,8 +31,18 @@ Timeline rails and numbered handles use `NativeTimelineMaterial`: public
 `NSGlassEffectView` regions on the existing Cocoa window in macOS 26 Fancy
 mode. Do not create native Qt child windows around a Napari canvas, capture
 backdrops, or reintroduce painted glass for these controls. Minimal mode and
-systems without the native material use a plain flat control. Playback buttons
-and scientific value sliders keep their separate presentation.
+systems without the native material use a plain flat control. Compact playback
+buttons also use native regions with SF Symbols. Scientific value sliders keep
+their separate presentation. The annotation plate uses a clear native region
+with a cyan green hover glow, and its inventory reuses the existing native
+popup menu material.
+
+`FrameNumberInput` accepts exact TIFF frame numbers, including sparse sequences.
+Return pauses playback and requests the matching slider index; missing frame
+numbers never silently select a nearby frame. The synchronized range entry
+uses the requested frame as its start, clamped to the final complete range.
+The annotation plate floats in the viewer's bottom right above the timeline,
+so adding inventory files does not reduce the timeline's width.
 
 `value_controls.py` emits changed values and default-setting requests. It does
 not decide which dataset is edited or persist settings. Editor settings code
@@ -60,9 +71,11 @@ sections never creates a separate native window for each field. Native
 attachments follow host visibility, clipping, reparenting and destruction.
 
 Scientific OpenGL canvas overlays stay in Qt's composition tree: adding Cocoa
-siblings there previously interrupted image redraws. Their translucent styling
-and existing glass lenses are deliberate, and are not reported as native
-`NSGlassEffectView`. Offscreen tests verify controls and paint, while the native
+siblings there previously interrupted image redraws. The annotation plate uses
+the shared region plane on the existing top-level window, leaving the canvas
+hierarchy untouched. Other canvas controls retain their existing translucent
+styling and glass lenses and are not reported as native `NSGlassEffectView`.
+Offscreen tests verify controls and paint, while the native
 smoke program in `native/verification/macos_glass_smoke.m` checks AppKit objects,
 clipping and mouse passthrough; neither substitutes for a Cocoa visual check.
 
@@ -72,8 +85,9 @@ Relevant behavioral tests include `test_initializer_visual_style.py`,
 the independent imports and compatibility object identity.
 
 The native `NativeGlassRegion` overlay is used by page navigation and its own
-tooltips. Other controls retain their original renderers and interaction
-effects. Navigation work must not replace shared paint helpers, migrate editing
+tooltips, timelines, compact playback controls and the annotation plate. Other
+controls retain their original renderers and interaction effects. Navigation
+work must not replace shared paint helpers, migrate editing
 controls, or change startup and save presentation. The restoration baseline for
 these controls is pushed commit `cca3917`; validation receipts retain exact
 restored file hashes without freezing future explicitly requested UI changes.

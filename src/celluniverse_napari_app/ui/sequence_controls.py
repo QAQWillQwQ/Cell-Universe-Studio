@@ -7,31 +7,65 @@ from __future__ import annotations
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .liquid_glass import (
-    paint_liquid_glass,
-    widget_uses_dark_glass as _widget_uses_dark_glass,
-)
 from .loading_indicators import GlowProgressBar
 from .value_controls import WheelSafeSlider
 from .native_timeline import NativeTimelineMaterial
+from .native_glass import NativeGlassRegion
 
 
-class SequenceStepButton(QtWidgets.QPushButton):
+class _SequenceGlassButton(QtWidgets.QPushButton):
+    """A live system glass plate; Qt owns clicks, shortcuts and focus."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._material = NativeGlassRegion(self, role="sequence_button")
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setAttribute(QtCore.Qt.WA_Hover)
+        self.setAutoFillBackground(False)
+        self.pressed.connect(self.update)
+        self.released.connect(self.update)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+    def _native(self, symbol):
+        return self._material.update(
+            QtCore.QRectF(self.rect()).adjusted(2, 2, -2, -2),
+            symbol=symbol, hovered=self.underMouse() or self.hasFocus(),
+            pressed=self.isDown(),
+        )
+
+    def _paint_plain_plate(self, painter):
+        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Mid), 1))
+        role = QtGui.QPalette.Highlight if self.isDown() else QtGui.QPalette.Button
+        painter.setBrush(self.palette().color(role))
+        bounds = QtCore.QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        painter.drawRoundedRect(bounds, bounds.height() / 2, bounds.height() / 2)
+
+
+class SequenceStepButton(_SequenceGlassButton):
     """Compact previous or next frame button drawn as a clear triangle."""
 
     def __init__(self, direction: int, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.direction = -1 if direction < 0 else 1
-        self.setFixedSize(34, 52)
-        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setFixedSize(32, 34)
         label = "Previous frame" if self.direction < 0 else "Next frame"
         self.setToolTip(label)
         self.setAccessibleName(label)
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
+        if self._native("backward.end.fill" if self.direction < 0 else "forward.end.fill"):
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        self._paint_plain_plate(painter)
         color = self.palette().color(QtGui.QPalette.ButtonText)
         if not self.isEnabled():
             color.setAlpha(90)
@@ -40,8 +74,8 @@ class SequenceStepButton(QtWidgets.QPushButton):
         painter.setPen(QtCore.Qt.NoPen)
         painter.setBrush(color)
         center = QtCore.QPointF(self.width() / 2.0, self.height() / 2.0)
-        half_width = 9.0
-        half_height = 12.0
+        half_width = 5.0
+        half_height = 7.0
         if self.direction < 0:
             points = (
                 QtCore.QPointF(center.x() - half_width, center.y()),
@@ -57,19 +91,21 @@ class SequenceStepButton(QtWidgets.QPushButton):
         painter.drawPolygon(QtGui.QPolygonF(points))
 
 
-class SequencePlayButton(QtWidgets.QPushButton):
+class SequencePlayButton(_SequenceGlassButton):
     """Circular playback button with play, pause, and loading glyphs."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         self._playback_state = "play"
-        super().__init__("Play", parent)
-        self.setFixedSize(54, 54)
-        self.setCursor(QtCore.Qt.PointingHandCursor)
+        super().__init__(parent)
+        QtWidgets.QPushButton.setText(self, "Play")
+        self.setFixedSize(38, 38)
         self._sync_accessibility()
-        self.loading_bar = GlowProgressBar(self, with_orb=True, orb_size=42)
+        # A compact busy line fits inside the smaller playback plate. The
+        # full loader orb remains reserved for the sequence loading overlay.
+        self.loading_bar = GlowProgressBar(self)
         self.loading_bar.setMinimumWidth(0)
-        self.loading_bar.setFixedSize(50, 50)
-        self.loading_bar.move(2, 1)
+        self.loading_bar.setFixedSize(38, 36)
+        self.loading_bar.move(0, 1)
         self.loading_bar.setRange(0, 0)
         self.loading_bar.setTextVisible(False)
         self.loading_bar.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
@@ -107,29 +143,12 @@ class SequencePlayButton(QtWidgets.QPushButton):
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
+        symbol = {"play": "play.fill", "pause": "pause.fill", "loading": ""}[self._playback_state]
+        if self._native(symbol):
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        bounds = QtCore.QRectF(3.0, 3.0, self.width() - 6.0, self.height() - 6.0)
-        dark = _widget_uses_dark_glass(self)
-        # The accent colour bleeding into the glass is the refraction the
-        # button was missing. It brightens on hover and press so the light
-        # looks like it is actually bending around the control.
-        cast = self.palette().color(QtGui.QPalette.Highlight)
-        cast.setAlpha(56)
-        if self.underMouse() and self.isEnabled():
-            cast.setAlpha(104)
-        if self.isDown():
-            cast.setAlpha(168)
-        if not self.isEnabled():
-            cast.setAlpha(24)
-        paint_liquid_glass(
-            painter,
-            bounds,
-            bounds.height() / 2.0,
-            dark=dark,
-            tint=cast,
-            pressed=self.isDown(),
-        )
+        self._paint_plain_plate(painter)
 
         glyph = self.palette().color(QtGui.QPalette.ButtonText)
         if self.isDown():
@@ -141,17 +160,17 @@ class SequencePlayButton(QtWidgets.QPushButton):
         cx = self.width() / 2.0
         cy = self.height() / 2.0
         if self._playback_state == "pause":
-            painter.drawRoundedRect(QtCore.QRectF(cx - 9.0, cy - 12.0, 6.0, 24.0), 2.0, 2.0)
-            painter.drawRoundedRect(QtCore.QRectF(cx + 3.0, cy - 12.0, 6.0, 24.0), 2.0, 2.0)
+            painter.drawRoundedRect(QtCore.QRectF(cx - 6.0, cy - 8.0, 4.0, 16.0), 1.0, 1.0)
+            painter.drawRoundedRect(QtCore.QRectF(cx + 2.0, cy - 8.0, 4.0, 16.0), 1.0, 1.0)
         elif self._playback_state == "loading":
-            pass  # The native animated orb child replaces the old three dots.
+            pass  # The compact busy progress line remains visible.
         else:
             painter.drawPolygon(
                 QtGui.QPolygonF(
                     (
-                        QtCore.QPointF(cx - 7.0, cy - 12.0),
-                        QtCore.QPointF(cx + 12.0, cy),
-                        QtCore.QPointF(cx - 7.0, cy + 12.0),
+                        QtCore.QPointF(cx - 5.0, cy - 8.0),
+                        QtCore.QPointF(cx + 8.0, cy),
+                        QtCore.QPointF(cx - 5.0, cy + 8.0),
                     )
                 )
             )

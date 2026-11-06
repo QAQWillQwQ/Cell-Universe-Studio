@@ -7,6 +7,7 @@ its decoded TIFF arrays but keep independent layers, selections and cameras.
 from __future__ import annotations
 
 import re
+import threading
 import traceback
 import weakref
 from collections import OrderedDict
@@ -22,6 +23,8 @@ from ..core.contour_tubes import tube_mesh
 from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY_CHOICES,
     populate_cell_label_menu, cell_labels_json, sync_abnormal_markers, is_abnormal_spheroid)
 from ..ui.native_timeline import NativeTimelineMaterial
+from ..ui.sequence_controls import SequencePlayButton, SequenceStepButton
+from ..ui.frame_number_input import FrameNumberInput
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay
 from ..ui.napari_updates import update_points as _update_review_points
@@ -569,7 +572,7 @@ class ReviewPane(QtWidgets.QWidget):
         self.viewer.layers.clear()
         self.label.setText(text)
 
-    def prepare_frame(self, frame_index, text):
+    def prepare_frame(self, frame_index, text, *, ready=False):
         # Keep GPU/model objects, but never display/select the previous frame's
         # cells while a new TIFF is loading (or after a read fails).
         self.set_loading(False)
@@ -857,12 +860,15 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.loading_indicator.setBusy(bool(active))
         self.loading_indicator.raise_()
 
-    def prepare_frame(self, frame_index, text):
+    def prepare_frame(self, frame_index, text, *, ready=False):
         self.set_loading(False)
         self.editor._stop_control_drag()
         self._restore_selection_center_style()
         self._selection_feedback_key = None
-        self.editor.setEnabled(False)
+        # A cached seek is synchronous. Disabling the focused canvas first
+        # moved focus into the first text field and silently stole arrow keys.
+        if not ready:
+            self.editor.setEnabled(False)
         self.frame_index = frame_index
         self.label.setText(text)
         self.selection_badge.clear()
@@ -1071,6 +1077,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._playback_timer.timeout.connect(self._playback_step)
         self._jobs: list[Future] = []
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="synced-tiff")
+        self._prefetch_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="synced-prefetch")
+        self._prefetch_stop = threading.Event()
+        self._prefetch_job = None
+        retain = getattr(self.store, "retain_cache", None)
+        if callable(retain):
+            retain(self)
+        prepare = getattr(self.store, "prepare_gallery_playback_cache", None)
+        self._prefetch_all = bool(prepare(self.sequence_indices)[0]) if callable(prepare) else False
         self._signals = _LoadSignals(self)
         self._signals.finished.connect(self._loaded)
         self._expanded: ReviewPane | None = None
@@ -1183,7 +1197,22 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.status.setTextFormat(QtCore.Qt.PlainText)
         layout.addWidget(self.status)
         self.timeline = FrameRangeSlider(self.frame_numbers, pane_count, self)
-        layout.addWidget(self.timeline)
+        navigation = QtWidgets.QHBoxLayout()
+        navigation.setSpacing(3)
+        self.previous_button = SequenceStepButton(-1, self)
+        self.play_button = SequencePlayButton(self)
+        self.next_button = SequenceStepButton(1, self)
+        self.frame_input = FrameNumberInput(self)
+        self.frame_input.set_frames(self.frame_numbers)
+        self.frame_input.setToolTip("Enter the first frame of the synchronized range and press Return. Near the end, the last complete range is shown.")
+        self.previous_button.clicked.connect(lambda: self.timeline.setValue(self.timeline.value() - 1))
+        self.play_button.clicked.connect(self.toggle_playback)
+        self.next_button.clicked.connect(lambda: self.timeline.setValue(self.timeline.value() + 1))
+        self.frame_input.frameIndexRequested.connect(self._seek_to_frame)
+        for control in (self.previous_button, self.play_button, self.next_button, self.frame_input):
+            navigation.addWidget(control)
+        navigation.addWidget(self.timeline, 1)
+        layout.addLayout(navigation)
         self.camera_sync = CameraSynchronizer([pane.viewer for pane in self.panes])
         source_viewer = getattr(editor, "napari_viewer", None)
         if source_viewer is not None:
@@ -1192,6 +1221,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         current_position = max((position for position, index in enumerate(self.sequence_indices)
                                 if index <= editor.current_volume_index), default=0)
         self.timeline.setValue(min(current_position, self.timeline.maximum()))
+        self.frame_input.set_current_index(self.timeline.value())
         self._seek_timer = QtCore.QTimer(self)
         self._seek_timer.setSingleShot(True)
         self._seek_timer.setInterval(80)
@@ -1227,9 +1257,19 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self._playback_timer.start()
         else:
             self._playback_timer.stop()
+        self.play_button.set_playback_state("pause" if active else "play")
         for pane in self.panes:
             if isinstance(pane, EditorReviewPane):
                 pane.editor.sequence_play_button.set_playback_state("pause" if active else "play")
+
+    def _seek_to_frame(self, index):
+        if self._playback_timer.isActive():
+            self.toggle_playback()
+        target = min(max(0, index), self.timeline.maximum())
+        self.timeline.setValue(target)
+        # At the tail setValue may be unchanged, so no valueChanged signal
+        # will correct an entered last-frame number to the actual range start.
+        self.frame_input.set_current_index(target)
 
     def _playback_step(self):
         if self.timeline.value() >= self.timeline.maximum():
@@ -1251,15 +1291,22 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.status.setText("Cannot move ellipsoid: " + str(exc))
 
     def eventFilter(self, watched, event) -> bool:
+        if (watched is getattr(self, "frame_input", None)
+                and event.type() == QtCore.QEvent.ShortcutOverride
+                and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape)):
+            event.accept()
+            return True
         if (not self._closed and isinstance(watched, QtWidgets.QWidget) and watched.window() is self
                 and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
                 and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right)
                 and not event.modifiers() and QtWidgets.QApplication.activeModalWidget() is None
+                and QtWidgets.QApplication.activePopupWidget() is None
                 and not isinstance(QtWidgets.QApplication.focusWidget(),
                     (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit,
                      QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox))):
             event.accept()
             if event.type() == QtCore.QEvent.KeyPress:
+                self.timeline.setFocus(QtCore.Qt.ShortcutFocusReason)
                 self.timeline.setValue(self.timeline.value() + (1 if event.key() == QtCore.Qt.Key_Right else -1))
             return True
         if (not self._closed
@@ -1306,6 +1353,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
     def _editor_matches(self) -> bool:
         valid = self.store is self.editor._sequence_store and tuple(self.editor.volume_paths) == self.paths
         if not valid:
+            self._prefetch_stop.set()
             self.status.setText("The editor dataset changed. Close this review and reopen it for the new dataset.")
             self.link_button.setEnabled(False)
         return valid
@@ -1370,6 +1418,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         # Invalidate in-flight reads immediately; render only the latest drag
         # target after a short quiet interval, not every intermediate frame.
         self._generation += 1
+        self.frame_input.set_current_index(start)
         self._seek_timer.start()
 
     def show_range(self, start: int) -> None:
@@ -1384,12 +1433,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                     first = self.panes[0].frame_index
                     if first in self.sequence_indices:
                         self.timeline.setValue(self.sequence_indices.index(first))
+                        self.frame_input.set_current_index(self.timeline.value())
                 return
             if isinstance(pane, EditorReviewPane) and not pane.editor._resolve_pending_auto_result("opening another synchronized frame"):
                 with QtCore.QSignalBlocker(self.timeline):
                     first = self.panes[0].frame_index
                     if first in self.sequence_indices:
                         self.timeline.setValue(self.sequence_indices.index(first))
+                        self.frame_input.set_current_index(self.timeline.value())
                 return
         start = min(max(0, start), self.timeline.maximum())
         record_event("sync_review_range", start=start,
@@ -1398,6 +1449,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if self.timeline.value() != start:
             with QtCore.QSignalBlocker(self.timeline):
                 self.timeline.setValue(start)
+        self.frame_input.set_current_index(start)
         self._generation += 1
         generation = self._generation
         for job in self._jobs:
@@ -1414,11 +1466,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                     self.camera_sync.restore(pane.viewer, camera)
                     continue
                 index = self.sequence_indices[position]
-                pane.prepare_frame(index, f"Frame {self._frame_numbers_by_index[index]} · Loading…")
-                self.camera_sync.restore(pane.viewer, camera)
                 cached = existing.get(index)
                 if cached is None:
                     cached = self.store.peek(index)
+                pane.prepare_frame(index, f"Frame {self._frame_numbers_by_index[index]} · Loading…",
+                                   ready=cached is not None)
+                self.camera_sync.restore(pane.viewer, camera)
                 if cached is not None:
                     self._loaded(generation, index, cached, "")
                     continue
@@ -1440,6 +1493,38 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
                 job.add_done_callback(completed)
                 self._jobs.append(job)
+        self._prefetch_range(start)
+
+    def _prefetch_range(self, start):
+        """Decode once for every pane; keep full sequences only when RAM fits."""
+        self._prefetch_stop.set()
+        if self._prefetch_job is not None:
+            self._prefetch_job.cancel()
+        stop = self._prefetch_stop = threading.Event()
+        count = len(self.sequence_indices)
+        if self._prefetch_all:
+            positions = [(start + offset) % count for offset in range(count)]
+        else:
+            # The existing window already owns its visible arrays. Prefetch
+            # at most half the bounded raw cache, leaving space for them.
+            capacity = max(1, int(getattr(self.store, "_cache_size_limit", 4)) // 2)
+            positions = list(range(start + self.pane_count, min(count, start + self.pane_count + capacity)))
+            positions += list(range(max(0, start - min(2, capacity)), start))
+            positions = positions[:capacity]
+        indices, store = tuple(self.sequence_indices[p] for p in positions), self.store
+
+        def warm():
+            for index in indices:
+                if stop.is_set():
+                    return
+                if store.peek(index) is None:
+                    try:
+                        store.load(index)
+                    except Exception:
+                        # An actual seek reports the error on its pane. A
+                        # speculative read must not replace current content.
+                        continue
+        self._prefetch_job = self._prefetch_executor.submit(warm)
 
     @QtCore.Slot(int, int, object, str)
     def _loaded(self, generation: int, index: int, data, error: str) -> None:
@@ -1835,6 +1920,11 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 job.cancel()
             self._jobs.clear()
             self._executor.shutdown(wait=False, cancel_futures=True)
+            self._prefetch_stop.set()
+            self._prefetch_executor.shutdown(wait=False, cancel_futures=True)
+            release = getattr(self.store, "release_cache", None)
+            if callable(release):
+                release(self)
             self.camera_sync.close()
             for pane in self.panes:
                 pane.close_renderer()

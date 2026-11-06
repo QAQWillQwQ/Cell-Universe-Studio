@@ -96,7 +96,7 @@ def test_native_pair_moves_one_handle_and_never_creates_canvas_surfaces(app, tim
 def test_plain_mode_detaches_native_material_without_fake_refraction(app, timeline):
     _, slider = timeline
     stack, bridge, enabled = bridge_context()
-    with stack, patch("celluniverse_napari_app.ui.sequence_controls.paint_liquid_glass",
+    with stack, patch("celluniverse_napari_app.ui.liquid_glass.paint_liquid_glass",
                       side_effect=AssertionError("timeline painted fake glass")):
         slider.grab()
         assert slider._material.handle.active

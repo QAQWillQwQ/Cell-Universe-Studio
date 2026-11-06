@@ -245,6 +245,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._top_left_panel_widget: QtWidgets.QWidget | None = None
         self._bottom_overlay_widget: QtWidgets.QWidget | None = None
         self._bottom_overlay_toggle: QtWidgets.QWidget | None = None
+        self._above_timeline_widget: QtWidgets.QWidget | None = None
         self._top_left_x_offset = 0
 
     def set_corner_widget(self, widget: QtWidgets.QWidget) -> None:
@@ -364,6 +365,33 @@ class ViewerHostFrame(QtWidgets.QFrame):
         )
         panel.raise_()
         toggle.raise_()
+        self.position_above_timeline_widget()
+
+    def set_above_timeline_widget(self, widget: QtWidgets.QWidget) -> None:
+        """Float an action above the timeline without taking any rail width."""
+        self._above_timeline_widget = widget
+        widget.setParent(self)
+        widget.installEventFilter(self)
+        self.position_above_timeline_widget()
+
+    def position_above_timeline_widget(self) -> None:
+        widget = self._above_timeline_widget
+        if widget is None:
+            return
+        margin = 10
+        widget.adjustSize()
+        panel = self._bottom_overlay_widget
+        bottom = panel.y() - 7 if panel is not None and not panel.isHidden() else self.height() - margin
+        widget.move(max(margin, self.width() - widget.width() - margin),
+                    max(margin, bottom - widget.height()))
+        widget.raise_()
+
+    def eventFilter(self, watched, event):
+        if watched is self._above_timeline_widget and event.type() in (
+            QtCore.QEvent.Show, QtCore.QEvent.LayoutRequest,
+        ):
+            self.position_above_timeline_widget()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)

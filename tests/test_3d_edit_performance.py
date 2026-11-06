@@ -4,6 +4,7 @@ import inspect
 import math
 import os
 import unittest
+from unittest.mock import patch
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -141,22 +142,20 @@ class EditLayerPerformanceTests(unittest.TestCase):
     def test_selection_change_rebuilds_only_affected_background_chunk(self) -> None:
         editor = self.make_editor(1000)
         try:
-            writes = {name: 0 for name in editor._background_ring_layer_names()}
-            for layer_name in writes:
-                editor.napari_viewer.layers[layer_name].events.data.connect(
-                    lambda event, name=layer_name: writes.__setitem__(name, writes[name] + 1)
-                )
+            # Surface geometry and colors are published in one blocked event
+            # transaction; compare actual vertex buffers, not Shapes data events.
+            before = {name: editor.napari_viewer.layers[name].data[0]
+                      for name in editor._background_ring_layer_names()}
             editor._select_existing_cell(editor.selected_index + 1)
-            changed_layers = [name for name, count in writes.items() if count]
+            changed_layers = [name for name, data in before.items()
+                              if editor.napari_viewer.layers[name].data[0] is not data]
             self.assertEqual(len(changed_layers), 1)
 
-            writes = {name: 0 for name in editor._background_ring_layer_names()}
-            for layer_name in writes:
-                editor.napari_viewer.layers[layer_name].events.data.connect(
-                    lambda event, name=layer_name: writes.__setitem__(name, writes[name] + 1)
-                )
+            before = {name: editor.napari_viewer.layers[name].data[0]
+                      for name in editor._background_ring_layer_names()}
             editor._select_existing_cell(editor.selected_index + 100)
-            changed_layers = [name for name, count in writes.items() if count]
+            changed_layers = [name for name, data in before.items()
+                              if editor.napari_viewer.layers[name].data[0] is not data]
             self.assertEqual(len(changed_layers), 2)
 
             layer_names = [layer.name for layer in editor.napari_viewer.layers]
@@ -167,6 +166,41 @@ class EditLayerPerformanceTests(unittest.TestCase):
                 layer_names.index("manual cell centers"),
                 layer_names.index("selected 3D center and XYZ handles"),
             )
+        finally:
+            editor.close()
+
+    def test_first_pick_reuses_background_contours_and_repeated_refresh_uploads_nothing(self):
+        from celluniverse_napari_app.core import contour_tubes
+        editor = self.make_editor(24)
+        try:
+            editor.clear_cell_selection()
+            editor.set_interaction_mode("view")
+            # All shells are already visible. A pick only needs its three
+            # small XYZ axes; background and selected rings have known sections.
+            with patch.object(contour_tubes, "_frames", wraps=contour_tubes._frames) as frames:
+                editor._select_cell_from_center_point(0)
+            self.assertLessEqual(frames.call_count, 3)
+            controls = editor.napari_viewer.layers["selected 3D center and XYZ handles"]
+            self.assertEqual(len(controls.data), 7)
+            surfaces = [layer for layer in editor.napari_viewer.layers
+                        if hasattr(layer, "_studio_contour_geometry")]
+            vertices = [layer.data[0] for layer in surfaces]
+            writes = []
+            for layer in surfaces:
+                layer.events.data.connect(lambda event: writes.append(event))
+            editor.update_napari_edit_layers()
+            editor.set_interaction_mode("view")
+            self.assertFalse(writes)
+            for layer, original in zip(surfaces, vertices):
+                self.assertIs(layer.data[0], original)
+
+            # Actual shape edits must still update the same live selected layer.
+            selected = editor.napari_viewer.layers["selected ellipsoid rings"]
+            old_vertices = selected.data[0].copy()
+            editor.selected_cell.a += 1
+            editor._sync_selected_ring_layer(editor._layer_scale())
+            self.assertFalse(np.array_equal(selected.data[0], old_vertices))
+            self.assertIs(editor.napari_viewer.layers["selected ellipsoid rings"], selected)
         finally:
             editor.close()
 
@@ -212,7 +246,9 @@ class EditLayerPerformanceTests(unittest.TestCase):
             editor.ellipsoid_visibility_button.setChecked(False)
             editor.toggle_ellipsoid_shells()
 
-            self.assertNotIn(layer_name, editor.napari_viewer.layers)
+            self.assertFalse(editor.napari_viewer.layers[layer_name].visible)
+            self.assertFalse(editor.napari_viewer.layers[layer_name].editable)
+            self.assertEqual(len(editor.napari_viewer.layers[layer_name].data), 0)
             self.assertEqual(editor._selected_control_points(), ([], [], []))
             self.assertFalse(editor._drag_update_enabled)
             self.assertIsNone(editor._dragging_control_point)
@@ -232,7 +268,8 @@ class EditLayerPerformanceTests(unittest.TestCase):
             # hidden shell's anchors or make them draggable again.
             editor.update_napari_edit_layers()
             editor.set_interaction_mode("edit")
-            self.assertNotIn(layer_name, editor.napari_viewer.layers)
+            self.assertFalse(editor.napari_viewer.layers[layer_name].visible)
+            self.assertEqual(len(editor.napari_viewer.layers[layer_name].data), 0)
 
             editor.ellipsoid_visibility_button.setChecked(True)
             editor.toggle_ellipsoid_shells()

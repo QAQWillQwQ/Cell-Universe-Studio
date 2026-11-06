@@ -27,7 +27,7 @@ class InitialLoaderTests(unittest.TestCase):
         button.setText("Loading...")
         self.assertFalse(button.loading_bar.isHidden())
         self.assertIsNone(button.loading_bar.progress_fraction())
-        self.assertEqual(button.size().width(), 54)
+        self.assertEqual(button.size().width(), 38)
         clicks = QtTest.QSignalSpy(button.clicked)
         QtTest.QTest.mouseClick(button.loading_bar.parentWidget(), QtCore.Qt.LeftButton)
         self.assertEqual(len(clicks), 1)

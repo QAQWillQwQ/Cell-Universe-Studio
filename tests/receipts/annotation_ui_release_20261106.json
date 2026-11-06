@@ -1,0 +1,53 @@
+{
+  "baseline": "b5debf0",
+  "status": "installed_local_app",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261106_annotation_glass_local_install_11f74a25/install_receipt.json",
+  "changes": [
+    "Previous Annotation Available floats above the timeline with native clear glass and cyan green hover glow; menu opens upward.",
+    "Compact playback controls use the native glass bridge. Exact TIFF frame entry works in the editor and synchronized review.",
+    "Full resolution TIFF preload is bounded by available RAM. Shared windows retain image layers and publish cells once per seek.",
+    "Contour sections are reused, repeated uploads are skipped, and hidden empty edit layers survive frame changes."
+  ],
+  "root_ui_checks": {
+    "unique_passed": 17,
+    "scope": "layout, menu direction, exact frame lookup, invalid frame rejection, typing focus, Return and Escape ownership, reference annotation UI"
+  },
+  "native_checks": {
+    "focused_passed": 24,
+    "appkit_structure": "passed",
+    "cocoa_desktop": "unavailable: no screens available"
+  },
+  "other_receipts": [
+    "selection_contour_cache_20261106.json",
+    "sync_loading_20261106.json"
+  ],
+  "installed_checks": {
+    "runtime": "passed",
+    "gui": "passed"
+  },
+  "timing": {
+    "focused_validation_phase_seconds": 1109.705,
+    "definition": "Wall clock from first focused test to final targeted test completion; includes investigation, corrections and reruns, and counts concurrent work once. Not a sum of CPU times.",
+    "production_compile_seconds": 47.77662968635559,
+    "earlier_native_bridge_compile_seconds": 2.041642,
+    "candidate_runtime_validation_seconds": 15.651812076568604,
+    "candidate_build_total_seconds": 69.1055428981781,
+    "installation_with_runtime_checks_seconds": 19.72004985809326
+  },
+  "limitations": [
+    "Physical Cocoa screen and GPU rendering unavailable. The reported 5-6 second first selection delay was not reproduced or timed on the user dataset.",
+    "One incidental auto detection dialog fixture test failed because its fake QWidget lacks _refresh_busy_visual_style; that unrelated module was not changed. No claim that the whole test suite passes."
+  ],
+  "installation_recovery": {
+    "cause": "Old bundle contained 51 unsealed generated pyc files; all matched existing source bytecode.",
+    "action": "Removed only verified reproducible bytecode; original source hashes unchanged and signature then passed. Previous source archive verified by installer.",
+    "audit": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_annotation_ui_20261106/old_bytecode_audit.json"
+  },
+  "cleanup": {
+    "candidate_app_removed": true,
+    "old_app_copies": "Only fixed installed App remains in Dist.",
+    "cpp_tmp_review": "534 MiB historical experiment evidence inspected; source, receipts, segmentation and review images retained. No large expendable cache was identified."
+  },
+  "git": "No commit or push performed."
+}

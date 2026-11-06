@@ -13,6 +13,8 @@ points. Invalid scale or mismatched colors are caller errors and raise ValueErro
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
 import numpy as np
 
 
@@ -171,3 +173,75 @@ def tube_mesh(paths, path_colors, scale_zyx=(1, 1, 1), sides=12):
             np.concatenate(offsets).astype(np.float32),
             np.concatenate(triangles).astype(np.int32),
             np.concatenate(colors).astype(np.float32))
+
+
+def contour_path_key(path):
+    """Exact geometry key, including precision used for endpoint tolerance."""
+    array = np.asarray(path)
+    return array.dtype.str, array.shape, array.tobytes()
+
+
+class TubeMeshCache:
+    """Bounded CPU geometry shared by the editor's synchronized views.
+
+    Selecting a cell removes its contours from a background chunk. Only that
+    chunk's combined buffers change; all the other contour sections are still
+    identical. Cache those sections, independent of color and line diameter.
+    Keys contain the coordinates rather than cell IDs so edits, changed
+    calibration, and another dataset cannot reuse stale geometry.
+    """
+
+    def __init__(self, max_bytes=64 * 1024 * 1024):
+        self.max_bytes = int(max_bytes)
+        self.bytes_used = 0
+        self._entries = OrderedDict()
+
+    def mesh(self, paths, path_colors, scale_zyx=(1, 1, 1), sides=12):
+        paths, path_colors = list(paths), list(path_colors)
+        scale = np.asarray(scale_zyx, dtype=np.float64)
+        if scale.shape != (3,) or not np.isfinite(scale).all() or np.any(scale <= 0):
+            raise ValueError("Tube voxel scale must contain three positive finite spacings")
+        if int(sides) != sides or sides < 6:
+            raise ValueError("Round tubes need at least six sides")
+        if len(paths) != len(path_colors):
+            raise ValueError("Each contour path needs one color")
+        centers, offsets, faces, rgba_buffers = [], [], [], []
+        vertex_offset = 0
+        for path, color in zip(paths, path_colors):
+            rgba = np.asarray(color, dtype=np.float64)
+            if rgba.shape not in ((3,), (4,)) or not np.isfinite(rgba).all():
+                continue
+            if len(rgba) == 3:
+                rgba = np.append(rgba, 1.)
+            path_key = contour_path_key(path)
+            key = (tuple(scale), int(sides), path_key)
+            cached = self._entries.pop(key, None)
+            if cached is None:
+                geometry = tube_mesh([path], [(1., 1., 1., 1.)], scale, sides)[:3]
+                size = len(path_key[2]) + sum(array.nbytes for array in geometry)
+                cached = (geometry, size)
+                if size <= self.max_bytes:
+                    while self._entries and self.bytes_used + size > self.max_bytes:
+                        _, (_, removed_bytes) = self._entries.popitem(last=False)
+                        self.bytes_used -= removed_bytes
+                    self._entries[key] = cached
+                    self.bytes_used += size
+            else:
+                self._entries[key] = cached
+            path_centers, path_offsets, path_faces = cached[0]
+            if not len(path_faces):
+                continue
+            centers.append(path_centers)
+            offsets.append(path_offsets)
+            faces.append(path_faces + vertex_offset)
+            rgba_buffers.append(np.broadcast_to(np.clip(rgba, 0, 1), (len(path_centers), 4)))
+            vertex_offset += len(path_centers)
+        if not centers:
+            return tube_mesh([], [], scale, sides)
+        return (np.concatenate(centers), np.concatenate(offsets),
+                np.concatenate(faces), np.concatenate(rgba_buffers).astype(np.float32))
+
+
+# All callers run on the GUI thread. Keep one byte budget across the owner and
+# up to four synchronized panes, rather than multiplying caches per window.
+editor_tube_mesh_cache = TubeMeshCache()

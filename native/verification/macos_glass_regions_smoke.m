@@ -74,6 +74,20 @@ int main(int argc, const char **argv) {
         update(trackPointer,20,100,400,4,end);
         check(trackGlass.contentView.layer.sublayers.lastObject==fill && fabs(fill.frame.size.width-300.)<.01 &&
               fill.animationKeys.count==0,"rail updates reuse one layer without stale animation");
+        const char *transport = "{\"visible\":true,\"dark\":true,\"role\":\"sequence_button\",\"symbol\":\"play.fill\",\"red\":0.2,\"green\":0.8,\"blue\":0.6}";
+        check(update(pointer,20,160,34,34,transport)==2 && icon.image != nil && glass.style==NSGlassEffectViewStyleClear,
+              "compact playback uses live clear system glass and an SF Symbol");
+        check(fabs(icon.frame.size.width-17.)<.01 && region.layer.shadowOpacity==0.,
+              "small transport glyph remains clear without permanent glow");
+        const char *annotation = "{\"visible\":true,\"dark\":true,\"role\":\"annotation_available\",\"text\":\"Previous Annotation Available\",\"symbol\":\"chevron.up\",\"red\":0.22,\"green\":0.89,\"blue\":0.82}";
+        check(update(pointer,280,160,300,34,annotation)==2 && fabs(glass.cornerRadius-12.)<.01,
+              "annotation has a rounded native clear glass plate");
+        check(NSMaxX(label.frame)<NSMinX(icon.frame) && region.layer.shadowOpacity==0. && glass.tintColor.alphaComponent<.03,
+              "annotation has a trailing upward chevron and transparent resting material");
+        const char *annotationHover = "{\"visible\":true,\"dark\":true,\"role\":\"annotation_available\",\"text\":\"Previous Annotation Available\",\"symbol\":\"chevron.up\",\"hovered\":true,\"red\":0.22,\"green\":0.89,\"blue\":0.82}";
+        check(update(pointer,280,160,300,34,annotationHover)==2 && region.layer.shadowOpacity>.5 && glass.tintColor.alphaComponent<.1,
+              "annotation hover adds cyan green glow while keeping clear glass");
+        check([region hitTest:NSMakePoint(10,10)]==nil,"annotation and transport decorations preserve Qt input");
         remove(trackPointer);
         remove(handlePointer);
         remove(pointer);

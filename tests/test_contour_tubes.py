@@ -115,3 +115,42 @@ def test_nonplanar_closed_contour_remains_round_with_transport_frames():
     assert centers.shape == (64 * 12, 3)
     assert faces.shape == (64 * 12 * 2, 3)
     np.testing.assert_allclose(np.linalg.norm(offsets, axis=1), 1., atol=1e-6)
+
+
+def test_cached_tubes_preserve_geometry_and_invalidate_coordinates_and_calibration(monkeypatch):
+    from celluniverse_napari_app.core import contour_tubes
+    cache = contour_tubes.TubeMeshCache()
+    paths = [ring(), ring() + 20]
+    colors = [(1., .2, .4, 1.), (0., 1., .4, .3)]
+    original = tube_mesh(paths, colors)
+    cached = cache.mesh(paths, colors)
+    for expected, actual in zip(original, cached):
+        np.testing.assert_array_equal(actual, expected)
+    # Different frame or pane lists, recoloring, and removal of one selected
+    # shell reuse the identical physical sections, with fresh combined indices.
+    with monkeypatch.context() as scoped:
+        scoped.setattr(contour_tubes, "_frames", lambda *_a, **_k: pytest.fail("unchanged contour was rebuilt"))
+        recolored = cache.mesh([paths[1].copy()], [(1., 0., 0., 1.)])
+    np.testing.assert_array_equal(recolored[0], original[0][len(original[0]) // 2:])
+    assert recolored[2].max() < len(recolored[0])
+    np.testing.assert_array_equal(recolored[3], np.tile([1., 0., 0., 1.], (len(recolored[0]), 1)))
+    paths[0][1, 2] += .5
+    for scale in ((1, 1, 1), (4, 1, .5)):
+        expected = tube_mesh(paths, colors, scale)
+        actual = cache.mesh(paths, colors, scale)
+        for left, right in zip(expected, actual):
+            np.testing.assert_array_equal(left, right)
+
+
+def test_contour_cache_respects_byte_budget_and_does_not_pin_oversized_paths():
+    from celluniverse_napari_app.core.contour_tubes import TubeMeshCache
+    cache = TubeMeshCache(max_bytes=65_000)
+    for index in range(8):
+        cache.mesh([ring() + index], [(1, 1, 1, 1)])
+        assert cache.bytes_used <= cache.max_bytes
+    assert len(cache._entries) == 1
+    cache = TubeMeshCache(max_bytes=10)
+    cached = cache.mesh([ring()], [(1, 1, 1, 1)])
+    assert len(cached[0]) > 0
+    assert cache.bytes_used == 0
+    assert not cache._entries

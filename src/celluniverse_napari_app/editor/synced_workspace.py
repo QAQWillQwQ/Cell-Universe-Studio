@@ -260,7 +260,9 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             self._refresh_editing_source_controls()
             self._configure_sequence_controls()
             self._sync_napari_volume(force=False)
-            self.sync_napari()
+            self._sync_segmentation_ground_truth_layer()
+            # EditorReviewPane.set_cells publishes the scientific layers once
+            # after the volume is ready; doing it here doubled every seek.
         finally:
             self._review_refreshing = False
 

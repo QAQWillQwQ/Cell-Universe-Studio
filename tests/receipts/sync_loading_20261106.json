@@ -1,0 +1,76 @@
+{
+  "baseline": "b5debf0",
+  "status": "source_verified_not_installed",
+  "unique_focused_checks_passed": 8,
+  "scope": "Real Napari CPU models hosted by Qt offscreen widgets; synthetic TIFF arrays. No GPU or physical desktop timing claim.",
+  "verified": [
+    "2 and 4 pane seeks retain every Image object and publish cells once per pane.",
+    "Shared raw cache arrays are reused by pane images; cached seeks do not disable their focused canvas.",
+    "Arrow seeks retain shared timeline focus; input fields, modal windows and popup menus retain their own keys.",
+    "Shared exact frame input pauses playback, corrects the final complete range even if slider value did not change, and handles Return and Escape itself.",
+    "Imported GT starts full resolution frame preload, separate from downsampled playback preview completion.",
+    "New preload generations reject stale completion; clearing GT and closing the editor clear queued tasks.",
+    "Review prefetch is canceled on dataset mismatch or close; hidden owner cannot evict a live review cache.",
+    "Complete sequences stay cached when they fit; otherwise sync prefetch stays within a bounded nearby range."
+  ],
+  "cache_budget": {
+    "maximum_bytes": 4294967296,
+    "formula": "max(64 MiB, min(4 GiB, physical RAM * 0.06, available RAM * 0.25, max(0, available RAM - 1.5 GiB)))",
+    "low_memory_check": "8 GiB machine with 1 GiB available: 64 MiB budget; oversized sequence keeps moving cache",
+    "high_memory_check": "128 GiB total, 64 GiB available: 4 GiB hard cap; psutil total used if sysconf unavailable"
+  },
+  "test_runs": [
+    {
+      "log": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261106_sync_loading_tests/result.log",
+      "scope": "Interrupted unintended imported fixture collection; 2 existing parity tests passed before stop; fixture import corrected.",
+      "start_utc": "2026-11-06T09:08:51.300000+00:00",
+      "end_utc": "2026-11-06T09:09:50.720000+00:00",
+      "wall_seconds": 59.42,
+      "timing_source": "pytest elapsed through KeyboardInterrupt; process overhead not included",
+      "passed": 2,
+      "status": "interrupted"
+    },
+    {
+      "log": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261106_sync_loading_tests/focused.log",
+      "scope": "7 focused checks: 2 and 4 pane publication and image identity, arrows and exact frame input, raw preload and stale completion, shared prefetch cancellation, idle cache ownership, low memory limits.",
+      "start_utc": "2026-11-06T09:10:47.880000+00:00",
+      "end_utc": "2026-11-06T09:11:35.630000+00:00",
+      "wall_seconds": 47.75,
+      "timing_source": "end from log modification time; start derived from /usr/bin/time real",
+      "passed": 7,
+      "status": "passed"
+    },
+    {
+      "log": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261106_sync_loading_tests/followup.log",
+      "scope": "2 affected checks after popup exclusion and unpinning cleared GT.",
+      "start_utc": "2026-11-06T09:12:29.590000+00:00",
+      "end_utc": "2026-11-06T09:12:47.460000+00:00",
+      "wall_seconds": 17.87,
+      "timing_source": "end from log modification time; start derived from /usr/bin/time real",
+      "passed": 2,
+      "status": "passed"
+    },
+    {
+      "log": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261106_sync_loading_tests/budget.log",
+      "scope": "3 budget checks after raising maximum to 4 GiB and using psutil total when sysconf is unavailable.",
+      "start_utc": "2026-11-06T09:13:49.730000+00:00",
+      "end_utc": "2026-11-06T09:13:55.830000+00:00",
+      "wall_seconds": 6.1,
+      "timing_source": "end from log modification time; start derived from /usr/bin/time real",
+      "passed": 3,
+      "status": "passed"
+    },
+    {
+      "log": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261106_sync_loading_tests/input_close.log",
+      "scope": "2 affected checks after input pauses playback, tail clamp refresh, Escape ownership and close queue cancellation.",
+      "start_utc": "2026-11-06T09:15:24.280000+00:00",
+      "end_utc": "2026-11-06T09:15:35.620000+00:00",
+      "wall_seconds": 11.34,
+      "timing_source": "end from log modification time; start derived from /usr/bin/time real",
+      "passed": 2,
+      "status": "passed"
+    }
+  ],
+  "timing_note": "Runs listed individually. Do not add these to concurrent agents test durations; combine intervals when reporting project wall time. Compilation not included.",
+  "git_diff_check": "passed"
+}

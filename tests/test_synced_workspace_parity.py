@@ -473,9 +473,15 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                             np.testing.assert_array_equal(pane.centers.face_color, original[3])
                             self.assertTrue(np.all(pane.centers.size > original[0]))
                             layers = list(pane.viewer.layers)
-                            self.assertEqual(layers.index(pane._selection_layer), layers.index(pane.centers) - 1)
+                            feedback_index = layers.index(pane._selection_layer)
+                            center_index = layers.index(pane.centers)
+                            self.assertLess(feedback_index, center_index)
+                            self.assertFalse(any(layer.visible for layer in layers[feedback_index + 1:center_index]))
                             for name in ("selected 3D center and XYZ handles", "selected XYZ axes", "selected ellipsoid rings"):
-                                self.assertNotIn(name, pane.viewer.layers)
+                                slot = pane.viewer.layers[name]
+                                self.assertFalse(slot.visible)
+                                data = slot.data if isinstance(slot, Points) else slot.data[0]
+                                self.assertEqual(len(data), 0)
                             for layer in layers:
                                 if isinstance(layer, Points):
                                     self.assertTrue(all(not str(text) for text in np.asarray(layer.text.values).reshape(-1)))

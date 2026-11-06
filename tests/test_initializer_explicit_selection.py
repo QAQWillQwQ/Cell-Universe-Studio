@@ -49,7 +49,53 @@ class ExplicitSelectionTests(unittest.TestCase):
         self.assertEqual(e.selected_index, -1)
         self.assertEqual(e.cell_list.currentRow(), -1)
         self.assertIsNone(e.selected_cell)
-        self.assertNotIn("selected 3D center and XYZ handles", e.napari_viewer.layers)
+        controls = e.napari_viewer.layers["selected 3D center and XYZ handles"]
+        self.assertFalse(controls.visible)
+        self.assertFalse(controls.editable)
+        self.assertEqual(len(controls.data), 0)
+        self.assertFalse(controls.selected_data)
+
+    def test_first_pick_after_frame_changes_reuses_prepared_edit_layers(self):
+        e = self.editor
+        names = ("selected 3D center and XYZ handles", "selected ellipsoid rings", "selected XYZ axes")
+        slots = {name: e.napari_viewer.layers[name] for name in names}
+        from napari._vispy.layers.points import VispyPointsLayer
+        from napari._vispy.layers.surface import VispySurfaceLayer
+        # Real visual adapters receive empty/populated buffers; only the
+        # unavailable hardware capability query is replaced in this test.
+        with patch("napari._vispy.layers.base.get_max_texture_sizes", return_value=(16384, 2048)):
+            visuals = [VispyPointsLayer(slots[names[0]]),
+                       VispySurfaceLayer(slots[names[1]]),
+                       VispySurfaceLayer(slots[names[2]])]
+        try:
+            inserted = []
+            e.napari_viewer.layers.events.inserted.connect(lambda event: inserted.append(event.value.name))
+            self.assert_unselected()
+            for frame in (0, 1, 0):
+                e.current_volume_index = frame
+                e._load_sequence_editable_cells(frame)
+                self.assert_unselected()
+                for name, layer in slots.items():
+                    self.assertIs(e.napari_viewer.layers[name], layer)
+                    self.assertFalse(layer.visible)
+                    data = layer.data if name == names[0] else layer.data[0]
+                    self.assertEqual(len(data), 0)
+                e._select_existing_cell(0)
+                controls = slots[names[0]]
+                self.assertEqual(len(controls.data), 7)
+                np.testing.assert_allclose(controls.data[0], [e.selected_cell.z, e.selected_cell.y, e.selected_cell.x])
+                controls.selected_data = {0}
+                self.assertTrue(controls.visible)
+                self.assertTrue(controls.editable)
+                self.assertTrue(all(e.napari_viewer.layers[name] is layer for name, layer in slots.items()))
+            self.assertFalse(set(names).intersection(inserted))
+            e.clear_cell_selection()
+            e._apply_napari_interaction_mode()
+            e._raise_interaction_point_layers()
+            self.assert_unselected()
+        finally:
+            for visual in visuals:
+                visual.close()
 
     def test_import_reload_and_playback_frames_never_select_rows(self):
         e = self.editor

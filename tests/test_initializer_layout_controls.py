@@ -476,19 +476,15 @@ class InitializerLayoutControlTests(unittest.TestCase):
         refresh.assert_called_once_with()
         self.assertIs(self.editor._napari_rotation_canvas, canvas)
 
-    def test_sequence_navigation_buttons_use_qt_glass_lenses(self) -> None:
+    def test_sequence_navigation_buttons_use_native_regions(self) -> None:
         controls = self.editor._native_glass_controls
-
-        self.assertNotIn(self.editor.sequence_previous_button, controls)
-        self.assertNotIn(self.editor.sequence_play_button, controls)
-        self.assertNotIn(self.editor.sequence_next_button, controls)
-        self.assertEqual(
-            float(self.editor.sequence_play_button.property("nativeGlassCornerRadius")),
-            27.0,
-        )
-        self.assertTrue(
-            bool(self.editor.sequence_play_button.property("deferNativeGlassUntilVisible"))
-        )
+        for button in (self.editor.sequence_previous_button, self.editor.sequence_play_button,
+                       self.editor.sequence_next_button):
+            self.assertNotIn(button, controls)
+            self.assertEqual(button._material.role, "sequence_button")
+            self.assertIsNone(button.property("nativeGlassCornerRadius"))
+            self.assertFalse(button.testAttribute(QtCore.Qt.WA_NativeWindow))
+            self.assertLessEqual(button.height(), 38)
 
     def test_recent_tiff_history_is_collapsed_by_default(self) -> None:
         self.assertTrue(self.editor.recent_tiff_details.isHidden())
@@ -519,16 +515,18 @@ class InitializerLayoutControlTests(unittest.TestCase):
             (0.22, 0.10, 0.36, 0.16),
         )
 
-    def test_hidden_sequence_lenses_are_not_installed_during_startup(self) -> None:
+    def test_hidden_sequence_material_is_not_installed_during_startup(self) -> None:
         button = self.editor.sequence_play_button
         self.assertFalse(button.isVisible())
 
         with patch(
-            "celluniverse_napari_app.editor.initial_state_tool.apply_macos_vibrancy"
-        ) as apply_glass:
-            self.editor._install_native_glass_control(button, allow_hidden=True)
+            "celluniverse_napari_app.ui.native_glass._load_bridge"
+        ) as load_bridge:
+            button._material.update(button.rect(), symbol="play.fill")
 
-        apply_glass.assert_not_called()
+        load_bridge.assert_not_called()
+        self.assertFalse(button._material.active)
+        self.assertEqual(button._material._handle, 0)
 
     def test_glass_diagnostic_burst_is_off_in_normal_app_runs(self) -> None:
         with patch.dict(

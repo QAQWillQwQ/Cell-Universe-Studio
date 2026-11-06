@@ -87,7 +87,8 @@ class ReferenceEditorTests(unittest.TestCase):
              patch.object(Path, 'stat', side_effect=AssertionError('frame refresh must not stat files')):
             self.editor._refresh_existing_gt_notice()
         self.assertIn('Unfinished GT available for frame 1', self.editor.gt_existing_notice.text())
-        self.assertIn('Unfinished GT Available', self.editor.gt_existing_button.text())
+        self.assertEqual('Previous Annotation Available · 1', self.editor.gt_existing_button.text())
+        self.assertIn('Unfinished GT available for frame 1', self.editor.gt_existing_button.toolTip())
         self.assertIn('not marked complete', self.editor.gt_existing_notice.text())
 
     def test_manual_reference_selection_is_saved_per_dataset(self):
@@ -109,6 +110,29 @@ class ReferenceEditorTests(unittest.TestCase):
             self.editor._update_dataset_output_dir()
             self.assertEqual(self.editor.reference_gt_combo.currentData(), 'pavac_pos2')
             self.assertEqual(self.editor._reference_gt_dataset.key, 'pavac_pos2')
+
+    def test_frame_entry_stops_playback_and_uses_actual_frame_number(self):
+        from qtpy import QtCore, QtTest
+        self.editor._configure_sequence_controls()
+        self.editor.sequence_frame_input.setText('3')
+        with patch.object(self.editor, '_stop_sequence_playback') as stop:
+            QtTest.QTest.keyClick(self.editor.sequence_frame_input, QtCore.Qt.Key_Return)
+        stop.assert_called_once_with(restore_full=False)
+        self.assertEqual(self.editor.current_volume_index, 2)
+        self.assertEqual(self.editor.sequence_frame_input.text(), '3')
+
+    def test_frame_entry_enter_and_escape_bypass_cell_edit_shortcuts(self):
+        from qtpy import QtCore, QtGui
+        entry = self.editor.sequence_frame_input
+        with patch.object(self.editor, '_handle_edit_key', return_value=True) as edit, \
+             patch.object(self.editor, 'clear_cell_selection') as clear:
+            for key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape):
+                override = QtGui.QKeyEvent(QtCore.QEvent.ShortcutOverride, key, QtCore.Qt.NoModifier)
+                self.assertTrue(self.editor.eventFilter(entry, override))
+                event = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, key, QtCore.Qt.NoModifier)
+                self.assertFalse(self.editor.eventFilter(entry, event))
+        edit.assert_not_called()
+        clear.assert_not_called()
 
     def test_read_only_source_checkout_recovers_to_user_location(self):
         user_data = self.root / 'profile/Cell Genesis Studio'

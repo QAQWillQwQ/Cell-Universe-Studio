@@ -36,6 +36,8 @@ from ..ui.sculpted_buttons import SculptedActionButton, SculptedMenuButton
 from ..ui.glow_save_button import GlowSaveButton
 from ..ui.holographic_toggle import HolographicToggle
 from ..ui.loading_indicators import GlowProgressBar, LoadingIndicator
+from ..ui.annotation_available import PreviousAnnotationButton
+from ..ui.frame_number_input import FrameNumberInput
 from ..ui.napari_updates import update_points
 from ..runtime.runtime_diagnostics import record_event, record_exception
 from ..algorithms.biohub_best_runtime import (
@@ -48,7 +50,7 @@ from ..algorithms.biohub_best_runtime import (
 )
 from .axis_handle_drag import AxisHandleDrag
 from . import slice_edit
-from ..core.contour_tubes import tube_mesh
+from ..core.contour_tubes import contour_path_key, editor_tube_mesh_cache
 from ..core.geometry import (
     make_cell_slice_contour,
     make_cell_rings,
@@ -297,7 +299,7 @@ NAPARI_CLIPBOARD_IMAGE_ACTION_ID = "napari.window.file._image_from_clipboard"
 SEQUENCE_CACHE_SIZE = 4
 SEQUENCE_CACHE_BUDGET_BYTES = 256 * 1024 * 1024
 GALLERY_GT_CACHE_SIZE = 128
-GALLERY_GT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024
+GALLERY_GT_CACHE_BUDGET_BYTES = 4 * 1024**3
 GALLERY_GT_MIN_FREE_HEADROOM_BYTES = 1536 * 1024 * 1024
 GALLERY_RING_CACHE_FRAMES = 6
 SEQUENCE_PLAY_INTERVAL_MS = 200
@@ -3948,6 +3950,8 @@ class TiffSequenceStore:
         self._cache_size_limit = SEQUENCE_CACHE_SIZE
         self._cache_budget_bytes = SEQUENCE_CACHE_BUDGET_BYTES
         self._idle_keep_index: int | None = None
+        self._cache_consumers: set[int] = set()
+        self._preloaded_indices: frozenset[int] = frozenset()
         self._loads_in_progress: dict[int, threading.Event] = {}
         self._preview_lock = threading.RLock()
         self._preview_cache: OrderedDict[int, np.ndarray] = OrderedDict()
@@ -3967,7 +3971,10 @@ class TiffSequenceStore:
         try:
             import psutil
 
-            available_bytes = int(psutil.virtual_memory().available)
+            memory = psutil.virtual_memory()
+            available_bytes = int(memory.available)
+            if total_bytes <= 0:
+                total_bytes = int(getattr(memory, "total", 0))
         except (ImportError, AttributeError, OSError, RuntimeError):
             pass
         total_limit = int(total_bytes * 0.06) if total_bytes > 0 else SEQUENCE_CACHE_BUDGET_BYTES
@@ -3995,7 +4002,9 @@ class TiffSequenceStore:
         if requested and required_bytes <= safe_budget:
             self._cache_size_limit = max(SEQUENCE_CACHE_SIZE, len(requested))
             self._cache_budget_bytes = max(64 * 1024 * 1024, required_bytes)
+            self._preloaded_indices = frozenset(requested)
             return len(requested), required_bytes, safe_budget
+        self._preloaded_indices = frozenset()
         self._cache_size_limit = min(
             GALLERY_GT_CACHE_SIZE,
             max(SEQUENCE_CACHE_SIZE, safe_budget // max(1, frame_bytes)),
@@ -4053,7 +4062,8 @@ class TiffSequenceStore:
     def _put_locked(self, index: int, volume: np.ndarray) -> None:
         # A decode already in flight may finish after entering idle mode.
         # Return it to its caller, but do not refill the evicted read cache.
-        if self._idle_keep_index is not None and index != self._idle_keep_index:
+        if (self._idle_keep_index is not None and index != self._idle_keep_index
+                and index not in self._preloaded_indices):
             return
         previous = self._cache.pop(index, None)
         if previous is not None:
@@ -4067,6 +4077,16 @@ class TiffSequenceStore:
             _, removed = self._cache.popitem(last=False)
             self._cache_bytes -= int(removed.nbytes)
 
+    def retain_cache(self, consumer) -> None:
+        """A visible review owns the shared cache even when its source is hidden."""
+        with self._lock:
+            self._cache_consumers.add(id(consumer))
+            self._idle_keep_index = None
+
+    def release_cache(self, consumer) -> None:
+        with self._lock:
+            self._cache_consumers.discard(id(consumer))
+
     def set_idle(self, idle: bool, current_index: int) -> None:
         """Release spare decoded frames, never the editor's current volume.
 
@@ -4074,12 +4094,13 @@ class TiffSequenceStore:
         resume on interaction/playback; source resolution stays unchanged.
         """
         with self._lock, self._preview_lock:
+            idle = bool(idle and not self._cache_consumers)
             self._idle_keep_index = int(current_index) if idle else None
             if not idle:
                 return
             for cache in (self._cache, self._preview_cache):
                 for index in tuple(cache):
-                    if index != self._idle_keep_index:
+                    if index != self._idle_keep_index and index not in self._preloaded_indices:
                         del cache[index]
             self._cache_bytes = sum(int(v.nbytes) for v in self._cache.values())
             self._preview_cache_bytes = sum(int(v.nbytes) for v in self._preview_cache.values())
@@ -4559,9 +4580,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         self._sequence_preview_thread_pool = QtCore.QThreadPool(self)
         self._sequence_preview_thread_pool.setMaxThreadCount(2)
+        self._gallery_cache_warm_signals = _SequenceFrameLoadSignals()
+        self._gallery_cache_warm_signals.finished.connect(self._on_gallery_frame_warmed)
         self._gallery_cache_warm_thread_pool = QtCore.QThreadPool(self)
         self._gallery_cache_warm_thread_pool.setMaxThreadCount(2)
         self._gallery_cache_warm_pending: set[int] = set()
+        self._gallery_cache_warm_generation = 0
         self._gallery_cache_warm_total = 0
         self._gallery_cache_warm_failures = 0
         self._syncing_sequence_step = False
@@ -6527,18 +6551,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_next_button = SequenceStepButton(1, self.sequence_navigation)
         self.sequence_next_button.setObjectName("SequenceNextButton")
         self.sequence_next_button.clicked.connect(self.step_sequence_forward)
-        for step_button in (self.sequence_previous_button, self.sequence_next_button):
-            step_button.setProperty("nativeGlassCornerRadius", 16.0)
-            step_button.setProperty("nativeGlassTintAlpha", 0.13)
-            step_button.setProperty("deferNativeGlassUntilVisible", True)
-            self._prepare_native_glass_control(step_button)
-        self.sequence_play_button.setProperty("nativeGlassCornerRadius", 27.0)
-        self.sequence_play_button.setProperty("nativeGlassTintAlpha", 0.16)
-        self.sequence_play_button.setProperty("deferNativeGlassUntilVisible", True)
-        self._prepare_native_glass_control(self.sequence_play_button)
         navigation_layout.addWidget(self.sequence_previous_button)
         navigation_layout.addWidget(self.sequence_play_button)
         navigation_layout.addWidget(self.sequence_next_button)
+        self.sequence_frame_input = FrameNumberInput(self.sequence_navigation)
+        self.sequence_frame_input.frameIndexRequested.connect(self._jump_to_sequence_frame)
+        navigation_layout.addSpacing(5)
+        navigation_layout.addWidget(self.sequence_frame_input)
         self.sequence_slider = SequenceTimelineSlider(self.sequence_controls)
         self.sequence_slider.setObjectName("SequenceSlider")
         self.sequence_slider.setRange(0, 0)
@@ -6570,11 +6589,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.slice_edit_hint.setWordWrap(True)
         self.slice_edit_hint.hide()
         sequence_layout.addWidget(self.slice_edit_hint, 2, 1)
-        self.gt_existing_button = QtWidgets.QPushButton("GT available")
-        self.gt_existing_button.setStyleSheet("QPushButton { color: #70e0ca; border: 1px solid #3c9683; border-radius: 8px; padding: 5px 8px; }")
+        self.gt_existing_button = PreviousAnnotationButton(self.viewer_host)
         self.gt_existing_button.clicked.connect(self._show_existing_gt_menu)
         self.gt_existing_button.hide()
-        sequence_layout.addWidget(self.gt_existing_button, 0, 2, 2, 1)
+        self.viewer_host.set_above_timeline_widget(self.gt_existing_button)
         sequence_layout.setColumnStretch(1, 1)
         self.sequence_controls.hide()
         self.sequence_overlay_toggle = QtWidgets.QToolButton(self.viewer_host)
@@ -7943,6 +7961,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_loading_indicator.setBusy(False)
         self._sequence_thread_pool.clear()
         self._sequence_preview_thread_pool.clear()
+        self._gallery_cache_warm_generation += 1
+        self._gallery_cache_warm_thread_pool.clear()
+        self._gallery_cache_warm_pending.clear()
         self._stop_sequence_playback(restore_full=False)
         self._terminate_auto_detection()
         super().closeEvent(event)
@@ -8302,10 +8323,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # The separate review workspace owns its camera/selection keys.
             # Never edit cells or toggle the hidden editor's fullscreen state.
             return super().eventFilter(watched, event)
-        if QtWidgets.QApplication.activeModalWidget() is not None:
-            # A save sheet owns Escape/Return and must not pass movement or
-            # fullscreen keys back into the underlying editor.
+        if (QtWidgets.QApplication.activeModalWidget() is not None
+                or QtWidgets.QApplication.activePopupWidget() is not None):
+            # A save sheet or annotation menu owns its navigation keys.
             return super().eventFilter(watched, event)
+        if (event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
+                and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape)
+                and isinstance(watched, FrameNumberInput)):
+            if event.type() == QtCore.QEvent.ShortcutOverride:
+                event.accept()
+                return True
+            return False
         if (event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
                 and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right)
                 and not event.modifiers() and self.isVisible()
@@ -10320,6 +10348,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._reset_display_control_color("segmentation")
 
     def _clear_gallery_result_cells(self) -> None:
+        self._gallery_cache_warm_generation += 1
+        store = self._sequence_store
+        if isinstance(store, TiffSequenceStore):
+            with store._lock:
+                store._preloaded_indices = frozenset()
         if hasattr(self, "_gallery_cache_warm_thread_pool"):
             self._gallery_cache_warm_thread_pool.clear()
         self._pending_sequence_preview_loads.clear()
@@ -10554,9 +10587,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._editing_source = "annotations"
         self._refresh_editing_source_controls()
         self._load_sequence_editable_cells(self.current_volume_index)
-        self._append_auto_log(
-            "GT playback uses full resolution on demand with a bounded nearby-frame cache."
-        )
+        self._warm_gallery_playback_cache()
         # Importing an unchanged source is the recovery baseline. Only a real
         # manual edit after this point should schedule a draft write.
         if not was_dirty:
@@ -10643,6 +10674,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._gallery_ring_cache_by_index.clear()
 
     def _warm_gallery_playback_cache(self) -> None:
+        self._gallery_cache_warm_generation += 1
+        generation = self._gallery_cache_warm_generation
+        self._gallery_cache_warm_thread_pool.clear()
+        self._gallery_cache_warm_pending.clear()
+        self._gallery_cache_warm_total = 0
+        self._gallery_cache_warm_failures = 0
         store = self._sequence_store
         if store is None or not self._gallery_result_frame_indices:
             return
@@ -10659,8 +10696,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 f"{safe_budget / (1024 ** 2):.0f} MB."
             )
             return
-        generation = self._sequence_load_generation
-        session = self._sequence_preview_session
         missing_indices = [index for index in requested_indices if store.peek(index) is None]
         self._gallery_cache_warm_pending = set(missing_indices)
         self._gallery_cache_warm_total = len(requested_indices)
@@ -10674,23 +10709,34 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._append_auto_log("Full resolution GT playback cache is already ready.")
             return
         for index in missing_indices:
-            key = (generation, session, int(index))
-            if key in self._pending_sequence_preview_loads:
-                continue
-            self._pending_sequence_preview_loads.add(key)
             self._gallery_cache_warm_thread_pool.start(
-                _SequencePreviewLoadTask(
-                    store,
-                    generation,
-                    session,
-                    int(index),
-                    self._sequence_preview_load_signals,
-                )
+                _SequenceFrameLoadTask(store, generation, int(index), self._gallery_cache_warm_signals)
             )
         self._append_auto_log(
             f"Preparing {cached_count} full resolution GT frames in RAM, "
             f"about {required_bytes / (1024 ** 2):.0f} MB without downsampling."
         )
+
+    @QtCore.pyqtSlot(int, int, object, object)
+    def _on_gallery_frame_warmed(self, generation, index, volume, error):
+        if generation != self._gallery_cache_warm_generation:
+            return
+        if index in self._gallery_cache_warm_pending:
+            if error is not None:
+                self._gallery_cache_warm_failures += 1
+            self._gallery_cache_warm_pending.discard(index)
+            if not self._gallery_cache_warm_pending:
+                self.sequence_play_button.setEnabled(len(self.volume_paths) > 1)
+                if not self._sequence_playback_active:
+                    self.sequence_play_button.setText("Play")
+                if self._gallery_cache_warm_failures:
+                    self._append_auto_log(
+                        f"GT cache preparation finished with {self._gallery_cache_warm_failures} "
+                        "frame read errors. Playback will retry those frames when needed."
+                    )
+                else:
+                    self._append_auto_log("Full resolution GT playback cache is ready.")
+            self._update_sequence_frame_label()
 
     def _editing_annotations(self) -> bool:
         return self._gallery_result_source is not None and self._editing_source != "working"
@@ -10864,6 +10910,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 for index, path in enumerate(self.volume_paths)
             ]
         )
+        self.sequence_frame_input.set_frames(
+            [_frame_number_from_path(path, index) for index, path in enumerate(self.volume_paths)],
+            self.current_volume_index,
+        )
         self.sequence_slider.setValue(min(self.current_volume_index, max(0, count - 1)))
         self.sequence_slider.blockSignals(False)
         is_2d = bool(
@@ -10895,6 +10945,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if hasattr(self, "sequence_loading_indicator"):
             self._sync_sequence_loading()
         count = len(self.volume_paths)
+        self.sequence_frame_input.set_current_index(self.current_volume_index)
         if count == 0:
             self.sequence_frame_label.setText("No TIFF frames")
             return
@@ -10949,6 +11000,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self._sequence_loading_key is not None:
             self._position_sequence_loading()
             self.sequence_loading_indicator.setBusy(True)
+
+    def _jump_to_sequence_frame(self, index: int) -> None:
+        self._stop_sequence_playback(restore_full=False)
+        self.set_sequence_index(index)
+        self.sequence_frame_input.set_current_index(self.current_volume_index)
 
     def step_sequence_backward(self) -> None:
         if self.current_volume_index <= 0:
@@ -11414,23 +11470,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         volume: object,
         error: object,
     ) -> None:
+        if generation != self._sequence_load_generation:
+            return
         self._pending_sequence_preview_loads.discard((generation, session, index))
-        if index in self._gallery_cache_warm_pending:
-            if error is not None:
-                self._gallery_cache_warm_failures += 1
-            self._gallery_cache_warm_pending.discard(index)
-            if not self._gallery_cache_warm_pending:
-                self.sequence_play_button.setEnabled(len(self.volume_paths) > 1)
-                if not self._sequence_playback_active:
-                    self.sequence_play_button.setText("Play")
-                if self._gallery_cache_warm_failures:
-                    self._append_auto_log(
-                        f"GT cache preparation finished with {self._gallery_cache_warm_failures} "
-                        "frame read errors. Playback will retry those frames when needed."
-                    )
-                else:
-                    self._append_auto_log("Full resolution GT playback cache is ready.")
-            self._update_sequence_frame_label()
         if (
             generation != self._sequence_load_generation
             or session != self._sequence_preview_session
@@ -11602,28 +11644,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.gt_existing_button.setVisible(bool(files))
         if files:
             if candidates:
-                counts = ([f'GT · {len(finished)}'] if finished else [])
-                counts += ([f'Unfinished · {len(unfinished)}'] if unfinished else [])
-                counts.append(f'Needs review · {len(candidates)}')
-                self.gt_existing_button.setText(' | '.join(counts))
                 self.gt_existing_notice.setText(f'Annotations available for frame {frame}: {len(finished)} reference CSV(s), {len(unfinished)} unfinished CSV(s), {len(candidates)} unreviewed candidate(s).\nCandidates are predictions, not verified GT. Import one explicitly to review and correct it.')
             elif unfinished and not finished:
                 self.gt_existing_notice.setText(f'Unfinished GT available for frame {frame}: {len(unfinished)} CSV file(s).\nResume and check the existing annotations instead of starting again. This frame is not marked complete.')
-                self.gt_existing_button.setText(f'Unfinished GT Available · {len(unfinished)}')
             elif unfinished:
                 self.gt_existing_notice.setText(f'GT already exists for frame {frame}: {len(finished)} reference CSV(s), {len(unfinished)} unfinished CSV(s).\nImport or compare these versions before creating more annotations.')
-                self.gt_existing_button.setText(f'GT · {len(finished)} | Unfinished · {len(unfinished)}')
             else:
                 self.gt_existing_notice.setText(f'GT already exists for frame {frame}: {len(files)} CSV file(s).\nImport existing GT to review or edit instead of creating it again.')
-                self.gt_existing_button.setText(f'GT available · {len(files)}')
+            self.gt_existing_button.setText(f'Previous Annotation Available · {len(files)}')
             color, border = ('#ffd58a', '#ba863c') if unfinished or candidates else ('#70e0ca', '#3c9683')
             if not self._uses_dark_theme():
                 color, border = ('#805f00', '#a0833a') if unfinished or candidates else ('#176f5c', '#3c9683')
-            self.gt_existing_button.setStyleSheet(f"QPushButton {{ color: {color}; border: 1px solid {border}; border-radius: 8px; padding: 5px 8px; }}")
             background = "rgba(70, 70, 70, 45)" if fancy_effects_enabled() else "palette(window)"
             self.gt_existing_notice.setStyleSheet(f"QLabel {{ color: {color}; background: {background}; padding: 8px; border-radius: 7px; }}")
             self.gt_existing_notice.setToolTip('\n'.join(str(p) for p in files))
-            self.gt_existing_button.setToolTip('\n'.join(str(p) for p in files))
+            self.gt_existing_button.setToolTip(self.gt_existing_notice.text() + '\n\n' + '\n'.join(str(p) for p in files))
+            self.viewer_host.position_above_timeline_widget()
         elif inventory.pending:
             self.gt_existing_notice.setText('Checking existing GT in the background...')
         elif errors:
@@ -11637,7 +11673,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         index = self.current_volume_index
         frame = _frame_number_from_path(self.volume_paths[index], index) if 0 <= index < len(self.volume_paths) else self.frame_spin.value()
         files = inventory.files(frame)
+        previous_menu = getattr(self, '_existing_gt_menu', None)
+        if previous_menu is not None:
+            previous_menu.close()
         menu = QtWidgets.QMenu(self)
+        self._existing_gt_menu = menu
+        menu.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
+        def forget_menu():
+            if self._existing_gt_menu is menu:
+                self._existing_gt_menu = None
+            menu.deleteLater()
+        menu.aboutToHide.connect(forget_menu)
         from ..datasets.gt_availability import review_status
         from ..annotations.ground_truth_library import is_reference_path
         for path in files:
@@ -11650,7 +11696,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             menu.addAction('Compare all versions...', lambda: self.open_gt_comparison(list(files)))
         menu.addSeparator()
         menu.addAction('Refresh GT inventory', inventory.refresh)
-        menu.exec_(self.gt_existing_button.mapToGlobal(self.gt_existing_button.rect().bottomLeft()))
+        self.gt_existing_button.popup_above(menu)
 
     def _import_existing_gt(self, source):
         try:
@@ -15501,9 +15547,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is not None:
             for name in removed_names:
                 self._remove_manual_ring_entry(name)
-            self._remove_napari_layer("selected 3D center and XYZ handles")
-            self._remove_napari_layer("selected XYZ axes")
-            self._remove_napari_layer("selected ellipsoid rings")
+            self._clear_napari_edit_layer("selected 3D center and XYZ handles")
+            self._clear_napari_edit_layer("selected XYZ axes")
+            self._clear_napari_edit_layer("selected ellipsoid rings")
         self._mark_background_rings_dirty()
         self._mark_initializer_dirty()
 
@@ -18684,10 +18730,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
         existing_layer = self._napari_volume_layer()
         if (
             not force
-            and self._napari_volume_path == volume_source
-            and self._napari_volume_data_id == id(volume_data)
             and existing_layer is not None
+            and int(existing_layer.ndim) == int(volume_data.ndim)
+            and (self._napari_volume_path == volume_source
+                 or (self._sequence_store is not None
+                     and getattr(self, "_napari_volume_store_id", None) == id(self._sequence_store)))
         ):
+            # Keep the Image model, its GPU visual and camera connections.
+            # Replacing a frame's array does not require removing the layer.
+            if self._napari_volume_data_id != id(volume_data):
+                existing_layer.data = volume_data
+                self._napari_volume_data_id = id(volume_data)
+                self._napari_volume_path = volume_source
             self._apply_volume_display_settings(existing_layer)
             self._set_layer_attr_if_changed(
                 existing_layer,
@@ -18730,6 +18784,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._napari_volume_layer_name = volume_layer.name
         self._napari_volume_path = volume_source
         self._napari_volume_data_id = id(volume_data)
+        self._napari_volume_store_id = id(self._sequence_store)
         self._apply_volume_display_settings(volume_layer)
         self._set_layer_attr_if_changed(
             volume_layer,
@@ -19453,7 +19508,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if layer_name in self.napari_viewer.layers:
             control_points, colors, sizes = self._selected_control_points()
             if not control_points:
-                self._remove_napari_layer(layer_name)
+                self._clear_napari_edit_layer(layer_name)
                 self._last_control_data = None
             else:
                 layer = self.napari_viewer.layers[layer_name]
@@ -19471,6 +19526,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             sync_abnormal_markers(self.napari_viewer, self.cells, scale, visible=self._cell_centers_visible())
             self._sync_gallery_ground_truth_layer()
             self._sync_inactive_cell_source(scale)
+            self._prepare_napari_edit_layers(scale)
 
             control_points, control_colors, control_sizes = self._selected_control_points()
             if control_points:
@@ -19494,7 +19550,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         pass
                     self._last_control_data = np.asarray(control_layer.data, dtype=float).copy()
             else:
-                self._remove_napari_layer("selected 3D center and XYZ handles")
+                self._clear_napari_edit_layer("selected 3D center and XYZ handles")
                 self._last_control_data = None
 
             self._sync_background_ring_layer(scale, force=self._background_rings_dirty)
@@ -19804,7 +19860,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         elif layer_name == GALLERY_GT_LAYER_NAME:
             visible = bool(self._gt_annotation_visible)
         elif layer_name == "selected 3D center and XYZ handles":
-            visible = self._selected_shell_visible()
+            visible = self._selected_shell_visible() and len(layer.data) > 0
+            self._set_layer_attr_if_changed(layer, "editable", visible)
         else:
             visible = True
         for attr, value in (
@@ -19924,14 +19981,28 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not paths:
             self._remove_napari_layer(name)
             return
-        geometry = tube_mesh(paths, colors, scale_zyx=scale)
+        layers = self.napari_viewer.layers
+        radius = self._ellipsoid_line_width_value() * min(scale[-2:]) / 2
+        key = (tuple(scale), tuple(contour_path_key(path) for path in paths),
+               tuple(tuple(color) for color in colors), radius)
+        layer = layers[name] if name in layers else None
+        if (layer is not None and key == getattr(layer, "_studio_contour_key", None)
+                and layer.data[0] is getattr(layer, "_studio_contour_vertices", None)
+                and layer.data[1] is getattr(layer, "_studio_contour_faces", None)
+                and layer.vertex_colors is getattr(layer, "_studio_contour_rgba", None)):
+            # View-mode activation and selection callbacks can ask for the
+            # same shell repeatedly. Do not upload an unchanged mesh again.
+            self._set_layer_attr_if_changed(layer, "opacity", opacity)
+            self._set_layer_attr_if_changed(layer, "scale", scale)
+            self._set_layer_attr_if_changed(layer, "visible", True)
+            self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
+            return
+        geometry = editor_tube_mesh_cache.mesh(paths, colors, scale_zyx=scale)
         centers, offsets, faces, rgba = geometry
         if not len(faces):
             self._remove_napari_layer(name)
             return
-        radius = self._ellipsoid_line_width_value() * min(scale[-2:]) / 2
         vertices = centers + offsets * radius
-        layers = self.napari_viewer.layers
         if name in layers and not hasattr(layers[name], "vertex_colors"):
             self._remove_napari_layer(name)
         if name in layers:
@@ -19952,8 +20023,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
         layer.blending = "translucent_no_depth"
         layer._studio_contour_geometry = geometry
-        layer._studio_contour_paths = tuple(paths)
+        # A snapshot also keeps deletion's incremental path safe if a caller
+        # later changes one of its own arrays in place.
+        layer._studio_contour_paths = tuple(np.array(path, copy=True) for path in paths)
         layer._studio_contour_colors = tuple(colors)
+        layer._studio_contour_key = key
+        layer._studio_contour_vertices = layer.data[0]
+        layer._studio_contour_faces = layer.data[1]
+        layer._studio_contour_rgba = layer.vertex_colors
 
     def _replace_shapes_layer(
         self,
@@ -20203,7 +20280,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer_name = "selected ellipsoid rings"
         cell = self.selected_cell
         if cell is None:
-            self._remove_napari_layer(layer_name)
+            self._clear_napari_edit_layer(layer_name)
             return
         if not self._selected_shell_visible():
             if layer_name in self.napari_viewer.layers:
@@ -20225,7 +20302,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         layer_name = "selected XYZ axes"
         if self.selected_cell is None:
-            self._remove_napari_layer(layer_name)
+            self._clear_napari_edit_layer(layer_name)
             return
         if not self._ellipsoid_shells_visible():
             if layer_name in self.napari_viewer.layers:
@@ -20233,7 +20310,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         axis_paths, axis_colors = self._selected_axis_paths()
         if not axis_paths:
-            self._remove_napari_layer(layer_name)
+            self._clear_napari_edit_layer(layer_name)
             return
         self._replace_contour_layer(layer_name, axis_paths, axis_colors, scale, opacity=1.0)
 
@@ -20276,6 +20353,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._syncing_napari = True
         try:
             scale = self._layer_scale()
+            self._prepare_napari_edit_layers(scale)
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
             sync_abnormal_markers(self.napari_viewer, self.cells, scale, visible=self._cell_centers_visible())
@@ -20321,7 +20399,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._attach_control_layer_drag_callback(control_layer)
                 self._last_control_data = np.asarray(control_layer.data, dtype=float).copy()
             elif control_layer_name in self.napari_viewer.layers:
-                self._remove_napari_layer(control_layer_name)
+                self._clear_napari_edit_layer(control_layer_name)
                 self._last_control_data = None
 
             self._sync_selected_ring_layer(scale)
@@ -20659,6 +20737,62 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is None:
             return
         self._raise_interaction_point_layers()
+
+    def _prepare_napari_edit_layers(self, scale) -> None:
+        """Create the three empty edit visuals while loading cells, not on a pick.
+
+        Napari constructs a Qt control and a Vispy visual for every new layer.
+        Keep these small slots for the lifetime of the viewer so the first pick
+        after each frame change only supplies geometry to existing visuals.
+        Empty, hidden slots do not imply a scientific selection.
+        """
+        if self.napari_viewer is None or not self.cells:
+            return
+        layers = self.napari_viewer.layers
+        active = layers.selection.active
+        name = "selected 3D center and XYZ handles"
+        if name not in layers:
+            layer = self.napari_viewer.add_points(
+                np.empty((0, 3), dtype=np.float32), name=name, size=8.,
+                face_color="white", border_color=np.asarray((0., 0., 0., .65)), border_width=.07,
+                scale=scale, out_of_slice_display=True, visible=False,
+                blending="translucent_no_depth")
+            layer.editable = False
+            self._connect_napari_event(layer, "data", self._napari_controls_changed)
+            self._attach_control_layer_drag_callback(layer)
+        for name in ("selected ellipsoid rings", "selected XYZ axes"):
+            if name not in layers:
+                self.napari_viewer.add_surface(
+                    (np.empty((0, 3), dtype=np.float32), np.empty((0, 3), dtype=np.int32)),
+                    name=name, vertex_colors=np.empty((0, 4), dtype=np.float32),
+                    scale=scale, contrast_limits=(0., 1.), visible=False,
+                    shading="none", blending="translucent_no_depth")
+        if layers.selection.active is not active:
+            layers.selection.active = active
+
+    def _clear_napari_edit_layer(self, name: str) -> None:
+        """Hide and empty an edit slot without destroying its renderer."""
+        if self.napari_viewer is None or name not in self.napari_viewer.layers:
+            return
+        layer = self.napari_viewer.layers[name]
+        self._set_layer_attr_if_changed(layer, "visible", False)
+        if name == "selected 3D center and XYZ handles":
+            self._set_layer_attr_if_changed(layer, "editable", False)
+            layer.selected_data.clear()
+            if len(layer.data):
+                update_points(layer, np.empty((0, 3), dtype=np.float32), size=8., face_color="white")
+            self._last_control_data = None
+        else:
+            if len(layer.data[0]):
+                with layer.events.blocker_all():
+                    layer.data = (np.empty((0, 3), dtype=np.float32), np.empty((0, 3), dtype=np.int32))
+                    layer.vertex_colors = np.empty((0, 4), dtype=np.float32)
+                layer._refresh_sync(data_displayed=True, extent=True, force=True)
+            for attr in ("_studio_contour_key", "_studio_contour_geometry", "_studio_contour_paths",
+                         "_studio_contour_colors", "_studio_contour_vertices", "_studio_contour_faces",
+                         "_studio_contour_rgba", "_studio_visible_before_slice"):
+                if hasattr(layer, attr):
+                    delattr(layer, attr)
 
     def _remove_napari_layer(self, name: str) -> None:
         assert self.napari_viewer is not None

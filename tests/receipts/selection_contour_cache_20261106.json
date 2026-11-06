@@ -1,0 +1,150 @@
+{
+  "baseline": "b5debf0",
+  "changes": [
+    "Exact coordinate and calibration keyed tube sections are reused across all editor panes with a shared 64 MiB buffer budget.",
+    "Background selection changes assemble cached contour sections instead of recomputing their physical frames.",
+    "Unchanged contour meshes keep their live vertex buffers and do not upload again; color, coordinates, diameter, calibration, live buffer replacement and layer identity still invalidate correctly."
+  ],
+  "verification": {
+    "focused_passed": 22,
+    "geometry_checks": 13,
+    "interaction_checks": 9,
+    "tests": [
+      "test_contour_tubes.py",
+      "selected cases in test_3d_edit_performance.py"
+    ],
+    "notes": [
+      "The old chunk selection test watched Shapes data events even though Surface updates now block them; it now checks actual vertex buffer replacement.",
+      "Repeated refresh keeps every contour vertex buffer unchanged. Real axis drag and rotated anisotropic resize tests pass.",
+      "Cache mesh returns newly concatenated buffers to every caller; shared section arrays are not handed to layers."
+    ]
+  },
+  "processes": [
+    {
+      "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/selection_tests_20261106/results.txt",
+      "file_created_epoch": 1793956084.24,
+      "last_output_epoch": 1793956089.83,
+      "pytest_seconds": 2.7,
+      "note": "Log timestamps bound the test process; exact start/end were not captured."
+    },
+    {
+      "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/selection_tests_20261106/results_retry.txt",
+      "file_created_epoch": 1793956138.63,
+      "last_output_epoch": 1793956211.83,
+      "pytest_seconds": 71.59,
+      "note": "Log timestamps bound the test process; exact start/end were not captured."
+    },
+    {
+      "start": 1793956270.004171,
+      "end": 1793956289.1677618,
+      "wall_seconds": 19.163590908050537,
+      "exit": 0
+    }
+  ],
+  "profile_scope": "Synthetic one-frame scenes of 24 and 300 cell records; real Napari ViewerModel and Qt controls, no physical GPU rendering. cProfile overhead and concurrently running checks make these exploratory timings unsuitable for a speed claim.",
+  "profile_baseline": [
+    {
+      "cells": 24,
+      "initial_ms": 384.409,
+      "click_ms": [
+        195.456,
+        220.976,
+        52.774,
+        63.989,
+        60.922
+      ]
+    },
+    {
+      "cells": 300,
+      "initial_ms": 839.861,
+      "click_ms": [
+        284.252,
+        170.804,
+        166.108,
+        137.047,
+        137.335
+      ]
+    }
+  ],
+  "limitations": [
+    "The reported 5-6 second first pick was not reproduced in the CPU model. Edit visual creation is now moved to initial cell loading, and subsequent picks reuse the existing empty slots. Physical GPU timing remains unverified.",
+    "Offscreen OpenGL is unsupported, and Cocoa has no available screens in this execution environment; physical display responsiveness could not be verified."
+  ],
+  "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_selection_20261106",
+  "cleanup": {
+    "removed_inactive_generated_caches": [
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_selection_20261106/celluniverse_local_python_app_napari/cache",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_selection_20261106/numba",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/selection_tests_20261106/celluniverse_local_python_app_napari/cache",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/selection_tests_20261106/numba",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/selection_slots_20261106/celluniverse_local_python_app_napari/cache",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/selection_slots_20261106/numba"
+    ],
+    "preserved": "Profiles, scripts, logs, timings and synthetic test settings remain."
+  },
+  "selection_slot_lifecycle": {
+    "changes": [
+      "Three empty hidden edit layers are created when scientific cells are first loaded.",
+      "Changing frame, clearing selection, hiding edit handles and deleting the last cell now clear and hide these layers while preserving their layer and Vispy visual identities.",
+      "Empty point slots have no selected data and are noneditable; style and interaction updates cannot reveal them."
+    ],
+    "focused_checks_passed": 9,
+    "checks": [
+      "A first pick in frames 0, 1, 0 reuses all three initially empty layer objects, with zero inserted editing layers.",
+      "Actual VispyPointsLayer and VispySurfaceLayer adapters accept empty, populated, and cleared buffers during this sequence; only the hardware size query is stubbed.",
+      "Import, playback, Escape, deselect, recovery, delete last cell, hiding shells, native point dragging and 2 and 4 pane selection remain correct."
+    ],
+    "processes": [
+      {
+        "name": "timing.json",
+        "start": 1793956768.459189,
+        "end": 1793956795.250564,
+        "wall_seconds": 26.791375160217285,
+        "exit": 1
+      },
+      {
+        "name": "retry_timing.json",
+        "start": 1793956852.4031749,
+        "end": 1793956875.311965,
+        "wall_seconds": 22.908790111541748,
+        "exit": 1
+      },
+      {
+        "name": "final_timing.json",
+        "start": 1793956932.311039,
+        "end": 1793956949.828545,
+        "wall_seconds": 17.51750612258911,
+        "exit": 0
+      }
+    ],
+    "initial_failures": [
+      "Napari requires its border color as a NumPy array rather than a tuple; corrected.",
+      "A previous synchronization test required adjacent list indices. Hidden empty slots now occupy list positions; the test instead verifies no visible layer separates selection feedback from centers."
+    ],
+    "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/selection_slots_20261106"
+  },
+  "profile_final_contour_cache_before_slot_reuse": [
+    {
+      "cells": 24,
+      "initial_ms": 670.784,
+      "click_ms": [
+        211.361,
+        54.173,
+        68.914,
+        50.989,
+        51.51
+      ]
+    },
+    {
+      "cells": 300,
+      "initial_ms": 1243.533,
+      "click_ms": [
+        338.481,
+        84.26,
+        76.881,
+        61.992,
+        69.625
+      ]
+    }
+  ]
+}

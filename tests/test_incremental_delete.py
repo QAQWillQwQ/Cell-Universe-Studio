@@ -117,8 +117,13 @@ class IncrementalDeleteTests(unittest.TestCase):
             self.assertEqual(len(editor.cells), count)
             self.assert_rings_match_cells()
         self.assertEqual(editor.selected_index, -1)
-        self.assertNotIn("selected ellipsoid rings", editor.napari_viewer.layers)
-        self.assertNotIn("selected 3D center and XYZ handles", editor.napari_viewer.layers)
+        rings = editor.napari_viewer.layers["selected ellipsoid rings"]
+        controls = editor.napari_viewer.layers["selected 3D center and XYZ handles"]
+        self.assertFalse(rings.visible)
+        self.assertEqual(len(rings.data[0]), 0)
+        self.assertFalse(controls.visible)
+        self.assertEqual(len(controls.data), 0)
+        self.assertFalse(controls.selected_data)
 
     def test_delete_hidden_shells_rebuilds_on_show_without_stale_paths(self):
         editor = self.editor

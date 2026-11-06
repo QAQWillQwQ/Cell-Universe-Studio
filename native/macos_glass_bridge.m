@@ -899,6 +899,8 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 BOOL memoryOrb = [role isEqualToString:@"memory_orb"];
                 BOOL timelineTrack = [role isEqualToString:@"timeline_track"];
                 BOOL timelineHandle = [role isEqualToString:@"timeline_handle"];
+                BOOL sequenceButton = [role isEqualToString:@"sequence_button"];
+                BOOL annotation = [role isEqualToString:@"annotation_available"];
                 BOOL tooltip = [role isEqualToString:@"tooltip"] || memoryDetails;
                 if (memoryDetails) glass.cornerRadius = 18.;
                 glass.hidden = navigation && !(hovered || active || pressed);
@@ -925,6 +927,31 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 region.symbol.frame = NSMakeRect(iconX,(height-iconSize)/2.,iconSize,iconSize);
                 CGFloat textX = labeledSymbol ? 35. : 5.;
                 region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
+                if (sequenceButton) {
+                    // Keep the real material clear and the transport symbols
+                    // neutral. Hover adds only a restrained system tint.
+                    glass.tintColor = [accent colorWithAlphaComponent:pressed ? .20 : hovered ? .10 : .025];
+                    region.layer.shadowOpacity = hovered ? .20 : 0.;
+                    region.layer.shadowRadius = 7.;
+                    region.symbol.contentTintColor = region.label.textColor;
+                    CGFloat size = fmin(17., height - 12.);
+                    region.symbol.frame = NSMakeRect((width-size)/2., (height-size)/2., size, size);
+                }
+                if (annotation) {
+                    // The cyan green light is an accent around live system
+                    // glass, never a painted opaque blue plate or backdrop.
+                    glass.cornerRadius = 12.;
+                    glass.tintColor = [accent colorWithAlphaComponent:pressed ? .16 : hovered ? .08 : .018];
+                    region.layer.shadowRadius = hovered ? 14. : 0.;
+                    region.layer.shadowOpacity = hovered ? .52 : 0.;
+                    region.label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightSemibold];
+                    NSColor *ink = dark ? accent : [NSColor colorWithSRGBRed:.02 green:.35 blue:.34 alpha:1.];
+                    region.label.textColor = ink;
+                    region.label.alignment = NSTextAlignmentLeft;
+                    region.label.frame = NSMakeRect(12., (height-18.)/2., fmax(0., width-42.), 18.);
+                    region.symbol.contentTintColor = ink;
+                    region.symbol.frame = NSMakeRect(width-23., (height-11.)/2., 11., 11.);
+                }
                 if (tooltip) region.label.frame = NSInsetRect(region.bounds, 7., 5.);
                 if (memoryDetails) region.label.frame = NSInsetRect(region.bounds, 16., 16.);
                 if (timelineTrack) {
