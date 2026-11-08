@@ -785,7 +785,7 @@ class EditorReviewPane(QtWidgets.QWidget):
     expandRequested = QtCore.Signal(object)
     editRequested = QtCore.Signal(int, int)
 
-    def __init__(self, owner, review, parent=None):
+    def __init__(self, owner, review, parent=None, progress=None):
         super().__init__(parent)
         from .synced_workspace import SynchronizedWorkspaceEditor
         import napari
@@ -816,6 +816,8 @@ class EditorReviewPane(QtWidgets.QWidget):
         layout.addLayout(header)
         self.editor = SynchronizedWorkspaceEditor(owner, review, self, self)
         layout.addWidget(self.editor, 1)
+        if progress is not None:
+            progress("Initializing 3D renderer…")
         self.viewer = napari.Viewer(ndisplay=3, show=False)
         self.editor.napari_viewer = self.viewer
         self.editor._install_napari_key_bindings()
@@ -1046,7 +1048,7 @@ class _ReviewSplitter(QtWidgets.QSplitter):
 class SynchronizedReviewWindow(QtWidgets.QWidget):
     """Two or four adjacent frames with shared camera and explicit lineage links."""
 
-    def __init__(self, editor, pane_count: int, parent=None) -> None:
+    def __init__(self, editor, pane_count: int, parent=None, *, progress=None) -> None:
         if pane_count not in (2, 4):
             raise ValueError("Choose two or four synchronized panes.")
         super().__init__(parent, QtCore.Qt.Window)
@@ -1164,7 +1166,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.rows.append(row)
             row.splitterMoved.connect(lambda position, index, source=row: self._align_columns(source))
             for _ in range(2):
-                pane = (EditorReviewPane(editor, self, row)
+                number = len(self.panes) + 1
+                def pane_progress(message, number=number):
+                    if progress is not None:
+                        progress(f"View {number} of {pane_count} · {message}")
+                pane_progress("Building editing controls…")
+                pane = (EditorReviewPane(editor, self, row, progress=pane_progress)
                         if isinstance(editor, InitialStateBuilder) else ReviewPane(row))
                 pane.geometry_cache = geometry_cache
                 width_getter = getattr(editor, "_ellipsoid_line_width_value", None)
@@ -1238,6 +1245,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             earlier.setEnabled(False)
             detach.setEnabled(False)
             hint.setText("Select cells for labels or categories. Save writes all available Auto Detect / manual frames. Import GT to build lineage links.")
+        if progress is not None:
+            progress("Loading first frames and annotation layers…")
         self.show_range(self.timeline.value())
 
     def queue_shared_refresh(self):

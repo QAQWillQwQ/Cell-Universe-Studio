@@ -95,6 +95,11 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         self._refresh_dataset_display_toggle()
         self._review_refreshing = False
 
+    def _refresh_recent_tiff_panel(self):
+        # Review panes never show recent-file history; the owner already owns it.
+        # Avoid repeating path existence checks (including external volumes).
+        return
+
     def _belongs_to_initializer(self, watched):
         # Four editors have one top-level window. A key belongs to the actual
         # pane under focus, never to all four because window() is identical.

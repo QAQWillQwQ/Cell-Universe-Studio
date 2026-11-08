@@ -19,6 +19,20 @@ class SyncLoadingTests(unittest.TestCase):
     setUp = fixtures.SyncedWorkspaceParityTests.setUp
     tearDown = fixtures.SyncedWorkspaceParityTests.tearDown
 
+    def test_startup_reports_each_view_and_reuses_existing_window(self):
+        from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
+        stages = []
+        self.window = SynchronizedReviewWindow(self.owner, 2, progress=stages.append)
+        self.assertTrue(any('View 1 of 2' in text for text in stages))
+        self.assertTrue(any('View 2 of 2' in text for text in stages))
+        self.assertIn('Loading first frames', stages[-1])
+        self.owner._synced_review_window = self.window
+        with patch.object(self.window, 'open_fullscreen') as opened, patch(
+                'celluniverse_napari_app.editor.synced_review.SynchronizedReviewWindow',
+                side_effect=AssertionError('Must reuse existing renderers')):
+            InitialStateBuilder.open_synced_review(self.owner, 2)
+        opened.assert_called_once()
+
     def test_each_pane_keeps_its_image_and_publishes_cells_once_per_seek(self):
         for count in (2, 4):
             self.window = SynchronizedReviewWindow(self.owner, count)

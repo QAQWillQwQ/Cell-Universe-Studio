@@ -1,0 +1,36 @@
+{
+  "status": "installed",
+  "baseline": "c95026e",
+  "changes": [
+    "Reuse matching open synchronized windows through the normal edit and camera restore path",
+    "Skip recent file history construction in embedded synchronized editors",
+    "Show existing native glass progress dialog before preparation, each pane, renderer initialization and first frame loading",
+    "Suppress duplicate open requests and close progress on success or failure"
+  ],
+  "checks": {
+    "related_tests": 7,
+    "seconds": 36.78,
+    "followup_reuse_tests": 1,
+    "followup_seconds": 11.7,
+    "candidate_and_installed": "passed"
+  },
+  "build_seconds": 78.0093469619751,
+  "compile_seconds": 54.32858204841614,
+  "install": {
+    "status": "completed",
+    "wall_seconds": 23.743723957999464
+  },
+  "limitations": [
+    "Initial Qt and napari renderer creation still runs on GUI thread; processing events between stages does not eliminate all pauses",
+    "No real GPU or dataset startup timing measured; no guaranteed cold start speedup",
+    "First candidate self test segfaulted during shutdown after reporting passed; final candidate and installed checks passed; shutdown cause unresolved"
+  ],
+  "cleanup": {
+    "archives": [
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261107_sync_startup_local_superseded_source.zip",
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261107_sync_startup_verified_superseded_source.zip"
+    ],
+    "cpp_tmp": "534 MiB historical evidence retained"
+  },
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_sync_startup_20261107"
+}

@@ -9229,26 +9229,57 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not self.volume_paths or self._sequence_store is None:
             QtWidgets.QMessageBox.information(self, "Open a TIFF sequence", "Open the dataset TIFF sequence first, then import its GT CSV files.")
             return
-        from .synced_review import SynchronizedReviewWindow
-
-        self._stop_sequence_playback()
-        self._store_sequence_editable_cells()
-        if self._gallery_result_source is not None:
-            try:
-                self._validate_annotation_node_sources()
-            except ValueError as exc:
-                QtWidgets.QMessageBox.warning(self, "Cannot prepare lineage", str(exc))
-                return
-            self._manual_lineage_mode = True
-            self._gallery_lineage_editable = True
-            self._refresh_lineage_repair_ui()
-        if self._synced_review_window is not None and not self._synced_review_window.close():
+        if getattr(self, "_opening_synced_review", False):
             return
-        window = SynchronizedReviewWindow(self, pane_count)
-        self._synced_review_window = window
-        window.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
-        window.destroyed.connect(lambda: setattr(self, "_synced_review_window", None) if self._synced_review_window is window else None)
-        window.open_fullscreen()
+        existing = self._synced_review_window
+        if (existing is not None and not existing._closed
+                and existing.pane_count == pane_count
+                and existing.store is self._sequence_store
+                and existing.paths == tuple(self.volume_paths)):
+            self._stop_sequence_playback()
+            self.resume_synced_review()
+            return
+        from .synced_review import SynchronizedReviewWindow
+        from ..ui.loading_indicators import OrbProgressDialog
+
+        self._opening_synced_review = True
+        self._stop_sequence_playback()
+        dialog = OrbProgressDialog("Preparing synchronized views…", "", 0, 0, self)
+        dialog.setWindowTitle("Opening synchronized views")
+        dialog.setCancelButton(None)
+        dialog.setWindowModality(QtCore.Qt.ApplicationModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.show()
+
+        def progress(message):
+            dialog.setLabelText(message)
+            dialog.repaint()
+            QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
+
+        try:
+            progress("Preparing annotations and shared TIFF data…")
+            self._store_sequence_editable_cells()
+            if self._gallery_result_source is not None:
+                self._validate_annotation_node_sources()
+                self._manual_lineage_mode = True
+                self._gallery_lineage_editable = True
+                self._refresh_lineage_repair_ui()
+            if self._synced_review_window is not None and not self._synced_review_window.close():
+                return
+            window = SynchronizedReviewWindow(self, pane_count, progress=progress)
+            self._synced_review_window = window
+            window.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
+            window.destroyed.connect(lambda: setattr(self, "_synced_review_window", None) if self._synced_review_window is window else None)
+            window.open_fullscreen()
+        except Exception as exc:
+            dialog.hide()
+            QtWidgets.QMessageBox.warning(self, "Cannot open synchronized views", str(exc))
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+            self._opening_synced_review = False
 
     def _review_cells_by_index(self) -> dict[int, list[ManualCell]]:
         """A view of both sources; opening review never promotes detections to GT."""
