@@ -1,0 +1,49 @@
+{
+  "status": "installed",
+  "baseline": "4e0f932",
+  "changes": [
+    "Responsive Recent TIFF & GT CSV panel up to 1040 px wide",
+    "Three measured text lines per row, bounded filename and middle elided path, full path tooltip",
+    "No horizontal scrolling or individual AppKit row overlays; native material retained on enclosing panel",
+    "Owned delayed glass refresh cancels when editor closes"
+  ],
+  "verification": {
+    "focused_tests": 5,
+    "final_focused_seconds": 9.22,
+    "themes": [
+      "dark",
+      "light"
+    ],
+    "viewport_sizes": [
+      [
+        1500,
+        900
+      ],
+      [
+        900,
+        650
+      ],
+      [
+        620,
+        460
+      ]
+    ],
+    "candidate_and_installed_checks": "passed",
+    "native_glass": "Existing AppKit panel installation retained; integration mocked in focused tests"
+  },
+  "build_seconds": 71.27209281921387,
+  "compile_seconds": 50.37887692451477,
+  "candidate_validation_seconds": 16.357558250427246,
+  "install": {
+    "status": "completed",
+    "wall_seconds": 20.586697375001677
+  },
+  "install_receipts": [
+    "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261107_recent_panel_local_verified_install_2443cd04/install_receipt.json"
+  ],
+  "limitations": [
+    "Offscreen previews verify layout, not live native refraction",
+    "First candidate GUI self test crashed on exit after reporting passed; same candidate retry and second formal build plus installed checks passed; cause unresolved"
+  ],
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_recent_panel_20261107"
+}

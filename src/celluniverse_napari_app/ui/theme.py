@@ -703,9 +703,36 @@ def stylesheet(theme: Theme) -> str:
         background: {backdrop_tint_active};
     }}
 
-    QScrollArea#RecentFilesScroll, QWidget#RecentFilesViewport {{
+    QScrollArea#RecentFilesScroll, QWidget#RecentFilesViewport,
+    QWidget#RecentFilesContent {{
         background: transparent;
         border: 0;
+    }}
+
+    QScrollArea#RecentFilesScroll QScrollBar:vertical {{
+        background: transparent;
+        width: 10px;
+        margin: 0;
+        border: 0;
+    }}
+
+    QScrollArea#RecentFilesScroll QScrollBar::handle:vertical {{
+        background: {overlay_border_active};
+        border-radius: 4px;
+        min-height: 36px;
+        margin: 1px 2px;
+    }}
+
+    QScrollArea#RecentFilesScroll QScrollBar::add-line:vertical,
+    QScrollArea#RecentFilesScroll QScrollBar::sub-line:vertical {{
+        height: 0;
+        border: 0;
+        background: transparent;
+    }}
+
+    QScrollArea#RecentFilesScroll QScrollBar::add-page:vertical,
+    QScrollArea#RecentFilesScroll QScrollBar::sub-page:vertical {{
+        background: transparent;
     }}
 
     QFrame#RecentTiffPanel {{

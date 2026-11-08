@@ -84,3 +84,46 @@ class RecentFilesUITests(unittest.TestCase):
         self.assertTrue(enter.isAccepted())
         self.assertTrue(drop.isAccepted())
         opened.assert_called_once_with(self.editor, path)
+    def test_recent_rows_fit_resized_viewport_without_clipped_text(self):
+        from celluniverse_napari_app.ui.recent_files import RecentFileButton
+        from celluniverse_napari_app.ui.theme import apply_theme
+        paths = []
+        for index in range(8):
+            path = self.path / (f'pos{index}_' + 'Long_annotation_name_' * 6 + '.csv')
+            path.touch()
+            paths.append(dict(path=str(path), kind='csv', frame=46, index=0, count=80))
+        self.settings.setValue(RECENT_CSV_SETTINGS_KEY, json.dumps(paths))
+        self.editor._refresh_recent_tiff_panel()
+        self.editor.set_recent_tiff_expanded(True, persist=False)
+        page = self.editor.workspace_empty_page
+        page.setParent(None)
+        try:
+            for theme in ('dark', 'light'):
+                apply_theme(self.app, theme)
+                for width, height in ((1500, 900), (900, 650), (620, 460)):
+                    page.resize(width, height)
+                    page.show()
+                    self.app.processEvents()
+                    scroll = self.editor.recent_files_scroll
+                    self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+                    self.assertFalse(scroll.horizontalScrollBar().isVisible())
+                    panel = self.editor.recent_tiff_panel
+                    self.assertLessEqual(panel.width(), page.width())
+                    if width == 1500:
+                        self.assertGreaterEqual(panel.width(), 1000)
+                        self.assertGreaterEqual(scroll.height(), 300)
+                    rows = panel.findChildren(RecentFileButton)
+                    self.assertEqual(len(rows), 8)
+                    for row in rows:
+                        self.assertLessEqual(row.width(), scroll.viewport().width())
+                        for rect in row.text_rects():
+                            self.assertTrue(row.rect().contains(rect), (row.rect(), rect, row.sizeHint()))
+                        self.assertFalse(bool(row.property('nativeGlassActive')))
+                    scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+                    self.app.processEvents()
+                    last = rows[-1]
+                    bottom = last.mapTo(scroll.viewport(), last.rect().bottomLeft()).y()
+                    self.assertLess(bottom, scroll.viewport().height())
+        finally:
+            page.setParent(self.editor.viewer_host)
+            self.editor.viewer_host_layout.addWidget(page)

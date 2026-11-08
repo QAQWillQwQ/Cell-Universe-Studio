@@ -38,6 +38,7 @@ from ..ui.holographic_toggle import HolographicToggle
 from ..ui.loading_indicators import GlowProgressBar, LoadingIndicator
 from ..ui.annotation_available import PreviousAnnotationButton
 from ..ui.frame_number_input import FrameNumberInput
+from ..ui.recent_files import RecentFileButton, RecentFilesScroll
 from ..ui.napari_updates import update_points
 from ..runtime.runtime_diagnostics import record_event, record_exception
 from ..algorithms.biohub_best_runtime import (
@@ -5983,7 +5984,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
         self.workspace_empty_page = QtWidgets.QWidget(self.viewer_host)
         empty_page_layout = QtWidgets.QVBoxLayout(self.workspace_empty_page)
-        empty_page_layout.setContentsMargins(56, 44, 56, 44)
+        empty_page_layout.setContentsMargins(28, 28, 28, 28)
         empty_page_layout.addStretch(1)
         self.recent_tiff_panel = QtWidgets.QFrame(self.workspace_empty_page)
         self.recent_tiff_panel.setObjectName("RecentTiffPanel")
@@ -5991,8 +5992,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # Allow a real AppKit underlay instead of permanently opting it out.
         self.recent_tiff_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         self.recent_tiff_panel.setAutoFillBackground(False)
-        self.recent_tiff_panel.setMinimumWidth(620)
-        self.recent_tiff_panel.setMaximumWidth(820)
+        self.recent_tiff_panel.setMinimumWidth(0)
+        self.recent_tiff_panel.setMaximumWidth(1040)
+        self.recent_tiff_panel.setSizePolicy(
+            QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred
+        )
         # Theme owns the complete panel style. Keeping a dark local stylesheet here
         # made System/Light switch only recolor part of the initializer.
         self.recent_tiff_panel.setStyleSheet("")
@@ -6024,11 +6028,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         recent_hint.setWordWrap(True)
         recent_details_layout.addWidget(recent_hint)
         recent_list_host = QtWidgets.QWidget(self.recent_tiff_details)
+        recent_list_host.setObjectName("RecentFilesContent")
         self.recent_tiff_list_layout = QtWidgets.QVBoxLayout()
         self.recent_tiff_list_layout.setContentsMargins(0, 0, 0, 0)
-        self.recent_tiff_list_layout.setSpacing(8)
+        self.recent_tiff_list_layout.setSpacing(10)
+        self.recent_tiff_list_layout.setAlignment(QtCore.Qt.AlignTop)
         recent_list_host.setLayout(self.recent_tiff_list_layout)
-        self.recent_files_scroll = QtWidgets.QScrollArea(self.recent_tiff_details)
+        self.recent_files_scroll = RecentFilesScroll(self.recent_tiff_details)
+        self.recent_files_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.recent_files_scroll.setObjectName("RecentFilesScroll")
         self.recent_files_scroll.viewport().setObjectName("RecentFilesViewport")
         self.recent_files_scroll.viewport().setAutoFillBackground(False)
@@ -6040,13 +6047,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         recent_details_layout.addWidget(self.recent_files_scroll)
         recent_panel_layout.addWidget(self.recent_tiff_details)
         recent_expanded = str(
-            self.settings.value("initializer/recent_tiff_expanded", "false")
+            self.settings.value("initializer/recent_tiff_expanded", "true")
         ).lower() not in {"0", "false", "no"}
         self.recent_tiff_expand_button.toggled.connect(
             self.set_recent_tiff_expanded
         )
         self.set_recent_tiff_expanded(recent_expanded, persist=False)
-        empty_page_layout.addWidget(self.recent_tiff_panel, 0, QtCore.Qt.AlignCenter)
+        recent_center_row = QtWidgets.QHBoxLayout()
+        recent_center_row.addStretch(1)
+        recent_center_row.addWidget(self.recent_tiff_panel, 20)
+        recent_center_row.addStretch(1)
+        empty_page_layout.addLayout(recent_center_row)
         empty_page_layout.addStretch(1)
         self.viewer_host_layout.addWidget(self.workspace_empty_page, 1)
         self._refresh_recent_tiff_panel()
@@ -8194,22 +8205,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
             source_type = ("GT CSV" if entry["kind"] == "csv" else
                            "TIFF sequence" if count > 1 or entry["kind"] == "folder" else "TIFF frame")
             state = "" if available else "  ·  Path unavailable"
-            button = QtWidgets.QPushButton(
-                f"{path.name or str(path)}   ·   {source_type}   ·   last frame {frame}{state}\n{path}"
+            button = RecentFileButton(
+                path.name or str(path),
+                f"{source_type}   ·   Last frame {frame}{state}",
+                path,
             )
-            button.setObjectName("RecentTiffButton")
-            button.setMinimumHeight(62)
-            button.setToolTip(str(path))
             button.setEnabled(available)
             button.clicked.connect(
                 lambda _checked=False, saved=dict(entry): self._open_recent_tiff(saved)
             )
-            self._prepare_native_glass_control(button)
             self.recent_tiff_list_layout.addWidget(button)
-            QtCore.QTimer.singleShot(
-                0,
-                lambda target=button: self._install_native_glass_control(target),
-            )
 
     def _open_recent_tiff(self, entry: dict[str, object]) -> None:
         if entry.get("kind") == "csv":
@@ -17839,7 +17844,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._install_native_glass_controls()
             self.update()
 
-        QtCore.QTimer.singleShot(0, install_visible)
+        # Cancel deferred material work automatically if the editor closes.
+        timer = QtCore.QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(install_visible)
+        timer.timeout.connect(timer.deleteLater)
+        timer.start(0)
 
     def _schedule_glass_diagnostic_burst(self, reason: str) -> None:
         """Trace Cocoa hierarchy only during an explicitly requested debug run."""
