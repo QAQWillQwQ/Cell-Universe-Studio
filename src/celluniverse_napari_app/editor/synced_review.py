@@ -1034,7 +1034,7 @@ class EditorReviewPane(QtWidgets.QWidget):
                 # Center disks and explicit editing handles remain above lines.
                 if current != target - 1:
                     count_event(self, "selection_layer_reorder")
-                    layers.move(current, target if current > target else target - 1)
+                    layers.move(current, target)
 
     def _apply_display(self, *_args):
         if self.image is not None:

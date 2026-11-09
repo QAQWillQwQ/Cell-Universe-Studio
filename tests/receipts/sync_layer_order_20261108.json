@@ -1,0 +1,31 @@
+{
+  "baseline": "92688f3",
+  "pid": 65755,
+  "evidence": "watchdog dump 4: mouse press -> camera control -> set_interaction_mode -> layer move -> scenegraph overlay reconstruction",
+  "stalls_seconds": [
+    5.862316375,
+    5.863569416
+  ],
+  "cause": "Editor top-layer suffix excluded review outline, while review inserted it before centers; subsequent camera presses repeatedly moved the same layers.",
+  "fix": "Use one ordered suffix including review outline; correct napari move destination to pre-removal center index.",
+  "tests": {
+    "passed": 2,
+    "seconds": 40.93,
+    "scope": "Real napari models and Vispy event adapter, two and four panes; repeated view mode with selected mother and daughters emits no layer moves."
+  },
+  "limits": [
+    "Live GPU rotation not yet tested with replacement application.",
+    "Initial window loading also sampled full image thumbnail maximum reduction; this separate loading path is not changed.",
+    "Dump 5 was an unresolved native trampoline and cannot independently identify its stack."
+  ],
+  "build": {
+    "status": "completed",
+    "start_epoch": 1794209798.972821,
+    "end_epoch": 1794209921.788028,
+    "wall_seconds": 122.81520700454712,
+    "compile_seconds": 88.42668509483337,
+    "runtime_validation_seconds": 27.873966693878174
+  },
+  "status": "installed_verified",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app"
+}

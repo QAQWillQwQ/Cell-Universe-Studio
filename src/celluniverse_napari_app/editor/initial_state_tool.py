@@ -19940,19 +19940,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ):
             self._set_layer_attr_if_changed(layer, attr, value)
 
+    def _interaction_layer_order(self):
+        return (
+            "selected ellipsoid rings", "selected XYZ axes",
+            GALLERY_GT_LAYER_NAME, MANUAL_CENTER_LAYER_NAME,
+            ANNOTATION_CENTER_LAYER_NAME, "selected 3D center and XYZ handles",
+        )
+
     def _raise_interaction_point_layers(self) -> None:
         if self.napari_viewer is None:
             return
         ordered_names = [
             layer_name
-            for layer_name in (
-                "selected ellipsoid rings",
-                "selected XYZ axes",
-                GALLERY_GT_LAYER_NAME,
-                MANUAL_CENTER_LAYER_NAME,
-                ANNOTATION_CENTER_LAYER_NAME,
-                "selected 3D center and XYZ handles",
-            )
+            for layer_name in self._interaction_layer_order()
             if layer_name in self.napari_viewer.layers
         ]
         for layer_name in (

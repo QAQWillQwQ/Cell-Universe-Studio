@@ -217,6 +217,18 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         self._review_selected_ring_key = key
         self._review_selected_ring_layer = layers[name] if name in layers else None
 
+    def _interaction_layer_order(self):
+        names = list(super()._interaction_layer_order())
+        pane = getattr(self, "_review_pane", None)
+        outline = getattr(pane, "_selection_layer", None)
+        centers = getattr(pane, "centers", None)
+        # Both editor and review must agree on a single stable stacking order.
+        # Otherwise every camera press moves all handles, then moves the review
+        # outline back, rebuilding napari scene overlays on every move.
+        if outline is not None and centers is not None and centers.name in names:
+            names.insert(names.index(centers.name), outline.name)
+        return names
+
     def _raise_interaction_point_layers(self):
         if self.napari_viewer is not None:
             layers = self.napari_viewer.layers

@@ -485,6 +485,13 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                             for layer in layers:
                                 if isinstance(layer, Points):
                                     self.assertTrue(all(not str(text) for text in np.asarray(layer.text.values).reshape(-1)))
+                        for pane in (left, right):
+                            pane.editor._raise_interaction_point_layers()
+                            with patch.object(pane.viewer.layers, "move", wraps=pane.viewer.layers.move) as move:
+                                for _ in range(5):
+                                    pane.editor.set_interaction_mode("view")
+                                    pane._raise_review_selection()
+                                move.assert_not_called()
                         count_after_selection = len(right.viewer.layers)
                         buffers = tuple(array.nbytes for array in right._selection_layer.data)
                         feedback = []
