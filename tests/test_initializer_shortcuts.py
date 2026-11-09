@@ -26,19 +26,20 @@ from napari.layers._source import layer_source
 
 
 class InitializerShortcutTests(unittest.TestCase):
-    def test_arrows_step_frames_from_canvas_but_leave_text_editing_alone(self):
+    def test_all_arrows_stay_on_frames_across_canvas_button_and_input_focus(self):
         self.editor.volume_paths = [Path("f1.tif"), Path("f2.tif")]
         with patch.object(self.editor, "step_sequence_forward") as forward, patch.object(self.editor, "step_sequence_backward") as backward:
-            QtTest.QTest.keyClick(self.canvas, QtCore.Qt.Key_Right)
-            QtTest.QTest.keyClick(self.canvas, QtCore.Qt.Key_Left)
-            forward.assert_called_once()
-            backward.assert_called_once()
-            entry = QtWidgets.QLineEdit(self.editor)
-            entry.show()
-            entry.setFocus()
-            self.app.processEvents()
-            QtTest.QTest.keyClick(entry, QtCore.Qt.Key_Right)
-            forward.assert_called_once()
+            for widget in (self.canvas, QtWidgets.QPushButton("Link", self.editor),
+                           QtWidgets.QLineEdit(self.editor), QtWidgets.QSpinBox(self.editor),
+                           QtWidgets.QComboBox(self.editor)):
+                widget.show()
+                widget.setFocus()
+                self.app.processEvents()
+                for key in (QtCore.Qt.Key_Right, QtCore.Qt.Key_Left,
+                            QtCore.Qt.Key_Down, QtCore.Qt.Key_Up):
+                    QtTest.QTest.keyClick(widget, key)
+            self.assertEqual(forward.call_count, 10)
+            self.assertEqual(backward.call_count, 10)
 
     @classmethod
     def setUpClass(cls) -> None:

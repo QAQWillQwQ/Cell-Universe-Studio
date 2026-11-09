@@ -243,6 +243,12 @@ class SyncedReviewTests(unittest.TestCase):
         entry.setText("abc")
         entry.setFocus()
         QtTest.QTest.keyClick(entry, QtCore.Qt.Key_Right)
+        self.assertEqual(window.timeline.value(), 1)
+        QtTest.QTest.keyClick(entry, QtCore.Qt.Key_Up)
+        self.assertEqual(window.timeline.value(), 0)
+        QtTest.QTest.keyClick(button, QtCore.Qt.Key_Down)
+        self.assertEqual(window.timeline.value(), 1)
+        QtTest.QTest.keyClick(button, QtCore.Qt.Key_Up)
         self.assertEqual(window.timeline.value(), 0)
 
     def test_category_and_description_do_not_disable_pending_link(self):

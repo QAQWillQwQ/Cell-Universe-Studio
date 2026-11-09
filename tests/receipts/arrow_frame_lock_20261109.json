@@ -1,0 +1,18 @@
+{
+  "status": "installed_verified",
+  "baseline": "2622089",
+  "tests": {
+    "passed": 3,
+    "seconds": 19.69,
+    "scope": "Qt key dispatch across canvas/buttons/inputs and two/four full editor panes, including reversed filter installation priority; no live native GPU interaction test"
+  },
+  "behavior": "Left/Up previous frame; Right/Down next frame, regardless of inline input focus. Modal dialogs and popup menus retain navigation.",
+  "build": {
+    "status": "completed",
+    "start_epoch": 1794213259.502178,
+    "end_epoch": 1794213346.139189,
+    "wall_seconds": 86.63701105117798,
+    "compile_seconds": 64.16416907310486,
+    "runtime_validation_seconds": 17.426636934280396
+  }
+}

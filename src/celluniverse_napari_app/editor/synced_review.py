@@ -1355,16 +1355,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return True
         if (not self._closed and isinstance(watched, QtWidgets.QWidget) and watched.window() is self
                 and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
-                and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right)
+                and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right, QtCore.Qt.Key_Up, QtCore.Qt.Key_Down)
                 and not event.modifiers() and QtWidgets.QApplication.activeModalWidget() is None
-                and QtWidgets.QApplication.activePopupWidget() is None
-                and not isinstance(QtWidgets.QApplication.focusWidget(),
-                    (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit,
-                     QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox))):
+                and QtWidgets.QApplication.activePopupWidget() is None):
             event.accept()
             if event.type() == QtCore.QEvent.KeyPress:
-                self.timeline.setFocus(QtCore.Qt.ShortcutFocusReason)
-                self.timeline.setValue(self.timeline.value() + (1 if event.key() == QtCore.Qt.Key_Right else -1))
+                self.timeline.setValue(self.timeline.value() + (1 if event.key() in (QtCore.Qt.Key_Right, QtCore.Qt.Key_Down) else -1))
             return True
         if (not self._closed
                 and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)

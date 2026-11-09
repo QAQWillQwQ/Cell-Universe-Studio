@@ -317,6 +317,31 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 np.testing.assert_allclose(surface.vertex_colors[:, :3],
                     np.tile(mother.lineage_color_rgb, (len(surface.vertex_colors), 1)))
 
+    def test_arrow_lock_routes_full_editors_to_one_shared_timeline(self):
+        from qtpy import QtTest
+        for count in (2, 4):
+            self.window = SynchronizedReviewWindow(self.owner, count)
+            self.window.show()
+            self.window.activateWindow()
+            pane = self.window.panes[-1]
+            # Reinstall a pane last, reproducing application filter priority
+            # changing after a canvas/control is recreated.
+            self.app.installEventFilter(pane.editor)
+            with patch.object(pane.editor, "step_sequence_forward") as own_step:
+                for widget in (self.window.link_button, pane.editor.frame_spin,
+                               self.window.frame_input, pane.viewer_widget):
+                    widget.setFocus()
+                    before = self.window.timeline.value()
+                    QtTest.QTest.keyClick(widget, QtCore.Qt.Key_Down)
+                    self.assertEqual(self.window.timeline.value(), before + 1)
+                    QtTest.QTest.keyClick(widget, QtCore.Qt.Key_Up)
+                    self.assertEqual(self.window.timeline.value(), before)
+                own_step.assert_not_called()
+            self.window.close()
+            self.window.deleteLater()
+            self.window = None
+            self.app.processEvents()
+
     def test_shells_stay_above_volume_in_two_and_four_panes_without_reordering_each_pick(self):
         from napari.layers import Image
         for count in (2, 4):

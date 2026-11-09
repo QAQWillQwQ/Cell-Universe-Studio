@@ -8351,17 +8351,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return True
             return False
         if (event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
-                and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right)
+                and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right, QtCore.Qt.Key_Up, QtCore.Qt.Key_Down)
                 and not event.modifiers() and self.isVisible()
                 and self._belongs_to_initializer(watched)
                 and QtWidgets.QApplication.activeModalWidget() is None
-                and len(self.volume_paths) > 1
-                and not isinstance(QtWidgets.QApplication.focusWidget(),
-                    (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit,
-                     QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox))):
+                and len(self.volume_paths) > 1):
             event.accept()
             if event.type() == QtCore.QEvent.KeyPress:
-                if event.key() == QtCore.Qt.Key_Left:
+                if event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Up):
                     self.step_sequence_backward()
                 else:
                     self.step_sequence_forward()
