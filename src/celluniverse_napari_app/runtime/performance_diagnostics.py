@@ -57,3 +57,20 @@ def count_event(owner, name):
     summary = bucket.add(0, time.perf_counter())
     if summary is not None:
         record_event('performance_count', operation=name, instance=hex(id(owner)), calls=summary['calls'])
+
+
+@contextmanager
+def trace_operation(owner, name):
+    """Unthrottled boundaries for infrequent window lifecycle operations."""
+    started = time.perf_counter()
+    context = dict(stage=name, instance=hex(id(owner)), started_monotonic=started)
+    record_event("sync_open_begin", **context)
+    try:
+        yield
+    except BaseException as exc:
+        record_event("sync_open_failed", **context, error_type=type(exc).__name__,
+                     error=str(exc), elapsed_ms=(time.perf_counter() - started) * 1000)
+        raise
+    else:
+        record_event("sync_open_end", **context,
+                     elapsed_ms=(time.perf_counter() - started) * 1000)

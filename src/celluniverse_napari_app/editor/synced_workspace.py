@@ -252,6 +252,12 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         if callable(raise_selection):
             raise_selection()
 
+    def _create_napari_volume_layer(self, data, **kwargs):
+        from .review_image import ReviewImage
+        layer = ReviewImage(data, **kwargs)
+        self.napari_viewer.add_layer(layer)
+        return layer
+
     def set_review_frame(self, index, volume):
         self._review_refreshing = True
         try:

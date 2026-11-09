@@ -154,17 +154,38 @@ class RuntimeDiagnostics:
         self._heartbeat.setInterval(500)
         self._heartbeat.timeout.connect(self._heartbeat_tick)
         self._heartbeat.start()
-        self._arm_stall_watchdog()
+        self._watchdog_stop = threading.Event()
+        self._watchdog_thread = threading.Thread(target=self._watch_stalls,
+                                                 name="studio-stall-monitor", daemon=True)
+        self._watchdog_thread.start()
         self.record("stall_watchdog_enabled", threshold_seconds=4, max_incidents=20,
                     stack_file=str(self.fault_path), active=self._fault_file is not None,
-                    scope="Python thread stacks, including the Python caller of native code")
+                    scope="GIL-safe Python stack monitor; native calls holding the GIL may delay capture")
         app.aboutToQuit.connect(self.close)
 
-    def _arm_stall_watchdog(self):
-        if self._fault_file is not None and self._stall_count < 20:
-            # CPython's watchdog can dump Python stacks even while a native
-            # call holds the GIL. One dump per stall, never an endless repeat.
-            faulthandler.dump_traceback_later(4, repeat=False, file=self._fault_file)
+    def _watch_stalls(self):
+        reported = None
+        samples = 0
+        last_sample = 0.0
+        while not self._watchdog_stop.wait(0.5):
+            heartbeat = self._heartbeat_last
+            now = time.monotonic()
+            if heartbeat != reported:
+                reported, samples = heartbeat, 0
+            if (now - heartbeat < 4 or samples >= 3 or now - last_sample < 5
+                    or self._stall_count >= 20):
+                continue
+            samples += 1
+            last_sample = now
+            # Walk frames while owning the GIL. Never cancel/join a native
+            # faulthandler dump from the GUI heartbeat; an incomplete native
+            # dump must not be able to hold up the UI's recovery.
+            frame = sys._current_frames().get(threading.main_thread().ident)
+            if frame is not None:
+                detail = "".join(traceback.format_stack(frame))
+                self.record("gui_stall_stack", blocked_seconds=time.monotonic() - heartbeat,
+                            stack=detail[-1800:], scope="Python monitor; native calls holding the GIL may delay capture")
+            del frame
 
     def _heartbeat_tick(self):
         if self._closed:
@@ -177,7 +198,6 @@ class RuntimeDiagnostics:
                         stack_file=str(self.fault_path), incident=self._stall_count,
                         note="Busy GUI thread; stack is evidence, not a root-cause verdict")
         self._heartbeat_last = now
-        self._arm_stall_watchdog()
 
     @staticmethod
     def _console(message):
@@ -285,7 +305,7 @@ class RuntimeDiagnostics:
         if self._closed:
             return
         self._heartbeat.stop()
-        faulthandler.cancel_dump_traceback_later()
+        self._watchdog_stop.set()
         self.record("session_finished")
         self._closed = True
         if sys.excepthook is self._hook:

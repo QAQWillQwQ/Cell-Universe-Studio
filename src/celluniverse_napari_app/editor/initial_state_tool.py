@@ -9267,6 +9267,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._stop_sequence_playback()
             self.resume_synced_review()
             return
+        from ..runtime.performance_diagnostics import trace_operation
         from .synced_review import SynchronizedReviewWindow
         from ..ui.loading_indicators import OrbProgressDialog
 
@@ -9279,12 +9280,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.setMinimumDuration(0)
         dialog.setAutoClose(False)
         dialog.setAutoReset(False)
-        dialog.show()
+        with trace_operation(self, "loading_dialog.show"):
+            dialog.show()
 
         def progress(message):
-            dialog.setLabelText(message)
-            dialog.repaint()
-            QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
+            record_event("sync_open_progress", message=message, pane_count=pane_count)
+            with trace_operation(self, "loading_dialog.repaint"):
+                dialog.setLabelText(message)
+                dialog.repaint()
+            with trace_operation(self, "loading_dialog.process_events"):
+                QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
 
         try:
             progress("Preparing annotations and shared TIFF data…")
@@ -9296,17 +9301,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._refresh_lineage_repair_ui()
             if self._synced_review_window is not None and not self._synced_review_window.close():
                 return
-            window = SynchronizedReviewWindow(self, pane_count, progress=progress)
+            with trace_operation(self, "review_window.construct"):
+                window = SynchronizedReviewWindow(self, pane_count, progress=progress)
             self._synced_review_window = window
             window.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
             window.destroyed.connect(lambda: setattr(self, "_synced_review_window", None) if self._synced_review_window is window else None)
-            window.open_fullscreen()
+            with trace_operation(self, "review_window.open_fullscreen"):
+                window.open_fullscreen()
         except Exception as exc:
             dialog.hide()
             QtWidgets.QMessageBox.warning(self, "Cannot open synchronized views", str(exc))
         finally:
-            dialog.close()
-            dialog.deleteLater()
+            with trace_operation(self, "loading_dialog.close"):
+                dialog.close()
+                dialog.deleteLater()
+            record_event("sync_open_returning", pane_count=pane_count)
             self._opening_synced_review = False
 
     def _review_cells_by_index(self) -> dict[int, list[ManualCell]]:
@@ -18846,10 +18855,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             # Reuse the array already loaded for editing and bounds checks.
             # viewer.open(path) loaded a second host copy of large TIFF stacks.
-            volume_layer = self.napari_viewer.add_image(volume_data, **volume_kwargs)
+            volume_layer = self._create_napari_volume_layer(volume_data, **volume_kwargs)
         except TypeError:
             volume_kwargs.pop("interpolation3d", None)
-            volume_layer = self.napari_viewer.add_image(volume_data, **volume_kwargs)
+            volume_layer = self._create_napari_volume_layer(volume_data, **volume_kwargs)
         self._napari_volume_layer_name = volume_layer.name
         self._napari_volume_path = volume_source
         self._napari_volume_data_id = id(volume_data)
@@ -18863,6 +18872,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._connect_napari_time_axis()
         self._sync_napari_time_step(self.current_volume_index)
         self._center_napari_camera_on_volume()
+
+    def _create_napari_volume_layer(self, data, **kwargs):
+        return self.napari_viewer.add_image(data, **kwargs)
 
     def _napari_volume_layer(self):
         if self.napari_viewer is None or not self._napari_volume_layer_name:

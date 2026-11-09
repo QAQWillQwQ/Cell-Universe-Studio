@@ -15,7 +15,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..runtime.performance_diagnostics import timed_stage, count_event, measure_stage
+from ..runtime.performance_diagnostics import trace_operation, timed_stage, count_event, measure_stage
 
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
@@ -821,15 +821,18 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.expand.clicked.connect(lambda: self.expandRequested.emit(self))
         header.addWidget(self.expand)
         layout.addLayout(header)
-        self.editor = SynchronizedWorkspaceEditor(owner, review, self, self)
+        with trace_operation(self, "pane.create_editor"):
+            self.editor = SynchronizedWorkspaceEditor(owner, review, self, self)
         layout.addWidget(self.editor, 1)
         if progress is not None:
             progress("Initializing 3D renderer…")
-        self.viewer = napari.Viewer(ndisplay=3, show=False)
+        with trace_operation(self, "pane.create_napari_viewer"):
+            self.viewer = napari.Viewer(ndisplay=3, show=False)
         self.editor.napari_viewer = self.viewer
         self.editor._install_napari_key_bindings()
         self.editor._install_napari_auto_mouse_gate()
-        self.editor._embed_napari_window()
+        with trace_operation(self, "pane.embed_napari_window"):
+            self.editor._embed_napari_window()
         self.editor._install_napari_rotation_canvas_filter()
         self.viewer_widget = self.editor._napari_qt_viewer_widget()
         self.viewer_widget.dims.hide()
@@ -1400,9 +1403,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         screen = self.editor.screen() if hasattr(self.editor, "screen") else self.screen()
         if screen is not None:
             self.setGeometry(screen.availableGeometry())
-        self.showFullScreen()
-        self.raise_()
-        self.activateWindow()
+        with trace_operation(self, "review_window.showFullScreen"):
+            self.showFullScreen()
+        with trace_operation(self, "review_window.raise"):
+            self.raise_()
+        with trace_operation(self, "review_window.activate"):
+            self.activateWindow()
 
     def _editor_matches(self) -> bool:
         valid = self.store is self.editor._sequence_store and tuple(self.editor.volume_paths) == self.paths

@@ -1,0 +1,32 @@
+{
+  "baseline": "4fe11b8",
+  "session_pid": 72674,
+  "observed_blocked_seconds": 14.38594395799737,
+  "confirmed_path": "numpy.max in napari Image._update_thumbnail during synchronized pane loading",
+  "changes": [
+    "Bound each thumbnail spatial axis to 64 samples before projection; full image data and display slices preserved.",
+    "Replace recurring native traceback cancellation from GUI heartbeat with GIL-safe Python monitor. Native fatal error handler retained."
+  ],
+  "limits": [
+    "Permanent hang after recovered log is not conclusively diagnosed; native process sample denied.",
+    "Monitor can be delayed by native calls holding GIL.",
+    "Live GPU and opening flow require user reproduction."
+  ],
+  "tests_seconds": 26.24,
+  "tests_passed": 8,
+  "status": "installed_verified",
+  "build": {
+    "status": "completed",
+    "start_epoch": 1794212005.217684,
+    "end_epoch": 1794212121.642102,
+    "wall_seconds": 116.4244179725647,
+    "compile_seconds": 85.34700179100037,
+    "runtime_validation_seconds": 25.66203784942627
+  },
+  "additional_tests": {
+    "passed": 3,
+    "seconds": 23.66
+  },
+  "diagnostics": "Unthrottled begin/end/failure logs for editor and renderer creation, embedding, progress repaint/event processing, fullscreen, raise, activation and loader close; up to three cooperative main-thread stack samples per stall.",
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app"
+}
