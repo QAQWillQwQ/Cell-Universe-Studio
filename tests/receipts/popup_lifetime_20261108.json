@@ -1,0 +1,24 @@
+{
+  "pid": 69218,
+  "baseline": "ac61cc7",
+  "fatal": "Segmentation fault",
+  "stack_location": "dialog_glass.py:_handles:27 (widget.inherits)",
+  "cause_status": "Unsafe global event inspection identified; earlier memory corruption cannot be excluded from this stack alone.",
+  "change": "Filter event types before QWidget inspection and reject sip.isdeleted wrappers in glass and shadow event filters.",
+  "tests": "22 existing and deleted-wrapper tests passed in 1.62s; lifecycle test corrected for Qt5 event enum and passed separately.",
+  "live_sync_open_verified": false,
+  "test_execution_seconds": 1.97,
+  "build": {
+    "status": "completed",
+    "start_epoch": 1794210375.2356942,
+    "end_epoch": 1794210445.7040079,
+    "wall_seconds": 70.46831369400024,
+    "compile_seconds": 49.356096506118774,
+    "runtime_validation_seconds": 16.437855005264282
+  },
+  "status": "installed_after_retry",
+  "limitations": [
+    "First installation GUI check segfaulted after reporting success and rolled back. Instrumented offscreen followup and formal install retry exited successfully. Intermittent exit crash root cause unresolved.",
+    "Real synchronized window crash not reproduced under instrumentation; do not claim complete fix."
+  ]
+}

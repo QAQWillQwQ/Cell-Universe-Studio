@@ -17,6 +17,24 @@ class DialogGlassTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         cls.manager = install_dialog_glass(cls.app)
 
+    def test_unrelated_and_lifetime_events_never_inspect_widget(self):
+        widget = QtWidgets.QWidget()
+        with patch.object(type(self.manager), "_handles", side_effect=AssertionError("unsafe inspection")):
+            for kind in (QtCore.QEvent.ChildAdded, QtCore.QEvent.ChildRemoved,
+                         QtCore.QEvent.DeferredDelete,
+                         QtCore.QEvent.MouseMove, QtCore.QEvent.DynamicPropertyChange):
+                self.assertFalse(self.manager.eventFilter(widget, QtCore.QEvent(kind)))
+
+    def test_deleted_wrappers_are_ignored(self):
+        from PyQt5 import sip
+        from celluniverse_napari_app.ui.visual_style import visual_style_controller
+        widget = QtWidgets.QWidget()
+        sip.delete(widget)
+        self.assertFalse(self.manager._handles(widget))
+        for kind in (QtCore.QEvent.Show, QtCore.QEvent.Polish, QtCore.QEvent.Paint):
+            self.assertFalse(self.manager.eventFilter(widget, QtCore.QEvent(kind)))
+            self.assertFalse(visual_style_controller().eventFilter(widget, QtCore.QEvent(kind)))
+
     def test_message_box_retains_opaque_theme_surface_without_cocoa(self):
         dialog = QtWidgets.QMessageBox()
         with patch(

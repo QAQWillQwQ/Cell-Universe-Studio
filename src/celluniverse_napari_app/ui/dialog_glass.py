@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 
 from . import native_glass
 from .theme import current_theme, theme_notifier
@@ -22,7 +22,8 @@ class DialogGlassManager(QtCore.QObject):
 
     @staticmethod
     def _handles(widget: QtCore.QObject) -> bool:
-        if not isinstance(widget, QtWidgets.QWidget) or isinstance(widget, QtWidgets.QFileDialog):
+        if (not isinstance(widget, QtWidgets.QWidget) or sip.isdeleted(widget)
+                or isinstance(widget, QtWidgets.QFileDialog)):
             return False
         return (isinstance(widget, (QtWidgets.QDialog, QtWidgets.QMenu))
                 or widget.inherits("QComboBoxPrivateContainer")
@@ -38,10 +39,17 @@ class DialogGlassManager(QtCore.QObject):
                 popup.update()
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        # Application filters also see construction/destruction and child
+        # events. Do not call QWidget methods on those partially alive objects.
+        event_type = event.type()
+        if event_type not in (
+            QtCore.QEvent.Polish, QtCore.QEvent.Show, QtCore.QEvent.Resize,
+            QtCore.QEvent.Hide, QtCore.QEvent.Close, QtCore.QEvent.Paint,
+        ):
+            return False
         if not self._handles(watched):
             return False
 
-        event_type = event.type()
         if watched.inherits("QTipLabel") and event_type == QtCore.QEvent.Paint:
             owner = QtWidgets.QApplication.widgetAt(QtGui.QCursor.pos())
             while owner is not None and owner.objectName() != "NavButton":

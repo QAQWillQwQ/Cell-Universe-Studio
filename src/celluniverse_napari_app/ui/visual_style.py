@@ -1,6 +1,6 @@
 """One live decoration preference, independent of color theme and data state."""
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtWidgets, sip
 
 
 VISUAL_STYLE_SETTING = "appearance/visual_style"
@@ -37,9 +37,9 @@ class VisualStyleController(QtCore.QObject):
             effect.setProperty("studioFancyShadowEnabled", None)
 
     def eventFilter(self, watched, event):
-        if isinstance(watched, QtWidgets.QWidget) and event.type() in (
-            QtCore.QEvent.Show, QtCore.QEvent.Polish,
-        ):
+        if (event.type() in (QtCore.QEvent.Show, QtCore.QEvent.Polish)
+                and isinstance(watched, QtWidgets.QWidget)
+                and not sip.isdeleted(watched)):
             self._update_shadow(watched)
         return False
 
