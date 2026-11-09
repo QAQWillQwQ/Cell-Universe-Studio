@@ -69,12 +69,89 @@ def division_selection(tracks, children, key):
 
 
 class TreeView(QtWidgets.QGraphicsView):
+    """Smooth wheel/pinch zoom; dragging never activates a lineage node."""
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.setTransformationAnchor(self.NoAnchor)
+        self._press_pos = None
+        self._drag_pos = None
+        self._dragging = False
+        self.setCursor(QtCore.Qt.OpenHandCursor)
+
+    def zoom_at(self, factor, position):
+        current = self.transform().m11()
+        if not math.isfinite(factor) or factor <= 0 or current <= 0:
+            return
+        target = min(8., max(.05, current * factor))
+        before = self.mapToScene(position)
+        self.scale(target / current, target / current)
+        after = self.mapToScene(position)
+        self.centerOn(self.mapToScene(self.viewport().rect().center()) + before - after)
+
     def wheelEvent(self, event):
-        factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
-        scale = self.transform().m11() * factor
-        if .15 <= scale <= 3:
-            self.scale(factor, factor)
+        # A touchpad may supply pixels without angle ticks. End-of-gesture
+        # events contain neither; they must never shrink the view.
+        pixels = event.pixelDelta().y()
+        ticks = event.angleDelta().y()
+        amount = pixels / 240. if pixels else ticks / 120. * math.log(1.15)
+        if amount:
+            self.zoom_at(math.exp(max(-1., min(1., amount))), event.pos())
         event.accept()
+
+    def _native_zoom(self, event):
+        if event.type() == QtCore.QEvent.NativeGesture and event.gestureType() == QtCore.Qt.ZoomNativeGesture:
+            self.zoom_at(math.exp(max(-1., min(1., event.value()))), event.pos())
+            event.accept()
+            return True
+        return False
+
+    def event(self, event):
+        if self._native_zoom(event):
+            return True
+        return super().event(event)
+
+    def viewportEvent(self, event):
+        if self._native_zoom(event):
+            return True
+        return super().viewportEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton:
+            self._press_pos = self._drag_pos = event.pos()
+            self._dragging = False
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._press_pos is not None:
+            if (event.pos() - self._press_pos).manhattanLength() >= QtWidgets.QApplication.startDragDistance():
+                self._dragging = True
+            if self._dragging:
+                self.setCursor(QtCore.Qt.ClosedHandCursor)
+                delta = event.pos() - self._drag_pos
+                self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
+                self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
+            self._drag_pos = event.pos()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton and self._press_pos is not None:
+            if not self._dragging:
+                item = self.itemAt(event.pos())
+                while item is not None and item.data(0) is None:
+                    item = item.parentItem()
+                self.scene().clearSelection()
+                if item is not None and item.flags() & QtWidgets.QGraphicsItem.ItemIsSelectable:
+                    item.setSelected(True)
+            self._press_pos = self._drag_pos = None
+            self._dragging = False
+            self.setCursor(QtCore.Qt.OpenHandCursor)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class LineageTreeWindow(QtWidgets.QDialog):
@@ -100,12 +177,11 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.scene = QtWidgets.QGraphicsScene(self)
         self.view = TreeView(self.scene)
         self.view.setRenderHint(QtGui.QPainter.Antialiasing)
-        self.view.setDragMode(QtWidgets.QGraphicsView.ScrollHandDrag)
-        self.view.setTransformationAnchor(QtWidgets.QGraphicsView.AnchorUnderMouse)
+        self.view.setDragMode(QtWidgets.QGraphicsView.NoDrag)
         self.view.setStyleSheet('QGraphicsView {background: transparent; border: 0;}')
         self.view.viewport().setAutoFillBackground(False)
         layout.addWidget(self.view, 1)
-        self.status = QtWidgets.QLabel('Click a division to view its mother and daughters. Scroll to zoom; drag to pan.')
+        self.status = QtWidgets.QLabel('Click a division to view its mother and daughters. Pinch or scroll to zoom; drag anywhere to pan.')
         self.status.setWordWrap(True); self.status.setTextFormat(QtCore.Qt.PlainText)
         layout.addWidget(self.status)
         self.scene.selectionChanged.connect(self.activate_selected)
@@ -223,7 +299,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.scene.blockSignals(False)
         sources = ', '.join(p.name for p in self.owner._gallery_csv_sources)
         self.caption.setText(f'{sources or "No imported GT CSV"}\n{len(self.tracks)} cell tracks · {sum(len(v) >= 2 for v in self.children.values())} recorded divisions. Time grows outward; families occupy separate sectors. C labels are display keys; hover for full CSV names and frame ranges.')
-        self.status.setText('; '.join(warnings) if warnings else 'Click a division to view mother and daughters. Scroll to zoom; drag to pan.')
+        self.status.setText('; '.join(warnings) if warnings else 'Click a division to view mother and daughters. Pinch or scroll to zoom; drag anywhere to pan.')
         QtCore.QTimer.singleShot(0, self.fit)
 
     def activate_selected(self):

@@ -1,0 +1,43 @@
+{
+  "status": "installed",
+  "baseline": "b29b07a",
+  "cause": "Old wheel handler ignored pixelDelta and treated angleDelta.y()==0 as zoom out; native pinch was unhandled",
+  "changes": [
+    "Use proportional pixel and angle wheel deltas; zero events do not alter zoom",
+    "Handle native macOS pinch zoom with pointer anchoring and recoverable clamped limits",
+    "Separate click activation from drag gestures, including drags starting over a node"
+  ],
+  "checks": {
+    "passed": 8,
+    "seconds": 1.16,
+    "coverage": [
+      "pixel and angle reversal",
+      "zero input",
+      "zoom limits recover in opposite direction",
+      "native pinch events",
+      "drag over node pans without activating it",
+      "click selects node",
+      "existing tree layout and relationships"
+    ],
+    "candidate_and_installed": "passed"
+  },
+  "compile_seconds": 48.781054973602295,
+  "candidate_validation_seconds": 18.634509086608887,
+  "install": {
+    "status": "completed",
+    "wall_seconds": 18.2298467920009
+  },
+  "limitations": [
+    "Synthetic Qt gesture events verified; physical Mac trackpad not manually tested",
+    "First candidate GUI self test crashed on shutdown; subsequent candidate and installed checks passed"
+  ],
+  "cleanup": {
+    "superseded_resource_files_verified_identical": 485,
+    "candidate_removed": true,
+    "cpp_tmp": "534 MiB historical evidence retained"
+  },
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_tree_navigation_20261108",
+  "install_receipts": [
+    "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261108_tree_navigation_verified_install_8e8dc13c/install_receipt.json"
+  ]
+}
