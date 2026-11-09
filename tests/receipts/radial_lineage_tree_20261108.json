@@ -1,0 +1,47 @@
+{
+  "status": "installed",
+  "baseline": "e7da591",
+  "changes": [
+    "Circular layout with radial track lifetimes, outward frame order and separate family sectors",
+    "Reserve arc length for descendants instead of flattening the tree horizontally",
+    "Measured compact unique display labels, full original identity and frames in tooltip, original identity retained for navigation",
+    "Collision-free label rectangles with leaders to unchanged node positions; centered fit on initial show"
+  ],
+  "checks": {
+    "focused_tests": 6,
+    "seconds": 1.09,
+    "real_pos3_preview": {
+      "cell_identities": 132,
+      "division_events": 50,
+      "viewport": [
+        1400,
+        1100
+      ],
+      "scene_bounds": [
+        1469.639682,
+        1492.40681
+      ],
+      "fit_scale": 0.633875424,
+      "label_font_pixels": 12.677508
+    },
+    "candidate_and_installed_checks": "passed"
+  },
+  "compile_seconds": 65.25713205337524,
+  "build_seconds": 86.89074206352234,
+  "install": {
+    "status": "completed",
+    "wall_seconds": 17.550193167000543
+  },
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_radial_tree_20261108",
+  "install_receipts": [
+    "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261108_radial_tree_local_install_1fc59461/install_receipt.json"
+  ],
+  "limitations": [
+    "Preview verifies offscreen layout, not live native glass optics",
+    "Dense trees and small windows may require zoom; short labels are display aliases, not renamed CSV identities"
+  ],
+  "cleanup": {
+    "candidate_removed": true,
+    "cpp_tmp": "534 MiB historical evidence retained"
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "status": "verified_candidate_waiting_for_user_to_close_studio",
+  "status": "installed",
   "baseline": "617e2d7",
   "features": [
     "Independent native glass dialog with measured lineage cards and zoom/pan",
@@ -36,6 +36,15 @@
   "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_lineage_tree_20261108",
   "cleanup": {
     "superseded_source_archive": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261108_lineage_tree_superseded_source.zip",
-    "cpp_tmp": "534 MiB historical evidence preserved"
-  }
+    "cpp_tmp": "534 MiB historical evidence preserved",
+    "candidate_removed": true
+  },
+  "installation": {
+    "status": "completed",
+    "wall_seconds": 22.61315991599986
+  },
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "install_receipts": [
+    "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261108_lineage_tree_final_install_80e0861e/install_receipt.json"
+  ]
 }

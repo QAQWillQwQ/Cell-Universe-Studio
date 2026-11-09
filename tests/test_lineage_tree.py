@@ -57,3 +57,30 @@ def test_explicit_csv_relationship_does_not_require_manual_confirmation():
     tracks, children, warnings = lineage_tracks({0:[cell('M',linked=False)],1:[cell('A','M',False),cell('B','M',False)]})
     assert not warnings
     assert division_selection(tracks, children, 'M') == ((0,0),[(1,0),(1,1)])
+
+
+def test_radial_overview_uses_all_quadrants_without_label_collisions():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    owner = QtWidgets.QWidget()
+    grouped = {}
+    for family in range(4):
+        current = [(f'Family{family}', '')]
+        for depth in range(4):
+            grouped.setdefault(depth, []).extend(cell(name, parent) for name, parent in current)
+            current = [(name + suffix, name) for name, _ in current for suffix in ('a','b')]
+    owner._sequence_editable_cells_by_index = grouped
+    owner.volume_paths = [Path(f'f{i+1}.tif') for i in range(4)]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    window = LineageTreeWindow(owner)
+    window.show(); app.processEvents(); window.fit()
+    labels = window.label_rects
+    assert len(labels) == 60
+    assert {(r.center().x() > 0, r.center().y() > 0) for r in labels} == {(False,False),(False,True),(True,False),(True,True)}
+    for i, rect in enumerate(labels):
+        assert all(not rect.intersects(other) for other in labels[i+1:])
+    bounds = window.scene.sceneRect()
+    assert .8 < bounds.width() / bounds.height() < 1.25
+    assert len(set(window.display_labels.values())) == len(window.tracks)
+    assert 20 * window.view.transform().m11() >= 10
+    window.close(); owner.close()
