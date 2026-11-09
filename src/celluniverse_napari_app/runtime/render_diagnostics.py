@@ -6,6 +6,8 @@ One report is emitted after a burst of user frame requests settles.
 from __future__ import annotations
 
 import json
+import time
+from .performance_diagnostics import TimingBucket
 from datetime import datetime
 
 from PyQt5 import QtCore
@@ -41,6 +43,10 @@ class RenderDiagnostics(QtCore.QObject):
         self._timer.setInterval(600)
         self._timer.timeout.connect(self.report)
         self._reason = ""
+        self._draw_started = None
+        self._draw_timing = TimingBucket()
+        self._swap_timing = TimingBucket()
+        self._draw_finished = None
 
     def bind(self, canvas):
         native = getattr(canvas, "native", None)
@@ -57,11 +63,13 @@ class RenderDiagnostics(QtCore.QObject):
             if swapped is not None:
                 swapped.connect(self._swapped)
         if draw is not None:
+            draw.connect(self._drawing, position="first")
             draw.connect(self._drawn, position="last")
 
     def unbind(self):
         self._timer.stop()
         if self._draw_event is not None:
+            self._draw_event.disconnect(self._drawing)
             self._draw_event.disconnect(self._drawn)
         if self._native is not None:
             try:
@@ -74,11 +82,34 @@ class RenderDiagnostics(QtCore.QObject):
         self._native = self._draw_event = None
         self._scene = None
 
+    def _drawing(self, _event=None):
+        self._draw_started = time.perf_counter()
+        if self._draw_started - self._draw_timing.last_report >= 2:
+            record_event("canvas_draw_begin", canvas=hex(id(self._scene)))
+
     def _drawn(self, _event=None):
         self._counts["draw"] += 1
+        if self._draw_started is not None:
+            now = time.perf_counter()
+            seconds = now - self._draw_started
+            summary = self._draw_timing.add(seconds, now)
+            if summary is not None or seconds >= .25:
+                record_event('canvas_draw_timing', canvas=hex(id(self._scene)),
+                             elapsed_ms=seconds * 1000, summary=summary,
+                             scope='CPU draw callback including driver waits; not a GPU timer')
+            self._draw_started = None
+            self._draw_finished = now
 
     def _swapped(self):
         self._counts["swap"] += 1
+        if self._draw_finished is not None:
+            now = time.perf_counter()
+            seconds = now - self._draw_finished
+            summary = self._swap_timing.add(seconds, now)
+            if summary is not None or seconds >= .25:
+                record_event('canvas_swap_delay', canvas=hex(id(self._scene)),
+                             elapsed_ms=seconds * 1000, summary=summary)
+            self._draw_finished = None
 
     def eventFilter(self, watched, event):
         if event.type() == QtCore.QEvent.Paint:

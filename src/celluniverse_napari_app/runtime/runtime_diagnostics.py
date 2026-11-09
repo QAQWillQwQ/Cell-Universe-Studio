@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
 import traceback
 
 from PyQt5 import QtCore, QtWidgets
@@ -147,7 +148,36 @@ class RuntimeDiagnostics:
         self.record("session_started", python=sys.version, executable=sys.executable,
                     application=app.applicationName(), pid=os.getpid(),
                     qt=QtCore.QT_VERSION_STR, pyqt=QtCore.PYQT_VERSION_STR)
+        self._heartbeat_last = time.monotonic()
+        self._stall_count = 0
+        self._heartbeat = QtCore.QTimer(app)
+        self._heartbeat.setInterval(500)
+        self._heartbeat.timeout.connect(self._heartbeat_tick)
+        self._heartbeat.start()
+        self._arm_stall_watchdog()
+        self.record("stall_watchdog_enabled", threshold_seconds=4, max_incidents=20,
+                    stack_file=str(self.fault_path), active=self._fault_file is not None,
+                    scope="Python thread stacks, including the Python caller of native code")
         app.aboutToQuit.connect(self.close)
+
+    def _arm_stall_watchdog(self):
+        if self._fault_file is not None and self._stall_count < 20:
+            # CPython's watchdog can dump Python stacks even while a native
+            # call holds the GIL. One dump per stall, never an endless repeat.
+            faulthandler.dump_traceback_later(4, repeat=False, file=self._fault_file)
+
+    def _heartbeat_tick(self):
+        if self._closed:
+            return
+        now = time.monotonic()
+        elapsed = now - self._heartbeat_last
+        if elapsed >= 4:
+            self._stall_count += 1
+            self.record("gui_stall_recovered", blocked_seconds=elapsed,
+                        stack_file=str(self.fault_path), incident=self._stall_count,
+                        note="Busy GUI thread; stack is evidence, not a root-cause verdict")
+        self._heartbeat_last = now
+        self._arm_stall_watchdog()
 
     @staticmethod
     def _console(message):
@@ -254,6 +284,8 @@ class RuntimeDiagnostics:
         global _session
         if self._closed:
             return
+        self._heartbeat.stop()
+        faulthandler.cancel_dump_traceback_later()
         self.record("session_finished")
         self._closed = True
         if sys.excepthook is self._hook:

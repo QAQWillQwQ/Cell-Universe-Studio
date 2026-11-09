@@ -15,6 +15,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..runtime.performance_diagnostics import timed_stage, count_event, measure_stage
+
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
@@ -205,6 +207,7 @@ class CameraSynchronizer:
             if getattr(viewer.camera, field) != value:
                 setattr(viewer.camera, field, value)
 
+    @timed_stage
     def copy_from(self, source, *, fields=CAMERA_FIELDS) -> None:
         if self._blocked:
             return
@@ -581,6 +584,7 @@ class ReviewPane(QtWidgets.QWidget):
         for layer in self.viewer.layers:
             layer.visible = False
 
+    @timed_stage
     def set_volume(self, data: np.ndarray, scale, contrast, gamma) -> None:
         self.set_loading(False)
         kwargs = dict(name="TIFF", scale=scale, colormap="viridis", rendering="mip",
@@ -603,6 +607,7 @@ class ReviewPane(QtWidgets.QWidget):
         self._apply_image_display()
         self.viewer.dims.ndisplay = 3
 
+    @timed_stage
     def set_cells(self, cells, scale, selected=()) -> None:
         record_event("sync_pane_cells", frame_index=self.frame_index, cells=len(cells),
                      abnormal_markers=sum(is_abnormal_spheroid(cell) for cell in cells))
@@ -638,6 +643,7 @@ class ReviewPane(QtWidgets.QWidget):
             return
         geometry = self.geometry_cache.get(geometry_key)
         if geometry is None:
+            count_event(self, "selection_mesh_rebuild")
             paths, path_colors = [], []
             for cell, color in zip(cells, colors):
                 paths.extend(make_cell_rings(cell, segments=40, rings_per_axis=1, layer_scale_zyx=scale))
@@ -679,6 +685,7 @@ class ReviewPane(QtWidgets.QWidget):
         self._apply_display()
         self._set_selection(selected)
 
+    @timed_stage
     def _set_selection(self, selected) -> None:
         if self.centers is None:
             return
@@ -877,12 +884,14 @@ class EditorReviewPane(QtWidgets.QWidget):
         for layer in self.viewer.layers:
             layer.visible = False
 
+    @timed_stage
     def set_volume(self, data, scale, contrast, gamma):
         self.set_loading(False)
         self.editor.setEnabled(True)
         self.editor.set_review_frame(self.frame_index, data)
         self._image_frame_index = self.frame_index
 
+    @timed_stage
     def set_cells(self, cells, scale, selected=()):
         editor = self.editor
         self._restore_selection_center_style()
@@ -917,6 +926,7 @@ class EditorReviewPane(QtWidgets.QWidget):
             return
         # One complete style publication: positions, family colors, camera and
         # active layer are unchanged, with no transient text or point indices.
+        count_event(layer, "center_style_upload")
         with (layer.events.blocker_all(), layer._face.events.blocker_all(),
               layer._border.events.blocker_all(), layer.text.events.blocker_all()):
             layer.size = sizes
@@ -924,6 +934,7 @@ class EditorReviewPane(QtWidgets.QWidget):
             layer.border_width = widths
         layer.events.set_data()
 
+    @timed_stage
     def _set_selection(self, selected):
         selected = tuple(i for i in selected if 0 <= i < len(self.cells))
         editor, centers = self.editor, self.centers
@@ -937,7 +948,12 @@ class EditorReviewPane(QtWidgets.QWidget):
                tuple(getattr(editor, "_center_layer_cell_indices", ())),
                bool(editor._ellipsoid_shells_visible()), self.viewer.dims.ndisplay)
         if key == getattr(self, "_selection_feedback_key", None):
+            count_event(self, "selection_cache_hit")
             return
+        count_event(self, "selection_cache_miss")
+        record_event("review_highlight_changed", pane=hex(id(self)), frame_index=self.frame_index,
+                     selected=list(selected), cell_ids=[cell.source_node_id or cell.name for cell in cells],
+                     shell_visible=bool(editor._ellipsoid_shells_visible()))
         self._selection_feedback_key = key
         roles = editor._review_window.selection_roles(self.frame_index, selected)
         if all(role.startswith("Child") for role in roles) and roles:
@@ -961,7 +977,8 @@ class EditorReviewPane(QtWidgets.QWidget):
                     sizes[point_index] = max(sizes[point_index] * 1.35, sizes[point_index] + 3)
                     borders[point_index] = (1., .886, .42, 1.)
                     widths[point_index] = .24
-            self._publish_center_style(centers, sizes, borders, widths)
+            with measure_stage(self, "selection_center_style_publish"):
+                self._publish_center_style(centers, sizes, borders, widths)
         if not selected:
             self._center_selection_base = None
             if self._selection_layer is not None:
@@ -974,35 +991,39 @@ class EditorReviewPane(QtWidgets.QWidget):
         outline_key = (self.frame_index, selected, key[2], tuple(colors), scale, width)
         if (outline_key != getattr(self, "_selection_outline_key", None)
                 or self._selection_layer is None or self._selection_layer not in self.viewer.layers):
-            paths, path_colors = [], []
-            for cell, color in zip(cells, colors):
-                rings = make_cell_rings(cell, segments=40, rings_per_axis=1, layer_scale_zyx=scale)
-                paths.extend(rings)
-                # Preserve family identity, with a brighter, thicker contour.
-                bright = tuple(.7 * channel + .3 for channel in color[:3]) + (1.,)
-                path_colors.extend([bright] * len(rings))
-            geometry = _ring_mesh(paths, path_colors, scale)
-            vertices = _tube_vertices(geometry, width, scale)
-            _points, _normals, faces, rgba = geometry
-            if self._selection_layer is None or self._selection_layer not in self.viewer.layers:
-                active = self.viewer.layers.selection.active
-                with self.viewer.layers.selection.events.blocker_all():
-                    self._selection_layer = self.viewer.add_surface((vertices, faces),
-                        name="Review selection outlines", scale=scale, vertex_colors=rgba,
-                        opacity=1., shading="none", blending="translucent_no_depth")
-                    self.viewer.layers.selection.active = active
-                self._selection_layer._studio_review_feedback = True
-            else:
-                layer = self._selection_layer
-                with layer.events.blocker_all():
-                    layer.data = (vertices, faces)
-                    layer.vertex_colors = rgba
-                    layer.scale = scale
-                layer._refresh_sync(data_displayed=True, extent=True, force=True)
+            count_event(self, "selection_mesh_rebuild")
+            with measure_stage(self, "selection_mesh_geometry"):
+                paths, path_colors = [], []
+                for cell, color in zip(cells, colors):
+                    rings = make_cell_rings(cell, segments=40, rings_per_axis=1, layer_scale_zyx=scale)
+                    paths.extend(rings)
+                    # Preserve family identity, with a brighter, thicker contour.
+                    bright = tuple(.7 * channel + .3 for channel in color[:3]) + (1.,)
+                    path_colors.extend([bright] * len(rings))
+                geometry = _ring_mesh(paths, path_colors, scale)
+                vertices = _tube_vertices(geometry, width, scale)
+                _points, _normals, faces, rgba = geometry
+            with measure_stage(self, "selection_mesh_publish"):
+                if self._selection_layer is None or self._selection_layer not in self.viewer.layers:
+                    active = self.viewer.layers.selection.active
+                    with self.viewer.layers.selection.events.blocker_all():
+                        self._selection_layer = self.viewer.add_surface((vertices, faces),
+                            name="Review selection outlines", scale=scale, vertex_colors=rgba,
+                            opacity=1., shading="none", blending="translucent_no_depth")
+                        self.viewer.layers.selection.active = active
+                    self._selection_layer._studio_review_feedback = True
+                else:
+                    layer = self._selection_layer
+                    with layer.events.blocker_all():
+                        layer.data = (vertices, faces)
+                        layer.vertex_colors = rgba
+                        layer.scale = scale
+                    layer._refresh_sync(data_displayed=True, extent=True, force=True)
             self._selection_outline_key = outline_key
         self._selection_layer.visible = bool(editor._ellipsoid_shells_visible() and self.viewer.dims.ndisplay == 3)
         self._raise_review_selection()
 
+    @timed_stage
     def _raise_review_selection(self):
         layer = self._selection_layer
         viewer = getattr(self, "viewer", None)
@@ -1012,6 +1033,7 @@ class EditorReviewPane(QtWidgets.QWidget):
                 current, target = list(layers).index(layer), list(layers).index(centers)
                 # Center disks and explicit editing handles remain above lines.
                 if current != target - 1:
+                    count_event(self, "selection_layer_reorder")
                     layers.move(current, target if current > target else target - 1)
 
     def _apply_display(self, *_args):
@@ -1247,7 +1269,31 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             hint.setText("Select cells for labels or categories. Save writes all available Auto Detect / manual frames. Import GT to build lineage links.")
         if progress is not None:
             progress("Loading first frames and annotation layers…")
+        self._diagnostic_timer = QtCore.QTimer(self)
+        self._diagnostic_timer.setInterval(2000)
+        self._diagnostic_timer.timeout.connect(self._log_performance_state)
+        self._diagnostic_timer.start()
         self.show_range(self.timeline.value())
+
+    def _log_performance_state(self):
+        if self._closed or not self.isVisible():
+            return
+        from ..runtime.canvas_refresh import resolve_scene_canvas
+        panes = []
+        for pane in self.panes:
+            layers = []
+            for layer in pane.viewer.layers:
+                data = layer.data
+                shape = getattr(data, 'shape', None)
+                mesh = isinstance(data, tuple) and len(data) >= 2
+                layers.append(dict(name=layer.name, instance=hex(id(layer)), visible=layer.visible,
+                                   shape=shape, vertices=len(data[0]) if mesh else None,
+                                   faces=len(data[1]) if mesh else None))
+            panes.append(dict(frame=pane.frame_index, path=str(self.paths[pane.frame_index]) if pane.frame_index is not None else None, instance=hex(id(pane)),
+                              camera=self.camera_sync.state(pane.viewer), layers=layers,
+                              canvas=hex(id(resolve_scene_canvas(getattr(pane.viewer_widget, "canvas", None))))))
+        record_event('sync_review_performance_state', selection=self.selected_objects(),
+                     pending_loads=sum(not job.done() for job in self._jobs), panes=panes)
 
     def queue_shared_refresh(self):
         if not self._closed:
@@ -1430,6 +1476,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._seek_timer.start()
 
     def show_lineage_event(self, mother, daughters):
+        record_event("review_division_navigation", mother=mother, daughters=daughters)
         frames = [mother[0], daughters[0][0]]
         if self.pane_count != 2 or any(frame not in self.sequence_indices for frame in frames):
             raise ValueError("The event frames are not available in this TIFF sequence.")
@@ -1557,6 +1604,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._prefetch_job = self._prefetch_executor.submit(warm)
 
     @QtCore.Slot(int, int, object, str)
+    @timed_stage
     def _loaded(self, generation: int, index: int, data, error: str) -> None:
         if self._closed or generation != self._generation or not self._editor_matches():
             return
@@ -1610,6 +1658,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         pane.label.setText(f"Frame {self._frame_numbers_by_index[pane.frame_index]} · {len(cells)} objects · {linked} reviewed · {categorized} categorized")
         pane.label.setToolTip(str(self.paths[pane.frame_index]))
 
+    @timed_stage
     def refresh_cells(self) -> None:
         if not self._closed and self._editor_matches():
             self._review_color_palette = None
@@ -1626,6 +1675,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         return review_color(cell, frame_index=frame, first_frame_index=first,
                             palette=self._review_color_palette)
 
+    @timed_stage
     def refresh_selection(self):
         """Pending picks change only feedback, never scientific tube meshes."""
         if self._closed or not self._editor_matches():
@@ -1649,6 +1699,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.refresh_selection()
 
     def select_cell(self, frame: int, index: int, *, remove=False) -> None:
+        record_event("review_pick", frame_index=frame, cell_index=index, remove=remove)
         if not self._editor_matches():
             return
         cells = self.review_cells.get(frame, [])
@@ -1939,6 +1990,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 event.ignore()
                 return
             self._closed = True
+            if hasattr(self, "_diagnostic_timer"):
+                self._diagnostic_timer.stop()
             self._shared_refresh_timer.stop()
             self._playback_timer.stop()
             self._seek_timer.stop()

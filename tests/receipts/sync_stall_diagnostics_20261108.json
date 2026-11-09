@@ -1,0 +1,65 @@
+{
+  "status": "installed",
+  "baseline": "9ea61a3",
+  "purpose": "Locate the reported highlighted synchronized-view rotation stall; no root-cause claim yet",
+  "instrumentation": [
+    "User picks and division navigation with frame and identity",
+    "Selection cache hits/misses, mesh rebuilds, layer reorders",
+    "Separate geometry calculation, mesh publication and center style publication timings",
+    "Camera synchronization, frame publication and selection refresh timings",
+    "Draw callback duration and subsequent frame swap delay, with matching canvas identifiers",
+    "Two-second visible-review snapshots: frame paths, selected indices, layer IDs, vertex and face counts, visibility and pending reads",
+    "Four-second native faulthandler watchdog, one Python stack dump per stall and at most 20 stall episodes per session; recovery duration in JSON log"
+  ],
+  "bounds": {
+    "aggregation_seconds": 2,
+    "slow_stage_seconds": 0.25,
+    "watchdog_seconds": 4,
+    "watchdog_max_incidents": 20,
+    "normal_log_bytes": 2097152,
+    "backup_count": 1
+  },
+  "checks": [
+    {
+      "name": "diagnostics and real native GIL-holding stall",
+      "passed": 9,
+      "seconds": 11.51
+    },
+    {
+      "name": "sync integration and model reuse",
+      "passed": 2,
+      "seconds": 50.53
+    },
+    {
+      "name": "final stage instrumentation",
+      "passed": 2,
+      "seconds": 9.44
+    }
+  ],
+  "stall_evidence": [
+    {
+      "path": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_sync_logging_20261108/verified_native_stall_stack.log",
+      "sha256": "dc506d1f9bdfa3b42f16f0415d98f0f783e8ef33c6042513226da9a315879527"
+    }
+  ],
+  "compile_seconds": 142.9176788330078,
+  "candidate_validation_seconds": 20.317922353744507,
+  "install": {
+    "status": "completed",
+    "wall_seconds": 19.357560666998324
+  },
+  "install_receipts": [
+    "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261108_sync_logging_local_install_57db756c/install_receipt.json"
+  ],
+  "limitations": [
+    "Python stacks identify the calling path; they do not provide native C driver stacks",
+    "Draw and swap timings are CPU-side observations, not GPU timer queries",
+    "Logs aggregate frequent calls; a stall is evidence of a blocked or busy GUI, not proof of a specific bug",
+    "User must reproduce in the new process to identify the original root cause"
+  ],
+  "cleanup": {
+    "candidate_removed": true,
+    "cpp_tmp": "534 MiB unique historical evidence preserved"
+  },
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_sync_logging_20261108"
+}

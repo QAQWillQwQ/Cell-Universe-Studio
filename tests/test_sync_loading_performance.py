@@ -41,6 +41,20 @@ class SyncLoadingTests(unittest.TestCase):
         self.window.show_range(1)
         self.assertEqual([p.frame_index for p in self.window.panes], [1, 2])
 
+    def test_diagnostic_snapshot_and_selection_instrumentation_preserve_layers(self):
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        self.window.show()
+        self.window.annotation_mode.setChecked(True)
+        self.window.select_cell(0, 0)
+        images = [pane.image for pane in self.window.panes]
+        with patch('celluniverse_napari_app.editor.synced_review.record_event') as logged:
+            self.window._log_performance_state()
+        self.assertEqual(logged.call_args.args[0], 'sync_review_performance_state')
+        self.assertEqual(len(logged.call_args.kwargs['panes']), 2)
+        for pane, image in zip(self.window.panes, images):
+            self.assertIs(pane.image, image)
+        self.assertEqual(self.window.selected_objects(), [(0, 0)])
+
     def test_each_pane_keeps_its_image_and_publishes_cells_once_per_seek(self):
         for count in (2, 4):
             self.window = SynchronizedReviewWindow(self.owner, count)
