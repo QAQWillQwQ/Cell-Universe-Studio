@@ -1,0 +1,41 @@
+{
+  "status": "verified_candidate_waiting_for_user_to_close_studio",
+  "baseline": "617e2d7",
+  "features": [
+    "Independent native glass dialog with measured lineage cards and zoom/pan",
+    "Explicit GT node and parent IDs honored independently of manual confirmation",
+    "Division selection opens two synchronized mother and daughter frames, including gaps; highlights selected ellipsoid outlines",
+    "Resolve current records again on click and reject ambiguous or missing events"
+  ],
+  "tests": {
+    "related_passed": 12,
+    "seconds": 84.7,
+    "layout_followup_passed": 4,
+    "layout_seconds": 0.97,
+    "final_model_passed": 5,
+    "final_model_seconds": 1.19
+  },
+  "pos3": {
+    "source": "C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos3/\ud83c\udf9e\ufe0ff1~80\u2705pos3_Lineage_11082026.2206.csv",
+    "sha256": "fd2014601acc9234101b89cdf0e44bbd7cb3d3a65bf0292d3867b247a9002413",
+    "frame_records": 1554,
+    "frames": 80,
+    "cell_identities": 132,
+    "division_events": 50,
+    "warnings": [],
+    "event_errors": []
+  },
+  "compile_seconds": 47.8708279132843,
+  "candidate_validation_seconds": 18.09560799598694,
+  "build_seconds": 71.44478011131287,
+  "candidate": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261108_lineage_tree_final/dist/Cell Universe Studio.app",
+  "limitations": [
+    "No live macOS optical or GPU interaction acceptance; layout preview is offscreen",
+    "Superseded first candidate self test crashed during shutdown; final candidate checks passed"
+  ],
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_lineage_tree_20261108",
+  "cleanup": {
+    "superseded_source_archive": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261108_lineage_tree_superseded_source.zip",
+    "cpp_tmp": "534 MiB historical evidence preserved"
+  }
+}

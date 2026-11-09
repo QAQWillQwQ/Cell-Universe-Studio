@@ -6373,6 +6373,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_fullscreen_button.setAccessibleName("Full screen 3D view")
         self.workspace_fullscreen_button.setProperty("toolAccent", "#34D399")
         self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
+        self.lineage_tree_button = QtWidgets.QToolButton(self.viewer_host)
+        from .lineage_tree import lineage_icon
+        self.lineage_tree_button.setIcon(lineage_icon())
+        self.lineage_tree_button.setIconSize(QtCore.QSize(22, 22))
+        self.lineage_tree_button.setFixedSize(30, 30)
+        self.lineage_tree_button.setToolTip("Open GT lineage tree")
+        self.lineage_tree_button.setAccessibleName("Open GT lineage tree")
+        self.lineage_tree_button.setProperty("toolAccent", "#40D9D0")
+        self.lineage_tree_button.clicked.connect(self.open_lineage_tree)
         self.workspace_new_viewer_button = NewViewerToolButton(self.viewer_host)
         self.workspace_new_viewer_button.setObjectName("WorkspaceNewViewerButton")
         self.workspace_new_viewer_button.setFixedSize(30, 30)
@@ -6488,6 +6497,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.diagnostic_mode_button,
             self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
+            self.lineage_tree_button,
             self.workspace_new_viewer_button,
             self.dataset_display_toggle_button,
             self.voxel_advanced_section.toggle_button,
@@ -6512,6 +6522,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.cell_view_tools.history_button,
             self.workspace_napari_tools_button,
             self.workspace_fullscreen_button,
+            self.lineage_tree_button,
             self.workspace_new_viewer_button,
             self.dataset_display_toggle_button,
         )
@@ -9224,6 +9235,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
+
+    def open_lineage_tree(self):
+        owner = getattr(self, "_review_session_owner", self)
+        if owner is not self:
+            owner.open_lineage_tree()
+            return
+        from .lineage_tree import LineageTreeWindow
+        window = getattr(self, "_lineage_tree_window", None)
+        if window is None:
+            window = LineageTreeWindow(self)
+            self._lineage_tree_window = window
+            window.destroyed.connect(lambda: setattr(self, "_lineage_tree_window", None))
+        else:
+            window.rebuild()
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     def open_synced_review(self, pane_count: int) -> None:
         if not self.volume_paths or self._sequence_store is None:

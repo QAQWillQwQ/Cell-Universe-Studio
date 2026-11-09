@@ -1429,7 +1429,28 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.frame_input.set_current_index(start)
         self._seek_timer.start()
 
-    def show_range(self, start: int) -> None:
+    def show_lineage_event(self, mother, daughters):
+        frames = [mother[0], daughters[0][0]]
+        if self.pane_count != 2 or any(frame not in self.sequence_indices for frame in frames):
+            raise ValueError("The event frames are not available in this TIFF sequence.")
+        if any(frame != frames[1] for frame, _ in daughters):
+            raise ValueError("Daughters must share one frame for two-view navigation.")
+        self._playback_timer.stop()
+        self.play_button.set_playback_state("play")
+        self.annotation_mode.setChecked(True)
+        self.show_range(self.sequence_indices.index(frames[0]), frame_indices=frames)
+        if [pane.frame_index for pane in self.panes] != frames:
+            raise ValueError("Finish pending edits before navigating to this division.")
+        self.annotation_selection = [mother, *daughters]
+        self.refresh_selection()
+        cells = [self.review_cells[frame][index] for frame, index in self.annotation_selection]
+        scale = np.asarray(self.editor._layer_scale())
+        center = np.mean([[cell.z, cell.y, cell.x] for cell in cells], axis=0) * scale
+        for pane in self.panes:
+            pane.viewer.camera.center = tuple(center)
+        self.status.setText("Recorded division: mother on the left, daughters on the right. Timeline navigation returns to adjacent frames.")
+
+    def show_range(self, start: int, *, frame_indices=None) -> None:
         if self._closed or not self._editor_matches():
             return
         self._seek_timer.stop()
@@ -1463,17 +1484,18 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         for job in self._jobs:
             job.cancel()
         self._jobs.clear()
+        visible_indices = list(frame_indices) if frame_indices is not None else self.sequence_indices[start:start + len(self.panes)]
         existing = {pane._image_frame_index: pane.image.data for pane in self.panes if pane.image is not None}
         self.clear_selection(refresh=False)
         with self.camera_sync.paused():
             for offset, pane in enumerate(self.panes):
                 position = start + offset
                 camera = self.camera_sync.state(pane.viewer)
-                if position >= len(self.sequence_indices):
+                if offset >= len(visible_indices):
                     pane.prepare_frame(None, "No frame available")
                     self.camera_sync.restore(pane.viewer, camera)
                     continue
-                index = self.sequence_indices[position]
+                index = visible_indices[offset]
                 cached = existing.get(index)
                 if cached is None:
                     cached = self.store.peek(index)

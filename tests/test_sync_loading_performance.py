@@ -33,6 +33,14 @@ class SyncLoadingTests(unittest.TestCase):
             InitialStateBuilder.open_synced_review(self.owner, 2)
         opened.assert_called_once()
 
+    def test_lineage_event_can_show_nonadjacent_frames_without_relinking(self):
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        self.window.show_lineage_event((0, 0), [(3, 0)])
+        self.assertEqual([p.frame_index for p in self.window.panes], [0, 3])
+        self.assertEqual(self.window.selected_objects(), [(0, 0), (3, 0)])
+        self.window.show_range(1)
+        self.assertEqual([p.frame_index for p in self.window.panes], [1, 2])
+
     def test_each_pane_keeps_its_image_and_publishes_cells_once_per_seek(self):
         for count in (2, 4):
             self.window = SynchronizedReviewWindow(self.owner, count)
