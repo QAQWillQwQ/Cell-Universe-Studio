@@ -20,12 +20,15 @@ def lineage_icon():
 
 
 def lineage_tracks(grouped):
+    from ..annotations.annotation_metadata import is_abnormal_spheroid
     tracks = {}
     for frame, cells in sorted(grouped.items()):
         for index, cell in enumerate(cells):
             key = str(cell.source_node_id) if cell.source_node_id else (str(cell.name) if cell.manual_lineage_linked else f'@{frame}:{index}')
-            track = tracks.setdefault(key, dict(name=cell.name, records=[], parents=set()))
+            track = tracks.setdefault(key, dict(name=cell.name, records=[], parents=set(), abnormal_records=[]))
             track['records'].append((frame, index))
+            if is_abnormal_spheroid(cell):
+                track['abnormal_records'].append((frame, index))
             if cell.source_parent_id and cell.source_parent_id != key:
                 track['parents'].add(str(cell.source_parent_id))
     children = defaultdict(list)
@@ -43,6 +46,9 @@ def lineage_tracks(grouped):
                 warnings.append(f'{track["name"]}: overlapping parent and child records')
             else:
                 children[parent].append(key)
+    for parent, kids in children.items():
+        if len(kids) > 2:
+            warnings.append(f"{tracks[parent]['name']}: {len(kids)} recorded children; review GT relationships")
     return tracks, dict(children), warnings
 
 
@@ -53,6 +59,8 @@ def division_selection(tracks, children, key):
     kids = children.get(key, [])
     if len(kids) < 2:
         raise ValueError('This cell has no recorded division in the loaded GT. No relationship was inferred.')
+    if len(kids) != 2:
+        raise ValueError(f'{len(kids)} children are recorded; this is not a binary division. Review GT relationships.')
     frames = {min(f for f, _ in tracks[k]['records']) for k in kids}
     if len(frames) != 1:
         raise ValueError('The daughter tracks begin in different frames. This event cannot be shown faithfully in two views.')
@@ -209,25 +217,25 @@ class LineageTreeWindow(QtWidgets.QDialog):
         roots = [key for key in self.tracks if key not in parents]
         # Separate founder sectors; reserve arc length for their descendants.
         leaves = {}
-        def count_leaves(key):
-            leaves[key] = sum(count_leaves(k) for k in self.children.get(key, [])) or 1
+        def count_leaves(key, depth=0):
+            # Shallow terminal tracks need a wider angular slot than deep
+            # leaves to keep their labels readable on a smaller circle.
+            leaves[key] = sum(count_leaves(k, depth + 1) for k in self.children.get(key, [])) or 1 / (130. + depth * 100.)
             return leaves[key]
         for root in roots:
             count_leaves(root)
-        total = sum(leaves[root] for root in roots) or 1
+        families = [key for key in roots if self.children.get(key)]
+        isolated = [key for key in roots if not self.children.get(key)]
+        total = sum(leaves[root] for root in families) or 1
         positions = {}
-        root_radius = 60.
-        first_frame = min((r[0] for t in self.tracks.values() for r in t["records"]), default=0)
-        last_frame = max((r[0] for t in self.tracks.values() for r in t["records"]), default=1)
-        def frame_radius(frame):
-            return root_radius + 600 * (frame - first_frame) / max(1, last_frame - first_frame)
-        starts = {}
+        self.node_depths = {}
         palette = ['#40d9d0', '#c58af9', '#efc765', '#65ce91', '#f58fa7']
         def place(key, lo, hi, depth, color):
             angle = (lo + hi) / 2
-            radius = frame_radius(self.tracks[key]["records"][-1][0])
-            start_radius = frame_radius(self.tracks[key]["records"][0][0])
-            starts[key] = (start_radius * math.cos(angle), start_radius * math.sin(angle))
+            # Topological generations, not track duration or a shared leaf
+            # rim. A short lived leaf stops beside its sibling's generation.
+            radius = 130. + depth * 100.
+            self.node_depths[key] = depth
             positions[key] = (radius * math.cos(angle), radius * math.sin(angle), color, angle, radius)
             cursor = lo
             for child in self.children.get(key, []):
@@ -235,62 +243,90 @@ class LineageTreeWindow(QtWidgets.QDialog):
                 place(child, cursor, end, depth + 1, color)
                 cursor = end
         cursor = -math.pi / 2
-        for index, root in enumerate(roots):
+        for root in families:
             end = cursor + math.tau * leaves[root] / total
-            place(root, cursor + .025, end - .025, 0, palette[index % len(palette)])
+            gap = min(.04, (end - cursor) / 8)
+            place(root, cursor + gap, end - gap, 0, palette[roots.index(root) % len(palette)])
             cursor = end
-        outer = max((p[4] for p in positions.values()), default=300)
-        for radius in range(int(root_radius), int(outer) + 1, 115):
-            self.scene.addEllipse(-radius, -radius, radius * 2, radius * 2,
-                                  QtGui.QPen(QtGui.QColor(150, 185, 210, 35), 1))
-        for parent, kids in self.children.items():
-            px, py, color, _, _ = positions[parent]
-            for child in kids:
-                cx, cy = starts[child]
-                self.scene.addLine(px, py, cx, cy, QtGui.QPen(QtGui.QColor(color), 2.5))
+        isolated_radius = max((p[4] for p in positions.values()), default=130) + 130
+        # No relation is implied by this separate ring of clickable records.
+        for number, key in enumerate(isolated):
+            angle = -math.pi / 2 + math.tau * number / len(isolated)
+            color = '#f58fa7' if self.tracks[key]['abnormal_records'] else '#91a9ba'
+            positions[key] = (isolated_radius * math.cos(angle), isolated_radius * math.sin(angle),
+                              color, angle, isolated_radius)
+        self.isolated_keys = set(isolated)
         from .initial_state_tool import _frame_number_from_path
-        for key, (cx, cy, color, _, _) in positions.items():
-            sx, sy = starts[key]
-            self.scene.addLine(sx, sy, cx, cy, QtGui.QPen(QtGui.QColor(color), 2.5))
-        self.label_rects = []
-        self.display_labels = {}
-        font = QtGui.QFont(self.font()); font.setPixelSize(20)
+        self.display_labels = {key: f'{"?" if track["abnormal_records"] else "C"}{number}'
+                               for number, (key, track) in enumerate(self.tracks.items(), 1)}
+        font = QtGui.QFont(self.font()); font.setPixelSize(26)
         metrics = QtGui.QFontMetricsF(font)
-        # Compact display keys keep the complete circular overview legible.
-        # They do not replace CSV identities: full names remain in tooltips
-        # and the detail line, and selections always carry the original key.
-        for number, key in enumerate(self.tracks, 1):
-            self.display_labels[key] = f'C{number}'
-        for key in sorted(positions, key=lambda k: positions[k][4]):
-            cx, cy, color, angle, radius = positions[key]
+        # Expand the graph itself, never detach labels from their nodes. This
+        # also separates short lived intermediate tracks from their mothers.
+        scale = 1.
+        while True:
+            rects = {key: QtCore.QRectF(cx * scale - (metrics.horizontalAdvance(self.display_labels[key]) + 14) / 2,
+                                       cy * scale - 19, metrics.horizontalAdvance(self.display_labels[key]) + 14, 38)
+                     for key, (cx, cy, *_rest) in positions.items()}
+            values = list(rects.values())
+            if all(not rect.adjusted(-4, -4, 4, 4).intersects(other)
+                   for i, rect in enumerate(values) for other in values[i + 1:]):
+                break
+            scale *= 1.15
+        self.label_rects = list(rects.values())
+        self.node_rects = rects
+        self.relationship_items = []
+        def boundary(rect, toward):
+            center = rect.center()
+            dx, dy = toward.x() - center.x(), toward.y() - center.y()
+            factor = 1 / max(abs(dx) / (rect.width() / 2 + 4), abs(dy) / (rect.height() / 2 + 4), 1e-9)
+            return center + QtCore.QPointF(dx * factor, dy * factor)
+        for parent, kids in self.children.items():
+            color = QtGui.QColor(positions[parent][2])
+            for child in kids:
+                parent_angle = positions[parent][3]
+                child_angle = positions[child][3]
+                bend_radius = positions[parent][4] * scale + max(rects[parent].width(), rects[parent].height()) / 2 + 12
+                bend = QtCore.QPointF(bend_radius * math.cos(parent_angle), bend_radius * math.sin(parent_angle))
+                radial = QtCore.QPointF(bend_radius * math.cos(child_angle), bend_radius * math.sin(child_angle))
+                start = boundary(rects[parent], bend)
+                end = boundary(rects[child], radial)
+                path = QtGui.QPainterPath(start)
+                path.lineTo(bend)
+                path.arcTo(QtCore.QRectF(-bend_radius, -bend_radius, 2 * bend_radius, 2 * bend_radius),
+                           -math.degrees(parent_angle), -math.degrees(child_angle - parent_angle))
+                path.lineTo(end)
+                line = self.scene.addPath(path, QtGui.QPen(color, 2.5))
+                line.setZValue(-1)
+                line.setData(1, 'relationship'); line.setData(2, (parent, child))
+                line.setToolTip(f'{self.display_labels[parent]} → {self.display_labels[child]}')
+                self.relationship_items.append(line)
+                angle = child_angle
+                back = end - QtCore.QPointF(10 * math.cos(angle), 10 * math.sin(angle))
+                side = QtCore.QPointF(-4 * math.sin(angle), 4 * math.cos(angle))
+                arrow = self.scene.addPolygon(QtGui.QPolygonF([end, back + side, back - side]),
+                                             QtGui.QPen(QtCore.Qt.NoPen), QtGui.QBrush(color))
+                arrow.setZValue(-1)
+        self.cards = {}
+        for key, rect in rects.items():
             track = self.tracks[key]
+            color = positions[key][2]
             label_text = self.display_labels[key]
-            width, height = metrics.horizontalAdvance(label_text) + 14, 30
-            # Keep nodes fixed on their branches. Move only the label and draw
-            # a leader to its own node whenever more space is required.
-            rect = None
-            for distance in range(18, 2000, 12):
-                for tangent in (0, 24, -24, 48, -48, 72, -72):
-                    x = cx + distance * math.cos(angle) - tangent * math.sin(angle)
-                    y = cy + distance * math.sin(angle) + tangent * math.cos(angle)
-                    candidate = QtCore.QRectF(x - width / 2, y - height / 2, width, height)
-                    if not any(candidate.adjusted(-5, -5, 5, 5).intersects(other) for other in self.label_rects):
-                        rect = candidate
-                        break
-                if rect is not None:
-                    break
-            self.label_rects.append(rect)
-            leader = self.scene.addLine(cx, cy, rect.center().x(), rect.center().y(),
-                                       QtGui.QPen(QtGui.QColor(color), 1))
-            leader.setZValue(-.5)
-            self.scene.addEllipse(cx - 4, cy - 4, 8, 8, QtGui.QPen(QtGui.QColor(color)), QtGui.QBrush(QtGui.QColor(color)))
             shape = QtGui.QPainterPath(); shape.addRoundedRect(rect, 4, 4)
             card = self.scene.addPath(shape, QtGui.QPen(QtGui.QColor(color), 1.5), QtGui.QBrush(QtGui.QColor('#13202d')))
+            card.setZValue(1)
             card.setFlag(QtWidgets.QGraphicsItem.ItemIsSelectable); card.setData(0, key)
+            self.cards[key] = card
             first, last = track['records'][0][0], track['records'][-1][0]
             first = _frame_number_from_path(self.paths[first], first)
             last = _frame_number_from_path(self.paths[last], last)
-            card.setToolTip(f'{label_text}: {track["name"]}\nFrames {first}–{last} · {len(track["records"])} records')
+            tip = f'{label_text}: {track["name"]}\nFrames {first}–{last} · {len(track["records"])} records'
+            if track['abnormal_records']:
+                frames = sorted({_frame_number_from_path(self.paths[f], f) for f, _ in track['abnormal_records']})
+                tip += '\n? Abnormal/Unknown spheroid annotation in frames: ' + ', '.join(map(str, frames))
+            kids = self.children.get(key, [])
+            tip += '\nRecorded children: ' + (', '.join(self.display_labels[k] for k in kids) or 'none')
+            card.setToolTip(tip)
             label = QtWidgets.QGraphicsSimpleTextItem(label_text, card)
             label.setFont(font); label.setBrush(QtGui.QColor('#f5f8fc'))
             label.setPos(rect.x() + 7, rect.y() + 2)
@@ -298,8 +334,8 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.scene.setSceneRect(self.scene.itemsBoundingRect().adjusted(-32, -32, 32, 32))
         self.scene.blockSignals(False)
         sources = ', '.join(p.name for p in self.owner._gallery_csv_sources)
-        self.caption.setText(f'{sources or "No imported GT CSV"}\n{len(self.tracks)} cell tracks · {sum(len(v) >= 2 for v in self.children.values())} recorded divisions. Time grows outward; families occupy separate sectors. C labels are display keys; hover for full CSV names and frame ranges.')
-        self.status.setText('; '.join(warnings) if warnings else 'Click a division to view mother and daughters. Pinch or scroll to zoom; drag anywhere to pan.')
+        self.caption.setText(f'{sources or "No imported GT CSV"}\n{len(self.tracks)} cell tracks · {sum(len(v) == 2 for v in self.children.values())} recorded divisions. Radial relationship levels, not a time scale. Arrows: parent → child. Outer ring: unconnected tracks. ?: Abnormal/Unknown annotation; hover for frames.')
+        self.status.setText('; '.join(warnings) if warnings else 'Click a division for mother and daughters; other tracks jump to their nearest recorded frame. Pinch or scroll to zoom; drag to pan.')
         QtCore.QTimer.singleShot(0, self.fit)
 
     def activate_selected(self):
@@ -312,9 +348,21 @@ class LineageTreeWindow(QtWidgets.QDialog):
         key = items[0].data(0)
         self.status.setText(f'{self.display_labels.get(key, key)}: {self.tracks[key]["name"]}')
         # Re-resolve the identity against current edits; scene row indices can be stale.
+        self.owner._store_sequence_editable_cells()
         tracks, children, _ = lineage_tracks(self.owner._sequence_editable_cells_by_index)
         try:
-            mother, daughters = division_selection(tracks, children, items[0].data(0))
+            if key not in tracks:
+                raise ValueError('This track was removed. Refresh the tree.')
+            has_division = len(children.get(key, [])) >= 2 or any(key in kids and len(kids) >= 2 for kids in children.values())
+            if not has_division:
+                current = getattr(self.owner, 'current_volume_index', 0)
+                frame, index = min(tracks[key]['records'], key=lambda r: (abs(r[0] - current), r[0]))
+                if sum(f == frame for f, _ in tracks[key]['records']) != 1:
+                    raise ValueError('Duplicate identity records exist in the selected frame; resolve them first.')
+                self.owner.show_lineage_record(frame, index)
+                self.status.setText(f'{self.display_labels[key]}: {tracks[key]["name"]} · Jumped to recorded object; no division was inferred.')
+                return
+            mother, daughters = division_selection(tracks, children, key)
             self.owner.open_synced_review(2)
             review = self.owner._synced_review_window
             if review is not None:

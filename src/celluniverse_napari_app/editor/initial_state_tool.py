@@ -9233,6 +9233,46 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.raise_()
         dialog.activateWindow()
 
+    def show_lineage_record(self, frame, index):
+        """Navigate one recorded GT object, including tracks without divisions."""
+        self._store_sequence_editable_cells()
+        cells = self._sequence_editable_cells_by_index.get(frame, [])
+        if not (0 <= frame < len(self.volume_paths) and 0 <= index < len(cells)):
+            raise ValueError("The selected GT record is no longer available. Refresh the tree.")
+        cell = cells[index]
+        identity = (cell.source_node_id, cell.name)
+        if frame == self.current_volume_index and not self._editing_annotations():
+            self._switch_editing_source("annotations")
+        self._stop_sequence_playback()
+        self._pending_lineage_record = (self._sequence_store, tuple(self.volume_paths), frame, index, identity)
+        self.set_sequence_index(frame)
+        if self.current_volume_index != frame:
+            self._pending_lineage_record = None
+            raise ValueError("Frame navigation was cancelled; the object was not selected.")
+        self._apply_pending_lineage_record()
+        self.window().raise_()
+        self.window().activateWindow()
+
+    def _apply_pending_lineage_record(self):
+        pending = getattr(self, "_pending_lineage_record", None)
+        if pending is None:
+            return
+        store, paths, frame, index, identity = pending
+        if store is not self._sequence_store or paths != tuple(self.volume_paths) or frame != self.current_volume_index:
+            self._pending_lineage_record = None
+            return
+        if self._loaded_volume_index != frame:
+            return  # Complete only after the asynchronous TIFF load is accepted.
+        self._pending_lineage_record = None
+        if not (0 <= index < len(self.cells)):
+            return
+        cell = self.cells[index]
+        if (cell.source_node_id, cell.name) != identity:
+            return  # Edits during loading must never select a different object.
+        self._select_existing_cell(index)
+        if self.napari_viewer is not None:
+            self.napari_viewer.camera.center = tuple(np.asarray((cell.z, cell.y, cell.x)) * self._layer_scale())
+
     def open_lineage_tree(self):
         owner = getattr(self, "_review_session_owner", self)
         if owner is not self:
@@ -11321,6 +11361,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         ):
             self._sequence_preview_waiting_index = None
             self.sequence_play_timer.start()
+        self._apply_pending_lineage_record()
 
     def _restore_loaded_sequence_index(self) -> None:
         if not self.volume_paths:

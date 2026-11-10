@@ -3,7 +3,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from PyQt5 import QtWidgets
+from PyQt5 import QtWidgets, QtGui
 from celluniverse_napari_app.editor.lineage_tree import lineage_tracks, division_selection, LineageTreeWindow
 
 
@@ -84,3 +84,86 @@ def test_radial_overview_uses_all_quadrants_without_label_collisions():
     assert len(set(window.display_labels.values())) == len(window.tracks)
     assert 20 * window.view.transform().m11() >= 10
     window.close(); owner.close()
+
+
+def test_isolated_abnormal_track_can_jump_without_inventing_division():
+    from unittest.mock import Mock
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    owner = QtWidgets.QWidget()
+    abnormal = cell('lone')
+    abnormal.cell_labels = ['Abnormal Spheroid']
+    owner._sequence_editable_cells_by_index = {0: [cell('lone')], 3: [abnormal]}
+    owner.volume_paths = [Path(f'f{i+1}.tif') for i in range(4)]
+    owner.current_volume_index = 2
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    owner.show_lineage_record = Mock()
+    window = LineageTreeWindow(owner)
+    assert window.display_labels['lone'] == '?1'
+    assert 'frames: 4' in window.cards['lone'].toolTip()
+    window.cards['lone'].setSelected(True)
+    owner.show_lineage_record.assert_called_once_with(3, 0)
+    assert not window.relationship_items
+    window.close(); owner.close()
+
+
+def test_consecutive_divisions_have_distinct_nodes_and_only_saved_edges():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    owner = QtWidgets.QWidget()
+    owner._sequence_editable_cells_by_index = {
+        0: [cell('C6')], 1: [cell('C13', 'C6'), cell('C14', 'C6')],
+        2: [cell('C15', 'C14'), cell('C16', 'C14')]}
+    owner.volume_paths = [Path(f'f{i+1}.tif') for i in range(3)]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    window = LineageTreeWindow(owner)
+    edges = [i.data(2) for i in window.relationship_items]
+    assert set(edges) == {('C6','C13'), ('C6','C14'), ('C14','C15'), ('C14','C16')}
+    assert len(edges) == len(set(edges))
+    assert window.node_depths['C13'] == window.node_depths['C14'] == 1
+    assert window.node_depths['C15'] == window.node_depths['C16'] == 2
+    import math
+    radius = lambda key: math.hypot(window.node_rects[key].center().x(), window.node_rects[key].center().y())
+    assert math.isclose(radius('C13'), radius('C14'))
+    assert radius('C13') < radius('C15')
+    # Every visible line is a saved relationship, never a label leader.
+    assert sum(i.data(1) == 'relationship' for i in window.scene.items()) == 4
+    for edge in window.relationship_items:
+        endpoints = edge.data(2)
+        for key, rect in window.node_rects.items():
+            if key not in endpoints:
+                stroker = QtGui.QPainterPathStroker(); stroker.setWidth(2.5)
+                assert not stroker.createStroke(edge.path()).intersects(rect)
+    for key, rect in window.node_rects.items():
+        assert window.cards[key].boundingRect().contains(rect.center())
+    window.close(); owner.close()
+
+
+def test_three_recorded_children_are_preserved_and_flagged_not_silently_repaired():
+    tracks, children, warnings = lineage_tracks({0:[cell('M')], 1:[cell('A','M'),cell('B','M'),cell('C','M')]})
+    assert len(children['M']) == 3
+    assert any('3 recorded children' in w for w in warnings)
+    with pytest.raises(ValueError, match='not a binary division'):
+        division_selection(tracks, children, 'M')
+
+
+def test_pending_single_record_waits_for_frame_and_rechecks_identity():
+    from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
+    from unittest.mock import Mock
+    store = object()
+    c = cell('target'); c.z, c.y, c.x = 1, 2, 3
+    owner = SimpleNamespace(_sequence_store=store, volume_paths=['f1','f2'],
+        current_volume_index=1, _loaded_volume_index=0, cells=[c], napari_viewer=None,
+        _select_existing_cell=Mock())
+    pending = (store, ('f1','f2'), 1, 0, ('target','target'))
+    owner._pending_lineage_record = pending
+    InitialStateBuilder._apply_pending_lineage_record(owner)
+    owner._select_existing_cell.assert_not_called()
+    owner._loaded_volume_index = 1
+    InitialStateBuilder._apply_pending_lineage_record(owner)
+    owner._select_existing_cell.assert_called_once_with(0)
+    owner._select_existing_cell.reset_mock()
+    owner._pending_lineage_record = pending
+    owner.cells = [cell('different')]
+    InitialStateBuilder._apply_pending_lineage_record(owner)
+    owner._select_existing_cell.assert_not_called()

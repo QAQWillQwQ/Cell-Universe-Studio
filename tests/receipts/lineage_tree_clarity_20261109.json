@@ -1,0 +1,152 @@
+{
+  "status": "installed_verified",
+  "baseline": "a74d836",
+  "tests": {
+    "passed": 12,
+    "final_run_seconds": 1.66,
+    "all_focused_runs_seconds": 7.8
+  },
+  "csv_audit": {
+    "edge_label_collisions": [],
+    "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_tree_clarity_20261109/🎞️f1~80✅pos3_Lineage_11092026.2032.csv",
+    "sha256": "d5828afb05da3a4e248b7be87240a4a440f96d042b635be0331f57ddb1170414",
+    "tracks": 125,
+    "records": 1560,
+    "edges": 102,
+    "abnormal_tracks": 3,
+    "selected": {
+      "C4": {
+        "identity": "pos3_prediction_cell_00007",
+        "frames": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "children": [
+          "C5",
+          "C6"
+        ]
+      },
+      "C5": {
+        "identity": "pos3_prediction_cell_00008",
+        "frames": [
+          5,
+          6
+        ],
+        "children": [
+          "C9"
+        ]
+      },
+      "C6": {
+        "identity": "pos3_prediction_cell_00009",
+        "frames": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "children": [
+          "C13",
+          "C14"
+        ]
+      },
+      "C13": {
+        "identity": "pos3_prediction_cell_00020",
+        "frames": [
+          17
+        ],
+        "children": []
+      },
+      "C14": {
+        "identity": "pos3_prediction_cell_00021",
+        "frames": [
+          17
+        ],
+        "children": [
+          "C15",
+          "C16"
+        ]
+      },
+      "C15": {
+        "identity": "pos3_prediction_cell_00022",
+        "frames": [
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ],
+        "children": [
+          "C25",
+          "C26"
+        ]
+      },
+      "C16": {
+        "identity": "pos3_prediction_cell_00023",
+        "frames": [
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ],
+        "children": [
+          "C27",
+          "C28"
+        ]
+      }
+    }
+  },
+  "changes": [
+    "Standalone tracks navigate nearest saved record and select after load with identity check.",
+    "Question mark labels denote tracks with Abnormal/Unknown metadata; tooltip specifies frames.",
+    "Radial relationship levels; siblings share one radius and terminal tracks stop at their own level. Detached tracks use a separate outer ring. Curved parent-child paths avoid unrelated labels; no label leaders.",
+    "Nonbinary relations are preserved and flagged, not repaired automatically."
+  ],
+  "limits": [
+    "Screenshot CSV 1848 was unavailable. Initial audit used 1920; final saved validation copy is 2032.",
+    "Qt offscreen visual and behavior tests; real macOS napari navigation still needs live confirmation."
+  ],
+  "build": {
+    "status": "completed",
+    "start_epoch": 1794285609.914637,
+    "end_epoch": 1794285723.282662,
+    "wall_seconds": 113.3680248260498,
+    "compile_seconds": 77.93276882171631,
+    "runtime_validation_seconds": 29.392471313476562
+  },
+  "installation": {
+    "status": "installed",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "mode": "local",
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261109_tree_generations_verified_install_01dc8974/install_receipt.json",
+    "live_gpu_navigation_verified": false
+  }
+}
