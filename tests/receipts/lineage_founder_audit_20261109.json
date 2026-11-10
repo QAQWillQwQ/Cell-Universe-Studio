@@ -1,0 +1,209 @@
+{
+  "status": "installed_verified",
+  "baseline": "e4bda58",
+  "source_audit": {
+    "source": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_tree_founders_20261109/🎞️f1~80✅pos3_Lineage_11092026.2043.csv",
+    "sha256": "1a3b7fb013280ff7cb1c4903476bbbb5c5b4a65992514204fdc5efda84f91083",
+    "records": 1561,
+    "tracks": 126,
+    "edges": 102,
+    "edge_label_collisions": [],
+    "first_frames": {
+      "1": 4,
+      "2": 4,
+      "3": 4,
+      "4": 4,
+      "5": 5
+    },
+    "caption": "🎞️f1~80✅pos3_Lineage_11092026.2043.csv\n126 cell tracks · 50 recorded divisions · Branching roots at first annotated frame: 2 · Later unconnected branches: 1. Saved family colors.",
+    "notice": "Earlier ancestry is not connected for C36 (f46). These are not confirmed new founder families. Dashed cards: later unconnected tracks. Outer ring: tracks without displayed connections. ?: Abnormal/Unknown annotation.",
+    "C3": {
+      "identity": "pos3_prediction_cell_00005",
+      "frames": [
+        1,
+        5
+      ],
+      "color": "#ff47e8"
+    },
+    "C36": {
+      "identity": "pos3_prediction_cell_00049_1",
+      "frames": [
+        46,
+        48
+      ],
+      "later_unconnected": true
+    }
+  },
+  "findings": [
+    "C3 spans frames 1-5 and C4 spans 1-4. Division selection intentionally uses the last mother observation.",
+    "C36 has no saved parent and its own lineageRoot. Historical CSVs already contain this disconnected component.",
+    "Tree ignored saved family colors. Rendering now uses stored root colors.",
+    "C30 frame45 is only an unconfirmed candidate continuation for C36 frame46; source GT unchanged.",
+    "The disk CSV has 126 tracks and 1561 frame records; screenshot125 reflects a different in-memory state. Import preserves all rows.",
+    "User saved2141 has125tracks/1560records, matching screenshot count. Relevant C3,C36,C61,C64,C65 identities and parent links match2043."
+  ],
+  "tests": {
+    "passed": 14,
+    "focused_run_seconds": 1.37,
+    "final_layout_tests": 4,
+    "final_layout_seconds": 1.27,
+    "initial_environment_setup_failed_seconds": 0.44,
+    "total_test_seconds": 12.48,
+    "connection_tests": 4,
+    "connection_seconds": 8.82,
+    "connection_collection_failed_seconds": 0.58,
+    "distinct_tests_passed": 16
+  },
+  "validation_scope": [
+    "Production CSV import and Qt offscreen layout",
+    "All 102 edges avoid unrelated labels",
+    "First/last record selection, dataset guard, saved colors and disconnected branch semantics"
+  ],
+  "limits": [
+    "Live macOS GPU navigation not verified",
+    "C30 to C36 continuation needs explicit confirmation; no GT connection inferred",
+    "Initial GUI self-test emitted its result then exited with SIGSEGV. Unchanged candidate runtime and GUI recheck both exited successfully; crash cause not established.",
+    "User did not confirm C30 to C36. User concern about C36 to C61 can now be reviewed at actual48 to49 boundary; biological correctness not independently established."
+  ],
+  "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_tree_founders_20261109/independent_csv_roots_audit.json",
+  "build": {
+    "status": "failed",
+    "start_epoch": 1794289034.856042,
+    "end_epoch": 1794289125.9860191,
+    "wall_seconds": 91.12997817993164,
+    "compile_seconds": 66.10920190811157,
+    "runtime_validation_seconds": 20.583333492279053
+  },
+  "recheck": {
+    "seconds": 15.896919375001744,
+    "passed": true
+  },
+  "latest_connection_audit": {
+    "pos3_prediction_cell_00049_1": {
+      "frames": [
+        46,
+        47,
+        48
+      ],
+      "parents": [
+        ""
+      ]
+    },
+    "pos3_extension_20261106_cell_00043": {
+      "frames": [
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57
+      ],
+      "parents": [
+        "pos3_prediction_cell_00049_1"
+      ]
+    },
+    "pos3_extension_20261106_cell_00047": {
+      "frames": [
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71
+      ],
+      "parents": [
+        "pos3_extension_20261106_cell_00043"
+      ]
+    },
+    "pos3_extension_20261106_cell_00048": {
+      "frames": [
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80
+      ],
+      "parents": [
+        "pos3_extension_20261106_cell_00043"
+      ]
+    }
+  },
+  "latest_csv": "🎞️f1~80✅pos3_Lineage_11092026.2141.csv",
+  "connection_navigation": "C36 selection shows48->49; C61 selection shows57->58; C61 Parent link shows48->49. No lineage edits.",
+  "latest_source_audit": {
+    "source": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_tree_founders_20261109/🎞️f1~80✅pos3_Lineage_11092026.2141.csv",
+    "sha256": "a72029e6b9f53e3c8438baa381fcd9719a5287ea6505b6d55982af503c6933b2",
+    "records": 1560,
+    "tracks": 125,
+    "edges": 102,
+    "edge_label_collisions": [],
+    "first_frames": {
+      "1": 4,
+      "2": 4,
+      "3": 4,
+      "4": 4,
+      "5": 5
+    },
+    "caption": "🎞️f1~80✅pos3_Lineage_11092026.2141.csv\n125 cell tracks · 50 recorded divisions · Branching roots at first annotated frame: 2 · Later unconnected branches: 1. Saved family colors.",
+    "notice": "Earlier ancestry is not connected for C36 (f46). These are not confirmed new founder families. Dashed cards: later unconnected tracks. Outer ring: tracks without displayed connections. ?: Abnormal/Unknown annotation.",
+    "C3": {
+      "identity": "pos3_prediction_cell_00005",
+      "frames": [
+        1,
+        5
+      ],
+      "color": "#ff47e8"
+    },
+    "C36": {
+      "identity": "pos3_prediction_cell_00049_1",
+      "frames": [
+        46,
+        48
+      ],
+      "later_unconnected": true
+    }
+  },
+  "final_build": {
+    "status": "completed",
+    "start_epoch": 1794289499.746793,
+    "end_epoch": 1794289567.9207659,
+    "wall_seconds": 68.17397284507751,
+    "compile_seconds": 48.051352739334106,
+    "runtime_validation_seconds": 15.300101041793823
+  },
+  "installation": {
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "mode": "local",
+    "runtime_status": "passed",
+    "gui_status": "passed"
+  }
+}

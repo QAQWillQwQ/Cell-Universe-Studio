@@ -38,6 +38,8 @@ class SyncLoadingTests(unittest.TestCase):
         self.window.show_lineage_event((0, 0), [(3, 0)])
         self.assertEqual([p.frame_index for p in self.window.panes], [0, 3])
         self.assertEqual(self.window.selected_objects(), [(0, 0), (3, 0)])
+        self.assertIn('Recorded link:', self.window.status.text())
+        self.assertNotIn('Recorded division:', self.window.status.text())
         self.window.show_range(1)
         self.assertEqual([p.frame_index for p in self.window.panes], [1, 2])
 

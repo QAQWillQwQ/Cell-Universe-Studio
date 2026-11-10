@@ -1478,6 +1478,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._seek_timer.start()
 
     def show_lineage_event(self, mother, daughters):
+        if len(daughters) not in (1, 2):
+            raise ValueError("Select one recorded link or a binary division.")
         record_event("review_division_navigation", mother=mother, daughters=daughters)
         frames = [mother[0], daughters[0][0]]
         if self.pane_count != 2 or any(frame not in self.sequence_indices for frame in frames):
@@ -1497,7 +1499,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         center = np.mean([[cell.z, cell.y, cell.x] for cell in cells], axis=0) * scale
         for pane in self.panes:
             pane.viewer.camera.center = tuple(center)
-        self.status.setText("Recorded division: mother on the left, daughters on the right. Timeline navigation returns to adjacent frames.")
+        relation = ("Recorded link: earlier object on the left, later object on the right."
+                    if len(daughters) == 1 else "Recorded division: mother on the left, daughters on the right.")
+        self.status.setText(relation + " Timeline navigation returns to adjacent frames.")
 
     def show_range(self, start: int, *, frame_indices=None) -> None:
         if self._closed or not self._editor_matches():

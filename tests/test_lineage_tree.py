@@ -167,3 +167,92 @@ def test_pending_single_record_waits_for_frame_and_rechecks_identity():
     owner.cells = [cell('different')]
     InitialStateBuilder._apply_pending_lineage_record(owner)
     owner._select_existing_cell.assert_not_called()
+
+
+def test_saved_family_colors_and_late_disconnected_branch_remain_honest():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    owner = QtWidgets.QWidget()
+    mother = cell('M'); mother.lineage_color_rgb = (1., 71 / 255, 232 / 255)
+    late = cell('late'); late.lineage_color_rgb = (1., 71 / 255, 194 / 255)
+    owner._sequence_editable_cells_by_index = {0: [mother], 1: [cell('M')],
+        2: [cell('A', 'M'), cell('B', 'M')], 45: [late],
+        48: [cell('L1', 'late'), cell('L2', 'late')]}
+    owner.volume_paths = [Path(f't{i+1:03}.tif') for i in range(49)]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    window = LineageTreeWindow(owner)
+    assert window.cards['M'].pen().color().name() == '#ff47e8'
+    assert window.cards['A'].pen().color().name() == '#ff47e8'
+    assert window.cards['late'].pen().color().name() == '#ff47c2'
+    assert window.late_roots == {'late'}
+    assert window.frame_ranges['M'] == (1, 2)
+    assert 'Branching roots at first annotated frame: 1' in window.caption.text()
+    assert 'Later unconnected branches: 1' in window.caption.text()
+    assert 'f46' in window.notice.text()
+    assert 'not confirmed new founder families' in window.notice.text()
+    assert all(edge.data(2) != ('M', 'late') for edge in window.relationship_items)
+    for card in window.cards.values():
+        for label in card.childItems():
+            assert card.boundingRect().contains(label.mapRectToParent(label.boundingRect()))
+    window.close(); owner.close()
+
+
+def test_first_frame_navigation_does_not_confuse_division_with_track_birth():
+    from unittest.mock import Mock
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    owner = QtWidgets.QWidget()
+    owner._sequence_editable_cells_by_index = {i: [cell('M')] for i in range(5)}
+    owner._sequence_editable_cells_by_index[5] = [cell('A', 'M'), cell('B', 'M')]
+    owner.volume_paths = [Path(f't{i+1:03}.tif') for i in range(6)]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    owner.open_synced_review = Mock(); owner._synced_review_window = Mock()
+    owner.show_lineage_record = Mock()
+    window = LineageTreeWindow(owner)
+    window.cards['M'].setSelected(True)
+    owner._synced_review_window.show_lineage_event.assert_called_once_with((4, 0), [(5, 0), (5, 1)])
+    assert 'Track frames 1–5' in window.status.text()
+    assert window.first_button.isEnabled()
+    window.first_button.click()
+    owner.show_lineage_record.assert_called_once_with(0, 0)
+    window.last_button.click()
+    assert owner.show_lineage_record.call_args.args == (4, 0)
+    owner._sequence_store = object()
+    window.first_button.click()
+    assert owner.show_lineage_record.call_count == 2
+    window.scene.clearSelection()
+    assert window.selected_key is None
+    assert not window.first_button.isEnabled()
+    window.close(); owner.close()
+
+
+def test_single_successor_and_parent_link_show_boundary_not_other_division():
+    from unittest.mock import Mock
+    import copy
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    owner = QtWidgets.QWidget()
+    grouped = {i: [cell('C36')] for i in range(45, 48)}
+    grouped.update({i: [cell('C61', 'C36')] for i in range(48, 57)})
+    grouped[57] = [cell('C64', 'C61'), cell('C65', 'C61')]
+    before = copy.deepcopy(grouped)
+    owner._sequence_editable_cells_by_index = grouped
+    owner.volume_paths = [Path(f't{i+1:03}.tif') for i in range(58)]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    owner.open_synced_review = Mock(); owner._synced_review_window = Mock()
+    owner.show_lineage_record = Mock()
+    window = LineageTreeWindow(owner)
+    window.cards['C36'].setSelected(True)
+    show = owner._synced_review_window.show_lineage_event
+    show.assert_called_once_with((47, 0), [(48, 0)])
+    assert 'Recorded link: 48 → 49' in window.status.text()
+    assert not window.parent_button.isEnabled()
+    window.scene.clearSelection()
+    window.cards['C61'].setSelected(True)
+    assert show.call_args.args == ((56, 0), [(57, 0), (57, 1)])
+    assert 'Recorded division: 57 → 58' in window.status.text()
+    window.parent_button.click()
+    assert show.call_args.args == ((47, 0), [(48, 0)])
+    assert 'Selected parent link: 48 → 49' in window.status.text()
+    assert grouped == before
+    window.close(); owner.close()
