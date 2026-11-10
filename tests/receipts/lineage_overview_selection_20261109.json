@@ -1,0 +1,122 @@
+{
+  "status": "installed_verified",
+  "baseline": "de680e1",
+  "layout": {
+    "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_lineage_overview_20261109/🎞️f1~80✅pos3_Lineage_11092026.2252.csv",
+    "sha256": "d784ebd88ca779fd944c3d599d05f23d4ace31ecd1f67832568285296ff1eee0",
+    "tracks": 127,
+    "records": 1561,
+    "visible_screen_points": 1561,
+    "overview_labels": 127,
+    "labelled_tracks": 127,
+    "label_collisions": 0,
+    "label_clicks_verified": 127,
+    "offset_node_click_verified": true,
+    "fit_scale": 0.03155000679963246,
+    "label_font_pixels": 12,
+    "wall_seconds": 1.2113783750028233,
+    "device_pixel_ratio": 2
+  },
+  "tests": {
+    "passed": 35,
+    "tree_navigation_and_mouse": {
+      "passed": 29,
+      "exit_code": 0,
+      "wall_seconds": 0.9324752909960807
+    },
+    "label_placement": {
+      "passed": 6,
+      "exit_code": 0,
+      "wall_seconds": 0.21387916700041387
+    },
+    "timing_note": "Final passing groups ran sequentially; earlier failing attempts and their logs are preserved in the experiment directory."
+  },
+  "changes": [
+    "Viewport labels retain a 12 pixel font and never change Fit tree bounds.",
+    "Overview shows one label per visible identity, with every frame node retained. Crowded labels try another real record of the same identity.",
+    "Shared viewport geometry drives painting, tooltip labels and mouse picking with an 8 pixel nearest point radius.",
+    "Overview labels and full hover labels are clickable; dragging or zooming while pressed never navigates.",
+    "Label placement avoids other captions and frame guide text; neutral dotted leaders distinguish displaced captions from saved biological relationships.",
+    "Test application lifetime is retained across related tests instead of repeatedly recreating QApplication."
+  ],
+  "limits": [
+    "Qt offscreen mouse events and device pixel ratio 2 tested; physical trackpad interaction not verified.",
+    "Extremely small viewports can have insufficient room for every identity caption; all points remain selectable and hover still exposes exact identity and frame.",
+    "No GT data or biological lineage relationships were changed."
+  ],
+  "resolved_test_failures": [
+    "Hover labels disappeared on press before release; pressed record is now retained until release.",
+    "Test fixture callback accessed a deleted scene; the callback is disconnected before teardown.",
+    "An earlier regression invocation segfaulted during view construction after per-test QApplication lifetimes; final tests use one retained application and exit normally."
+  ],
+  "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_lineage_overview_20261109",
+  "build": {
+    "status": "completed",
+    "start_epoch": 1794294274.623868,
+    "end_epoch": 1794294342.6941628,
+    "wall_seconds": 68.07029485702515,
+    "compile_seconds": 47.679900884628296,
+    "runtime_validation_seconds": 15.374935150146484
+  },
+  "candidate": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261109_lineage_readable_overview",
+  "candidate_checks": {
+    "runtime": "passed",
+    "gui": "passed"
+  },
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "installation_attempts": [
+    {
+      "status": "failed_before_replacement",
+      "reason": "Copying candidate to installation staging returned ENOSPC. Old installed app was not replaced. Partial staging was removed; sufficient space was verified before retry.",
+      "exit_code": 1,
+      "wall_seconds": 4.70578970900533,
+      "history": [
+        "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261109_lineage_readable_overview_install_8062b6ca"
+      ]
+    },
+    {
+      "status": "installed_verified",
+      "exit_code": 0,
+      "wall_seconds": 21.530375792004634,
+      "available_bytes_before_retry": 5050822656,
+      "history": [
+        "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261109_lineage_readable_overview_install_08c602ce"
+      ],
+      "checks": {
+        "runtime": "passed",
+        "gui": "passed"
+      },
+      "qt_cleanup": {
+        "application_created": true,
+        "widgets_before": 678,
+        "test_widgets_before": 678,
+        "top_levels_scheduled": 33,
+        "widgets_after": 0,
+        "test_widgets_after": 0,
+        "existing_widgets_preserved": 0
+      }
+    }
+  ],
+  "installed_source_verified": [
+    "lineage_tree.py",
+    "lineage_label_layout.py"
+  ],
+  "cleanup": {
+    "candidate_and_compiler_caches_removed": true,
+    "no_installation_staging_left": true,
+    "previous_source_archive": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261109_lineage_readable_overview_install_08c602ce/previous_source.zip",
+    "large_experiment_files": {
+      "large_files_preserved": [
+        {
+          "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/cpp_tmp/goal_revalidation_20261022/hayes_volume_pairs_sphere_v2/events.jsonl.gz",
+          "bytes": 77299404
+        },
+        {
+          "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/cpp_tmp/goal_revalidation_20261022/hayes_volume_pairs_sphere_v1/events.jsonl.gz",
+          "bytes": 81842070
+        }
+      ],
+      "note": "The large cpp_tmp files are previously verified compressed evidence, not disposable caches. No new large experiment cache was found."
+    }
+  }
+}

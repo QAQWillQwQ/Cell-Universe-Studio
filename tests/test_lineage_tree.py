@@ -3,8 +3,21 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from PyQt5 import QtWidgets, QtGui
+from PyQt5 import QtWidgets, QtGui, QtCore
 from celluniverse_napari_app.editor.lineage_tree import lineage_tracks, division_selection, LineageTreeWindow
+
+
+@pytest.fixture(scope='session', autouse=True)
+def lineage_application():
+    # Qt supports one application lifetime per process. Local references in
+    # individual tests must not repeatedly destroy and recreate QApplication
+    # while deferred widgets from earlier tests still exist.
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    yield app
+    for widget in app.topLevelWidgets():
+        widget.close()
+        widget.deleteLater()
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
 def cell(name, parent='', linked=True):

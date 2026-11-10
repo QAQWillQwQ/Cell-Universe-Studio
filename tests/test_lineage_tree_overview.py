@@ -1,0 +1,211 @@
+"""Exercise viewport mouse events, not programmatic graphics-item selection."""
+import os
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from unittest.mock import Mock, patch
+
+import pytest
+from PyQt5 import QtCore, QtGui, QtWidgets
+
+from celluniverse_napari_app.editor.lineage_tree import FrameRecordItem, TreeView
+
+
+@pytest.fixture(scope='module')
+def qapp():
+    yield QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+@pytest.fixture
+def overview(qapp):
+    app = qapp
+    scene = QtWidgets.QGraphicsScene()
+    scene.setSceneRect(-12500, -8000, 25000, 16000)
+    view = TreeView(scene)
+    view.resize(900, 640)
+    font = QtGui.QFont(); font.setPixelSize(18)
+    cards = {}
+    for row, track in enumerate(('track_a', 'track_b')):
+        for frame in range(80):
+            key = (track, frame, row)
+            card = FrameRecordItem(key, f'C{row+1} · f{frame+1}',
+                                   ('#40d9d0', '#ff47e8')[row], font)
+            card.setPos(frame * 220 - 8800, (row * 2 - 1) * 1000)
+            card.setToolTip(f'Full CSV identity: {track}\nThis record: frame {frame+1}')
+            scene.addItem(card)
+            cards[key] = card
+    view.set_frame_records(cards)
+    navigate = Mock()
+
+    def on_selection():
+        selected = scene.selectedItems()
+        if selected:
+            navigate(selected[0].data(0))
+
+    scene.selectionChanged.connect(on_selection)
+    view.show(); app.processEvents()
+    view.fitInView(scene.sceneRect(), QtCore.Qt.KeepAspectRatio)
+    app.processEvents()
+    assert 0 < view.transform().m11() < .05
+    yield app, scene, view, cards, navigate
+    scene.selectionChanged.disconnect(on_selection)
+    view.set_frame_records({})
+    scene.clear()
+    view.close(); app.processEvents()
+
+
+def mouse(app, view, kind, position, button=QtCore.Qt.NoButton, buttons=QtCore.Qt.NoButton):
+    event = QtGui.QMouseEvent(kind, QtCore.QPointF(position), button, buttons,
+                             QtCore.Qt.NoModifier)
+    app.sendEvent(view.viewport(), event)
+
+
+def click(app, view, position):
+    mouse(app, view, QtCore.QEvent.MouseButtonPress, position,
+          QtCore.Qt.LeftButton, QtCore.Qt.LeftButton)
+    mouse(app, view, QtCore.QEvent.MouseButtonRelease, position,
+          QtCore.Qt.LeftButton, QtCore.Qt.NoButton)
+
+
+def wheel(app, view, position):
+    position = QtCore.QPointF(position)
+    event = QtGui.QWheelEvent(position, position, QtCore.QPoint(), QtCore.QPoint(0, 120),
+                             QtCore.Qt.NoButton, QtCore.Qt.NoModifier,
+                             QtCore.Qt.NoScrollPhase, False)
+    app.sendEvent(view.viewport(), event)
+
+
+def exposed_pair(view):
+    """Find two adjacent observations clear of track-caption hit boxes."""
+    layout = view.screen_layout()
+    for frame in range(15, 60):
+        a, b = ('track_a', frame, 0), ('track_a', frame+1, 0)
+        pa, pb = layout['points'][a], layout['points'][b]
+        samples = (pa + QtCore.QPointF(0, 3), pa * .25 + pb * .75)
+        if not any(label['rect'].contains(point) for label in layout['labels'] for point in samples):
+            return a, b, pa, pb
+    raise AssertionError('No exposed adjacent records available in fixture')
+
+
+def test_overview_keeps_every_point_and_clickable_readable_track_labels(overview):
+    app, scene, view, cards, navigate = overview
+    layout = view.screen_layout()
+    assert layout['overview']
+    assert set(layout['points']) == set(cards)
+    assert len(layout['labels']) == 2
+    assert {label['key'][0] for label in layout['labels']} == {'track_a', 'track_b'}
+    bounds = QtCore.QRectF(view.viewport().rect())
+    rects = [label['rect'] for label in layout['labels']]
+    assert not rects[0].intersects(rects[1])
+    for label in layout['labels']:
+        assert label['rect'].height() >= 12
+        assert bounds.contains(label['rect'])
+        assert ' · f' not in label['text']
+        click(app, view, label['rect'].center())
+        assert navigate.call_args.args == (label['key'],)
+    assert all(card.isVisible() for card in cards.values())
+
+
+def test_small_offset_click_selects_nearest_frame_and_empty_space_does_not(overview):
+    app, scene, view, cards, navigate = overview
+    a, b, pa, pb = exposed_pair(view)
+    offset = pa + QtCore.QPointF(0, 3)
+    assert view.record_at(offset) == a
+    click(app, view, offset)
+    navigate.assert_called_once_with(a)
+    near_b = pa * .25 + pb * .75
+    assert view.record_at(near_b) == b
+    click(app, view, near_b)
+    assert navigate.call_args.args == (b,)
+    blank = QtCore.QPointF(18, 18)
+    assert view.record_at(blank) is None
+    click(app, view, blank)
+    assert not scene.selectedItems()
+    assert navigate.call_count == 2
+
+
+def test_hover_exposes_exact_identity_and_frame_without_navigation(overview):
+    app, scene, view, cards, navigate = overview
+    key, _, point, _ = exposed_pair(view)
+    point += QtCore.QPointF(0, 3)
+    mouse(app, view, QtCore.QEvent.MouseMove, point)
+    assert view._hover_record == key
+    assert not scene.selectedItems()
+    navigate.assert_not_called()
+    with patch.object(QtWidgets.QToolTip, 'showText') as tooltip:
+        event = QtGui.QHelpEvent(QtCore.QEvent.ToolTip, point.toPoint(),
+                                view.viewport().mapToGlobal(point.toPoint()))
+        app.sendEvent(view.viewport(), event)
+    tooltip.assert_called_once()
+    assert 'Full CSV identity: track_a' in tooltip.call_args.args[1]
+    assert f'frame {key[1]+1}' in tooltip.call_args.args[1]
+    mouse(app, view, QtCore.QEvent.MouseMove, QtCore.QPointF(18, 18))
+    assert view._hover_record is None
+    navigate.assert_not_called()
+
+
+def test_hover_detail_label_is_itself_clickable(overview):
+    app, scene, view, cards, navigate = overview
+    key, _, point, _ = exposed_pair(view)
+    mouse(app, view, QtCore.QEvent.MouseMove, point + QtCore.QPointF(0, 3))
+    assert view._hover_record == key
+    callout = next(label for label in view.screen_callouts() if label['key'] == key)
+    assert callout['text'] == cards[key].label
+    assert f'f{key[1]+1}' in callout['text']
+    click(app, view, callout['rect'].center())
+    navigate.assert_called_once_with(key)
+
+
+def test_zoom_resize_and_pan_refresh_hit_coordinates_before_next_paint(overview):
+    app, scene, view, cards, navigate = overview
+    key = ('track_b', 30, 1)
+    before = view.screen_layout()['points'][key]
+    # Deliberately do not process pending paint events after these changes.
+    wheel(app, view, QtCore.QPointF(240, 180))
+    view.resize(1050, 700)
+    view.horizontalScrollBar().setValue(view.horizontalScrollBar().value() + 31)
+    layout = view.screen_layout()
+    point = layout['points'][key]
+    assert (point - before).manhattanLength() > 2
+    mapped = view.viewportTransform().map(cards[key].pos())
+    assert (point - mapped).manhattanLength() < .001
+    # An overlay label may bind this exact point to its own record; use a
+    # nearby exposed observation so the test exercises node picking itself.
+    target = next(k for k, p in layout['points'].items()
+                  if 20 <= k[1] <= 35 and not any(label['rect'].contains(p)
+                                                 for label in layout['labels']))
+    target_point = layout['points'][target]
+    assert view.record_at(target_point) == target
+    click(app, view, target_point)
+    navigate.assert_called_once_with(target)
+
+
+@pytest.mark.parametrize('gesture', ['drag', 'wheel', 'pinch'])
+def test_drag_or_zoom_started_on_label_never_selects_on_release(overview, gesture):
+    app, scene, view, cards, navigate = overview
+    if gesture == 'drag':
+        # A fitted scene has no scroll range; magnify before checking panning.
+        view.zoom_at(2, view.viewport().rect().center())
+    start = view.screen_layout()['labels'][0]['rect'].center()
+    old_scroll = view.horizontalScrollBar().value()
+    old_scale = view.transform().m11()
+    mouse(app, view, QtCore.QEvent.MouseButtonPress, start,
+          QtCore.Qt.LeftButton, QtCore.Qt.LeftButton)
+    end = start
+    if gesture == 'drag':
+        end = start + QtCore.QPointF(70, 45)
+        mouse(app, view, QtCore.QEvent.MouseMove, end,
+              QtCore.Qt.NoButton, QtCore.Qt.LeftButton)
+    elif gesture == 'wheel':
+        wheel(app, view, start)
+    else:
+        event = QtGui.QNativeGestureEvent(QtCore.Qt.ZoomNativeGesture,
+                                         start, start, start, .2, 0, 0)
+        app.sendEvent(view.viewport(), event)
+    mouse(app, view, QtCore.QEvent.MouseButtonRelease, end,
+          QtCore.Qt.LeftButton, QtCore.Qt.NoButton)
+    assert not scene.selectedItems()
+    navigate.assert_not_called()
+    if gesture == 'drag':
+        assert view.horizontalScrollBar().value() != old_scroll
+    else:
+        assert view.transform().m11() != old_scale

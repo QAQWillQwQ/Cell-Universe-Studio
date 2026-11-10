@@ -97,10 +97,157 @@ class TreeView(QtWidgets.QGraphicsView):
         super().__init__(*args)
         self.setTransformationAnchor(self.NoAnchor)
         self._press_pos = None
+        self._pressed_record = None
         self._drag_pos = None
         self._dragging = False
         self.minimum_zoom = .05
+        self._records = {}
+        self._label_guides = ()
+        self._screen_cache = None
+        self._hover_record = None
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
         self.setCursor(QtCore.Qt.OpenHandCursor)
+        if self.scene() is not None:
+            self.scene().selectionChanged.connect(self.viewport().update)
+
+    def set_frame_records(self, cards, guides=()):
+        self._records = dict(cards)
+        self._label_guides = tuple(guides)
+        self._screen_cache = None
+        self._hover_record = None
+        self._press_pos = self._drag_pos = self._pressed_record = None
+        self._dragging = False
+        self.viewport().update()
+
+    def screen_layout(self):
+        """One shared logical-pixel layout for painting, hover and clicks."""
+        from .lineage_label_layout import place_screen_labels
+        transform = self.viewportTransform()
+        bounds = QtCore.QRectF(self.viewport().rect()).adjusted(6, 6, -6, -6)
+        signature = (transform.m11(), transform.m12(), transform.m21(), transform.m22(),
+                     transform.dx(), transform.dy(), bounds.width(), bounds.height())
+        if self._screen_cache is not None and self._screen_cache[0] == signature:
+            return self._screen_cache[1]
+        points = {key: transform.map(card.pos()) for key, card in self._records.items()}
+        points = {key: point for key, point in points.items() if bounds.contains(point)}
+        groups = defaultdict(list)
+        for key in points:
+            groups[key[0]].append(key)
+        representatives = [sorted(keys, key=lambda key: (key[1], key[2]))[len(keys) // 2]
+                           for keys in groups.values()]
+        overview = self.transform().m11() < .22
+        order = representatives
+        if not overview:
+            primary = set(representatives)
+            order = representatives + [key for key in points if key not in primary]
+        font = QtGui.QFont(self.font()); font.setPixelSize(12)
+        metrics = QtGui.QFontMetricsF(font)
+        guide_rects = [guide.deviceTransform(transform).mapRect(guide.boundingRect())
+                       for guide in self._label_guides]
+        candidates = []
+        for key in order:
+            card = self._records[key]
+            text = card.label.split(' · ')[0] if overview else card.label
+            candidates.append(dict(key=key, point=points[key], text=text,
+                                   width=metrics.horizontalAdvance(text) + 12,
+                                   height=max(23., metrics.height() + 6)))
+        labels = place_screen_labels(candidates, bounds, occupied=guide_rects)
+        if overview:
+            placed_tracks = {label['key'][0] for label in labels}
+            # A crowded midpoint need not hide an entire identity: try another
+            # real observation of that same cell, keeping the exact click key.
+            for track, keys in groups.items():
+                if track in placed_tracks:
+                    continue
+                for key in reversed(keys):
+                    text = self._records[key].label.split(' · ')[0]
+                    alternative = dict(key=key, point=points[key], text=text,
+                                       width=metrics.horizontalAdvance(text) + 12,
+                                       height=max(23., metrics.height() + 6))
+                    found = place_screen_labels([alternative], bounds,
+                                                occupied=guide_rects + [label['rect'] for label in labels])
+                    if found:
+                        labels.extend(found)
+                        break
+        layout = dict(points=points, labels=labels,
+                      overview=overview, font=font, bounds=bounds, guide_rects=guide_rects)
+        self._screen_cache = signature, layout
+        return layout
+
+    def record_at(self, position):
+        layout = self.screen_layout()
+        point = QtCore.QPointF(position)
+        for label in reversed(layout['labels'] + self.screen_callouts(layout)):
+            if label['rect'].contains(point):
+                return label['key']
+        nearest, distance = None, 8. ** 2
+        for key, center in layout['points'].items():
+            delta = point - center
+            squared = delta.x() ** 2 + delta.y() ** 2
+            if squared < distance:
+                nearest, distance = key, squared
+        return nearest
+
+    def screen_callouts(self, layout=None):
+        from .lineage_label_layout import place_screen_labels
+        layout = self.screen_layout() if layout is None else layout
+        active = [key for key in layout['points'] if self._records[key].isSelected()]
+        if self._hover_record in layout['points'] and self._hover_record not in active:
+            active.append(self._hover_record)
+        metrics = QtGui.QFontMetricsF(layout['font'])
+        candidates = [dict(key=key, point=layout['points'][key], text=self._records[key].label,
+                           width=metrics.horizontalAdvance(self._records[key].label) + 16,
+                           height=max(25., metrics.height() + 8)) for key in active]
+        return place_screen_labels(candidates, layout['bounds'],
+                                   occupied=layout['guide_rects'] + [item['rect'] for item in layout['labels']])
+
+    def _paint_screen_label(self, painter, label, *, active=False):
+        card = self._records[label['key']]
+        rect, point = label['rect'], label['point']
+        if not rect.contains(point):
+            end = QtCore.QPointF(max(rect.left(), min(rect.right(), point.x())),
+                                max(rect.top(), min(rect.bottom(), point.y())))
+            # A neutral dashed leader identifies a displaced caption; saved
+            # biological relationships keep their solid family colors.
+            painter.setPen(QtGui.QPen(QtGui.QColor('#8b9daa'), .8, QtCore.Qt.DotLine))
+            painter.drawLine(point, end)
+        pen = QtGui.QPen(QtGui.QColor('#ffffff') if active else card.color, 1.5 if active else 1.)
+        if card.unconnected:
+            pen.setStyle(QtCore.Qt.DashLine)
+        painter.setPen(pen)
+        painter.setBrush(QtGui.QColor(16, 29, 41, 242))
+        painter.drawRoundedRect(rect, 4, 4)
+        painter.setPen(QtGui.QColor('#f5f8fc'))
+        painter.drawText(rect, QtCore.Qt.AlignCenter, label['text'])
+
+    def drawForeground(self, painter, rect):
+        super().drawForeground(painter, rect)
+        if not self._records:
+            return
+        layout = self.screen_layout()
+        painter.save()
+        painter.resetTransform()
+        painter.setClipRect(self.viewport().rect())
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setFont(layout['font'])
+        for key, point in layout['points'].items():
+            card = self._records[key]
+            painter.setPen(QtCore.Qt.NoPen); painter.setBrush(card.color)
+            painter.drawEllipse(point, 1.8, 1.8)
+        for label in layout['labels']:
+            self._paint_screen_label(painter, label, active=self._records[label['key']].isSelected())
+        active = [key for key in layout['points'] if self._records[key].isSelected()]
+        if self._hover_record in layout['points'] and self._hover_record not in active:
+            active.append(self._hover_record)
+        for key in active:
+            point = layout['points'][key]
+            painter.setPen(QtGui.QPen(QtGui.QColor('#ffffff'), 1.5))
+            painter.setBrush(self._records[key].color)
+            painter.drawEllipse(point, 4., 4.)
+        for label in self.screen_callouts(layout):
+            self._paint_screen_label(painter, label, active=True)
+        painter.restore()
 
     def fitInView(self, *args):
         super().fitInView(*args)
@@ -110,6 +257,10 @@ class TreeView(QtWidgets.QGraphicsView):
         current = self.transform().m11()
         if not math.isfinite(factor) or factor <= 0 or current <= 0:
             return
+        if self._press_pos is not None:
+            self._dragging = True
+        self._hover_record = None
+        QtWidgets.QToolTip.hideText()
         target = min(8., max(self.minimum_zoom, current * factor))
         before = self.mapToScene(position)
         self.scale(target / current, target / current)
@@ -141,12 +292,25 @@ class TreeView(QtWidgets.QGraphicsView):
     def viewportEvent(self, event):
         if self._native_zoom(event):
             return True
+        if event.type() == QtCore.QEvent.ToolTip and self._records:
+            key = self.record_at(event.pos())
+            if key is not None:
+                QtWidgets.QToolTip.showText(event.globalPos(), self._records[key].toolTip(), self.viewport())
+            else:
+                QtWidgets.QToolTip.hideText()
+            event.accept()
+            return True
+        if event.type() == QtCore.QEvent.Leave:
+            self._hover_record = None
+            self.viewport().update()
         return super().viewportEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton:
             self._press_pos = self._drag_pos = event.pos()
             self._dragging = False
+            self._pressed_record = self.record_at(event.pos()) if self._records else None
+            self._hover_record = None
             event.accept()
             return
         super().mousePressEvent(event)
@@ -163,18 +327,25 @@ class TreeView(QtWidgets.QGraphicsView):
             self._drag_pos = event.pos()
             event.accept()
             return
+        if self._records:
+            record = self.record_at(event.pos())
+            if record != self._hover_record:
+                self._hover_record = record
+                self.viewport().update()
+            self.setCursor(QtCore.Qt.PointingHandCursor if record is not None else QtCore.Qt.OpenHandCursor)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton and self._press_pos is not None:
             if not self._dragging:
-                item = self.itemAt(event.pos())
+                item = self._records.get(self._pressed_record) if self._records else self.itemAt(event.pos())
                 while item is not None and item.data(0) is None:
                     item = item.parentItem()
                 self.scene().clearSelection()
                 if item is not None and item.flags() & QtWidgets.QGraphicsItem.ItemIsSelectable:
                     item.setSelected(True)
             self._press_pos = self._drag_pos = None
+            self._pressed_record = None
             self._dragging = False
             self.setCursor(QtCore.Qt.OpenHandCursor)
             event.accept()
@@ -183,7 +354,7 @@ class TreeView(QtWidgets.QGraphicsView):
 
 
 class FrameRecordItem(QtWidgets.QGraphicsItem):
-    """One saved observation: always a marker, with text at readable zoom."""
+    """Saved observation geometry and selection; TreeView paints in pixels."""
     def __init__(self, key, label, color, font, *, unconnected=False):
         super().__init__()
         self.label, self.color, self.font = label, QtGui.QColor(color), QtGui.QFont(font)
@@ -191,8 +362,6 @@ class FrameRecordItem(QtWidgets.QGraphicsItem):
         self.card_rect = QtCore.QRectF(-(metrics.horizontalAdvance(label) + 16) / 2, -17,
                                       metrics.horizontalAdvance(label) + 16, 34)
         self.unconnected = unconnected
-        self._detail = False
-        self._radius = 6.
         self.setData(0, key)
         self.setFlag(self.ItemIsSelectable)
         self.setZValue(2)
@@ -202,30 +371,13 @@ class FrameRecordItem(QtWidgets.QGraphicsItem):
 
     def shape(self):
         path = QtGui.QPainterPath()
-        if self._detail:
-            path.addRoundedRect(self.card_rect, 5, 5)
-        else:
-            path.addEllipse(QtCore.QPointF(), self._radius, self._radius)
+        path.addRoundedRect(self.card_rect, 5, 5)
         return path
 
     def paint(self, painter, option, widget=None):
-        lod = max(.0001, QtWidgets.QStyleOptionGraphicsItem.levelOfDetailFromTransform(painter.worldTransform()))
-        self._detail = lod >= .6
-        pen = QtGui.QPen(QtGui.QColor('#ffffff') if self.isSelected() else self.color,
-                         2 if self.isSelected() else 1)
-        pen.setCosmetic(True)
-        if self.unconnected:
-            pen.setStyle(QtCore.Qt.DashLine)
-        painter.setPen(pen)
-        if self._detail:
-            painter.setBrush(QtGui.QColor('#13202d'))
-            painter.drawRoundedRect(self.card_rect, 5, 5)
-            painter.setPen(QtGui.QColor('#f5f8fc')); painter.setFont(self.font)
-            painter.drawText(self.card_rect, QtCore.Qt.AlignCenter, self.label)
-        else:
-            self._radius = min(15., max(5., (1.6 if self.isSelected() else 1.) / lod))
-            painter.setBrush(self.color)
-            painter.drawEllipse(QtCore.QPointF(), self._radius, self._radius)
+        # Painting and hit testing share TreeView's viewport layout. No state
+        # is changed by paint, and tiny scene units cannot shrink click targets.
+        pass
 
 
 class LineageTreeWindow(QtWidgets.QDialog):
@@ -301,6 +453,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.tracks, self.children, warnings = lineage_tracks(self.owner._sequence_editable_cells_by_index)
         frame_numbers = [_frame_number_from_path(path, i) for i, path in enumerate(self.paths)]
         self.frame_graph = build_frame_graph(self.tracks, self.children, frame_numbers)
+        self.view.set_frame_records({})
         self.scene.blockSignals(True)
         self.scene.clear()
         self.selected_key = self.selected_record = None
@@ -396,17 +549,19 @@ class LineageTreeWindow(QtWidgets.QDialog):
             self.cards[key].setPos(point)
             self.node_rects[key] = self.cards[key].card_rect.translated(point)
         self.label_rects = list(self.node_rects.values())
+        frame_labels = []
         for frame, radius in self.frame_radii.items():
             pen = QtGui.QPen(QtGui.QColor(145, 175, 195, 48 if frame % 10 == 0 else 23), .6)
             pen.setCosmetic(True)
             ring = self.scene.addEllipse(-radius, -radius, radius * 2, radius * 2, pen)
-            ring.setZValue(-3); ring.setToolTip(f'Frame {frame}')
+            ring.setZValue(-3)
             if frame in (first_frame, last_frame) or frame % 10 == 0:
                 label = self.scene.addSimpleText(f'f{frame}')
                 label.setBrush(QtGui.QColor('#a8b9c8'))
                 label.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
                 label.setPos(0, -radius); label.setZValue(0)
                 label.setAcceptedMouseButtons(QtCore.Qt.NoButton)
+                frame_labels.append(label)
         self.relationship_items = []
         for edge in self.frame_graph['edges']:
             source, target = edge['source'], edge['target']
@@ -434,12 +589,13 @@ class LineageTreeWindow(QtWidgets.QDialog):
             self.relationship_items.append(line)
         for card in self.cards.values():
             self.scene.addItem(card)
+        self.view.set_frame_records(self.cards, frame_labels)
         outer = self.frame_radii.get(last_frame, 180) + diagonal
         self.scene.setSceneRect(-outer, -outer, 2 * outer, 2 * outer)
         self.scene.blockSignals(False)
         sources = ', '.join(p.name for p in self.owner._gallery_csv_sources)
         self.caption.setText(f'{sources or "No imported GT CSV"}\nEvery recorded frame · {len(nodes)} frame records · {len(self.tracks)} tracked identities · Frames {first_frame}–{last_frame}. Time runs from inner to outer rings.')
-        self.notice.setText(f'All {len(nodes)} nodes remain visible in overview. Zoom for cell and frame labels. Dashed amber links: {len(self.frame_graph["gaps"])} gaps in saved records; no missing records are invented. ?: annotation in that frame.')
+        self.notice.setText(f'All {len(nodes)} frame nodes remain selectable. Overview labels identify each cell; hover or click any dot for its exact frame. Labels keep a readable size as you zoom. Dashed amber links: {len(self.frame_graph["gaps"])} gaps in saved records. ?: annotation in that frame.')
         self.status.setText('; '.join([*warnings, *self.frame_graph['issues']]) or 'Click any node to view that exact frame. Use View division / next link to inspect an event. Scroll or pinch to zoom; drag to pan.')
         QtCore.QTimer.singleShot(0, self.fit)
 
