@@ -1,0 +1,146 @@
+{
+  "status": "installed_verified",
+  "baseline": "ebdfc6a",
+  "layout": {
+    "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_lineage_frames_20261109/🎞️f1~80✅pos3_Lineage_11092026.2141.csv",
+    "sha256": "a72029e6b9f53e3c8438baa381fcd9719a5287ea6505b6d55982af503c6933b2",
+    "tracks": 125,
+    "records": 1560,
+    "edges": {
+      "continuation": 1435,
+      "parent": 102
+    },
+    "gaps": 0,
+    "label_collisions": [],
+    "all_nodes_visible": true,
+    "frame_rings": 80,
+    "first_frames": {
+      "1": 4,
+      "2": 4,
+      "3": 4,
+      "4": 4,
+      "5": 5
+    },
+    "actual_fit_scale": 0.031672286247009976,
+    "checks_wall_seconds": 0.8115839160018368
+  },
+  "tests": {
+    "passed": 31,
+    "graph": {
+      "exit_code": 0,
+      "wall_seconds": 0.23085929099761415
+    },
+    "ui": {
+      "returncode": 0,
+      "wall_seconds": 1.9008325000031618
+    },
+    "actual_size": {
+      "returncode": 0,
+      "wall_seconds": 1.8443642080019345
+    },
+    "timing_note": "Each group lists its own process wall duration; these are not a combined end-to-end elapsed time.",
+    "gui_cleanup": {
+      "passed": 3,
+      "exit_code": 0,
+      "wall_seconds": 1.08
+    },
+    "launch_paths": {
+      "passed": 2,
+      "exit_code": 0,
+      "wall_seconds": 0.5388668330051587
+    }
+  },
+  "changes": [
+    "Each saved frame record has a separate selectable node; no track compaction.",
+    "Concentric actual frame numbers show continuation, parent edges and explicit missing record gaps.",
+    "All nodes remain visible in overview; readable zoom shows cell and frame labels without overlap.",
+    "Clicking a node navigates its exact saved frame; division and parent comparison are separate actions.",
+    "Abnormal flags apply per record, and stale or duplicate identities are not guessed.",
+    "100% zoom centers the selected record or the earliest record, avoiding an empty center.",
+    "Packaged GUI self-test retains QApplication until every test widget is destroyed, preserving pre-existing widgets and recording cleanup counts."
+  ],
+  "limits": [
+    "Qt offscreen rendering and model behavior tested; live GPU navigation not verified.",
+    "No GT data or connections changed. Existing unresolved C36 ancestry remains unresolved."
+  ],
+  "installation_attempts": [
+    {
+      "status": "rolled_back",
+      "reason": "GUI self-test wrote passed result then exited SIGSEGV; runtime passed.",
+      "history": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261109_per_frame_lineage_final_install_916f2203"
+    },
+    {
+      "status": "installed",
+      "exit_code": 0,
+      "wall_seconds": 22.1867901670048,
+      "history": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261109_per_frame_lineage_cleanup_verified_install_4c375c44",
+      "runtime_status": "passed",
+      "gui_status": "passed",
+      "qt_cleanup": {
+        "application_created": true,
+        "widgets_before": 678,
+        "test_widgets_before": 678,
+        "top_levels_scheduled": 33,
+        "widgets_after": 0,
+        "test_widgets_after": 0,
+        "existing_widgets_preserved": 0
+      }
+    }
+  ],
+  "build_history": [
+    {
+      "status": "completed",
+      "start_epoch": 1794291614.201906,
+      "end_epoch": 1794291718.160202,
+      "wall_seconds": 103.95829701423645,
+      "compile_seconds": 70.9275438785553,
+      "runtime_validation_seconds": 26.53201413154602
+    }
+  ],
+  "build": {
+    "status": "completed",
+    "start_epoch": 1794292679.693538,
+    "end_epoch": 1794292753.126202,
+    "wall_seconds": 73.43266415596008,
+    "compile_seconds": 52.00685477256775,
+    "runtime_validation_seconds": 16.04654812812805
+  },
+  "diagnostic_cleanup": {
+    "native_fault": "PyQt cleanup_on_exit -> cleanup_qobject -> sip_api_get_address during interpreter shutdown",
+    "before_fix_native_widget_count": 678,
+    "after_explicit_cleanup_native_widget_count": 0,
+    "scope": "GUI self-test lifetime only; no normal startup change or exit bypass.",
+    "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_lineage_frames_20261109/gui_teardown_probe.json",
+    "test_initialization_failures": "Two test invocations encountered a napari auto-plugin cache write restriction before test execution; isolated focused runs passed."
+  },
+  "standalone_entry_validation": {
+    "exit_code": 0,
+    "wall_seconds": 12.088817584000935,
+    "scope": "Real standalone source entry and GUI acceptance in shared Python; frozen bundle not rebuilt."
+  },
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "cleanup": {
+    "archive": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261109_per_frame_lineage_before_cleanup_fix.zip",
+    "archive_sha256": "d8993d090b54cda03f5e7de5e62cc4eda7fb16188723b8b4918d2eb942ef81fa",
+    "verified_archive_members": 408,
+    "restoration": "Extract resources/ from this ZIP to restore the corresponding source paths within a bundle; this is a source archive, not a runnable backup.",
+    "removed_generated_paths": [
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261109_per_frame_lineage_final/dist/Cell Universe Studio.app",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261109_per_frame_lineage_final/temp",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261109_per_frame_lineage_final/native_ui"
+    ],
+    "large_cpp_tmp_files_preserved": [
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/cpp_tmp/goal_revalidation_20261022/hayes_volume_pairs_sphere_v2/events.jsonl.gz",
+        "bytes": 77299404
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/cpp_tmp/goal_revalidation_20261022/hayes_volume_pairs_sphere_v1/events.jsonl.gz",
+        "bytes": 81842070
+      }
+    ],
+    "installed_apps": [
+      "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app"
+    ]
+  }
+}

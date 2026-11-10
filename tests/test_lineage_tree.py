@@ -32,6 +32,25 @@ def test_conflicting_and_missing_parents_are_not_inferred():
     assert not children and len(warnings) == 2
 
 
+def test_actual_size_centers_a_record_instead_of_empty_radial_center():
+    from unittest.mock import Mock
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    owner = QtWidgets.QWidget()
+    owner._sequence_editable_cells_by_index = {i: [cell('A'), cell('B')] for i in range(80)}
+    owner.volume_paths = [Path(f'f{i+1}.tif') for i in range(80)]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    owner.show_lineage_record = Mock()
+    window = LineageTreeWindow(owner); window.show(); app.processEvents(); window.fit()
+    window.actual_size(); app.processEvents()
+    assert window.view.viewport().rect().contains(window.view.mapFromScene(window.positions[('A', 0, 0)]))
+    target = ('B', 79, 1)
+    window.cards[target].setSelected(True)
+    window.actual_size(); app.processEvents()
+    assert window.view.viewport().rect().contains(window.view.mapFromScene(window.positions[target]))
+    window.close(); owner.close()
+
+
 def test_labels_fit_cards_and_cards_never_overlap():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     owner = QtWidgets.QWidget()
@@ -42,14 +61,18 @@ def test_labels_fit_cards_and_cards_never_overlap():
     owner._gallery_csv_sources = [Path('example.csv')]
     owner._store_sequence_editable_cells = lambda: None
     window = LineageTreeWindow(owner)
-    cards = [i for i in window.scene.items() if i.data(0) is not None]
+    cards = list(window.cards.values())
     assert len(cards) == 3
     for card in cards:
-        for label in card.childItems():
-            assert card.boundingRect().contains(label.mapRectToParent(label.boundingRect()))
+        metrics = QtGui.QFontMetricsF(card.font)
+        assert card.card_rect.width() >= metrics.horizontalAdvance(card.label)
+        assert card.card_rect.height() >= metrics.height()
+        assert card.boundingRect().contains(card.card_rect)
+        rect = card.mapRectToScene(card.card_rect)
         for other in cards:
             if other is not card:
-                assert not card.sceneBoundingRect().intersects(other.sceneBoundingRect())
+                assert not rect.intersects(other.mapRectToScene(other.card_rect))
+    assert long_name in window.cards[(long_name, 1, 0)].toolTip()
     window.close(); owner.close()
 
 
@@ -74,15 +97,16 @@ def test_radial_overview_uses_all_quadrants_without_label_collisions():
     owner._store_sequence_editable_cells = lambda: None
     window = LineageTreeWindow(owner)
     window.show(); app.processEvents(); window.fit()
-    labels = window.label_rects
-    assert len(labels) == 60
+    labels = list(window.node_rects.values())
+    assert len(window.cards) == sum(map(len, grouped.values())) == 60
     assert {(r.center().x() > 0, r.center().y() > 0) for r in labels} == {(False,False),(False,True),(True,False),(True,True)}
     for i, rect in enumerate(labels):
         assert all(not rect.intersects(other) for other in labels[i+1:])
     bounds = window.scene.sceneRect()
     assert .8 < bounds.width() / bounds.height() < 1.25
-    assert len(set(window.display_labels.values())) == len(window.tracks)
-    assert 20 * window.view.transform().m11() >= 10
+    assert all(card.isVisible() for card in window.cards.values())
+    assert len(set(window.record_labels.values())) == 60
+    assert window.view.transform().m11() > 0
     window.close(); owner.close()
 
 
@@ -97,13 +121,16 @@ def test_isolated_abnormal_track_can_jump_without_inventing_division():
     owner.current_volume_index = 2
     owner._sequence_store = object(); owner._gallery_csv_sources = []
     owner._store_sequence_editable_cells = lambda: None
-    owner.show_lineage_record = Mock()
+    owner.show_lineage_record = Mock(); owner.open_synced_review = Mock()
     window = LineageTreeWindow(owner)
-    assert window.display_labels['lone'] == '?1'
-    assert 'frames: 4' in window.cards['lone'].toolTip()
-    window.cards['lone'].setSelected(True)
+    assert window.record_labels[('lone', 0, 0)].startswith('C')
+    assert window.record_labels[('lone', 3, 0)].startswith('?')
+    assert set(window.cards) == {('lone', 0, 0), ('lone', 3, 0)}
+    window.cards[('lone', 3, 0)].setSelected(True)
     owner.show_lineage_record.assert_called_once_with(3, 0)
-    assert not window.relationship_items
+    owner.open_synced_review.assert_not_called()
+    assert all(edge.data(1) == 'gap' for edge in window.relationship_items)
+    assert not window.event_button.isEnabled()
     window.close(); owner.close()
 
 
@@ -117,25 +144,23 @@ def test_consecutive_divisions_have_distinct_nodes_and_only_saved_edges():
     owner._sequence_store = object(); owner._gallery_csv_sources = []
     owner._store_sequence_editable_cells = lambda: None
     window = LineageTreeWindow(owner)
-    edges = [i.data(2) for i in window.relationship_items]
-    assert set(edges) == {('C6','C13'), ('C6','C14'), ('C14','C15'), ('C14','C16')}
+    edges = [(tuple(i.data(2)[0]), tuple(i.data(2)[1])) for i in window.relationship_items]
+    expected = {
+        (('C6',0,0), ('C13',1,0)), (('C6',0,0), ('C14',1,1)),
+        (('C14',1,1), ('C15',2,0)), (('C14',1,1), ('C16',2,1))}
+    assert set(edges) == expected
     assert len(edges) == len(set(edges))
-    assert window.node_depths['C13'] == window.node_depths['C14'] == 1
-    assert window.node_depths['C15'] == window.node_depths['C16'] == 2
     import math
-    radius = lambda key: math.hypot(window.node_rects[key].center().x(), window.node_rects[key].center().y())
-    assert math.isclose(radius('C13'), radius('C14'))
-    assert radius('C13') < radius('C15')
-    # Every visible line is a saved relationship, never a label leader.
-    assert sum(i.data(1) == 'relationship' for i in window.scene.items()) == 4
+    radius = lambda key: math.hypot(window.positions[key].x(), window.positions[key].y())
+    assert math.isclose(radius(('C13',1,0)), radius(('C14',1,1)))
+    assert radius(('C13',1,0)) < radius(('C15',2,0))
+    assert all(i.data(1) == 'parent' for i in window.relationship_items)
     for edge in window.relationship_items:
-        endpoints = edge.data(2)
+        endpoints = tuple(tuple(k) for k in edge.data(2))
         for key, rect in window.node_rects.items():
             if key not in endpoints:
                 stroker = QtGui.QPainterPathStroker(); stroker.setWidth(2.5)
                 assert not stroker.createStroke(edge.path()).intersects(rect)
-    for key, rect in window.node_rects.items():
-        assert window.cards[key].boundingRect().contains(rect.center())
     window.close(); owner.close()
 
 
@@ -181,23 +206,18 @@ def test_saved_family_colors_and_late_disconnected_branch_remain_honest():
     owner._sequence_store = object(); owner._gallery_csv_sources = []
     owner._store_sequence_editable_cells = lambda: None
     window = LineageTreeWindow(owner)
-    assert window.cards['M'].pen().color().name() == '#ff47e8'
-    assert window.cards['A'].pen().color().name() == '#ff47e8'
-    assert window.cards['late'].pen().color().name() == '#ff47c2'
+    assert window.cards[('M',0,0)].color.name() == '#ff47e8'
+    assert window.cards[('A',2,0)].color.name() == '#ff47e8'
+    assert window.cards[('late',45,0)].color.name() == '#ff47c2'
     assert window.late_roots == {'late'}
     assert window.frame_ranges['M'] == (1, 2)
-    assert 'Branching roots at first annotated frame: 1' in window.caption.text()
-    assert 'Later unconnected branches: 1' in window.caption.text()
-    assert 'f46' in window.notice.text()
-    assert 'not confirmed new founder families' in window.notice.text()
-    assert all(edge.data(2) != ('M', 'late') for edge in window.relationship_items)
-    for card in window.cards.values():
-        for label in card.childItems():
-            assert card.boundingRect().contains(label.mapRectToParent(label.boundingRect()))
+    assert all(tuple(edge.data(2)[0])[0] != 'M' or tuple(edge.data(2)[1])[0] != 'late'
+               for edge in window.relationship_items)
+    assert window.frame_radii[46] > window.frame_radii[3]
     window.close(); owner.close()
 
 
-def test_first_frame_navigation_does_not_confuse_division_with_track_birth():
+def test_record_click_and_explicit_division_preserve_all_track_frames():
     from unittest.mock import Mock
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     owner = QtWidgets.QWidget()
@@ -209,31 +229,34 @@ def test_first_frame_navigation_does_not_confuse_division_with_track_birth():
     owner.open_synced_review = Mock(); owner._synced_review_window = Mock()
     owner.show_lineage_record = Mock()
     window = LineageTreeWindow(owner)
-    window.cards['M'].setSelected(True)
-    owner._synced_review_window.show_lineage_event.assert_called_once_with((4, 0), [(5, 0), (5, 1)])
-    assert 'Track frames 1–5' in window.status.text()
-    assert window.first_button.isEnabled()
+    assert set(window.cards) == {('M',i,0) for i in range(5)} | {('A',5,0),('B',5,1)}
+    window.cards[('M',2,0)].setSelected(True)
+    owner.show_lineage_record.assert_called_once_with(2,0)
+    owner.open_synced_review.assert_not_called()
+    assert window.event_button.isEnabled()
+    window.event_button.click()
+    owner._synced_review_window.show_lineage_event.assert_called_once_with((4,0), [(5,0),(5,1)])
     window.first_button.click()
-    owner.show_lineage_record.assert_called_once_with(0, 0)
+    assert owner.show_lineage_record.call_args.args == (0,0)
     window.last_button.click()
-    assert owner.show_lineage_record.call_args.args == (4, 0)
+    assert owner.show_lineage_record.call_args.args == (4,0)
     owner._sequence_store = object()
     window.first_button.click()
-    assert owner.show_lineage_record.call_count == 2
+    assert owner.show_lineage_record.call_count == 3
     window.scene.clearSelection()
     assert window.selected_key is None
     assert not window.first_button.isEnabled()
     window.close(); owner.close()
 
 
-def test_single_successor_and_parent_link_show_boundary_not_other_division():
+def test_single_successor_and_parent_link_are_separate_from_exact_record_click():
     from unittest.mock import Mock
     import copy
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     owner = QtWidgets.QWidget()
-    grouped = {i: [cell('C36')] for i in range(45, 48)}
-    grouped.update({i: [cell('C61', 'C36')] for i in range(48, 57)})
-    grouped[57] = [cell('C64', 'C61'), cell('C65', 'C61')]
+    grouped = {i: [cell('C36')] for i in range(45,48)}
+    grouped.update({i: [cell('C61','C36')] for i in range(48,57)})
+    grouped[57] = [cell('C64','C61'), cell('C65','C61')]
     before = copy.deepcopy(grouped)
     owner._sequence_editable_cells_by_index = grouped
     owner.volume_paths = [Path(f't{i+1:03}.tif') for i in range(58)]
@@ -242,17 +265,79 @@ def test_single_successor_and_parent_link_show_boundary_not_other_division():
     owner.open_synced_review = Mock(); owner._synced_review_window = Mock()
     owner.show_lineage_record = Mock()
     window = LineageTreeWindow(owner)
-    window.cards['C36'].setSelected(True)
+    window.cards[('C36',45,0)].setSelected(True)
+    owner.show_lineage_record.assert_called_once_with(45,0)
     show = owner._synced_review_window.show_lineage_event
-    show.assert_called_once_with((47, 0), [(48, 0)])
-    assert 'Recorded link: 48 → 49' in window.status.text()
+    show.assert_not_called()
+    window.event_button.click()
+    show.assert_called_once_with((47,0), [(48,0)])
     assert not window.parent_button.isEnabled()
     window.scene.clearSelection()
-    window.cards['C61'].setSelected(True)
-    assert show.call_args.args == ((56, 0), [(57, 0), (57, 1)])
-    assert 'Recorded division: 57 → 58' in window.status.text()
+    window.cards[('C61',51,0)].setSelected(True)
+    assert owner.show_lineage_record.call_args.args == (51,0)
+    window.event_button.click()
+    assert show.call_args.args == ((56,0), [(57,0),(57,1)])
     window.parent_button.click()
-    assert show.call_args.args == ((47, 0), [(48, 0)])
-    assert 'Selected parent link: 48 → 49' in window.status.text()
+    assert show.call_args.args == ((47,0), [(48,0)])
     assert grouped == before
+    window.close(); owner.close()
+
+
+def test_nondividing_tracks_show_every_frame_on_shared_time_rings():
+    from unittest.mock import Mock
+    import math
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    owner = QtWidgets.QWidget()
+    grouped = {i: [cell('persistent'), cell('normal')] for i in range(8)}
+    owner._sequence_editable_cells_by_index = grouped
+    owner.volume_paths = [Path(f't{i+1:03}.tif') for i in range(8)]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    owner.show_lineage_record = Mock(); owner.open_synced_review = Mock()
+    window = LineageTreeWindow(owner)
+    expected = {('persistent',i,0) for i in range(8)} | {('normal',i,1) for i in range(8)}
+    assert set(window.cards) == expected
+    assert len(window.relationship_items) == 14
+    assert all(edge.data(1) == 'continuation' for edge in window.relationship_items)
+    for i in range(8):
+        a,b = window.positions[('persistent',i,0)],window.positions[('normal',i,1)]
+        assert math.isclose(math.hypot(a.x(),a.y()), math.hypot(b.x(),b.y()))
+        assert math.isclose(math.hypot(a.x(),a.y()), window.frame_radii[i+1])
+    for edge in window.relationship_items:
+        source,target = edge.data(2)
+        assert source[0] == target[0]
+        assert target[1] == source[1]+1
+    window.cards[('persistent',4,0)].setSelected(True)
+    owner.show_lineage_record.assert_called_once_with(4,0)
+    owner.open_synced_review.assert_not_called()
+    window.show(); app.processEvents(); window.fit()
+    assert all(card.isVisible() for card in window.cards.values())
+    window.close(); owner.close()
+
+
+@pytest.mark.parametrize('change', ['reorder', 'delete', 'duplicate'])
+def test_record_click_rechecks_identity_after_edits(change):
+    from unittest.mock import Mock
+    import copy
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    owner = QtWidgets.QWidget()
+    owner._sequence_editable_cells_by_index = {
+        0: [cell('M')], 1: [cell('A','M'), cell('B','M')]}
+    owner.volume_paths = [Path('t001.tif'), Path('t002.tif')]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    owner.show_lineage_record = Mock()
+    window = LineageTreeWindow(owner)
+    replacement = {'reorder': [cell('B','M'), cell('A','M')],
+                   'delete': [cell('A','M')],
+                   'duplicate': [cell('A','M'), cell('B','M'), cell('B','M')]}[change]
+    owner._sequence_editable_cells_by_index[1] = replacement
+    before = copy.deepcopy(owner._sequence_editable_cells_by_index)
+    window.cards[('B',1,1)].setSelected(True)
+    if change == 'reorder':
+        owner.show_lineage_record.assert_called_once_with(1,0)
+    else:
+        owner.show_lineage_record.assert_not_called()
+        assert 'removed' in window.status.text() or 'duplicate' in window.status.text()
+    assert owner._sequence_editable_cells_by_index == before
     window.close(); owner.close()

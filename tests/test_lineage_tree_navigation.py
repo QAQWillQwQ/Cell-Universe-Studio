@@ -63,3 +63,22 @@ def test_native_pinch_and_drag_over_node_do_not_trigger_selection():
         mouse(QtCore.QEvent.MouseButtonRelease,point,QtCore.Qt.LeftButton,QtCore.Qt.NoButton)
         assert scene.selectedItems() == [item]
     finally:view.close()
+
+
+def test_large_frame_tree_fit_can_zoom_out_and_back_without_floor_jump():
+    app, scene, view = setup_view()
+    try:
+        scene.setSceneRect(-16000,-16000,32000,32000)
+        view.fitInView(scene.sceneRect(),QtCore.Qt.KeepAspectRatio)
+        fitted = view.transform().m11()
+        assert 0 < fitted < .05
+        wheel(view,ticks=-120)
+        assert view.transform().m11() < fitted
+        wheel(view,ticks=120)
+        assert math.isclose(view.transform().m11(),fitted)
+        wheel(view,pixels=-20)
+        assert view.transform().m11() < fitted
+        wheel(view,pixels=20)
+        assert math.isclose(view.transform().m11(),fitted)
+    finally:
+        view.close()

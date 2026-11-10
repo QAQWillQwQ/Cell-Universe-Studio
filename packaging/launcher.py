@@ -207,8 +207,59 @@ def isolated_gui_preferences(output_parent: Path):
 
 
 def gui_self_test(output_parent: Path) -> dict:
+    from PyQt5 import QtWidgets
+
+    # Keep the application alive until native widgets and their Python cycles
+    # have been released. SIP cannot safely discover these at interpreter exit.
+    app = QtWidgets.QApplication.instance()
+    owns_app = app is None
+    if owns_app:
+        app = QtWidgets.QApplication(["Studio acceptance"])
+    existing_widgets = frozenset(app.allWidgets())
+    quit_on_close = app.quitOnLastWindowClosed()
     with isolated_gui_preferences(output_parent):
-        return _gui_self_test(output_parent)
+        try:
+            report = _gui_self_test(output_parent)
+        finally:
+            try:
+                cleanup = _cleanup_gui_self_test(app, existing_widgets, owns_app)
+            finally:
+                app.setQuitOnLastWindowClosed(quit_on_close)
+        report["qt_cleanup"] = cleanup
+        return report
+
+
+def _cleanup_gui_self_test(app, existing_widgets, owns_app: bool) -> dict:
+    import gc
+    from PyQt5 import QtCore, sip
+
+    before = len(app.allWidgets())
+    test_widgets_before = sum(widget not in existing_widgets for widget in app.allWidgets())
+    top_levels = [widget for widget in app.topLevelWidgets() if widget not in existing_widgets]
+    scheduled = len(top_levels)
+    for widget in top_levels:
+        if not sip.isdeleted(widget):
+            widget.close()
+        if not sip.isdeleted(widget):
+            widget.deleteLater()
+    # processEvents alone does not deliver DeferredDelete without a running
+    # event loop. Include parentless controls and menus, not just the test list.
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    top_levels.clear()
+    gc.collect()
+    app.processEvents(QtCore.QEventLoop.AllEvents, 100)
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    remaining = app.allWidgets()
+    new_remaining = sum(widget not in existing_widgets for widget in remaining)
+    cleanup = {"application_created": owns_app, "widgets_before": before,
+               "test_widgets_before": test_widgets_before, "top_levels_scheduled": scheduled,
+               "widgets_after": len(remaining), "test_widgets_after": new_remaining,
+               "existing_widgets_preserved": sum(not sip.isdeleted(widget) for widget in existing_widgets)}
+    if sys.stderr is not None:
+        print("[gui-self-test-cleanup] " + json.dumps(cleanup), file=sys.stderr, flush=True)
+    if new_remaining or (owns_app and remaining):
+        raise RuntimeError(f"GUI self-test cleanup left {new_remaining} test widgets alive")
+    return cleanup
 
 
 def _gui_self_test(output_parent: Path) -> dict:
