@@ -27,6 +27,7 @@ from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY
 from ..ui.native_timeline import NativeTimelineMaterial
 from ..ui.sequence_controls import SequencePlayButton, SequenceStepButton
 from ..ui.frame_number_input import FrameNumberInput
+from ..ui.value_controls import MeasuredIntegerSlider
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay
 from ..ui.napari_updates import update_points as _update_review_points
@@ -1176,7 +1177,21 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         annotation_bar = QtWidgets.QHBoxLayout()
         annotation_bar.addWidget(self.annotation_mode)
         annotation_bar.addWidget(self.move_mode)
-        annotation_bar.addWidget(QtWidgets.QLabel("Right-click a center: Add Label / Category / Description · Pair label: select two daughters in the same frame"), 1)
+        annotation_hint = QtWidgets.QLabel("Right-click a center: Add Label / Category / Description · Pair label: select two daughters in the same frame")
+        annotation_hint.setWordWrap(True)
+        annotation_hint.setMinimumWidth(0)
+        annotation_bar.addWidget(annotation_hint, 1)
+        annotation_bar.addWidget(QtWidgets.QLabel("Contour width"))
+        self.shell_width_slider = MeasuredIntegerSlider(
+            display_scale=100.0, decimals=2, accessible_name="Synchronized ellipsoid line width")
+        self.shell_width_slider.setRange(5, 200)
+        self.shell_width_slider.setMaximumWidth(190)
+        self.shell_width_slider.setMinimumWidth(130)
+        getter = getattr(editor, "_ellipsoid_line_width_value", None)
+        self.shell_width_slider.setValue(round(100 * (getter() if callable(getter) else .2)))
+        self.shell_width_slider.setToolTip("Contour thickness for every synchronized pane and the editor. Cell geometry is unchanged.")
+        self.shell_width_slider.valueChanged.connect(lambda value: self._sync_ellipsoid_line_width(value / 100.0))
+        annotation_bar.addWidget(self.shell_width_slider)
         layout.addLayout(annotation_bar)
         self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
         self.grid.setChildrenCollapsible(False)
@@ -1347,14 +1362,53 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         except (ValueError, OSError, RuntimeError) as exc:
             self.status.setText("Cannot move ellipsoid: " + str(exc))
 
+    def _sync_ellipsoid_line_width(self, value):
+        if getattr(self, "_syncing_shell_width", False):
+            return
+        self._syncing_shell_width = True
+        try:
+            value = round(min(2., max(.05, float(value))), 2)
+            with QtCore.QSignalBlocker(self.shell_width_slider):
+                self.shell_width_slider.setValue(round(value * 100))
+            getter = getattr(self.editor, "_ellipsoid_line_width_value", None)
+            if callable(getter) and getter() != value:
+                self.editor.set_ellipsoid_line_width(value)
+            for pane in self.panes:
+                spin = pane.display_controls["Shell width"][1]
+                with QtCore.QSignalBlocker(spin):
+                    spin.setValue(value)
+                if isinstance(pane, EditorReviewPane):
+                    if pane.editor._ellipsoid_line_width_value() != value:
+                        pane.editor.set_ellipsoid_line_width(value)
+                else:
+                    pane._apply_display()
+        finally:
+            self._syncing_shell_width = False
+
+    def _owns_frame_key_target(self, watched):
+        # macOS can deliver canvas keys to a native QWindow before its QWidget.
+        # Claim that event too, without stealing keys from unrelated windows
+        # or transient dialogs. Accepted events never reach a second slider.
+        if isinstance(watched, QtWidgets.QWidget):
+            return watched.window() is self
+        if isinstance(watched, QtGui.QWindow):
+            handle = self.windowHandle()
+            current = watched
+            while current is not None:
+                if current is handle:
+                    return True
+                current = current.parent()
+        return False
+
     def eventFilter(self, watched, event) -> bool:
         if (watched is getattr(self, "frame_input", None)
                 and event.type() == QtCore.QEvent.ShortcutOverride
                 and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape)):
             event.accept()
             return True
-        if (not self._closed and isinstance(watched, QtWidgets.QWidget) and watched.window() is self
+        if (not self._closed
                 and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
+                and self._owns_frame_key_target(watched)
                 and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right, QtCore.Qt.Key_Up, QtCore.Qt.Key_Down)
                 and not event.modifiers() and QtWidgets.QApplication.activeModalWidget() is None
                 and QtWidgets.QApplication.activePopupWidget() is None):

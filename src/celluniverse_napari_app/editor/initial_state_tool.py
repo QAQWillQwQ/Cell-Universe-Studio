@@ -16447,6 +16447,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_diagnostic_sphere_layer()
         self._sync_diagnostic_number_layer()
         self._sync_diagnostic_only_controls()
+        if not enabled:
+            self._apply_center_point_style_to_layers()
+            self._sync_annotation_center_layer(self._layer_scale())
         self._apply_diagnostic_center_style()
         self._refresh_cell_view_tools()
         self._show_rotation_mode_feedback(
@@ -18488,6 +18491,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if name not in layers:
                 continue
             layer = layers[name]
+            if (not self.diagnostic_mode_enabled() and name not in
+                    (DIAGNOSTIC_LABELLED_LAYER_NAME, DIAGNOSTIC_SELECTION_LAYER_NAME)):
+                # Diagnostic controls must not dim ordinary centers after a
+                # refresh. Clicking the canvas used to restore opacity=1,
+                # making an untouched synchronized pane look washed out.
+                self._set_layer_attr_if_changed(layer, "opacity", 1.0)
+                continue
             self._set_layer_attr_if_changed(layer, "opacity", opacity)
             if not visible:
                 self._set_layer_attr_if_changed(layer, "visible", False)
@@ -19138,6 +19148,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 radius = value * min(tuple(layer.scale)[-2:]) / 2
                 layer.data = (centers + offsets * radius, faces)
         review = getattr(self, "_synced_review_window", None)
+        synchronize = getattr(review, "_sync_ellipsoid_line_width", None)
+        if callable(synchronize):
+            synchronize(value)
+            return
         for pane in getattr(review, "panes", ()):
             spin = pane.display_controls["Shell width"][1]
             with QtCore.QSignalBlocker(spin):

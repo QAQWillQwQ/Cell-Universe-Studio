@@ -366,6 +366,101 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 self.window = None
                 self.app.processEvents()
 
+    def test_untouched_centers_keep_their_colors_after_clicks_and_frame_changes(self):
+        for count in (2, 4):
+            self.window = SynchronizedReviewWindow(self.owner, count)
+            for start in (0, 1):
+                self.window.show_range(start)
+                for pane in self.window.panes:
+                    centers = pane.centers
+                    self.assertEqual(centers.opacity, 1.)
+                    colors = centers.face_color.copy()
+                    sizes = centers.size.copy()
+                    pane.editor._give_camera_mouse_control()
+                    self.assertEqual(centers.opacity, 1.)
+                    np.testing.assert_array_equal(centers.face_color, colors)
+                    np.testing.assert_array_equal(centers.size, sizes)
+            self.window.close()
+            self.window.deleteLater()
+            self.window = None
+            self.app.processEvents()
+
+    def test_native_window_arrows_control_only_the_shared_timeline(self):
+        from qtpy import QtTest
+        for count in (2, 4):
+            self.window = SynchronizedReviewWindow(self.owner, count)
+            self.window.show()
+            self.window.winId()
+            native = QtGui.QWindow(self.window.windowHandle())
+            unrelated = QtGui.QWindow()
+            try:
+                for target in (self.window.windowHandle(), native):
+                    for key, delta in ((QtCore.Qt.Key_Right, 1), (QtCore.Qt.Key_Left, -1),
+                                       (QtCore.Qt.Key_Down, 1), (QtCore.Qt.Key_Up, -1)):
+                        before = self.window.timeline.value()
+                        QtTest.QTest.keyClick(target, key)
+                        self.assertEqual(self.window.timeline.value(), before + delta)
+                before = self.window.timeline.value()
+                QtTest.QTest.keyClick(unrelated, QtCore.Qt.Key_Right)
+                self.assertEqual(self.window.timeline.value(), before)
+                dialog = QtWidgets.QDialog(self.window)
+                dialog.setModal(True)
+                dialog.show()
+                QtTest.QTest.keyClick(dialog, QtCore.Qt.Key_Right)
+                self.assertEqual(self.window.timeline.value(), before)
+                dialog.close()
+            finally:
+                native.destroy()
+                unrelated.destroy()
+                self.window.close()
+                self.window.deleteLater()
+                self.window = None
+                self.app.processEvents()
+
+    def test_diagnostic_display_stays_separate_from_normal_review_colors(self):
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        pane = self.window.panes[0]
+        size = pane.centers.size.copy()
+        pane.editor.set_diagnostic_mode(True)
+        pane.editor.set_diagnostic_center_opacity(35)
+        self.assertEqual(pane.centers.opacity, .35)
+        self.assertFalse(pane.centers.visible)
+        pane.editor.set_diagnostic_mode(False)
+        self.assertEqual(pane.centers.opacity, 1.)
+        self.assertTrue(pane.centers.visible)
+        np.testing.assert_array_equal(pane.centers.size, size)
+        pane.editor._give_camera_mouse_control()
+        self.assertEqual(pane.centers.opacity, 1.)
+
+    def test_contour_width_reaches_all_meshes_from_toolbar_pane_and_owner(self):
+        for count in (2, 4):
+            self.window = SynchronizedReviewWindow(self.owner, count)
+            self.owner._synced_review_window = self.window
+            self.window.annotation_mode.setChecked(False)
+            self.window.select_cell(0, 0)
+            for action, value in (
+                    (lambda: self.window.shell_width_slider.setValue(73, emit=True), .73),
+                    (lambda: self.window.panes[-1].editor.ellipsoid_line_width_slider.setValue(42, emit=True), .42),
+                    (lambda: self.owner.set_ellipsoid_line_width(.61), .61)):
+                action()
+                self.assertEqual(self.owner._ellipsoid_line_width_value(), value)
+                for pane in self.window.panes:
+                    self.assertEqual(pane.editor._ellipsoid_line_width_value(), value)
+                    self.assertEqual(pane.display_controls["Shell width"][1].value(), value)
+                    meshes = [layer for layer in pane.viewer.layers
+                              if getattr(layer, "_studio_contour_geometry", None) is not None]
+                    self.assertTrue(meshes)
+                    for layer in meshes:
+                        centers, offsets, faces, _ = layer._studio_contour_geometry
+                        radius = value * min(tuple(layer.scale)[-2:]) / 2
+                        np.testing.assert_allclose(layer.data[0], centers + offsets * radius)
+                self.assertAlmostEqual(self.window.panes[0]._selection_outline_key[-1], value * 2.4)
+            self.window.close()
+            self.window.deleteLater()
+            self.window = None
+            self.owner._synced_review_window = None
+            self.app.processEvents()
+
     def test_selected_shell_reuses_identical_mesh_but_refreshes_shape_style_and_lifetime_changes(self):
         cell = self.owner._working_cells_by_index[1][0]
         cell.lineage_color_mode = "family"

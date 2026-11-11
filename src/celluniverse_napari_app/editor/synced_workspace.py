@@ -412,6 +412,9 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
 
     def set_ellipsoid_line_width(self, value):
         result = super().set_ellipsoid_line_width(value)
+        if (self.__dict__.get("_review_session_attached", False)
+                and hasattr(self._review_window, "panes")):
+            self._review_window._sync_ellipsoid_line_width(self._ellipsoid_line_width_value())
         self._refresh_review_selection()
         return result
 

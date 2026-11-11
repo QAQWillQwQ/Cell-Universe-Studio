@@ -1,0 +1,48 @@
+{
+  "date": "2026-11-10",
+  "status": "installed",
+  "base_commit": "53df50e",
+  "changes": [
+    "Ordinary centers no longer inherit diagnostic opacity or size.",
+    "Native QWindow arrows target the shared timeline exactly once.",
+    "Visible contour width control updates owner, all panes and selection outlines."
+  ],
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_sync_controls_20261110",
+  "build": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261110_sync_controls",
+  "tests": {
+    "targeted_passed": 5,
+    "coverage": [
+      "2 and 4 panes",
+      "untouched center colors before and after clicks and frame changes",
+      "native window and QWidget arrows, unrelated windows and modal dialogs",
+      "width from toolbar, pane and owner reaches contour vertices and selected outline width",
+      "diagnostic mode preserves its opacity and restores normal centers"
+    ],
+    "initial_run": "3 passed, 1 failed because a programmatic slider setter did not emit the simulated user signal; corrected test to emit it.",
+    "intermediate_run": "Width test passed; old DiagnosticDisplayRowTests aborted in a simplified viewer fixture. Not counted as a successful suite.",
+    "followup_run": "2 passed, including diagnostic mode with actual napari layer models.",
+    "log_wall_seconds": {
+      "focused.log": 37.55,
+      "followup.log": 16.77,
+      "final_focused.log": 19.94
+    }
+  },
+  "build_and_candidate_checks_seconds": 75.57,
+  "installation_and_checks_seconds": 18.64,
+  "candidate_checks": {
+    "checked_runtime.json": "passed",
+    "checked_gui.json": "passed"
+  },
+  "installed_source_matches": true,
+  "source_sha256": {
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "a6ed2a636fe9844575fffc776eb711da2e6412ccb3977fe1e3cbf0dd7cbb56cd",
+    "src/celluniverse_napari_app/editor/synced_review.py": "d29846140167c33dec270d66304267df4d554f9b5159f829247e101b43540a0b",
+    "src/celluniverse_napari_app/editor/synced_workspace.py": "5b33d764a92defaadc02229cf3d2eb4468b775b60998a7973fecb4b2f5676ee3"
+  },
+  "layout_preview": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_sync_controls_20261110/controls.png",
+  "limitations": [
+    "Offscreen model and Qt input tests; no real TIFF GPU rendering or physical device interaction verified."
+  ],
+  "cleanup": "Dist retains only installed app. Candidate bundle removed by verified installer. Two historical cpp_tmp compressed evidence files kept.",
+  "gt_modified_by_task": false
+}
