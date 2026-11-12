@@ -1,0 +1,321 @@
+{
+  "status": "installed_verified",
+  "date": "2026-11-11",
+  "source_audit": {
+    "source": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos3/\ud83c\udf9e\ufe0ff1~80\u2705pos3_Lineage_11112026.1545.csv",
+    "sha256": "2932bffecf984871eff0912846c62c51e9037efb44fa4d7c7bd0e8fa0ebc0d11",
+    "frame_records": 1577,
+    "tracked_identities": 114,
+    "components": [
+      {
+        "label": "C1",
+        "identity": "pos3_prediction_cell_00002",
+        "name": "pos3_prediction_cell_00002",
+        "frames": [
+          1,
+          80
+        ],
+        "abnormal_frames": [],
+        "tracks": 1,
+        "records": 80,
+        "late": false,
+        "color": "#477dff",
+        "saved_rgb": [
+          0.2784313725490196,
+          0.49019607843137253,
+          1.0
+        ]
+      },
+      {
+        "label": "?2",
+        "identity": "pos3_prediction_cell_00004",
+        "name": "pos3_prediction_cell_00004",
+        "frames": [
+          1,
+          80
+        ],
+        "abnormal_frames": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80
+        ],
+        "tracks": 1,
+        "records": 80,
+        "late": false,
+        "color": "#b3ff47",
+        "saved_rgb": [
+          0.7019607843137254,
+          1.0,
+          0.2784313725490196
+        ]
+      },
+      {
+        "label": "C3",
+        "identity": "pos3_prediction_cell_00005",
+        "name": "pos3_prediction_cell_00005",
+        "frames": [
+          1,
+          5
+        ],
+        "abnormal_frames": [],
+        "tracks": 34,
+        "records": 512,
+        "late": false,
+        "color": "#ff47e8",
+        "saved_rgb": [
+          1.0,
+          0.2784313725490196,
+          0.9098039215686274
+        ]
+      },
+      {
+        "label": "C4",
+        "identity": "pos3_prediction_cell_00007",
+        "name": "pos3_prediction_cell_00007",
+        "frames": [
+          1,
+          4
+        ],
+        "abnormal_frames": [],
+        "tracks": 72,
+        "records": 869,
+        "late": false,
+        "color": "#47ffe0",
+        "saved_rgb": [
+          0.2784313725490196,
+          1.0,
+          0.8784313725490196
+        ]
+      },
+      {
+        "label": "C90",
+        "identity": "Manual_f72_27_1",
+        "name": "Manual_f72_27_1",
+        "frames": [
+          72,
+          80
+        ],
+        "abnormal_frames": [],
+        "tracks": 1,
+        "records": 9,
+        "late": true,
+        "color": "#cd8d0c",
+        "saved_rgb": [
+          0.9529411764705882,
+          0.2784313725490196,
+          1.0
+        ]
+      },
+      {
+        "label": "C91",
+        "identity": "Manual_f72_37_1",
+        "name": "Manual_f72_37_1",
+        "frames": [
+          72,
+          80
+        ],
+        "abnormal_frames": [],
+        "tracks": 1,
+        "records": 9,
+        "late": true,
+        "color": "#0ccd0c",
+        "saved_rgb": [
+          0.2784313725490196,
+          1.0,
+          0.7450980392156863
+        ]
+      },
+      {
+        "label": "C104",
+        "identity": "Manual_f74_18_1",
+        "name": "Manual_f74_18_1",
+        "frames": [
+          74,
+          80
+        ],
+        "abnormal_frames": [],
+        "tracks": 1,
+        "records": 7,
+        "late": true,
+        "color": "#7dbeff",
+        "saved_rgb": [
+          0.2784313725490196,
+          1.0,
+          0.984313725490196
+        ]
+      },
+      {
+        "label": "C110",
+        "identity": "Manual_f79_13_1",
+        "name": "Manual_f79_13_1",
+        "frames": [
+          79,
+          80
+        ],
+        "abnormal_frames": [],
+        "tracks": 1,
+        "records": 2,
+        "late": true,
+        "color": "#ff7d93",
+        "saved_rgb": [
+          0.2784313725490196,
+          1.0,
+          0.7450980392156863
+        ]
+      },
+      {
+        "label": "?10",
+        "identity": "pos3_prediction_cell_00016",
+        "name": "pos3_prediction_cell_00016",
+        "frames": [
+          8,
+          13
+        ],
+        "abnormal_frames": [
+          8,
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "tracks": 1,
+        "records": 6,
+        "late": true,
+        "color": "#ffd47d",
+        "saved_rgb": [
+          0.30980392156862746,
+          1.0,
+          0.2784313725490196
+        ]
+      },
+      {
+        "label": "?29",
+        "identity": "pos3_prediction_cell_00040",
+        "name": "pos3_prediction_cell_00040",
+        "frames": [
+          36,
+          38
+        ],
+        "abnormal_frames": [
+          36,
+          37,
+          38
+        ],
+        "tracks": 1,
+        "records": 3,
+        "late": true,
+        "color": "#0ccdad",
+        "saved_rgb": [
+          1.0,
+          0.42745098039215684,
+          0.2784313725490196
+        ]
+      }
+    ],
+    "source_unchanged": true
+  },
+  "tests": {
+    "passed": 2,
+    "initial_seconds": 1.74,
+    "final_seconds": 1.01,
+    "coverage": [
+      "saved founder colors",
+      "four mutually distinct review colors",
+      "input order and refresh stability",
+      "descendant color inheritance",
+      "restored family color after confirmed parent link",
+      "CSV metadata unchanged"
+    ]
+  },
+  "limits": [
+    "No inference of missing parent links; review colors do not confirm a new founder family.",
+    "Offscreen Qt rendering; native glass and live TIFF navigation not exercised."
+  ],
+  "source_sha256": "a6e9376cd8c76dcc4547191d2065f6fb8aea0081766ee24928c83434ddb26130",
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_branch_colors_20261111",
+  "build": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261111_branch_review_colors",
+  "candidate_checks": {
+    "checked_runtime.json": "passed",
+    "checked_gui.json": "passed"
+  },
+  "build_and_selfcheck_wall_seconds": 68.59,
+  "installed_target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app"
+}

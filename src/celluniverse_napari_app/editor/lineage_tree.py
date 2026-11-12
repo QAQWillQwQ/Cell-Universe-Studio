@@ -60,6 +60,49 @@ def lineage_tracks(grouped):
     return tracks, dict(children), warnings
 
 
+def component_review_colors(tracks, roots, late_roots):
+    """Keep founder colors; distinguish disconnected components for review only.
+
+    Saved family colors are not proof of an incoming edge. Use stable identity
+    order and perceptual separation from every founder and previously assigned
+    review color. No cell metadata is changed by this display mapping.
+    """
+    def lab(color):
+        rgb = QtGui.QColor(color).getRgbF()[:3]
+        r, g, b = (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in rgb)
+        l = (.4122214708*r + .5363325363*g + .0514459929*b) ** (1/3)
+        m = (.2119034982*r + .6806995451*g + .1073969566*b) ** (1/3)
+        s = (.0883024619*r + .2817188376*g + .6299787005*b) ** (1/3)
+        return (.2104542553*l + .793617785*m - .0040720468*s,
+                1.9779984951*l - 2.428592205*m + .4505937099*s,
+                .0259040371*l + .7827717662*m - .808675766*s)
+
+    palette = ['#40d9d0', '#c58af9', '#efc765', '#65ce91', '#f58fa7']
+    colors = {}
+    for i, root in enumerate(sorted(set(roots) - set(late_roots))):
+        rgb = tracks[root]['color']
+        colors[root] = QtGui.QColor.fromRgbF(*rgb).name() if rgb is not None else palette[i % len(palette)]
+    # Saturated and lighter alternatives, avoiding near-black unreadable lines.
+    candidates = [QtGui.QColor.fromHsv(hue, saturation, value).name()
+                  for hue in range(0, 360, 10)
+                  for saturation, value in ((210, 255), (130, 255), (240, 205))]
+    remaining = {color: lab(color) for color in candidates
+                 if color not in colors.values() and lab(color)[0] >= .65}
+    used = [lab(color) for color in colors.values()]
+    for root in sorted(late_roots):
+        if not remaining:
+            # Very large datasets still get unique colors, never a cyclic palette.
+            remaining = {QtGui.QColor.fromHsv(h, s, 235).name(): lab(QtGui.QColor.fromHsv(h, s, 235))
+                         for h in range(360) for s in (90, 170, 250)
+                         if QtGui.QColor.fromHsv(h, s, 235).name() not in colors.values()
+                         and lab(QtGui.QColor.fromHsv(h, s, 235))[0] >= .65}
+        color = max(remaining, key=lambda c: min(
+            (sum((a-b)**2 for a, b in zip(remaining[c], previous)) for previous in used), default=1.))
+        colors[root] = color
+        used.append(remaining.pop(color))
+    return colors
+
+
 def division_selection(tracks, children, key):
     """Resolve by saved identities, never infer a missing daughter or geometry."""
     if len(children.get(key, [])) < 2:
@@ -475,28 +518,29 @@ class LineageTreeWindow(QtWidgets.QDialog):
                               for key, n in nodes.items()}
         font = QtGui.QFont(self.font()); font.setPixelSize(18)
         self.cards = {}
-        palette = ['#40d9d0', '#c58af9', '#efc765', '#65ce91', '#f58fa7']
+        self.component_colors = component_review_colors(self.tracks, roots, self.late_roots)
+        self.component_roots = {}
         weights, angles, sectors, colors = {}, {}, {}, {}
         def weight(key):
             weights[key] = sum(weight(k) for k in self.children.get(key, [])) or 1
             return weights[key]
         for root in roots:
             weight(root)
-        def place(key, lo, hi, color):
+        def place(key, lo, hi, color, root):
             angles[key], sectors[key], colors[key] = (lo + hi) / 2, (lo, hi), color
+            self.component_roots[key] = root
             cursor = lo
             for child in self.children.get(key, []):
                 end = cursor + (hi - lo) * weights[child] / weights[key]
-                place(child, cursor, end, color)
+                place(child, cursor, end, color, root)
                 cursor = end
         cursor = -math.pi / 2
         total = sum(weights[r] for r in roots) or 1
         for i, root in enumerate(roots):
             end = cursor + math.tau * weights[root] / total
-            rgb = self.tracks[root]['color']
-            color = QtGui.QColor.fromRgbF(*rgb).name() if rgb is not None else palette[i % len(palette)]
+            color = self.component_colors[root]
             gap = min(.025, (end - cursor) / 8)
-            place(root, cursor + gap, end - gap, color)
+            place(root, cursor + gap, end - gap, color, root)
             cursor = end
         # Duplicated records are still drawn separately, but the graph helper
         # prevents invented links through an ambiguous identity and frame.
@@ -522,6 +566,9 @@ class LineageTreeWindow(QtWidgets.QDialog):
                 tip += '\nDuplicate identity in this frame; resolve before navigation.'
             if is_start and track in self.late_roots:
                 tip += '\nEarlier ancestry is not connected in the loaded GT.'
+            root = self.component_roots[track]
+            if root in self.late_roots:
+                tip += f'\nUnconnected branch {self.display_labels[root]}: distinct review color, not a confirmed new family. CSV color unchanged.'
             card.setToolTip(tip)
             self.cards[key] = card
         # Frame rings have a common, linear time scale. Choose enough room
@@ -595,7 +642,9 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.scene.blockSignals(False)
         sources = ', '.join(p.name for p in self.owner._gallery_csv_sources)
         self.caption.setText(f'{sources or "No imported GT CSV"}\nEvery recorded frame · {len(nodes)} frame records · {len(self.tracks)} tracked identities · Frames {first_frame}–{last_frame}. Time runs from inner to outer rings.')
-        self.notice.setText(f'All {len(nodes)} frame nodes remain selectable. Overview labels identify each cell; hover or click any dot for its exact frame. Labels keep a readable size as you zoom. Dashed amber links: {len(self.frame_graph["gaps"])} gaps in saved records. ?: annotation in that frame.')
+        self.notice.setText(f'All {len(nodes)} frame nodes remain selectable. Hover or click a node for its exact frame. '
+                           f'{len(self.late_roots)} later unconnected branches use distinct review colors; founder colors and CSV data are unchanged. '
+                           f'Dashed amber links: {len(self.frame_graph["gaps"])} gaps in saved records. ?: annotation in that frame.')
         self.status.setText('; '.join([*warnings, *self.frame_graph['issues']]) or 'Click any node to view that exact frame. Use View division / next link to inspect an event. Scroll or pinch to zoom; drag to pan.')
         QtCore.QTimer.singleShot(0, self.fit)
 

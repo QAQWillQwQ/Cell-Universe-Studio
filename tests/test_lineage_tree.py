@@ -221,12 +221,58 @@ def test_saved_family_colors_and_late_disconnected_branch_remain_honest():
     window = LineageTreeWindow(owner)
     assert window.cards[('M',0,0)].color.name() == '#ff47e8'
     assert window.cards[('A',2,0)].color.name() == '#ff47e8'
-    assert window.cards[('late',45,0)].color.name() == '#ff47c2'
+    review_color = window.cards[('late',45,0)].color.name()
+    assert review_color not in ('#ff47c2', '#ff47e8')
+    assert window.cards[('L1',48,0)].color.name() == review_color
+    assert 'Unconnected branch' in window.cards[('L1',48,0)].toolTip()
+    assert late.lineage_color_rgb == (1., 71 / 255, 194 / 255)
     assert window.late_roots == {'late'}
     assert window.frame_ranges['M'] == (1, 2)
     assert all(tuple(edge.data(2)[0])[0] != 'M' or tuple(edge.data(2)[1])[0] != 'late'
                for edge in window.relationship_items)
     assert window.frame_radii[46] > window.frame_radii[3]
+    window.close(); owner.close()
+
+
+def test_detached_components_get_distinct_stable_colors_and_rejoin_the_family():
+    from celluniverse_napari_app.editor.lineage_tree import component_review_colors
+    from copy import deepcopy
+    tracks = {key: {'color': color} for key, color in (
+        ('founderA', (0., 1., .82)), ('founderB', (1., 0., .82)),
+        ('persistentA', (.2, .47, 1.)), ('persistentB', (.6, 1., 0.)),
+        ('lateA', (0., 1., .82)), ('lateB', (0., 1., .82)),
+        ('lateC', (1., 0., .82)), ('lateD', (1., 0., .82)))}
+    before = deepcopy(tracks)
+    late = {'lateA', 'lateB', 'lateC', 'lateD'}
+    colors = component_review_colors(tracks, list(tracks), late)
+    assert len(set(colors.values())) == len(tracks)
+    assert colors == component_review_colors(dict(reversed(list(tracks.items()))), list(reversed(tracks)), late)
+    for a in late:
+        for b in colors:
+            if a != b:
+                rgb1 = QtGui.QColor(colors[a]).getRgbF()[:3]
+                rgb2 = QtGui.QColor(colors[b]).getRgbF()[:3]
+                assert sum((x-y)**2 for x,y in zip(rgb1,rgb2)) ** .5 > .3
+    assert tracks == before
+
+    owner = QtWidgets.QWidget()
+    a, late_cell = cell('A'), cell('late')
+    a.lineage_color_rgb = late_cell.lineage_color_rgb = (0., 1., .82)
+    owner._sequence_editable_cells_by_index = {0:[a], 1:[late_cell], 2:[cell('daughter','late')]}
+    owner.volume_paths = [Path(f'f{i+1}.tif') for i in range(3)]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    window = LineageTreeWindow(owner)
+    independent = window.cards[('late',1,0)].color.name()
+    assert independent != window.cards[('A',0,0)].color.name()
+    assert window.cards[('daughter',2,0)].color.name() == independent
+    window.rebuild()
+    assert window.cards[('late',1,0)].color.name() == independent
+    # A confirmed parent link removes the review override on the next refresh.
+    late_cell.source_parent_id = 'A'
+    window.rebuild()
+    assert not window.late_roots
+    assert {card.color.name() for card in window.cards.values()} == {'#00ffd1'}
     window.close(); owner.close()
 
 
