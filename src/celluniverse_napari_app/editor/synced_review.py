@@ -1733,7 +1733,13 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         from ..ui.review_colors import ReviewColorPalette, review_color
         first = self.sequence_indices[0]
         if self._review_color_palette is None:
+            from .lineage_tree import BranchReviewColors
+            self._branch_review_colors = BranchReviewColors()
+            self._branch_review_colors.update(self.editor._sequence_editable_cells_by_index)
             self._review_color_palette = ReviewColorPalette(self.review_cells.get(first, ()))
+        branch_color = self._branch_review_colors.color(cell)
+        if branch_color is not None:
+            return branch_color
         return review_color(cell, frame_index=frame, first_frame_index=first,
                             palette=self._review_color_palette)
 

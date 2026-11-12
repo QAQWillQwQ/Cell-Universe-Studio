@@ -19651,6 +19651,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _sync_napari_cells(self) -> None:
         assert self.napari_viewer is not None
+        self._refresh_branch_review_colors()
         self._syncing_napari = True
         scale = self._layer_scale()
         try:
@@ -21708,9 +21709,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         except Exception as exc:
             self._log_napari_error("_select_control_point", exc)
 
+    def _refresh_branch_review_colors(self):
+        from .lineage_tree import BranchReviewColors
+        cache = getattr(self, '_branch_review_colors', None)
+        if cache is None:
+            cache = self._branch_review_colors = BranchReviewColors()
+        grouped = dict(self._sequence_editable_cells_by_index)
+        if self._editing_annotations():
+            grouped[self.current_volume_index] = self.cells
+        if cache.update(grouped):
+            self._mark_background_rings_dirty()
+
+    def _branch_review_color(self, cell):
+        cache = getattr(self, '_branch_review_colors', None)
+        return cache.color(cell) if cache is not None else None
+
     def _rgba_for_cell(self, cell: ManualCell, *, alpha: float) -> tuple[float, float, float, float]:
         from ..annotations.annotation_metadata import annotation_color
-        return (*annotation_color(cell), alpha)
+        return (*(self._branch_review_color(cell) or annotation_color(cell)), alpha)
 
     def _rgba_for_center(
         self,
@@ -21719,7 +21735,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         alpha: float,
     ) -> tuple[float, float, float, float]:
         from ..annotations.annotation_metadata import uses_lineage_color
-        if uses_lineage_color(cell) or self._center_point_color_hex is None:
+        if self._branch_review_color(cell) is not None or uses_lineage_color(cell) or self._center_point_color_hex is None:
             return self._rgba_for_cell(cell, alpha=alpha)
         color = QtGui.QColor(self._center_point_color_hex)
         return (color.redF(), color.greenF(), color.blueF(), alpha)
@@ -21731,7 +21747,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         alpha: float,
     ) -> tuple[float, float, float, float]:
         from ..annotations.annotation_metadata import uses_lineage_color
-        if uses_lineage_color(cell) or self._ellipsoid_shell_color_hex is None:
+        if self._branch_review_color(cell) is not None or uses_lineage_color(cell) or self._ellipsoid_shell_color_hex is None:
             return self._rgba_for_cell(cell, alpha=alpha)
         color = QtGui.QColor(self._ellipsoid_shell_color_hex)
         return (color.redF(), color.greenF(), color.blueF(), alpha)

@@ -1,0 +1,12 @@
+{
+  "scope": "Display late disconnected GT component colors consistently in lineage tree and 3D views",
+  "dataset": "pos3_Lineage_11112026.1612_2.csv",
+  "frame_records": 1577,
+  "tracked_identities": 114,
+  "disconnected_components": 6,
+  "matched_disconnected_frame_records": 36,
+  "csv_unchanged": true,
+  "tests": "Initial run 33 passed, 3 failed. Fixed working cell color override; focused retest 2 passed, 2 failed. Both remaining size assertions also fail on unchanged HEAD.",
+  "native_render_verified": false,
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_3d_branch_colors_20261112"
+}

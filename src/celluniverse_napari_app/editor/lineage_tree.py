@@ -103,6 +103,42 @@ def component_review_colors(tracks, roots, late_roots):
     return colors
 
 
+class BranchReviewColors:
+    """Display-only colors shared by tree and 3D; rebuild only after metadata changes."""
+    def __init__(self):
+        self.signature = None
+        self.colors = {}
+
+    def update(self, grouped):
+        signature = tuple((frame, tuple((id(c), c.name, c.source_node_id,
+                           c.source_parent_id, c.manual_lineage_linked,
+                           tuple(getattr(c, "lineage_color_rgb", None) or ())) for c in cells))
+                          for frame, cells in sorted(grouped.items()))
+        if signature == self.signature:
+            return False
+        tracks, children, _ = lineage_tracks(grouped)
+        parents = {child for kids in children.values() for child in kids}
+        roots = set(tracks) - parents
+        first = min((f for t in tracks.values() for f, _ in t['records']), default=0)
+        late = {r for r in roots if tracks[r]['records'][0][0] > first}
+        palette = component_review_colors(tracks, roots, late)
+        colors = {}
+        for root in late:
+            rgb = QtGui.QColor(palette[root]).getRgbF()[:3]
+            pending = [root]
+            while pending:
+                key = pending.pop()
+                for frame, index in tracks[key]['records']:
+                    colors[id(grouped[frame][index])] = rgb
+                pending.extend(children.get(key, ()))
+        changed = colors != self.colors
+        self.colors, self.signature = colors, signature
+        return changed
+
+    def color(self, cell):
+        return self.colors.get(id(cell))
+
+
 def division_selection(tracks, children, key):
     """Resolve by saved identities, never infer a missing daughter or geometry."""
     if len(children.get(key, [])) < 2:

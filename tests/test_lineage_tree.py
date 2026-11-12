@@ -400,3 +400,29 @@ def test_record_click_rechecks_identity_after_edits(change):
         assert 'removed' in window.status.text() or 'duplicate' in window.status.text()
     assert owner._sequence_editable_cells_by_index == before
     window.close(); owner.close()
+
+
+def test_3d_branch_colors_match_tree_and_restore_after_link():
+    from celluniverse_napari_app.editor.lineage_tree import BranchReviewColors, component_review_colors
+    from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
+    from celluniverse_napari_app.editor.synced_review import SynchronizedReviewWindow
+    a, b, detached, daughter = cell('A'), cell('B'), cell('D'), cell('E', 'D')
+    for c in (a, detached, daughter): c.lineage_color_rgb = (0., 1., 1.)
+    b.lineage_color_rgb = (1., 0., 1.)
+    grouped = {0: [a, b], 2: [detached], 3: [daughter]}
+    cache = BranchReviewColors()
+    assert cache.update(grouped)
+    tracks, _, _ = lineage_tracks(grouped)
+    expected = QtGui.QColor(component_review_colors(tracks, ['A','B','D'], {'D'})['D']).getRgbF()[:3]
+    assert cache.color(detached) == cache.color(daughter) == expected
+    assert cache.color(a) is None and not cache.update(grouped)
+    owner = SimpleNamespace(_branch_review_colors=cache)
+    owner._branch_review_color = lambda c: cache.color(c)
+    assert InitialStateBuilder._rgba_for_cell(owner, detached, alpha=.6) == (*expected, .6)
+    review = SimpleNamespace(sequence_indices=[0,2,3], review_cells=grouped, _review_color_palette=None,
+                             editor=SimpleNamespace(_sequence_editable_cells_by_index=grouped))
+    assert SynchronizedReviewWindow.color_for_cell(review, detached, 2) == expected
+    detached.source_parent_id = 'A'
+    assert cache.update(grouped)
+    assert cache.color(detached) is None and cache.color(daughter) is None
+    assert detached.lineage_color_rgb == (0., 1., 1.)
