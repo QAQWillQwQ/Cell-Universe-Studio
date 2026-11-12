@@ -1,0 +1,38 @@
+import os
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from unittest.mock import Mock
+from qtpy import QtCore, QtWidgets
+from celluniverse_napari_app.ui.window_dock import WindowDock
+
+
+def test_activation_restores_only_its_window():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QWidget()
+    dock = WindowDock(window, 'Tree', 'tree')
+    dock.process = Mock()
+    dock.process.readAllStandardOutput.return_value = b'activate\n'
+    window.showMinimized()
+    dock.activate()
+    assert not window.isMinimized()
+    window.hide()
+    dock.activate()
+    assert not window.isVisible()
+    window.deleteLater()
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
+def test_close_cleanup_does_not_touch_visible_or_other_windows():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QWidget()
+    dock = WindowDock(window, 'Sync', 'sync')
+    dock.process = Mock()
+    dock.process.waitForFinished.return_value = True
+    window.show()
+    dock.stop_if_closed()
+    dock.process.closeWriteChannel.assert_not_called()
+    window.hide()
+    dock.stop_if_closed()
+    dock.process.closeWriteChannel.assert_called_once()
+    dock.process.terminate.assert_not_called()
+    window.deleteLater()
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)

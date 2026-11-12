@@ -121,3 +121,15 @@ def build_growing_glass_bridge(root: Path, workspace: Path) -> Path:
             str(root / "native/macos_growing_glass.swift"), "-o", str(bridge),
         ], env=env, check=True)
     return bridge
+
+
+def build_window_dock(root: Path, workspace: Path) -> Path:
+    workspace.mkdir(parents=True, exist_ok=True)
+    temporary = workspace / 'temp'
+    temporary.mkdir(exist_ok=True)
+    target = workspace / 'CellUniverseWindowDock'
+    env = dict(os.environ, TMPDIR=str(temporary), CLANG_MODULE_CACHE_PATH=str(workspace / 'clang_cache'))
+    subprocess.run(['/usr/bin/clang', '-fobjc-arc', '-mmacosx-version-min=26.0',
+                    '-framework', 'AppKit', str(root / 'native/macos_window_dock.m'),
+                    '-o', str(target)], env=env, check=True)
+    return target

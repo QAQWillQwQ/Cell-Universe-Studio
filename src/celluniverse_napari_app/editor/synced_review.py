@@ -1292,6 +1292,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._diagnostic_timer.timeout.connect(self._log_performance_state)
         self._diagnostic_timer.start()
         self.show_range(self.timeline.value())
+        from ..ui.window_dock import WindowDock
+        self._window_dock = WindowDock(self, "Synchronized Views", "rectangle.split.2x1")
 
     def _log_performance_state(self):
         if self._closed or not self.isVisible():

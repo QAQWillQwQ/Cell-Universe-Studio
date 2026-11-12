@@ -158,6 +158,8 @@ exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH -u PYTHONOPTIMIZE -u QT_PLUGIN_PAT
     shutil.copyfile(native_ui.build_glass_bridge(ROOT, output / "native_ui"), bridge)
     shutil.copyfile(native_ui.build_growing_glass_bridge(ROOT, output / "native_ui"),
                     frameworks / "libCellGenesisGrowingGlass.dylib")
+    shutil.copyfile(native_ui.build_window_dock(ROOT, output / "native_ui"), frameworks / "CellUniverseWindowDock")
+    (frameworks / "CellUniverseWindowDock").chmod(0o755)
     # Use the PNG already owned by Studio. Pillow writes ICNS directly, including
     # on exFAT where iconutil may reject otherwise valid iconset directories.
     png = ROOT / "src/celluniverse_napari_app/resources/CellGenesisStudio.png"
@@ -170,7 +172,7 @@ exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH -u PYTHONOPTIMIZE -u QT_PLUGIN_PAT
             "NSHighResolutionCapable": True, "StudioBuildMode": "local"}
     (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
     native_ui.clear_generated_bundle_metadata(bundle)
-    for binary in (native, bridge, frameworks / "libCellGenesisGrowingGlass.dylib"):
+    for binary in (native, bridge, frameworks / "libCellGenesisGrowingGlass.dylib", frameworks / "CellUniverseWindowDock"):
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(binary)], check=True)
     # Signing Mach-O files on exFAT can recreate AppleDouble ._* companions.
     # These are metadata, not executable bundle members. Remove them after

@@ -1,0 +1,20 @@
+{
+  "status": "installed_native_dock_unverified",
+  "evidence": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/studio_dock_20261112",
+  "build": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261112_window_dock",
+  "tests": {
+    "passed": 2,
+    "seconds": 0.42
+  },
+  "checks": {
+    "checked_runtime.json": "passed",
+    "checked_gui.json": "passed"
+  },
+  "limitations": [
+    "Native Dock activation probe could not register with macOS desktop services in execution environment; not verified.",
+    "Standalone spec includes same native helper but full standalone package was not built.",
+    "Computer Use access to Cell Universe Studio was not approved; live Dock verification blocked."
+  ],
+  "installation": "Installed at fixed Dist path; installer runtime and GUI probes passed.",
+  "gt_changed": false
+}

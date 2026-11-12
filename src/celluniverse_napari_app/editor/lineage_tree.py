@@ -473,6 +473,8 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.selected_key = None
         self.scene.selectionChanged.connect(self.activate_selected)
         self.rebuild()
+        from ..ui.window_dock import WindowDock
+        self._window_dock = WindowDock(self, "GT Lineage Tree", "point.3.connected.trianglepath.dotted")
 
     def actual_size(self):
         self.view.resetTransform()
