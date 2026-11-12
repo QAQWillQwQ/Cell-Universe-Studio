@@ -36,3 +36,23 @@ def test_close_cleanup_does_not_touch_visible_or_other_windows():
     dock.process.terminate.assert_not_called()
     window.deleteLater()
     app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
+def test_rejected_close_keeps_proxy_and_finished_proxy_needs_no_stop():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    class UnsavedWindow(QtWidgets.QWidget):
+        def closeEvent(self, event):
+            event.ignore()
+    window = UnsavedWindow()
+    dock = WindowDock(window, 'Tree', 'tree')
+    dock.process = Mock()
+    window.show()
+    window.close()
+    app.processEvents()
+    assert window.isVisible()
+    dock.process.closeWriteChannel.assert_not_called()
+    dock.process.state.return_value = QtCore.QProcess.NotRunning
+    dock.stop()
+    dock.process.closeWriteChannel.assert_not_called()
+    window.deleteLater()
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)

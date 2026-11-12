@@ -1,0 +1,6 @@
+{
+  "evidence": "Dock persistent-apps contains two exact helper executable URLs with no-bundle identity; screenshot exec tile has no running indicator",
+  "fix": "Remove only exact helper executable tiles; demote activation policy before normal exit; record lifecycle and cleanup diagnostics",
+  "tests": "3 Qt lifecycle tests passed in 0.49s; native cleanup self-check passed without modifying Dock preferences",
+  "native_dock_visual_verified": false
+}
