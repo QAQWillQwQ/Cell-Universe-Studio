@@ -17,7 +17,7 @@ class RecentFilesUITests(unittest.TestCase):
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.path = Path(self.temp.name)
+        self.path = Path(self.temp.name).resolve()
         self.settings = QtCore.QSettings(str(self.path / 'prefs.ini'), QtCore.QSettings.IniFormat)
         self.editor = InitialStateBuilder(settings=self.settings)
         self.editor._recovery_prompt_handled = True
@@ -40,7 +40,31 @@ class RecentFilesUITests(unittest.TestCase):
         self.assertFalse(bool(buttons[0].property('qtCanvasOverlay')))
         with patch('celluniverse_napari_app.editor.csv_open.open_csv_with_error_dialog', return_value=True) as opened:
             buttons[0].click()
-        opened.assert_called_once_with(self.editor, path)
+            dialog = self.editor._recent_open_dialog
+            self.assertTrue(dialog.isVisible())
+            self.assertEqual(dialog.minimum(), dialog.maximum())
+            opened.assert_not_called()
+            buttons[0].click()  # No second import while loading.
+            from PyQt5.QtTest import QTest
+            QTest.qWait(50)
+            opened.assert_called_once()
+            self.assertEqual(opened.call_args.args, (self.editor, path))
+            self.assertTrue(callable(opened.call_args.kwargs['progress']))
+            self.assertIsNone(self.editor._recent_open_dialog)
+
+    def test_recent_loader_closes_after_error_and_allows_retry(self):
+        from PyQt5.QtTest import QTest
+        entry = dict(path=str(self.path / 'broken.tif'), kind='file')
+        with patch.object(self.editor, '_open_recent_tiff_loaded', side_effect=ValueError('broken TIFF')), \
+                patch.object(self.editor, '_show_tiff_load_error') as error:
+            self.editor._open_recent_tiff(entry)
+            QTest.qWait(50)
+            error.assert_called_once()
+            self.assertIsNone(self.editor._recent_open_dialog)
+            self.editor._open_recent_tiff(entry)
+            self.assertTrue(self.editor._recent_open_dialog.isVisible())
+            QTest.qWait(50)
+            self.assertEqual(error.call_count, 2)
 
     def test_csv_drop_dispatches_and_rejects_multiple_sources(self):
         mime = QtCore.QMimeData()

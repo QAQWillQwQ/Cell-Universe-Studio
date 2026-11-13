@@ -1,0 +1,19 @@
+{
+  "cause": "Dock error callback accessed deleted QProcess, confirmed in session 41794 incident traceback",
+  "dataset": "pos3_Lineage_11132026.0808.csv",
+  "frame_records": 1488,
+  "tracked_identities": 104,
+  "early_terminals": {
+    "pos3_extension_20261106_cell_00020": [
+      48,
+      75
+    ],
+    "pos3_extension_20261106_cell_00082": [
+      73,
+      78
+    ]
+  },
+  "csv_modified": false,
+  "validation": "25 Dock and lineage tests passed; focused two and four pane navigation passed; final Dock destruction tests passed after fixing Hide events on deleted windows",
+  "native_visual_verified": false
+}

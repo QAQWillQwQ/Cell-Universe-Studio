@@ -139,6 +139,13 @@ class BranchReviewColors:
         return self.colors.get(id(cell))
 
 
+def early_terminal_tracks(tracks, children, final_frame):
+    """Flag missing continuation, not biological death or invented observations."""
+    return {key: track['records'][-1] for key, track in tracks.items()
+            if not children.get(key) and track['records'][-1][0] < final_frame
+            and track['records'][-1] not in track['abnormal_records']}
+
+
 def division_selection(tracks, children, key):
     """Resolve by saved identities, never infer a missing daughter or geometry."""
     if len(children.get(key, [])) < 2:
@@ -506,11 +513,27 @@ class LineageTreeWindow(QtWidgets.QDialog):
             button.setEnabled(False); record_controls.addWidget(button)
         record_controls.addStretch(1)
         layout.addLayout(record_controls)
+        self.integrity = QtWidgets.QComboBox()
+        self.integrity.setMinimumWidth(360)
+        self.integrity.activated.connect(self.select_integrity_issue)
+        layout.addWidget(self.integrity)
         self.selected_key = None
         self.scene.selectionChanged.connect(self.activate_selected)
         self.rebuild()
         from ..ui.window_dock import WindowDock
         self._window_dock = WindowDock(self, "GT Lineage Tree", "point.3.connected.trianglepath.dotted")
+
+    def closeEvent(self, event):
+        from ..runtime.runtime_diagnostics import record_event
+        record_event('lineage_window_close', selected=str(self.selected_record), visible=self.isVisible())
+        super().closeEvent(event)
+
+    def select_integrity_issue(self, index):
+        key = self.integrity.itemData(index)
+        if key in self.cards:
+            self.scene.clearSelection()
+            self.cards[key].setSelected(True)
+            self.view.centerOn(self.positions[key])
 
     def actual_size(self):
         self.view.resetTransform()
@@ -548,6 +571,12 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.frame_ranges = {key: (frame_numbers[t['records'][0][0]], frame_numbers[t['records'][-1][0]])
                              for key, t in self.tracks.items()}
         self.late_roots = {key for key in roots if self.frame_ranges[key][0] > first_frame}
+        self.early_terminals = early_terminal_tracks(self.tracks, self.children,
+            max((f for t in self.tracks.values() for f, _ in t['records']), default=0))
+        self.integrity.clear()
+        self.integrity.addItem(f'Check continuity: {len(self.early_terminals)} early endpoints', None)
+        self.integrity.setVisible(bool(self.early_terminals))
+        self.integrity.setStyleSheet('QComboBox {color: #ffcf70; padding: 6px;}')
         self.isolated_keys = {key for key in roots if not self.children.get(key)}
         numbers = {key: i for i, key in enumerate(self.tracks, 1)}
         self.display_labels = {key: f'{"?" if t["abnormal_records"] else "C"}{numbers[key]}'
@@ -594,7 +623,9 @@ class LineageTreeWindow(QtWidgets.QDialog):
         for key, n in nodes.items():
             track = n['track_key']
             is_start = (n['frame_index'], n['row_index']) == self.tracks[track]['records'][0]
-            card = FrameRecordItem(key, self.record_labels[key], colors[track], font,
+            early = track in self.early_terminals
+            label = ('! ' if early else '') + self.record_labels[key]
+            card = FrameRecordItem(key, label, colors[track], font,
                                    unconnected=is_start and track in self.late_roots)
             first, last = self.frame_ranges[track]
             tip = f'{card.label}: {self.tracks[track]["name"]}\nThis record: frame {n["frame_number"]}. Track: {first}–{last}.'
@@ -607,6 +638,10 @@ class LineageTreeWindow(QtWidgets.QDialog):
             root = self.component_roots[track]
             if root in self.late_roots:
                 tip += f'\nUnconnected branch {self.display_labels[root]}: distinct review color, not a confirmed new family. CSV color unchanged.'
+            if early:
+                tip += f'\nREVIEW: no saved continuation after frame {last}; expected coverage ends at {last_frame}. Dashed extension is unverified, not recorded cells.'
+                if (n['frame_index'], n['row_index']) == self.early_terminals[track]:
+                    self.integrity.addItem(f'{self.display_labels[track]} ends f{last} - check f{last+1}–{last_frame}', key)
             card.setToolTip(tip)
             self.cards[key] = card
         # Frame rings have a common, linear time scale. Choose enough room
@@ -633,6 +668,21 @@ class LineageTreeWindow(QtWidgets.QDialog):
             self.positions[key] = point
             self.cards[key].setPos(point)
             self.node_rects[key] = self.cards[key].card_rect.translated(point)
+        for track, (frame, index) in self.early_terminals.items():
+            key = (track, frame, index)
+            start = self.positions[key]
+            angle = self.node_angles[key]
+            radius = self.frame_radii[last_frame]
+            end = QtCore.QPointF(radius * math.cos(angle), radius * math.sin(angle))
+            pen = QtGui.QPen(QtGui.QColor('#ffb347'), 2, QtCore.Qt.DashLine)
+            pen.setCosmetic(True)
+            marker = self.scene.addEllipse(-8, -8, 16, 16, QtGui.QPen(QtGui.QColor('#ffb347'), 2))
+            marker.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
+            marker.setPos(start)
+            marker.setAcceptedMouseButtons(QtCore.Qt.NoButton)
+            guide = self.scene.addLine(QtCore.QLineF(start, end), pen)
+            guide.setZValue(-2)
+            guide.setToolTip('Unverified continuation: inspect later TIFF frames and repair GT links. No records were generated.')
         self.label_rects = list(self.node_rects.values())
         frame_labels = []
         for frame, radius in self.frame_radii.items():
@@ -680,7 +730,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.scene.blockSignals(False)
         sources = ', '.join(p.name for p in self.owner._gallery_csv_sources)
         self.caption.setText(f'{sources or "No imported GT CSV"}\nEvery recorded frame · {len(nodes)} frame records · {len(self.tracks)} tracked identities · Frames {first_frame}–{last_frame}. Time runs from inner to outer rings.')
-        self.notice.setText(f'All {len(nodes)} frame nodes remain selectable. Hover or click a node for its exact frame. '
+        self.notice.setText(f'{len(self.early_terminals)} early endpoints need review (! amber); dashed extensions are unverified. All {len(nodes)} frame nodes remain selectable. Hover or click a node for its exact frame. '
                            f'{len(self.late_roots)} later unconnected branches use distinct review colors; founder colors and CSV data are unchanged. '
                            f'Dashed amber links: {len(self.frame_graph["gaps"])} gaps in saved records. ?: annotation in that frame.')
         self.status.setText('; '.join([*warnings, *self.frame_graph['issues']]) or 'Click any node to view that exact frame. Use View division / next link to inspect an event. Scroll or pinch to zoom; drag to pan.')

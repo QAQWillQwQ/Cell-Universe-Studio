@@ -8228,9 +8228,61 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.recent_tiff_list_layout.addWidget(button)
 
     def _open_recent_tiff(self, entry: dict[str, object]) -> None:
+        if getattr(self, '_recent_open_dialog', None) is not None:
+            return
+        from ..ui.loading_indicators import OrbProgressDialog
+        dialog = OrbProgressDialog('Preparing dataset…', '', 0, 0, self)
+        dialog.setWindowTitle('Opening recent dataset')
+        dialog.setCancelButton(None)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.setWindowModality(QtCore.Qt.ApplicationModal)
+        self._recent_open_dialog = dialog
+        name = Path(str(entry.get('path', ''))).name
+
+        def progress(message):
+            dialog.setLabelText(f'{message}\n{name}')
+            record_event('recent_dataset_open_progress', source=str(entry.get('path', '')), stage=message)
+            dialog.repaint()
+            QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
+
+        def load():
+            try:
+                progress('Reading TIFF and annotations…')
+                self._open_recent_tiff_loaded(entry, progress=progress)
+            except Exception as exc:
+                dialog.hide()
+                self._show_tiff_load_error(Path(str(entry.get('path', ''))), exc)
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+                self._recent_open_dialog = None
+                record_event('recent_dataset_open_finished', source=str(entry.get('path', '')))
+
+        dialog.show()
+        progress('Preparing dataset…')
+        # Let AppKit finish installing the animation before TIFF work occupies
+        # the GUI thread. Core Animation can then keep playing during that work.
+        from ..ui.native_loader import preparation
+        ready_clock = QtCore.QElapsedTimer()
+        ready_clock.start()
+        timer = QtCore.QTimer(dialog)
+
+        def start_when_ready():
+            assets = preparation()
+            if assets.started and not assets.complete and not assets.error and ready_clock.elapsed() < 5000:
+                return
+            timer.stop()
+            load()
+
+        timer.timeout.connect(start_when_ready)
+        timer.start(16)
+
+    def _open_recent_tiff_loaded(self, entry, *, progress=lambda message: None):
         if entry.get("kind") == "csv":
             from .csv_open import open_csv_with_error_dialog
-            open_csv_with_error_dialog(self, Path(str(entry["path"])))
+            open_csv_with_error_dialog(self, Path(str(entry["path"])), progress=progress)
             return
         path = Path(str(entry.get("path", ""))).expanduser()
         if not path.exists():
@@ -9235,6 +9287,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def show_lineage_record(self, frame, index):
         """Navigate one recorded GT object, including tracks without divisions."""
+        owner = getattr(self, '_review_session_owner', self)
+        if owner is not self:
+            return owner.show_lineage_record(frame, index)
         self._store_sequence_editable_cells()
         cells = self._sequence_editable_cells_by_index.get(frame, [])
         if not (0 <= frame < len(self.volume_paths) and 0 <= index < len(cells)):
@@ -9250,8 +9305,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._pending_lineage_record = None
             raise ValueError("Frame navigation was cancelled; the object was not selected.")
         self._apply_pending_lineage_record()
-        self.window().raise_()
-        self.window().activateWindow()
+        review = getattr(self, '_synced_review_window', None)
+        if review is not None and not review._closed and review._editor_matches():
+            review.show_lineage_record(frame, index)
+            review.show()
+            review.raise_()
+            review.activateWindow()
+        else:
+            self.window().raise_()
+            self.window().activateWindow()
 
     def _apply_pending_lineage_record(self):
         pending = getattr(self, "_pending_lineage_record", None)

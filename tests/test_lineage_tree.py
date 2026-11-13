@@ -426,3 +426,10 @@ def test_3d_branch_colors_match_tree_and_restore_after_link():
     assert cache.update(grouped)
     assert cache.color(detached) is None and cache.color(daughter) is None
     assert detached.lineage_color_rgb == (0., 1., 1.)
+
+
+def test_early_endpoints_exclude_divisions_final_records_and_abnormal_ends():
+    from celluniverse_napari_app.editor.lineage_tree import early_terminal_tracks
+    tracks = {k: dict(records=[(f, 0)], abnormal_records=[]) for k, f in [('mother',0),('early',2),('final',4),('abnormal',1)]}
+    tracks['abnormal']['abnormal_records'] = [(1,0)]
+    assert early_terminal_tracks(tracks, {'mother':['early']},4) == {'early':(2,0)}

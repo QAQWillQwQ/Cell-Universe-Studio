@@ -1533,6 +1533,25 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.frame_input.set_current_index(start)
         self._seek_timer.start()
 
+    def show_lineage_record(self, frame, index):
+        cells = self.review_cells.get(frame, ())
+        if frame not in self.sequence_indices or not 0 <= index < len(cells):
+            raise ValueError('The selected record is not available in synchronized views.')
+        self._playback_timer.stop()
+        self.play_button.set_playback_state('play')
+        self.annotation_mode.setChecked(True)
+        start = min(self.sequence_indices.index(frame), max(0, len(self.sequence_indices) - self.pane_count))
+        self.show_range(start)
+        if not any(p.frame_index == frame for p in self.panes):
+            raise ValueError('Finish pending edits before navigating to this record.')
+        self.annotation_selection = [(frame, index)]
+        self.refresh_selection()
+        cell = cells[index]
+        center = tuple(np.asarray((cell.z, cell.y, cell.x)) * np.asarray(self.editor._layer_scale()))
+        for pane in self.panes:
+            pane.viewer.camera.center = center
+        record_event('review_record_navigation', frame=frame, index=index, identity=cell.source_node_id)
+
     def show_lineage_event(self, mother, daughters):
         if len(daughters) not in (1, 2):
             raise ValueError("Select one recorded link or a binary division.")

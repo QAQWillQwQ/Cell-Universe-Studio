@@ -117,7 +117,7 @@ def _choose_match(editor, selection, matches):
     return _manual_tiff_match(selection, folder) if folder else None
 
 
-def open_csv_annotation(editor, source, *, choose_match=None):
+def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda message: None):
     """Resolve first, validate before replacement, then reuse normal GT loading.
 
     Existing unsaved edits keep the editor's normal replacement confirmation.
@@ -130,6 +130,7 @@ def open_csv_annotation(editor, source, *, choose_match=None):
         # Reopening this source must not discard in-memory edits of that source.
         remember_csv_annotation(editor, path)
         return True
+    progress("Finding the TIFF sequence for this CSV…")
     selection, matches = resolve_csv_dataset(editor, path)
     match = (choose_match or _choose_match)(editor, selection, matches)
     if match is None:
@@ -137,12 +138,15 @@ def open_csv_annotation(editor, source, *, choose_match=None):
     # This parse validates the schema and frame mapping only. Its cells are
     # discarded: the normal importer reparses after the target TIFF has set
     # its own calibration, so the previous dataset's Z scale cannot leak in.
+    progress("Validating annotation records…")
     result_cells_from_csv_for_sequence(path, list(match.volume_paths), 1.0)
     assert_selection_unchanged(selection)
     previous = next((entry for entry in recent_csv_entries(editor.settings) if entry["path"] == str(path)), None)
+    progress("Loading TIFF data…")
     if not editor.load_tiff_paths(list(match.volume_paths), source_path=match.source_path,
                                   reset_voxel_calibration=True):
         return False
+    progress("Building cell ellipsoids and lineage display…")
     added_count = editor.load_gallery_result_cells_csv(path)
     if not added_count:
         return False
@@ -155,10 +159,10 @@ def open_csv_annotation(editor, source, *, choose_match=None):
     return True
 
 
-def open_csv_with_error_dialog(editor, source):
+def open_csv_with_error_dialog(editor, source, *, progress=lambda message: None):
     from PyQt5 import QtWidgets
     try:
-        return open_csv_annotation(editor, source)
+        return open_csv_annotation(editor, source, progress=progress)
     except (ValueError, OSError, RuntimeError) as exc:
         QtWidgets.QMessageBox.warning(editor, "Could not open GT CSV", str(exc))
         return False

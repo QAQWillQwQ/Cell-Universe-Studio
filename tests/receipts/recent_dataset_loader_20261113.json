@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-13",
+  "change": "Recent TIFF and GT CSV open shows OrbProgressDialog before deferred import, with stage diagnostics and duplicate activation guard. Native loader assets prepare before heavy GUI work.",
+  "tests": {
+    "passed": 17,
+    "final_seconds": 19.07,
+    "initial_seconds": 8.97,
+    "scope": "tests/test_csv_open.py and tests/test_recent_files_ui.py; offscreen Qt, actual TIFF pixels and GT import, deferred dialog, duplicate click, failure cleanup"
+  },
+  "limits": [
+    "Long TIFF and rendering work still executes on GUI thread.",
+    "Native macOS appearance and animation under a real large dataset were not visually verified."
+  ]
+}

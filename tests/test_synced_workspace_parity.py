@@ -101,6 +101,19 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         self.viewer_factory.stop()
         self.temp.cleanup()
 
+    def test_tree_record_navigation_highlights_last_frame_in_two_and_four_views(self):
+        for count in (2, 4):
+            self.window = SynchronizedReviewWindow(self.owner, count)
+            self.window.show_lineage_record(4, 0)
+            self.assertEqual(self.window.annotation_selection, [(4, 0)])
+            pane = next(p for p in self.window.panes if p.frame_index == 4)
+            self.assertTrue(pane._selection_layer.visible)
+            self.assertEqual(self.window.selected_objects(), [(4, 0)])
+            self.window.close()
+            self.window.deleteLater()
+            self.app.processEvents()
+            self.window = None
+
     def test_complete_controls_share_edits_and_keep_display_independent(self):
         self.window = SynchronizedReviewWindow(self.owner, 2)
         left, right = self.window.panes
