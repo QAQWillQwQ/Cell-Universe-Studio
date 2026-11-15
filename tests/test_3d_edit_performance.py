@@ -359,7 +359,8 @@ class EditLayerPerformanceTests(unittest.TestCase):
                 self.assertEqual(custom_indices[0], len(callbacks) - 1)
                 if mode == "edit":
                     native_index = next(
-                        index for index, callback in enumerate(callbacks) if callback.__name__ == "select"
+                        index for index, callback in enumerate(callbacks)
+                        if callback == editor._select_control_point_on_press
                     )
                     self.assertLess(native_index, custom_indices[0])
             self.assertTrue(inspect.isgeneratorfunction(InitialStateBuilder._on_control_layer_drag))

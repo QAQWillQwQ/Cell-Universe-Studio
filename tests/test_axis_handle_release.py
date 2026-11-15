@@ -67,7 +67,8 @@ def test_native_fallback_receives_release_after_qt_misses_press(drag, kind):
     with patch.object(e._axis_handle_drag, 'hit', return_value=None), \
             patch.object(e, '_control_point_hit_index', return_value=3), \
             patch.object(layer, '_get_value_', return_value=3):
-        assert select in layer.mouse_drag_callbacks
+        assert select not in layer.mouse_drag_callbacks
+        assert e._select_control_point_on_press in layer.mouse_drag_callbacks
         assert not e.eventFilter(drag.canvas, qt_event(QtCore.QEvent.MouseButtonPress, start))
         mouse_press_callbacks(layer, native_event(layer, 'mouse_press', world, start))
         assert e._axis_handle_drag.state is not None

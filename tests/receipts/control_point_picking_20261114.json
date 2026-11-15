@@ -1,0 +1,47 @@
+{
+  "date": "2026-11-14",
+  "scope": "Precise selection of the 3D center and six axis controls",
+  "cause": "Qt screen picking yielded a center press, then native Points selection repeated a ray pick and could choose a foreground axis handle. Rendered controls use no depth occlusion, so that second depth priority disagreed with the visible centers.",
+  "runtime_evidence": {
+    "log": "studio_session_20261114_155837_193937_26581.log",
+    "frame": 18,
+    "frame_index": 17,
+    "finding": "Repeated native axis handle 4 selections during the reported session. Original logs did not capture screen click coordinates, so the exact individual click is not asserted."
+  },
+  "changes": [
+    "Use actual rendered canvas positions for all seven controls, with logical pixel distances and a stable center tie break.",
+    "Keep projected misses as misses and exclude hidden centers; retain fallback without a rendered canvas.",
+    "Bind the native press and drag offset to the resolved screen pick, restoring the native picker before yielding for moves.",
+    "Use the same pick for hover highlighting and record the pressed control and canvas position.",
+    "Preserve native translation math, existing axis gestures and the 2D section pick behavior."
+  ],
+  "tests": {
+    "distinct_passed": 38,
+    "runs": [
+      {"passed": 28, "seconds": 71.99, "log": "regression.log"},
+      {"passed": 7, "seconds": 27.24, "log": "picking_tests.log"},
+      {"passed": 2, "seconds": 2.97, "log": "projection_tests.log"},
+      {"passed": 2, "seconds": 2.78, "log": "hover_tests.log", "note": "One new hover test and one affected center regression."},
+      {"passed": 5, "seconds": 11.27, "log": "hover_release.log", "note": "Affected native hover and interrupted release checks after the hover fix."}
+    ],
+    "timing_note": "Some runs overlap; their durations must not be summed as total elapsed task time. Log creation to final write intervals, merged to exclude overlap, total about 107.66 seconds including process startup.",
+    "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_picking_20261114",
+    "cases": "Real ViewerModel and native Points generators, center versus foreground tip, all six tips, center translation without shape change, overlap ties, hidden center, explicit miss, native picker restoration on press and exception, zoom, real Vispy projective transform, Retina logical coordinates, hover and lost release."
+  },
+  "limitations": [
+    "No live GPU screenshot or replay of the user's original mouse event was performed.",
+    "Completely overlapping controls resolve to the center; rotate the camera to separate coincident tips."
+  ],
+  "build_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261114_control_picking",
+  "installation": {
+    "status": "installed",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261114_control_picking_install_a1beae18/install_receipt.json",
+    "runtime_check": "passed",
+    "gui_check": "passed offscreen; real GPU rendering not verified",
+    "build_and_candidate_checks_seconds_approx": 69.94,
+    "installation_seconds_approx": 19.9,
+    "timing_method": "Output or history directory creation to final report write.",
+    "cleanup": "Dist contains one application. Candidate app and reproducible build caches removed by the verified installer. Existing compressed cpp_tmp evidence preserved."
+  }
+}

@@ -79,25 +79,49 @@ class AxisHandleDrag:
         e._select_existing_cell(best[1])
         return True
 
-    def hit(self, position):
+    def pick(self, position):
+        """Return (projection available, hit), including the center at index 0.
+
+        A projected miss must stay a miss, not fall through to depth picking.
+        Qt and Vispy positions are logical canvas pixels, including on Retina.
+        """
         layers = self.editor.napari_viewer.layers
         name = 'selected 3D center and XYZ handles'
         if name not in layers or not layers[name].visible:
-            return None
+            return True, None
         try:
+            position = np.asarray(position, dtype=float).reshape(-1)[:2]
+            if position.shape != (2,) or not np.isfinite(position).all():
+                return False, None
             points = self.project_controls()
-        except (AttributeError, KeyError, RuntimeError, ValueError):
-            return None
+        except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
+            return False, None
+        if not len(points):
+            return True, None
+        distances = np.linalg.norm(points - position, axis=1)
         if self.editor.napari_viewer.dims.ndisplay == 2:
-            distances = np.linalg.norm(points - position, axis=1)
             index = int(np.argmin(distances))
-            return index if distances[index] <= 12 else None
-        distances = np.linalg.norm(points[1:7] - position, axis=1)
-        index = int(np.argmin(distances)) + 1
-        if np.linalg.norm(points[0] - position) <= distances[index - 1]:
-            return None  # A projected axis tip must not steal a center drag.
-        # Logical pixels, matching Qt/Vispy canvas coordinates on Retina too.
-        return index if distances[index - 1] <= 12 else None
+            return True, index if distances[index] <= 12 else None
+        layer = layers[name]
+        visible = np.asarray(layer.size) > .01
+        colors = np.asarray(layer.face_color)
+        if colors.ndim == 2 and len(colors) == len(points):
+            visible = visible & (colors[:, 3] > 0)
+        if not self.editor._cell_centers_visible():
+            visible[0] = False
+        distances = np.where(visible, distances, np.inf)
+        minimum = float(np.min(distances))
+        if minimum > 12:
+            return True, None
+        # A subpixel projection tie belongs to the center, then a stable tip.
+        index = int(np.flatnonzero(distances <= minimum + 1e-6)[0])
+        return True, index
+
+    def hit(self, position):
+        _available, index = self.pick(position)
+        if index == 0 and self.editor.napari_viewer.dims.ndisplay == 3:
+            return None  # The native center mover uses this same pick result.
+        return index
 
     def begin(self, index, position, *, owner='qt'):
         e = self.editor
@@ -290,6 +314,10 @@ class AxisHandleDrag:
         if (self.state is not None and self.state['owner'] == 'napari'
                 and self.state['layer'] is layer and not event.is_dragging):
             self.finish(reason='native_button_not_down')
+        if not event.is_dragging and self.editor.napari_viewer.dims.ndisplay == 3:
+            # Run before native highlight so a depth hit cannot draw a hover
+            # ring on a different control than the one a press will select.
+            layer._value = self.editor._control_point_hit_index(event)
 
     @staticmethod
     def forced_mode(modifiers):

@@ -20857,24 +20857,42 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _attach_control_layer_drag_callback(self, layer) -> None:
         try:
-            # Append after Napari's native Points.select generator.  On every
+            # Keep Napari's mover, but bind its press to the same screen pick
+            # used by the viewer gate and the axis gesture controller.
+            from napari.layers.points._points_mouse_bindings import select
+            # Append after the native mover adapter. On every
             # move the native callback updates layer.data first, then this
             # callback consumes the newest coordinates without a one-frame lag.
             callbacks = layer.mouse_drag_callbacks
             for callback in list(callbacks):
-                if (
+                if callback is select or (
                     getattr(callback, "__self__", None) is self
-                    and getattr(callback, "__func__", None) is InitialStateBuilder._on_control_layer_drag
+                    and getattr(callback, "__func__", None) in (
+                        InitialStateBuilder._on_control_layer_drag,
+                        InitialStateBuilder._select_control_point_on_press)
                 ):
                     callbacks.remove(callback)
+            if getattr(layer.mode, 'value', layer.mode) == 'select':
+                callbacks.append(self._select_control_point_on_press)
             callbacks.append(self._on_control_layer_drag)
             hover = self._axis_handle_drag.native_hover
-            if hover not in layer.mouse_move_callbacks:
-                layer.mouse_move_callbacks.append(hover)
+            if hover in layer.mouse_move_callbacks:
+                layer.mouse_move_callbacks.remove(hover)
+            layer.mouse_move_callbacks.insert(0, hover)
             self._control_drag_layer = layer
             self._control_drag_callback_installed = True
         except Exception as exc:
             self._log_napari_error("_attach_control_layer_drag_callback", exc)
+
+    def _select_control_point_on_press(self, layer, event):
+        from .control_point_picking import select_control_point
+        from ..runtime.runtime_diagnostics import record_event
+        index = self._control_point_hit_index(event)
+        position = getattr(event, 'pos', None)
+        record_event('control_point_pick', handle=index,
+                     frame_index=self.current_volume_index,
+                     canvas_position=list(map(float, position))[:2] if position is not None else None)
+        yield from select_control_point(layer, event, index)
 
     def _start_control_drag(self, point_index: int, *, push_undo: bool = True) -> None:
         if push_undo:
@@ -21797,6 +21815,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layer = self.napari_viewer.layers[layer_name]
         if len(getattr(layer, "data", [])) == 0:
             return None
+        if self.napari_viewer.dims.ndisplay == 3:
+            available, hit_index = self._axis_handle_drag.pick(getattr(event, 'pos', None))
+            if available:
+                return hit_index
+        # ViewerModel integrations have no rendered canvas. Only those use the
+        # native fallback; a real projected miss never expands into a ray hit.
         hit_index = self._pick_layer_point_index(event, layer)
         if hit_index == 0 and not self._cell_centers_visible():
             return None
