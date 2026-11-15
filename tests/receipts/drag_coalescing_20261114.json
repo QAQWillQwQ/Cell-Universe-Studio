@@ -1,0 +1,66 @@
+{
+  "date": "2026-11-14",
+  "scope": "3D axis resize, rotation and center feedback",
+  "changes": [
+    "Apply every axis pointer sample to geometry; coalesce presentation through a precise repeating timer.",
+    "Release and cancel clear pending refreshes before publishing the final geometry.",
+    "Submit contour geometry and colors in one blocked refresh transaction.",
+    "Keep center drag rings, XYZ lines and control points aligned at the same feedback tick.",
+    "Avoid layer ordering and style work on every drag tick; add bounded CPU stage diagnostics."
+  ],
+  "tests": {
+    "distinct_passed": 54,
+    "initial_run": {
+      "passed": 51,
+      "failed": 2,
+      "deselected": 5,
+      "seconds": 202.32
+    },
+    "lost_release_followup": {
+      "passed": 2,
+      "seconds": 16.22
+    },
+    "center_followups": [
+      {
+        "passed": 1,
+        "seconds": 4.09
+      },
+      {
+        "passed": 1,
+        "seconds": 4.66,
+        "note": "Same test with explicit final model equality assertion."
+      }
+    ],
+    "initial_failures": "Two old lost-release assertions captured a visual buffer before the deferred tick. They now compare final points to the accepted model and check that a subsequent hover changes neither points nor geometry.",
+    "collection_note": "A direct isolated release-test invocation reached napari before its test path setup and could not write user cache. Fixture import order was corrected before the successful focused retry.",
+    "files": [
+      "tests/test_drag_coalescing.py",
+      "tests/test_axis_handle_drag.py",
+      "tests/test_axis_handle_release.py",
+      "tests/test_3d_edit_performance.py"
+    ],
+    "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_drag_20261114"
+  },
+  "profiling": {
+    "fixture": "80 resize samples, one selected cell, headless ViewerModel with cProfile enabled",
+    "before_per_sample_median_ms": 7.5772,
+    "before_per_sample_p95_ms": 15.308,
+    "after_forced_tick_median_ms": 8.802646,
+    "after_forced_tick_p95_ms": 12.231982,
+    "interpretation": "Individual forced display-tick cost is similar, not a proven speedup. The verified reduction is coalescing a burst of 80 inputs into one latest-shape display update rather than 80 intermediate displays. Input-only timings omit deferred rendering and must not be reported as rendering acceleration.",
+    "excluded": "GPU frame time, real high-DPI desktop rendering and large live TIFF volumes; no measured FPS claim."
+  },
+  "installation": {
+    "status": "installed",
+    "mode": "local",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261114_drag_bootstrap_install_f7e2a13f/install_receipt.json",
+    "runtime_check": "passed",
+    "gui_check": "passed",
+    "build_including_candidate_checks_seconds": 92.51,
+    "install_including_checks_seconds": 21.66,
+    "candidate_removed": true,
+    "unique_previous_source_archived": true,
+    "gpu_verified": false
+  }
+}

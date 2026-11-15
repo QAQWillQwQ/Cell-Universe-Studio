@@ -80,11 +80,49 @@ The local installer refuses to replace a running app; save and quit it manually.
 To resume installing an already checked candidate, use the same `--build-root`
 plus `--mode local --install-existing --output "/full/path/to/candidate"`.
 
-`Build Studio Mac.command` offers the same two modes. It accepts
-`CELL_GENESIS_BUILD_PYTHON` and `CELL_GENESIS_BUILD_ROOT`, otherwise looks for a
-repository `.venv`, and asks for missing locations. The command line helper
-keeps the maintainer's T9 storage as its default, with no silent local-disk
-fallback. Teammates do not need a disk named T9 when specifying `--build-root`.
+`Build Studio Mac.command` now prepares a private Python 3.12 environment on
+new supported Macs, installs the Studio dependencies declared in
+`pyproject.toml` (including napari, Python OpenCV, PyQt, Torch and the packaging
+tools), checks them, then runs the selected build mode. No separate napari app
+or special "napari Python" download is needed. It also installs Homebrew OpenCV,
+libomp and CMake for the native backend. Python's `cv2` wheel alone does not
+provide the OpenCV dynamic libraries used by that backend.
+
+The supported automatic path currently requires **Apple Silicon, macOS 26+,
+Apple Command Line Tools with the macOS 26 SDK, Homebrew, internet access and
+sufficient disk space**. Apple and Homebrew installation may require a system
+confirmation or administrator password; those first-time steps cannot be
+silently completed by Studio. The command opens Apple's tools installer when
+missing and explains how to install Homebrew, then can be run again. Intel and
+Rosetta are rejected early because the shipped scientific backends are arm64.
+This is automation of setup, not a claim that an untested clean Mac has passed
+scientific or GUI acceptance.
+
+Choose an existing dedicated build folder when prompted. The managed Python,
+download caches and candidates stay under that folder. A successful dependency
+installation is reused until `pyproject.toml` changes. Existing user-selected
+Python environments are checked without pip changes. `CELL_GENESIS_BUILD_PYTHON`
+selects such an environment, and `CELL_GENESIS_BUILD_ROOT` selects storage. On the
+maintainer's workstation the T9 build root and verified shared Python remain the
+default, with no silent system-disk fallback and no dependency upgrades.
+
+The same setup can be invoked from a Python 3.12 terminal:
+
+```sh
+python3.12 scripts/bootstrap_studio_macos.py --mode standalone --build-root "/path/to/StudioBuilds"
+```
+
+The preflight recursively resolves native libraries (including transitive
+dependencies and loader run paths) required by the shipped
+backends. Even after automatic `brew install` succeeds, a fresh Mac can still
+fail this gate if Homebrew no longer supplies the exact native library version
+required by a historical backend. Such a build needs matching libraries or a
+separately validated backend release; this script does not silently rebuild or
+rebind scientific presets. Homebrew versions can change; a newer OpenCV cannot be renamed to
+impersonate an older library. Missing models, unexpanded Git LFS pointers,
+incompatible library versions or an incomplete checkout stop the build with an
+error, without changing any scientific release binding.
+
 Do not distribute a local app or a Python wheel as a full standalone release;
 the wheel does not include the outer `algorithms/CellLumen` source tree.
 

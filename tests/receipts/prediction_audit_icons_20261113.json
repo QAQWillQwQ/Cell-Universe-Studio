@@ -1,0 +1,51 @@
+{
+  "date": "2026-11-13",
+  "scope": "Saved GT audit center markers and supplied review window Dock icons",
+  "focused_checks": {
+    "files": ["tests/test_prediction_audit_markers.py", "tests/test_window_dock.py"],
+    "distinct_checks_passed": 11,
+    "runs": [
+      {"wall_seconds": 10.58, "passed": 9, "failed": 1, "note": "Overlay color tuple rejected by Napari; changed to list before rerun."},
+      {"wall_seconds": 6.94, "passed": 1, "failed": 0, "note": "Affected overlay check after fix."},
+      {"wall_seconds": 7.77, "passed": 1, "failed": 0, "note": "Synced review center and shell color check; fixture uses explicit lineage colors."}
+    ],
+    "timing_note": "Per command times, not total elapsed task time. Collection and fixture correction attempts excluded; partially overlapping checks are not summed."
+  },
+  "real_csv": {
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261113_review_icons/real_review_receipt.json",
+    "csv_sha256": "e48415ed4e012c1921452f4625cd5e7ce0644ded751067ded4f3b7f2b9e5cb70",
+    "frames": 80,
+    "prediction_records": 1586,
+    "red_x_records": 200,
+    "wall_seconds": 6.915120790999936,
+    "exact_frame_and_prediction_ids_verified": true,
+    "geometry_and_annotation_state_unchanged": true,
+    "note": "Strict review of Nov12 predictions against Nov13 GT, not a new algorithm run. Red X follows saved explicit labels; a later scoped review CSV can choose fewer labels."
+  },
+  "native_icons": {
+    "compile_seconds": 1.5699160409999422,
+    "native_self_check": "passed",
+    "both_native_image_checks": "passed",
+    "unchanged_original_pngs": true,
+    "LineageWindow.png_sha256": "915075512e2cd6f746ff612bd25679d4ce4e68999d0285c38b61fd17f9445ed1",
+    "SyncView.png_sha256": "81f6569f192db4e8cf6c19bb223248ff3d54598904637417338635a6b472b64e"
+  },
+  "installation": {
+    "status": "installed",
+    "mode": "local",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/app_candidate_install_990c9a14/install_receipt.json",
+    "runtime_check": "passed",
+    "gui_check": "passed",
+    "source_identity_and_signature": "verified by build and installer",
+    "candidate_removed_after_install": true,
+    "requires_shared_python_and_algorithm_checkout": true
+  },
+  "limitations": [
+    "No live macOS Dock appearance or GPU rendering was visually verified.",
+    "Saved audit labels are not recomputed during editing; remove or regenerate after correction.",
+    "Missing GT objects without predictions stay in the separate report; no fictitious predicted shapes are drawn.",
+    "No shape mismatch is inferred from a center or lineage error, and generic review or abnormal labels do not create red X markers.",
+    "Standalone distribution was not rebuilt or qualified in this task. Both entry points share the application code; new icon resources are explicitly included in package data."
+  ]
+}

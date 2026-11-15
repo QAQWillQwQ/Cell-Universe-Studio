@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ..runtime.performance_diagnostics import timed_stage
+
 from .._locations import PACKAGE_ROOT, RESOURCE_ROOT, STUDIO_ROOT
 
 import csv
@@ -69,6 +71,7 @@ from ..runtime.file_dialog_history import (
     remember_path_parent,
 )
 from ..tracking.lineage import lineage_parent, lineage_root
+from ..annotations.prediction_audit import audit_reasons, audit_details, style_audit_centers, sync_audit_overlay
 from ..annotations.annotation_metadata import (parse_cell_labels, cell_labels_json, apply_cell_label,
     populate_cell_label_menu, PAIR_LABEL, sync_abnormal_markers)
 from ..diagnostics.diagnostic_dialog import DiagnosticLabelDialog
@@ -4808,13 +4811,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._background_ring_refresh_timer.setSingleShot(True)
         self._background_ring_refresh_timer.timeout.connect(self._refresh_background_ring_layer)
         self._drag_feedback_timer = QtCore.QTimer(self)
-        self._drag_feedback_timer.setSingleShot(True)
+        self._drag_feedback_timer.setSingleShot(False)
         self._drag_feedback_timer.setInterval(max(1, int(round(1000.0 / DRAG_REFRESH_FPS))))
         self._drag_feedback_timer.setTimerType(QtCore.Qt.PreciseTimer)
         self._drag_feedback_timer.timeout.connect(self._flush_pending_drag_feedback)
         self._rotation_drag_refresh_pending = False
         self._rotation_drag_refresh_timer = QtCore.QTimer(self)
-        self._rotation_drag_refresh_timer.setSingleShot(True)
+        self._rotation_drag_refresh_timer.setSingleShot(False)
         self._rotation_drag_refresh_timer.setInterval(
             max(1, int(round(1000.0 / DRAG_REFRESH_FPS)))
         )
@@ -12387,10 +12390,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         if cell.lineage_root_id
                     }
                 )
+                audit_count = sum(bool(audit_reasons(cell)) for _, cell in self._gallery_result_cells)
+                source_kind = "Prediction review" if audit_count else "GT editable import"
                 self.annotation_source_status.setText(
-                    f"GT editable import · {len(self._gallery_csv_sources)} CSV files · {len(self._gallery_result_cells)} cells · "
+                    f"{source_kind} · {len(self._gallery_csv_sources)} CSV files · {len(self._gallery_result_cells)} cells · "
                     f"{len(self._gallery_result_frame_indices)} TIFF frames · "
                     f"{family_count} lineage families · Cell Initializer controls"
+                    + (f"\nRed X: {audit_count} predictions with saved GT errors. Select a center; hover its cell list entry for the reason and GT source. Shell colors show families."
+                       if audit_count else "")
                 )
             elif not self.volume_paths:
                 self.annotation_source_status.setText("cells.csv selected; open a TIFF sequence to draw it")
@@ -16865,6 +16872,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         entries: list[tuple[tuple[float, float, float], tuple]] = []
         seen: set[str] = set()
         for cell in self.cells:
+            if audit_reasons(cell):
+                seen.add(cell.name)
+                continue
             entries.append(
                 ((float(cell.z), float(cell.y), float(cell.x)),
                  tuple(self._rgba_for_center(cell, alpha=1.0)))
@@ -16896,6 +16906,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         layers = getattr(self.napari_viewer, "layers", None)
         if layers is None:
             return
+        sync_audit_overlay(self.napari_viewer, self.cells, self._layer_scale(),
+                           visible=self.diagnostic_mode_enabled() and self._cell_centers_visible()
+                           and bool(getattr(self, "_diagnostic_centers_visible", True)))
         entries = self._diagnostic_sphere_entries()
         showing = (
             self.diagnostic_mode_enabled()
@@ -16976,6 +16989,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         entries: list[tuple[float, float, float, str]] = []
         seen: set[str] = set()
         for cell in self.cells:
+            if audit_reasons(cell):
+                seen.add(cell.name)
+                continue
             entries.append((float(cell.z), float(cell.y), float(cell.x), cell.name))
             seen.add(cell.name)
         for note in getattr(self, "_diagnostic_notes", []):
@@ -19709,6 +19725,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 layer = self.napari_viewer.layers[layer_name]
                 self._set_layer_attr_if_changed(layer, "face_color", self._napari_color_argument(colors))
                 self._set_layer_attr_if_changed(layer, "size", np.asarray(sizes, dtype=float))
+                style_audit_centers(layer, [self.selected_cell] + [None] * (len(control_points) - 1))
                 self._style_high_priority_point_layer(layer)
 
     def _sync_napari_cells(self) -> None:
@@ -19809,7 +19826,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._remove_napari_layer(name)
         self._inactive_source_frame_index = self.current_volume_index
         fingerprint = (editing_gt, self.current_volume_index, tuple(scale),
-            tuple((self._gallery_ring_fingerprint(c), self._rgba_for_center(c, alpha=1.0)) for c in cells),
+            tuple((self._gallery_ring_fingerprint(c), self._rgba_for_center(c, alpha=1.0), audit_reasons(c)) for c in cells),
             self.ellipsoid_opacity.value(), self._center_point_size_value(),
             self.ellipsoid_visibility_button.isChecked(), self.center_visibility_button.isChecked())
         if fingerprint == getattr(self, "_inactive_source_fingerprint", None) and all(name in self.napari_viewer.layers for name in names):
@@ -19819,6 +19836,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             [self._rgba_for_center(c, alpha=1.0) for c in cells],
             [float(self._center_point_size_value())] * len(cells), scale)
         if layer is not None:
+            style_audit_centers(layer, cells)
             layer.editable = False
             layer.visible = self.center_visibility_button.isChecked()
         rings, colors = [], []
@@ -19838,6 +19856,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _sync_center_point_layer(self, scale: tuple[float, float, float]) -> None:
         if self.napari_viewer is None:
             return
+        sync_audit_overlay(self.napari_viewer, self.cells, scale,
+                           visible=self._diagnostic_mode and self.center_visibility_button.isChecked()
+                           and self._diagnostic_centers_visible)
         if LEGACY_FINALIZED_CENTER_LAYER_NAME in self.napari_viewer.layers:
             self._remove_napari_layer(LEGACY_FINALIZED_CENTER_LAYER_NAME)
         # The selected center is hosted by its compact control layer whenever
@@ -19876,6 +19897,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if centers_layer is not None:
                 self._connect_napari_event(centers_layer, "selected_data", self._napari_cell_selection_changed)
         if centers_layer is not None:
+            style_audit_centers(centers_layer, center_cells)
             if self.selected_index < 0:
                 centers_layer.selected_data.clear()
             self._style_high_priority_point_layer(centers_layer)
@@ -19984,9 +20006,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 border_color = np.asarray((0.0, 0.0, 0.0, border_alpha), dtype=float)
                 self._set_layer_attr_if_changed(layer, "border_color", border_color)
                 self._set_layer_attr_if_changed(layer, "edge_color", border_color)
+            if name == "selected 3D center and XYZ handles":
+                style_audit_centers(layer, [self.selected_cell] + [None] * (len(points) - 1))
             return layer
         try:
-            return self.napari_viewer.add_points(points, **kwargs)
+            layer = self.napari_viewer.add_points(points, **kwargs)
+            if name == "selected 3D center and XYZ handles":
+                style_audit_centers(layer, [self.selected_cell] + [None] * (len(points) - 1))
+            return layer
         except TypeError:
             kwargs.pop("out_of_slice_display", None)
             if isinstance(point_sizes, np.ndarray):
@@ -20057,6 +20084,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             visible = bool(self._gt_annotation_visible)
         elif layer_name == "selected 3D center and XYZ handles":
             visible = self._selected_shell_visible() and len(layer.data) > 0
+            style_audit_centers(layer, [self.selected_cell] + [None] * (len(layer.data) - 1))
             self._set_layer_attr_if_changed(layer, "editable", visible)
         else:
             visible = True
@@ -20205,10 +20233,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             layer = layers[name]
             # Keep the live layer identity during drags, and publish geometry
             # and color buffers together to avoid stale per-vertex colors.
-            with layer.events.blocker_all():
+            # Blocking events alone still lets both setters rebuild the slice.
+            # Publish one complete mesh, then refresh it once.
+            with layer.events.blocker_all(), layer._block_refresh():
                 layer.data = (vertices, faces)
                 layer.vertex_colors = rgba
-                layer.scale = scale
+                self._set_layer_attr_if_changed(layer, "scale", scale)
             layer._refresh_sync(data_displayed=True, extent=True, force=True)
             layer.opacity = opacity
             layer.visible = True
@@ -20810,7 +20840,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     rings_per_axis=rings_per_axis,
                     update_style=False,
                 )
-                self._sync_ellipsoid_slice_outlines()
+                self._sync_selected_axis_layer(scale)
+                if self.napari_viewer.dims.ndisplay == 2:
+                    self._sync_ellipsoid_slice_outlines()
             except Exception as exc:
                 self._log_napari_error("_refresh_selected_ellipsoid_feedback", exc)
             return
@@ -20919,6 +20951,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         moved_index = self._pending_drag_moved_index
         self._pending_drag_moved_index = None
         if moved_index is None or self._dragging_control_point is None:
+            self._drag_feedback_timer.stop()
             return
         self._sync_live_control_drag(moved_index)
 
@@ -21135,6 +21168,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._refresh_control_layer_data(canonical)
         self._last_control_data = canonical.astype(float, copy=True)
 
+    @timed_stage
     def _sync_live_control_drag(self, moved_index: int | None = None, *, finalize: bool = False) -> None:
         if self._syncing_napari or self.napari_viewer is None:
             return
@@ -21211,6 +21245,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             else ""
         )
         item.setToolTip(
+            (audit_details(cell) + "\n\n" if audit_reasons(cell) else "") +
             f"Lineage family: {cell.lineage_root_id or cell.name}{lineage_detail}"
             f"\nObject category: {cell.object_category or 'Unmarked'}\nDescription: {cell.description}"
             f"\nLabels: {', '.join(cell.cell_labels) or 'None'}"
@@ -21440,6 +21475,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             theta_z = 0.0
         return theta_x, theta_y, theta_z
 
+    @timed_stage
     def _refresh_cell_rotation_drag(self, *, finalize: bool = False) -> None:
         if self.napari_viewer is None or self.volume is None:
             return
@@ -21451,14 +21487,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             update_style=finalize,
         )
         self._sync_selected_axis_layer(scale)
-        self._sync_ellipsoid_slice_outlines()
+        if finalize or self.napari_viewer.dims.ndisplay == 2:
+            self._sync_ellipsoid_slice_outlines()
         points, _colors, _sizes = self._selected_control_points()
         if points:
             self._refresh_control_layer_data(np.asarray(points, dtype=np.float32))
         if finalize:
             self._cell_to_controls()
             self._update_selected_list_item()
-        self._raise_interaction_point_layers()
+            self._raise_interaction_point_layers()
 
     def _camera_rotation_axes(self) -> tuple[np.ndarray, np.ndarray] | None:
         if self.napari_viewer is None:
@@ -21562,7 +21599,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._rotation_drag_refresh_timer.start()
 
     def _flush_rotation_drag_refresh(self) -> None:
-        if not self._rotation_drag_refresh_pending or not self._cell_rotation_drag_active:
+        if not self._rotation_drag_refresh_pending:
+            self._rotation_drag_refresh_timer.stop()
+            return
+        if not self._cell_rotation_drag_active and self._axis_handle_drag.state is None:
+            self._rotation_drag_refresh_pending = False
+            self._rotation_drag_refresh_timer.stop()
             return
         self._rotation_drag_refresh_pending = False
         self._refresh_cell_rotation_drag(finalize=False)

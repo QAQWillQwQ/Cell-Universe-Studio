@@ -1,0 +1,46 @@
+{
+  "date": "2026-11-14",
+  "scope": "Mac double-click setup and local/standalone dispatch",
+  "tests": {
+    "distinct_tests_passed": 21,
+    "files": [
+      "tests/test_macos_bootstrap.py",
+      "tests/test_local_build.py"
+    ],
+    "initial_seconds": 0.73,
+    "focused_retry_seconds": 0.22,
+    "shell_syntax": "zsh -n passed",
+    "temp_storage_followup_seconds": 0.16,
+    "temp_storage_followup": "Managed pip, venv and Homebrew subprocesses keep TMPDIR and HOMEBREW_TEMP inside selected build root; one affected test passed.",
+    "mount_and_recursive_audit_followup_seconds": 0.19,
+    "mount_and_recursive_audit_followup": "Two affected tests passed: shell mount guard precedes cache creation and Homebrew; recursive native dependency resolver detects missing transitive loader paths, resolves runpaths, and leaves binaries unchanged. Earlier unchanged checks were not rerun."
+  },
+  "real_checks": {
+    "platform_and_sdk": "passed on maintainer Apple Silicon Mac",
+    "native_backend_entry_files": 6,
+    "recursive_native_files_checked": 261,
+    "unresolved_native_dependencies": 0,
+    "recursive_native_audit_seconds": 156.51,
+    "native_audit_method": "Read-only discover operation from bundle_macos_native; includes transitive libraries, inherited LC_RPATH, loader and executable paths. No libraries copied or rewritten.",
+    "standalone_source_entry": {
+      "status": "passed",
+      "command": "packaging/launcher.py --studio-self-test",
+      "frozen": false,
+      "scope": "Source launcher entry with the existing shared environment; not a standalone artifact or clean Mac test.",
+      "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_drag_20261114/standalone_entry.json"
+    }
+  },
+  "not_verified": [
+    "fresh Mac dependency downloads and Homebrew installation",
+    "fresh managed Python dependency resolution",
+    "full standalone artifact build on another Mac",
+    "availability of exact backend native library versions from Homebrew on a fresh Mac"
+  ],
+  "system_prerequisites": [
+    "Apple Silicon outside Rosetta",
+    "macOS 26+",
+    "Command Line Tools with macOS 26 SDK",
+    "Homebrew",
+    "internet and adequate output disk space"
+  ]
+}

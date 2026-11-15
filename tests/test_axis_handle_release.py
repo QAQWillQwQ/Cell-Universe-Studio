@@ -7,11 +7,11 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from qtpy import QtCore, QtGui, QtWidgets
+import test_axis_handle_drag as _fixtures  # Configure test runtime paths before napari imports.
 from napari.layers.points._points_mouse_bindings import select
 from napari.utils.interactions import (
     mouse_move_callbacks, mouse_press_callbacks, mouse_release_callbacks,
 )
-import test_axis_handle_drag as _fixtures
 from test_3d_edit_performance import mouse_event
 
 
@@ -93,12 +93,19 @@ def test_no_button_motion_finishes_lost_qt_release_without_applying_hover(drag, 
     assert e.eventFilter(drag.canvas, qt_event(QtCore.QEvent.MouseButtonPress, start))
     assert e.eventFilter(drag.canvas, qt_event(QtCore.QEvent.MouseMove, start + delta))
     saved_geometry = drag.state()
-    saved_points = layer.data.copy()
+    # A display tick may still be pending. Release must flush the accepted
+    # geometry, rather than retain the last rendered (older) handle positions.
+    accepted_points = np.asarray(e._selected_control_points()[0]).copy()
     e.eventFilter(drag.canvas, qt_event(QtCore.QEvent.MouseMove, start + delta + 100,
                                       buttons=QtCore.Qt.NoButton))
     assert drag.state() == saved_geometry
-    np.testing.assert_array_equal(layer.data, saved_points)
+    np.testing.assert_allclose(layer.data, accepted_points, atol=1e-5)
     assert_released(drag, layer)
+    saved_points = layer.data.copy()
+    e.eventFilter(drag.canvas, qt_event(QtCore.QEvent.MouseMove, start + delta + 200,
+                                      buttons=QtCore.Qt.NoButton))
+    assert drag.state() == saved_geometry
+    np.testing.assert_array_equal(layer.data, saved_points)
 
 
 def test_release_outside_canvas_finishes_active_qt_drag(drag):

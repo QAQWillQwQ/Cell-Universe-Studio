@@ -193,7 +193,9 @@ class AxisHandleDrag:
                          rotation_plane='camera' if mode == 'rotate' else None,
                          camera_normal=np.cross(s['right'], s['up']).tolist() if mode == 'rotate' else None)
             e._show_rotation_mode_feedback('Rotate in screen plane · shape locked' if mode == 'rotate' else 'Resize selected axis', 1500)
-        e._refresh_cell_rotation_drag(finalize=False)
+        # Geometry follows every pointer sample; only presentation is coalesced.
+        # This also preserves the last position when release beats the timer.
+        e._queue_rotation_drag_refresh()
         if s['changed']:
             s['ever_changed'] = True
             e._mark_initializer_dirty()
@@ -226,6 +228,8 @@ class AxisHandleDrag:
         s, e = self.state, self.editor
         if s is None:
             return
+        e._rotation_drag_refresh_timer.stop()
+        e._rotation_drag_refresh_pending = False
         self.state = None  # Clear before calling editor cleanup (which calls us).
         # During a normal native release, Napari owns removal of the generator
         # currently executing. Removing it here would make its dispatcher fail

@@ -77,3 +77,42 @@ def test_callbacks_after_process_destruction_are_safe():
     dock.activate()
     dock.read_diagnostics()
     sip.delete(window)
+
+
+def test_activation_accepts_partial_pipe_messages():
+    window = QtWidgets.QWidget()
+    dock = WindowDock(window, 'Tree', 'tree')
+    dock.process = Mock()
+    window.showMinimized()
+    dock.process.readAllStandardOutput.return_value = b'acti'
+    dock.activate()
+    assert window.isMinimized()
+    dock.process.readAllStandardOutput.return_value = b'vate\n'
+    dock.activate()
+    assert not window.isMinimized()
+    window.deleteLater()
+    QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
+def test_window_icons_are_real_bundled_pngs(monkeypatch, tmp_path):
+    from celluniverse_napari_app.ui import window_dock
+    from qtpy import QtGui
+    executable = tmp_path / 'Frameworks/CellUniverseWindowDock'
+    executable.parent.mkdir()
+    executable.touch()
+    monkeypatch.setenv('CELL_GENESIS_APP_CONTENTS', str(tmp_path))
+    monkeypatch.setattr(window_dock.sys, 'platform', 'darwin')
+    monkeypatch.setattr(QtWidgets.QApplication, 'platformName', lambda: 'cocoa')
+    for symbol in window_dock.WINDOW_ICONS:
+        window = QtWidgets.QWidget()
+        dock = WindowDock(window, 'Review', symbol)
+        dock.process = Mock()
+        dock.process.state.return_value = QtCore.QProcess.NotRunning
+        dock.start()
+        program, arguments = dock.process.start.call_args.args
+        assert program == str(executable)
+        assert arguments[:2] == ['Review', symbol]
+        image = QtGui.QImage(arguments[2])
+        assert not image.isNull() and image.width() >= 512 and image.hasAlphaChannel()
+        window.deleteLater()
+    QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)

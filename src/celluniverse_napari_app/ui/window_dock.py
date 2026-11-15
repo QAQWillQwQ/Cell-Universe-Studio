@@ -5,6 +5,12 @@ from pathlib import Path
 from qtpy import QtCore, QtWidgets
 from PyQt5 import sip
 from ..runtime.runtime_diagnostics import record_event
+from .._locations import RESOURCE_ROOT
+
+WINDOW_ICONS = {
+    "point.3.connected.trianglepath.dotted": "LineageWindow.png",
+    "rectangle.split.2x1": "SyncView.png",
+}
 
 
 class WindowDock(QtCore.QObject):
@@ -12,6 +18,7 @@ class WindowDock(QtCore.QObject):
         super().__init__(window)
         self.window = window
         self.title, self.symbol = title, symbol
+        self._activation_buffer = b""
         self.process = QtCore.QProcess(self)
         self.process.readyReadStandardOutput.connect(self.activate)
         self.process.readyReadStandardError.connect(self.read_diagnostics)
@@ -62,7 +69,12 @@ class WindowDock(QtCore.QObject):
             return
         executable = Path(contents) / 'Frameworks/CellUniverseWindowDock'
         if executable.is_file():
-            self.process.start(str(executable), [self.title, self.symbol])
+            args = [self.title, self.symbol]
+            icon = RESOURCE_ROOT / "window_dock" / WINDOW_ICONS.get(self.symbol, "")
+            if icon.is_file():
+                args.append(str(icon))
+            self._activation_buffer = b""
+            self.process.start(str(executable), args)
 
     def read_diagnostics(self):
         if not self.process_alive():
@@ -73,7 +85,8 @@ class WindowDock(QtCore.QObject):
     def activate(self):
         if not self.process_alive():
             return
-        lines = bytes(self.process.readAllStandardOutput()).splitlines()
+        self._activation_buffer += bytes(self.process.readAllStandardOutput())
+        *lines, self._activation_buffer = self._activation_buffer.split(b"\n")
         if b'activate' not in lines or sip.isdeleted(self.window) or not self.window.isVisible():
             return
         if self.window.isMinimized():

@@ -22,6 +22,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from ..core.geometry import make_cell_rings
 from ..core.contour_tubes import tube_mesh
+from ..annotations.prediction_audit import audit_reasons, audit_details, style_audit_centers
 from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY_CHOICES,
     populate_cell_label_menu, cell_labels_json, sync_abnormal_markers, is_abnormal_spheroid)
 from ..ui.native_timeline import NativeTimelineMaterial
@@ -523,6 +524,7 @@ class ReviewPane(QtWidgets.QWidget):
             if "Abnormal spheroid markers" in self.viewer.layers:
                 self.viewer.layers["Abnormal spheroid markers"].visible = enabled.isChecked() and any(is_abnormal_spheroid(c) for c in self.cells)
             self.centers.size = spin.value()
+            style_audit_centers(self.centers, self.cells)
             if self._selection_layer is not None:
                 self._selection_layer.size = max(spin.value() * 1.8, spin.value() + 6)
 
@@ -1792,6 +1794,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         cells = self.review_cells.get(frame, [])
         if not 0 <= index < len(cells):
             return
+        self.status.setToolTip(audit_details(cells[index]))
         if self.annotation_mode.isChecked():
             self._annotation_selection_history.append(list(self.annotation_selection))
             self._annotation_selection_history = self._annotation_selection_history[-30:]
@@ -1801,7 +1804,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             else:
                 self.annotation_selection.append(item)
             hint = "Click Link selected cells to connect them; right-click for category or description." if self._selected_link() else "Right-click to add category or description. Link needs one mother and 1–2 children in the next TIFF frame."
-            self.status.setText(f"{len(self.annotation_selection)} objects selected across frames. {hint}")
+            audit = "; ".join(audit_reasons(cells[index]))
+            self.status.setText(f"{len(self.annotation_selection)} objects selected across frames. "
+                                + (f"Red X: {audit}. Hover here for saved GT evidence. " if audit else "") + hint)
             self.refresh_selection()
             return
         item = (frame, index)
@@ -1838,7 +1843,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         mother = self.review_cells[mother_frame][mother_index]
         action = "continuation" if len(self.children) == 1 else "division" if self.children else "choose children"
         self.status.setText(f"Mother: {mother.name} (frame {self._frame_numbers_by_index[mother_frame]}) · "
-                            f"{len(self.children)} child selections · {action}. Click Link selected cells to apply.")
+                            f"{len(self.children)} child selections · {action}. Click Link selected cells to apply."
+                            + (" Red X: " + "; ".join(audit_reasons(cells[index]))
+                               + ". Hover here for saved GT evidence." if audit_reasons(cells[index]) else ""))
         record_event("sync_review_pick", frame=self._frame_numbers_by_index[frame],
                      cell_index=index, mother=self.mother, children=list(self.children))
         self.refresh_selection()
