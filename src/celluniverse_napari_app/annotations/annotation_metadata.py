@@ -94,6 +94,31 @@ def populate_cell_label_menu(menu, targets, apply, parent):
             remove.addAction(label, lambda checked=False, value=label: apply(value, True))
 
 
+def hide_abnormal_center_disks(layer, cells):
+    """Keep invisible hit targets, replacing disks and borders with the ? overlay."""
+    import numpy as np
+    if layer is None or len(layer.data) != len(cells):
+        return
+    mask = np.asarray([c is not None and is_abnormal_spheroid(c) for c in cells], dtype=bool)
+    borders = np.array(layer.border_color, copy=True)
+    previous = getattr(layer, "_studio_abnormal_borders", None)
+    if previous is not None and previous.shape == borders.shape:
+        restore = ~mask & (borders[:, 3] == 0)
+        borders[restore] = previous[restore]
+    base = borders.copy()
+    if previous is not None and previous.shape == base.shape:
+        keep = mask & (base[:, 3] == 0)
+        base[keep] = previous[keep]
+    layer._studio_abnormal_borders = base
+    borders[mask, 3] = 0
+    if not np.array_equal(layer.border_color, borders):
+        layer.border_color = borders
+    faces = np.array(layer.face_color, copy=True)
+    faces[mask, 3] = 0
+    if not np.array_equal(layer.face_color, faces):
+        layer.face_color = faces
+
+
 def sync_abnormal_markers(viewer, cells, scale, *, visible=True):
     """Text overlay shares the real centers, without changing their pick IDs."""
     import numpy as np

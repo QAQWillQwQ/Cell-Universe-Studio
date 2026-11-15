@@ -53,6 +53,8 @@ def style_audit_centers(layer, cells):
     if list(properties.get("saved_gt_audit", [])) != details:
         properties["saved_gt_audit"] = details
         layer.properties = properties
+    from .annotation_metadata import hide_abnormal_center_disks
+    hide_abnormal_center_disks(layer, cells)
 
 
 def sync_audit_overlay(viewer, cells, scale, *, visible):

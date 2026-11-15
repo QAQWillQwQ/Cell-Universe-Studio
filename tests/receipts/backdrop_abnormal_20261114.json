@@ -1,0 +1,63 @@
+{
+  "date": "2026-11-14",
+  "scope": "Immediate backdrop first frame and abnormal spheroid question markers",
+  "findings": [
+    "Startup log studio_session_20261114_222807_640071_69461.log.1 records about 4 seconds blocked during theme initialization; no animation-specific diagnostics were present.",
+    "Backdrop waited for foreground activity before decoding any frame; foreground idle also paused playback after 30 seconds.",
+    "Question overlay previously coexisted with the ordinary center disk and synchronized selection border."
+  ],
+  "changes": [
+    "Prime real GIF frame 0 even when paused; continue foreground playback while idle; keep hidden, background, scientific-page and scrolling pause gates. Log first-frame decode, playback transitions and errors.",
+    "Hide abnormal center faces and borders without removing pick targets or axis tips. Keep selection shell outlines and move question coordinates during editing; removing the label restores ordinary center style."
+  ],
+  "verification": {
+    "distinct_tests_passed": 12,
+    "test_process_wall_seconds": 93.50487923622131,
+    "runs": [
+      {
+        "start": 1794727152.095339,
+        "end": 1794727199.876541,
+        "exit_code": 0
+      },
+      {
+        "start": 1794727228.184644,
+        "end": 1794727249.8576052,
+        "exit_code": 1
+      },
+      {
+        "start": 1794727278.328446,
+        "end": 1794727291.597352,
+        "exit_code": -11
+      },
+      {
+        "start": 1794727627.933891,
+        "end": 1794727638.715701,
+        "exit_code": 0
+      }
+    ],
+    "resolved_failure": "Followup test exposed unsupported LayerList.get lookup; switched to supported membership/index lookup and verified moving question coordinates.",
+    "limitations": "Offscreen real GIF decoding, Qt and napari model dispatch; no live macOS GPU visual validation.",
+    "exit_anomaly": "One focused followup printed OK but exited -11 after assertions. Both focused tests were rerun with native glass disabled for the offscreen platform; assertions passed and process exited 0. The earlier teardown anomaly was not reproduced, not claimed fixed. Candidate and installed GUI selfchecks also exited 0."
+  },
+  "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_backdrop_abnormal_20261114",
+  "installation": {
+    "status": "installed and verified",
+    "path": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261114_backdrop_abnormal_install_9850bdde/install_receipt.json",
+    "wall_seconds": 18.69648313522339,
+    "runtime_and_gui_model_checks": "passed with exit 0",
+    "source_matches": {
+      "annotations/annotation_metadata.py": true,
+      "annotations/prediction_audit.py": true,
+      "editor/initial_state_tool.py": true,
+      "editor/synced_review.py": true,
+      "ui/visual_shell.py": true
+    }
+  },
+  "build": {
+    "mode": "local",
+    "candidate": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261114_backdrop_abnormal",
+    "build_including_candidate_selfchecks_seconds": 106.21126389503479,
+    "runtime_and_gui_model_checks": "passed"
+  }
+}

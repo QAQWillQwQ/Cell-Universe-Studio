@@ -21782,6 +21782,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             updated = np.asarray(points, dtype=np.float32)
             if current.shape != updated.shape or not np.array_equal(current, updated):
                 layer.data = updated
+                marker = (self.napari_viewer.layers["Abnormal spheroid markers"]
+                          if "Abnormal spheroid markers" in self.napari_viewer.layers else None)
+                if marker is not None and marker.visible:
+                    sync_abnormal_markers(self.napari_viewer, self.cells, self._layer_scale(),
+                                          visible=self._cell_centers_visible())
             self._syncing_napari = False
         except Exception:
             self._syncing_napari = False
@@ -21897,7 +21902,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         *,
         alpha: float,
     ) -> tuple[float, float, float, float]:
-        from ..annotations.annotation_metadata import uses_lineage_color
+        from ..annotations.annotation_metadata import uses_lineage_color, is_abnormal_spheroid
+        if is_abnormal_spheroid(cell):
+            return (0., 0., 0., 0.)
         if self._branch_review_color(cell) is not None or uses_lineage_color(cell) or self._center_point_color_hex is None:
             return self._rgba_for_cell(cell, alpha=alpha)
         color = QtGui.QColor(self._center_point_color_hex)

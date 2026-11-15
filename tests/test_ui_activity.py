@@ -148,11 +148,13 @@ class BackdropActivityTests(unittest.TestCase):
         self.backdrop.deleteLater()
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
-    def test_idle_pauses_and_user_activity_resumes_decorative_movie(self):
-        self.activity.set_active(False)
-        self.movie.setPaused.assert_called_with(True)
-        self.activity.set_active(True)
-        self.movie.setPaused.assert_called_with(False)
+    def test_visible_foreground_movie_keeps_playing_while_idle(self):
+        with patch.object(QtWidgets.QApplication, "applicationState", return_value=QtCore.Qt.ApplicationActive):
+            self.activity.set_active(False)
+            self.movie.setPaused.assert_called_with(False)
+        with patch.object(QtWidgets.QApplication, "applicationState", return_value=QtCore.Qt.ApplicationInactive):
+            self.backdrop._synchronize_playback()
+            self.movie.setPaused.assert_called_with(True)
 
     def test_activity_cannot_resume_movie_on_scientific_or_hidden_page(self):
         self.backdrop.set_running(False)

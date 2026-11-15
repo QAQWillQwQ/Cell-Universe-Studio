@@ -735,6 +735,8 @@ class ReviewPane(QtWidgets.QWidget):
             _update_review_points(self.centers, positions, properties=properties,
                                   face_color=colors, border_color=borders, scale=scale)
         self._geometry_key = geometry_key
+        from ..annotations.annotation_metadata import hide_abnormal_center_disks
+        hide_abnormal_center_disks(self.centers, cells)
         self._apply_display()
         self._set_selection(selected)
 
@@ -742,6 +744,7 @@ class ReviewPane(QtWidgets.QWidget):
     def _set_selection(self, selected) -> None:
         if self.centers is None:
             return
+        selected = [i for i in selected if not is_abnormal_spheroid(self.cells[i])]
         if selected:
             positions = self.centers.data[list(selected)]
             center_size = self.display_controls["Center size"][1].value()
@@ -1064,6 +1067,8 @@ class EditorReviewPane(QtWidgets.QWidget):
                     widths[point_index] = .24
             with measure_stage(self, "selection_center_style_publish"):
                 self._publish_center_style(centers, sizes, borders, widths)
+                from ..annotations.annotation_metadata import hide_abnormal_center_disks
+                hide_abnormal_center_disks(centers, [editor.cells[i] for i in editor._center_layer_cell_indices])
         saved = getattr(self, "_control_center_selection_base", None)
         if saved is not None and (saved[0] is not controls or len(saved[1]) != len(controls.data)):
             old_layer, old_sizes, old_borders, old_widths = saved
@@ -1082,6 +1087,8 @@ class EditorReviewPane(QtWidgets.QWidget):
                 borders[0] = (1., .886, .42, 1.)
                 widths[0] = .24
             self._publish_center_style(controls, sizes, borders, widths)
+            from ..annotations.annotation_metadata import hide_abnormal_center_disks
+            hide_abnormal_center_disks(controls, [editor.selected_cell] + [None] * (len(controls.data) - 1))
         if not selected:
             self._center_selection_base = None
             self._control_center_selection_base = None

@@ -71,6 +71,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._scroll_active = False
         self._activity_monitor = ui_activity_monitor()
         self._activity_monitor.activityChanged.connect(self._synchronize_playback)
+        QtWidgets.QApplication.instance().applicationStateChanged.connect(self._synchronize_playback)
         self._fallback = QtWidgets.QLabel(self)
         self._fallback.setAlignment(QtCore.Qt.AlignCenter)
         self._fallback.setScaledContents(True)
@@ -104,6 +105,16 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
             self._movie = QtGui.QMovie(str(BACKGROUND_GIF), b"gif", self)
             self._movie.setCacheMode(QtGui.QMovie.CacheNone)
             self._fallback.setMovie(self._movie)
+            from ..runtime.runtime_diagnostics import record_event
+            import time
+            started = time.monotonic()
+            self._movie.error.connect(lambda error: record_event(
+                "backdrop_error", error=int(error), detail=self._movie.lastErrorString()))
+            # Decode a poster even while startup/foreground gating pauses play.
+            # Otherwise a visible, inactive window can remain entirely black.
+            ready = self._movie.jumpToFrame(0)
+            record_event("backdrop_first_frame", ready=ready,
+                         seconds=time.monotonic() - started)
             self._synchronize_playback()
 
     def set_running(self, running: bool) -> None:
@@ -125,7 +136,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
             and self._running_requested
             and not self._scroll_active
             and self.isVisible()
-            and self._activity_monitor.active
+            and QtWidgets.QApplication.instance().applicationState() == QtCore.Qt.ApplicationActive
             and not self.window().isMinimized()
         )
         if self._player is not None:
@@ -136,6 +147,13 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
             return
         if self._movie is None:
             return
+        state = (should_run, self._activity_monitor.active, self.isVisible(),
+                 self._running_requested, self._scroll_active)
+        if state != getattr(self, "_playback_diagnostic_state", None):
+            self._playback_diagnostic_state = state
+            from ..runtime.runtime_diagnostics import record_event
+            record_event("backdrop_playback", running=should_run, active=state[1],
+                         visible=state[2], page_enabled=state[3], scrolling=state[4])
         if should_run:
             if self._movie.state() == QtGui.QMovie.NotRunning:
                 self._movie.start()
