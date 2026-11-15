@@ -904,9 +904,33 @@ class EditorReviewPane(QtWidgets.QWidget):
         self._selection_feedback_key = None
         editor._review_refreshing = True
         try:
-            if editor.cells is not cells:
+            previous = editor.selected_cell
+            if previous is None:
+                bound = getattr(editor, "_review_bound_cells", ())
+                index = getattr(editor, "_review_focus_index", -1)
+                if bound is not None and 0 <= index < len(bound):
+                    previous = bound[index]
+            if editor.cells is not cells or (editor.selected_index < 0 and previous is not None):
+                focus = -1
+                if previous is not None:
+                    # Undo replaces the list with copies. Preserve the same
+                    # observation, without focusing a different cell after a
+                    # deletion or reorder merely because its index matches.
+                    row = getattr(previous, "source_csv_row", -1)
+                    node = getattr(previous, "source_node_id", "")
+                    if row >= 0:
+                        matches = [i for i, cell in enumerate(cells)
+                                   if getattr(cell, "source_csv_row", -1) == row]
+                    elif node:
+                        matches = [i for i, cell in enumerate(cells)
+                                   if getattr(cell, "source_node_id", "") == node]
+                    else:
+                        matches = [i for i, cell in enumerate(cells) if cell.name == previous.name]
+                    if len(matches) == 1:
+                        focus = matches[0]
                 editor.cells = cells
-                editor._reload_list(select=-1, refresh=False)
+                editor._review_focus_index = focus
+                editor._reload_list(select=focus, refresh=False)
             editor._review_bound_cells = cells
             editor._mark_background_rings_dirty()
             editor._sync_napari_cells()
@@ -916,14 +940,14 @@ class EditorReviewPane(QtWidgets.QWidget):
             editor._review_refreshing = False
 
     def _restore_selection_center_style(self):
-        saved = getattr(self, "_center_selection_base", None)
-        self._center_selection_base = None
-        if saved is None:
-            return
-        layer, sizes, borders, widths = saved
-        if layer not in self.viewer.layers or len(layer.data) != len(sizes):
-            return
-        self._publish_center_style(layer, sizes, borders, widths)
+        for attribute in ("_center_selection_base", "_control_center_selection_base"):
+            saved = getattr(self, attribute, None)
+            setattr(self, attribute, None)
+            if saved is None:
+                continue
+            layer, sizes, borders, widths = saved
+            if layer in self.viewer.layers and len(layer.data) == len(sizes):
+                self._publish_center_style(layer, sizes, borders, widths)
 
     @staticmethod
     def _publish_center_style(layer, sizes, borders, widths):
@@ -944,6 +968,8 @@ class EditorReviewPane(QtWidgets.QWidget):
     def _set_selection(self, selected):
         selected = tuple(i for i in selected if 0 <= i < len(self.cells))
         editor, centers = self.editor, self.centers
+        control_name = "selected 3D center and XYZ handles"
+        controls = self.viewer.layers[control_name] if control_name in self.viewer.layers else None
         size = editor._diagnostic_center_marker_size()
         scale = tuple(editor._layer_scale())
         width = max(.3, editor._ellipsoid_line_width_value() * 2.4)
@@ -952,7 +978,10 @@ class EditorReviewPane(QtWidgets.QWidget):
         key = (self.frame_index, selected, tuple(editor._gallery_ring_fingerprint(cell) for cell in cells),
                tuple(colors), scale, width, size, id(centers),
                tuple(getattr(editor, "_center_layer_cell_indices", ())),
-               bool(editor._ellipsoid_shells_visible()), self.viewer.dims.ndisplay)
+               bool(editor._ellipsoid_shells_visible()), self.viewer.dims.ndisplay,
+               editor.selected_index, id(controls),
+               len(controls.data) if controls is not None else 0,
+               bool(controls.visible) if controls is not None else False)
         if key == getattr(self, "_selection_feedback_key", None):
             count_event(self, "selection_cache_hit")
             return
@@ -985,15 +1014,34 @@ class EditorReviewPane(QtWidgets.QWidget):
                     widths[point_index] = .24
             with measure_stage(self, "selection_center_style_publish"):
                 self._publish_center_style(centers, sizes, borders, widths)
+        saved = getattr(self, "_control_center_selection_base", None)
+        if saved is not None and (saved[0] is not controls or len(saved[1]) != len(controls.data)):
+            old_layer, old_sizes, old_borders, old_widths = saved
+            if old_layer in self.viewer.layers and len(old_layer.data) == len(old_sizes):
+                self._publish_center_style(old_layer, old_sizes, old_borders, old_widths)
+            saved = self._control_center_selection_base = None
+        if controls is not None and len(controls.data):
+            if saved is None:
+                saved = (controls, np.array(controls.size, copy=True),
+                         np.array(controls.border_color, copy=True), np.array(controls.border_width, copy=True))
+                self._control_center_selection_base = saved
+            sizes, borders, widths = (np.array(value, copy=True) for value in saved[1:])
+            if editor.selected_index in selected:
+                # The focused center lives in the control layer. Only its
+                # border changes; tip appearance and click radii stay intact.
+                borders[0] = (1., .886, .42, 1.)
+                widths[0] = .24
+            self._publish_center_style(controls, sizes, borders, widths)
         if not selected:
             self._center_selection_base = None
+            self._control_center_selection_base = None
             if self._selection_layer is not None:
                 self._selection_layer.visible = False
             return
 
-        # Only selected outlines get a small immutable feedback mesh. Ordinary
-        # shells and volume textures are reused; there are no text visuals or
-        # seven-handle geometry editors attached to a pending lineage pick.
+        # Accumulated picks retain a separate small feedback mesh while the
+        # focused cell also exposes its ordinary geometry controls. Background
+        # shells and volume textures are reused.
         outline_key = (self.frame_index, selected, key[2], tuple(colors), scale, width)
         if (outline_key != getattr(self, "_selection_outline_key", None)
                 or self._selection_layer is None or self._selection_layer not in self.viewer.layers):
@@ -1139,7 +1187,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(4)
         toolbar = QtWidgets.QHBoxLayout()
-        hint = QtWidgets.QLabel("Click mother, then 1 or 2 children in the next frame. Picks stay highlighted; Ctrl/⌘-click removes a pick. Ctrl/⌘+Z undoes; Shift-drag pans.")
+        hint = QtWidgets.QLabel("Click centers to pick a mother and 1 or 2 children in the next frame and reveal their controls. Drag axis tips to resize or rotate; picks stay highlighted. Ctrl/⌘-click removes a pick; Ctrl/⌘+Z undoes; Shift-drag pans.")
         hint.setWordWrap(True)
         toolbar.addWidget(hint, 1)
         self.annotation_mode = QtWidgets.QCheckBox("Select for labels / categories")
@@ -1149,7 +1197,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         movable = bool(getattr(editor, "supports_review_center_drag", False))
         self.move_mode.setVisible(movable)
         self.move_mode.setChecked(movable)
-        self.move_mode.setToolTip("Drag a center in either view to move its ellipsoid; Shift-drag pans. Edit frame opens XYZ shape handles.")
+        self.move_mode.setToolTip("Drag a center to move its ellipsoid; drag axis tips to resize or rotate. Lineage picks stay selected; Shift-drag pans.")
         self.move_mode.toggled.connect(self._set_center_drag)
         self.link_button = QtWidgets.QPushButton("Link selected cells")
         self.link_button.clicked.connect(self.link_selected)
@@ -1744,6 +1792,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
     @timed_stage
     def refresh_cells(self) -> None:
         if not self._closed and self._editor_matches():
+            dragging = [pane.editor for pane in self.panes if isinstance(pane, EditorReviewPane)
+                        and pane.editor._review_geometry_drag_active()]
+            if dragging:
+                for editor in dragging:
+                    editor._review_shared_refresh_pending = True
+                return
             self._review_color_palette = None
             self.link_button.setEnabled(self._selected_link() is not None)
             with self.camera_sync.paused():
@@ -2016,6 +2070,37 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self.link_button.setEnabled(bool(self.children))
                 self.status.setText("Last selection undone.")
                 self.refresh_selection()
+                return
+            review_stack = getattr(self.editor, "_lineage_repair_undo_stack", ())
+            working_stack = getattr(self.editor, "_working_undo_stack", ())
+            review = review_stack[-1] if review_stack else None
+            working = working_stack[-1] if working_stack else None
+            latest, annotations = max(
+                ((review, True), (working, False)),
+                key=lambda item: item[0].get("time", 0) if item[0] else -1)
+            geometry_frame = (latest.get("frame_only") if annotations else latest.get("frame")) if latest else None
+            if geometry_frame is not None:
+                # The original editor may display GT while the last edit was
+                # in a working pane (or vice versa). Undo in the correct source
+                # rather than allowing the owner's mode to choose the stack.
+                candidates = [pane.editor for pane in self.panes if isinstance(pane, EditorReviewPane)
+                              and pane.editor._editing_annotations() == annotations]
+                target = next((editor for editor in candidates
+                               if editor.current_volume_index == geometry_frame),
+                              candidates[0] if candidates else self.editor)
+                original_source = target._editing_source
+                switched = target._editing_annotations() != annotations
+                try:
+                    if switched:
+                        target._editing_source = "annotations" if annotations else "working"
+                    target.undo_last_lineage_repair()
+                finally:
+                    if switched:
+                        target._editing_source = original_source
+                        target._load_sequence_editable_cells(target.current_volume_index)
+                        target._refresh_editing_source_controls()
+                self.refresh_cells()
+                self.status.setText("Last shape edit undone. Lineage picks are still selected.")
                 return
             self.editor.undo_synced_review_link()
             self.clear_selection(refresh=False)

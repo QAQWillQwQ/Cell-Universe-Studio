@@ -1,0 +1,102 @@
+{
+  "date": "2026-11-14",
+  "scope": "Synchronized lineage picks and editable ellipsoid controls coexist",
+  "cause": "Review center selection intentionally skipped the ordinary geometry focus, while explicit edit mode skipped lineage picking. View mode also cleared geometry focus.",
+  "changes": [
+    "Each pane keeps a geometry focus alongside accumulated mother and child picks. Visible axis tips go to the shared drag controller; center clicks remain lineage picks.",
+    "Pairing borders include focused control center zero. Live pairing outlines follow coalesced geometry redraws, while full shared pane refresh waits until gestures finish.",
+    "Working and imported annotation geometry edits use shared recovery and undo. Toolbar geometry undo preserves pending picks and restores the matching source; replaced cell lists restore focus by observation identity."
+  ],
+  "verification": {
+    "distinct_tests_passed": 10,
+    "native_axis_gestures": 12,
+    "gestures": "All six tips resized and rotated via native press, move and release dispatch.",
+    "panes": [
+      2,
+      4
+    ],
+    "coverage": [
+      "Lineage accumulation, repeated picks, Ctrl removal, camera ownership, visible controls and highlight together",
+      "No volume sync during geometry gestures; a queued full refresh does not interrupt active drag",
+      "Geometry shared with owner, recovery draft, toolbar undo retaining picks",
+      "Imported GT resize and lineage continuation survive CSV save and reread",
+      "Normal and audit center styles survive size changes, frame refresh and selection clearing; tip styles preserved"
+    ],
+    "test_process_union_seconds": 114.67,
+    "timing_note": "Union of process intervals, including imports and failed setup or fixture attempts; overlapping intervals counted once. Compilation excluded.",
+    "runs": [
+      {
+        "log": "collection_failure_existing_geometry_tests.log",
+        "start": 1794709159.242359,
+        "end": 1794709163.687399,
+        "seconds": 4.445039987564087,
+        "exit_code": 4
+      },
+      {
+        "log": "existing_geometry_tests.log",
+        "start": 1794709217.2454798,
+        "end": 1794709258.535079,
+        "seconds": 41.28959918022156,
+        "exit_code": 1
+      },
+      {
+        "log": "geometry_style_tests.log",
+        "start": 1794709338.5148458,
+        "end": 1794709353.449559,
+        "seconds": 14.934713125228882,
+        "tests": 2,
+        "failures": 1,
+        "errors": 0
+      },
+      {
+        "log": "imported_geometry_tests.log",
+        "start": 1794709186.099037,
+        "end": 1794709197.377766,
+        "seconds": 11.27872896194458,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "log": "new_geometry_tests.log",
+        "start": 1794709123.043892,
+        "end": 1794709151.813248,
+        "seconds": 28.76935601234436,
+        "tests": 3,
+        "failures": 0,
+        "errors": 1
+      },
+      {
+        "log": "normal_center_style_test.log",
+        "start": 1794709443.345629,
+        "end": 1794709457.298121,
+        "seconds": 13.952491998672485,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0
+      }
+    ],
+    "resolved_test_issues": [
+      "pytest plugin imported napari before cache redirection; direct unittest runner used",
+      "MemoryStore test fixture needed gallery cache warmup stub",
+      "Existing ordinary center style test expected diagnostic size multiplier; corrected to actual normal center size"
+    ]
+  },
+  "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_sync_geometry_20261114",
+  "limitations": [
+    "Headless Qt and real napari models/generators; no live macOS GPU interaction or frame rate measurement.",
+    "Synthetic TIFF arrays and CSVs; user datasets not modified by tests."
+  ],
+  "build": {
+    "mode": "local",
+    "candidate_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261114_sync_geometry",
+    "status": "installed",
+    "build_and_candidate_checks_seconds_approx": 86.25,
+    "installation_seconds_approx": 20.46,
+    "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261114_sync_geometry_install_12011fb1/install_receipt.json",
+    "installed_runtime_check": "passed",
+    "installed_gui_check": "passed offscreen",
+    "cleanup": "One application in Dist. Candidate bundle removed after verified replacement. No new large inactive cpp_tmp caches; existing compressed evidence retained."
+  }
+}

@@ -7,6 +7,8 @@ single workspace instead of maintaining a reduced second editor.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
@@ -66,7 +68,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         self._review_remove_pick = False
         self._review_center_targets = None
         self._review_focus_index = -1
-        self._review_geometry_editing = False
+        self._review_shared_refresh_pending = False
         super().__init__(settings=owner.settings, workspace_id=owner._workspace_id, parent=parent)
         self._recovery_prompt_handled = True
         self._review_session_attached = True
@@ -151,7 +153,30 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         self._review_window._annotation_selection_history = []
         # Defer repaint until the mutating handler has finished updating its
         # own selection/handles. Recovery above observes the accepted edit.
-        self._review_window.queue_shared_refresh()
+        if self._review_geometry_drag_active():
+            self._review_shared_refresh_pending = True
+        else:
+            self._review_shared_refresh_pending = False
+            self._review_window.queue_shared_refresh()
+
+    def _review_geometry_drag_active(self):
+        return (getattr(getattr(self, "_axis_handle_drag", None), "state", None) is not None
+                or getattr(self, "_dragging_control_point", None) is not None
+                or getattr(self, "_cell_rotation_drag_active", False))
+
+    def _flush_review_geometry_refresh(self):
+        if (getattr(self, "_review_shared_refresh_pending", False)
+                and not self._review_geometry_drag_active()):
+            self._review_shared_refresh_pending = False
+            self._review_window.queue_shared_refresh()
+
+    def _stop_control_drag(self):
+        super()._stop_control_drag()
+        self._flush_review_geometry_refresh()
+
+    def _clear_cell_rotation_drag_state(self):
+        super()._clear_cell_rotation_drag_state()
+        self._flush_review_geometry_refresh()
 
     def _store_sequence_editable_cells(self):
         if self.__dict__.get("_review_session_attached", False):
@@ -223,6 +248,13 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             rings_per_axis=rings_per_axis, update_style=update_style)
         self._review_selected_ring_key = key
         self._review_selected_ring_layer = layers[name] if name in layers else None
+        # Reuse the coalesced local geometry redraw for the pairing outline.
+        # No TIFF texture or sibling pane is refreshed on pointer samples.
+        pane = self._review_pane
+        if (not self._review_refreshing and hasattr(pane, "editor")
+                and pane.frame_index is not None):
+            pane._set_selection([index for frame, index in self._review_window.selected_objects()
+                                 if frame == pane.frame_index])
 
     def _interaction_layer_order(self):
         names = list(super()._interaction_layer_order())
@@ -273,7 +305,6 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
                 self._stop_control_drag()
                 self._clear_fine_topology_layer()
                 self._review_focus_index = -1
-                self._review_geometry_editing = False
             self.current_volume_index = self._loaded_volume_index = index
             self.volume_path = self.volume_paths[index]
             self.volume = volume
@@ -285,6 +316,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             if changed:
                 self._volume_gamma = self._review_session_owner._volume_gamma
                 self._load_sequence_editable_cells(index)
+                super().select_cell(-1)
                 self.set_interaction_mode("view")
             self._review_bound_cells = self.cells
             self._refresh_editing_source_controls()
@@ -305,23 +337,28 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         return super()._napari_cell_selection_changed(event)
 
     def _napari_auto_mouse_gate(self, viewer, event):
-        # Review selection uses complete centers, independent of the singular
-        # geometry focus. Looking along an XYZ axis can project its front tip
-        # exactly onto the focused center: the seven-handle layer then reports
-        # the tip, not control point 0, even for an exact center click.
+        # Pairing and geometry focus coexist. A real screen hit on an axis
+        # belongs to the drag controller; a center remains a lineage pick even
+        # after another gesture activated editing in this pane.
         if (self._review_session_attached and not self._review_refreshing
-                and not self._review_geometry_editing
                 and getattr(event, "type", None) == "mouse_press"
                 and self._is_left_mouse_button(getattr(event, "button", None))
                 and not self._cell_rotation_mode):
+            projected, handle = self._axis_handle_drag.pick(getattr(event, "pos", None))
+            if projected and handle is not None and handle > 0:
+                return super()._napari_auto_mouse_gate(viewer, event)
             if "Shift" in getattr(event, "modifiers", ()):
                 self._give_camera_mouse_control()
                 return
-            index = self._review_center_hit_index(event)
+            index = (self.selected_index if projected and handle == 0
+                     else self._review_center_hit_index(event))
             if index is not None:
                 self._stop_control_drag()
                 self._record_selected_cell_world_click(index)
                 self._pick_review_center(event, lambda: self._select_existing_cell(index))
+                # The selection press reveals tools without starting a native
+                # point drag. The next axis press edits the focused ellipsoid.
+                self.set_interaction_mode("view")
                 return
         return super()._napari_auto_mouse_gate(viewer, event)
 
@@ -355,16 +392,13 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
     def select_cell(self, index):
         if not self.__dict__.get("_review_session_attached", False):
             return super().select_cell(index)
+        index = index if 0 <= index < len(self.cells) else -1
+        self._review_focus_index = index
         if self._review_refreshing:
-            return super().select_cell(index if self._review_geometry_editing else -1)
-        if self._review_geometry_editing:
-            self._review_focus_index = index
             return super().select_cell(index)
+        if index != self.selected_index:
+            super().select_cell(index)
         if index >= 0:
-            # A lineage pick is not a request to resize an ellipsoid. Keep the
-            # camera and existing scientific layers untouched; geometry tools
-            # are activated only by the explicit Edit action below.
-            self._review_focus_index = index
             if self.cells is self._review_window.review_cells.get(self.current_volume_index):
                 if self._review_remove_pick:
                     self._review_window.select_cell(self.current_volume_index, index, remove=True)
@@ -372,6 +406,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
                     self._review_pane.cellPicked.emit(self.current_volume_index, index)
             else:
                 self._review_window.status.setText("Editing working cells. Switch to imported GT to select lineage connections for this frame.")
+        self._refresh_review_selection()
 
     def focus_review_cell_for_edit(self, index):
         self._review_focus_index = index
@@ -379,15 +414,12 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
 
     def set_interaction_mode(self, mode):
         if self.__dict__.get("_review_session_attached", False):
-            was_editing = self._review_geometry_editing
-            self._review_geometry_editing = mode == "edit"
-            if self._review_geometry_editing:
+            if mode == "edit":
                 index = self._review_focus_index
                 if not 0 <= index < len(self.cells):
                     index = 0 if self.cells else -1
-                super().select_cell(index)
-            elif was_editing:
-                super().select_cell(-1)
+                if self.selected_index != index:
+                    super().select_cell(index)
         result = super().set_interaction_mode(mode)
         self._refresh_review_selection()
         return result
@@ -399,16 +431,33 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
                 and not self._review_refreshing):
             self._review_window.refresh_selection()
 
-    def _apply_center_point_style_to_layers(self):
+    @contextmanager
+    def _review_layer_style_update(self):
         pane = self._review_pane
-        attached = self.__dict__.get("_review_session_attached", False) and hasattr(pane, "editor")
-        if attached:
+        refreshing = self._review_refreshing
+        if self.__dict__.get("_review_session_attached", False) and hasattr(pane, "editor"):
             pane._restore_selection_center_style()
             pane._selection_feedback_key = None
-        result = super()._apply_center_point_style_to_layers()
-        if attached:
+        self._review_refreshing = True
+        try:
+            yield
+        finally:
+            self._review_refreshing = refreshing
+            # Dimension/style events can fire halfway through a rebuild.
+            # Capture the new base sizes and borders only after it finishes.
             self._refresh_review_selection()
-        return result
+
+    def update_napari_edit_layers(self):
+        with self._review_layer_style_update():
+            return super().update_napari_edit_layers()
+
+    def _sync_napari_cells(self):
+        with self._review_layer_style_update():
+            return super()._sync_napari_cells()
+
+    def _apply_center_point_style_to_layers(self):
+        with self._review_layer_style_update():
+            return super()._apply_center_point_style_to_layers()
 
     def set_ellipsoid_line_width(self, value):
         result = super().set_ellipsoid_line_width(value)
