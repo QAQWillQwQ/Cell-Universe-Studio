@@ -38,6 +38,56 @@ from ..runtime.runtime_diagnostics import record_event
 CAMERA_FIELDS = ("center", "angles", "zoom", "perspective", "orientation")
 
 
+def _lineage_pick_state(mother, children, item, sequence_indices, *, remove=False):
+    """Accumulate observations first; assign biological roles by TIFF order.
+
+    The existing pair of fields also holds up to two provisional observations
+    from one frame. They have no mother/child role until both frames are picked.
+    A rejected transition returns the unchanged state and its diagnostic reason.
+    """
+    previous = (mother, list(children))
+    selected = ([mother] if mother is not None else []) + list(children)
+    if remove:
+        if item not in selected:
+            return previous, "not_selected"
+        selected.remove(item)
+    else:
+        if item in selected:
+            return previous, "already_selected"
+        frames = {frame for frame, _ in selected}
+        # With an established link, changing its mother retains both daughters.
+        if len(frames) == 2 and item[0] == mother[0]:
+            selected[0] = item
+        else:
+            selected.append(item)
+
+    ranks = {frame: rank for rank, frame in enumerate(sequence_indices)}
+    if any(frame not in ranks for frame, _ in selected):
+        return previous, "frame_unavailable"
+    by_frame = {}
+    for pick in selected:
+        by_frame.setdefault(pick[0], []).append(pick)
+    frames = sorted(by_frame, key=ranks.get)
+    if len(frames) > 2 or (len(frames) == 2 and ranks[frames[1]] != ranks[frames[0]] + 1):
+        return previous, "nonadjacent_frames"
+    if len(frames) == 1 and len(selected) > 2:
+        return previous, "too_many_provisional_picks"
+    if len(frames) == 2:
+        if len(by_frame[frames[0]]) != 1:
+            return previous, "multiple_mothers"
+        if len(by_frame[frames[1]]) > 2:
+            return previous, "too_many_children"
+    ordered = [pick for frame in frames for pick in by_frame[frame]]
+    state = (ordered[0] if ordered else None, ordered[1:])
+    if remove:
+        reason = "removed"
+    elif mother is not None and len(frames) == 2 and state[0] != mother and item[0] == mother[0]:
+        reason = "mother_replaced"
+    else:
+        reason = "picked"
+    return state, reason
+
+
 class _EditorReturnRefresh(QtCore.QObject):
     """Request one live canvas refresh after the review releases the screen."""
 
@@ -975,8 +1025,9 @@ class EditorReviewPane(QtWidgets.QWidget):
         width = max(.3, editor._ellipsoid_line_width_value() * 2.4)
         cells = [self.cells[i] for i in selected]
         colors = [editor._rgba_for_ellipsoid_shell(cell, alpha=1.) for cell in cells]
+        roles = editor._review_window.selection_roles(self.frame_index, selected)
         key = (self.frame_index, selected, tuple(editor._gallery_ring_fingerprint(cell) for cell in cells),
-               tuple(colors), scale, width, size, id(centers),
+               tuple(colors), tuple(roles), scale, width, size, id(centers),
                tuple(getattr(editor, "_center_layer_cell_indices", ())),
                bool(editor._ellipsoid_shells_visible()), self.viewer.dims.ndisplay,
                editor.selected_index, id(controls),
@@ -990,7 +1041,6 @@ class EditorReviewPane(QtWidgets.QWidget):
                      selected=list(selected), cell_ids=[cell.source_node_id or cell.name for cell in cells],
                      shell_visible=bool(editor._ellipsoid_shells_visible()))
         self._selection_feedback_key = key
-        roles = editor._review_window.selection_roles(self.frame_index, selected)
         if all(role.startswith("Child") for role in roles) and roles:
             badge = f"{len(roles)} daughter{'s' if len(roles) != 1 else ''} selected"
         elif roles == ["Mother"]:
@@ -1187,7 +1237,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(4)
         toolbar = QtWidgets.QHBoxLayout()
-        hint = QtWidgets.QLabel("Click centers to pick a mother and 1 or 2 children in the next frame and reveal their controls. Drag axis tips to resize or rotate; picks stay highlighted. Ctrl/⌘-click removes a pick; Ctrl/⌘+Z undoes; Shift-drag pans.")
+        hint = QtWidgets.QLabel("Click centers to pick one mother and 1 or 2 next-frame children in either order. Drag a center to move the whole cell; drag axis tips to resize or rotate. Picks stay highlighted. Ctrl/⌘-click removes a pick; Ctrl/⌘+Z undoes; Shift-drag pans.")
         hint.setWordWrap(True)
         toolbar.addWidget(hint, 1)
         self.annotation_mode = QtWidgets.QCheckBox("Select for labels / categories")
@@ -1837,16 +1887,32 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._annotation_selection_history = []
         self.link_button.setEnabled(False)
         self.status.setText("Select objects, then right-click for Category / Description." if self.annotation_mode.isChecked() else
-                            "Click mother, then 1 or 2 next-frame children; click Link. Gray = unmarked; color = family or category.")
+                            "Pick one mother and 1 or 2 next-frame children in either order; click Link. Gray = unmarked; color = family or category.")
         if refresh:
             self.refresh_selection()
 
     def select_cell(self, frame: int, index: int, *, remove=False) -> None:
         record_event("review_pick", frame_index=frame, cell_index=index, remove=remove)
+        before = (self.mother, list(self.children))
+        before_annotations = list(self.annotation_selection)
+
+        def record_result(reason, accepted):
+            record_event("sync_review_pick", frame=(self._frame_numbers_by_index[frame]
+                         if 0 <= frame < len(self._frame_numbers_by_index) else None),
+                         frame_index=frame, cell_index=index, remove=bool(remove),
+                         reason=reason, accepted=accepted,
+                         before={"mother": before[0], "children": before[1],
+                                 "annotations": before_annotations},
+                         after={"mother": self.mother, "children": list(self.children),
+                                "annotations": list(self.annotation_selection)},
+                         mother=self.mother, children=list(self.children))
+
         if not self._editor_matches():
+            record_result("editor_changed", False)
             return
         cells = self.review_cells.get(frame, [])
         if not 0 <= index < len(cells):
+            record_result("cell_unavailable", False)
             return
         self.status.setToolTip(audit_details(cells[index]))
         if self.annotation_mode.isChecked():
@@ -1861,60 +1927,59 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             audit = "; ".join(audit_reasons(cells[index]))
             self.status.setText(f"{len(self.annotation_selection)} objects selected across frames. "
                                 + (f"Red X: {audit}. Hover here for saved GT evidence. " if audit else "") + hint)
+            record_result("annotation_toggled", True)
             self.refresh_selection()
             return
         item = (frame, index)
-        if (item in self.selected_objects()) != bool(remove):
-            # The visible geometry editor focuses one cell. Focusing it again
-            # must not silently cancel one of the accumulated lineage picks.
+        after, reason = _lineage_pick_state(self.mother, self.children, item,
+                                           self.sequence_indices, remove=remove)
+        rejected = {
+            "frame_unavailable": "This TIFF frame is no longer available. Refresh the review before selecting it.",
+            "nonadjacent_frames": "Keep picks in two consecutive TIFF frames. Existing selections are unchanged.",
+            "too_many_provisional_picks": "Two cells are selected in this frame. Pick their mother in the previous TIFF frame, or Ctrl/Command-click to remove a pick.",
+            "multiple_mothers": "Two cells are selected in the earlier frame. Keep one mother by Ctrl/Command-clicking the other; existing picks are unchanged.",
+            "too_many_children": "Two daughters are already selected. Ctrl/Command-click a highlighted daughter to remove it first.",
+        }
+        if reason in rejected:
+            self.status.setText(rejected[reason])
+            record_result(reason, False)
+            return
+        self.mother, self.children = after
+        record_result(reason, reason != "not_selected")
+        if after == before:
+            # Refocusing geometry never toggles or adds a lineage pick.
             self.refresh_selection()
             return
-        before = (self.mother, list(self.children))
-        if self.mother is None or frame == self.mother[0]:
-            self.mother = None if remove else (frame, index)
-            self.children = []
-        elif (self.mother[0] in self.sequence_indices and frame in self.sequence_indices
-              and self.sequence_indices.index(frame) == self.sequence_indices.index(self.mother[0]) + 1):
-            item = (frame, index)
-            if remove:
-                self.children.remove(item)
-            elif len(self.children) < 2:
-                self.children.append(item)
-            else:
-                self.status.setText("Two daughters are already selected. Ctrl/Command-click a highlighted daughter to remove it first.")
-                return
-        else:
-            self.status.setText("Choose children in the immediately following TIFF frame, or clear the selection to start again.")
-            return
-        self.link_button.setEnabled(bool(self.children))
         self._selection_history.append(before)
         self._selection_history = self._selection_history[-30:]
-        if self.mother is None:
-            self.status.setText("Selection cancelled. Click a mother center to start again.")
-            self.refresh_selection()
-            return
-        mother_frame, mother_index = self.mother
-        mother = self.review_cells[mother_frame][mother_index]
-        action = "continuation" if len(self.children) == 1 else "division" if self.children else "choose children"
-        self.status.setText(f"Mother: {mother.name} (frame {self._frame_numbers_by_index[mother_frame]}) · "
-                            f"{len(self.children)} child selections · {action}. Click Link selected cells to apply."
-                            + (" Red X: " + "; ".join(audit_reasons(cells[index]))
-                               + ". Hover here for saved GT evidence." if audit_reasons(cells[index]) else ""))
-        record_event("sync_review_pick", frame=self._frame_numbers_by_index[frame],
-                     cell_index=index, mother=self.mother, children=list(self.children))
+        link = self._selected_link()
+        if link is not None:
+            mother_frame, mother_index, _, children = link
+            mother = self.review_cells[mother_frame][mother_index]
+            action = "continuation" if len(children) == 1 else "division"
+            message = (f"Mother: {mother.name} (frame {self._frame_numbers_by_index[mother_frame]}) · "
+                       f"{len(children)} child selections · {action}. Click Link selected cells to apply.")
+        elif self.mother is not None:
+            count = 1 + len(self.children)
+            message = (f"{count} selected in frame {self._frame_numbers_by_index[self.mother[0]]}. "
+                       + ("Pick their mother in the previous TIFF frame. " if count == 2 else
+                          "Pick a mother in the previous TIFF frame or 1–2 children in the next TIFF frame. ")
+                       + "Ctrl/Command-click removes a pick.")
+        else:
+            message = "Selection cancelled. Pick a mother or daughter center to start again."
+        audit = audit_reasons(cells[index])
+        self.status.setText(message + (" Red X: " + "; ".join(audit)
+                            + ". Hover here for saved GT evidence." if audit else ""))
         self.refresh_selection()
 
     def selection_roles(self, frame, indices):
         """Name every accumulated pick independently from geometry focus."""
-        if self.annotation_mode.isChecked():
-            link = self._selected_link()
-            if link is None:
-                return ["Selected" for _ in indices]
-            mother_frame, mother_index, child_frame, children = link
-            mother = (mother_frame, mother_index)
-            children = [(child_frame, index) for index in children]
-        else:
-            mother, children = self.mother, self.children
+        link = self._selected_link()
+        if link is None:
+            return ["Selected" for _ in indices]
+        mother_frame, mother_index, child_frame, children = link
+        mother = (mother_frame, mother_index)
+        children = [(child_frame, index) for index in children]
         return ["Mother" if (frame, index) == mother else
                 f"Child {children.index((frame, index)) + 1}" if (frame, index) in children else
                 "Selected" for index in indices]
@@ -2117,7 +2182,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self.editor.edit_synced_review_frame(frame, picked[-1] if picked else index)
 
     def repair_earlier_division(self) -> None:
-        if not self._editor_matches() or self.mother is None or len(self.children) != 2:
+        candidate = self._selected_link() if self._editor_matches() else None
+        if candidate is None or len(candidate[3]) != 2:
             self.status.setText("Select the merged cell and its two already recorded daughters in the next TIFF frame.")
             return
         answer = QtWidgets.QMessageBox.question(self, "Move division one frame earlier?",
@@ -2126,7 +2192,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if answer != QtWidgets.QMessageBox.Yes:
             return
         try:
-            result = self.editor.synced_review_earlier_division(*self.mother, self.children[0][0], [i for _, i in self.children])
+            result = self.editor.synced_review_earlier_division(*candidate)
         except (ValueError, RuntimeError) as exc:
             QtWidgets.QMessageBox.warning(self, "Cannot repair division", str(exc))
             return
@@ -2135,14 +2201,20 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.status.setText(result.message)
 
     def detach_selected(self) -> None:
-        if not self._editor_matches() or self.mother is None:
+        if not self._editor_matches():
+            return
+        selected = self.selected_objects()
+        candidate = self._selected_link()
+        target = candidate[:2] if candidate is not None else selected[0] if len(selected) == 1 else None
+        if target is None:
+            self.status.setText("Select one branch to detach, or a mother with its next-frame daughters.")
             return
         if QtWidgets.QMessageBox.question(self, "Detach selected branch?",
             "Detach this cell from this frame onward? Earlier frames stay unchanged. Later descendants keep their internal relationships. Reconnect the branch with Link selected cells, or undo with Ctrl/⌘+Z.",
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Yes:
             return
         try:
-            result = self.editor.synced_review_detach(*self.mother)
+            result = self.editor.synced_review_detach(*target)
         except (ValueError, RuntimeError) as exc:
             QtWidgets.QMessageBox.warning(self, "Cannot detach branch", str(exc))
             return

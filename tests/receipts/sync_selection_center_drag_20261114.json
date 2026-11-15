@@ -1,0 +1,141 @@
+{
+  "date": "2026-11-14",
+  "scope": "Synchronized lineage selection, whole ellipsoid translation and exact CSV geometry roundtrip",
+  "root_causes": [
+    "Runtime log studio_session_20261114_192506_935257_59931.log: clicking frame 6 first assigned the mother role; frame 5 clicks arrived but were rejected, and further frame 6 picks replaced the mother.",
+    "The synchronization center press explicitly selected view mode, preventing native center translation.",
+    "Canonical CSV omitted exact Z calibration; integer z=112/displayZ=16 pairs inferred 7.00782013685 instead of the serialization scale 7, introducing small real shape drift."
+  ],
+  "changes": [
+    "Pending picks follow TIFF time order; all six orders of one mother and two daughters work. Removal preserves survivors; geometry focus does not cancel lineage picks. Role badges and rejection diagnostics update consistently.",
+    "Centers translate the whole ellipsoid while tips resize and rotate. Clicks and subthreshold jitter do not create geometry undo or dirty state; each real drag creates one undo and preserves pending picks.",
+    "Lost native release, application deactivation and release outside the canvas stop the center mover before hover can alter geometry.",
+    "Canonical rows save annotationZScale with roundtrip precision. Legacy voxel metadata, mixed source calibrations and unmatched rows are preserved without inventing acquisition units."
+  ],
+  "verification": {
+    "distinct_tests_passed": 41,
+    "groups": {
+      "base_native_editing": 4,
+      "existing_sync_integration": 3,
+      "selection_order_and_existing_review": 16,
+      "new_center_translation_working_and_imported_gt": 16,
+      "canonical_csv_calibration": 2
+    },
+    "known_test_process_wall_seconds_union": 171.576,
+    "timing_note": "Only runs with complete start/end timestamps are unioned; overlaps counted once. Early collection attempts, a fixture failure and a modal wait have incomplete timing and are recorded separately, not hidden in this total. Build and installation operations excluded.",
+    "runs": [
+      {
+        "receipt": "base_center_tests_time.json",
+        "start": 1794714037.92753,
+        "end": 1794714068.357653,
+        "exit_code": 0,
+        "tests": [
+          "test_native_points_drag_runs_before_custom_generator",
+          "test_real_napari_press_move_release_finishes_drag",
+          "test_live_drag_never_writes_static_layers",
+          "test_axis_handle_changes_only_its_radius"
+        ]
+      },
+      {
+        "receipt": "existing_sync_tests_time.json",
+        "start": 1794714095.779209,
+        "end": 1794714110.6158059,
+        "exit_code": -6,
+        "tests": [
+          "test_native_mouse_dispatch_combines_lineage_picks_and_geometry_controls",
+          "test_native_axis_drags_preserve_link_picks_shared_geometry_recovery_and_undo",
+          "test_imported_csv_axis_resize_is_shared_recoverable_and_saved_with_links"
+        ]
+      },
+      {
+        "receipt": "initial_selection_tests.json",
+        "start": "2026-11-15T03:42:16.863515+00:00",
+        "end": "2026-11-15T03:42:25.182808+00:00",
+        "wall_seconds": 8.31929326057434,
+        "tests": 16,
+        "failures": 0,
+        "errors": 20,
+        "success": false
+      },
+      {
+        "receipt": "selection_tests.json",
+        "start": "2026-11-15T03:43:06.218026+00:00",
+        "end": "2026-11-15T03:43:13.135282+00:00",
+        "wall_seconds": 6.917255878448486,
+        "tests": 16,
+        "failures": 0,
+        "errors": 0,
+        "success": true
+      },
+      {
+        "receipt": "existing_sync_tests_retry_time.json",
+        "start": 1794714196.4450471,
+        "end": 1794714221.419722,
+        "exit_code": 0,
+        "tests": [
+          "test_native_mouse_dispatch_combines_lineage_picks_and_geometry_controls",
+          "test_native_axis_drags_preserve_link_picks_shared_geometry_recovery_and_undo",
+          "test_imported_csv_axis_resize_is_shared_recoverable_and_saved_with_links"
+        ]
+      },
+      {
+        "receipt": "center_translation_run3.json",
+        "started_utc": "2026-11-15T03:50:50.475780+00:00",
+        "tests": "tests/test_synced_center_translation.py",
+        "log": "center_translation_run3.log",
+        "pid": 64989,
+        "exit_code": 1,
+        "elapsed_seconds": 45.986,
+        "ended_utc": "2026-11-15T03:51:36.462261+00:00"
+      },
+      {
+        "receipt": "center_translation_run4.json",
+        "started_utc": "2026-11-15T03:56:28.117778+00:00",
+        "tests": "tests/test_synced_center_translation.py",
+        "selection": "lost_center_release or (division and annotations)",
+        "expected_cases": 7,
+        "log": "center_translation_run4.log",
+        "pid": 65656,
+        "exit_code": 0,
+        "elapsed_seconds": 37.969,
+        "ended_utc": "2026-11-15T03:57:06.088507+00:00"
+      },
+      {
+        "receipt": "canonical_calibration_tests.json",
+        "start": "2026-11-15T03:57:03.908225+00:00",
+        "end": "2026-11-15T03:57:08.229692+00:00",
+        "wall_seconds": 4.32146692276001,
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "success": true
+      }
+    ],
+    "early_attempts_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_sync_regression_20261114/center_translation_attempts.json"
+  },
+  "limitations": [
+    "Qt models and native mouse generators tested without a live macOS OpenGL canvas. No live GPU drag frame rate claim.",
+    "Synthetic arrays and CSV fixtures only; user TIFF and annotation files were not modified by tests."
+  ],
+  "build": {
+    "mode": "local",
+    "build_and_candidate_selfcheck_wall_seconds": 149.218,
+    "final_build_and_selfcheck_wall_seconds": 78.49,
+    "install_and_installed_selfcheck_wall_seconds": 23.372,
+    "installation_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261114_sync_selection_drag_final_install_ac0969ec/install_receipt.json",
+    "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "runtime_selfcheck": "passed",
+    "gui_model_selfcheck": "passed",
+    "source_hashes_match_installed_app": {
+      "src/celluniverse_napari_app/editor/axis_handle_drag.py": "1c98d60c570d454bf85a7ecac4cf3c383f900aee33bec7b14aae4e54c76000cc",
+      "src/celluniverse_napari_app/editor/initial_state_tool.py": "7d66e13422ce51b9e41872bb0cecd368b4ce9ba144a394b703f5b7440cd70def",
+      "src/celluniverse_napari_app/editor/synced_review.py": "d0857070b144f1f2683d02a311467d0b676e0702d10c7a88f25d28438a1ce265",
+      "src/celluniverse_napari_app/editor/synced_workspace.py": "8abf901f9ea3c942498c00944b794876101be6baf62d712f46e13eb0e356f519"
+    }
+  },
+  "cleanup": {
+    "superseded_candidate": "Unique sources archived and 412 archived files verified against source hashes before deleting reproducible bundle/caches.",
+    "archive_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261114_sync_selection_drag/superseded_source_archive.json",
+    "cpp_tmp_review": "No files over 100 MB found; retained existing evidence."
+  }
+}

@@ -278,8 +278,11 @@ class AxisHandleDrag:
 
     def observe_event(self, watched, event):
         """Handle interruption before modal dialogs or another widget take input."""
-        if self.state is None:
+        center_layer = self._native_center_drag_layer()
+        if self.state is None and center_layer is None:
             return
+        layer = self.state['layer'] if self.state is not None else center_layer
+        owner = self.state['owner'] if self.state is not None else 'napari'
         canvas = getattr(self.editor, '_napari_rotation_canvas', None)
         kind = event.type()
         reason = None
@@ -293,8 +296,8 @@ class AxisHandleDrag:
             reason = 'release_outside_canvas'
         elif (kind == QtCore.QEvent.MouseButtonRelease
               and event.button() == QtCore.Qt.LeftButton
-              and self.state['owner'] == 'napari'
-              and self.editor.napari_viewer.layers.selection.active is not self.state['layer']):
+              and owner == 'napari'
+              and self.editor.napari_viewer.layers.selection.active is not layer):
             reason = 'active_layer_changed'
         elif kind == QtCore.QEvent.ApplicationDeactivate:
             reason = 'application_deactivated'
@@ -306,7 +309,28 @@ class AxisHandleDrag:
         elif QtWidgets.QApplication.activeModalWidget() is not None:
             reason = 'modal_dialog'
         if reason is not None:
-            self.finish(reason=reason)
+            if self.state is not None:
+                self.finish(reason=reason)
+            else:
+                self._finish_native_center_drag(center_layer, reason)
+
+    def _native_center_drag_layer(self):
+        """Return only a suspended native center gesture, never an axis edit."""
+        e = self.editor
+        if self.state is not None or getattr(e, '_dragging_control_point', None) != 0:
+            return None
+        layer = getattr(e, '_control_drag_layer', None)
+        return layer if layer is not None and getattr(layer, '_mouse_drag_gen', None) else None
+
+    def _finish_native_center_drag(self, layer, reason):
+        # Close outside Napari's generator iteration. The center generator's
+        # finally block accepts its last sample and clears deferred repaint;
+        # the old native mover must never consume a subsequent hover sample.
+        cleared = self._clear_native_drag(layer)
+        record_event('center_drag_interrupted', reason=reason,
+                     frame_index=self.editor.current_volume_index,
+                     cell_index=self.editor.selected_index,
+                     native_generators_cleared=cleared)
 
     def native_hover(self, layer, event):
         # Napari runs hover callbacks before iterating its drag generators.
@@ -314,6 +338,9 @@ class AxisHandleDrag:
         if (self.state is not None and self.state['owner'] == 'napari'
                 and self.state['layer'] is layer and not event.is_dragging):
             self.finish(reason='native_button_not_down')
+        elif (not event.is_dragging and self._native_center_drag_layer() is layer
+              and self.editor.napari_viewer.layers.selection.active is layer):
+            self._finish_native_center_drag(layer, 'native_button_not_down')
         if not event.is_dragging and self.editor.napari_viewer.dims.ndisplay == 3:
             # Run before native highlight so a depth hit cannot draw a hover
             # ring on a different control than the one a press will select.

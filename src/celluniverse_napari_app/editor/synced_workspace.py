@@ -356,9 +356,14 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
                 self._stop_control_drag()
                 self._record_selected_cell_world_click(index)
                 self._pick_review_center(event, lambda: self._select_existing_cell(index))
-                # The selection press reveals tools without starting a native
-                # point drag. The next axis press edits the focused ellipsoid.
-                self.set_interaction_mode("view")
+                # A center press also starts the native translation gesture.
+                # Pairing picks remain separate from the active editing handle.
+                modifiers = {str(value).lower() for value in getattr(event, "modifiers", ())}
+                if modifiers.intersection({"control", "meta", "command"}):
+                    self.set_interaction_mode("view")
+                else:
+                    self.set_interaction_mode("edit")
+                    self._select_control_point(0)
                 return
         return super()._napari_auto_mouse_gate(viewer, event)
 

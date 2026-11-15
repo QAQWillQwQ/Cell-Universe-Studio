@@ -3464,6 +3464,14 @@ def resolve_csv_columns(fieldnames) -> dict[str, str]:
 
 def _csv_saved_z_scale(row: dict[str, str]) -> float | None:
     values = {normalize_csv_field(key): value for key, value in row.items()}
+    # Canonical exports record the exact geometry basis, independently of
+    # acquisition units and rounded z/displayZ coordinate pairs.
+    try:
+        scale = float(values["annotationzscale"])
+        if math.isfinite(scale) and scale > 0:
+            return scale
+    except (KeyError, TypeError, ValueError):
+        pass
     try:
         x, y, z = (float(values[f"voxelsize{axis}"]) for axis in "xyz")
         if all(math.isfinite(value) and value > 0 for value in (x, y, z)):
@@ -20948,15 +20956,42 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         if self.napari_viewer.dims.ndisplay == 2:
             return  # A failed section gesture must never edit hidden 3D tips.
-        self._start_control_drag(moved_index)
-        yield
-        while getattr(event, "type", None) == "mouse_move":
-            self._queue_live_control_drag(moved_index)
+        # A center press can be just a lineage pick. Let native Points own the
+        # translation math, but create an undo entry only after a real drag.
+        self._start_control_drag(moved_index, push_undo=False)
+        origin = np.asarray(getattr(event, "pos", (0., 0.)), dtype=float)[:2]
+        original_data = np.asarray(layer.data, dtype=float).copy()
+        cell = self.selected_cell
+        started = False
+        try:
             yield
-        self._drag_feedback_timer.stop()
-        self._pending_drag_moved_index = None
-        if self._dragging_control_point is not None:
-            self._sync_live_control_drag(moved_index, finalize=True)
+            while (getattr(event, "type", None) == "mouse_move"
+                   and self._dragging_control_point == moved_index
+                   and self.selected_cell is cell):
+                position = np.asarray(getattr(event, "pos", origin), dtype=float)[:2]
+                if not started:
+                    if (np.linalg.norm(position - origin) < 3.0
+                            or np.allclose(layer.data, original_data, rtol=0., atol=1.e-6)):
+                        yield
+                        continue
+                    self._push_geometry_undo()
+                    started = True
+                    from ..runtime.runtime_diagnostics import record_event
+                    record_event("center_drag_begin", frame_index=self.current_volume_index,
+                                 cell_index=self.selected_index)
+                self._queue_live_control_drag(moved_index)
+                yield
+        finally:
+            if self._dragging_control_point == moved_index and self.selected_cell is cell:
+                self._drag_feedback_timer.stop()
+                self._pending_drag_moved_index = None
+                if started:
+                    self._sync_live_control_drag(moved_index, finalize=True)
+                    record_event("center_drag_end", frame_index=self.current_volume_index,
+                                 cell_index=self.selected_index)
+                else:
+                    self._refresh_control_layer_data(original_data)
+                    self._stop_control_drag()
 
     def _queue_live_control_drag(self, moved_index: int) -> None:
         if not self._drag_update_enabled or self._dragging_control_point is None:
@@ -23115,7 +23150,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not fields:
             raise ValueError("Import GT CSV files first.")
         fields = self._manual_lineage_fieldnames(fields)
-        fields = list(dict.fromkeys(fields + ["x", "y", "z", "aRadius", "bRadius", "cRadius", "displayZ", "displayCRadius", "theta_x", "theta_y", "theta_z", "annotationGeometrySchema"]))
+        fields = list(dict.fromkeys(fields + ["x", "y", "z", "aRadius", "bRadius", "cRadius", "displayZ", "displayCRadius", "theta_x", "theta_y", "theta_z", "annotationGeometrySchema", "annotationZScale"]))
         by_row = {cell.source_csv_row: (i, cell) for i, cells in self._sequence_editable_cells_by_index.items()
                   if i in indices for cell in cells if cell.source_csv_row >= 0}
 
@@ -23135,6 +23170,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             row["file"] = str(base.get("file", "")).strip() or self.volume_paths[index].name
             row["name"] = cell.name
             row["annotationGeometrySchema"] = json.dumps(fields, ensure_ascii=False)
+            row["annotationZScale"] = format(scale, ".17g")
             return self._updated_gallery_lineage_fields(cell, row, fields)
 
         output = []
