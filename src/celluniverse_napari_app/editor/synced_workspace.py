@@ -144,7 +144,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             return
         self._store_sequence_editable_cells()
         owner = self._review_session_owner
-        owner._mark_initializer_dirty(immediate=immediate)
+        owner._mark_initializer_dirty(immediate=immediate, _source=self)
         # A committed edit is newer than pending picks. Subsequent picks can
         # still be undone first, but old selection history must not hide it.
         self._review_window._selection_history = []
@@ -155,7 +155,8 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             self._review_shared_refresh_pending = True
         else:
             self._review_shared_refresh_pending = False
-            self._review_window.queue_shared_refresh()
+        # The owner publishes to every view, including its own canvas and the
+        # tree. Its notification already carries this pane as the edit source.
 
     def _review_geometry_drag_active(self):
         return (getattr(getattr(self, "_axis_handle_drag", None), "state", None) is not None
@@ -166,7 +167,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         if (getattr(self, "_review_shared_refresh_pending", False)
                 and not self._review_geometry_drag_active()):
             self._review_shared_refresh_pending = False
-            self._review_window.queue_shared_refresh()
+            self._review_window.queue_shared_refresh(source=self)
 
     def _stop_control_drag(self):
         super()._stop_control_drag()
@@ -303,6 +304,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
                 self._stop_control_drag()
                 self._clear_fine_topology_layer()
                 self._review_focus_index = -1
+                self._review_focus_cell = None
             self.current_volume_index = self._loaded_volume_index = index
             self.volume_path = self.volume_paths[index]
             self.volume = volume
@@ -397,6 +399,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             return super().select_cell(index)
         index = index if 0 <= index < len(self.cells) else -1
         self._review_focus_index = index
+        self._review_focus_cell = self.cells[index] if index >= 0 else None
         if self._review_refreshing:
             return super().select_cell(index)
         if index != self.selected_index:
@@ -413,6 +416,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
 
     def focus_review_cell_for_edit(self, index):
         self._review_focus_index = index
+        self._review_focus_cell = self.cells[index] if 0 <= index < len(self.cells) else None
         self.set_interaction_mode("edit")
 
     def set_interaction_mode(self, mode):

@@ -7245,10 +7245,56 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fingerprint = self._initializer_recovery_fingerprint()
         return bool(fingerprint and fingerprint != self._initializer_saved_fingerprint)
 
-    def _mark_initializer_dirty(self, *, immediate: bool = False) -> None:
+    def _queue_annotation_views_refresh(self, source=None) -> None:
+        owner = getattr(self, "_review_session_owner", self)
+        if owner is not self:
+            owner._queue_annotation_views_refresh(source=source or self)
+            return
+        if (getattr(self, "_synced_review_window", None) is None
+                and getattr(self, "_lineage_tree_window", None) is None):
+            return
+        from .annotation_updates import AnnotationViewUpdates
+        updates = getattr(self, "_annotation_view_updates", None)
+        if updates is None:
+            updates = self._annotation_view_updates = AnnotationViewUpdates(self)
+        updates.request(source or self)
+
+    def _finish_annotation_view_gesture(self) -> None:
+        owner = getattr(self, "_review_session_owner", self)
+        updates = getattr(owner, "_annotation_view_updates", None)
+        if updates is not None:
+            updates.finish_gesture()
+
+    def _refresh_annotation_view_from_model(self, *, live=False) -> None:
+        """Repaint annotation layers without seeking, reloading TIFF or saving."""
+        from .annotation_updates import observation_index
+        previous_cells = getattr(self, "_annotation_view_cells", self.cells)
+        previous = previous_cells[self.selected_index] if 0 <= self.selected_index < len(previous_cells) else None
+        grouped = self._sequence_editable_cells_by_index if self._editing_annotations() else self._working_cells_by_index
+        self.cells = grouped.get(self.current_volume_index, [])
+        selected = observation_index(previous, self.cells)
+        self._mark_background_rings_dirty()
+        syncing = self._syncing_napari
+        self._syncing_napari = True
+        try:
+            self._reload_list(select=selected, refresh=False)
+        finally:
+            self._syncing_napari = syncing
+        if self.napari_viewer is not None and self.volume is not None:
+            self._sync_napari_cells()
+        if not live:
+            self._refresh_editing_source_controls()
+            self._refresh_multi_frame_save_visibility()
+            self._update_annotation_source_status()
+            self._refresh_lineage_repair_ui()
+
+    def _mark_initializer_dirty(self, *, immediate: bool = False, _source=None) -> None:
         """Record a real user cell edit without blocking the render path."""
         if self._recovery_restore_in_progress:
             return
+        if _source is None:
+            self._store_sequence_editable_cells()
+        self._queue_annotation_views_refresh(source=_source or self)
         self._manual_cell_edits_pending = True
         self._initializer_dirty_pending = True
         if immediate:
@@ -7257,13 +7303,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._recovery_autosave_timer.start(INITIALIZER_RECOVERY_DEBOUNCE_MS)
 
-    def _mark_initializer_saved(self, *, clear_recovery_draft: bool = False) -> None:
+    def _mark_initializer_saved(self, *, clear_recovery_draft: bool = False, _source=None) -> None:
         self._recovery_autosave_timer.stop()
         self._initializer_dirty_pending = False
         self._manual_cell_edits_pending = False
         self._initializer_saved_fingerprint = self._initializer_recovery_fingerprint()
         if clear_recovery_draft and not self._recovery_restore_in_progress:
             self._remove_initializer_recovery_draft()
+        self._queue_annotation_views_refresh(source=_source or self)
 
     def _remove_initializer_recovery_draft(self) -> None:
         path = self._initializer_recovery_path()
@@ -10801,8 +10848,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
             if target != self.current_volume_index:
                 self._on_sequence_slider_changed(target)
-        if self._synced_review_window is not None:
-            self._synced_review_window.refresh_cells()
+        self._queue_annotation_views_refresh()
         if _recovery_snapshots is None and added_count:
             from .csv_open import remember_csv_annotation
             for path, _parsed, _fields, _rows in pending:
@@ -11993,8 +12039,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._refresh_editing_source_controls()
         self._refresh_multi_frame_save_visibility()
         self.sync_napari()
-        if self._synced_review_window is not None:
-            self._synced_review_window.refresh_cells()
+        self._queue_annotation_views_refresh()
         return True
 
     def clear_annotations(self) -> None:
@@ -16154,6 +16199,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         finally:
             self.cell_list.blockSignals(False)
             self.cell_list.setUpdatesEnabled(True)
+        self._annotation_view_cells = tuple(self.cells)
         self._cell_to_controls()
         if refresh:
             self.refresh_views()
@@ -21043,6 +21089,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._pending_drag_moved_index = None
         self._drag_update_enabled = False
         self._dragging_control_point = None
+        self._finish_annotation_view_gesture()
         if self.napari_viewer is None:
             return
         self._raise_interaction_point_layers()
@@ -21651,6 +21698,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._cell_rotation_drag_start_matrix = None
         self._cell_rotation_drag_right_xyz = None
         self._cell_rotation_drag_up_xyz = None
+        self._finish_annotation_view_gesture()
 
     def _begin_selected_cell_rotation_drag(
         self,

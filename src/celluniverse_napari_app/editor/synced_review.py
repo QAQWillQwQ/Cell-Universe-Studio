@@ -38,6 +38,31 @@ from ..runtime.runtime_diagnostics import record_event
 CAMERA_FIELDS = ("center", "angles", "zoom", "perspective", "orientation")
 
 
+def _observation_reference(cell):
+    # Keep the object too: a lineage edit or Save As may rename/rebase it.
+    return (cell, getattr(cell, "source_csv_row", -1),
+            getattr(cell, "source_node_id", ""), getattr(cell, "name", ""))
+
+
+def _observation_index(reference, cells):
+    if reference is None:
+        return None
+    previous, row, node, name = reference
+    identical = [i for i, cell in enumerate(cells) if cell is previous]
+    if len(identical) == 1:
+        return identical[0]
+    for attribute, value, valid in (("source_csv_row", row, row >= 0),
+                                     ("source_node_id", node, bool(node)),
+                                     ("name", name, bool(name))):
+        if valid:
+            matches = [i for i, cell in enumerate(cells) if getattr(cell, attribute, None) == value]
+            if len(matches) == 1:
+                return matches[0]
+            if matches:
+                return None  # Ambiguous observations must never select a neighbour.
+    return None
+
+
 def _lineage_pick_state(mother, children, item, sequence_indices, *, remove=False):
     """Accumulate observations first; assign biological roles by TIFF order.
 
@@ -957,33 +982,27 @@ class EditorReviewPane(QtWidgets.QWidget):
         self._selection_feedback_key = None
         editor._review_refreshing = True
         try:
-            previous = editor.selected_cell
+            previous = getattr(editor, "_review_focus_cell", None)
+            if previous is None:
+                previous = editor.selected_cell
             if previous is None:
                 bound = getattr(editor, "_review_bound_cells", ())
                 index = getattr(editor, "_review_focus_index", -1)
                 if bound is not None and 0 <= index < len(bound):
                     previous = bound[index]
-            if editor.cells is not cells or (editor.selected_index < 0 and previous is not None):
-                focus = -1
-                if previous is not None:
-                    # Undo replaces the list with copies. Preserve the same
-                    # observation, without focusing a different cell after a
-                    # deletion or reorder merely because its index matches.
-                    row = getattr(previous, "source_csv_row", -1)
-                    node = getattr(previous, "source_node_id", "")
-                    if row >= 0:
-                        matches = [i for i, cell in enumerate(cells)
-                                   if getattr(cell, "source_csv_row", -1) == row]
-                    elif node:
-                        matches = [i for i, cell in enumerate(cells)
-                                   if getattr(cell, "source_node_id", "") == node]
-                    else:
-                        matches = [i for i, cell in enumerate(cells) if cell.name == previous.name]
-                    if len(matches) == 1:
-                        focus = matches[0]
-                editor.cells = cells
-                editor._review_focus_index = focus
+            focus = _observation_index(_observation_reference(previous), cells) if previous is not None else None
+            focus = focus if focus is not None else -1
+            editor.cells = cells
+            editor._review_focus_index = focus
+            editor._review_focus_cell = cells[focus] if focus >= 0 else None
+            # Metadata and in-place removal also change list text/order even
+            # when the shared list object itself has not been replaced.
+            syncing = editor._syncing_napari
+            editor._syncing_napari = True
+            try:
                 editor._reload_list(select=focus, refresh=False)
+            finally:
+                editor._syncing_napari = syncing
             editor._review_bound_cells = cells
             editor._mark_background_rings_dirty()
             editor._sync_napari_cells()
@@ -1422,9 +1441,59 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         record_event('sync_review_performance_state', selection=self.selected_objects(),
                      pending_loads=sum(not job.done() for job in self._jobs), panes=panes)
 
-    def queue_shared_refresh(self):
+    def queue_shared_refresh(self, *, source=None):
         if not self._closed:
-            self._shared_refresh_timer.start(0)
+            publish = getattr(self.editor, "_queue_annotation_views_refresh", None)
+            if callable(publish):
+                publish(source=source)
+            else:
+                self._shared_refresh_timer.start(0)
+
+    def _remember_selected_observations(self):
+        references = getattr(self, "_pick_observations", {})
+        picks = ([self.mother] if self.mother is not None else []) + self.children + self.annotation_selection
+        self._pick_observations = {
+            pick: references.get(pick) or _observation_reference(self.review_cells[pick[0]][pick[1]])
+            for pick in picks
+            if pick in references or 0 <= pick[1] < len(self.review_cells.get(pick[0], ()))
+        }
+
+    def refresh_from_model(self, *, frames=None):
+        """Refresh accepted edits without loading TIFFs or moving any camera."""
+        if self._closed or not self._editor_matches():
+            return
+        references = getattr(self, "_pick_observations", {})
+        def remap(pick):
+            if pick is None:
+                return None
+            cells = self.review_cells.get(pick[0], ())
+            reference = references.get(pick)
+            if reference is None:
+                return pick if 0 <= pick[1] < len(cells) else None
+            index = _observation_index(reference, cells)
+            return (pick[0], index) if index is not None else None
+        before = (self.mother, list(self.children), list(self.annotation_selection))
+        self.mother = remap(self.mother)
+        self.children = [mapped for pick in self.children if (mapped := remap(pick)) is not None]
+        self.annotation_selection = [mapped for pick in self.annotation_selection if (mapped := remap(pick)) is not None]
+        if self.mother is None and self.children:
+            self.mother = self.children.pop(0)
+        if before != (self.mother, self.children, self.annotation_selection):
+            # Old row indices in selection undo must not revive another cell.
+            self._selection_history = []
+            self._annotation_selection_history = []
+        self._pick_observations = {}
+        self._remember_selected_observations()
+        self._review_color_palette = None
+        self.link_button.setEnabled(self._selected_link() is not None)
+        with self.camera_sync.paused():
+            for pane in self.panes:
+                if frames is not None and pane.frame_index not in frames:
+                    continue
+                if isinstance(pane, EditorReviewPane) and pane.editor._review_geometry_drag_active():
+                    pane.editor._review_shared_refresh_pending = True
+                    continue
+                self._refresh_pane(pane)
 
     def seek_from_pane(self, pane, index):
         if index not in self.sequence_indices or pane not in self.panes:
@@ -1847,18 +1916,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
     @timed_stage
     def refresh_cells(self) -> None:
-        if not self._closed and self._editor_matches():
-            dragging = [pane.editor for pane in self.panes if isinstance(pane, EditorReviewPane)
-                        and pane.editor._review_geometry_drag_active()]
-            if dragging:
-                for editor in dragging:
-                    editor._review_shared_refresh_pending = True
-                return
-            self._review_color_palette = None
-            self.link_button.setEnabled(self._selected_link() is not None)
-            with self.camera_sync.paused():
-                for pane in self.panes:
-                    self._refresh_pane(pane)
+        self.refresh_from_model()
 
     def color_for_cell(self, cell, frame):
         from ..ui.review_colors import ReviewColorPalette, review_color
@@ -1879,6 +1937,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         """Pending picks change only feedback, never scientific tube meshes."""
         if self._closed or not self._editor_matches():
             return
+        self._remember_selected_observations()
         self.link_button.setEnabled(self._selected_link() is not None)
         selected = self.selected_objects()
         for pane in self.panes:
@@ -1891,6 +1950,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._selection_history = []
         self.annotation_selection = []
         self._annotation_selection_history = []
+        self._pick_observations = {}
         self.link_button.setEnabled(False)
         self.status.setText("Select objects, then right-click for Category / Description." if self.annotation_mode.isChecked() else
                             "Pick one mother and 1 or 2 next-frame children in either order; click Link. Gray = unmarked; color = family or category.")
@@ -1920,6 +1980,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if not 0 <= index < len(cells):
             record_result("cell_unavailable", False)
             return
+        if not hasattr(self, "_pick_observations"):
+            self._pick_observations = {}
+        self._pick_observations[(frame, index)] = _observation_reference(cells[index])
         self.status.setToolTip(audit_details(cells[index]))
         if self.annotation_mode.isChecked():
             self._annotation_selection_history.append(list(self.annotation_selection))

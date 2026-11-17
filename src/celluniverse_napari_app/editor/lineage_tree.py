@@ -182,6 +182,7 @@ class TreeView(QtWidgets.QGraphicsView):
     def __init__(self, *args):
         super().__init__(*args)
         self.setTransformationAnchor(self.NoAnchor)
+        self.setResizeAnchor(self.AnchorViewCenter)
         self._press_pos = None
         self._pressed_record = None
         self._drag_pos = None
@@ -518,6 +519,11 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.integrity.activated.connect(self.select_integrity_issue)
         layout.addWidget(self.integrity)
         self.selected_key = None
+        self._selection_token = None
+        self._view_reset_timer = QtCore.QTimer(self)
+        self._view_reset_timer.setSingleShot(True)
+        self._view_reset_timer.timeout.connect(
+            lambda: self.actual_size() if self.selected_record is not None else self.fit())
         self.scene.selectionChanged.connect(self.activate_selected)
         self.rebuild()
         from ..ui.window_dock import WindowDock
@@ -548,10 +554,72 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.view.fitInView(self.scene.sceneRect(), QtCore.Qt.KeepAspectRatio)
         self.view.centerOn(self.scene.sceneRect().center())
 
+    def _model_signature(self):
+        """Tree metadata only: dragging geometry must not rebuild this scene."""
+        from ..annotations.annotation_metadata import is_abnormal_spheroid
+        grouped = self.owner._sequence_editable_cells_by_index
+        return (id(self.owner._sequence_store), tuple(self.owner.volume_paths),
+                tuple(self.owner._gallery_csv_sources),
+                tuple((frame, tuple((c.name, c.source_node_id, c.source_parent_id,
+                      c.manual_lineage_linked, tuple(getattr(c, 'lineage_color_rgb', None) or ()),
+                      is_abnormal_spheroid(c), tuple(getattr(c, 'cell_labels', ()) or ()),
+                      getattr(c, 'object_category', ''), getattr(c, 'description', ''),
+                      getattr(c, 'source_csv_row', -1), getattr(c, 'source_template_csv_row', -1))
+                      for c in cells)) for frame, cells in sorted(grouped.items())))
+
+    def _remember_selection(self, record):
+        cell = self._record_cells.get(record)
+        if cell is not None:
+            self._selection_token = dict(frame=record[1], cell=cell,
+                row=getattr(cell, 'source_csv_row', -1),
+                node=str(cell.source_node_id), name=str(cell.name), linked=cell.manual_lineage_linked)
+
+    def _resolve_selection(self, token):
+        if token is None:
+            return None
+        candidates = [(key, cell) for key, cell in self._record_cells.items() if key[1] == token['frame']]
+        # Objects survive most edits. Imported row provenance survives identity
+        # changes and undo copies; never fall back to a shifted display index.
+        matches = [key for key, cell in candidates if cell is token['cell']]
+        if len(matches) == 1:
+            return matches[0]
+        if token['row'] >= 0:
+            matches = [key for key, cell in candidates if getattr(cell, 'source_csv_row', -1) == token['row']]
+            if len(matches) == 1:
+                return matches[0]
+        if token['node']:
+            matches = [key for key, cell in candidates if str(cell.source_node_id) == token['node']]
+        elif token['linked']:
+            matches = [key for key, cell in candidates if cell.manual_lineage_linked and str(cell.name) == token['name']]
+        else:
+            matches = []
+        return matches[0] if len(matches) == 1 else None
+
+    def refresh_from_model(self):
+        """Observe committed shared state without writing stale editor cells."""
+        signature = self._model_signature()
+        if signature == getattr(self, '_tree_signature', None):
+            grouped = self.owner._sequence_editable_cells_by_index
+            self._record_cells = {key: grouped[key[1]][key[2]] for key in self.cards}
+            return False
+        same_dataset = self.store is self.owner._sequence_store and self.paths == tuple(self.owner.volume_paths)
+        self._rebuild(store_owner=False, preserve_view=same_dataset)
+        return True
+
     def rebuild(self):
+        self._rebuild()
+
+    def _rebuild(self, *, store_owner=True, preserve_view=False):
         from .initial_state_tool import _frame_number_from_path
         from .lineage_frame_graph import build_frame_graph
-        self.owner._store_sequence_editable_cells()
+        self._view_reset_timer.stop()
+        token = self._selection_token if preserve_view else None
+        if preserve_view:
+            transform = QtGui.QTransform(self.view.transform())
+            center = self.view.mapToScene(self.view.viewport().rect().center())
+            visible_rect = self.view.mapToScene(self.view.viewport().rect()).boundingRect()
+        if store_owner:
+            self.owner._store_sequence_editable_cells()
         self.paths = tuple(self.owner.volume_paths)
         self.store = self.owner._sequence_store
         self.tracks, self.children, warnings = lineage_tracks(self.owner._sequence_editable_cells_by_index)
@@ -561,11 +629,14 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.scene.blockSignals(True)
         self.scene.clear()
         self.selected_key = self.selected_record = None
+        self._selection_token = token
         for button in self.record_buttons:
             button.setEnabled(False)
         parents = {child for kids in self.children.values() for child in kids}
         roots = [key for key in self.tracks if key not in parents]
         nodes = self.frame_graph['nodes']
+        grouped = self.owner._sequence_editable_cells_by_index
+        self._record_cells = {key: grouped[key[1]][key[2]] for key in nodes}
         first_frame = min((n['frame_number'] for n in nodes.values()), default=0)
         last_frame = max((n['frame_number'] for n in nodes.values()), default=0)
         self.frame_ranges = {key: (frame_numbers[t['records'][0][0]], frame_numbers[t['records'][-1][0]])
@@ -629,6 +700,14 @@ class LineageTreeWindow(QtWidgets.QDialog):
                                    unconnected=is_start and track in self.late_roots)
             first, last = self.frame_ranges[track]
             tip = f'{card.label}: {self.tracks[track]["name"]}\nThis record: frame {n["frame_number"]}. Track: {first}–{last}.'
+            cell = self._record_cells[key]
+            labels = getattr(cell, 'cell_labels', ()) or ()
+            if labels:
+                tip += '\nLabels: ' + ', '.join(map(str, labels))
+            if getattr(cell, 'object_category', ''):
+                tip += '\nCategory: ' + str(cell.object_category)
+            if getattr(cell, 'description', ''):
+                tip += '\nDescription: ' + str(cell.description)
             if n['abnormal']:
                 tip += '\nAbnormal/Unknown spheroid annotation in this frame.'
             if n['ambiguous']:
@@ -734,7 +813,27 @@ class LineageTreeWindow(QtWidgets.QDialog):
                            f'{len(self.late_roots)} later unconnected branches use distinct review colors; founder colors and CSV data are unchanged. '
                            f'Dashed amber links: {len(self.frame_graph["gaps"])} gaps in saved records. ?: annotation in that frame.')
         self.status.setText('; '.join([*warnings, *self.frame_graph['issues']]) or 'Click any node to view that exact frame. Use View division / next link to inspect an event. Scroll or pinch to zoom; drag to pan.')
-        QtCore.QTimer.singleShot(0, lambda: self.actual_size() if self.selected_record is not None else self.fit())
+        self._tree_signature = self._model_signature()
+        if preserve_view:
+            record = self._resolve_selection(token)
+            if record is not None:
+                blocker = QtCore.QSignalBlocker(self.scene)
+                self.cards[record].setSelected(True)
+                del blocker
+                self.activate_selected(navigate=False, store_owner=False)
+            # Keep the current viewport legal even if deleting a branch made
+            # the tree smaller; otherwise QGraphicsView clamps the scrollbars.
+            self.layout().activate()
+            margin = 32 / max(abs(transform.m11()), .0001)
+            self.scene.setSceneRect(self.scene.sceneRect().united(visible_rect.adjusted(-margin, -margin, margin, margin)))
+            self.view.setTransform(transform)
+            self.view.centerOn(center)
+            offset = self.view.mapFromScene(center) - self.view.viewport().rect().center()
+            self.view.horizontalScrollBar().setValue(self.view.horizontalScrollBar().value() + offset.x())
+            self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().value() + offset.y())
+            self.view.viewport().update()
+        else:
+            self._view_reset_timer.start(0)
 
     def focus_record(self, frame, index):
         matches = [record for record in self.cards if record[1:] == (frame, index)]
@@ -751,10 +850,11 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.view.viewport().update()
         return True
 
-    def activate_selected(self, navigate=True):
+    def activate_selected(self, navigate=True, *, store_owner=True):
         items = self.scene.selectedItems()
         if not items:
             self.selected_key = self.selected_record = None
+            self._selection_token = None
             for button in self.record_buttons:
                 button.setEnabled(False)
             return
@@ -764,13 +864,15 @@ class LineageTreeWindow(QtWidgets.QDialog):
         record = items[0].data(0)
         key, frame, _ = record
         self.selected_key, self.selected_record = key, record
+        self._remember_selection(record)
         first, last = self.frame_ranges[key]
         self.first_button.setText(f'First frame · {first}')
         self.last_button.setText(f'Last frame · {last}')
         self.first_button.setEnabled(True); self.last_button.setEnabled(True)
         self.parent_button.setEnabled(any(key in kids for kids in self.children.values()))
         self.event_button.setEnabled(bool(self.children.get(key)))
-        self.owner._store_sequence_editable_cells()
+        if store_owner:
+            self.owner._store_sequence_editable_cells()
         tracks, _, _ = lineage_tracks(self.owner._sequence_editable_cells_by_index)
         try:
             matches = [r for r in tracks.get(key, {}).get('records', []) if r[0] == frame]

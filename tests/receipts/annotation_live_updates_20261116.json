@@ -1,0 +1,165 @@
+{
+  "date": "2026-11-16",
+  "baseline": "fbba78ae569226f2a7bfdc2919d4cceaac99f9ac",
+  "scope": "An Initializer annotation session, its synchronized views and lineage tree. Independently imported sessions are not merged by file path.",
+  "root_causes": [
+    "Shared cell objects lacked a common update notification; pane edits refreshed only the synchronized window.",
+    "Tree data was rebuilt only on opening or manual Refresh.",
+    "Row indices could identify a different cell after deletion or undo."
+  ],
+  "changes": [
+    "Queued owner notifications propagate dirty, saved, import and unload boundaries without rereading CSV or TIFF.",
+    "Pointer updates coalesce at 100 ms; active source is not redrawn by its observers, only affected peer frames refresh; release schedules final update on next event loop turn.",
+    "Tree ignores geometry-only changes and retains viewport plus stable selected record during metadata or topology changes.",
+    "Views remap cell selections by object identity or unique observation provenance, clearing deleted or ambiguous choices.",
+    "Observers do not recalculate biological categories or overwrite authoritative frame lists.",
+    "Closing drag source flushes final state and stops polling; closing owner cancels pending updates.",
+    "Lineage Creator forwards the originating pane while retaining immediate recovery writes."
+  ],
+  "validation": {
+    "distinct_tests_passed": 19,
+    "active_test_and_diagnostic_wall_seconds": 162.21490335464478,
+    "additional_viewport_debug_seconds": 1.758,
+    "runs": [
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_annotation_live_updates/integration_retry_timing.json",
+        "start": 1794899531.298502,
+        "end": 1794899554.145136,
+        "seconds": 22.84663414955139,
+        "exit_code": 1
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_annotation_live_updates/integration_timing.json",
+        "start": 1794899474.945911,
+        "end": 1794899487.504856,
+        "seconds": 12.558945178985596,
+        "exit_code": 1
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_annotation_live_updates/integration_undo_focus_timing.json",
+        "start": 1794899650.7100768,
+        "end": 1794899663.1171598,
+        "seconds": 12.40708303451538,
+        "exit_code": 0
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_annotation_live_updates/lifecycle_retry_timing.json",
+        "start": 1794900095.677409,
+        "end": 1794900097.035084,
+        "wall_seconds": 1.3576750755310059,
+        "exit_code": 0
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_annotation_live_updates/lifecycle_timing.json",
+        "start": 1794900072.6437418,
+        "end": 1794900076.32284,
+        "wall_seconds": 3.679098129272461,
+        "exit_code": 1
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_annotation_live_updates/lineage_creator_origin_timing.json",
+        "start": 1794899673.008333,
+        "end": 1794899684.68331,
+        "seconds": 11.67497706413269,
+        "exit_code": 1
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_annotation_live_updates/lineage_creator_origin_trace_timing.json",
+        "start": 1794899792.066744,
+        "end": 1794899806.900785,
+        "seconds": 14.834040880203247,
+        "exit_code": 1
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_annotation_live_updates/lineage_modern_origin_timing.json",
+        "start": 1794899868.7976398,
+        "end": 1794899880.963856,
+        "seconds": 12.166216135025024,
+        "exit_code": 0
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_lineage_live_refresh/timing.json",
+        "start": 1794899075.312568,
+        "end": 1794899077.423805,
+        "seconds": 2.111237049102783,
+        "exit_code": 1
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_lineage_live_refresh/viewport_anchor_timing.json",
+        "start": 1794899287.7678962,
+        "end": 1794899289.988943,
+        "seconds": 2.2210469245910645,
+        "exit_code": 0
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_lineage_live_refresh/viewport_margin_timing.json",
+        "start": 1794899215.684603,
+        "end": 1794899217.2757719,
+        "seconds": 1.5911688804626465,
+        "exit_code": 1
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_lineage_live_refresh/viewport_retry_timing.json",
+        "start": 1794899140.94659,
+        "end": 1794899143.8768141,
+        "seconds": 2.9302241802215576,
+        "exit_code": 1
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_live_document_20261116_sync/existing_drag_links_timing.json",
+        "start": 1794899441.8131251,
+        "end": 1794899465.758581,
+        "seconds": 23.94545578956604,
+        "exit_code": 0
+      },
+      {
+        "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_live_document_20261116_sync/timing.json",
+        "start": 1794899228.808266,
+        "end": 1794899266.6993668,
+        "seconds": 37.89110088348389,
+        "exit_code": 0
+      }
+    ],
+    "verified": [
+      "Geometry changes both directions and replaced-list undo reach actual napari layer models.",
+      "Labels, abnormal markers, division links and undo update real Qt tree before CSV is saved; CSV bytes unchanged.",
+      "Frames, camera values and TIFF array identity preserved; edit paths forbidden from TIFF load or image republish.",
+      "20 drag notifications coalesce into one live redraw and one final redraw.",
+      "Center drag then division/save passes in working and GT modes."
+    ],
+    "limitations": [
+      "Tests use real Qt and napari models without an on-screen GPU canvas.",
+      "A legacy Lineage Creator test uses the obsolete renderer stub and cannot create Vispy in this offscreen display (zero physical DPI dimensions). Equivalent origin/recovery behavior passed with modern full editor model fixture."
+    ],
+    "initial_failures": "Tree viewport rounding fixed and affected case rechecked. Integration fixture cache method supplied; source undo test checks its existing deselected-center semantics. Lifecycle retry disabled unrelated pytest plugins."
+  },
+  "build": {
+    "status": "installed",
+    "output": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261116_annotation_live_updates",
+    "build_and_self_checks_seconds": 102.093866,
+    "mode": "local",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261116_annotation_live_updates_install_92538089/install_receipt.json",
+    "checks": {
+      "runtime": "passed",
+      "gui": "passed"
+    },
+    "install_and_self_checks_seconds": 22.789617,
+    "changed_production_files_hash_matched": [
+      "editor/annotation_updates.py",
+      "editor/initial_state_tool.py",
+      "editor/lineage_tree.py",
+      "editor/synced_review.py",
+      "editor/synced_workspace.py",
+      "tracking/lineage_creator.py"
+    ]
+  },
+  "cleanup": {
+    "cpp_tmp_files_over_100_MiB": 0,
+    "user_data_deleted": false,
+    "candidate_removed": true,
+    "dist_apps": [
+      "Cell Universe Studio.app"
+    ]
+  }
+}

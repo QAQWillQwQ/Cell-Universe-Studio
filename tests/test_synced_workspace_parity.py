@@ -301,11 +301,12 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         right.editor.focus_review_cell_for_edit(0)
         surface_name = "selected ellipsoid rings"
         old_vertices = right.viewer.layers[surface_name].data[0].copy()
-        right.editor.nudge_selected(dx=2)
-        self.assertTrue(self.window._shared_refresh_timer.isActive())
-        # Flush the accepted edit's queued redraw, not an unrelated full sync.
-        self.window._shared_refresh_timer.stop()
-        self.window.refresh_cells()
+        with patch.object(self.window, "refresh_from_model", wraps=self.window.refresh_from_model) as refresh:
+            right.editor.nudge_selected(dx=2)
+            # Production routes the accepted edit through the document owner.
+            # Let its queued notification reach the panes without a manual refresh.
+            self.app.processEvents()
+            refresh.assert_called()
         self.assertEqual(frames[1][0].x, 8)
         self.assertFalse(np.array_equal(right.viewer.layers[surface_name].data[0], old_vertices))
         self.window.select_cell(0, 0)

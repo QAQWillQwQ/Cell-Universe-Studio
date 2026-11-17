@@ -56,6 +56,7 @@ def workspace(request):
             for cell in case.owner._sequence_editable_cells_by_index[1]:
                 cell.theta_x, cell.theta_y, cell.theta_z = .3, .4, .7
         case.window = fixtures.SynchronizedReviewWindow(case.owner, 2)
+        case.owner._synced_review_window = case.window
         case.window.annotation_mode.setChecked(False)
         with ExitStack() as patches:
             def unexpected_dialog(dialog):

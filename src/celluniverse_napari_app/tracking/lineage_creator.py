@@ -53,11 +53,11 @@ class LineageWorkspaceEditor(InitialStateBuilder):
         self._recovery_prompt_handled = True
         self._lineage_ready = True
 
-    def _mark_initializer_dirty(self, *, immediate=False):
+    def _mark_initializer_dirty(self, *, immediate=False, _source=None):
         # Synchronous after each accepted geometry/link edit, including live
         # drag updates. No two-second debounce window in this workspace.
         self._close_approved = False
-        super()._mark_initializer_dirty(immediate=True)
+        super()._mark_initializer_dirty(immediate=True, _source=_source)
 
     def _flush_initializer_recovery_draft(self, *, force=False):
         previous = getattr(self, "_last_recovery_draft_fingerprint", "")
@@ -76,8 +76,8 @@ class LineageWorkspaceEditor(InitialStateBuilder):
             self.workspaceChanged.emit()
         return result
 
-    def _mark_initializer_saved(self, *, clear_recovery_draft=False):
-        super()._mark_initializer_saved(clear_recovery_draft=clear_recovery_draft)
+    def _mark_initializer_saved(self, *, clear_recovery_draft=False, _source=None):
+        super()._mark_initializer_saved(clear_recovery_draft=clear_recovery_draft, _source=_source)
         if self._lineage_ready:
             self.workspaceChanged.emit()
 
