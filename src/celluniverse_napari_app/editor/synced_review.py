@@ -1495,19 +1495,18 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self._syncing_shell_width = False
 
     def _owns_frame_key_target(self, watched):
-        # macOS can deliver canvas keys to a native QWindow before its QWidget.
-        # Claim that event too, without stealing keys from unrelated windows
-        # or transient dialogs. Accepted events never reach a second slider.
-        if isinstance(watched, QtWidgets.QWidget):
-            return watched.window() is self
-        if isinstance(watched, QtGui.QWindow):
-            handle = self.windowHandle()
-            current = watched
-            while current is not None:
-                if current is handle:
-                    return True
-                current = current.parent()
-        return False
+        from ..ui.frame_navigation_keys import owns_frame_key_target
+        return owns_frame_key_target(self, watched)
+
+    def _step_frame_key(self, delta, *, source="qt"):
+        if self._closed:
+            return
+        self._playback_timer.stop()
+        self.play_button.set_playback_state('play')
+        before = self.timeline.value()
+        self.timeline.setValue(before + delta)
+        record_event('frame_key_navigation', workspace='sync', source=source,
+                     before=before, target=self.timeline.value(), delta=delta)
 
     def eventFilter(self, watched, event) -> bool:
         if (watched is getattr(self, "frame_input", None)
@@ -1515,15 +1514,15 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape)):
             event.accept()
             return True
-        if (not self._closed
-                and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
+        from ..ui.frame_navigation_keys import frame_key_delta
+        delta = frame_key_delta(event)
+        if (not self._closed and delta is not None
                 and self._owns_frame_key_target(watched)
-                and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right, QtCore.Qt.Key_Up, QtCore.Qt.Key_Down)
-                and not event.modifiers() and QtWidgets.QApplication.activeModalWidget() is None
+                and QtWidgets.QApplication.activeModalWidget() is None
                 and QtWidgets.QApplication.activePopupWidget() is None):
             event.accept()
             if event.type() == QtCore.QEvent.KeyPress:
-                self.timeline.setValue(self.timeline.value() + (1 if event.key() in (QtCore.Qt.Key_Right, QtCore.Qt.Key_Down) else -1))
+                self._step_frame_key(delta)
             return True
         if (not self._closed
                 and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)

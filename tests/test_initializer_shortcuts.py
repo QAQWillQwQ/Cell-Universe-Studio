@@ -41,6 +41,13 @@ class InitializerShortcutTests(unittest.TestCase):
             self.assertEqual(forward.call_count, 10)
             self.assertEqual(backward.call_count, 10)
 
+    def test_macos_arrow_keypad_flag_does_not_disable_frame_navigation(self):
+        self.editor.volume_paths = [Path("f1.tif"), Path("f2.tif")]
+        button = QtWidgets.QPushButton("Link", self.editor)
+        with patch.object(self.editor, "step_sequence_forward") as forward:
+            QtTest.QTest.keyClick(button, QtCore.Qt.Key_Right, QtCore.Qt.KeypadModifier)
+            self.assertEqual(forward.call_count, 1)
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

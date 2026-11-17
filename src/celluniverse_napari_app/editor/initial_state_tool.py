@@ -8413,18 +8413,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 event.accept()
                 return True
             return False
-        if (event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
-                and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right, QtCore.Qt.Key_Up, QtCore.Qt.Key_Down)
-                and not event.modifiers() and self.isVisible()
-                and self._belongs_to_initializer(watched)
+        from ..ui.frame_navigation_keys import frame_key_delta
+        delta = frame_key_delta(event)
+        if (delta is not None and self.isVisible()
+                and self._owns_frame_key_target(watched)
                 and QtWidgets.QApplication.activeModalWidget() is None
                 and len(self.volume_paths) > 1):
             event.accept()
             if event.type() == QtCore.QEvent.KeyPress:
-                if event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Up):
-                    self.step_sequence_backward()
-                else:
-                    self.step_sequence_forward()
+                self._step_frame_key(delta)
             return True
         screen_change_types = {
             event_type
@@ -11196,6 +11193,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._stop_sequence_playback(restore_full=False)
         self.set_sequence_index(index)
         self.sequence_frame_input.set_current_index(self.current_volume_index)
+
+    def _owns_frame_key_target(self, watched):
+        from ..ui.frame_navigation_keys import owns_frame_key_target
+        return owns_frame_key_target(self, watched)
+
+    def _step_frame_key(self, delta, *, source="qt"):
+        if not self._editor_event_filters_active or not self.isVisible():
+            return
+        self._stop_sequence_playback(restore_full=False)
+        before = self.current_volume_index
+        if delta < 0:
+            self.step_sequence_backward()
+        else:
+            self.step_sequence_forward()
+        from ..runtime.runtime_diagnostics import record_event
+        record_event('frame_key_navigation', workspace='initializer', source=source,
+                     before=before, target=self.current_volume_index, delta=delta)
 
     def step_sequence_backward(self) -> None:
         if self.current_volume_index <= 0:

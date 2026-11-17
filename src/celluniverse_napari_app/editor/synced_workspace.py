@@ -119,10 +119,8 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             return False
         if not self._belongs_to_initializer(watched):
             return False
-        if (event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
-                and event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right,
-                                    QtCore.Qt.Key_Up, QtCore.Qt.Key_Down)
-                and not event.modifiers()):
+        from ..ui.frame_navigation_keys import frame_key_delta
+        if frame_key_delta(event) is not None:
             # Pane filters may be installed after the shared window filter.
             # Always route frame navigation to that same owner, exactly once.
             return self._review_window.eventFilter(watched, event)

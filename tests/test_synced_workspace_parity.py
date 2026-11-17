@@ -344,11 +344,14 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 for widget in (self.window.link_button, pane.editor.frame_spin,
                                self.window.frame_input, pane.viewer_widget):
                     widget.setFocus()
-                    before = self.window.timeline.value()
-                    QtTest.QTest.keyClick(widget, QtCore.Qt.Key_Down)
-                    self.assertEqual(self.window.timeline.value(), before + 1)
-                    QtTest.QTest.keyClick(widget, QtCore.Qt.Key_Up)
-                    self.assertEqual(self.window.timeline.value(), before)
+                    for modifier in (QtCore.Qt.NoModifier, QtCore.Qt.KeypadModifier):
+                        for forward, backward in ((QtCore.Qt.Key_Right, QtCore.Qt.Key_Left),
+                                                  (QtCore.Qt.Key_Down, QtCore.Qt.Key_Up)):
+                            before = self.window.timeline.value()
+                            QtTest.QTest.keyClick(widget, forward, modifier)
+                            self.assertEqual(self.window.timeline.value(), before + 1)
+                            QtTest.QTest.keyClick(widget, backward, modifier)
+                            self.assertEqual(self.window.timeline.value(), before)
                 own_step.assert_not_called()
             self.window.close()
             self.window.deleteLater()

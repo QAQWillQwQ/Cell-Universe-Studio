@@ -1,0 +1,60 @@
+{
+  "date": "2026-11-16",
+  "scope": "Keep frame arrows active across 3D workspace focus changes",
+  "root_cause": "macOS arrow KeypadModifier was rejected by modifiers()==0 checks in initializer, synchronized window and pane routing; reproduced with zero step callbacks on a Link button.",
+  "changes": [
+    "Normalize KeypadModifier consistently in all three routing paths",
+    "Scope initializer arrows to its visible top level and native QWindow children",
+    "Use shared step entry points, stop playback before manual stepping, and log frame_key_navigation"
+  ],
+  "verification": {
+    "final_tests_passed": 10,
+    "final_exit_code": 0,
+    "runs": {
+      "native_timing.json": {
+        "seconds": 2.0455148220062256,
+        "exit_code": -6
+      },
+      "focused_timing.json": {
+        "seconds": 11.910145998001099,
+        "exit_code": -11
+      },
+      "focused_retry_timing.json": {
+        "seconds": 30.144389867782593,
+        "exit_code": 0
+      },
+      "keypad_reproduction_timing.json": {
+        "seconds": 8.356928825378418,
+        "exit_code": 1
+      },
+      "final_timing.json": {
+        "seconds": 35.031678915023804,
+        "exit_code": 0
+      }
+    },
+    "total_test_process_wall_seconds": 87.48865842819214,
+    "scope": "Offscreen Qt key dispatch, two and four embedded editor panes, toolbar and canvas focus, native QWindow targets, popup and dialog isolation, repeat and release recognition",
+    "limitations": "Real Cocoa desktop test could not initialize QApplication; no live GPU or physical keyboard validation.",
+    "investigation": "An early test reparented an already shown editor and crashed while reconnecting display signals. Test now constructs the editor inside its parent from the start. Native interception prototype was removed after reproducing the KeypadModifier bug; no native hooks ship."
+  },
+  "build": {
+    "mode": "local",
+    "candidate_checks": "passed",
+    "seconds": 91.02341890335083,
+    "exit_code": 0
+  },
+  "installation": {
+    "status": "installed and verified",
+    "app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261116_frame_keys_install_e837c552/install_receipt.json",
+    "source_matches": {
+      "editor/initial_state_tool.py": true,
+      "editor/synced_review.py": true,
+      "editor/synced_workspace.py": true,
+      "ui/frame_navigation_keys.py": true
+    },
+    "runtime_and_gui_model_checks": "passed",
+    "seconds": 24.473667860031128,
+    "exit_code": 0
+  }
+}
