@@ -24,8 +24,10 @@ entry = module("local_entry_tests", "packaging/local_launcher.py")
 
 
 class LocalBuildTests(unittest.TestCase):
-    def _install_with_fake_exchange(self, *, previous, fail_probe=False):
-        with tempfile.TemporaryDirectory() as temp:
+    def _install_with_fake_exchange(self, *, previous, fail_probe=False, metadata_companions=False):
+        # A relative symlink fixture requires APFS; build artifacts and test
+        # logs still live on the configured external build volume.
+        with tempfile.TemporaryDirectory(dir="/private/tmp" if metadata_companions else None) as temp:
             root = Path(temp)
             repo = root / "renamed_checkout"
             repo.mkdir()
@@ -34,6 +36,9 @@ class LocalBuildTests(unittest.TestCase):
             source = output / "dist/Cell Universe Studio.app"
             (source / "Contents").mkdir(parents=True)
             (source / "Contents/payload").write_text("new")
+            if metadata_companions:
+                (source / "Contents/._payload").write_bytes(b"Finder attributes")
+                (source / "Contents/current").symlink_to("payload")
             if previous:
                 (target / "Contents").mkdir(parents=True)
                 (target / "Contents/payload").write_text("old")
@@ -50,8 +55,17 @@ class LocalBuildTests(unittest.TestCase):
                 scratch.rename(right)
 
             def files(path):
+                if metadata_companions:
+                    return atomic.bundle_files(path)
                 return {str(item.relative_to(path)): item.read_bytes()
                         for item in path.rglob("*") if item.is_file()}
+
+            atomic = module("local_metadata_install_tests", "scripts/install_verified_macos_app.py") if metadata_companions else None
+            expected = files(source)
+
+            def signature(bundle):
+                if metadata_companions:
+                    self.assertEqual(list(bundle.rglob("._*")), [])
 
             def probe(bundle, *_args):
                 self.assertEqual((bundle / "Contents/payload").read_text(), "new")
@@ -69,7 +83,7 @@ class LocalBuildTests(unittest.TestCase):
                  patch.object(builder, "BUILD_ROOT", root / "builds"), \
                  patch.object(builder, "load", side_effect=lambda name, path:
                      installer if name == "studio_atomic_install" else snapshot), \
-                 patch.object(builder, "verify_signature"), patch.object(builder, "preserve_old", archive), \
+                 patch.object(builder, "verify_signature", side_effect=signature) as signed, patch.object(builder, "preserve_old", archive), \
                  patch.object(builder, "probe", side_effect=probe):
                 if fail_probe:
                     with self.assertRaisesRegex(RuntimeError, "installed check failed"):
@@ -81,6 +95,12 @@ class LocalBuildTests(unittest.TestCase):
                 else:
                     builder.install_local(report, output)
                     self.assertEqual((target / "Contents/payload").read_text(), "new")
+                    self.assertEqual(files(target), expected)
+                    if metadata_companions:
+                        self.assertTrue((target / "Contents/current").is_symlink())
+                        self.assertEqual((target / "Contents/current").readlink(), Path("payload"))
+                        self.assertEqual(list(target.rglob("._*")), [])
+                        self.assertEqual(signed.call_count, 3)  # previous, staging, installed
                     self.assertFalse(source.exists())
                     self.assertEqual(list(target.parent.glob(".Studio-local-*.app")), [])
                     if previous:
@@ -101,6 +121,9 @@ class LocalBuildTests(unittest.TestCase):
 
     def test_first_local_install_still_renames_the_prepared_bundle(self):
         self._install_with_fake_exchange(previous=False)
+
+    def test_local_copy_excludes_appledouble_and_preserves_symlinks(self):
+        self._install_with_fake_exchange(previous=True, metadata_companions=True)
 
     def test_renamed_checkout_resolves_its_algorithms_from_the_app_location(self):
         with tempfile.TemporaryDirectory() as temp:

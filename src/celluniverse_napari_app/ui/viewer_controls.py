@@ -247,6 +247,18 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._bottom_overlay_toggle: QtWidgets.QWidget | None = None
         self._above_timeline_widget: QtWidgets.QWidget | None = None
         self._top_left_x_offset = 0
+        self._top_overlay_inset = 0
+
+    def set_top_overlay_inset(self, height: int) -> None:
+        """Make room for review chrome without reducing the 3D canvas."""
+        height = max(0, int(height))
+        if height == self._top_overlay_inset:
+            return
+        self._top_overlay_inset = height
+        self.position_corner_widget()
+        self.position_center_overlay_widget()
+        self.position_top_right_panel_widget()
+        self.position_top_left_widgets()
 
     def set_corner_widget(self, widget: QtWidgets.QWidget) -> None:
         self.set_corner_widgets(widget)
@@ -266,7 +278,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         total_width += spacing * max(0, len(self._corner_widgets) - 1)
         x = max(margin, self.width() - total_width - margin)
         for widget in self._corner_widgets:
-            widget.move(x, margin)
+            widget.move(x, margin + self._top_overlay_inset)
             widget.raise_()
             x += widget.width() + spacing
 
@@ -280,7 +292,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         if widget is None:
             return
         widget.adjustSize()
-        widget.move(max(10, (self.width() - widget.width()) // 2), 16)
+        widget.move(max(10, (self.width() - widget.width()) // 2), 16 + self._top_overlay_inset)
         widget.raise_()
 
     def set_top_right_panel_widget(self, widget: QtWidgets.QWidget) -> None:
@@ -294,7 +306,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
             return
         widget.adjustSize()
         margin = 10
-        widget.move(max(margin, self.width() - widget.width() - margin), 50)
+        widget.move(max(margin, self.width() - widget.width() - margin), 50 + self._top_overlay_inset)
         widget.raise_()
 
     def set_top_left_widgets(
@@ -325,14 +337,15 @@ class ViewerHostFrame(QtWidgets.QFrame):
             return
         margin = 10
         x = margin + self._top_left_x_offset
-        button.move(x, margin)
+        y = margin + self._top_overlay_inset
+        button.move(x, y)
         mode_button = self._top_left_mode_widget
         if mode_button is not None:
-            mode_button.move(x + button.width() + 6, margin)
+            mode_button.move(x + button.width() + 6, y)
             mode_button.raise_()
         if not panel.property("userResizablePanel"):
             panel.adjustSize()
-        panel.move(x, margin + button.height() + 10)
+        panel.move(x, y + button.height() + 10)
         button.raise_()
         panel.raise_()
 

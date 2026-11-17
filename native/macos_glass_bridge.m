@@ -86,12 +86,15 @@ static CGSNativeGlassPlane *CGSRegionPlaneForHost(NSView *host) {
 @interface CGSNativeGlassRegion : NSView
 @property(nonatomic, weak) NSView *coordinateHost;
 @property(nonatomic, strong) NSView *glass;
+@property(nonatomic, strong) NSVisualEffectView *frosted;
 @property(nonatomic, strong) NSTextField *label;
 @property(nonatomic, strong) NSImageView *symbol;
 @property(nonatomic, strong) CALayer *loaderOrb;
 @property(nonatomic, strong) CALayer *loaderTrack;
 @property(nonatomic, strong) CALayer *loaderFill;
 @property(nonatomic, strong) CALayer *timelineFill;
+@property(nonatomic, strong) CALayer *inputSelection;
+@property(nonatomic, strong) CALayer *inputCaret;
 @end
 
 @implementation CGSNativeGlassRegion
@@ -894,6 +897,10 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 NSString *text = config[@"text"] ?: @"";
                 NSString *name = config[@"symbol"] ?: @"";
                 NSString *role = config[@"role"] ?: @"control";
+                BOOL syncToolbar = [role isEqualToString:@"sync_toolbar"];
+                BOOL syncButton = [role isEqualToString:@"sync_button"];
+                BOOL syncLabel = [role isEqualToString:@"sync_label"];
+                BOOL syncInput = [role isEqualToString:@"sync_input"];
                 BOOL navigation = [role isEqualToString:@"navigation"];
                 BOOL memoryDetails = [role isEqualToString:@"memory_details"];
                 BOOL memoryOrb = [role isEqualToString:@"memory_orb"];
@@ -903,7 +910,38 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 BOOL annotation = [role isEqualToString:@"annotation_available"];
                 BOOL tooltip = [role isEqualToString:@"tooltip"] || memoryDetails;
                 if (memoryDetails) glass.cornerRadius = 18.;
-                glass.hidden = navigation && !(hovered || active || pressed);
+                glass.hidden = syncToolbar || syncLabel || (navigation && !(hovered || active || pressed));
+                region.label.hidden = syncToolbar;
+                if (syncToolbar) {
+                    // The review toolbar floats over the live OpenGL views.
+                    // Sample this window, not the desktop, using AppKit's
+                    // compositor; never capture or CPU-blur the 3D canvas.
+                    if (region.frosted == nil) {
+                        region.frosted = [[CGSPassThroughVisualEffectView alloc] initWithFrame:region.bounds];
+                        region.frosted.material = NSVisualEffectMaterialHUDWindow;
+                        region.frosted.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+                        region.frosted.state = NSVisualEffectStateActive;
+                        region.frosted.wantsLayer = YES;
+                        region.frosted.layer.masksToBounds = YES;
+                        [region addSubview:region.frosted positioned:NSWindowBelow relativeTo:nil];
+                    }
+                    region.frosted.frame = region.bounds;
+                    region.frosted.appearance = glass.appearance;
+                    region.frosted.layer.cornerRadius = fmin(20., height / 2.);
+                    region.frosted.layer.borderWidth = .65;
+                    region.frosted.layer.borderColor = [NSColor colorWithWhite:dark ? 1. : 0. alpha:dark ? .15 : .10].CGColor;
+                    region.layer.shadowColor = NSColor.blackColor.CGColor;
+                    region.layer.shadowRadius = 12.;
+                    region.layer.shadowOffset = CGSizeMake(0., -3.);
+                    region.layer.shadowOpacity = .16;
+                    // Decoration creation order depends on Qt paint order.
+                    // Keep the frosted backdrop below sharp native controls
+                    // and labels even when a toolbar is shown/reparented late.
+                    if (parent.subviews.firstObject != region) {
+                        [parent addSubview:region positioned:NSWindowBelow relativeTo:nil];
+                    }
+                }
+                region.frosted.hidden = !syncToolbar;
                 region.alphaValue = enabled ? 1. : .45;
                 NSImage *image = name.length ? [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil] : nil;
                 region.symbol.image = image;
@@ -927,6 +965,71 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 region.symbol.frame = NSMakeRect(iconX,(height-iconSize)/2.,iconSize,iconSize);
                 CGFloat textX = labeledSymbol ? 35. : 5.;
                 region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
+                if (syncButton || syncInput) {
+                    // Clear glass carries a brighter rim and restrained
+                    // accent, distinct from the diffuse toolbar material.
+                    glass.style = NSGlassEffectViewStyleClear;
+                    glass.cornerRadius = fmin(12., height / 2.);
+                    glass.tintColor = [accent colorWithAlphaComponent:pressed ? .28 : active ? .18 : hovered ? .12 : .045];
+                    region.layer.shadowColor = NSColor.blackColor.CGColor;
+                    region.layer.shadowRadius = hovered ? 9. : 5.;
+                    region.layer.shadowOffset = CGSizeMake(0., -2.);
+                    region.layer.shadowOpacity = pressed ? .08 : .22;
+                    region.label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightSemibold];
+                }
+                if (syncInput) {
+                    // Qt remains the real editor. Mirror its selection and
+                    // cursor above the frosted plane so editing a frame
+                    // number is as visible as the native control itself.
+                    if (region.inputSelection == nil) {
+                        region.inputSelection = [CALayer layer];
+                        region.inputCaret = [CALayer layer];
+                        [region.label setWantsLayer:YES];
+                        [region.layer insertSublayer:region.inputSelection below:region.label.layer];
+                        [region.layer addSublayer:region.inputCaret];
+                        region.inputSelection.cornerRadius = 2.;
+                    }
+                    NSDictionary *attributes = @{NSFontAttributeName:region.label.font};
+                    CGFloat textWidth = [text sizeWithAttributes:attributes].width;
+                    CGFloat textLeft = NSMidX(region.label.frame) - textWidth / 2.;
+                    NSUInteger start = (NSUInteger)fmax(0., fmin(text.length, [config[@"selectionStart"] doubleValue]));
+                    NSUInteger length = (NSUInteger)fmax(0., fmin(text.length-start, [config[@"selectionLength"] doubleValue]));
+                    NSUInteger caret = (NSUInteger)fmax(0., fmin(text.length, [config[@"caretPosition"] doubleValue]));
+                    CGFloat selectionLeft = [[text substringToIndex:start] sizeWithAttributes:attributes].width;
+                    CGFloat selectionWidth = [[text substringWithRange:NSMakeRange(start, length)] sizeWithAttributes:attributes].width;
+                    CGFloat caretLeft = [[text substringToIndex:caret] sizeWithAttributes:attributes].width;
+                    BOOL focused = [config[@"inputFocused"] boolValue] && enabled;
+                    [CATransaction begin]; [CATransaction setDisableActions:YES];
+                    region.inputSelection.frame = CGRectMake(textLeft+selectionLeft, (height-18.)/2., selectionWidth, 18.);
+                    region.inputSelection.backgroundColor = [accent colorWithAlphaComponent:.40].CGColor;
+                    region.inputSelection.hidden = !focused || length == 0;
+                    region.inputCaret.frame = CGRectMake(textLeft+caretLeft, (height-16.)/2., 1., 16.);
+                    region.inputCaret.backgroundColor = region.label.textColor.CGColor;
+                    region.inputCaret.hidden = !focused || length > 0;
+                    [CATransaction commit];
+                    if (focused && length == 0) {
+                        if (![region.inputCaret animationForKey:@"blink"]) {
+                            CAKeyframeAnimation *blink = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+                            blink.values = @[@1., @0.]; blink.keyTimes = @[@0., @.5];
+                            blink.duration = 1.; blink.repeatCount = HUGE_VALF;
+                            blink.calculationMode = kCAAnimationDiscrete;
+                            [region.inputCaret addAnimation:blink forKey:@"blink"];
+                        }
+                    } else {
+                        [region.inputCaret removeAnimationForKey:@"blink"];
+                    }
+                }
+                if (syncLabel) {
+                    region.layer.shadowOpacity = 0.;
+                    CGFloat fontSize = config[@"fontSize"] == nil ? 12. : [config[@"fontSize"] doubleValue];
+                    region.label.font = [NSFont systemFontOfSize:fmax(9., fmin(18., fontSize))
+                        weight:active ? NSFontWeightSemibold : NSFontWeightRegular];
+                    NSString *alignment = config[@"alignment"] ?: @"left";
+                    region.label.alignment = [alignment isEqualToString:@"right"] ? NSTextAlignmentRight
+                        : [alignment isEqualToString:@"center"] ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+                    region.label.frame = NSMakeRect(image ? 29. : 0., (height-18.)/2.,
+                        fmax(0., width-(image ? 29. : 0.)), 18.);
+                }
                 if (sequenceButton) {
                     // Keep the real material clear and the transport symbols
                     // neutral. Hover adds only a restrained system tint.

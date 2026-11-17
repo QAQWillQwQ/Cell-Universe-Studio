@@ -591,14 +591,25 @@ class SyncedReviewTests(unittest.TestCase):
     def test_linked_cells_show_status_and_refresh_color_without_reloading_tiff(self):
         window, editor = self.window()
         pane = window.panes[0]
+        window.show()
+        self.app.processEvents()
+        self.assertIs(pane.header_widget.parentWidget(), pane)
+        self.assertTrue(pane.header_widget.geometry().intersects(pane.viewer_widget.geometry()))
+        self.assertFalse(pane.label.wordWrap())
         data = pane.image.data
         editor._sequence_editable_cells_by_index[0][1].manual_lineage_linked = True
         editor._sequence_editable_cells_by_index[0][1].lineage_color_rgb = (0.1, 0.8, 0.5)
         window.refresh_cells()
         self.assertIs(pane.image.data, data)
-        self.assertIn("1 reviewed", pane.label.text())
+        self.assertIn("1 reviewed", pane.label.toolTip())
         self.assertTrue(pane.centers.properties["linked"][1])
         np.testing.assert_allclose(pane.centers.face_color[1], (0.1, 0.8, 0.5, 1))
+        # This case shows the floating chrome. Complete deferred QWidget
+        # destruction while QApplication still exists, not at interpreter exit.
+        window.close()
+        self.windows.remove(window)
+        self.app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        self.app.processEvents()
 
     def test_selection_rejects_wrong_frame_or_third_child_and_removes_explicitly(self):
         window, _ = self.window(count=4)

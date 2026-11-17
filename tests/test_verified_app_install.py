@@ -22,7 +22,10 @@ class VerifiedAppInstallTests(unittest.TestCase):
             self.assertEqual(installer.running_studio_processes(), [42, 43])
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        # Only the symlink copy case needs APFS; the external build volume is
+        # exFAT and cannot represent a symlink fixture. No real app is used.
+        fixture_dir = "/private/tmp" if self._testMethodName == "test_appledouble_copy_preserves_payload_and_symlinks" else None
+        self.temp = tempfile.TemporaryDirectory(dir=fixture_dir)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.source = self.root / "review/Cell Genesis Studio.app"
@@ -112,6 +115,40 @@ class VerifiedAppInstallTests(unittest.TestCase):
         self.assertEqual((Path(result["backup"]) / "Contents/payload").read_bytes(), b"old app")
         self.assertFalse(result["app_launched"])
         self.assertEqual(json.loads(self.receipt.read_text())["manifest_sha256"], self.pin)
+
+    def test_appledouble_copy_preserves_payload_and_symlinks(self):
+        for bundle in (self.source, self.target):
+            (bundle / "Contents/._payload").write_bytes(b"Finder attributes")
+            (bundle / "Contents/current").symlink_to("payload")
+        self.manifest = self.root / "with_symlink_manifest.json"
+        installer.freeze(self.source, self.manifest)
+        self.pin = installer.digest(self.manifest)
+        expected = installer.bundle_files(self.source)
+        previous = installer.bundle_files(self.target)
+        checks = []
+
+        def signature(bundle):
+            checks.append(bundle)
+            if bundle != self.source:
+                # Mimic strict verification on APFS: a copied metadata
+                # companion must not become an unsealed bundle resource.
+                self.assertEqual(list(bundle.rglob("._*")), [])
+
+        with patch.object(installer, "running_studio_processes", return_value=[]), \
+                patch.object(installer, "exchange_bundles", side_effect=self.exchange), \
+                patch.object(installer, "verify_signature", side_effect=signature):
+            result = self.run_install()
+        backup = Path(result["backup"])
+        self.assertEqual(installer.bundle_files(self.target), expected)
+        self.assertEqual(installer.bundle_files(backup), previous)
+        for bundle in (self.target, backup):
+            self.assertEqual(list(bundle.rglob("._*")), [])
+            self.assertTrue((bundle / "Contents/current").is_symlink())
+            self.assertEqual((bundle / "Contents/current").readlink(), Path("payload"))
+        self.assertTrue((self.source / "Contents/._payload").is_file())
+        self.assertEqual(checks[0], self.source)
+        self.assertEqual(checks[-1], self.target)
+        self.assertEqual(len(checks), 3)  # source, staging, installed
 
     def test_failed_post_install_verification_restores_old_app(self):
         def signature(path):

@@ -287,7 +287,10 @@ def install_local(report, output, dataset_cases=None):
         if TARGET.exists():
             verify_signature(TARGET)
             preserve_old(TARGET, history / "previous_source.zip")
-        shutil.copytree(source, staging)
+        # exFAT stores extended attributes in AppleDouble companions. AppKit
+        # ignores those on the source volume, but copying them as ordinary
+        # APFS files introduces unsealed resources into the signed bundle.
+        shutil.copytree(source, staging, symlinks=True, ignore=shutil.ignore_patterns("._*"))
         verify_signature(staging)
         if installer.bundle_files(staging) != expected:
             raise RuntimeError("Staging differs from the verified candidate")

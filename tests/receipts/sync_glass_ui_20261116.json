@@ -1,0 +1,76 @@
+{
+  "date_local": "2026-11-16",
+  "baseline": "2339c72",
+  "status": "installed_targeted_checks_passed_visual_review_blocked",
+  "scope": "Synchronized review window floating toolbar, pane headers, compact status and timeline. Existing scientific editing callbacks and main editor appearance retained.",
+  "changes": [
+    "Full size canvas beneath floating review chrome; reserved overlay inset moves existing canvas controls without shrinking or rebuilding scientific layers.",
+    "Native NSVisualEffectView within-window toolbar backdrop with separate NSGlassEffectView controls and sharp native labels.",
+    "Qt remains input owner; native frame input mirrors selected text and caret.",
+    "Persistent help paragraphs removed; compact selection and error status, longer evidence in contextual tooltips."
+  ],
+  "checks": {
+    "ui_model_cases_passed": 4,
+    "native_sync_assertions_passed": 20,
+    "existing_native_region_assertions_passed": 29,
+    "description": "Real napari models with offscreen Qt for layout/input; actual AppKit objects for material type/lifecycle/passthrough; no desktop GPU pixels verified.",
+    "installed_runtime": "passed",
+    "installed_gui": "passed",
+    "installer_cases_passed": 3,
+    "distinct_python_tests_passed": 7,
+    "installer_signature_rejection_preserved": true
+  },
+  "limitations": [
+    "Desktop Computer Use denied opening Studio Sync Glass Preview; native screen appearance not visually verified.",
+    "Direct synthetic napari preview could not acquire screen metrics/OpenGL context in command environment; fixture failed before visual inspection. No production workaround added.",
+    "The recorded focused-test timing excludes desktop preview setup attempts and package self-check time, which is included in the build and install durations."
+  ],
+  "test_timing": {
+    "qt_ui_including_fixture_cleanup_debug_seconds": 43.97127795,
+    "native_including_metric_assertion_debug_seconds": 5.997,
+    "syntax_seconds": 0.0155,
+    "recorded_total_seconds": 50.63674395,
+    "installer_regression_seconds": 0.652966,
+    "installer_regression_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_sync_glass_ui/pytest_metadata_copy_time.json"
+  },
+  "evidence": [
+    "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_sync_glass_ui",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261116_sync_glass_native_probe"
+  ],
+  "installed_application": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "package_mode": "local",
+  "source_identity": {
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261116_sync_glass_ui_install_497820cb/install_receipt.json",
+    "install_receipt_sha256": "8ece3d6df6be18ee0b1f5938bd42a111038251ae036af316e2cf3ae2ef32d470",
+    "installed_python_files_equal": {
+      "editor/synced_review.py": true,
+      "editor/synced_workspace.py": true,
+      "ui/sync_review_chrome.py": true,
+      "ui/viewer_controls.py": true
+    },
+    "candidate_removed": true,
+    "signature_verified": true
+  },
+  "build": {
+    "start": 1794901277.73424,
+    "end": 1794901585.357627,
+    "seconds": 307.6233868598938,
+    "exit_code": 0
+  },
+  "install_attempts": [
+    {
+      "start": 1794901619.3773491,
+      "end": 1794901622.647794,
+      "seconds": 3.270444869995117,
+      "exit_code": 1
+    },
+    {
+      "start": 1794901801.0948129,
+      "end": 1794901830.313348,
+      "seconds": 29.21853518486023,
+      "exit_code": 0
+    }
+  ],
+  "installation_fix": "Both installer staging paths omit exFAT AppleDouble attribute companions and retain symlinks; all signature and payload checks remain mandatory.",
+  "cleanup": "No files above 100 MiB under cpp_tmp. Generated native probe app/binaries removed after preserving wrapper source; logs and test evidence retained."
+}

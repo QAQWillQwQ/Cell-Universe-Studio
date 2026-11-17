@@ -27,8 +27,8 @@ from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY
     populate_cell_label_menu, cell_labels_json, sync_abnormal_markers, is_abnormal_spheroid)
 from ..ui.native_timeline import NativeTimelineMaterial
 from ..ui.sequence_controls import SequencePlayButton, SequenceStepButton
-from ..ui.frame_number_input import FrameNumberInput
-from ..ui.value_controls import MeasuredIntegerSlider
+from ..ui.sync_review_chrome import (ReviewGlassPanel, ReviewGlassButton, ReviewGlassLabel,
+    ReviewGlassContourSlider, ReviewGlassFrameInput)
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay
 from ..ui.napari_updates import update_points as _update_review_points
@@ -451,30 +451,30 @@ class ReviewPane(QtWidgets.QWidget):
         self.viewer.mouse_drag_callbacks.append(self._shift_click)
         self.setMinimumSize(180, 140)
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        header = QtWidgets.QHBoxLayout()
-        self.label = QtWidgets.QLabel("Loading…")
+        self.header_widget = ReviewGlassPanel(self)
+        self.header_widget.setObjectName("syncPaneHeader")
+        header = QtWidgets.QHBoxLayout(self.header_widget)
+        header.setContentsMargins(10, 2, 4, 2)
+        self.label = ReviewGlassLabel("Loading…")
         self.label.setTextFormat(QtCore.Qt.PlainText)
         self.label.setMinimumWidth(0)
         header.addWidget(self.label, 1)
-        display = QtWidgets.QToolButton()
-        display.setText("Voxel & display")
+        display = ReviewGlassButton("Display", "slider.horizontal.3")
         display.setCheckable(True)
         header.addWidget(display)
-        edit = QtWidgets.QToolButton()
-        edit.setText("Edit frame")
+        edit = ReviewGlassButton("Edit", "pencil")
         edit.setToolTip("Use the editor's 3D handles to move, resize or create cells in this frame")
         edit.clicked.connect(lambda: self.editRequested.emit(self.frame_index, 0) if self.frame_index is not None else None)
         header.addWidget(edit)
-        self.expand = QtWidgets.QToolButton()
-        self.expand.setText("⛶")
+        self.expand = ReviewGlassButton("", "arrow.up.left.and.arrow.down.right")
+        self.expand.setFixedSize(30, 28)
         self.expand.setToolTip("Expand this pane / restore grid (Esc)")
         self.expand.setAccessibleName("Expand this pane")
         self.expand.setCheckable(True)
         self.expand.clicked.connect(lambda: self.expandRequested.emit(self))
         header.addWidget(self.expand)
-        layout.addLayout(header)
         self.display_panel = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(self.display_panel)
         self.display_controls = {}
@@ -536,6 +536,17 @@ class ReviewPane(QtWidgets.QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._position_loading()
+        self._position_header()
+
+    def _position_header(self):
+        if not hasattr(self, "header_widget"):
+            return
+        review = self.window()
+        toolbar = getattr(review, "toolbar_widget", None)
+        origin = self.mapTo(review, QtCore.QPoint())
+        top = max(0, toolbar.geometry().bottom() - origin.y() + 1) if toolbar is not None else 0
+        self.header_widget.setGeometry(10, top + 6, max(1, self.width() - 20), 36)
+        self.header_widget.raise_()
 
     def _position_loading(self):
         if not hasattr(self, "loading_indicator"):
@@ -883,25 +894,29 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.color_for_cell = None
         self._selection_layer = None
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        header = QtWidgets.QHBoxLayout()
-        self.label = QtWidgets.QLabel("Loading…", self)
+        self.header_widget = ReviewGlassPanel(self)
+        self.header_widget.setObjectName("syncPaneHeader")
+        header = QtWidgets.QHBoxLayout(self.header_widget)
+        header.setContentsMargins(10, 2, 4, 2)
+        self.label = ReviewGlassLabel("Loading…", self.header_widget)
         self.label.setMinimumWidth(0)
         self.label.setTextFormat(QtCore.Qt.PlainText)
         header.addWidget(self.label, 1)
-        self.selection_badge = QtWidgets.QLabel(self)
+        self.selection_badge = ReviewGlassLabel(parent=self.header_widget)
+        self.selection_badge.setFixedWidth(132)
         self.selection_badge.setTextFormat(QtCore.Qt.PlainText)
         self.selection_badge.setToolTip("All highlighted centers stay selected. Ctrl/Command-click a center to remove it; Clear selection starts again.")
         self.selection_badge.hide()
         header.addWidget(self.selection_badge)
-        self.expand = QtWidgets.QToolButton(self)
-        self.expand.setText("⛶")
+        self.expand = ReviewGlassButton("", "arrow.up.left.and.arrow.down.right", self.header_widget)
+        self.expand.setFixedSize(30, 28)
+        self.expand.setAccessibleName("Expand this pane")
         self.expand.setCheckable(True)
         self.expand.setToolTip("Expand this pane / restore grid (Esc)")
         self.expand.clicked.connect(lambda: self.expandRequested.emit(self))
         header.addWidget(self.expand)
-        layout.addLayout(header)
         with trace_operation(self, "pane.create_editor"):
             self.editor = SynchronizedWorkspaceEditor(owner, review, self, self)
         layout.addWidget(self.editor, 1)
@@ -933,6 +948,25 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.display_panel = self.editor.voxel_display_panel
         self.loading_indicator = self.editor.sequence_loading_indicator
         self.setMinimumSize(180, 140)
+        self.editor.viewer_host.resized.connect(self._position_header)
+        self._position_header()
+
+    def _position_header(self):
+        review = self.editor._review_window
+        toolbar = getattr(review, "toolbar_widget", None)
+        origin = self.mapTo(review, QtCore.QPoint())
+        top = max(0, toolbar.geometry().bottom() - origin.y() + 1) if toolbar is not None else 0
+        self.header_widget.setGeometry(10, top + 6, max(1, self.width() - 20), 32)
+        self.header_widget.raise_()
+        host = self.editor.viewer_host
+        host_top = host.mapTo(self, QtCore.QPoint()).y()
+        host.set_top_overlay_inset(max(0, self.header_widget.geometry().bottom() - host_top + 4))
+        self.editor._position_control_panel_toggle()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "editor"):
+            self._position_header()
 
     @property
     def cells(self):
@@ -1252,73 +1286,80 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.setWindowTitle("Cell Universe Studio · Synchronized lineage review")
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1300, 800)
+        self.setMinimumSize(760, 520)
         self.setStyleSheet("SynchronizedReviewWindow {background: palette(window); color: palette(window-text);}"
-                           "SynchronizedReviewWindow > QLabel {color: palette(window-text); padding: 4px;}"
-                           "SynchronizedReviewWindow > QCheckBox {color: palette(window-text); spacing: 6px;}"
-                           "SynchronizedReviewWindow > QToolButton, SynchronizedReviewWindow > QPushButton {padding: 6px; color: palette(button-text); background: palette(button); border-radius: 5px;}"
-                           "SynchronizedReviewWindow > QPushButton:disabled {color: palette(mid);}"
                            "_ReviewSplitter::handle {background: palette(mid);}"
                            "_ReviewSplitter::handle:hover {background: palette(highlight);}")
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(5, 5, 5, 5)
-        layout.setSpacing(4)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        # The scientific canvases extend underneath the floating chrome.
+        # AppKit samples that live content without copies or repaint timers.
+        self.toolbar_widget = ReviewGlassPanel(self)
+        self.toolbar_widget.setObjectName("syncReviewToolbar")
+        toolbar_layout = QtWidgets.QVBoxLayout(self.toolbar_widget)
+        toolbar_layout.setContentsMargins(12, 8, 12, 6)
+        toolbar_layout.setSpacing(2)
         toolbar = QtWidgets.QHBoxLayout()
-        hint = QtWidgets.QLabel("Click centers to pick one mother and 1 or 2 next-frame children in either order. Drag a center to move the whole cell; drag axis tips to resize or rotate. Picks stay highlighted. Ctrl/⌘-click removes a pick; Ctrl/⌘+Z undoes; Shift-drag pans.")
-        hint.setWordWrap(True)
-        toolbar.addWidget(hint, 1)
-        self.annotation_mode = QtWidgets.QCheckBox("Select for labels / categories")
-        self.annotation_mode.setToolTip("Select any objects for category or description. Link also works for one mother and 1–2 children in the next TIFF frame.")
+        toolbar.setSpacing(6)
+        self.annotation_mode = ReviewGlassButton("Labels", "tag")
+        self.annotation_mode.setCheckable(True)
+        self.annotation_mode.setToolTip("Select cells for labels and categories")
         self.annotation_mode.toggled.connect(lambda _checked: self.clear_selection())
-        self.move_mode = QtWidgets.QCheckBox("Drag ellipsoid centers")
+        self.move_mode = ReviewGlassButton("Move", "move.3d")
+        self.move_mode.setCheckable(True)
         movable = bool(getattr(editor, "supports_review_center_drag", False))
         self.move_mode.setVisible(movable)
         self.move_mode.setChecked(movable)
-        self.move_mode.setToolTip("Drag a center to move its ellipsoid; drag axis tips to resize or rotate. Lineage picks stay selected; Shift-drag pans.")
+        self.move_mode.setToolTip("Drag centers to move cells")
         self.move_mode.toggled.connect(self._set_center_drag)
-        self.link_button = QtWidgets.QPushButton("Link selected cells")
+        self.link_button = ReviewGlassButton("Link", "link")
         self.link_button.clicked.connect(self.link_selected)
         self.link_button.setEnabled(False)
         toolbar.addWidget(self.link_button)
-        cancel = QtWidgets.QPushButton("Clear selection")
+        cancel = ReviewGlassButton("Clear", "xmark")
+        cancel.setToolTip("Clear selection")
         cancel.clicked.connect(self.clear_selection)
         toolbar.addWidget(cancel)
-        undo = QtWidgets.QPushButton("Undo")
+        undo = ReviewGlassButton("Undo", "arrow.uturn.backward")
         undo.clicked.connect(self.undo_link)
         toolbar.addWidget(undo)
-        earlier = QtWidgets.QPushButton("Move division earlier")
-        earlier.setToolTip("Select the merged cell and its two already known next-frame daughters")
+        earlier = ReviewGlassButton("Earlier", "arrow.backward.to.line")
+        earlier.setToolTip("Move division earlier")
         earlier.clicked.connect(self.repair_earlier_division)
         toolbar.addWidget(earlier)
-        detach = QtWidgets.QPushButton("Detach branch")
-        detach.setToolTip("Remove a wrong incoming connection from the selected frame onward; later descendants stay together")
+        detach = ReviewGlassButton("Detach", "scissors")
+        detach.setToolTip("Detach branch")
         detach.clicked.connect(self.detach_selected)
         toolbar.addWidget(detach)
-        save = QtWidgets.QPushButton("Save…")
+        toolbar.addStretch(1)
+        save = ReviewGlassButton("Save", "square.and.arrow.down")
         save.clicked.connect(lambda: self.save(confirm=True))
         toolbar.addWidget(save)
-        close = QtWidgets.QPushButton("Return to editor")
+        close = ReviewGlassButton("Editor", "arrow.uturn.backward.circle")
+        close.setToolTip("Return to editor")
         close.clicked.connect(self.close)
         toolbar.addWidget(close)
-        layout.addLayout(toolbar)
+        toolbar_layout.addLayout(toolbar)
         annotation_bar = QtWidgets.QHBoxLayout()
+        annotation_bar.setSpacing(8)
         annotation_bar.addWidget(self.annotation_mode)
         annotation_bar.addWidget(self.move_mode)
-        annotation_hint = QtWidgets.QLabel("Right-click a center: Add Label / Category / Description · Pair label: select two daughters in the same frame")
-        annotation_hint.setWordWrap(True)
-        annotation_hint.setMinimumWidth(0)
-        annotation_bar.addWidget(annotation_hint, 1)
-        annotation_bar.addWidget(QtWidgets.QLabel("Contour width"))
-        self.shell_width_slider = MeasuredIntegerSlider(
+        self.status = ReviewGlassLabel("No selection")
+        annotation_bar.addWidget(self.status, 1)
+        contour_label = ReviewGlassLabel("Contour")
+        contour_label.setFixedWidth(58)
+        annotation_bar.addWidget(contour_label)
+        self.shell_width_slider = ReviewGlassContourSlider(
             display_scale=100.0, decimals=2, accessible_name="Synchronized ellipsoid line width")
         self.shell_width_slider.setRange(5, 200)
-        self.shell_width_slider.setMaximumWidth(190)
-        self.shell_width_slider.setMinimumWidth(130)
+        self.shell_width_slider.setFixedWidth(150)
         getter = getattr(editor, "_ellipsoid_line_width_value", None)
         self.shell_width_slider.setValue(round(100 * (getter() if callable(getter) else .2)))
-        self.shell_width_slider.setToolTip("Contour thickness for every synchronized pane and the editor. Cell geometry is unchanged.")
+        self.shell_width_slider.setToolTip("Contour width")
         self.shell_width_slider.valueChanged.connect(lambda value: self._sync_ellipsoid_line_width(value / 100.0))
         annotation_bar.addWidget(self.shell_width_slider)
-        layout.addLayout(annotation_bar)
+        toolbar_layout.addLayout(annotation_bar)
         self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
         self.grid.setChildrenCollapsible(False)
         self.grid.setHandleWidth(7)
@@ -1364,17 +1405,16 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             # handles; the old reduced renderer's drag mode does not apply.
             self.move_mode.hide()
         layout.addWidget(self.grid, 1)
-        self.status = QtWidgets.QLabel("Family color is inherited; a white center outline marks an established link.")
-        self.status.setWordWrap(True)
-        self.status.setTextFormat(QtCore.Qt.PlainText)
-        layout.addWidget(self.status)
+        self.navigation_widget = ReviewGlassPanel(self)
+        self.navigation_widget.setObjectName("syncReviewNavigation")
         self.timeline = FrameRangeSlider(self.frame_numbers, pane_count, self)
-        navigation = QtWidgets.QHBoxLayout()
-        navigation.setSpacing(3)
+        navigation = QtWidgets.QHBoxLayout(self.navigation_widget)
+        navigation.setContentsMargins(12, 6, 12, 6)
+        navigation.setSpacing(6)
         self.previous_button = SequenceStepButton(-1, self)
         self.play_button = SequencePlayButton(self)
         self.next_button = SequenceStepButton(1, self)
-        self.frame_input = FrameNumberInput(self)
+        self.frame_input = ReviewGlassFrameInput(self)
         self.frame_input.set_frames(self.frame_numbers)
         self.frame_input.setToolTip("Enter the first frame of the synchronized range and press Return. Near the end, the last complete range is shown.")
         self.previous_button.clicked.connect(lambda: self.timeline.setValue(self.timeline.value() - 1))
@@ -1384,7 +1424,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         for control in (self.previous_button, self.play_button, self.next_button, self.frame_input):
             navigation.addWidget(control)
         navigation.addWidget(self.timeline, 1)
-        layout.addLayout(navigation)
+        self._position_review_chrome()
         self.camera_sync = CameraSynchronizer([pane.viewer for pane in self.panes])
         source_viewer = getattr(editor, "napari_viewer", None)
         if source_viewer is not None:
@@ -1410,7 +1450,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.annotation_mode.setChecked(True)
             earlier.setEnabled(False)
             detach.setEnabled(False)
-            hint.setText("Select cells for labels or categories. Save writes all available Auto Detect / manual frames. Import GT to build lineage links.")
+            self.link_button.setToolTip("Import GT to build lineage links")
         if progress is not None:
             progress("Loading first frames and annotation layers…")
         self._diagnostic_timer = QtCore.QTimer(self)
@@ -1420,6 +1460,28 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.show_range(self.timeline.value())
         from ..ui.window_dock import WindowDock
         self._window_dock = WindowDock(self, "Synchronized Views", "rectangle.split.2x1")
+
+    def _position_review_chrome(self):
+        if not hasattr(self, "navigation_widget"):
+            return
+        margin = 10
+        width = max(1, self.width() - 2 * margin)
+        self.toolbar_widget.setGeometry(margin, margin, width, self.toolbar_widget.sizeHint().height())
+        height = max(50, self.navigation_widget.sizeHint().height())
+        self.navigation_widget.setGeometry(margin, self.height() - height - margin, width, height)
+        self.toolbar_widget.raise_()
+        self.navigation_widget.raise_()
+        for pane in self.panes:
+            pane._position_header()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._position_review_chrome()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._position_review_chrome()
+        QtCore.QTimer.singleShot(0, self._position_review_chrome)
 
     def _log_performance_state(self):
         if self._closed or not self.isVisible():
@@ -1538,7 +1600,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.editor.move_review_center(frame, index, center, begin)
             self.refresh_cells()
         except (ValueError, OSError, RuntimeError) as exc:
-            self.status.setText("Cannot move ellipsoid: " + str(exc))
+            self.status.setText("Cannot move ellipsoid")
+            self.status.setToolTip(str(exc))
 
     def _sync_ellipsoid_line_width(self, value):
         if getattr(self, "_syncing_shell_width", False):
@@ -1641,7 +1704,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         valid = self.store is self.editor._sequence_store and tuple(self.editor.volume_paths) == self.paths
         if not valid:
             self._prefetch_stop.set()
-            self.status.setText("The editor dataset changed. Close this review and reopen it for the new dataset.")
+            self.status.setText("Dataset changed · Reopen Sync View")
             self.link_button.setEnabled(False)
         return valid
 
@@ -1749,9 +1812,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         center = np.mean([[cell.z, cell.y, cell.x] for cell in cells], axis=0) * scale
         for pane in self.panes:
             pane.viewer.camera.center = tuple(center)
-        relation = ("Recorded link: earlier object on the left, later object on the right."
-                    if len(daughters) == 1 else "Recorded division: mother on the left, daughters on the right.")
-        self.status.setText(relation + " Timeline navigation returns to adjacent frames.")
+        self.status.setText("Recorded continuation" if len(daughters) == 1 else "Recorded division")
 
     def show_range(self, start: int, *, frame_indices=None) -> None:
         if self._closed or not self._editor_matches():
@@ -1760,7 +1821,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         for pane in self.panes:
             process = getattr(getattr(pane, "editor", None), "auto_process", None)
             if process is not None and process.state() != QtCore.QProcess.NotRunning:
-                self.status.setText("Auto detection is running. Wait or cancel before changing synchronized frames.")
+                self.status.setText("Detection running · Frame navigation paused")
                 with QtCore.QSignalBlocker(self.timeline):
                     first = self.panes[0].frame_index
                     if first in self.sequence_indices:
@@ -1870,7 +1931,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if error:
             pane.set_loading(False)
             pane.label.setText(f"Frame {self._frame_numbers_by_index[index]} · Could not load TIFF")
-            self.status.setText(f"{self.paths[index].name}: {error}")
+            self.status.setText(f"Frame {self._frame_numbers_by_index[index]} · TIFF load failed")
+            self.status.setToolTip(f"{self.paths[index].name}: {error}")
             return
         camera = self.camera_sync.state(pane.viewer)
         try:
@@ -1892,7 +1954,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                     self.camera_sync.restore(other.viewer, state)
         except Exception as exc:
             pane.label.setText(f"Frame {self._frame_numbers_by_index[index]} · Display error")
-            self.status.setText(f"Could not display {self.paths[index].name}: {exc}")
+            self.status.setText(f"Frame {self._frame_numbers_by_index[index]} · Display failed")
+            self.status.setToolTip(f"{self.paths[index].name}: {exc}")
             log_error = getattr(self.editor, "_log_napari_error", None)
             if callable(log_error):
                 log_error("synced_review_display", traceback.format_exc())
@@ -1911,8 +1974,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         pane.set_cells(cells, self.editor._layer_scale(), selected)
         linked = sum(bool(getattr(cell, "manual_lineage_linked", False)) for cell in cells)
         categorized = sum(bool(getattr(cell, "object_category", "")) for cell in cells)
-        pane.label.setText(f"Frame {self._frame_numbers_by_index[pane.frame_index]} · {len(cells)} objects · {linked} reviewed · {categorized} categorized")
-        pane.label.setToolTip(str(self.paths[pane.frame_index]))
+        pane.label.setText(f"Frame {self._frame_numbers_by_index[pane.frame_index]} · {len(cells)} cells")
+        pane.label.setToolTip(f"{linked} reviewed · {categorized} categorized\n{self.paths[pane.frame_index]}")
 
     @timed_stage
     def refresh_cells(self) -> None:
@@ -1952,8 +2015,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._annotation_selection_history = []
         self._pick_observations = {}
         self.link_button.setEnabled(False)
-        self.status.setText("Select objects, then right-click for Category / Description." if self.annotation_mode.isChecked() else
-                            "Pick one mother and 1 or 2 next-frame children in either order; click Link. Gray = unmarked; color = family or category.")
+        self.status.setText("No selection")
+        self.status.setToolTip("")
         if refresh:
             self.refresh_selection()
 
@@ -1992,10 +2055,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self.annotation_selection.remove(item)
             else:
                 self.annotation_selection.append(item)
-            hint = "Click Link selected cells to connect them; right-click for category or description." if self._selected_link() else "Right-click to add category or description. Link needs one mother and 1–2 children in the next TIFF frame."
-            audit = "; ".join(audit_reasons(cells[index]))
-            self.status.setText(f"{len(self.annotation_selection)} objects selected across frames. "
-                                + (f"Red X: {audit}. Hover here for saved GT evidence. " if audit else "") + hint)
+            count = len(self.annotation_selection)
+            link = self._selected_link()
+            message = (f"1 mother · {len(link[3])} " + ("daughter" if len(link[3]) == 1 else "daughters")
+                       if link is not None else f"{count} selected" if count else "No selection")
+            audit = audit_reasons(cells[index])
+            self.status.setText(message + (" · Needs review" if audit else ""))
             record_result("annotation_toggled", True)
             self.refresh_selection()
             return
@@ -2003,11 +2068,11 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         after, reason = _lineage_pick_state(self.mother, self.children, item,
                                            self.sequence_indices, remove=remove)
         rejected = {
-            "frame_unavailable": "This TIFF frame is no longer available. Refresh the review before selecting it.",
-            "nonadjacent_frames": "Keep picks in two consecutive TIFF frames. Existing selections are unchanged.",
-            "too_many_provisional_picks": "Two cells are selected in this frame. Pick their mother in the previous TIFF frame, or Ctrl/Command-click to remove a pick.",
-            "multiple_mothers": "Two cells are selected in the earlier frame. Keep one mother by Ctrl/Command-clicking the other; existing picks are unchanged.",
-            "too_many_children": "Two daughters are already selected. Ctrl/Command-click a highlighted daughter to remove it first.",
+            "frame_unavailable": "Frame unavailable",
+            "nonadjacent_frames": "Adjacent frames required",
+            "too_many_provisional_picks": "Two selected · Mother required",
+            "multiple_mothers": "Only one mother allowed",
+            "too_many_children": "Two daughters already selected",
         }
         if reason in rejected:
             self.status.setText(rejected[reason])
@@ -2023,22 +2088,16 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._selection_history = self._selection_history[-30:]
         link = self._selected_link()
         if link is not None:
-            mother_frame, mother_index, _, children = link
-            mother = self.review_cells[mother_frame][mother_index]
-            action = "continuation" if len(children) == 1 else "division"
-            message = (f"Mother: {mother.name} (frame {self._frame_numbers_by_index[mother_frame]}) · "
-                       f"{len(children)} child selections · {action}. Click Link selected cells to apply.")
+            children = link[3]
+            message = ("1 mother · 1 daughter · Continuation" if len(children) == 1 else
+                       "1 mother · 2 daughters · Division")
         elif self.mother is not None:
             count = 1 + len(self.children)
-            message = (f"{count} selected in frame {self._frame_numbers_by_index[self.mother[0]]}. "
-                       + ("Pick their mother in the previous TIFF frame. " if count == 2 else
-                          "Pick a mother in the previous TIFF frame or 1–2 children in the next TIFF frame. ")
-                       + "Ctrl/Command-click removes a pick.")
+            message = f"{count} selected · Frame {self._frame_numbers_by_index[self.mother[0]]}"
         else:
-            message = "Selection cancelled. Pick a mother or daughter center to start again."
+            message = "No selection"
         audit = audit_reasons(cells[index])
-        self.status.setText(message + (" Red X: " + "; ".join(audit)
-                            + ". Hover here for saved GT evidence." if audit else ""))
+        self.status.setText(message + (" · Needs review" if audit else ""))
         self.refresh_selection()
 
     def selection_roles(self, frame, indices):
@@ -2114,8 +2173,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._selection_history = []
         self._labelled_selection = tuple(self.selected_objects())
         failed = bool(getattr(self.editor, "_recovery_write_error_fingerprint", ""))
-        self.status.setText("Labels applied, but recovery failed. Save the CSV now." if failed else
-                            "Cell labels updated. Recovery draft updated; Save writes the CSV." if changed else "Labels already match.")
+        self.status.setText("Labels updated · Recovery failed · Save CSV now" if failed else
+                            "Labels updated · CSV not saved" if changed else "Labels unchanged")
 
     def custom_category(self):
         text, accepted = QtWidgets.QInputDialog.getText(self, "Add Category", "Category for the selected objects:")
@@ -2147,8 +2206,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._selection_history = []
         self.refresh_cells()
         failed = bool(getattr(self.editor, "_recovery_write_error_fingerprint", ""))
-        self.status.setText("Annotations applied, but recovery draft could not be written. Save the CSV now." if failed else
-                            "Object annotations applied. Recovery draft updated; Save writes the CSV." if changed else "Annotations already match.")
+        self.status.setText("Annotations updated · Recovery failed · Save CSV now" if failed else
+                            "Annotations updated · CSV not saved" if changed else "Annotations unchanged")
 
     def link_selected(self) -> None:
         from ..tracking.manual_lineage import LineageConflictError
@@ -2192,8 +2251,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return
         self.clear_selection(refresh=False)
         self.refresh_cells()
-        self.status.setText("Link applied, but recovery draft could not be written. Save the CSV now." if getattr(self.editor, "_recovery_write_error_fingerprint", "") else
-                            "Lineage link applied. Recovery draft updated; Save writes the CSV files.")
+        self.status.setText("Linked · Recovery failed · Save CSV now" if getattr(self.editor, "_recovery_write_error_fingerprint", "") else
+                            "Linked · CSV not saved")
 
     def undo_link(self) -> None:
         if self._editor_matches():
@@ -2204,7 +2263,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             if self._selection_history:
                 self.mother, self.children = self._selection_history.pop()
                 self.link_button.setEnabled(bool(self.children))
-                self.status.setText("Last selection undone.")
+                self.status.setText("Selection undone")
                 self.refresh_selection()
                 return
             review_stack = getattr(self.editor, "_lineage_repair_undo_stack", ())
@@ -2236,7 +2295,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                         target._load_sequence_editable_cells(target.current_volume_index)
                         target._refresh_editing_source_controls()
                 self.refresh_cells()
-                self.status.setText("Last shape edit undone. Lineage picks are still selected.")
+                self.status.setText("Shape edit undone")
                 return
             self.editor.undo_synced_review_link()
             self.clear_selection(refresh=False)
@@ -2255,7 +2314,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
     def repair_earlier_division(self) -> None:
         candidate = self._selected_link() if self._editor_matches() else None
         if candidate is None or len(candidate[3]) != 2:
-            self.status.setText("Select the merged cell and its two already recorded daughters in the next TIFF frame.")
+            self.status.setText("One mother and two daughters required")
             return
         answer = QtWidgets.QMessageBox.question(self, "Move division one frame earlier?",
             "Replace only the selected merged observation with two daughters?\n\nTheir next-frame IDs and later branches stay unchanged. The two new ellipsoids are geometry estimates: use Edit frame to adjust them against this TIFF. No cells will be generated in later frames.",
@@ -2269,7 +2328,11 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return
         self.clear_selection(refresh=False)
         self.refresh_cells()
-        self.status.setText(result.message)
+        failed = bool(getattr(self.editor, "_recovery_write_error_fingerprint", ""))
+        self.status.setText("Division updated · Recovery failed · Save CSV now" if failed else
+                            "Division moved earlier · CSV not saved" if getattr(result, "changed", True) else
+                            "Division unchanged")
+        self.status.setToolTip(result.message)
 
     def detach_selected(self) -> None:
         if not self._editor_matches():
@@ -2278,7 +2341,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         candidate = self._selected_link()
         target = candidate[:2] if candidate is not None else selected[0] if len(selected) == 1 else None
         if target is None:
-            self.status.setText("Select one branch to detach, or a mother with its next-frame daughters.")
+            self.status.setText("Select one branch")
             return
         if QtWidgets.QMessageBox.question(self, "Detach selected branch?",
             "Detach this cell from this frame onward? Earlier frames stay unchanged. Later descendants keep their internal relationships. Reconnect the branch with Link selected cells, or undo with Ctrl/⌘+Z.",
@@ -2291,7 +2354,11 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return
         self.clear_selection(refresh=False)
         self.refresh_cells()
-        self.status.setText(result.message)
+        failed = bool(getattr(self.editor, "_recovery_write_error_fingerprint", ""))
+        self.status.setText("Branch updated · Recovery failed · Save CSV now" if failed else
+                            "Branch detached · CSV not saved" if getattr(result, "changed", True) else
+                            "Branch unchanged")
+        self.status.setToolTip(result.message)
 
     def save(self, *, confirm=False) -> None:
         if self._editor_matches():
@@ -2351,7 +2418,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 continue
             process = editor.auto_process
             if process is not None and process.state() != QtCore.QProcess.NotRunning:
-                self.status.setText("Auto detection is running. Wait or cancel it before closing synchronized views.")
+                self.status.setText("Detection running · Finish before closing")
                 return False
             if not editor._resolve_pending_auto_result("closing the synchronized workspace"):
                 return False

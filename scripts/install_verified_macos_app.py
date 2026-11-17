@@ -207,7 +207,9 @@ def install(source: Path, target: Path, manifest: Path, manifest_sha256: str,
         backup = backup_dir / f"Cell Universe Studio-before-{stamp}-{token}.app"
         backup_dir.mkdir(parents=True, exist_ok=True)
         receipt.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(source, staging, symlinks=True)
+        # Do not turn exFAT attribute companions into extra signed resources
+        # when staging on APFS. Payload hashes still verify every real file.
+        shutil.copytree(source, staging, symlinks=True, ignore=shutil.ignore_patterns("._*"))
         try:
             verify_signature(staging)
             if bundle_files(staging) != evidence["files"]:
@@ -239,7 +241,7 @@ def install(source: Path, target: Path, manifest: Path, manifest_sha256: str,
             # After atomic exchange staging contains the complete old app.
             # If backup storage fails, it remains there; never delete it.
             try:
-                shutil.copytree(staging, backup, symlinks=True)
+                shutil.copytree(staging, backup, symlinks=True, ignore=shutil.ignore_patterns("._*"))
                 if bundle_files(backup) != old_files:
                     raise ValueError("Backup verification failed.")
             except Exception as exc:
