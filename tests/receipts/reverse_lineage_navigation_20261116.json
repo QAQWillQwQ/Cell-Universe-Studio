@@ -1,0 +1,34 @@
+{
+  "scope": "3D center context menu to exact lineage frame record",
+  "changes": [
+    "Display on lineage tree in main editor and synchronized review context menus",
+    "Focus selected frame record at readable scale, show existing selection callout, suppress reverse editor navigation",
+    "Queued initial fit respects explicit selection"
+  ],
+  "verification": {
+    "passed": 4,
+    "test_wall_seconds": 6.013013601303101,
+    "initial_attempt": "pytest autoload napari plugin tried writing protected user cache; disabled unrelated plugin autoload and reran successfully",
+    "limitations": "Offscreen Qt tree tests; no live GPU mouse validation"
+  },
+  "installation": {
+    "status": "installed and verified",
+    "app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261116_reverse_tree_install_801aee90/install_receipt.json",
+    "source_matches": {
+      "initial_state_tool.py": true,
+      "lineage_tree.py": true,
+      "synced_review.py": true
+    },
+    "runtime_and_gui_model_checks": "passed",
+    "seconds": 20.958523988723755,
+    "exit_code": 0
+  },
+  "build": {
+    "mode": "local",
+    "candidate": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261116_reverse_tree",
+    "runtime_and_gui_checks": "passed",
+    "seconds": 117.7621738910675,
+    "exit_code": 0
+  }
+}

@@ -734,9 +734,24 @@ class LineageTreeWindow(QtWidgets.QDialog):
                            f'{len(self.late_roots)} later unconnected branches use distinct review colors; founder colors and CSV data are unchanged. '
                            f'Dashed amber links: {len(self.frame_graph["gaps"])} gaps in saved records. ?: annotation in that frame.')
         self.status.setText('; '.join([*warnings, *self.frame_graph['issues']]) or 'Click any node to view that exact frame. Use View division / next link to inspect an event. Scroll or pinch to zoom; drag to pan.')
-        QtCore.QTimer.singleShot(0, self.fit)
+        QtCore.QTimer.singleShot(0, lambda: self.actual_size() if self.selected_record is not None else self.fit())
 
-    def activate_selected(self):
+    def focus_record(self, frame, index):
+        matches = [record for record in self.cards if record[1:] == (frame, index)]
+        if len(matches) != 1:
+            return False
+        record = matches[0]
+        # Reverse navigation must not change the editor frame or review picks.
+        blocker = QtCore.QSignalBlocker(self.scene)
+        self.scene.clearSelection()
+        self.cards[record].setSelected(True)
+        del blocker
+        self.activate_selected(navigate=False)
+        self.actual_size()
+        self.view.viewport().update()
+        return True
+
+    def activate_selected(self, navigate=True):
         items = self.scene.selectedItems()
         if not items:
             self.selected_key = self.selected_record = None
@@ -761,7 +776,8 @@ class LineageTreeWindow(QtWidgets.QDialog):
             matches = [r for r in tracks.get(key, {}).get('records', []) if r[0] == frame]
             if len(matches) != 1 or self.frame_graph['nodes'][record]['ambiguous']:
                 raise ValueError('This record was removed or has a duplicate identity. Refresh and resolve before navigating.')
-            self.owner.show_lineage_record(*matches[0])
+            if navigate:
+                self.owner.show_lineage_record(*matches[0])
             self.status.setText(f'{self.record_labels[record]}: {tracks[key]["name"]} · Showing this exact frame. Complete track: {first}–{last}.')
         except (ValueError, KeyError) as exc:
             self.status.setText(str(exc))

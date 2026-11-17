@@ -2027,6 +2027,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         menu = QtWidgets.QMenu(self)
         selected = self.selected_objects()
         targets = [self.review_cells[f][i] for f, i in selected]
+        menu.addAction("Display on lineage tree", lambda: self.editor.display_cell_on_lineage_tree(frame, index))
+        menu.addSeparator()
         populate_cell_label_menu(menu, targets, self.label_selected, self)
         categories = menu.addMenu("Add Category")
         for category in OBJECT_CATEGORY_CHOICES:

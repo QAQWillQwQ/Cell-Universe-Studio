@@ -433,3 +433,32 @@ def test_early_endpoints_exclude_divisions_final_records_and_abnormal_ends():
     tracks = {k: dict(records=[(f, 0)], abnormal_records=[]) for k, f in [('mother',0),('early',2),('final',4),('abnormal',1)]}
     tracks['abnormal']['abnormal_records'] = [(1,0)]
     assert early_terminal_tracks(tracks, {'mother':['early']},4) == {'early':(2,0)}
+
+
+def test_reverse_navigation_focuses_exact_frame_without_editor_callback(lineage_application):
+    from unittest.mock import Mock
+    app = lineage_application
+    owner = QtWidgets.QWidget()
+    owner._sequence_editable_cells_by_index = {i: [cell('A'), cell('B')] for i in range(80)}
+    owner.volume_paths = [Path(f'f{i+1}.tif') for i in range(80)]
+    owner._sequence_store = object(); owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    owner.show_lineage_record = Mock()
+    window = LineageTreeWindow(owner)
+    try:
+        window.show()
+        assert window.focus_record(79, 1)
+        # The queued initial fit must not override this explicit focus.
+        app.processEvents()
+        target = ('B', 79, 1)
+        assert window.selected_record == target
+        assert window.scene.selectedItems() == [window.cards[target]]
+        assert window.view.viewport().rect().contains(window.view.mapFromScene(window.positions[target]))
+        assert window.view.transform().m11() == 1
+        assert any(label['key'] == target for label in window.view.screen_callouts())
+        owner.show_lineage_record.assert_not_called()
+        assert not window.focus_record(80, 1)
+        assert window.selected_record == target
+        window.cards[('A', 0, 0)].setSelected(True)
+    finally:
+        window.close(); owner.close()

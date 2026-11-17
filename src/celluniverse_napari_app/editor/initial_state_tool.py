@@ -9349,8 +9349,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def open_lineage_tree(self):
         owner = getattr(self, "_review_session_owner", self)
         if owner is not self:
-            owner.open_lineage_tree()
-            return
+            return owner.open_lineage_tree()
         from .lineage_tree import LineageTreeWindow
         window = getattr(self, "_lineage_tree_window", None)
         if window is None:
@@ -9362,6 +9361,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         window.show()
         window.raise_()
         window.activateWindow()
+        return window
+
+    def display_cell_on_lineage_tree(self, frame, index):
+        owner = getattr(self, "_review_session_owner", self)
+        window = owner.open_lineage_tree()
+        if not window.focus_record(frame, index):
+            window.status.setText('This cell has no record in the current lineage tree. Import or refresh its annotations first.')
 
     def open_synced_review(self, pane_count: int) -> None:
         if not self.volume_paths or self._sequence_store is None:
@@ -9644,6 +9650,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._show_rotation_mode_feedback("Cell labels updated. Save writes the CSV.", 2200)
             except (ValueError, OSError) as exc:
                 QtWidgets.QMessageBox.warning(self, "Cell label", str(exc))
+        menu.addAction("Display on lineage tree", lambda: self.display_cell_on_lineage_tree(self.current_volume_index, index))
+        menu.addSeparator()
         populate_cell_label_menu(menu, [self.cells[i] for i in selected], apply, self)
         if self.diagnostic_mode_enabled():
             menu.addSeparator()
