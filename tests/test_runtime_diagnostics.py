@@ -114,13 +114,59 @@ raise SystemExit(app.exec_())
             self.assertIn("x" * 4000, session.path.read_text())
             sessions = [p for p in folder.glob("studio_session_*.log") if not p.name.endswith(".fault.log")]
             self.assertEqual(len(sessions), diagnostics.MAX_SESSIONS)
-            archived = list((folder / "incidents").glob("*.fault.log"))
+            archived = [p for p in (folder / "incidents").glob("*.fault.log") if not p.name.startswith("._")]
             self.assertEqual(len(archived), 3)
             self.assertTrue(all(path.read_text() == "historical fault" for path in archived))
             incident = folder / "incidents" / session.path.with_suffix(".exception.log").name
             self.assertIn("background frame failed", incident.read_text())
             self.assertIn("x" * 4000, incident.read_text())
             self.assertEqual(untouched.read_text(), "unique recovery")
+            session.close()
+
+    def test_short_heartbeat_lag_is_aggregated_off_gui_and_close_stops_watchdog(self):
+        with patch.object(diagnostics.faulthandler, "enable"), patch.object(diagnostics.faulthandler, "disable"), \
+                patch.object(threading.Thread, "start"):
+            session = diagnostics.install_runtime_diagnostics(self.app)
+            before = session._heartbeat_last
+            with patch.object(diagnostics.time, "monotonic", return_value=before + .45):
+                session._heartbeat_tick()
+            self.assertNotIn('gui_responsiveness', session.path.read_text())
+            sampler = type("Sampler", (), {"sample": lambda self, now: {"monotonic": now, "process": {}, "system": {}}})()
+            session._publish_resource_sample(sampler, before + .5)
+            text = session.path.read_text()
+            self.assertIn('gui_responsiveness', text)
+            self.assertIn('resource_sample', text)
+            self.assertNotIn('gui_stall_recovered', text)
+            session.close()
+            self.assertTrue(session._watchdog_stop.is_set())
+            self.assertFalse(session._heartbeat.isActive())
+
+    def test_slow_resource_sample_does_not_use_a_stale_gui_heartbeat(self):
+        from celluniverse_napari_app.runtime import resource_diagnostics
+        with patch.object(diagnostics.faulthandler, "enable"), patch.object(diagnostics.faulthandler, "disable"), \
+                patch.object(threading.Thread, "start"):
+            session = diagnostics.install_runtime_diagnostics(self.app)
+            clock = [100.]
+            session._heartbeat_last = 99.
+            session._responsiveness.started = 99.
+
+            def sample(now):
+                # The sampler spends 800 ms working while GUI heartbeats run.
+                clock[0] = 100.8
+                session._heartbeat_last = 100.75
+                return {"monotonic": now, "process": {}, "system": {}}
+
+            sampler = type("Sampler", (), {"sample": staticmethod(sample)})()
+            with patch.object(resource_diagnostics, "ResourceSampler", return_value=sampler), \
+                    patch.object(diagnostics.time, "monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(session._watchdog_stop, "wait", side_effect=[False, True]), \
+                    patch.object(diagnostics.sys, "_current_frames", return_value={}) as stacks, \
+                    patch.object(session, "record") as record:
+                session._watch_stalls()
+            stacks.assert_not_called()
+            self.assertEqual(session._last_resource_sample["monotonic"], 100.)
+            self.assertEqual(session._responsiveness.started, 100.8)
+            self.assertEqual([call.args[0] for call in record.call_args_list], ["resource_sample"])
             session.close()
 
     def test_unwritable_log_location_keeps_hook_safe_and_reports_to_console(self):

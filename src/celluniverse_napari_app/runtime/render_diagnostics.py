@@ -6,6 +6,7 @@ One report is emitted after a burst of user frame requests settles.
 from __future__ import annotations
 
 import json
+from collections import deque
 import time
 from .performance_diagnostics import TimingBucket
 from datetime import datetime
@@ -28,6 +29,60 @@ def _persist_render_state(message):
         record_event("render_state", **state)
 
 
+class InteractionTimings:
+    """Bounded samples only while a pointer gesture is active, never idle FPS."""
+    def __init__(self):
+        self.samples = {name: deque(maxlen=256) for name in
+                        ('draw_ms', 'draw_interval_ms', 'swap_interval_ms',
+                         'input_to_next_draw_ms', 'input_to_next_swap_ms')}
+        self.kinds = set()
+        self.last_input = None
+        self.pending_draw = self.pending_swap = None
+        self.last_draw = self.last_swap = None
+
+    def input(self, now, kind):
+        if not self.active(now):
+            self.last_draw = self.last_swap = None
+        self.last_input = now
+        self.kinds.add(kind)
+        if self.pending_draw is None:
+            self.pending_draw = now
+        if self.pending_swap is None:
+            self.pending_swap = now
+
+    def active(self, now):
+        return self.last_input is not None and now - self.last_input <= .5
+
+    def presented(self, now, kind, duration=None):
+        pending = getattr(self, 'pending_' + kind)
+        if not self.active(now) and pending is None:
+            return
+        last = getattr(self, 'last_' + kind)
+        if last is not None:
+            self.samples[kind + '_interval_ms'].append((now - last) * 1000)
+        setattr(self, 'last_' + kind, now)
+        if pending is not None:
+            self.samples['input_to_next_' + kind + '_ms'].append((now - pending) * 1000)
+            setattr(self, 'pending_' + kind, None)
+        if duration is not None:
+            self.samples['draw_ms'].append(duration * 1000)
+
+    def take(self, now):
+        result = {}
+        for key, samples in self.samples.items():
+            values = sorted(samples)
+            if values:
+                result[key] = dict(samples=len(values), median=values[len(values)//2],
+                                   p95=values[min(len(values)-1, int(.95 * len(values)))], max=values[-1])
+            samples.clear()
+        result['operations'] = sorted(self.kinds)
+        result['input_age_ms'] = (now - self.last_input) * 1000 if self.last_input is not None else None
+        result['awaiting_draw_ms'] = (now-self.pending_draw)*1000 if self.pending_draw is not None else None
+        result['awaiting_swap_ms'] = (now-self.pending_swap)*1000 if self.pending_swap is not None else None
+        self.kinds.clear()
+        return result
+
+
 class RenderDiagnostics(QtCore.QObject):
     def __init__(self, owner, state, sink=None):
         super().__init__(owner)
@@ -47,6 +102,11 @@ class RenderDiagnostics(QtCore.QObject):
         self._draw_timing = TimingBucket()
         self._swap_timing = TimingBucket()
         self._draw_finished = None
+        self._interaction = InteractionTimings()
+        self._interaction_timer = QtCore.QTimer(self)
+        self._interaction_timer.setSingleShot(True)
+        self._interaction_timer.setInterval(2000)
+        self._interaction_timer.timeout.connect(self.report_interaction)
 
     def bind(self, canvas):
         native = getattr(canvas, "native", None)
@@ -68,6 +128,8 @@ class RenderDiagnostics(QtCore.QObject):
 
     def unbind(self):
         self._timer.stop()
+        self._interaction_timer.stop()
+        self._interaction = InteractionTimings()
         if self._draw_event is not None:
             self._draw_event.disconnect(self._drawing)
             self._draw_event.disconnect(self._drawn)
@@ -92,6 +154,7 @@ class RenderDiagnostics(QtCore.QObject):
         if self._draw_started is not None:
             now = time.perf_counter()
             seconds = now - self._draw_started
+            self._interaction.presented(now, "draw", seconds)
             summary = self._draw_timing.add(seconds, now)
             if summary is not None or seconds >= .25:
                 record_event('canvas_draw_timing', canvas=hex(id(self._scene)),
@@ -102,6 +165,7 @@ class RenderDiagnostics(QtCore.QObject):
 
     def _swapped(self):
         self._counts["swap"] += 1
+        self._interaction.presented(time.perf_counter(), "swap")
         if self._draw_finished is not None:
             now = time.perf_counter()
             seconds = now - self._draw_finished
@@ -110,6 +174,37 @@ class RenderDiagnostics(QtCore.QObject):
                 record_event('canvas_swap_delay', canvas=hex(id(self._scene)),
                              elapsed_ms=seconds * 1000, summary=summary)
             self._draw_finished = None
+
+    def observe_input(self, event):
+        kind = event.type()
+        if kind == QtCore.QEvent.Wheel:
+            self.note_interaction('view_zoom')
+        elif kind in (QtCore.QEvent.MouseButtonPress, QtCore.QEvent.MouseMove):
+            if event.buttons():
+                self.note_interaction('pointer_gesture')
+
+    def note_interaction(self, kind):
+        self._interaction.input(time.perf_counter(), kind)
+        if not self._interaction_timer.isActive():
+            self._interaction_timer.start()
+
+    def report_interaction(self):
+        now = time.perf_counter()
+        summary = self._interaction.take(now)
+        from .runtime_diagnostics import resource_snapshot
+        record_event('interaction_render_timing', canvas=hex(id(self._scene)),
+                     summary=summary, resources=resource_snapshot(),
+                     swap_signal=hasattr(self._native, 'frameSwapped'),
+                     scope='Input is Qt event arrival; next draw/swap are event waits, not '
+                           'proof that the input is visible. A swap may present an earlier queued frame. '
+                           'Draw includes CPU and driver waits. '
+                           'Swap intervals are presentation evidence, not GPU execution time. '
+                           'Correlate with gui_responsiveness and performance_stage; no idle FPS.')
+        if self._interaction.active(now):
+            self._interaction_timer.start()
+        else:
+            # Do not attribute a later unrelated draw to an old gesture.
+            self._interaction.pending_draw = self._interaction.pending_swap = None
 
     def eventFilter(self, watched, event):
         if event.type() == QtCore.QEvent.Paint:

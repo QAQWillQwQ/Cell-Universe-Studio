@@ -129,3 +129,56 @@ class RenderDiagnosticsTests(unittest.TestCase):
         finally:
             probe.unbind()
             native.deleteLater()
+
+
+class InteractionTimingTests(unittest.TestCase):
+    def test_idle_intervals_are_excluded_and_slow_input_wait_is_retained(self):
+        from celluniverse_napari_app.runtime.render_diagnostics import InteractionTimings
+        metric = InteractionTimings()
+        metric.presented(10., 'draw', .01)
+        self.assertFalse(metric.take(10.)['operations'])
+        metric.input(20., 'pointer_gesture')
+        metric.presented(20.1, 'draw', .08)
+        metric.presented(20.12, 'swap')
+        metric.input(20.13, 'pointer_gesture')
+        metric.presented(20.2, 'draw', .02)
+        first = metric.take(20.3)
+        self.assertAlmostEqual(first['input_to_next_draw_ms']['max'], 100.)
+        self.assertAlmostEqual(first['input_to_next_swap_ms']['max'], 120.)
+        self.assertAlmostEqual(first['draw_interval_ms']['max'], 100.)
+        # A delayed draw still diagnoses a stalled gesture even after input ends.
+        metric.input(30., 'ellipsoid_edit')
+        metric.presented(31., 'draw', .7)
+        last = metric.take(31.1)
+        self.assertNotIn('draw_interval_ms', last)
+        self.assertAlmostEqual(last['input_to_next_draw_ms']['max'], 1000.)
+        self.assertAlmostEqual(last['draw_ms']['max'], 700.)
+
+    def test_samples_are_bounded_and_report_flushes_without_polling_idle(self):
+        from celluniverse_napari_app.runtime.render_diagnostics import InteractionTimings
+        metric = InteractionTimings()
+        for i in range(1000):
+            now = i * .01
+            metric.input(now, 'ellipsoid_edit')
+            metric.presented(now + .005, 'draw', .004)
+        self.assertEqual(len(metric.samples['draw_ms']), 256)
+        self.assertEqual(metric.take(10.)['draw_ms']['samples'], 256)
+        self.assertNotIn('draw_ms', metric.take(10.1))
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        owner = QtCore.QObject()
+        probe = RenderDiagnostics(owner, lambda: {})
+        try:
+            with patch('celluniverse_napari_app.runtime.render_diagnostics.time.perf_counter', return_value=0.):
+                probe.note_interaction('pointer_gesture')
+            with patch('celluniverse_napari_app.runtime.render_diagnostics.time.perf_counter', return_value=2.), \
+                    patch('celluniverse_napari_app.runtime.render_diagnostics.record_event') as record, \
+                    patch('celluniverse_napari_app.runtime.runtime_diagnostics.resource_snapshot', return_value={'age_seconds': 1.}):
+                probe._interaction_timer.stop()
+                probe.report_interaction()
+                self.assertEqual(record.call_args.args, ('interaction_render_timing',))
+                self.assertEqual(record.call_args.kwargs['resources']['age_seconds'], 1.)
+                self.assertEqual(record.call_args.kwargs['summary']['awaiting_draw_ms'], 2000.)
+                self.assertFalse(probe._interaction_timer.isActive())
+        finally:
+            probe.unbind()
+            owner.deleteLater()

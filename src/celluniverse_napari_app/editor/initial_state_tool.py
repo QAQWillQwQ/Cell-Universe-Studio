@@ -8396,6 +8396,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # Both construction and cyclic GC can expose a QObject wrapper
             # before/after its Python fields. Never enter editing callbacks.
             return False
+        render_probe = getattr(self, "_render_diagnostics", None)
+        if render_probe is not None and watched is render_probe._native:
+            render_probe.observe_input(event)
         axis_drag.observe_event(watched, event)
         review = getattr(self, "_synced_review_window", None)
         if review is not None and isinstance(watched, QtWidgets.QWidget) and watched.window() is review:
@@ -20270,14 +20273,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 layer.vertex_colors = rgba
                 self._set_layer_attr_if_changed(layer, "scale", scale)
             layer._refresh_sync(data_displayed=True, extent=True, force=True)
-            layer.opacity = opacity
-            layer.visible = True
+            # Even visible=True on an already visible napari Surface forces
+            # another slice/upload. Do not republish unchanged style per drag.
+            self._set_layer_attr_if_changed(layer, "opacity", opacity)
+            self._set_layer_attr_if_changed(layer, "visible", True)
         else:
             layer = self.napari_viewer.add_surface(
                 (vertices, faces), name=name, scale=scale, vertex_colors=rgba,
                 opacity=opacity, shading="none", blending="translucent_no_depth",
             )
-        layer.blending = "translucent_no_depth"
+        self._set_layer_attr_if_changed(layer, "blending", "translucent_no_depth")
         layer._studio_contour_geometry = geometry
         # A snapshot also keeps deletion's incremental path safe if a caller
         # later changes one of its own arrays in place.
@@ -21245,6 +21250,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     @timed_stage
     def _sync_live_control_drag(self, moved_index: int | None = None, *, finalize: bool = False) -> None:
+        probe = getattr(self, "_render_diagnostics", None)
+        if probe is not None:
+            probe.note_interaction("ellipsoid_edit")
         if self._syncing_napari or self.napari_viewer is None:
             return
         layer_name = "selected 3D center and XYZ handles"
@@ -21552,6 +21560,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     @timed_stage
     def _refresh_cell_rotation_drag(self, *, finalize: bool = False) -> None:
+        probe = getattr(self, "_render_diagnostics", None)
+        if probe is not None:
+            probe.note_interaction("ellipsoid_edit")
         if self.napari_viewer is None or self.volume is None:
             return
         scale = self._layer_scale()
@@ -21803,7 +21814,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             current = np.asarray(layer.data)
             updated = np.asarray(points, dtype=np.float32)
             if current.shape != updated.shape or not np.array_equal(current, updated):
-                layer.data = updated
+                # These seven handles changed, not the surrounding volume.
+                # Publish their final slice without triggering the viewer's
+                # all-layer extent handling twice through Points.data events.
+                update_points(layer, updated)
                 marker = (self.napari_viewer.layers["Abnormal spheroid markers"]
                           if "Abnormal spheroid markers" in self.napari_viewer.layers else None)
                 if marker is not None and marker.visible:

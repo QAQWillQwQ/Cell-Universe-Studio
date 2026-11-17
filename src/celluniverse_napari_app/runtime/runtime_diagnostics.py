@@ -47,6 +47,15 @@ def record_event(event: str, **context) -> None:
         session.record(event, **context)
 
 
+def resource_snapshot():
+    """Return cached background evidence; never query system resources here."""
+    session = _session
+    sample = getattr(session, "_last_resource_sample", None) if session is not None else None
+    if sample is None:
+        return None
+    return dict(sample, age_seconds=max(0., time.monotonic() - sample["monotonic"]))
+
+
 def record_exception(context: str, detail: str) -> None:
     """Keep a caught rendering traceback in full, without changing recovery."""
     session = _session
@@ -149,9 +158,13 @@ class RuntimeDiagnostics:
                     application=app.applicationName(), pid=os.getpid(),
                     qt=QtCore.QT_VERSION_STR, pyqt=QtCore.PYQT_VERSION_STR)
         self._heartbeat_last = time.monotonic()
+        from .resource_diagnostics import ResponsivenessWindow
+        self._responsiveness = ResponsivenessWindow(self._heartbeat_last)
+        self._responsiveness_lock = threading.Lock()
+        self._last_resource_sample = None
         self._stall_count = 0
         self._heartbeat = QtCore.QTimer(app)
-        self._heartbeat.setInterval(500)
+        self._heartbeat.setInterval(100)
         self._heartbeat.timeout.connect(self._heartbeat_tick)
         self._heartbeat.start()
         self._watchdog_stop = threading.Event()
@@ -159,32 +172,65 @@ class RuntimeDiagnostics:
                                                  name="studio-stall-monitor", daemon=True)
         self._watchdog_thread.start()
         self.record("stall_watchdog_enabled", threshold_seconds=4, max_incidents=20,
+                    resource_interval_seconds=2, heartbeat_interval_ms=100,
+                    responsiveness_stack_threshold_seconds=.35,
                     stack_file=str(self.fault_path), active=self._fault_file is not None,
                     scope="GIL-safe Python stack monitor; native calls holding the GIL may delay capture")
         app.aboutToQuit.connect(self.close)
 
+    def _publish_resource_sample(self, sampler, now):
+        self._last_resource_sample = sampler.sample(now)
+        self.record("resource_sample", **self._last_resource_sample)
+        # Sampling and log I/O can take time while GUI heartbeats continue.
+        # Keep the resource timestamp at sample start, but measure GUI lag now.
+        response_now = time.monotonic()
+        with self._responsiveness_lock:
+            response = self._responsiveness.take(response_now, max(0., response_now - self._heartbeat_last))
+        if response["max_lateness_ms"] >= 50:
+            self.record("gui_responsiveness", **response,
+                        resource_monotonic=self._last_resource_sample["monotonic"],
+                        scope="GUI timer delivery, not render FPS; OS scheduling and sleep can also delay delivery")
+
     def _watch_stalls(self):
+        from .resource_diagnostics import ResourceSampler
+        sampler = ResourceSampler()
         reported = None
         samples = 0
         last_sample = 0.0
-        while not self._watchdog_stop.wait(0.5):
-            heartbeat = self._heartbeat_last
+        last_resources = 0.0
+        last_short_stack = 0.0
+        while not self._watchdog_stop.wait(0.1):
             now = time.monotonic()
+            if now - last_resources >= 2:
+                self._publish_resource_sample(sampler, now)
+                last_resources = now
+            # Re-read after sampling; an old heartbeat can falsely implicate a
+            # responsive GUI when the monitoring thread was busy instead.
+            now = time.monotonic()
+            heartbeat = self._heartbeat_last
             if heartbeat != reported:
                 reported, samples = heartbeat, 0
-            if (now - heartbeat < 4 or samples >= 3 or now - last_sample < 5
-                    or self._stall_count >= 20):
+            age = now - heartbeat
+            long_stall = age >= 4 and samples < 3 and now - last_sample >= 5 and self._stall_count < 20
+            short_stall = .35 <= age < 4 and now - last_short_stack >= 5
+            if not (long_stall or short_stall):
                 continue
-            samples += 1
-            last_sample = now
-            # Walk frames while owning the GIL. Never cancel/join a native
-            # faulthandler dump from the GUI heartbeat; an incomplete native
-            # dump must not be able to hold up the UI's recovery.
+            if long_stall:
+                samples += 1
+                last_sample = now
+            else:
+                last_short_stack = now
+            # Limited Python stacks, never voxel arrays or a GPU wait. A native
+            # call retaining the GIL can delay this thread too; do not infer a
+            # healthy GUI merely because no concurrent stack was captured.
             frame = sys._current_frames().get(threading.main_thread().ident)
             if frame is not None:
-                detail = "".join(traceback.format_stack(frame))
-                self.record("gui_stall_stack", blocked_seconds=time.monotonic() - heartbeat,
-                            stack=detail[-1800:], scope="Python monitor; native calls holding the GIL may delay capture")
+                detail = "".join(traceback.format_stack(frame, limit=12))
+                self.record("gui_stall_stack" if long_stall else "gui_latency_stack",
+                            blocked_seconds=time.monotonic() - heartbeat,
+                            stack=detail[-1800:],
+                            resource_monotonic=(self._last_resource_sample or {}).get("monotonic"),
+                            scope="Python monitor; native calls holding the GIL may delay capture; stack is evidence, not a root-cause verdict")
             del frame
 
     def _heartbeat_tick(self):
@@ -192,12 +238,14 @@ class RuntimeDiagnostics:
             return
         now = time.monotonic()
         elapsed = now - self._heartbeat_last
+        with self._responsiveness_lock:
+            self._responsiveness.add(elapsed)
+            self._heartbeat_last = now
         if elapsed >= 4:
             self._stall_count += 1
             self.record("gui_stall_recovered", blocked_seconds=elapsed,
                         stack_file=str(self.fault_path), incident=self._stall_count,
                         note="Busy GUI thread; stack is evidence, not a root-cause verdict")
-        self._heartbeat_last = now
 
     @staticmethod
     def _console(message):

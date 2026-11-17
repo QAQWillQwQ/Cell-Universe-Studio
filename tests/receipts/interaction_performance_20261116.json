@@ -1,0 +1,94 @@
+{
+  "date": "2026-11-16",
+  "scope": "3D editing refresh work and stutter attribution diagnostics",
+  "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_interaction_20261116",
+  "source_logs": {
+    "studio_session_20261116_183642_018572_33947.log": "66942633bd4aa1ddc920244aa42341484c1eea79bc6d8bfa81275f2511247bda",
+    "studio_session_20261116_183642_018572_33947.log.1": "e0cb9fe9b396f3dc9577f6e2c240522a33830da0330f4c4818f5041b4ded92fe"
+  },
+  "existing_log_evidence": {
+    "scope": "Weighted means of logged aggregation buckets, not an exhaustive session profile",
+    "rotation_refresh": {
+      "calls": 630,
+      "mean_ms": 167.43,
+      "max_ms": 1252.96
+    },
+    "control_drag_refresh": {
+      "calls": 268,
+      "mean_ms": 140.12,
+      "max_ms": 705.39
+    },
+    "selection_mesh_geometry": {
+      "calls": 130,
+      "mean_ms": 1.42,
+      "max_ms": 3.02
+    },
+    "selection_mesh_publish": {
+      "calls": 130,
+      "mean_ms": 12.28,
+      "max_ms": 892.6
+    },
+    "memory_pressure": "Unknown: previous logs contain no resource samples"
+  },
+  "verified_changes": [
+    "Changed contour geometry publishes once; equal opacity, visibility and blending do not emit redundant refresh events. Actual style and visibility changes still work.",
+    "Points update performs one synchronous slice instead of three intermediate slices.",
+    "Control coordinate updates emit zero structural data events instead of two, while retaining one display publication and selection. Hidden markers, point count changes and abnormal question marks pass regression checks.",
+    "Point update logs aggregate every two seconds; exceptions remain immediate.",
+    "Background resource samples correlate RSS, CPU, available memory, paging deltas and native pressure where supported. Missing data is explicitly unknown.",
+    "GUI heartbeat records subsecond delays and bounded stack snapshots. Pointer interaction metrics exclude idle time and correlate drawing and presentation delays with cached resources. These are not pure GPU timings.",
+    "Diagnostics name input waits as the next draw or swap event, not confirmed visible response. Resource sampling completion rereads clocks and GUI heartbeat; an 800 ms slow sampler with a responsive GUI does not produce a false stall."
+  ],
+  "tests": {
+    "distinct_passed": 26,
+    "root_seconds": 21.067527,
+    "resources_seconds": 2.283089,
+    "points_seconds": 13.609467,
+    "active_wall_seconds_without_parallel_double_counting": 39.175012,
+    "notes": "Includes imports. A 6.215 second intentional before-fix reproduction overlapped the root run and is not counted twice. Resource first run had one AppleDouble archive fixture failure; affected checks passed after excluding metadata sidecars.",
+    "other_evidence_directories": [
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261116_studio_points_refresh_audit",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_interaction_20261116_resource"
+    ],
+    "final_render_metric_checks_seconds": 1.606215,
+    "final_resource_clock_checks_seconds": 0.608714
+  },
+  "limitations": [
+    "Refresh counts are measured with real napari layers; no end-to-end frame rate improvement is claimed.",
+    "Camera-only stutter has no confirmed Python bottleneck yet. Render and resource correlation needs a representative interactive session.",
+    "Swap access and native pressure were unavailable in the tool environment; logs preserve unknown values rather than claiming healthy memory."
+  ],
+  "build": {
+    "status": "installed",
+    "mode": "local",
+    "target": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+    "checks": {
+      "runtime": "passed",
+      "gui": "passed"
+    },
+    "output": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261116_interaction_performance_final",
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261116_interaction_performance_final_install_fd5faee4/install_receipt.json",
+    "changed_production_files_hash_matched": [
+      "editor/initial_state_tool.py",
+      "runtime/performance_diagnostics.py",
+      "runtime/render_diagnostics.py",
+      "runtime/runtime_diagnostics.py",
+      "runtime/resource_diagnostics.py",
+      "ui/napari_updates.py"
+    ],
+    "first_build_and_checks_seconds": 83.001487,
+    "final_build_and_checks_seconds": 84.393282,
+    "install_and_checks_seconds": 23.458171,
+    "timing_scope": "Build times include packaging and runtime/GUI probes; focused test wall time is recorded separately."
+  },
+  "cleanup": {
+    "cpp_tmp_large_files_over_100_MiB": 0,
+    "user_data_deleted": false,
+    "superseded_candidate_source_archive": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261116_interaction_performance_initial_candidate_source.zip",
+    "obsolete_candidate_removed": true,
+    "final_candidate_removed": true,
+    "dist_apps": [
+      "Cell Universe Studio.app"
+    ]
+  }
+}

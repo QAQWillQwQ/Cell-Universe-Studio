@@ -129,6 +129,32 @@ class EditLayerPerformanceTests(unittest.TestCase):
         editor._sync_napari_cells()
         return editor
 
+    def test_changed_contour_publishes_once_without_repeating_style_events(self):
+        from unittest.mock import Mock
+        editor = self.make_editor(2)
+        paths = [np.asarray([[0., 0., 0.], [0., 1., 0.]], dtype=np.float32)]
+        name = "publication test contour"
+        colors = [(0., 1., 1., 1.)]
+        try:
+            editor._replace_contour_layer(name, paths, colors, (1., 1., 1.), opacity=.7)
+            layer = editor.napari_viewer.layers[name]
+            before = layer.data[0].copy()
+            published, style = Mock(), Mock()
+            layer.events.set_data.connect(published)
+            for event in (layer.events.opacity, layer.events.visible, layer.events.blending):
+                event.connect(style)
+            editor._replace_contour_layer(name, [paths[0] + 1], colors, (1., 1., 1.), opacity=.7)
+            self.assertIs(editor.napari_viewer.layers[name], layer)
+            np.testing.assert_allclose(layer.data[0], before + 1, atol=1e-6)
+            self.assertEqual(published.call_count, 1)
+            style.assert_not_called()
+            layer.visible = False
+            editor._replace_contour_layer(name, [paths[0] + 1], colors, (1., 1., 1.), opacity=.4)
+            self.assertTrue(layer.visible)
+            self.assertAlmostEqual(layer.opacity, .4)
+        finally:
+            editor.close()
+
     def test_static_layers_exclude_selected_cell_at_1000_cells(self) -> None:
         editor = self.make_editor(1000)
         try:

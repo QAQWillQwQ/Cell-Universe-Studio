@@ -30,7 +30,7 @@ def measure_stage(owner, name):
     bucket = buckets.setdefault(name, TimingBucket())
     started = time.perf_counter()
     context = dict(stage=name, instance=hex(id(owner)),
-                   frame_index=getattr(owner, 'frame_index', None), started_monotonic=started)
+                   frame_index=getattr(owner, 'frame_index', getattr(owner, 'current_volume_index', None)), started_monotonic=started)
     if started - bucket.last_report >= 2:
         record_event('performance_begin', **context)
     try:
