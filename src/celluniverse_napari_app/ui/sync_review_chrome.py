@@ -6,6 +6,47 @@ from .frame_number_input import FrameNumberInput
 from .value_controls import MeasuredIntegerSlider
 
 
+class ReviewToolbar(QtWidgets.QWidget):
+    """Content-sized groups that wrap only when the complete row cannot fit."""
+    layoutChanged = QtCore.pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.groups = []
+        self._layout_timer = QtCore.QTimer(self)
+        self._layout_timer.setSingleShot(True)
+        self._layout_timer.timeout.connect(self.layoutChanged.emit)
+
+    def add_group(self, group):
+        group.setParent(self)
+        self.groups.append(group)
+        group.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QtCore.QEvent.LayoutRequest:
+            self._layout_timer.start(0)
+        return False
+
+    def arrange(self, available_width):
+        x = y = row_height = width = 0
+        gap = 10
+        mask = QtGui.QRegion()
+        for group in self.groups:
+            group.ensurePolished()
+            size = group.layout().sizeHint()
+            if x and x + size.width() > available_width:
+                y += row_height + gap
+                x = row_height = 0
+            rect = QtCore.QRect(x, y, size.width(), size.height())
+            group.setGeometry(rect)
+            mask = mask.united(QtGui.QRegion(rect))
+            x += size.width() + gap
+            width = max(width, x - gap)
+            row_height = max(row_height, size.height())
+        self.setMask(mask)  # Empty space between groups remains canvas input.
+        return QtCore.QSize(width, y + row_height)
+
+
 class ReviewGlassPanel(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -23,10 +64,18 @@ class ReviewGlassPanel(QtWidgets.QWidget):
 
 
 class ReviewGlassButton(QtWidgets.QPushButton):
-    def __init__(self, text, symbol="", parent=None):
+    def __init__(self, text, symbol="", parent=None, *, accent="#90ddff"):
         super().__init__(text, parent)
         self.symbol = symbol
+        self.accent = QtGui.QColor(accent)
         self._material = NativeGlassRegion(self, role="sync_button")
+        # App-wide QPushButton padding/min-height must not enlarge a compact
+        # native plate beyond its allocated pane-header rectangle.
+        self.setStyleSheet("QPushButton { min-width: 0; min-height: 0; padding: 0; border: 0; background: transparent; }")
+        font = QtGui.QFont(self.font())
+        font.setPointSizeF(13)
+        font.setWeight(QtGui.QFont.DemiBold)
+        self.setFont(font)
         self.setAccessibleName(text)
         self.setToolTip(text)
         self.setAttribute(QtCore.Qt.WA_Hover)
@@ -38,7 +87,7 @@ class ReviewGlassButton(QtWidgets.QPushButton):
 
     def sizeHint(self):
         width = self.fontMetrics().horizontalAdvance(self.text())
-        return QtCore.QSize(int(width * 1.15) + (46 if self.symbol else 28), 36)
+        return QtCore.QSize(int(width * 1.15) + (48 if self.symbol else 28), 40)
 
     def minimumSizeHint(self):
         return self.sizeHint()
@@ -54,11 +103,29 @@ class ReviewGlassButton(QtWidgets.QPushButton):
     def paintEvent(self, event):
         if self._material.update(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1),
                                  text=self.text(), symbol=self.symbol,
+                                 color=self.accent,
                                  active=self.isChecked(), pressed=self.isDown(),
                                  hovered=self.underMouse() or self.hasFocus(),
-                                 details={"fontSize": 12}):
+                                 details={"fontSize": 13}):
             return
-        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        bounds = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        painter.setPen(self.palette().color(QtGui.QPalette.Mid))
+        painter.setBrush(self.palette().color(QtGui.QPalette.Highlight if self.isChecked() or self.isDown() else QtGui.QPalette.Button))
+        painter.drawRoundedRect(bounds, 10, 10)
+        painter.setFont(self.font())
+        painter.setPen(self.palette().color(QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled, QtGui.QPalette.ButtonText))
+        if self.text():
+            painter.drawText(self.rect(), QtCore.Qt.AlignCenter, self.text())
+        else:
+            # A plain, recognizable expand glyph for Minimal/non-macOS mode.
+            painter.setPen(QtGui.QPen(painter.pen().color(), 1.7))
+            c = QtCore.QPointF(self.rect().center())
+            for sign in (-1, 1):
+                painter.drawLine(c + QtCore.QPointF(sign * 2, sign * 2), c + QtCore.QPointF(sign * 7, sign * 7))
+                painter.drawLine(c + QtCore.QPointF(sign * 7, sign * 7), c + QtCore.QPointF(sign * 7, sign * 2))
+                painter.drawLine(c + QtCore.QPointF(sign * 7, sign * 7), c + QtCore.QPointF(sign * 2, sign * 7))
 
 
 class ReviewGlassLabel(QtWidgets.QLabel):
@@ -82,12 +149,18 @@ class ReviewGlassLabel(QtWidgets.QLabel):
 
 
 class ReviewGlassContourSlider(MeasuredIntegerSlider):
-    """Keep the original hit geometry and measured value; replace paint only."""
+    """Outline thickness rail; caption and value occupy separate widgets."""
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._track = NativeGlassRegion(self, role="timeline_track")
         self._handle = NativeGlassRegion(self, role="timeline_handle")
-        self._value_label = NativeGlassRegion(self, role="sync_label")
+        self.setMinimumSize(100, 40)
+
+    def sizeHint(self):
+        return QtCore.QSize(126, 40)
+
+    def _track_geometry(self):
+        return 10., max(11., self.width() - 10.), self.height() / 2.
 
     def paintEvent(self, event):
         left, right, y = self._track_geometry()
@@ -96,14 +169,19 @@ class ReviewGlassContourSlider(MeasuredIntegerSlider):
         track = self._track.update(QtCore.QRectF(left, y-2, right-left, 4), details={"fraction": fraction})
         handle = self._handle.update(QtCore.QRectF(x-8, y-8, 16, 16),
                                     active=True, pressed=self._dragging, hovered=self.underMouse())
-        label = self._value_label.update(QtCore.QRectF(max(0, min(x-22, self.width()-44)), 23, 44, 18),
-                                        text=self._format_value(), details={"fontSize": 10, "alignment": "center"})
-        if track and handle and label:
+        if track and handle:
             return
         self._track.hide()
         self._handle.hide()
-        self._value_label.hide()
-        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Mid), 3, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(QtCore.QPointF(left, y), QtCore.QPointF(right, y))
+        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.Highlight), 3, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(QtCore.QPointF(left, y), QtCore.QPointF(x, y))
+        painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
+        painter.setBrush(self.palette().color(QtGui.QPalette.Button))
+        painter.drawEllipse(QtCore.QPointF(x, y), 7, 7)
 
 
 class ReviewGlassFrameInput(FrameNumberInput):

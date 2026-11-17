@@ -944,8 +944,18 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 region.frosted.hidden = !syncToolbar;
                 region.alphaValue = enabled ? 1. : .45;
                 NSImage *image = name.length ? [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil] : nil;
+                if (syncButton && image != nil) {
+                    // Semantic action colors are supplied by the review UI.
+                    // Give their symbols enough weight and contrast to remain
+                    // legible over the changing microscopy image.
+                    image = [image imageWithSymbolConfiguration:
+                        [NSImageSymbolConfiguration configurationWithPointSize:20. weight:NSFontWeightSemibold]];
+                    image.template = YES;
+                }
                 region.symbol.image = image;
-                region.symbol.contentTintColor = accent;
+                region.symbol.contentTintColor = syncButton
+                    ? [accent blendedColorWithFraction:dark ? .15 : .28 ofColor:dark ? NSColor.whiteColor : NSColor.blackColor]
+                    : accent;
                 region.symbol.hidden = image == nil;
                 region.label.stringValue = text;
                 region.label.textColor = dark ? NSColor.whiteColor : [NSColor colorWithSRGBRed:.08 green:.11 blue:.17 alpha:1];
@@ -960,10 +970,11 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 region.label.cell.wraps = tooltip;
                 region.label.lineBreakMode = tooltip ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
                 BOOL labeledSymbol = image != nil && text.length > 0;
-                CGFloat iconSize = navigation || labeledSymbol ? 18. : fmin(23.,height-10.);
+                CGFloat iconSize = syncButton ? fmin(20., fmin(width-8., height-8.))
+                    : navigation || labeledSymbol ? 18. : fmin(23.,height-10.);
                 CGFloat iconX = labeledSymbol ? 10. : (width-iconSize)/2.;
                 region.symbol.frame = NSMakeRect(iconX,(height-iconSize)/2.,iconSize,iconSize);
-                CGFloat textX = labeledSymbol ? 35. : 5.;
+                CGFloat textX = labeledSymbol ? (syncButton ? 38. : 35.) : 5.;
                 region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
                 if (syncButton || syncInput) {
                     // Clear glass carries a brighter rim and restrained
@@ -975,7 +986,12 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     region.layer.shadowRadius = hovered ? 9. : 5.;
                     region.layer.shadowOffset = CGSizeMake(0., -2.);
                     region.layer.shadowOpacity = pressed ? .08 : .22;
-                    region.label.font = [NSFont systemFontOfSize:12. weight:NSFontWeightSemibold];
+                    CGFloat requestedFont = config[@"fontSize"] == nil ? 12. : [config[@"fontSize"] doubleValue];
+                    CGFloat fontSize = fmax(9., fmin(fmin(18., height-8.), requestedFont));
+                    region.label.font = [NSFont systemFontOfSize:fontSize weight:NSFontWeightSemibold];
+                    CGFloat textHeight = fmin(height, fmax(18., fontSize+6.));
+                    region.label.frame = NSMakeRect(textX, (height-textHeight)/2.,
+                        fmax(0., width-textX-5.), textHeight);
                 }
                 if (syncInput) {
                     // Qt remains the real editor. Mirror its selection and
@@ -1000,10 +1016,12 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     CGFloat caretLeft = [[text substringToIndex:caret] sizeWithAttributes:attributes].width;
                     BOOL focused = [config[@"inputFocused"] boolValue] && enabled;
                     [CATransaction begin]; [CATransaction setDisableActions:YES];
-                    region.inputSelection.frame = CGRectMake(textLeft+selectionLeft, (height-18.)/2., selectionWidth, 18.);
+                    region.inputSelection.frame = CGRectMake(textLeft+selectionLeft,
+                        NSMinY(region.label.frame), selectionWidth, NSHeight(region.label.frame));
                     region.inputSelection.backgroundColor = [accent colorWithAlphaComponent:.40].CGColor;
                     region.inputSelection.hidden = !focused || length == 0;
-                    region.inputCaret.frame = CGRectMake(textLeft+caretLeft, (height-16.)/2., 1., 16.);
+                    region.inputCaret.frame = CGRectMake(textLeft+caretLeft,
+                        NSMinY(region.label.frame)+1., 1., NSHeight(region.label.frame)-2.);
                     region.inputCaret.backgroundColor = region.label.textColor.CGColor;
                     region.inputCaret.hidden = !focused || length > 0;
                     [CATransaction commit];
@@ -1027,8 +1045,9 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     NSString *alignment = config[@"alignment"] ?: @"left";
                     region.label.alignment = [alignment isEqualToString:@"right"] ? NSTextAlignmentRight
                         : [alignment isEqualToString:@"center"] ? NSTextAlignmentCenter : NSTextAlignmentLeft;
-                    region.label.frame = NSMakeRect(image ? 29. : 0., (height-18.)/2.,
-                        fmax(0., width-(image ? 29. : 0.)), 18.);
+                    CGFloat textHeight = fmin(height, fmax(18., region.label.font.pointSize+6.));
+                    region.label.frame = NSMakeRect(image ? 29. : 0., (height-textHeight)/2.,
+                        fmax(0., width-(image ? 29. : 0.)), textHeight);
                 }
                 if (sequenceButton) {
                     // Keep the real material clear and the transport symbols

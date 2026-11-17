@@ -46,8 +46,8 @@ int main(int argc, const char **argv) {
         NSView *label = (__bridge NSView *)labelPointer;
         NSView *toolbar = (__bridge NSView *)toolbarPointer;
         check(buttonPointer && labelPointer && toolbarPointer, "review regions created");
-        check(update(buttonPointer, 30, 30, 96, 36,
-            "{\"visible\":true,\"dark\":true,\"role\":\"sync_button\",\"text\":\"Link\",\"symbol\":\"link\",\"red\":0.2,\"green\":0.8,\"blue\":0.6}") == 2,
+        check(update(buttonPointer, 30, 30, 108, 40,
+            "{\"visible\":true,\"dark\":true,\"role\":\"sync_button\",\"text\":\"Link\",\"symbol\":\"link\",\"fontSize\":14,\"red\":0.2,\"green\":0.8,\"blue\":0.6}") == 2,
             "review button uses native region");
         check(update(labelPointer, 140, 30, 150, 36,
             "{\"visible\":true,\"dark\":true,\"role\":\"sync_label\",\"text\":\"Frame 61\",\"fontSize\":12,\"alignment\":\"left\"}") == 2,
@@ -65,6 +65,16 @@ int main(int argc, const char **argv) {
         check([glass isKindOfClass:NSGlassEffectView.class] && glass.style == NSGlassEffectViewStyleClear &&
             !glass.hidden && fabs(glass.cornerRadius - 12.) < .01,
             "button has distinct clear Liquid Glass material");
+        NSImageView *actionSymbol = (id)button.subviews[1];
+        NSTextField *actionLabel = (id)button.subviews[2];
+        NSColor *symbolInk = [actionSymbol.contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        check(actionSymbol.image.isTemplate && NSWidth(actionSymbol.frame) == 20. &&
+            symbolInk.greenComponent > .8 && symbolInk.alphaComponent == 1.,
+            "action symbol has larger template geometry and bright semantic tint");
+        check(actionLabel.font.pointSize == 14. && NSHeight(actionLabel.frame) >= 20. &&
+            NSContainsRect(button.bounds, actionSymbol.frame) && NSContainsRect(button.bounds, actionLabel.frame) &&
+            NSMaxX(actionSymbol.frame) < NSMinX(actionLabel.frame),
+            "requested button font fits without clipping or overlapping its symbol");
         check(toolbar.superview.subviews.firstObject == toolbar,
             "late background stays below all buttons and labels");
         check(label.subviews.firstObject.hidden &&
@@ -79,6 +89,28 @@ int main(int argc, const char **argv) {
         check(canvas.superview == root && canvas.subviews.count == 0 &&
             [cell animationForKey:@"motion"] != nil,
             "animated canvas hierarchy and motion remain untouched");
+        update(buttonPointer, 30, 30, 36, 36,
+            "{\"visible\":true,\"dark\":false,\"role\":\"sync_button\",\"text\":\"\",\"symbol\":\"arrow.up.left.and.arrow.down.right\",\"red\":0.2,\"green\":0.8,\"blue\":0.6,\"clip\":[0,0,36,36]}");
+        symbolInk = [actionSymbol.contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        check(NSContainsRect(button.bounds, actionSymbol.frame) &&
+            NSEqualSizes(actionSymbol.frame.size, NSMakeSize(20, 20)) && button.layer.mask == nil &&
+            symbolInk.greenComponent < .8,
+            "compact expand symbol stays inside its unclipped control with light theme contrast");
+        update(buttonPointer, 30, 30, 36, 36,
+            "{\"visible\":true,\"dark\":true,\"enabled\":false,\"role\":\"sync_button\",\"symbol\":\"link\"}");
+        check(button.alphaValue < .5 && actionSymbol.image != nil,
+            "disabled actions stay distinguishable without losing their symbol");
+        void *tooltipPointer = create((__bridge void *)root);
+        NSView *tooltip = (__bridge NSView *)tooltipPointer;
+        check(update(tooltipPointer, 200, 100, 210, 34,
+            "{\"visible\":true,\"dark\":true,\"role\":\"tooltip\",\"text\":\"Expand pane (Esc)\"}") == 2 &&
+            [tooltip.subviews.firstObject isKindOfClass:NSGlassEffectView.class] &&
+            !tooltip.subviews.firstObject.hidden &&
+            [[(NSTextField *)tooltip.subviews[2] stringValue] isEqualToString:@"Expand pane (Esc)"] &&
+            NSContainsRect(tooltip.bounds, tooltip.subviews[2].frame) &&
+            [tooltip hitTest:NSMakePoint(12, 12)] == nil,
+            "tooltip uses native glass and readable text without intercepting the pointer");
+        remove(tooltipPointer);
         NSView *plane = toolbar.superview;
         NSUInteger count = plane.subviews.count;
         update(toolbarPointer, 10, 10, 620, 78,

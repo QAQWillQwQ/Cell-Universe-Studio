@@ -3,23 +3,64 @@
 The real napari models run without GL here. Native AppKit material appearance
 is verified separately on macOS; these checks cover Qt geometry and input.
 """
-from unittest.mock import patch
+from contextlib import contextmanager
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
 from qtpy import QtCore, QtGui, QtTest, QtWidgets
 
 import test_synced_workspace_parity as fixtures
+from celluniverse_napari_app.ui import native_glass
+from celluniverse_napari_app.ui.sync_review_chrome import ReviewGlassButton, ReviewGlassPanel
+from celluniverse_napari_app.ui.theme import apply_theme
+from celluniverse_napari_app.ui.visual_style import apply_visual_style
+
+
+@contextmanager
+def production_appearance(app, theme="dark", style="fancy"):
+    previous = (app.property("cellGenesisTheme"), app.property("cellGenesisVisualStyle"),
+                app.palette(), app.styleSheet())
+    apply_theme(app, theme)
+    apply_visual_style(app, style)
+    try:
+        yield
+    finally:
+        app.setProperty("cellGenesisTheme", previous[0])
+        app.setProperty("cellGenesisVisualStyle", previous[1])
+        app.setPalette(previous[2])
+        app.setStyleSheet(previous[3])
+
+
+def bounds_in(widget, ancestor):
+    return QtCore.QRect(widget.mapTo(ancestor, QtCore.QPoint()), widget.size())
+
+
+def assert_material_inside(widget, ancestor):
+    widget.repaint()
+    local = widget._material._rect
+    assert QtCore.QRectF(widget.rect()).contains(local), (widget.objectName(), local, widget.rect())
+    projected = local.translated(QtCore.QPointF(widget.mapTo(ancestor, QtCore.QPoint())))
+    assert QtCore.QRectF(ancestor.rect()).contains(projected), (projected, ancestor.rect())
 
 
 @pytest.fixture
 def review_case():
     fixtures.SyncedWorkspaceParityTests.setUpClass()
     case = fixtures.SyncedWorkspaceParityTests()
-    case.setUp()
-    try:
-        yield case
-    finally:
-        case.tearDown()
+    # The production stylesheet adds QPushButton padding and minimum height.
+    # Unstyled widgets missed the real expand-button clipping regression.
+    with production_appearance(case.app):
+        case.setUp()
+        try:
+            yield case
+        finally:
+            case.tearDown()
+            # Apply/restore theme only after deferred editor destruction;
+            # queued material refreshes must not outlive the previous case.
+            case.app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+            case.app.processEvents()
 
 
 def open_review(case, count):
@@ -39,10 +80,14 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
     assert window.navigation_widget.objectName() == "syncReviewNavigation"
     assert window.toolbar_widget.parentWidget() is window
     assert window.navigation_widget.parentWidget() is window
-    assert window.toolbar_widget._material.role == "sync_toolbar"
+    assert not hasattr(window.toolbar_widget, "_material")
+    assert len(window.toolbar_groups) == 3
+    assert all(group._material.role == "sync_toolbar" for group in window.toolbar_groups)
     assert window.link_button._material.role == "sync_button"
-    for size in ((1300, 800), (800, 600)):
+    for size in ((2600, 1440), (1300, 800), (760, 600)):
         window.resize(*size)
+        case.app.processEvents()
+        window.repaint()
         case.app.processEvents()
         grid = window.grid.geometry()
         toolbar = window.toolbar_widget.geometry()
@@ -58,6 +103,34 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
         assert toolbar.height() <= 120
         assert navigation.height() <= 90
         assert toolbar.bottom() < navigation.top()
+        groups = [group.geometry() for group in window.toolbar_groups]
+        for index, group in enumerate(window.toolbar_groups):
+            assert window.toolbar_widget.rect().contains(group.geometry())
+            assert group.width() <= group.layout().sizeHint().width() + 1
+            assert not group.testAttribute(QtCore.Qt.WA_NativeWindow)
+            assert_material_inside(group, window.toolbar_widget)
+            assert all(not groups[index].intersects(other) for other in groups[index + 1:])
+        if size[0] >= 1300:
+            assert len({rect.top() for rect in groups}) == 1
+            assert toolbar.width() < window.width() - 80
+            assert bounds_in(window.annotation_mode, window).top() == bounds_in(window.link_button, window).top()
+        # Labels move only with their complete action group at narrow widths.
+        assert bounds_in(window.annotation_mode, window.actions_group).top() == bounds_in(window.link_button, window.actions_group).top()
+        outline = [bounds_in(control, window.outline_group) for control in
+                   (window.outline_title, window.shell_width_slider, window.outline_value)]
+        assert outline[0].right() < outline[1].left()
+        assert outline[1].right() < outline[2].left()
+        assert max(rect.center().y() for rect in outline) - min(rect.center().y() for rect in outline) <= 1
+        assert window.outline_title.text() == "Outline"
+        assert "thickness" in window.outline_title.toolTip()
+        # Rail, knob and numeric value keep separate paint regions even at
+        # either end of the slider, rather than attaching text to its thumb.
+        for value in (5, 200):
+            window.shell_width_slider.setValue(value, emit=True)
+            window.shell_width_slider.repaint()
+            assert window.outline_value.text() == f"{value / 100:.2f}"
+            for region in (window.shell_width_slider._track, window.shell_width_slider._handle):
+                assert QtCore.QRectF(window.shell_width_slider.rect()).contains(region._rect)
         for button in window.toolbar_widget.findChildren(QtWidgets.QPushButton):
             if button.isVisible():
                 origin = button.mapTo(window.toolbar_widget, QtCore.QPoint())
@@ -69,8 +142,55 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
                     assert len(label.text()) <= 100, label.text()
         for pane in window.panes:
             assert pane.header_widget.parentWidget() is pane
-            assert pane.header_widget.geometry().intersects(pane.viewer_widget.geometry())
-            assert pane.viewer_widget.geometry().top() < pane.header_widget.geometry().bottom()
+            canvas = bounds_in(pane.viewer_widget, pane)
+            assert pane.header_widget.geometry().intersects(canvas)
+            assert canvas.top() < pane.header_widget.geometry().bottom()
+            assert pane.header_widget.rect().contains(bounds_in(pane.expand, pane.header_widget))
+            assert pane.expand.size() == QtCore.QSize(36, 36)
+            assert_material_inside(pane.expand, pane.header_widget)
+
+
+@pytest.mark.parametrize("theme,style", (("dark", "fancy"), ("light", "minimal")))
+def test_expand_material_matches_control_after_theme_and_resize(theme, style):
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    bridge = SimpleNamespace(CGSCreateGlassRegion=Mock(return_value=1234),
+                             CGSUpdateGlassRegion=Mock(return_value=2),
+                             CGSRemoveGlassRegion=Mock())
+    with production_appearance(app, theme, style):
+        window = QtWidgets.QWidget()
+        window.resize(400, 100)
+        header = ReviewGlassPanel(window)
+        header.setGeometry(10, 10, 380, 44)
+        layout = QtWidgets.QHBoxLayout(header)
+        layout.setContentsMargins(10, 2, 4, 2)
+        layout.addStretch()
+        button = ReviewGlassButton("", "arrow.up.left.and.arrow.down.right", header)
+        layout.addWidget(button)
+        # Force only this button's bridge on so native clip bounds are checked
+        # independently of AppKit availability and visual-style fallbacks.
+        try:
+            window.show()
+            for width in (36, 48):
+                button.setFixedSize(width, 36)
+                app.processEvents()
+                with patch.object(native_glass, "_has_cocoa_window", return_value=True), \
+                     patch.object(native_glass, "glass_effects_enabled", return_value=True), \
+                     patch.object(native_glass, "_load_bridge", return_value=bridge):
+                    button.repaint()
+                    assert button.size() == QtCore.QSize(width, 36)
+                    assert_material_inside(button, header)
+                    expected = QtCore.QRectF(button.rect()).adjusted(1, 1, -1, -1)
+                    assert button._material._rect == expected
+                    rect_x, rect_y, rect_w, rect_h, raw = button._material._last_payload
+                    origin = button.mapTo(window, QtCore.QPoint())
+                    assert (rect_x, rect_y, rect_w, rect_h) == (origin.x()+1, origin.y()+1, width-2, 34)
+                    assert json.loads(raw)["clip"] == [0., 0., width-2, 34.]
+                    assert not button.testAttribute(QtCore.Qt.WA_NativeWindow)
+        finally:
+            button._material.close()
+            window.close()
+            window.deleteLater()
+            app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
 def test_glass_toolbar_keeps_division_picks_and_frame_arrows(review_case):

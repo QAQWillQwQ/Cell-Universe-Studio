@@ -27,7 +27,7 @@ from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY
     populate_cell_label_menu, cell_labels_json, sync_abnormal_markers, is_abnormal_spheroid)
 from ..ui.native_timeline import NativeTimelineMaterial
 from ..ui.sequence_controls import SequencePlayButton, SequenceStepButton
-from ..ui.sync_review_chrome import (ReviewGlassPanel, ReviewGlassButton, ReviewGlassLabel,
+from ..ui.sync_review_chrome import (ReviewToolbar, ReviewGlassPanel, ReviewGlassButton, ReviewGlassLabel,
     ReviewGlassContourSlider, ReviewGlassFrameInput)
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay
@@ -456,7 +456,7 @@ class ReviewPane(QtWidgets.QWidget):
         self.header_widget = ReviewGlassPanel(self)
         self.header_widget.setObjectName("syncPaneHeader")
         header = QtWidgets.QHBoxLayout(self.header_widget)
-        header.setContentsMargins(10, 2, 4, 2)
+        header.setContentsMargins(10, 4, 8, 4)
         self.label = ReviewGlassLabel("Loading…")
         self.label.setTextFormat(QtCore.Qt.PlainText)
         self.label.setMinimumWidth(0)
@@ -469,8 +469,8 @@ class ReviewPane(QtWidgets.QWidget):
         edit.clicked.connect(lambda: self.editRequested.emit(self.frame_index, 0) if self.frame_index is not None else None)
         header.addWidget(edit)
         self.expand = ReviewGlassButton("", "arrow.up.left.and.arrow.down.right")
-        self.expand.setFixedSize(30, 28)
-        self.expand.setToolTip("Expand this pane / restore grid (Esc)")
+        self.expand.setFixedSize(36, 36)
+        self.expand.setToolTip("Expand or restore pane (Esc)")
         self.expand.setAccessibleName("Expand this pane")
         self.expand.setCheckable(True)
         self.expand.clicked.connect(lambda: self.expandRequested.emit(self))
@@ -545,7 +545,7 @@ class ReviewPane(QtWidgets.QWidget):
         toolbar = getattr(review, "toolbar_widget", None)
         origin = self.mapTo(review, QtCore.QPoint())
         top = max(0, toolbar.geometry().bottom() - origin.y() + 1) if toolbar is not None else 0
-        self.header_widget.setGeometry(10, top + 6, max(1, self.width() - 20), 36)
+        self.header_widget.setGeometry(10, top + 6, max(1, self.width() - 20), 48)
         self.header_widget.raise_()
 
     def _position_loading(self):
@@ -899,7 +899,7 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.header_widget = ReviewGlassPanel(self)
         self.header_widget.setObjectName("syncPaneHeader")
         header = QtWidgets.QHBoxLayout(self.header_widget)
-        header.setContentsMargins(10, 2, 4, 2)
+        header.setContentsMargins(10, 4, 8, 4)
         self.label = ReviewGlassLabel("Loading…", self.header_widget)
         self.label.setMinimumWidth(0)
         self.label.setTextFormat(QtCore.Qt.PlainText)
@@ -907,14 +907,14 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.selection_badge = ReviewGlassLabel(parent=self.header_widget)
         self.selection_badge.setFixedWidth(132)
         self.selection_badge.setTextFormat(QtCore.Qt.PlainText)
-        self.selection_badge.setToolTip("All highlighted centers stay selected. Ctrl/Command-click a center to remove it; Clear selection starts again.")
+        self.selection_badge.setToolTip("Selected cells")
         self.selection_badge.hide()
         header.addWidget(self.selection_badge)
         self.expand = ReviewGlassButton("", "arrow.up.left.and.arrow.down.right", self.header_widget)
-        self.expand.setFixedSize(30, 28)
+        self.expand.setFixedSize(36, 36)
         self.expand.setAccessibleName("Expand this pane")
         self.expand.setCheckable(True)
-        self.expand.setToolTip("Expand this pane / restore grid (Esc)")
+        self.expand.setToolTip("Expand or restore pane (Esc)")
         self.expand.clicked.connect(lambda: self.expandRequested.emit(self))
         header.addWidget(self.expand)
         with trace_operation(self, "pane.create_editor"):
@@ -956,7 +956,7 @@ class EditorReviewPane(QtWidgets.QWidget):
         toolbar = getattr(review, "toolbar_widget", None)
         origin = self.mapTo(review, QtCore.QPoint())
         top = max(0, toolbar.geometry().bottom() - origin.y() + 1) if toolbar is not None else 0
-        self.header_widget.setGeometry(10, top + 6, max(1, self.width() - 20), 32)
+        self.header_widget.setGeometry(10, top + 6, max(1, self.width() - 20), 44)
         self.header_widget.raise_()
         host = self.editor.viewer_host
         host_top = host.mapTo(self, QtCore.QPoint()).y()
@@ -1287,6 +1287,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1300, 800)
         self.setMinimumSize(760, 520)
+        self.setProperty("nativeGlassTooltips", True)
         self.setStyleSheet("SynchronizedReviewWindow {background: palette(window); color: palette(window-text);}"
                            "_ReviewSplitter::handle {background: palette(mid);}"
                            "_ReviewSplitter::handle:hover {background: palette(highlight);}")
@@ -1295,71 +1296,84 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         layout.setSpacing(0)
         # The scientific canvases extend underneath the floating chrome.
         # AppKit samples that live content without copies or repaint timers.
-        self.toolbar_widget = ReviewGlassPanel(self)
+        self.toolbar_widget = ReviewToolbar(self)
         self.toolbar_widget.setObjectName("syncReviewToolbar")
-        toolbar_layout = QtWidgets.QVBoxLayout(self.toolbar_widget)
-        toolbar_layout.setContentsMargins(12, 8, 12, 6)
-        toolbar_layout.setSpacing(2)
-        toolbar = QtWidgets.QHBoxLayout()
-        toolbar.setSpacing(6)
-        self.annotation_mode = ReviewGlassButton("Labels", "tag")
+        self.toolbar_widget.layoutChanged.connect(self._position_review_chrome)
+        self.actions_group = ReviewGlassPanel(self.toolbar_widget)
+        self.outline_group = ReviewGlassPanel(self.toolbar_widget)
+        self.file_group = ReviewGlassPanel(self.toolbar_widget)
+        self.toolbar_groups = [self.actions_group, self.outline_group, self.file_group]
+        for name, group in zip(("syncActions", "syncOutline", "syncFiles"), self.toolbar_groups):
+            group.setObjectName(name)
+            self.toolbar_widget.add_group(group)
+        toolbar = QtWidgets.QHBoxLayout(self.actions_group)
+        toolbar.setContentsMargins(8, 6, 8, 6)
+        toolbar.setSpacing(5)
+        self.annotation_mode = ReviewGlassButton("Labels", "tag.fill", accent="#e5b3ff")
         self.annotation_mode.setCheckable(True)
-        self.annotation_mode.setToolTip("Select cells for labels and categories")
+        self.annotation_mode.setToolTip("Select cells for labels; Abnormal Spheroid (?)")
         self.annotation_mode.toggled.connect(lambda _checked: self.clear_selection())
-        self.move_mode = ReviewGlassButton("Move", "move.3d")
+        self.move_mode = ReviewGlassButton("Move", "move.3d", accent="#77e6cb")
         self.move_mode.setCheckable(True)
         movable = bool(getattr(editor, "supports_review_center_drag", False))
         self.move_mode.setVisible(movable)
         self.move_mode.setChecked(movable)
         self.move_mode.setToolTip("Drag centers to move cells")
         self.move_mode.toggled.connect(self._set_center_drag)
-        self.link_button = ReviewGlassButton("Link", "link")
+        self.link_button = ReviewGlassButton("Link", "link", accent="#80eadb")
+        self.link_button.setToolTip("Link selected cells (L)")
         self.link_button.clicked.connect(self.link_selected)
         self.link_button.setEnabled(False)
         toolbar.addWidget(self.link_button)
-        cancel = ReviewGlassButton("Clear", "xmark")
+        cancel = ReviewGlassButton("Clear", "xmark.circle", accent="#e5edff")
         cancel.setToolTip("Clear selection")
         cancel.clicked.connect(self.clear_selection)
         toolbar.addWidget(cancel)
-        undo = ReviewGlassButton("Undo", "arrow.uturn.backward")
+        undo = ReviewGlassButton("Undo", "arrow.uturn.backward", accent="#a6ccff")
+        undo.setToolTip("Undo (Command/Ctrl+Z)")
         undo.clicked.connect(self.undo_link)
         toolbar.addWidget(undo)
-        earlier = ReviewGlassButton("Earlier", "arrow.backward.to.line")
+        earlier = ReviewGlassButton("Earlier", "arrow.backward.to.line", accent="#ffd18b")
         earlier.setToolTip("Move division earlier")
         earlier.clicked.connect(self.repair_earlier_division)
         toolbar.addWidget(earlier)
-        detach = ReviewGlassButton("Detach", "scissors")
+        detach = ReviewGlassButton("Detach", "scissors", accent="#ffaeae")
         detach.setToolTip("Detach branch")
         detach.clicked.connect(self.detach_selected)
         toolbar.addWidget(detach)
-        toolbar.addStretch(1)
-        save = ReviewGlassButton("Save", "square.and.arrow.down")
+        toolbar.addWidget(self.annotation_mode)
+        toolbar.addWidget(self.move_mode)
+        file_actions = QtWidgets.QHBoxLayout(self.file_group)
+        file_actions.setContentsMargins(8, 6, 8, 6)
+        file_actions.setSpacing(5)
+        save = ReviewGlassButton("Save", "square.and.arrow.down", accent="#8fe3be")
         save.clicked.connect(lambda: self.save(confirm=True))
-        toolbar.addWidget(save)
-        close = ReviewGlassButton("Editor", "arrow.uturn.backward.circle")
+        file_actions.addWidget(save)
+        close = ReviewGlassButton("Editor", "arrow.uturn.backward.circle", accent="#b7caff")
         close.setToolTip("Return to editor")
         close.clicked.connect(self.close)
-        toolbar.addWidget(close)
-        toolbar_layout.addLayout(toolbar)
-        annotation_bar = QtWidgets.QHBoxLayout()
-        annotation_bar.setSpacing(8)
-        annotation_bar.addWidget(self.annotation_mode)
-        annotation_bar.addWidget(self.move_mode)
-        self.status = ReviewGlassLabel("No selection")
-        annotation_bar.addWidget(self.status, 1)
-        contour_label = ReviewGlassLabel("Contour")
-        contour_label.setFixedWidth(58)
-        annotation_bar.addWidget(contour_label)
+        file_actions.addWidget(close)
+        outline_layout = QtWidgets.QHBoxLayout(self.outline_group)
+        outline_layout.setContentsMargins(12, 6, 12, 6)
+        outline_layout.setSpacing(10)
+        self.outline_title = ReviewGlassLabel("Outline")
+        self.outline_title.setFixedWidth(54)
+        self.outline_title.setToolTip("Ellipsoid outline thickness")
+        outline_layout.addWidget(self.outline_title)
         self.shell_width_slider = ReviewGlassContourSlider(
-            display_scale=100.0, decimals=2, accessible_name="Synchronized ellipsoid line width")
+            display_scale=100.0, decimals=2, accessible_name="Ellipsoid outline thickness")
         self.shell_width_slider.setRange(5, 200)
-        self.shell_width_slider.setFixedWidth(150)
+        self.shell_width_slider.setFixedSize(126, 40)
         getter = getattr(editor, "_ellipsoid_line_width_value", None)
         self.shell_width_slider.setValue(round(100 * (getter() if callable(getter) else .2)))
-        self.shell_width_slider.setToolTip("Contour width")
+        self.shell_width_slider.setToolTip("Outline thickness; cell size is unchanged")
         self.shell_width_slider.valueChanged.connect(lambda value: self._sync_ellipsoid_line_width(value / 100.0))
-        annotation_bar.addWidget(self.shell_width_slider)
-        toolbar_layout.addLayout(annotation_bar)
+        outline_layout.addWidget(self.shell_width_slider)
+        self.outline_value = ReviewGlassLabel(f"{self.shell_width_slider.value() / 100:.2f}")
+        self.outline_value.setFixedWidth(36)
+        self.shell_width_slider.valueChanged.connect(lambda value: self.outline_value.setText(f"{value / 100:.2f}"))
+        outline_layout.addWidget(self.outline_value)
+        self.status = ReviewGlassLabel("No selection")
         self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
         self.grid.setChildrenCollapsible(False)
         self.grid.setHandleWidth(7)
@@ -1423,6 +1437,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.frame_input.frameIndexRequested.connect(self._seek_to_frame)
         for control in (self.previous_button, self.play_button, self.next_button, self.frame_input):
             navigation.addWidget(control)
+        self.status.setFixedWidth(260)
+        navigation.addWidget(self.status)
         navigation.addWidget(self.timeline, 1)
         self._position_review_chrome()
         self.camera_sync = CameraSynchronizer([pane.viewer for pane in self.panes])
@@ -1466,7 +1482,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return
         margin = 10
         width = max(1, self.width() - 2 * margin)
-        self.toolbar_widget.setGeometry(margin, margin, width, self.toolbar_widget.sizeHint().height())
+        size = self.toolbar_widget.arrange(width)
+        self.toolbar_widget.setGeometry(max(margin, (self.width() - size.width()) // 2), margin, size.width(), size.height())
+        self.status.setFixedWidth(260 if self.width() >= 1100 else 150)
         height = max(50, self.navigation_widget.sizeHint().height())
         self.navigation_widget.setGeometry(margin, self.height() - height - margin, width, height)
         self.toolbar_widget.raise_()
@@ -1611,6 +1629,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             value = round(min(2., max(.05, float(value))), 2)
             with QtCore.QSignalBlocker(self.shell_width_slider):
                 self.shell_width_slider.setValue(round(value * 100))
+            self.outline_value.setText(f"{value:.2f}")
             getter = getattr(self.editor, "_ellipsoid_line_width_value", None)
             if callable(getter) and getter() != value:
                 self.editor.set_ellipsoid_line_width(value)
@@ -1640,6 +1659,48 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         record_event('frame_key_navigation', workspace='sync', source=source,
                      before=before, target=self.timeline.value(), delta=delta)
 
+    @staticmethod
+    def _review_shortcut_action(event):
+        if event.type() not in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
+            return None
+        modifiers = int(event.modifiers()) & ~int(QtCore.Qt.KeypadModifier)
+        command = int(QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
+        shift = int(QtCore.Qt.ShiftModifier)
+        if event.key() == QtCore.Qt.Key_Z and modifiers & command and not modifiers & ~command:
+            return "undo"
+        if modifiers & ~shift:
+            return None
+        if event.key() == QtCore.Qt.Key_L:
+            return "link"
+        # Qt may report the produced '?' or the physical '/' with Shift,
+        # depending on the keyboard layout and native canvas event path.
+        if (event.key() == QtCore.Qt.Key_Question
+                or event.key() == QtCore.Qt.Key_Slash and modifiers & shift):
+            return "abnormal"
+        return None
+
+    def _handle_review_shortcut(self, watched, event):
+        action = self._review_shortcut_action(event)
+        if (self._closed or action is None or not self._owns_frame_key_target(watched)
+                or QtWidgets.QApplication.activeModalWidget() is not None
+                or QtWidgets.QApplication.activePopupWidget() is not None):
+            return False
+        # Typing a name, description or frame number must retain normal text
+        # entry and text undo. A read-only text display does not own these keys.
+        for target in (watched, QtWidgets.QApplication.focusWidget()):
+            if (isinstance(target, (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit))
+                    and not target.isReadOnly()):
+                return False
+        event.accept()
+        if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
+            if action == "undo":
+                self.undo_link()
+            elif action == "link":
+                self.link_selected()
+            elif self.selected_objects():
+                self.label_selected("Abnormal Spheroid")
+        return True
+
     def eventFilter(self, watched, event) -> bool:
         if (watched is getattr(self, "frame_input", None)
                 and event.type() == QtCore.QEvent.ShortcutOverride
@@ -1656,19 +1717,19 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             if event.type() == QtCore.QEvent.KeyPress:
                 self._step_frame_key(delta)
             return True
+        if self._handle_review_shortcut(watched, event):
+            return True
         if (not self._closed
                 and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
                 and isinstance(watched, QtWidgets.QWidget)
                 and watched.window() is self
                 and QtWidgets.QApplication.activeModalWidget() is None
-                and event.key() in (QtCore.Qt.Key_N, QtCore.Qt.Key_S, QtCore.Qt.Key_Z)
+                and QtWidgets.QApplication.activePopupWidget() is None
+                and event.key() in (QtCore.Qt.Key_N, QtCore.Qt.Key_S)
                 and event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)):
             active_pane = next((pane for pane in self.panes if isinstance(pane, EditorReviewPane)
                                and pane.editor._belongs_to_initializer(watched)), None)
             if active_pane is not None and event.key() == QtCore.Qt.Key_N:
-                return False
-            if event.key() == QtCore.Qt.Key_Z and isinstance(QtWidgets.QApplication.focusWidget(),
-                    (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)):
                 return False
             event.accept()
             if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
@@ -1677,13 +1738,6 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                         active_pane.editor.show_save_confirmation()
                     else:
                         self.save(confirm=True)
-                elif event.key() == QtCore.Qt.Key_Z:
-                    if self._selection_history or self._annotation_selection_history:
-                        self.undo_link()
-                    elif active_pane is not None:
-                        active_pane.editor.undo_last_lineage_repair()
-                    else:
-                        self.undo_link()
             return True
         return super().eventFilter(watched, event)
 
@@ -2256,6 +2310,22 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
     def undo_link(self) -> None:
         if self._editor_matches():
+            for pane in self.panes:
+                if not isinstance(pane, EditorReviewPane):
+                    continue
+                drag = pane.editor._axis_handle_drag
+                if drag.state is not None:
+                    # The active gesture already owns an undo snapshot. Cancel
+                    # it without also consuming the preceding completed edit.
+                    drag.finish(cancel=True, reason="review_undo")
+                    self.refresh_cells()
+                    self.status.setText("Shape edit undone")
+                    return
+                center_layer = drag._native_center_drag_layer()
+                if center_layer is not None:
+                    drag._finish_native_center_drag(center_layer, "review_undo")
+                if pane.editor._cell_rotation_drag_active:
+                    pane.editor._finish_selected_cell_rotation_drag()
             if self._annotation_selection_history:
                 self.annotation_selection = self._annotation_selection_history.pop()
                 self.refresh_selection()
@@ -2274,6 +2344,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 ((review, True), (working, False)),
                 key=lambda item: item[0].get("time", 0) if item[0] else -1)
             geometry_frame = (latest.get("frame_only") if annotations else latest.get("frame")) if latest else None
+            if latest and not annotations and geometry_frame is None:
+                geometry_frame = next(iter(latest.get("batch", {})), None)
             if geometry_frame is not None:
                 # The original editor may display GT while the last edit was
                 # in a working pane (or vice versa). Undo in the correct source

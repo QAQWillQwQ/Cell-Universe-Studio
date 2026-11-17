@@ -132,6 +132,11 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             # Pane filters may be installed after the shared window filter.
             # Always route frame navigation to that same owner, exactly once.
             return self._review_window.eventFilter(watched, event)
+        if self._review_window._review_shortcut_action(event) is not None:
+            # The most recently installed pane filter can run first. Share the
+            # toolbar's command and undo path rather than the pane's local one;
+            # returning False here leaves text editing to the focused widget.
+            return self._review_window._handle_review_shortcut(watched, event)
         return super().eventFilter(watched, event)
 
     def _offer_initializer_recovery(self):

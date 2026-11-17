@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import weakref
+
 from PyQt5 import QtCore, QtGui, QtWidgets, sip
 
 from . import native_glass
@@ -17,8 +19,27 @@ class DialogGlassManager(QtCore.QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._tooltip_owner_ref = None
         visual_style_controller().styleChanged.connect(self._style_changed)
         theme_notifier().changed.connect(self._style_changed)
+
+    @staticmethod
+    def _uses_native_tooltip(widget) -> bool:
+        while isinstance(widget, QtWidgets.QWidget) and not sip.isdeleted(widget):
+            if widget.objectName() == "NavButton" or bool(widget.property("nativeGlassTooltips")):
+                return True
+            widget = widget.parentWidget()
+        return False
+
+    def _tooltip_owner(self):
+        owner = QtWidgets.QApplication.widgetAt(QtGui.QCursor.pos())
+        # The tooltip can overlap the pointer. Retain the widget that requested
+        # it instead of mistaking QTipLabel itself for an unrelated owner.
+        if owner is None or owner.inherits("QTipLabel"):
+            owner = self._tooltip_owner_ref() if self._tooltip_owner_ref else None
+            if owner is not None and (sip.isdeleted(owner) or not owner.isVisible()):
+                owner = None
+        return owner if self._uses_native_tooltip(owner) else None
 
     @staticmethod
     def _handles(widget: QtCore.QObject) -> bool:
@@ -42,6 +63,9 @@ class DialogGlassManager(QtCore.QObject):
         # Application filters also see construction/destruction and child
         # events. Do not call QWidget methods on those partially alive objects.
         event_type = event.type()
+        if event_type == QtCore.QEvent.ToolTip:
+            self._tooltip_owner_ref = weakref.ref(watched) if self._uses_native_tooltip(watched) else None
+            return False
         if event_type not in (
             QtCore.QEvent.Polish, QtCore.QEvent.Show, QtCore.QEvent.Resize,
             QtCore.QEvent.Hide, QtCore.QEvent.Close, QtCore.QEvent.Paint,
@@ -51,9 +75,7 @@ class DialogGlassManager(QtCore.QObject):
             return False
 
         if watched.inherits("QTipLabel") and event_type == QtCore.QEvent.Paint:
-            owner = QtWidgets.QApplication.widgetAt(QtGui.QCursor.pos())
-            while owner is not None and owner.objectName() != "NavButton":
-                owner = owner.parentWidget()
+            owner = self._tooltip_owner()
             region = getattr(watched, "_tooltip_native_region", None)
             if owner is None:
                 if region is not None:

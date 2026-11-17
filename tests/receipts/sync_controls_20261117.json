@@ -1,0 +1,114 @@
+{
+  "date_local": "2026-11-17",
+  "baseline": "2f1850384b0baad1dea228e541734f58cc651b64",
+  "status": "installed_targeted_checks_passed_visual_review_unavailable",
+  "changes": [
+    "Content-sized floating toolbar groups; Labels stays with lineage actions; whole groups wrap only at narrow widths.",
+    "Outline caption, rail and fixed numeric value have separate geometry; no change to cell size or lineage.",
+    "Local button metrics prevent global theme padding from clipping Expand controls.",
+    "Colored 20pt semibold native symbols and native glass tooltips throughout synchronized review.",
+    "Shared L, question mark and Command/Ctrl+Z actions across panes, controls and native windows, with normal text entry preserved."
+  ],
+  "checks": {
+    "python_cases_passed": 20,
+    "native_assertions_passed": 25,
+    "layout_widths": [
+      2600,
+      1300,
+      760
+    ],
+    "pane_counts": [
+      2,
+      4
+    ],
+    "themes": "Production dark Fancy; light Minimal control check",
+    "editing": "Lineage picks and division linking, arrow frame navigation, undo selection, geometry, lineage and labels, active drag cancellation and working geometry batches",
+    "tooltip_scope": "Nested controls, overlap with mouse, deleted or hidden owner, native bridge unavailable, unrelated windows",
+    "candidate_runtime": "passed",
+    "candidate_gui": "passed",
+    "installed_runtime": "passed",
+    "installed_gui": "passed"
+  },
+  "root_causes": {
+    "expand": "Production QPushButton padding changed a requested 28px button to 38px inside a 32px header; now local metrics enforce 36px inside 44px.",
+    "labels": "Labels were placed in a hardcoded second row.",
+    "outline": "Moving numeric text was painted below the knob without an independent layout slot.",
+    "icons": "Default palette accent and undersized symbols lacked contrast.",
+    "tooltips": "Native tooltip painting was limited to top navigation owners.",
+    "shortcuts": "Pane and window filters chose different undo entry points and missed native QWindow targets."
+  },
+  "limitations": [
+    "No live desktop pixels inspected: Computer Use access to Cell Universe Studio was not approved.",
+    "Qt tests use real napari models with offscreen rendering, not live GPU interaction. AppKit tests inspect native objects and clipping geometry."
+  ],
+  "test_timing": {
+    "wall_seconds_union": 120.27241802215576,
+    "intervals": [
+      [
+        1794909210.946629,
+        1794909212.10527
+      ],
+      [
+        1794909229.093578,
+        1794909255.541515
+      ],
+      [
+        1794909265.697842,
+        1794909293.108523
+      ],
+      [
+        1794909312.992179,
+        1794909315.001882
+      ],
+      [
+        1794909333.416373,
+        1794909353.565418
+      ],
+      [
+        1794909363.857748,
+        1794909406.954159
+      ]
+    ],
+    "includes": "Initial layout process passed one case then crashed during deferred fixture cleanup; remaining cases passed after explicit DeferredDelete cleanup.",
+    "excludes": "Native probe compilation and package build/install self checks are recorded separately.",
+    "receipts": [
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261117_sync_layout_regressions/layout_tests_receipt.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261117_sync_layout_regressions/remaining_tests_receipt.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261117_sync_review_shortcuts/receipt.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261117_sync_review_shortcuts/receipt_gestures.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_sync_material_validation/native_smoke_timing.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_sync_material_validation/tooltip_tests_timing.json"
+    ]
+  },
+  "native_probe_compile_seconds": 3.194493055343628,
+  "package_mode": "local",
+  "installed_application": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "build": {
+    "start": 1794909478.4337149,
+    "end": 1794909625.14884,
+    "seconds": 146.71512508392334,
+    "exit_code": 0,
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_sync_controls_build.log"
+  },
+  "install": {
+    "start": 1794909653.7127109,
+    "end": 1794909674.556319,
+    "seconds": 20.843608140945435,
+    "exit_code": 0,
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_sync_controls_install.log"
+  },
+  "source_identity": {
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261117_sync_controls_install_35adee5d/install_receipt.json",
+    "install_receipt_sha256": "2bb359e8abcb66bc1ca2e6482e7e9304ca620580b101e52a0b07d73dc77f5694",
+    "installed_python_files_equal": {
+      "editor/synced_review.py": true,
+      "editor/synced_workspace.py": true,
+      "ui/dialog_glass.py": true,
+      "ui/sync_review_chrome.py": true
+    },
+    "signature_verified": true,
+    "candidate_removed": true,
+    "dist_app_count": 1
+  },
+  "cleanup": "Installer removed replaced runnable copies and candidate app after verification; unique source preserved in Build_History and verification evidence retained. No files above 100 MiB under cpp_tmp."
+}
