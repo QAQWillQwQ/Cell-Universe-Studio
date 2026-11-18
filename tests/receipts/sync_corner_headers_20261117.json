@@ -1,0 +1,80 @@
+{
+  "baseline": "d7d1389",
+  "scope": "Compact frame and count chips at outer canvas corners, adaptive native content widths, shared toolbar collision avoidance. Open sidebars reserve shared toolbar and timeline rows; close restores full canvas overlays.",
+  "checks": {
+    "passed": 3,
+    "pane_counts": [
+      2,
+      4
+    ],
+    "window_widths": [
+      2600,
+      1300,
+      760
+    ],
+    "expand_restore": true,
+    "selection_badge": true,
+    "footer_regression": true,
+    "sidebar_left": true,
+    "sidebar_right": true,
+    "both_sidebars": true,
+    "control_panel_toggle": true,
+    "candidate_runtime": "passed",
+    "candidate_gui": "passed",
+    "installed_runtime": "passed",
+    "installed_gui": "passed"
+  },
+  "test_wall_seconds": 85.36328411102295,
+  "test_log": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/sync_corner_headers_20261117/tests.log",
+  "limitations": "Offscreen Qt layout with real napari models; no live GPU scene visually inspected. Native materials unchanged.",
+  "package_status": "installed and verified",
+  "cleanup": "Candidate apps and build caches removed; superseded source archived in Build_History. No cpp_tmp files above100MiB.",
+  "test_intervals": [
+    {
+      "start": 1794967635.7928069,
+      "end": 1794967662.344359,
+      "exit_code": 0
+    },
+    {
+      "start": 1794967801.133137,
+      "end": 1794967821.792128,
+      "exit_code": 1
+    },
+    {
+      "start": 1794967839.852681,
+      "end": 1794967860.205396,
+      "exit_code": 0
+    },
+    {
+      "start": 1794967906.661421,
+      "end": 1794967924.461447,
+      "exit_code": 0
+    }
+  ],
+  "test_timing_notes": "Includes failed assertion after changing coordinate origin from pane to canvas (2 px pane border), then focused affected checks after sidebar requirements.",
+  "build": {
+    "start": 1794967939.060249,
+    "end": 1794968023.340898,
+    "exit_code": 0
+  },
+  "superseded_build": {
+    "start": 1794967690.330606,
+    "end": 1794967773.7753909,
+    "exit_code": 0
+  },
+  "candidate": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/20261117_sync_corner_drawers",
+  "installed_application": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "install": {
+    "start": 1794968115.179729,
+    "end": 1794968136.9024792,
+    "exit_code": 0
+  },
+  "installed_source_matches": {
+    "editor/synced_review.py": true,
+    "editor/synced_workspace.py": true,
+    "ui/sync_review_chrome.py": true
+  },
+  "installed_app_count": 1,
+  "signature_verified": true,
+  "install_receipt": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/\u2394Cell_Universe_Studio_App_Biuld/Build_History/20261117_sync_corner_drawers_install_87701fae/install_receipt.json"
+}

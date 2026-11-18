@@ -140,14 +140,78 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
                 if label.isVisible():
                     assert not label.wordWrap()
                     assert len(label.text()) <= 100, label.text()
-        for pane in window.panes:
+        for index, pane in enumerate(window.panes):
             assert pane.header_widget.parentWidget() is pane
+            chip = pane.header_widget.geometry()
+            canvas_area = bounds_in(pane.editor.viewer_host, pane)
+            assert pane.rect().contains(chip)
+            assert chip.width() < 300
+            if index % 2:
+                assert canvas_area.right() - chip.right() == 10
+            else:
+                assert chip.left() - canvas_area.left() == 10
+            if size[0] == 2600:
+                assert chip.top() - canvas_area.top() == 10
+            assert all(not bounds_in(pane.header_widget, window).intersects(bounds_in(group, window))
+                       for group in window.toolbar_groups)
             canvas = bounds_in(pane.viewer_widget, pane)
             assert pane.header_widget.geometry().intersects(canvas)
             assert canvas.top() < pane.header_widget.geometry().bottom()
             assert pane.header_widget.rect().contains(bounds_in(pane.expand, pane.header_widget))
             assert pane.expand.size() == QtCore.QSize(36, 36)
             assert_material_inside(pane.expand, pane.header_widget)
+
+    window.resize(2600, 1440)
+    case.app.processEvents()
+    pane = window.panes[1]
+    before = pane.header_widget.width()
+    pane.label.setText("Frame 1000 · 1234 cells")
+    pane.selection_badge.setText("2 selected")
+    pane.selection_badge.show()
+    case.app.processEvents()
+    assert pane.header_widget.width() > before
+    assert bounds_in(pane.label, pane.header_widget).right() < bounds_in(pane.selection_badge, pane.header_widget).left()
+    for expanded in (True, False):
+        window.toggle_pane(pane)
+        case.app.processEvents()
+        assert (window._expanded is pane) == expanded
+        assert bounds_in(pane.editor.viewer_host, pane).right() - pane.header_widget.geometry().right() == 10
+        assert pane.header_widget.rect().contains(bounds_in(pane.expand, pane.header_widget))
+        assert all(not bounds_in(pane.header_widget, window).intersects(bounds_in(group, window))
+                   for group in window.toolbar_groups)
+
+    # Sidebar expansion changes the canvas origin inside the pane. The chip
+    # belongs to that canvas, never over Frame input or the sidebar's buttons.
+    for pane in window.panes[:2]:
+        for visible in (True, False):
+            pane.editor.set_control_panel_visible(visible)
+            case.app.processEvents()
+            case.app.processEvents()  # queued shared chrome layout
+            header = bounds_in(pane.header_widget, pane)
+            canvas = bounds_in(pane.editor.viewer_host, pane)
+            assert canvas.contains(header)
+            if visible:
+                assert not header.intersects(bounds_in(pane.editor.control_panel, pane))
+                sidebar = bounds_in(pane.editor.control_panel, window)
+                assert sidebar.top() > window.toolbar_widget.geometry().bottom()
+                assert sidebar.bottom() < window.navigation_widget.geometry().top()
+                toggle = bounds_in(pane.editor.control_panel_toggle_button, window)
+                assert sidebar.contains(toggle)
+            if window.panes.index(pane) % 2:
+                assert canvas.right() - header.right() == 10
+            else:
+                assert header.left() - canvas.left() == 10
+            assert all(not bounds_in(pane.header_widget, window).intersects(bounds_in(group, window))
+                       for group in window.toolbar_groups)
+    for pane in window.panes[:2]:
+        pane.editor.set_control_panel_visible(True)
+    case.app.processEvents()
+    case.app.processEvents()
+    for pane in window.panes[:2]:
+        sidebar = bounds_in(pane.editor.control_panel, window)
+        assert all(not sidebar.intersects(bounds_in(group, window)) for group in window.toolbar_groups)
+        assert not sidebar.intersects(window.navigation_widget.geometry())
+        assert not sidebar.intersects(bounds_in(pane.header_widget, window))
 
 
 @pytest.mark.parametrize("theme,style", (("dark", "fancy"), ("light", "minimal")))

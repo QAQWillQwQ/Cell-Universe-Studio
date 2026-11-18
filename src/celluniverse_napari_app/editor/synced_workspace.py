@@ -97,11 +97,18 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         self._refresh_dataset_display_toggle()
         self._review_refreshing = False
 
+    def set_control_panel_visible(self, visible):
+        super().set_control_panel_visible(visible)
+        review = getattr(self, "_review_window", None)
+        if review is not None and hasattr(review, "navigation_widget"):
+            # Coalesce with the drawer's own Qt layout update.
+            review.toolbar_widget._layout_timer.start(0)
+
     def _position_control_panel_toggle(self):
         super()._position_control_panel_toggle()
         host = getattr(self, "viewer_host", None)
         button = getattr(self, "control_panel_toggle_button", None)
-        if host is not None and button is not None:
+        if host is not None and button is not None and not self._control_panel_visible:
             button.move(button.x(), host.mapTo(self, QtCore.QPoint()).y()
                         + getattr(host, "_top_overlay_inset", 0) + 10)
 

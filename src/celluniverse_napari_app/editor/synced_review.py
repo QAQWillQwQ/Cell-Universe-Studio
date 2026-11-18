@@ -28,7 +28,7 @@ from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY
 from ..ui.native_timeline import NativeTimelineMaterial
 from ..ui.sequence_controls import SequencePlayButton, SequenceStepButton
 from ..ui.sync_review_chrome import (ReviewToolbar, ReviewGlassPanel, ReviewGlassButton, ReviewGlassLabel,
-    ReviewGlassContourSlider, ReviewGlassFrameInput)
+    ReviewGlassContourSlider, ReviewGlassFrameInput, ReviewPaneHeader)
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import NativeGlassRegion, prepare_canvas_overlay
 from ..ui.napari_updates import update_points as _update_review_points
@@ -453,7 +453,7 @@ class ReviewPane(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.header_widget = ReviewGlassPanel(self)
+        self.header_widget = ReviewPaneHeader(self)
         self.header_widget.setObjectName("syncPaneHeader")
         header = QtWidgets.QHBoxLayout(self.header_widget)
         header.setContentsMargins(10, 4, 8, 4)
@@ -542,11 +542,7 @@ class ReviewPane(QtWidgets.QWidget):
         if not hasattr(self, "header_widget"):
             return
         review = self.window()
-        toolbar = getattr(review, "toolbar_widget", None)
-        origin = self.mapTo(review, QtCore.QPoint())
-        top = max(0, toolbar.geometry().bottom() - origin.y() + 1) if toolbar is not None else 0
-        self.header_widget.setGeometry(10, top + 6, max(1, self.width() - 20), 48)
-        self.header_widget.raise_()
+        self.header_widget.place(self, review, 48, self.viewer_widget)
 
     def _position_loading(self):
         if not hasattr(self, "loading_indicator"):
@@ -896,7 +892,7 @@ class EditorReviewPane(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.header_widget = ReviewGlassPanel(self)
+        self.header_widget = ReviewPaneHeader(self)
         self.header_widget.setObjectName("syncPaneHeader")
         header = QtWidgets.QHBoxLayout(self.header_widget)
         header.setContentsMargins(10, 4, 8, 4)
@@ -953,13 +949,11 @@ class EditorReviewPane(QtWidgets.QWidget):
         self._position_header()
 
     def _position_header(self):
+        if not hasattr(self, "editor"):
+            return
         review = self.editor._review_window
-        toolbar = getattr(review, "toolbar_widget", None)
-        origin = self.mapTo(review, QtCore.QPoint())
-        top = max(0, toolbar.geometry().bottom() - origin.y() + 1) if toolbar is not None else 0
-        self.header_widget.setGeometry(10, top + 6, max(1, self.width() - 20), 44)
-        self.header_widget.raise_()
         host = self.editor.viewer_host
+        self.header_widget.place(self, review, 44, host)
         host_top = host.mapTo(self, QtCore.QPoint()).y()
         host.set_top_overlay_inset(max(0, self.header_widget.geometry().bottom() - host_top + 4))
         self.editor._position_control_panel_toggle()
@@ -1522,6 +1516,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.status.setFixedWidth(260 if self.width() >= 1100 else 150)
         height = max(50, self.navigation_widget.sizeHint().height())
         self.navigation_widget.setGeometry(margin, self.height() - height - margin, width, height)
+        drawers_open = any(not pane.isHidden() and hasattr(pane, "editor")
+                           and not pane.editor.control_panel.isHidden() for pane in self.panes)
+        # Open sidebars contain real input controls. Give the shared chrome
+        # its own rows while editing those controls, instead of covering them.
+        top = size.height() + 2 * margin if drawers_open else 0
+        bottom = height + 2 * margin if drawers_open else 0
+        self.layout().setContentsMargins(0, top, 0, bottom)
+        self.layout().activate()
         self.toolbar_widget.raise_()
         self.navigation_widget.raise_()
         for pane in self.panes:
@@ -1834,6 +1836,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         for other in self.panes:
             other.setVisible(other is pane)
             other.expand.setChecked(other is pane)
+        self._position_review_chrome()
 
     def restore_grid(self) -> None:
         self._expanded = None
@@ -1846,6 +1849,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.grid.setSizes(self._split_sizes[0])
             for row, sizes in zip(self.rows, self._split_sizes[1:]):
                 row.setSizes(sizes)
+        self._position_review_chrome()
 
     def escape(self) -> None:
         if self._expanded is not None:

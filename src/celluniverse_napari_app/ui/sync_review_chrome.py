@@ -65,6 +65,58 @@ class ReviewGlassPanel(QtWidgets.QWidget):
         painter.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 16, 16)
 
 
+class ReviewPaneHeader(ReviewGlassPanel):
+    """Content-sized pane chip, anchored away from the shared toolbar."""
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() == QtCore.QEvent.LayoutRequest:
+            self.parentWidget()._position_header()
+        return result
+
+    def place(self, pane, review, height, canvas=None):
+        canvas = canvas or pane
+        area = QtCore.QRect(canvas.mapTo(pane, QtCore.QPoint()), canvas.size())
+        layout = self.layout()
+        margins = layout.contentsMargins()
+        widths = []
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            widget = item.widget()
+            if widget is None or widget.isHidden():
+                continue
+            if index == 0:
+                # Labels paint at 12 pt in AppKit; their Qt size policy is
+                # Ignored so a layout sizeHint alone would discard the title.
+                native = measure_native_button_width(widget, widget.text(), "", 12.)
+                font = QtGui.QFont(widget.font())
+                font.setPointSizeF(12)
+                fallback = QtGui.QFontMetricsF(font).horizontalAdvance(widget.text()) + 16
+                widths.append(math.ceil(max(fallback, native or 0)))
+            else:
+                widths.append(item.sizeHint().width())
+        width = margins.left() + margins.right() + sum(widths) + max(0, len(widths)-1) * layout.spacing()
+        width = min(width, max(1, area.width() - 20))
+        panes = getattr(review, "panes", [])
+        right = pane in panes and panes.index(pane) % 2 == 1
+        x = area.right() - width - 9 if right else area.left() + 10
+        origin = pane.mapTo(review, QtCore.QPoint())
+        rect = QtCore.QRect(x, area.top() + 10, width, height)
+        toolbar = getattr(review, "toolbar_widget", None)
+        if toolbar is not None:
+            obstacles = [QtCore.QRect(group.mapTo(review, QtCore.QPoint()), group.size()).adjusted(-6, -6, 6, 6)
+                         for group in toolbar.groups]
+            # Whole chips move below the toolbar if the outer corner cannot
+            # hold them; no text or expand button is covered by a toolbar.
+            while any(rect.translated(origin).intersects(obstacle) for obstacle in obstacles):
+                bottom = max(obstacle.bottom() for obstacle in obstacles
+                             if rect.translated(origin).intersects(obstacle))
+                rect.moveTop(bottom - origin.y() + 1)
+        self.setGeometry(rect)
+        layout.activate()
+        self.raise_()
+
+
 class ReviewGlassButton(QtWidgets.QPushButton):
     def __init__(self, text, symbol="", parent=None, *, accent="#90ddff"):
         super().__init__(text, parent)
