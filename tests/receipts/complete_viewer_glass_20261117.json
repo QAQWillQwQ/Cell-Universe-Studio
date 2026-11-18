@@ -1,0 +1,154 @@
+{
+  "date_local": "2026-11-17",
+  "baseline": "4432fd7495fb75b6f51d731b8870de7c69eebc83",
+  "status": "installed_targeted_checks_passed_visual_review_unavailable",
+  "scope": "Native text fit and common 3D controls in Cell Initializer and synchronized review.",
+  "changes": [
+    "Measure button width from the same centered AppKit text cell used to paint it; variable complete titles, no ellipsis.",
+    "Shared 3D buttons use native NSGlassEffectView and SF Symbols, with existing commands and active states retained.",
+    "Thin glass splitter keeps Qt resize gestures; native depth order stays divider, floating backdrop, controls.",
+    "Remove styled Qt tooltip backing before paint and after repolish; restore opaque fallback if native material fails.",
+    "Reserve real layout width for footer status and fixed labels, preventing timeline overlap."
+  ],
+  "root_causes": {
+    "button_truncation": "Qt width estimate omitted actual centered NSTextField cell inset; the native Link region requires84pt at13pt font plus2pt Qt outer inset.",
+    "tooltip_black": "Qt stylesheet background is painted before Paint event delivery; consuming tooltip Paint alone did not remove that background.",
+    "footer_overlap": "QSizePolicy.Ignored assigned the fixed260px status widget a0px layout slot when a stretching timeline followed it."
+  },
+  "checks": {
+    "python_cases_passed": 8,
+    "native_checks_passed": 37,
+    "native_button_fit_combinations": 20,
+    "button_titles": [
+      "Link",
+      "Clear",
+      "Undo",
+      "Earlier",
+      "Detach",
+      "Labels",
+      "Save",
+      "Editor",
+      "Display on lineage tree",
+      "Very long action label with complete text"
+    ],
+    "native_font_sizes": [
+      13,
+      17
+    ],
+    "shared_button_variants": 11,
+    "layout_widths": [
+      2600,
+      1300,
+      760
+    ],
+    "geometry": "Actual status layout slot equals widget bounds; native rail and handle do not overlap text after resize and hide/show. Horizontal and vertical splitters preserve actual mouse resize.",
+    "tooltip_pixels": "Actual production-themed QTipLabel leaves transparent Qt backing pixels and restores opaque fallback.",
+    "tooltip_text": "Compact392x44 tooltip retains the complete long sentence in two lines,303.81x32 within378x34 native text area.",
+    "candidate_runtime": "passed",
+    "candidate_gui": "passed",
+    "installed_runtime": "passed",
+    "installed_gui": "passed"
+  },
+  "limitations": [
+    "Computer Use access to Studio was not approved; no live microscopy GPU scene visually inspected.",
+    "Qt tests run offscreen with real napari models and actual QTipLabel; native tests inspect AppKit materials, font cells, wrapping, and stacking."
+  ],
+  "test_timing": {
+    "wall_seconds_union": 24.355790615081787,
+    "intervals": [
+      [
+        1794965698.223967,
+        1794965699.133028
+      ],
+      [
+        1794965726.8770409,
+        1794965727.291824
+      ],
+      [
+        1794965771.9534621,
+        1794965772.422317
+      ],
+      [
+        1794965798.130955,
+        1794965809.1100879
+      ],
+      [
+        1794965880.1837912,
+        1794965888.34325
+      ],
+      [
+        1794965958.182936,
+        1794965958.604699
+      ],
+      [
+        1794965975.991046,
+        1794965976.309644
+      ],
+      [
+        1794965992.719727,
+        1794965993.04933
+      ],
+      [
+        1794966001.065375,
+        1794966002.12298
+      ],
+      [
+        1794966097.211353,
+        1794966098.037241
+      ],
+      [
+        1794966130.307971,
+        1794966130.7790139
+      ]
+    ],
+    "receipts": [
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261117_sync_glass_text_regressions/receipt.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261117_shared_viewer_native_glass/receipt.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261117_shared_viewer_native_glass/receipt_remaining.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261117_shared_viewer_native_glass/receipt_tooltip_final.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/20261117_shared_viewer_native_glass/receipt_tooltip_verified.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_native_content_validation/smoke_timing.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_native_content_validation/smoke_final_timing.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_native_content_validation/smoke_aligned_timing.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_native_content_validation/smoke_stacking_timing.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_native_content_validation/smoke_tooltip_fit_timing.json",
+      "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_native_content_validation/smoke_tooltip_compact_timing.json"
+    ],
+    "includes": "Debug failures while identifying native centered-cell padding, fallback palette transparency and tooltip fixture lifecycle; only affected checks rerun.",
+    "excludes": "Native smoke compilation and package build/install self-check time are recorded separately."
+  },
+  "native_probe_compile_seconds": 9.374252080917358,
+  "package_mode": "local",
+  "installed_application": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "build": {
+    "start": 1794966162.125993,
+    "end": 1794966229.680249,
+    "seconds": 67.55425596237183,
+    "exit_code": 0,
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_complete_viewer_glass_build.log"
+  },
+  "install": {
+    "start": 1794966300.209522,
+    "end": 1794966320.586367,
+    "seconds": 20.376844882965088,
+    "exit_code": 0,
+    "log": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261117_complete_viewer_glass_install.log"
+  },
+  "source_identity": {
+    "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261117_complete_viewer_glass_install_25e2dd1e/install_receipt.json",
+    "install_receipt_sha256": "996387dbc534692bdfccb483a0801ef7541ee4d4c76e9c65557d4b3a08720147",
+    "installed_python_files_equal": {
+      "editor/initial_state_tool.py": true,
+      "editor/synced_review.py": true,
+      "ui/cell_view_tools.py": true,
+      "ui/dialog_glass.py": true,
+      "ui/native_glass.py": true,
+      "ui/sync_review_chrome.py": true,
+      "ui/viewer_controls.py": true
+    },
+    "signature_verified": true,
+    "candidate_removed": true,
+    "dist_app_count": 1
+  },
+  "cleanup": "Installer removed replaced runnable copies and candidate app after verification; unique source preserved in Build_History and verification evidence retained. No files above100MiB under cpp_tmp."
+}

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .liquid_glass import paint_glass_tool_button
+from .viewer_controls import ViewerGlassToolButton
 
 
-class CellViewButton(QtWidgets.QToolButton):
+class CellViewButton(ViewerGlassToolButton):
     def __init__(self, kind, parent=None):
         super().__init__(parent)
         self.kind = kind
@@ -17,8 +17,12 @@ class CellViewButton(QtWidgets.QToolButton):
         self.setProperty("toolAccent", "#67E8F9" if kind == "history" else "#FDE68A")
 
     def paintEvent(self, event):
+        symbol = ("number" if self.kind == "numbers" else "square.3.layers.3d" if self.history_mode == 2
+                  else "point.topleft.down.to.point.bottomright.curvepath")
+        if self._native(symbol):
+            return
         painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, painter)
+        self._paint_plain_plate(painter)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         color = QtGui.QColor(self.property("toolAccent"))
         if not self.isEnabled():

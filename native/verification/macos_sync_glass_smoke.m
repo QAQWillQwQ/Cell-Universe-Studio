@@ -16,7 +16,8 @@ int main(int argc, const char **argv) {
         void *(*create)(void *) = dlsym(library, "CGSCreateGlassRegion");
         int (*update)(void *, double, double, double, double, const char *) = dlsym(library, "CGSUpdateGlassRegion");
         void (*remove)(void *) = dlsym(library, "CGSRemoveGlassRegion");
-        check(create && update && remove, "region ABI exports present");
+        double (*buttonWidth)(const char *, const char *, double) = dlsym(library, "CGSMeasureGlassButtonWidth");
+        check(create && update && remove && buttonWidth, "region and native text measurement ABI exports present");
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 420)
@@ -75,6 +76,35 @@ int main(int argc, const char **argv) {
             NSContainsRect(button.bounds, actionSymbol.frame) && NSContainsRect(button.bounds, actionLabel.frame) &&
             NSMaxX(actionSymbol.frame) < NSMinX(actionLabel.frame),
             "requested button font fits without clipping or overlapping its symbol");
+        NSArray<NSString *> *titles = @[@"Link", @"Clear", @"Undo", @"Earlier", @"Detach", @"Labels", @"Save", @"Editor",
+            @"Display on lineage tree", @"Very long action label with complete text"];
+        for (NSNumber *size in @[@13., @17.]) {
+            double fontSize = size.doubleValue;
+            double previous = 0.;
+            for (NSString *title in titles) {
+                double required = buttonWidth(title.UTF8String, "link", fontSize);
+                NSDictionary *config = @{@"visible":@YES, @"dark":@YES, @"role":@"sync_button",
+                    @"text":title, @"symbol":@"link", @"fontSize":size};
+                NSData *json = [NSJSONSerialization dataWithJSONObject:config options:0 error:nil];
+                NSString *raw = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+                update(buttonPointer, 30, 30, required, 40, raw.UTF8String);
+                CGFloat actualCellWidth = actionLabel.cell.cellSize.width;
+                CGFloat glyphWidth = [title sizeWithAttributes:@{NSFontAttributeName:actionLabel.font}].width;
+                NSRect textRect = [actionLabel.cell titleRectForBounds:actionLabel.bounds];
+                if (required <= 0. || actionLabel.lineBreakMode != NSLineBreakByClipping ||
+                    NSWidth(actionLabel.frame) < ceil(actualCellWidth) || NSWidth(textRect) < glyphWidth ||
+                    ![actionLabel.stringValue isEqualToString:title]) {
+                    fprintf(stderr, "text-fit %s font %.0f region %.2f cell %.2f text %.2f glyph %.2f\n",
+                        title.UTF8String, fontSize, required, actualCellWidth, NSWidth(textRect), glyphWidth);
+                    check(NO, "complete native button title fits at measured width");
+                }
+                previous = required;
+            }
+            check(previous > buttonWidth("Link", "link", fontSize) + 100.,
+                "long native labels expand their button instead of truncating or using equal widths");
+        }
+        check(buttonWidth("", "arrow.up.left.and.arrow.down.right", 13.) == 36. &&
+            buttonWidth(NULL, "link", 13.) == 0., "icon-only and invalid text measurement is bounded");
         check(toolbar.superview.subviews.firstObject == toolbar,
             "late background stays below all buttons and labels");
         check(label.subviews.firstObject.hidden &&
@@ -89,6 +119,60 @@ int main(int argc, const char **argv) {
         check(canvas.superview == root && canvas.subviews.count == 0 &&
             [cell animationForKey:@"motion"] != nil,
             "animated canvas hierarchy and motion remain untouched");
+        void *viewerPointer = create((__bridge void *)root);
+        NSView *viewer = (__bridge NSView *)viewerPointer;
+        update(viewerPointer, 320, 100, 30, 30,
+            "{\"visible\":true,\"dark\":true,\"role\":\"viewer_button\",\"symbol\":\"globe\",\"red\":0.2,\"green\":0.8,\"blue\":0.9,\"active\":true}");
+        NSGlassEffectView *viewerGlass = (id)viewer.subviews.firstObject;
+        NSImageView *viewerSymbol = (id)viewer.subviews[1];
+        check([viewerGlass isKindOfClass:NSGlassEffectView.class] && !viewerGlass.hidden &&
+            viewerGlass.style == NSGlassEffectViewStyleClear && viewerSymbol.image != nil &&
+            viewerSymbol.image.isTemplate && NSWidth(viewerSymbol.frame) == 20. &&
+            NSContainsRect(viewer.bounds, viewerSymbol.frame) &&
+            [viewer hitTest:NSMakePoint(15, 15)] == nil,
+            "shared viewer buttons use clear native glass and fitting pointer-transparent symbols");
+        for (NSString *name in @[@"chevron.left", @"chevron.right", @"plus", @"globe", @"eye.slash",
+                 @"magnifyingglass", @"number", @"arrow.triangle.branch", @"wrench.and.screwdriver",
+                 @"arrow.up.left.and.arrow.down.right", @"arrow.down.right.and.arrow.up.left",
+                 @"square.3.layers.3d", @"point.topleft.down.to.point.bottomright.curvepath",
+                 @"rectangle", @"chevron.up", @"chevron.down"]) {
+            if ([NSImage imageWithSystemSymbolName:name accessibilityDescription:nil] == nil) {
+                fprintf(stderr, "missing viewer symbol %s\n", name.UTF8String);
+                check(NO, "shared viewer symbol exists");
+            }
+        }
+        check(YES, "all shared viewer control symbols exist in the native symbol catalog");
+        void *splitterPointer = create((__bridge void *)root);
+        NSView *splitter = (__bridge NSView *)splitterPointer;
+        update(splitterPointer, 308, 10, 8, 390,
+            "{\"visible\":true,\"dark\":true,\"role\":\"sync_splitter\",\"hovered\":true,\"red\":0.5,\"green\":0.8,\"blue\":1.0}");
+        NSGlassEffectView *splitterGlass = (id)splitter.subviews.firstObject;
+        check([splitterGlass isKindOfClass:NSGlassEffectView.class] && !splitterGlass.hidden &&
+            splitterGlass.style == NSGlassEffectViewStyleClear && fabs(splitterGlass.cornerRadius - 4.) < .01 &&
+            splitter.subviews[1].hidden && splitter.subviews[2].hidden &&
+            [splitter hitTest:NSMakePoint(4, 40)] == nil && !splitter.acceptsFirstResponder,
+            "splitter uses a real narrow glass capsule without stealing resize gestures");
+        for (BOOL reverse = NO; ; reverse = YES) {
+            const char *toolbarConfig = "{\"visible\":true,\"dark\":true,\"role\":\"sync_toolbar\"}";
+            const char *splitterConfig = "{\"visible\":true,\"dark\":true,\"role\":\"sync_splitter\"}";
+            if (!reverse) update(toolbarPointer, 16, 18, 608, 62, toolbarConfig);
+            update(splitterPointer, 308, 10, 8, 390, splitterConfig);
+            if (reverse) update(toolbarPointer, 16, 18, 608, 62, toolbarConfig);
+            NSArray *stack = toolbar.superview.subviews;
+            NSUInteger splitterIndex = [stack indexOfObjectIdenticalTo:splitter];
+            NSUInteger toolbarIndex = [stack indexOfObjectIdenticalTo:toolbar];
+            check(splitterIndex < toolbarIndex && toolbarIndex < [stack indexOfObjectIdenticalTo:button] &&
+                toolbarIndex < [stack indexOfObjectIdenticalTo:viewer],
+                reverse ? "reversed painting keeps divider below backgrounds and controls"
+                        : "late divider stays below floating backgrounds and controls");
+            if (reverse) break;
+        }
+        update(splitterPointer, 10, 200, 620, 8,
+            "{\"visible\":true,\"dark\":false,\"role\":\"sync_splitter\",\"pressed\":true}");
+        check(fabs(splitterGlass.cornerRadius - 4.) < .01 &&
+            NSEqualSizes(splitterGlass.bounds.size, NSMakeSize(620, 8)),
+            "horizontal splitter reuses the same glass geometry");
+        remove(viewerPointer); remove(splitterPointer);
         update(buttonPointer, 30, 30, 36, 36,
             "{\"visible\":true,\"dark\":false,\"role\":\"sync_button\",\"text\":\"\",\"symbol\":\"arrow.up.left.and.arrow.down.right\",\"red\":0.2,\"green\":0.8,\"blue\":0.6,\"clip\":[0,0,36,36]}");
         symbolInk = [actionSymbol.contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -110,6 +194,35 @@ int main(int argc, const char **argv) {
             NSContainsRect(tooltip.bounds, tooltip.subviews[2].frame) &&
             [tooltip hitTest:NSMakePoint(12, 12)] == nil,
             "tooltip uses native glass and readable text without intercepting the pointer");
+        NSArray *tooltipCases = @[
+            @[@"Synchronized views", @184., @50.],
+            @[@"Single click: synchronized views. Double click: independent window.", @551., @50.],
+            @[@"Single click: synchronized views. Double click: independent window.", @392., @44.]
+        ];
+        for (NSArray *test in tooltipCases) {
+            NSString *title = test[0];
+            double tooltipWidth = [test[1] doubleValue];
+            double tooltipHeight = [test[2] doubleValue];
+            NSDictionary *config = @{@"visible":@YES, @"dark":@YES, @"role":@"tooltip", @"text":title};
+            NSData *json = [NSJSONSerialization dataWithJSONObject:config options:0 error:nil];
+            NSString *raw = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+            update(tooltipPointer, 200, 100, tooltipWidth, tooltipHeight, raw.UTF8String);
+            NSTextField *tooltipLabel = (id)tooltip.subviews[2];
+            NSSize needed = [tooltipLabel.cell cellSizeForBounds:
+                NSMakeRect(0., 0., NSWidth(tooltipLabel.bounds), CGFLOAT_MAX)];
+            NSRect textRect = [tooltipLabel.cell titleRectForBounds:tooltipLabel.bounds];
+            NSRect glyphBounds = [tooltipLabel.attributedStringValue boundingRectWithSize:
+                NSMakeSize(NSWidth(textRect), CGFLOAT_MAX)
+                options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading];
+            printf("tooltip-fit %s region %.0fx%.0f label %.0fx%.0f cell %.2fx%.2f glyph height %.2f\n",
+                title.UTF8String, tooltipWidth, tooltipHeight, NSWidth(tooltipLabel.bounds), NSHeight(tooltipLabel.bounds),
+                needed.width, needed.height, NSHeight(glyphBounds));
+            check(tooltipLabel.font.pointSize == 13. && !tooltipLabel.usesSingleLineMode &&
+                tooltipLabel.lineBreakMode == NSLineBreakByWordWrapping &&
+                needed.height <= NSHeight(tooltipLabel.bounds) && NSHeight(glyphBounds) <= NSHeight(textRect) &&
+                [tooltipLabel.stringValue isEqualToString:title],
+                "real Qt tooltip allocation fits complete native text without clipping");
+        }
         remove(tooltipPointer);
         NSView *plane = toolbar.superview;
         NSUInteger count = plane.subviews.count;

@@ -6,8 +6,80 @@ from __future__ import annotations
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .liquid_glass import paint_glass_tool_button
+from .native_glass import NativeGlassRegion
 from .visual_style import fancy_effects_enabled
+
+
+class ViewerGlassToolButton(QtWidgets.QToolButton):
+    """Shared canvas control: AppKit draws material, Qt retains every action."""
+
+    def __init__(self, parent=None, *, symbol="", accent="#c5e8ff"):
+        super().__init__(parent)
+        self._glass_symbol = symbol
+        self._glass_accent = accent
+        self._material = NativeGlassRegion(self, role="viewer_button")
+        self.setProperty("nativeGlassTooltips", True)
+        self.setAttribute(QtCore.Qt.WA_Hover)
+        self.setAutoFillBackground(False)
+        # Opaque application-wide QToolButton backgrounds must not sit below
+        # a native region, where AppKit would otherwise refract a black square.
+        self.setStyleSheet("QToolButton { background: transparent; border: 0; padding: 0; min-width: 0; min-height: 0; }")
+        self.pressed.connect(self.update)
+        self.released.connect(self.update)
+        self.toggled.connect(self.update)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+    def _native(self, symbol=None, *, active=None):
+        if symbol is None:
+            symbol = self._glass_symbol or {
+                QtCore.Qt.LeftArrow: "chevron.left", QtCore.Qt.RightArrow: "chevron.right",
+                QtCore.Qt.UpArrow: "chevron.up", QtCore.Qt.DownArrow: "chevron.down",
+            }.get(self.arrowType(), "plus" if self.text() == "+" else "")
+        return self._material.update(
+            QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), symbol=symbol,
+            color=QtGui.QColor(self.property("toolAccent") or self._glass_accent),
+            active=self.isChecked() if active is None else active,
+            hovered=self.underMouse() or self.hasFocus(), pressed=self.isDown(),
+        )
+
+    def _paint_plain_plate(self, painter):
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setPen(self.palette().color(QtGui.QPalette.Mid))
+        role = QtGui.QPalette.Highlight if self.isChecked() or self.isDown() else QtGui.QPalette.Button
+        # The transparent local stylesheet changes this widget's Button brush;
+        # the application palette retains the intended opaque plain fallback.
+        painter.setBrush(QtWidgets.QApplication.palette().color(role))
+        painter.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), 7, 7)
+
+    def paintEvent(self, event):
+        if self._native():
+            return
+        painter = QtGui.QPainter(self)
+        self._paint_plain_plate(painter)
+        group = QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled
+        painter.setPen(self.palette().color(group, QtGui.QPalette.ButtonText))
+        if not self.icon().isNull():
+            size = self.iconSize().boundedTo(self.size() - QtCore.QSize(8, 8))
+            bounds = QtCore.QRect(QtCore.QPoint(), size)
+            bounds.moveCenter(self.rect().center())
+            self.icon().paint(painter, bounds, QtCore.Qt.AlignCenter,
+                              QtGui.QIcon.Normal if self.isEnabled() else QtGui.QIcon.Disabled)
+        elif self.arrowType() != QtCore.Qt.NoArrow:
+            painter.setPen(QtGui.QPen(painter.pen().color(), 1.8, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+            painter.translate(QtCore.QPointF(self.rect().center()))
+            painter.rotate({QtCore.Qt.RightArrow: 0, QtCore.Qt.DownArrow: 90,
+                            QtCore.Qt.LeftArrow: 180, QtCore.Qt.UpArrow: 270}[self.arrowType()])
+            painter.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(-2, -4), QtCore.QPointF(2, 0), QtCore.QPointF(-2, 4)]))
+        else:
+            painter.setFont(self.font())
+            painter.drawText(self.rect(), QtCore.Qt.AlignCenter, self.text())
 
 
 class GuardedHorizontalRow(QtWidgets.QWidget):
@@ -108,7 +180,7 @@ class CollapsibleSection(QtWidgets.QFrame):
         self.title_label.setObjectName("SectionTitle")
         header_layout.addWidget(self.title_label, 1)
 
-        self.toggle_button = QtWidgets.QToolButton(self.header)
+        self.toggle_button = ViewerGlassToolButton(self.header)
         self.toggle_button.setObjectName("SectionToggleButton")
         self.toggle_button.setFixedSize(24, 24)
         self.toggle_button.setAutoRaise(True)
@@ -237,6 +309,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setProperty("nativeGlassTooltips", True)
         self._corner_widgets: list[QtWidgets.QWidget] = []
         self._center_overlay_widget: QtWidgets.QWidget | None = None
         self._top_right_panel_widget: QtWidgets.QWidget | None = None
@@ -416,16 +489,14 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self.resized.emit()
 
 
-class DimensionModeToolButton(QtWidgets.QToolButton):
+class DimensionModeToolButton(ViewerGlassToolButton):
     """Studio 2D and 3D switch with a small stacked-slice icon."""
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        # Glass plate instead of the stylesheet rectangle. These float
-        # over the 3D canvas, where a flat chip reads as pasted on.
-        glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
-        glass_painter.end()
+        if self._native("square.3.layers.3d" if self.isChecked() else "rectangle"):
+            return
         painter = QtGui.QPainter(self)
+        self._paint_plain_plate(painter)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
         color = self.palette().color(QtGui.QPalette.ButtonText)
         color.setAlpha(225 if self.isChecked() else 165)
@@ -450,7 +521,7 @@ class DimensionModeToolButton(QtWidgets.QToolButton):
                 QtCore.QPointF(center.x() + 4.0, center.y()),
             )
 
-class FullscreenToolButton(QtWidgets.QToolButton):
+class FullscreenToolButton(ViewerGlassToolButton):
     """Draw a high contrast full screen icon that follows the active palette."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
@@ -465,12 +536,10 @@ class FullscreenToolButton(QtWidgets.QToolButton):
         return self._exit_mode
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        # Glass plate instead of the stylesheet rectangle. These float
-        # over the 3D canvas, where a flat chip reads as pasted on.
-        glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
-        glass_painter.end()
+        if self._native("arrow.down.right.and.arrow.up.left" if self._exit_mode else "arrow.up.left.and.arrow.down.right"):
+            return
         painter = QtGui.QPainter(self)
+        self._paint_plain_plate(painter)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
         color = (QtGui.QColor(self.property("toolAccent") or "#34D399")
                  if fancy_effects_enabled() else self.palette().color(QtGui.QPalette.ButtonText))
@@ -502,16 +571,14 @@ class FullscreenToolButton(QtWidgets.QToolButton):
             painter.drawPath(path)
 
 
-class CameraViewToolButton(QtWidgets.QToolButton):
+class CameraViewToolButton(ViewerGlassToolButton):
     """Draw a 3D ellipsoid with an orbit arrow for camera rotation mode."""
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        # Glass plate instead of the stylesheet rectangle. These float
-        # over the 3D canvas, where a flat chip reads as pasted on.
-        glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
-        glass_painter.end()
+        if self._native("globe"):
+            return
         painter = QtGui.QPainter(self)
+        self._paint_plain_plate(painter)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
 
         enabled = self.isEnabled()
@@ -552,16 +619,14 @@ class CameraViewToolButton(QtWidgets.QToolButton):
         painter.drawPath(arrow)
 
 
-class NapariToolsButton(QtWidgets.QToolButton):
+class NapariToolsButton(ViewerGlassToolButton):
     """Draw a compact wrench for the optional native napari panels."""
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        # Glass plate instead of the stylesheet rectangle. These float
-        # over the 3D canvas, where a flat chip reads as pasted on.
-        glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
-        glass_painter.end()
+        if self._native("wrench.and.screwdriver"):
+            return
         painter = QtGui.QPainter(self)
+        self._paint_plain_plate(painter)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
 
         color = (QtGui.QColor(self.property("toolAccent") or "#FBBF24")
@@ -596,14 +661,16 @@ class NapariToolsButton(QtWidgets.QToolButton):
         painter.restore()
 
 
-class DiagnosticModeToolButton(QtWidgets.QToolButton):
+class DiagnosticModeToolButton(ViewerGlassToolButton):
     """Overlay toggle for diagnostic mode, drawn as a magnifier with a dot."""
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         del event
+        if self._native("magnifyingglass"):
+            return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        paint_glass_tool_button(self, painter)
+        self._paint_plain_plate(painter)
         # Keep this tool's orange identity visible while the active fill makes
         # its state easy to spot at a glance.
         on = self.isChecked() and self.isEnabled()
@@ -649,7 +716,7 @@ class DiagnosticModeToolButton(QtWidgets.QToolButton):
         painter.drawEllipse(center, 1.9, 1.9)
 
 
-class OverlayVisibilityButton(QtWidgets.QToolButton):
+class OverlayVisibilityButton(ViewerGlassToolButton):
     """Draw a compact icon for comparing the image with its cell overlays."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
@@ -661,12 +728,10 @@ class OverlayVisibilityButton(QtWidgets.QToolButton):
         self.update()
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        # Glass plate instead of the stylesheet rectangle. These float
-        # over the 3D canvas, where a flat chip reads as pasted on.
-        glass_painter = QtGui.QPainter(self)
-        paint_glass_tool_button(self, glass_painter)
-        glass_painter.end()
+        if self._native("eye.slash", active=bool(self._observation_mode)):
+            return
         painter = QtGui.QPainter(self)
+        self._paint_plain_plate(painter)
         painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
         color = (QtGui.QColor(self.property("toolAccent") or "#A78BFA")
                  if fancy_effects_enabled() else self.palette().color(QtGui.QPalette.ButtonText))
@@ -682,7 +747,7 @@ class OverlayVisibilityButton(QtWidgets.QToolButton):
                          QtCore.QPointF(center.x() + 8.5, center.y() - 8.0))
 
 
-class NewViewerToolButton(QtWidgets.QToolButton):
+class NewViewerToolButton(ViewerGlassToolButton):
     """Single-click choices for synchronized or independent 3D workspaces."""
 
     doubleClicked = QtCore.pyqtSignal()

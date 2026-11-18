@@ -1,7 +1,9 @@
 """Floating review controls: AppKit material, ordinary Qt input ownership."""
+import math
+
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .native_glass import NativeGlassRegion
+from .native_glass import NativeGlassRegion, measure_native_button_width
 from .frame_number_input import FrameNumberInput
 from .value_controls import MeasuredIntegerSlider
 
@@ -86,11 +88,20 @@ class ReviewGlassButton(QtWidgets.QPushButton):
         self.toggled.connect(self.update)
 
     def sizeHint(self):
-        width = self.fontMetrics().horizontalAdvance(self.text())
-        return QtCore.QSize(int(width * 1.15) + (48 if self.symbol else 28), 40)
+        native_width = measure_native_button_width(self, self.text(), self.symbol, 13.)
+        if native_width is not None:
+            width = math.ceil(native_width) + 2  # One point paint inset per side.
+        else:
+            width = math.ceil(QtGui.QFontMetricsF(self.font()).horizontalAdvance(self.text())) + (48 if self.symbol else 28)
+        return QtCore.QSize(max(40, width), 40)
 
     def minimumSizeHint(self):
         return self.sizeHint()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QtCore.QEvent.FontChange, QtCore.QEvent.StyleChange):
+            self.updateGeometry()
 
     def enterEvent(self, event):
         super().enterEvent(event)

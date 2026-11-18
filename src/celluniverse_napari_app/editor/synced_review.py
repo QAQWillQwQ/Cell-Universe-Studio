@@ -30,7 +30,7 @@ from ..ui.sequence_controls import SequencePlayButton, SequenceStepButton
 from ..ui.sync_review_chrome import (ReviewToolbar, ReviewGlassPanel, ReviewGlassButton, ReviewGlassLabel,
     ReviewGlassContourSlider, ReviewGlassFrameInput)
 from ..ui.loading_indicators import LoadingIndicator
-from ..ui.native_glass import prepare_canvas_overlay
+from ..ui.native_glass import NativeGlassRegion, prepare_canvas_overlay
 from ..ui.napari_updates import update_points as _update_review_points
 from ..runtime.runtime_diagnostics import record_event
 
@@ -906,6 +906,7 @@ class EditorReviewPane(QtWidgets.QWidget):
         header.addWidget(self.label, 1)
         self.selection_badge = ReviewGlassLabel(parent=self.header_widget)
         self.selection_badge.setFixedWidth(132)
+        self.selection_badge.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Preferred)
         self.selection_badge.setTextFormat(QtCore.Qt.PlainText)
         self.selection_badge.setToolTip("Selected cells")
         self.selection_badge.hide()
@@ -1211,11 +1212,43 @@ class EditorReviewPane(QtWidgets.QWidget):
 
 
 class _SplitHandle(QtWidgets.QSplitterHandle):
+    def __init__(self, orientation, parent):
+        super().__init__(orientation, parent)
+        self._material = NativeGlassRegion(self, role="sync_splitter")
+        self._pressed = False
+        self.setAttribute(QtCore.Qt.WA_Hover)
+        self.setAutoFillBackground(False)
+        self.setToolTip("Resize views")
+        self.setAccessibleName("Resize views")
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+    def mousePressEvent(self, event):
+        self._pressed = event.button() == QtCore.Qt.LeftButton
+        super().mousePressEvent(event)
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+        self._pressed = False
+        super().mouseReleaseEvent(event)
+        self.update()
+
     def paintEvent(self, event) -> None:
-        super().paintEvent(event)
+        bounds = QtCore.QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        if self._material.update(bounds, hovered=self.underMouse(), pressed=self._pressed):
+            return
         painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(215, 224, 244))
+        painter.setBrush(self.palette().color(QtGui.QPalette.Mid))
+        painter.drawRoundedRect(bounds, 4, 4)
+        painter.setBrush(self.palette().color(QtGui.QPalette.WindowText))
         for offset in (-12, -6, 0, 6, 12):
             center = QtCore.QPointF(self.width() / 2, self.height() / 2)
             if self.orientation() == QtCore.Qt.Horizontal:
@@ -1289,8 +1322,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.setMinimumSize(760, 520)
         self.setProperty("nativeGlassTooltips", True)
         self.setStyleSheet("SynchronizedReviewWindow {background: palette(window); color: palette(window-text);}"
-                           "_ReviewSplitter::handle {background: palette(mid);}"
-                           "_ReviewSplitter::handle:hover {background: palette(highlight);}")
+                           "_ReviewSplitter::handle {background: transparent; border: none;}")
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -1358,6 +1390,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         outline_layout.setSpacing(10)
         self.outline_title = ReviewGlassLabel("Outline")
         self.outline_title.setFixedWidth(54)
+        self.outline_title.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Preferred)
         self.outline_title.setToolTip("Ellipsoid outline thickness")
         outline_layout.addWidget(self.outline_title)
         self.shell_width_slider = ReviewGlassContourSlider(
@@ -1371,19 +1404,20 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         outline_layout.addWidget(self.shell_width_slider)
         self.outline_value = ReviewGlassLabel(f"{self.shell_width_slider.value() / 100:.2f}")
         self.outline_value.setFixedWidth(36)
+        self.outline_value.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Preferred)
         self.shell_width_slider.valueChanged.connect(lambda value: self.outline_value.setText(f"{value / 100:.2f}"))
         outline_layout.addWidget(self.outline_value)
         self.status = ReviewGlassLabel("No selection")
         self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
         self.grid.setChildrenCollapsible(False)
-        self.grid.setHandleWidth(7)
+        self.grid.setHandleWidth(12)
         self.rows = []
         self.panes = []
         geometry_cache = ReviewGeometryCache()
         for row_number in range(pane_count // 2):
             row = _ReviewSplitter(QtCore.Qt.Horizontal, self.grid)
             row.setChildrenCollapsible(False)
-            row.setHandleWidth(7)
+            row.setHandleWidth(12)
             self.rows.append(row)
             row.splitterMoved.connect(lambda position, index, source=row: self._align_columns(source))
             for _ in range(2):
@@ -1438,6 +1472,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         for control in (self.previous_button, self.play_button, self.next_button, self.frame_input):
             navigation.addWidget(control)
         self.status.setFixedWidth(260)
+        self.status.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Preferred)
         navigation.addWidget(self.status)
         navigation.addWidget(self.timeline, 1)
         self._position_review_chrome()

@@ -2755,6 +2755,7 @@ from ..ui.viewer_controls import (
     CollapsibleSection,
     PanelHeightResizeHandle,
     ViewerHostFrame,
+    ViewerGlassToolButton,
     DimensionModeToolButton,
     FullscreenToolButton,
     CameraViewToolButton,
@@ -4961,7 +4962,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         controls_title = QtWidgets.QLabel("Controls", controls_header)
         controls_title.setObjectName("ControlsTitle")
         controls_header_layout.addWidget(controls_title, 1)
-        self.sections_toggle_button = QtWidgets.QToolButton(controls_header)
+        self.sections_toggle_button = ViewerGlassToolButton(controls_header)
         self.sections_toggle_button.setObjectName("AllSectionsToggleButton")
         self.sections_toggle_button.setFixedSize(26, 26)
         self.sections_toggle_button.setAutoRaise(True)
@@ -4987,7 +4988,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         control_panel_layout.addWidget(self.controls_scroll, 1)
         main.addWidget(self.control_panel, 0)
 
-        self.control_panel_toggle_button = QtWidgets.QToolButton(self)
+        self.control_panel_toggle_button = ViewerGlassToolButton(self)
         self.control_panel_toggle_button.setObjectName("ControlPanelToggleButton")
         self.control_panel_toggle_button.setArrowType(QtCore.Qt.LeftArrow)
         self.control_panel_toggle_button.setToolTip("Hide controls")
@@ -6073,7 +6074,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host_layout.addWidget(self.workspace_empty_page, 1)
         self._refresh_recent_tiff_panel()
 
-        self.voxel_display_toggle_button = QtWidgets.QToolButton(self.viewer_host)
+        self.voxel_display_toggle_button = ViewerGlassToolButton(self.viewer_host)
         self.voxel_display_toggle_button.setObjectName("VoxelDisplayToggleButton")
         self.voxel_display_toggle_button.setFixedSize(30, 30)
         self.voxel_display_toggle_button.setCheckable(True)
@@ -6384,7 +6385,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_fullscreen_button.setAccessibleName("Full screen 3D view")
         self.workspace_fullscreen_button.setProperty("toolAccent", "#34D399")
         self.workspace_fullscreen_button.clicked.connect(self.toggle_workspace_fullscreen)
-        self.lineage_tree_button = QtWidgets.QToolButton(self.viewer_host)
+        self.lineage_tree_button = ViewerGlassToolButton(self.viewer_host, symbol="arrow.triangle.branch")
         from .lineage_tree import lineage_icon
         self.lineage_tree_button.setIcon(lineage_icon())
         self.lineage_tree_button.setIconSize(QtCore.QSize(22, 22))
@@ -6408,7 +6409,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_new_viewer_button.doubleClicked.connect(self.newViewerRequested.emit)
         from ..ui.cell_view_tools import CellViewTools
         self.cell_view_tools = CellViewTools(self.viewer_host, self._cell_view_state)
-        self.dataset_display_toggle_button = QtWidgets.QToolButton(self.viewer_host)
+        self.dataset_display_toggle_button = ViewerGlassToolButton(self.viewer_host)
         self.dataset_display_toggle_button.setObjectName("DatasetDisplayToggleButton")
         self.dataset_display_toggle_button.setFixedSize(30, 30)
         self.dataset_display_toggle_button.setCheckable(True)
@@ -6628,7 +6629,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host.set_above_timeline_widget(self.gt_existing_button)
         sequence_layout.setColumnStretch(1, 1)
         self.sequence_controls.hide()
-        self.sequence_overlay_toggle = QtWidgets.QToolButton(self.viewer_host)
+        self.sequence_overlay_toggle = ViewerGlassToolButton(self.viewer_host)
         self.sequence_overlay_toggle.setObjectName("SequenceOverlayToggle")
         self.sequence_overlay_toggle.setFixedSize(25, 25)
         self.sequence_overlay_toggle.setCheckable(True)

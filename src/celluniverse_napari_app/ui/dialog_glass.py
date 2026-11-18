@@ -110,13 +110,30 @@ class DialogGlassManager(QtCore.QObject):
         popup.setProperty("themeOwnedPopup", True)
         popup.setAttribute(QtCore.Qt.WA_TranslucentBackground, translucent)
         popup.setAttribute(QtCore.Qt.WA_NoSystemBackground, translucent)
-        popup.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        tooltip = popup.inherits("QTipLabel")
+        # QWidget draws styled backgrounds before delivering Paint. Returning
+        # True from the tooltip Paint filter alone therefore still left the
+        # opaque QToolTip stylesheet rectangle beneath the AppKit material.
+        # Remove that backing pass before Show; Qt keeps tooltip positioning
+        # and timing, while the native window supplies its material and text.
+        if tooltip:
+            if translucent:
+                if not hasattr(popup, "_studio_tooltip_stylesheet"):
+                    popup._studio_tooltip_stylesheet = popup.styleSheet()
+                popup.setStyleSheet("QToolTip { background: transparent; border: 0; }")
+            elif hasattr(popup, "_studio_tooltip_stylesheet"):
+                popup.setStyleSheet(popup._studio_tooltip_stylesheet)
+                del popup._studio_tooltip_stylesheet
+        popup.setAttribute(QtCore.Qt.WA_StyledBackground, not (tooltip and translucent))
         popup.setAutoFillBackground(not translucent)
         popup.setPalette(QtWidgets.QApplication.instance().palette())
         # A popup can be created while the main window is inactive. Populate
         # every palette group, not just the active-window text colors.
         popup.style().unpolish(popup)
         popup.style().polish(popup)
+        if tooltip and translucent:
+            # QStyleSheetStyle may set this attribute again while polishing.
+            popup.setAttribute(QtCore.Qt.WA_StyledBackground, False)
 
     @staticmethod
     def _prepare(popup: QtWidgets.QWidget) -> None:
@@ -148,6 +165,9 @@ class DialogGlassManager(QtCore.QObject):
             behind_window=True,
         )
         native_glass.set_native_glass_state(popup, result)
+        if result in (1, 2) and popup.inherits("QTipLabel"):
+            popup.setAttribute(QtCore.Qt.WA_StyledBackground, False)
+            popup.setAutoFillBackground(False)
         DialogGlassManager._refresh_contents(popup)
         if result not in (1, 2):
             # A missing or rejected native surface must never expose white text

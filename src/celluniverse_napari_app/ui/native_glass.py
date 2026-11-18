@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import sys
 import weakref
@@ -189,6 +190,27 @@ def _configure_region_bridge(bridge):
         return True
     except AttributeError:
         return False
+
+
+def measure_native_button_width(widget, text, symbol="", font_size=13.):
+    """Measure the same AppKit cell that paints the complete button label.
+
+    Return the native region width in logical points, or None for plain Qt.
+    Callers add their own outer paint inset, never a device-pixel multiplier.
+    """
+    if not _has_cocoa_window() or not glass_effects_enabled():
+        return None
+    bridge = _load_bridge(widget)
+    if bridge is None:
+        return None
+    try:
+        measure = bridge.CGSMeasureGlassButtonWidth
+        measure.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_double]
+        measure.restype = ctypes.c_double
+        width = float(measure(str(text).encode("utf-8"), str(symbol).encode("utf-8"), float(font_size)))
+        return width if math.isfinite(width) and width > 0 else None
+    except (AttributeError, TypeError, ValueError, OSError):
+        return None
 
 
 class _NativeGlassLifetime(QtCore.QObject):

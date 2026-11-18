@@ -95,6 +95,7 @@ static CGSNativeGlassPlane *CGSRegionPlaneForHost(NSView *host) {
 @property(nonatomic, strong) CALayer *timelineFill;
 @property(nonatomic, strong) CALayer *inputSelection;
 @property(nonatomic, strong) CALayer *inputCaret;
+@property(nonatomic) NSInteger stackingPriority;
 @end
 
 @implementation CGSNativeGlassRegion
@@ -807,6 +808,7 @@ void *CGSCreateGlassRegion(void *nativeView) {
                 if (![host isKindOfClass:NSView.class] || host.window.contentView == nil) return NULL;
                 CGSNativeGlassRegion *region = [[CGSNativeGlassRegion alloc] initWithFrame:NSZeroRect];
                 region.coordinateHost = host;
+                region.stackingPriority = 2;
                 region.wantsLayer = YES;
                 NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
                 glass.style = NSGlassEffectViewStyleClear;
@@ -836,6 +838,48 @@ void *CGSCreateGlassRegion(void *nativeView) {
     }
 }
 
+// Use the actual AppKit text cell for both layout requests and painting.
+// Qt font metrics do not include NSTextField's intrinsic text-cell padding.
+static CGFloat CGSGlassButtonFontSize(double requested) {
+    return fmax(9., fmin(18., requested > 0. && isfinite(requested) ? requested : 13.));
+}
+
+static void CGSConfigureGlassButtonLabel(NSTextField *label, NSString *text, double fontSize) {
+    label.stringValue = text;
+    label.font = [NSFont systemFontOfSize:CGSGlassButtonFontSize(fontSize) weight:NSFontWeightSemibold];
+    label.alignment = NSTextAlignmentCenter;
+    label.maximumNumberOfLines = 1;
+    label.cell.wraps = NO;
+    label.cell.scrollable = NO;
+    label.usesSingleLineMode = YES;
+    label.lineBreakMode = NSLineBreakByClipping;
+}
+
+static CGFloat CGSGlassButtonTextX(BOOL hasSymbol) { return hasSymbol ? 38. : 10.; }
+static CGFloat CGSGlassButtonRightPadding(void) { return 10.; }
+
+__attribute__((visibility("default")))
+double CGSMeasureGlassButtonWidth(const char *utf8Text, const char *utf8Symbol, double fontSize) {
+    if (utf8Text == NULL || !NSThread.isMainThread) return 0.;
+    @autoreleasepool {
+        @try {
+            NSString *text = [NSString stringWithUTF8String:utf8Text];
+            NSString *symbol = utf8Symbol == NULL ? @"" : [NSString stringWithUTF8String:utf8Symbol];
+            if (text == nil || symbol == nil) return 0.;
+            BOOL hasSymbol = symbol.length && [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] != nil;
+            if (!text.length) return hasSymbol ? 36. : 28.;
+            NSTextField *label = [NSTextField labelWithString:text];
+            CGSConfigureGlassButtonLabel(label, text, fontSize);
+            // cellSize includes the native left/right text inset. Round up and
+            // leave one point for fractional glyph bounds on Retina displays.
+            return CGSGlassButtonTextX(hasSymbol) + ceil(label.cell.cellSize.width) + 1.
+                + CGSGlassButtonRightPadding();
+        } @catch (NSException *exception) {
+            return 0.;
+        }
+    }
+}
+
 __attribute__((visibility("default")))
 int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double height,
                          const char *jsonConfig) {
@@ -862,6 +906,7 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 if (region.superview != parent) {
                     [region removeFromSuperviewWithoutNeedingDisplay];
                     [parent addSubview:region positioned:NSWindowAbove relativeTo:nil];
+                    region.stackingPriority = 2;
                 }
                 region.hidden = NO;
                 NSArray *clip = config[@"clip"];
@@ -899,6 +944,8 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 NSString *role = config[@"role"] ?: @"control";
                 BOOL syncToolbar = [role isEqualToString:@"sync_toolbar"];
                 BOOL syncButton = [role isEqualToString:@"sync_button"];
+                BOOL viewerButton = [role isEqualToString:@"viewer_button"];
+                BOOL syncSplitter = [role isEqualToString:@"sync_splitter"];
                 BOOL syncLabel = [role isEqualToString:@"sync_label"];
                 BOOL syncInput = [role isEqualToString:@"sync_input"];
                 BOOL navigation = [role isEqualToString:@"navigation"];
@@ -909,6 +956,21 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 BOOL sequenceButton = [role isEqualToString:@"sequence_button"];
                 BOOL annotation = [role isEqualToString:@"annotation_available"];
                 BOOL tooltip = [role isEqualToString:@"tooltip"] || memoryDetails;
+                // Qt paint/raise order does not order this separate AppKit
+                // decoration plane. Keep dividers below floating backgrounds,
+                // and both below controls, independent of creation order.
+                NSInteger stackingPriority = syncSplitter ? 0 : syncToolbar ? 1 : 2;
+                if (region.stackingPriority != stackingPriority) {
+                    region.stackingPriority = stackingPriority;
+                    NSView *next = nil;
+                    for (CGSNativeGlassRegion *sibling in parent.subviews) {
+                        if (sibling != region && sibling.stackingPriority > stackingPriority) {
+                            next = sibling;
+                            break;
+                        }
+                    }
+                    [parent addSubview:region positioned:next ? NSWindowBelow : NSWindowAbove relativeTo:next];
+                }
                 if (memoryDetails) glass.cornerRadius = 18.;
                 glass.hidden = syncToolbar || syncLabel || (navigation && !(hovered || active || pressed));
                 region.label.hidden = syncToolbar;
@@ -934,17 +996,11 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     region.layer.shadowRadius = 12.;
                     region.layer.shadowOffset = CGSizeMake(0., -3.);
                     region.layer.shadowOpacity = .16;
-                    // Decoration creation order depends on Qt paint order.
-                    // Keep the frosted backdrop below sharp native controls
-                    // and labels even when a toolbar is shown/reparented late.
-                    if (parent.subviews.firstObject != region) {
-                        [parent addSubview:region positioned:NSWindowBelow relativeTo:nil];
-                    }
                 }
                 region.frosted.hidden = !syncToolbar;
                 region.alphaValue = enabled ? 1. : .45;
                 NSImage *image = name.length ? [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil] : nil;
-                if (syncButton && image != nil) {
+                if ((syncButton || viewerButton) && image != nil) {
                     // Semantic action colors are supplied by the review UI.
                     // Give their symbols enough weight and contrast to remain
                     // legible over the changing microscopy image.
@@ -953,7 +1009,7 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     image.template = YES;
                 }
                 region.symbol.image = image;
-                region.symbol.contentTintColor = syncButton
+                region.symbol.contentTintColor = syncButton || viewerButton
                     ? [accent blendedColorWithFraction:dark ? .15 : .28 ofColor:dark ? NSColor.whiteColor : NSColor.blackColor]
                     : accent;
                 region.symbol.hidden = image == nil;
@@ -968,15 +1024,16 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 region.label.alignment = memoryDetails ? NSTextAlignmentLeft : NSTextAlignmentCenter;
                 region.label.maximumNumberOfLines = tooltip ? 0 : 1;
                 region.label.cell.wraps = tooltip;
+                region.label.usesSingleLineMode = !tooltip;
                 region.label.lineBreakMode = tooltip ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
                 BOOL labeledSymbol = image != nil && text.length > 0;
-                CGFloat iconSize = syncButton ? fmin(20., fmin(width-8., height-8.))
+                CGFloat iconSize = syncButton || viewerButton ? fmin(20., fmin(width-8., height-8.))
                     : navigation || labeledSymbol ? 18. : fmin(23.,height-10.);
                 CGFloat iconX = labeledSymbol ? 10. : (width-iconSize)/2.;
                 region.symbol.frame = NSMakeRect(iconX,(height-iconSize)/2.,iconSize,iconSize);
-                CGFloat textX = labeledSymbol ? (syncButton ? 38. : 35.) : 5.;
+                CGFloat textX = syncButton ? CGSGlassButtonTextX(labeledSymbol) : labeledSymbol ? 35. : 5.;
                 region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
-                if (syncButton || syncInput) {
+                if (syncButton || viewerButton || syncInput) {
                     // Clear glass carries a brighter rim and restrained
                     // accent, distinct from the diffuse toolbar material.
                     glass.style = NSGlassEffectViewStyleClear;
@@ -992,6 +1049,31 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     CGFloat textHeight = fmin(height, fmax(18., fontSize+6.));
                     region.label.frame = NSMakeRect(textX, (height-textHeight)/2.,
                         fmax(0., width-textX-5.), textHeight);
+                }
+                if (syncButton) {
+                    CGSConfigureGlassButtonLabel(region.label, text,
+                        config[@"fontSize"] == nil ? 13. : [config[@"fontSize"] doubleValue]);
+                    CGFloat textHeight = fmin(height, fmax(region.label.font.pointSize + 6., ceil(region.label.cell.cellSize.height)));
+                    region.label.frame = NSMakeRect(textX, (height-textHeight)/2.,
+                        fmax(0., width-textX-CGSGlassButtonRightPadding()), textHeight);
+                }
+                if (viewerButton) {
+                    glass.cornerRadius = fmin(10., fmin(width, height) / 2.);
+                    region.label.hidden = !text.length;
+                    region.layer.shadowOpacity = pressed ? .08 : hovered || active ? .22 : .12;
+                }
+                if (syncSplitter) {
+                    // The divider is a real thin glass capsule. Qt owns the
+                    // resize gesture; this decoration never intercepts it.
+                    glass.style = NSGlassEffectViewStyleClear;
+                    glass.cornerRadius = fmin(width, height) / 2.;
+                    glass.tintColor = [accent colorWithAlphaComponent:pressed ? .14 : hovered ? .08 : .015];
+                    region.label.hidden = YES;
+                    region.symbol.hidden = YES;
+                    region.layer.shadowColor = NSColor.blackColor.CGColor;
+                    region.layer.shadowRadius = hovered || pressed ? 6. : 3.;
+                    region.layer.shadowOffset = CGSizeMake(0., 0.);
+                    region.layer.shadowOpacity = hovered || pressed ? .18 : .08;
                 }
                 if (syncInput) {
                     // Qt remains the real editor. Mirror its selection and
