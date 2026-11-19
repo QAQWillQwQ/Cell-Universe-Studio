@@ -1349,6 +1349,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.move_mode.setToolTip("Drag centers to move cells")
         self.move_mode.toggled.connect(self._set_center_drag)
         self.link_button = ReviewGlassButton("Link", "link", accent="#80eadb")
+        self.link_button.setProperty("starLink", True)
         self.link_button.setToolTip("Link selected cells (L)")
         self.link_button.clicked.connect(self.link_selected)
         self.link_button.setEnabled(False)

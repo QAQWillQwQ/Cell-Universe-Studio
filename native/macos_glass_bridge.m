@@ -944,6 +944,46 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 NSString *role = config[@"role"] ?: @"control";
                 BOOL syncToolbar = [role isEqualToString:@"sync_toolbar"];
                 BOOL syncButton = [role isEqualToString:@"sync_button"];
+                // Link alone gets compositor animations; the live NSGlassEffectView stays underneath.
+                if (syncButton && [config[@"starLink"] boolValue]) {
+                    CAGradientLayer *rim = nil;
+                    for (CALayer *child in region.layer.sublayers)
+                        if ([child.name isEqualToString:@"starLinkRim"]) rim = (CAGradientLayer *)child;
+                    if (!rim) {
+                        rim = [CAGradientLayer layer]; rim.name = @"starLinkRim";
+                        rim.colors = @[(id)NSColor.systemYellowColor.CGColor, (id)NSColor.systemPinkColor.CGColor,
+                                       (id)NSColor.systemPurpleColor.CGColor, (id)NSColor.systemBlueColor.CGColor];
+                        rim.startPoint = CGPointMake(0,0); rim.endPoint = CGPointMake(1,1);
+                        rim.mask = [CAShapeLayer layer];
+                        [region.layer addSublayer:rim];
+                        for (int i=0; i<12; ++i) {
+                            CALayer *star = [CALayer layer]; star.name = @"starLinkSpark";
+                            star.backgroundColor = NSColor.whiteColor.CGColor;
+                            star.cornerRadius = .7;
+                            star.frame = CGRectMake(7 + (i*23 % 73), 5 + (i*13 % 28), 1.4, 1.4);
+                            star.opacity = .25;
+                            [region.layer insertSublayer:star below:rim];
+                        }
+                    }
+                    rim.frame = region.bounds;
+                    CAShapeLayer *mask = (CAShapeLayer *)rim.mask;
+                    CGPathRef path = CGPathCreateWithRoundedRect(CGRectInset(region.bounds,2,2), height/2-2,height/2-2,NULL);
+                    mask.path = path; CGPathRelease(path);
+                    mask.fillColor = NSColor.clearColor.CGColor;
+                    mask.strokeColor = NSColor.whiteColor.CGColor; mask.lineWidth = pressed ? 3.5 : 2.;
+                    BOOL animate = enabled && !pressed && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+                    if (animate && ![rim animationForKey:@"flow"]) {
+                        CABasicAnimation *flow = [CABasicAnimation animationWithKeyPath:@"startPoint"];
+                        flow.fromValue = [NSValue valueWithPoint:NSMakePoint(0,0)];
+                        flow.toValue = [NSValue valueWithPoint:NSMakePoint(1,0)];
+                        flow.duration = 2.5; flow.autoreverses = YES; flow.repeatCount = HUGE_VALF;
+                        [rim addAnimation:flow forKey:@"flow"];
+                    } else if (!animate) [rim removeAllAnimations];
+                    rim.opacity = enabled ? 1. : .3;
+                    region.layer.shadowColor = NSColor.systemPinkColor.CGColor;
+                    region.layer.shadowOpacity = enabled ? (hovered ? .6 : .28) : 0.;
+                    region.layer.shadowRadius = hovered ? 14. : 8.;
+                }
                 BOOL viewerButton = [role isEqualToString:@"viewer_button"];
                 BOOL syncSplitter = [role isEqualToString:@"sync_splitter"];
                 BOOL syncLabel = [role isEqualToString:@"sync_label"];
