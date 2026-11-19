@@ -155,7 +155,8 @@ class NativeGlassRegion(QtCore.QObject):
         state["hovered"] = bool(state.get("hovered")) and state["enabled"]
         # Qt clips non-native children to their ancestors. The top-level
         # decoration mirrors that clipping, including scrolling viewports.
-        clip = QtCore.QRectF(self.widget.rect())
+        clip = (QtCore.QRectF(self._rect) if getattr(self, "allow_parent_overflow", False)
+                else QtCore.QRectF(self.widget.rect()))
         ancestor = self.widget.parentWidget()
         while ancestor is not None:
             pos = self.widget.mapFrom(ancestor, QtCore.QPoint())

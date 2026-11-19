@@ -901,7 +901,10 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 [CATransaction begin];
                 [CATransaction setDisableActions:YES];
                 region.frame = frame;
-                region.glass.frame = region.bounds;
+                BOOL configGlow = [config[@"role"] isEqualToString:@"config_glow"];
+                NSRect glassFrame = region.bounds;
+                if (configGlow) glassFrame = NSMakeRect(24.,region.isFlipped ? 22. : 34.,fmax(1.,width-48.),fmax(1.,height-56.));
+                if (!NSEqualRects(region.glass.frame,glassFrame)) region.glass.frame = glassFrame;
                 [CATransaction commit];
                 if (region.superview != parent) {
                     [region removeFromSuperviewWithoutNeedingDisplay];
@@ -924,6 +927,9 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                         region.layer.mask = nil;
                     }
                 }
+                // Qt supplies interpolated values. Do not start implicit AppKit
+                // animations for every sample or repeatedly resize the refracting face.
+                if (configGlow) { [CATransaction begin]; [CATransaction setDisableActions:YES]; }
                 BOOL dark = [config[@"dark"] boolValue];
                 BOOL hovered = [config[@"hovered"] boolValue];
                 BOOL active = [config[@"active"] boolValue];
@@ -933,8 +939,8 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     green:[config[@"green"] doubleValue] blue:[config[@"blue"] doubleValue] alpha:1];
                 NSGlassEffectView *glass = (NSGlassEffectView *)region.glass;
                 glass.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-                glass.cornerRadius = fmin(width,height)/2.;
-                glass.tintColor = [accent colorWithAlphaComponent:pressed ? .25 : hovered ? .18 : active ? .12 : .045];
+                if (!configGlow) glass.cornerRadius = fmin(width,height)/2.;
+                if (!configGlow) glass.tintColor = [accent colorWithAlphaComponent:pressed ? .25 : hovered ? .18 : active ? .12 : .045];
                 region.layer.shadowColor = accent.CGColor;
                 region.layer.shadowRadius = hovered ? 13. : 7.;
                 region.layer.shadowOffset = CGSizeMake(0, 0);
@@ -1315,6 +1321,7 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     glass.cornerRadius = 18.;
                     [CATransaction commit];
                 }
+                if (configGlow) [CATransaction commit];
                 return 2;
             }
         } @catch (NSException *exception) {

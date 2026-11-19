@@ -1,7 +1,7 @@
 """Config action inspired by cssbuttons-io's Uiverse purple glow reference.
 
-Padding belongs to the widget, so parent clipping cannot cut off the light.
-Only the inner face accepts clicks; glow never covers adjacent controls.
+The face alone participates in layout. Native light extends into the parent
+without changing the hit target or creating another native window.
 """
 from PyQt5 import QtCore, QtGui
 from .glow_save_button import GlowSaveButton
@@ -13,23 +13,31 @@ class ConfigGlowButton(GlowSaveButton):
     def __init__(self, text="Choose config", parent=None):
         super().__init__(text, parent)
         self._material = NativeGlassRegion(self, role="config_glow")
-        self.setMinimumHeight(100)
+        self.setMinimumHeight(36)
+        self.setSizePolicy(self.sizePolicy().Fixed, self.sizePolicy().Fixed)
+        self._material.allow_parent_overflow = True
         self.pressed.connect(self.update)
         self.released.connect(self.update)
 
     def _animate_to_target(self):
-        super()._animate_to_target()
-        if self._animation.state() == self._animation.Running:
-            self._animation.setDuration(max(1, round(300 * abs(self._animation.endValue() - self._progress))))
+        target = float(self.isEnabled() and (self._hovered or self._keyboard_focus))
+        self._animation.stop()
+        if not fancy_effects_enabled() or not self._motion_enabled or not self.isVisible():
+            self.hoverProgress = target if fancy_effects_enabled() else 0.
+            return
+        self._animation.setDuration(max(1, round(300 * abs(target - self._progress))))
+        self._animation.setStartValue(self._progress)
+        self._animation.setEndValue(target)
+        self._animation.start()
 
     def sizeHint(self):
-        return QtCore.QSize(max(180, QtGui.QFontMetrics(self.font()).horizontalAdvance(self.text()) + 84), 100)
+        return QtCore.QSize(QtGui.QFontMetrics(self.font()).horizontalAdvance(self.text()) + 24, 36)
 
     def minimumSizeHint(self):
         return self.sizeHint()
 
     def faceRect(self):
-        return QtCore.QRectF(self.rect()).adjusted(24, 22, -24, -34)
+        return QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
 
     def hitButton(self, point):
         return self.faceRect().contains(QtCore.QPointF(point))
@@ -38,7 +46,7 @@ class ConfigGlowButton(GlowSaveButton):
         if not fancy_effects_enabled():
             self._material.hide()
             return super().paintEvent(event)
-        if self._material.update(self.rect(), text=self.text(), color=QtGui.QColor('#d9b0ff'),
+        if self._material.update(QtCore.QRectF(self.rect()).adjusted(-24, -22, 24, 34), text=self.text(), color=QtGui.QColor('#d9b0ff'),
                                  hovered=self._hovered, pressed=self.isDown(),
                                  details={'glowProgress': self._progress, 'fontSize': 13}):
             return
