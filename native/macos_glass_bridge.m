@@ -1097,6 +1097,25 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     region.label.frame = NSMakeRect(textX, (height-textHeight)/2.,
                         fmax(0., width-textX-CGSGlassButtonRightPadding()), textHeight);
                 }
+                if ([config[@"saveGlow"] boolValue]) {
+                    NSColor *glow = [NSColor colorWithSRGBRed:217./255 green:176./255 blue:1 alpha:1];
+                    NSColor *base = [NSColor colorWithSRGBRed:100./255 green:61./255 blue:136./255 alpha:1];
+                    CGFloat amount = config[@"glowProgress"] ? [config[@"glowProgress"] doubleValue] : (hovered ? 1. : 0.);
+                    [CATransaction begin];
+                    [CATransaction setAnimationDuration:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0. : .3];
+                    glass.cornerRadius = fmin(15., height/2.);
+                    glass.tintColor = [[base blendedColorWithFraction:amount ofColor:glow] colorWithAlphaComponent:.65];
+                    region.layer.borderColor = glow.CGColor;
+                    region.layer.borderWidth = enabled ? 2.5 : 1.;
+                    region.layer.cornerRadius = glass.cornerRadius;
+                    region.layer.shadowColor = glow.CGColor;
+                    region.layer.shadowRadius = pressed ? 9. : 12. + 10.*amount;
+                    region.layer.shadowOffset = CGSizeMake(0., -3.);
+                    region.layer.shadowOpacity = enabled ? .65 : .1;
+                    region.label.textColor = enabled ? [glow blendedColorWithFraction:amount ofColor:base] : NSColor.disabledControlTextColor;
+                    region.symbol.contentTintColor = region.label.textColor;
+                    [CATransaction commit];
+                }
                 if (viewerButton) {
                     glass.cornerRadius = fmin(10., fmin(width, height) / 2.);
                     region.label.hidden = !text.length;

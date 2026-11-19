@@ -1,5 +1,6 @@
 """Independent lineage creation and editable, recoverable TIFF review workspace."""
 from __future__ import annotations
+from ..ui.glow_save_button import GlowSaveButton
 
 from dataclasses import fields, replace
 from datetime import datetime
@@ -361,7 +362,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self.review_summary.setWordWrap(True)
         self.two_views = QtWidgets.QPushButton("Return to 2 Sync Window")
         self.two_views.clicked.connect(lambda: self.open_pair_review())
-        self.save_button = QtWidgets.QPushButton("Save Lineage...")
+        self.save_button = GlowSaveButton("Save Lineage...")
         self.save_button.clicked.connect(lambda: self.editor.show_save_confirmation(parent=self))
         review_row.addWidget(self.setup_button)
         review_row.addWidget(self.review_summary, 1)

@@ -1,5 +1,6 @@
 """Generate lineage candidates without changing the current editing workspace."""
 from __future__ import annotations
+from ..ui.glow_save_button import GlowSaveButton
 
 from dataclasses import fields
 import math
@@ -221,7 +222,7 @@ class AutoLineageDialog(QtWidgets.QDialog):
             "Correct links with the normal editing controls and save that CSV; do not regenerate over corrected results.")
         self.review_note.setWordWrap(True)
         result_layout.addWidget(self.review_note)
-        self.receipt_button = QtWidgets.QPushButton("Save human review checklist...")
+        self.receipt_button = GlowSaveButton("Save human review checklist...")
         self.receipt_button.setEnabled(False)
         self.receipt_button.clicked.connect(self.save_review_checklist)
         result_layout.addWidget(self.receipt_button)

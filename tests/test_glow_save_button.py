@@ -38,10 +38,10 @@ class GlowSaveButtonTests(unittest.TestCase):
         self.button.deleteLater()
         self.app.processEvents()
 
-    def test_hover_animates_for_500ms_then_stays_still_and_reverses(self):
+    def test_hover_animates_for_300ms_then_stays_still_and_reverses(self):
         original = self.button.geometry()
         self.app.sendEvent(self.button, QtCore.QEvent(QtCore.QEvent.Enter))
-        self.assertEqual(self.button._animation.duration(), 500)
+        self.assertEqual(self.button._animation.duration(), 300)
         QtTest.QTest.qWait(240)
         self.assertGreater(self.button.hoverProgress, 0)
         self.assertLess(self.button.hoverProgress, 1)
@@ -71,7 +71,7 @@ class GlowSaveButtonTests(unittest.TestCase):
         self.button.hoverProgress = 0.4
         self.app.sendEvent(self.button, QtCore.QEvent(QtCore.QEvent.Leave))
         self.assertAlmostEqual(self.button.hoverProgress, 0.4)
-        self.assertEqual(self.button._animation.duration(), 200)
+        self.assertEqual(self.button._animation.duration(), 120)
 
     def test_hide_disable_deactivate_stop_animation(self):
         for action in (lambda: self.button.hide(), lambda: self.button.setEnabled(False),
