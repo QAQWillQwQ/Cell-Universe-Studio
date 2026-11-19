@@ -2,6 +2,15 @@
 from qtpy import QtCore, QtGui, QtWidgets
 
 
+def abnormal_label_key(event):
+    if event.type() not in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
+        return False
+    modifiers = int(event.modifiers()) & ~int(QtCore.Qt.KeypadModifier)
+    shift = int(QtCore.Qt.ShiftModifier)
+    return not modifiers & ~shift and (event.key() == QtCore.Qt.Key_Question
+        or event.key() == QtCore.Qt.Key_Slash and bool(modifiers & shift))
+
+
 def frame_key_delta(event):
     if event.type() not in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
         return None

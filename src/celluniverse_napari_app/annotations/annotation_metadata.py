@@ -10,10 +10,10 @@ import uuid
 OBJECT_CATEGORY_CHOICES = ("Unknown Spheroid", "Non-cell Object", "Debris", "Imaging Artifact", "Cell")
 UNMARKED_COLOR = (0.58, 0.60, 0.64)
 CELL_LABEL_CHOICES = (
-    "Diffuse Chromatin", "Closely Apposed Daughter Pair", "Abnormal Spheroid",
+    "Abnormal Spheroid", "Diffuse Chromatin", "Closely Apposed Daughter Pair",
     "Extremely Bright Cell", "Middle Dark Cell", "Extremely Dark Cell",
 )
-PAIR_LABEL = CELL_LABEL_CHOICES[1]
+PAIR_LABEL = "Closely Apposed Daughter Pair"
 BRIGHTNESS_LABEL_DESCRIPTIONS = {
     "Extremely Bright Cell": "Very bright relative to other cells in this frame.",
     "Middle Dark Cell": "Intermediate brightness relative to other cells in this frame.",
@@ -72,10 +72,24 @@ def apply_cell_label(targets, label, *, remove=False):
 
 def populate_cell_label_menu(menu, targets, apply, parent):
     """Shared UI for initializer and both synchronized layouts."""
-    from qtpy import QtWidgets
+    from qtpy import QtCore, QtGui, QtWidgets
     labels = menu.addMenu("Add Label")
     for label in CELL_LABEL_CHOICES:
         action = labels.addAction(label)
+        if label == "Abnormal Spheroid":
+            pixmap = QtGui.QPixmap(48, 48)
+            pixmap.fill(QtCore.Qt.transparent)
+            painter = QtGui.QPainter(pixmap)
+            painter.setRenderHint(QtGui.QPainter.TextAntialiasing)
+            font = painter.font()
+            font.setPixelSize(40)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(QtGui.QColor("#ff74dc"))
+            painter.drawText(pixmap.rect(), QtCore.Qt.AlignCenter, "?")
+            painter.end()
+            action.setIcon(QtGui.QIcon(pixmap))
+            action.setIconVisibleInMenu(True)
         action.triggered.connect(lambda checked=False, value=label: apply(value, False))
         if label == PAIR_LABEL:
             action.setToolTip("Exactly two daughter cells in the same frame; does not create a lineage link.")
@@ -137,7 +151,8 @@ def sync_abnormal_markers(viewer, cells, scale, *, visible=True):
         layer = viewer.add_points(positions, name=name, scale=scale, size=1,
             face_color="transparent", border_color="transparent",
             properties={"marker": ["?"] * len(positions)},
-            text={"string": "{marker}", "size": 18, "color": "#ff74dc", "anchor": "center"},
+            text={"string": "{marker}", "size": 18, "color": "#ff74dc", "anchor": "center",
+                  "blending": "translucent_no_depth"},
             blending="translucent_no_depth")
         layer.editable = False
         layer.mode = "pan_zoom"
@@ -147,6 +162,10 @@ def sync_abnormal_markers(viewer, cells, scale, *, visible=True):
             update_points(layer, positions, properties={"marker": ["?"] * len(positions)}, scale=scale)
         layer.scale = scale
     layer.visible = True
+    # Text has its own GL state, independent of the transparent hit markers.
+    layer.text.blending = "translucent_no_depth"
+    if viewer.layers[-1] is not layer:
+        viewer.layers.move(list(viewer.layers).index(layer), len(viewer.layers))
 
 
 def uses_lineage_color(cell):

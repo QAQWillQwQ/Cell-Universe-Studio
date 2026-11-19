@@ -115,6 +115,10 @@ class CellLabelTests(unittest.TestCase):
         layer = viewer.layers['Abnormal spheroid markers']
         self.assertEqual(list(layer.text.values), ['?'])
         self.assertFalse(layer.editable)
+        self.assertEqual(layer.text.blending, 'translucent_no_depth')
+        viewer.add_points([[1, 2, 3]], name='occluding controls')
+        sync_abnormal_markers(viewer, [cell], (1, 1, 1))
+        self.assertIs(viewer.layers[-1], layer)
         sync_abnormal_markers(viewer, [cell], (1, 1, 1), visible=False)
         self.assertFalse(layer.visible)
         cell.z = 4
@@ -129,7 +133,8 @@ class CellLabelTests(unittest.TestCase):
         populate_cell_label_menu(menu, [cell], lambda *args: calls.append(args), self.editor)
         actions = menu.actions()[0].menu().actions()
         actions[0].trigger()
-        self.assertEqual(calls, [('Diffuse Chromatin', False)])
+        self.assertEqual(calls, [('Abnormal Spheroid', False)])
+        self.assertFalse(actions[0].icon().isNull())
         custom = '非细胞, "亮点"\n观察'
         with patch.object(QtWidgets.QInputDialog, 'getText', return_value=(custom, True)):
             actions[-1].trigger()
@@ -147,7 +152,8 @@ class CellLabelTests(unittest.TestCase):
         e._napari_rotation_canvas = canvas
         self.assertFalse(e.diagnostic_mode_enabled())
         def popup(menu, position):
-            menu.actions()[0].menu().actions()[1].trigger()
+            labels = next(action.menu() for action in menu.actions() if action.text() == 'Add Label')
+            next(action for action in labels.actions() if action.text() == PAIR_LABEL).trigger()
         other = e._diagnostic_cell_summary(1)
         event = QtGui.QMouseEvent(QtCore.QEvent.MouseButtonPress, QtCore.QPointF(10, 10),
                                  QtCore.Qt.RightButton, QtCore.Qt.RightButton, QtCore.Qt.NoModifier)

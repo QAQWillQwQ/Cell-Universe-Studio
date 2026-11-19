@@ -1,0 +1,89 @@
+"""An explicitly abnormal history must survive recovery and CSV round trips."""
+import copy
+import json
+import unittest
+from unittest.mock import patch
+
+import test_synced_lineage_save as fixtures
+from qtpy import QtWidgets
+from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.tracking.manual_lineage import validate_lineage
+
+
+class AbnormalRecoveryTests(unittest.TestCase):
+    setUpClass = classmethod(fixtures.SyncedLineageSaveTests.setUpClass.__func__)
+    setUp = fixtures.SyncedLineageSaveTests.setUp
+    tearDown = fixtures.SyncedLineageSaveTests.tearDown
+    write = fixtures.SyncedLineageSaveTests.write
+
+    def test_recovery_preserves_positive_subvoxel_radii(self):
+        cell = InitialStateBuilder._manual_cell_from_recovery_row({'a': .3, 'b': .75, 'c': .42})
+        self.assertEqual((cell.a, cell.b, cell.c), (.3, .75, .42))
+        cell = InitialStateBuilder._manual_cell_from_recovery_row({'a': 0, 'b': -1, 'c': float('nan')})
+        self.assertEqual((cell.a, cell.b, cell.c), (13., 13., 8.))
+
+    def prepare_split(self):
+        rows = []
+        for frame, names in ((1, ('A',)), (2, ('A0', 'A1')), (3, ('A0', 'A1')), (4, ('A0', 'A1'))):
+            for serial, name in enumerate(names):
+                row = fixtures.SyncedLineageSaveTests.row(frame, serial + 1)
+                row.update(name=name, nodeId=name, parentId='' if name == 'A' else 'A',
+                           manualLineageLinked='1')
+                rows.append(row)
+        source = self.write('split.csv', rows)
+        self.editor.load_gallery_result_cells_csv(source)
+        self.editor.set_sequence_index(2)
+        return source
+
+    def test_midtrack_merge_is_atomic_unless_explicitly_abnormal(self):
+        self.prepare_split()
+        e = self.editor
+        before = copy.deepcopy(e._sequence_editable_cells_by_index)
+        deleted = set(e._gallery_deleted_source_rows)
+        undo_count = len(e._lineage_repair_undo_stack)
+        with patch.object(QtWidgets.QMessageBox, 'warning') as warning:
+            e._merge_over_split_lineage(e.cells[0], e.cells[1])
+        warning.assert_called_once()
+        self.assertEqual(e._sequence_editable_cells_by_index, before)
+        self.assertEqual(e._gallery_deleted_source_rows, deleted)
+        self.assertEqual(len(e._lineage_repair_undo_stack), undo_count)
+        e.cells[1].cell_labels = ('Abnormal Spheroid',)
+        e._merge_over_split_lineage(e.cells[0], e.cells[1])
+        self.assertEqual([c.name for c in e.cells], ['A'])
+        validate_lineage(e._sequence_editable_cells_by_index)
+        e.undo_last_lineage_repair()
+        self.assertEqual([c.name for c in e.cells], ['A0', 'A1'])
+
+    def test_recovery_prompt_and_export_preserve_abnormal_identity_and_geometry(self):
+        self.prepare_split()
+        e = self.editor
+        e.cells[1].cell_labels = ('Abnormal Spheroid',)
+        e.cells[1].x = 12.25
+        e._merge_over_split_lineage(e.cells[0], e.cells[1])
+        payload = e._initializer_recovery_payload()
+        e._initializer_recovery_path().parent.mkdir(parents=True, exist_ok=True)
+        e._initializer_recovery_path().write_text(json.dumps(payload))
+        def choose_restore(dialog):
+            self.assertEqual(dialog.defaultButton().text(), 'Restore work')
+            self.assertEqual(dialog.escapeButton().text(), 'Not now')
+            return 0
+        with patch.object(e, 'isVisible', return_value=True), \
+             patch.object(QtWidgets.QMessageBox, 'exec_', choose_restore), \
+             patch.object(QtWidgets.QMessageBox, 'clickedButton', lambda dialog: dialog.defaultButton()), \
+             patch.object(QtWidgets.QMessageBox, 'warning'):
+            e._recovery_prompt_handled = False
+            e._offer_initializer_recovery()
+        expected = {(i, c.name): (c.source_parent_id, c.x, c.y, c.z, c.a, c.b, c.c, c.cell_labels)
+                    for i, cells in e._sequence_editable_cells_by_index.items() for c in cells}
+        target = self.root / 'abnormal_saved.csv'
+        e.export_merged_lineage_csv(target)
+        loaded = result_cells_from_csv_for_sequence(target, e.volume_paths, e.z_display_scale())
+        actual = {(i, c.name): (c.source_parent_id, c.x, c.y, c.z, c.a, c.b, c.c, c.cell_labels)
+                  for i, c in loaded}
+        self.assertEqual(actual, expected)
+        validate_lineage({i: [c for f, c in loaded if f == i] for i, _ in loaded})
+        self.assertEqual(actual[(2, 'A')][1], 12.25)
+
+
+if __name__ == '__main__':
+    unittest.main()

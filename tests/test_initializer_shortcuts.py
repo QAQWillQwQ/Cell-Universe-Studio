@@ -26,6 +26,27 @@ from napari.layers._source import layer_source
 
 
 class InitializerShortcutTests(unittest.TestCase):
+    def test_abnormal_shortcut_from_canvas_and_button_but_not_text_entry(self):
+        from celluniverse_napari_app.editor.initial_state_tool import ManualCell
+        self.editor.cells = [ManualCell('A', 1, 'mature', 1, 2, 3)]
+        self.editor.selected_index = 0
+        with patch.object(self.editor, 'label_review_objects') as label:
+            for widget in (self.canvas, QtWidgets.QPushButton('Action', self.editor)):
+                widget.show()
+                widget.setFocus()
+                self.app.processEvents()
+                QtTest.QTest.keyClick(widget, QtCore.Qt.Key_Question, QtCore.Qt.ShiftModifier)
+            self.assertEqual(label.call_count, 2)
+            event = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Slash, QtCore.Qt.ShiftModifier)
+            self.assertTrue(self.editor.eventFilter(self.editor.windowHandle(), event))
+            self.assertEqual(label.call_count, 3)
+            field = QtWidgets.QLineEdit(self.editor)
+            field.show()
+            field.setFocus()
+            self.app.processEvents()
+            QtTest.QTest.keyClick(field, QtCore.Qt.Key_Question, QtCore.Qt.ShiftModifier)
+            self.assertEqual(label.call_count, 3)
+
     def test_all_arrows_stay_on_frames_across_canvas_button_and_input_focus(self):
         self.editor.volume_paths = [Path("f1.tif"), Path("f2.tif")]
         with patch.object(self.editor, "step_sequence_forward") as forward, patch.object(self.editor, "step_sequence_backward") as backward:

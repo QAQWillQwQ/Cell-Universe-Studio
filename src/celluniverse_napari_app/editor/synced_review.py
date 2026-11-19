@@ -796,6 +796,8 @@ class ReviewPane(QtWidgets.QWidget):
                 self._selection_layer.visible = True
         elif self._selection_layer is not None:
             self._selection_layer.visible = False
+        sync_abnormal_markers(self.viewer, self.cells, self.centers.scale,
+                              visible=self.centers.visible)
         # A points layer in edit mode would consume Shift drag. Camera owns
         # all gestures; selection is a click-only observer on the viewer.
         self.viewer.layers.selection.active = self.image
@@ -1711,8 +1713,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return "link"
         # Qt may report the produced '?' or the physical '/' with Shift,
         # depending on the keyboard layout and native canvas event path.
-        if (event.key() == QtCore.Qt.Key_Question
-                or event.key() == QtCore.Qt.Key_Slash and modifiers & shift):
+        from ..ui.frame_navigation_keys import abnormal_label_key
+        if abnormal_label_key(event):
             return "abnormal"
         return None
 

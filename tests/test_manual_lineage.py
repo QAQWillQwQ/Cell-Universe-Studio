@@ -23,9 +23,46 @@ class Cell:
     z: float = 20.5
     source_csv_row: int = 42
     notes: str = "keep my annotation"
+    cell_labels: tuple[str, ...] = ()
 
 
 class ManualLineageTests(unittest.TestCase):
+    def test_abnormal_history_can_return_to_parent_without_rewriting_records(self):
+        cells = {8: [Cell("A")],
+                 9: [Cell("A0", source_parent_id="A"), Cell("A1", source_parent_id="A")],
+                 10: [Cell("A0", source_parent_id="A"), Cell("A1", source_parent_id="A")],
+                 11: [Cell("A", cell_labels=("Abnormal Spheroid",))],
+                 16: [Cell("A")],
+                 17: [Cell("A0", source_parent_id="A"), Cell("A1", source_parent_id="A")]}
+        before = copy.deepcopy(cells)
+        validate_lineage(cells)
+        self.assertEqual(cells, before)
+        cells[11][0].cell_labels = ()
+        with self.assertRaisesRegex(ValueError, "daughter first frame 10; mother last frame 17"):
+            validate_lineage(cells)
+
+    def test_abnormal_exception_is_local_to_related_track_and_interval(self):
+        cells = {0: [Cell("A", cell_labels=("Abnormal Spheroid",))],
+                 9: [Cell("B", source_parent_id="A"), Cell("other", cell_labels=("Abnormal Spheroid",))],
+                 11: [Cell("A")],
+                 20: [Cell("B", source_parent_id="A", cell_labels=("Abnormal Spheroid",))]}
+        with self.assertRaises(ValueError):
+            validate_lineage(cells)
+        for label in ("Abnormal Spheroid", "Abnormal Tetraploid", "Abnormal Spheriod"):
+            cells[9][0].cell_labels = (label,)
+            validate_lineage(cells)
+
+    def test_abnormal_labels_do_not_hide_structural_corruption(self):
+        for cells in (
+            {0: [Cell("A", cell_labels=("Abnormal Spheroid",)), Cell("A")]},
+            {0: [Cell("A", source_parent_id="B", cell_labels=("Abnormal Spheroid",)),
+                 Cell("B", source_parent_id="A")]},
+            {0: [Cell("A", source_parent_id="B", cell_labels=("Abnormal Spheroid",))],
+             1: [Cell("A", source_parent_id="C")]},
+        ):
+            with self.assertRaises(ValueError):
+                validate_lineage(cells)
+
     def assertUnchangedOnError(self, cells, *args):
         original = copy.deepcopy(cells)
         with self.assertRaises(ValueError):

@@ -7414,6 +7414,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             except (TypeError, ValueError):
                 return int(default)
 
+        def radius(key: str, default: float) -> float:
+            value = number(key, default)
+            # Imported geometry may legitimately be thinner than one voxel.
+            # A recovery copy must not silently enlarge those ellipsoids.
+            return value if math.isfinite(value) and value > 0 else default
+
         category = str(row.get("category", "mature"))
         if category not in CATEGORY_LABELS:
             category = "mature"
@@ -7433,9 +7439,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             x=number("x", 0.0),
             y=number("y", 0.0),
             z=number("z", 0.0),
-            a=max(1.0, number("a", 13.0)),
-            b=max(1.0, number("b", 13.0)),
-            c=max(1.0, number("c", 8.0)),
+            a=radius("a", 13.0),
+            b=radius("b", 13.0),
+            c=radius("c", 8.0),
             theta_x=number("theta_x", 0.0),
             theta_y=number("theta_y", 0.0),
             theta_z=number("theta_z", 0.0),
@@ -7506,7 +7512,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
             restore_button = dialog.addButton("Restore work", QtWidgets.QMessageBox.AcceptRole)
             discard_button = dialog.addButton("Discard recovery copy", QtWidgets.QMessageBox.DestructiveRole)
-            dialog.addButton("Not now", QtWidgets.QMessageBox.RejectRole)
+            later_button = dialog.addButton("Not now", QtWidgets.QMessageBox.RejectRole)
+            dialog.setDefaultButton(restore_button)
+            dialog.setEscapeButton(later_button)
             dialog.exec_()
             if dialog.clickedButton() is restore_button:
                 self._restore_initializer_recovery(payload)
@@ -8465,6 +8473,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return True
             return False
         from ..ui.frame_navigation_keys import frame_key_delta
+        from ..ui.frame_navigation_keys import abnormal_label_key
+        if (abnormal_label_key(event) and self.isVisible()
+                and (self._belongs_to_initializer(watched) or self._owns_frame_key_target(watched))):
+            typing = any(isinstance(target, (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit))
+                         and not target.isReadOnly()
+                         for target in (watched, QtWidgets.QApplication.focusWidget()))
+            if not typing:
+                event.accept()
+                if (event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat()
+                        and self.selected_cell is not None):
+                    self.label_review_objects([(self.current_volume_index, self.selected_index)], "Abnormal Spheroid")
+                return True
         delta = frame_key_delta(event)
         if (delta is not None and self.isVisible()
                 and self._owns_frame_key_target(watched)
@@ -15884,18 +15904,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if previous is not None:
                 parent_parent_id = previous.source_parent_id
                 break
-        self._push_lineage_repair_undo()
+        # Validate a complete proposal before deleting any observations. A merge
+        # in the middle of a normal track used to leave an unsaveable history.
+        from ..tracking.manual_lineage import validate_lineage
+        proposed = copy.deepcopy(self._sequence_editable_cells_by_index)
+        deleted_rows = set(self._gallery_deleted_source_rows)
         deleted_count = 0
         renamed_count = 0
-        for frame_index in sorted(self._sequence_editable_cells_by_index):
+        for frame_index in sorted(proposed):
             if frame_index < self.current_volume_index:
                 continue
             next_cells: list[ManualCell] = []
-            for cell in self._sequence_editable_cells_by_index[frame_index]:
+            for cell in proposed[frame_index]:
                 node_id = cell.source_node_id or cell.name
                 if self._gallery_node_is_descendant(node_id, removed_id, parent_by_node):
                     if cell.source_csv_row >= 0:
-                        self._gallery_deleted_source_rows.add(cell.source_csv_row)
+                        deleted_rows.add(cell.source_csv_row)
                     deleted_count += 1
                     continue
                 if self._gallery_node_is_descendant(node_id, kept_id, parent_by_node):
@@ -15919,7 +15943,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 next_cells.append(cell)
             for order, cell in enumerate(next_cells, start=1):
                 cell.order = order
-            self._sequence_editable_cells_by_index[frame_index] = next_cells
+            proposed[frame_index] = next_cells
+        try:
+            validate_lineage(proposed)
+        except ValueError as exc:
+            QtWidgets.QMessageBox.warning(self, "Cannot merge lineage", str(exc))
+            return
+        self._push_lineage_repair_undo()
+        self._sequence_editable_cells_by_index = proposed
+        self._gallery_deleted_source_rows = deleted_rows
         self._recalculate_gallery_divisions()
         self._assign_gallery_lineage_ages()
         self._gallery_ring_cache_by_index.clear()
@@ -20180,6 +20212,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "selected ellipsoid rings", "selected XYZ axes",
             GALLERY_GT_LAYER_NAME, MANUAL_CENTER_LAYER_NAME,
             ANNOTATION_CENTER_LAYER_NAME, "selected 3D center and XYZ handles",
+            "Abnormal spheroid markers",
         )
 
     def _raise_interaction_point_layers(self) -> None:

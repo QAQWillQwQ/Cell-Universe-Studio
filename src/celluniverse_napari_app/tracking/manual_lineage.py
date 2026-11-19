@@ -38,6 +38,19 @@ _FIELDS = (
 )
 _DETECTION_NAME = re.compile(r"(?:.*_cell_\d+|[MPC]\d{3,})", re.IGNORECASE)
 
+# These are explicit annotations, not an automatic biological classification.
+# Spheroid and tetraploid remain different labels; either can document an
+# exceptional history which must survive saving and recovery unchanged.
+_ABNORMAL_HISTORY_LABELS = {"abnormal spheroid", "abnormal spheriod", "abnormal tetraploid"}
+
+
+def _has_abnormal_history_label(cell) -> bool:
+    labels = getattr(cell, "cell_labels", ()) or ()
+    if isinstance(labels, str):
+        labels = (labels,)
+    return any(" ".join(str(label).casefold().split()) in _ABNORMAL_HISTORY_LABELS
+               for label in labels)
+
 
 def _node(cell: ManualCell) -> str:
     return str(cell.source_node_id or cell.name).strip()
@@ -96,14 +109,18 @@ def validate_lineage(cells_by_frame: dict[int, list[ManualCell]], *, nodes=None)
 
     Partial imports may legitimately reference a mother outside the loaded
     interval. Explicit nonbinary IDs are also valid; only newly assigned names
-    use the C++ zero/one convention. A known mother may never persist after one
-    of its daughters is born, even if that conflicting row is 100 frames later.
+    use the C++ zero/one convention. A mother persisting after daughter birth
+    requires an explicit abnormal annotation on that family in the conflicting
+    interval. This preserves reviewed observations without rewriting identities.
+    Structural corruption (duplicate IDs, cycles, inconsistent parents) is
+    still rejected regardless of labels.
     """
     _check_nodes(cells_by_frame)
     parents = _parents(cells_by_frame)
     frames: dict[str, list[int]] = {}
     children: dict[str, set[str]] = {}
     recorded_parents: dict[str, str] = {}
+    abnormal_frames: dict[str, list[int]] = {}
     for frame, _, cell in _locations(cells_by_frame):
         node, parent = _node(cell), str(cell.source_parent_id or "").strip()
         if parent == node:
@@ -112,12 +129,23 @@ def validate_lineage(cells_by_frame: dict[int, list[ManualCell]], *, nodes=None)
             raise ValueError(f"Track {node!r} has inconsistent parent IDs across frames, including a missing parent. Resolve its history before linking or saving.")
         recorded_parents[node] = parent
         frames.setdefault(node, []).append(frame)
+        if _has_abnormal_history_label(cell):
+            abnormal_frames.setdefault(node, []).append(frame)
     for child, parent in parents.items():
         children.setdefault(parent, set()).add(child)
         if nodes is not None and child not in nodes and parent not in nodes:
             continue
         if parent in frames and min(frames[child]) <= max(frames[parent]):
-            raise ValueError(f"Track {parent!r} still exists at or after daughter {child!r} is born. Resolve the conflicting later observations before saving or linking.")
+            birth, last_parent = min(frames[child]), max(frames[parent])
+            if not any(birth <= frame <= last_parent
+                       for node in (parent, child)
+                       for frame in abnormal_frames.get(node, ())):
+                raise ValueError(
+                    f"Track {parent!r} still exists at or after daughter {child!r} is born "
+                    f"(daughter first frame {birth + 1}; mother last frame {last_parent + 1}). "
+                    "Repair the lineage, or label the related observation Abnormal Spheroid "
+                    "in this interval if this is an intentional abnormal history. No files were written."
+                )
     for parent, daughters in children.items():
         if len(daughters) > 2 and (nodes is None or parent in nodes or daughters.intersection(nodes)):
             raise ValueError(f"Track {parent!r} has more than two recorded daughters across the loaded sequence.")
