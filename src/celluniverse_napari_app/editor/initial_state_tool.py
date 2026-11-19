@@ -36,6 +36,7 @@ from ..runtime import paths
 from ..ui.auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
 from ..ui.sculpted_buttons import SculptedActionButton, SculptedMenuButton
 from ..ui.glow_save_button import GlowSaveButton
+from ..ui.config_glow_button import ConfigGlowButton
 from ..ui.holographic_toggle import HolographicToggle
 from ..ui.loading_indicators import GlowProgressBar, LoadingIndicator
 from ..ui.annotation_available import PreviousAnnotationButton
@@ -5700,7 +5701,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.auto_config_path.pathSelected.connect(
             lambda path: self._set_auto_detect_config_path(Path(path))
         )
-        choose_auto_config = QtWidgets.QPushButton("Choose config")
+        choose_auto_config = ConfigGlowButton("Choose config")
         choose_auto_config.clicked.connect(self.choose_auto_config)
         auto_config_row.addWidget(self.auto_config_path, 1)
         auto_config_row.addWidget(choose_auto_config)
@@ -5904,7 +5905,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         save_path_row.addWidget(self.output_dir, 1)
         save_path_row.addWidget(self.choose_output_button)
         save_layout.addLayout(save_path_row)
-        self.save_locations_button = GlowSaveButton("Save locations…")
+        self.save_locations_button = QtWidgets.QPushButton("Save locations…")
         self.save_locations_button.setToolTip("Choose one or more top level GT folders; dataset folders switch automatically.")
         self.save_locations_button.clicked.connect(lambda: self.show_save_confirmation())
         save_layout.addWidget(self.save_locations_button)
@@ -6175,7 +6176,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         overlay_config_row = QtWidgets.QHBoxLayout()
         overlay_config_row.setContentsMargins(0, 0, 0, 0)
         overlay_config_row.setSpacing(6)
-        overlay_choose_config = QtWidgets.QPushButton("Choose config")
+        overlay_choose_config = ConfigGlowButton("Choose config")
         overlay_choose_config.clicked.connect(self.choose_auto_config)
         overlay_config_row.addWidget(self.overlay_auto_config_path, 1)
         overlay_config_row.addWidget(overlay_choose_config)
@@ -12220,7 +12221,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         path_row.addWidget(self.overlay_output_dir, 1)
         path_row.addWidget(self.overlay_choose_output_button)
         save_layout.addLayout(path_row)
-        self.overlay_save_locations_button = GlowSaveButton("Save locations…")
+        self.overlay_save_locations_button = QtWidgets.QPushButton("Save locations…")
         self.overlay_save_locations_button.clicked.connect(lambda: self.show_save_confirmation())
         save_layout.addWidget(self.overlay_save_locations_button)
         self.overlay_normal_save_button = GlowSaveButton()

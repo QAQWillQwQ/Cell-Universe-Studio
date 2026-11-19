@@ -1097,23 +1097,54 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     region.label.frame = NSMakeRect(textX, (height-textHeight)/2.,
                         fmax(0., width-textX-CGSGlassButtonRightPadding()), textHeight);
                 }
-                if ([config[@"saveGlow"] boolValue]) {
+                if ([role isEqualToString:@"config_glow"]) {
+                    // Keep the entire light within a padded native region, rather
+                    // than casting a shadow outside the clipped button bounds.
+                    CGFloat t = [config[@"glowProgress"] doubleValue];
+                    NSRect face = NSMakeRect(24., 34., fmax(1.,width-48.), fmax(1.,height-56.));
+                    if (region.isFlipped) face.origin.y = 22.;
                     NSColor *glow = [NSColor colorWithSRGBRed:217./255 green:176./255 blue:1 alpha:1];
                     NSColor *base = [NSColor colorWithSRGBRed:100./255 green:61./255 blue:136./255 alpha:1];
-                    CGFloat amount = config[@"glowProgress"] ? [config[@"glowProgress"] doubleValue] : (hovered ? 1. : 0.);
-                    [CATransaction begin];
-                    [CATransaction setAnimationDuration:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0. : .3];
-                    glass.cornerRadius = fmin(15., height/2.);
-                    glass.tintColor = [[base blendedColorWithFraction:amount ofColor:glow] colorWithAlphaComponent:.65];
-                    region.layer.borderColor = glow.CGColor;
-                    region.layer.borderWidth = enabled ? 2.5 : 1.;
-                    region.layer.cornerRadius = glass.cornerRadius;
-                    region.layer.shadowColor = glow.CGColor;
-                    region.layer.shadowRadius = pressed ? 9. : 12. + 10.*amount;
-                    region.layer.shadowOffset = CGSizeMake(0., -3.);
-                    region.layer.shadowOpacity = enabled ? .65 : .1;
-                    region.label.textColor = enabled ? [glow blendedColorWithFraction:amount ofColor:base] : NSColor.disabledControlTextColor;
-                    region.symbol.contentTintColor = region.label.textColor;
+                    glass.frame = face; glass.cornerRadius = 12.;
+                    glass.tintColor = [[base blendedColorWithFraction:t ofColor:glow] colorWithAlphaComponent:.8];
+                    region.layer.shadowOpacity = 0.;
+                    CALayer *rim = nil;
+                    for (CALayer *layer in region.layer.sublayers)
+                        if ([layer.name isEqualToString:@"configGlowRim"]) rim = layer;
+                    if (!rim) {
+                        rim = [CALayer layer]; rim.name = @"configGlowRim";
+                        [region.layer addSublayer:rim];
+                        for (int i=1;i<=10;i++) {
+                            CALayer *inner = [CALayer layer]; inner.name = @"inner";
+                            [rim addSublayer:inner];
+                        }
+                        CALayer *reflection = [CALayer layer]; reflection.name = @"reflection";
+                        [rim addSublayer:reflection];
+                    }
+                    [CATransaction begin]; [CATransaction setDisableActions:YES];
+                    rim.frame = face; rim.cornerRadius = 12.; rim.borderWidth = 3.; rim.borderColor = glow.CGColor;
+                    rim.shadowColor = glow.CGColor; rim.shadowOffset = CGSizeZero;
+                    rim.shadowRadius = pressed ? 9. : 14.+5.*t; rim.shadowOpacity = enabled ? .95 : .15;
+                    CGPathRef silhouette = CGPathCreateWithRoundedRect(rim.bounds,12.,12.,NULL);
+                    rim.shadowPath = silhouette; CGPathRelease(silhouette);
+                    int inset = 1;
+                    for (CALayer *inner in rim.sublayers) {
+                        if ([inner.name isEqualToString:@"inner"]) {
+                            inner.frame = CGRectInset(rim.bounds,inset,inset);
+                            inner.cornerRadius = fmax(2.,12.-inset); inner.borderWidth = 2.;
+                            inner.borderColor = [glow colorWithAlphaComponent:.18*(1.-inset/11.)*(1.-t)].CGColor;
+                            inset++;
+                        } else {
+                            inner.frame = CGRectMake(12., region.isFlipped ? face.size.height+12. : -18., fmax(1.,face.size.width-24.),4.);
+                            inner.cornerRadius = 2.; inner.backgroundColor = [glow colorWithAlphaComponent:.12].CGColor;
+                            inner.shadowColor = glow.CGColor; inner.shadowOpacity = enabled ? .65 : .1;
+                            inner.shadowRadius = 12.; inner.shadowOffset = CGSizeZero;
+                        }
+                    }
+                    region.label.frame = NSMakeRect(face.origin.x+8.,NSMidY(face)-9.,face.size.width-16.,18.);
+                    region.label.textColor = [glow blendedColorWithFraction:t ofColor:base];
+                    region.label.font = [NSFont boldSystemFontOfSize:13.];
+                    region.symbol.hidden = YES;
                     [CATransaction commit];
                 }
                 if (viewerButton) {

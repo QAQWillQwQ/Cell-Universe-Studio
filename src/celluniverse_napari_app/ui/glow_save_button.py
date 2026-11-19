@@ -8,7 +8,6 @@ from __future__ import annotations
 import os
 
 from PyQt5 import QtCore, QtGui, QtWidgets
-from .native_glass import NativeGlassRegion
 from .visual_style import fancy_effects_enabled, visual_style_controller
 
 
@@ -20,7 +19,6 @@ class GlowSaveButton(QtWidgets.QPushButton):
         if len(glow_colors) != 2 or not all(QtGui.QColor(color).isValid() for color in glow_colors):
             raise ValueError("A glow button needs two valid colors")
         self._glow_colors = tuple(QtGui.QColor(color).name() for color in glow_colors)
-        self._material = NativeGlassRegion(self, role="sync_button")
         self._progress = 0.0
         self._hovered = False
         self._keyboard_focus = False
@@ -61,7 +59,7 @@ class GlowSaveButton(QtWidgets.QPushButton):
         if not self._motion_enabled or not self.isVisible():
             self.hoverProgress = target
             return
-        self._animation.setDuration(max(1, round(300 * abs(target - self._progress))))
+        self._animation.setDuration(max(1, round(500 * abs(target - self._progress))))
         self._animation.setStartValue(self._progress)
         self._animation.setEndValue(target)
         self._animation.start()
@@ -131,11 +129,6 @@ class GlowSaveButton(QtWidgets.QPushButton):
     def paintEvent(self, event):
         if not fancy_effects_enabled():
             self._paint_minimal()
-            return
-        if self._material.update(QtCore.QRectF(self.rect()).adjusted(3, 3, -3, -3),
-                                 text=self.text(), color=QtGui.QColor("#d9b0ff"),
-                                 hovered=self._hovered or self._keyboard_focus, pressed=self.isDown(),
-                                 details={"saveGlow": True, "fontSize": 15, "glowProgress": self._progress}):
             return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
