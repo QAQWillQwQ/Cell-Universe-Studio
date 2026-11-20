@@ -1,0 +1,45 @@
+{
+  "schema": "monitor_workspace_delivery_v1",
+  "date": "2026-11-20",
+  "status": "installed",
+  "app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "mode": "local",
+  "requires_T9": true,
+  "final_build_seconds": 68.37909045800188,
+  "install_seconds": 18.043766125003458,
+  "verification": {
+    "engine_and_controller_tests": 76,
+    "ui_tests": 54,
+    "final_ui_tests": 21,
+    "installation_tests": 18,
+    "installation_test_seconds": 0.546,
+    "original_view_tests": 5,
+    "safe_exit_and_overlay_tests": 6,
+    "synthetic_two_frame_run_seconds": 20.513043124999967
+  },
+  "staging": {
+    "cloned_files": 492,
+    "cloned_bytes": 132910193,
+    "copied_files": 19,
+    "copied_bytes": 1970748
+  },
+  "install_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/final_candidate_install_cc0f6046/install_receipt.json",
+  "intermediate_source_archive": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261120_monitor_workspace_1245_intermediate/source.zip",
+  "removed_reproducible_paths": [
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261120_monitor_workspace_1245/candidate/dist/Cell Universe Studio.app",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261120_monitor_workspace_1245/candidate/temp",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261120_monitor_workspace_1245/candidate/native_ui",
+    "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261120_monitor_workspace_1245/temp"
+  ],
+  "source_hashes": {
+    "scripts/build_studio_macos.py": "ea9f588e5f49d81a69e4aa73246afda5b3b6a1fe17566162aed4d19796737dec",
+    "tests/test_local_build.py": "a19faeab387d12650a40536f0e50e9767362bb8a8556266d1c5b87ddf4d6e010",
+    "src/celluniverse_napari_app/diagnostics/algorithm_runtime_view.py": "bce84e6ee3352a4d92ad594b1408fcc41546d525459115a4d44d75b30fd88b1f"
+  },
+  "limitations": [
+    "Model based Qt verification; real GPU rendering and Cocoa glass not verified",
+    "Native lock screen sound and notification delivery not verified",
+    "Synthetic TIFF workflow check, not biological GT accuracy evaluation"
+  ],
+  "local_free_bytes": 213024768
+}

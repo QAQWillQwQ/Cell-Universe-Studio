@@ -11,6 +11,55 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..runtime.file_dialog_history import choose_directory, choose_open_file
 from ..tracking.cell_identity import node_id, parent_id
+from ..ui.value_controls import LiquidDisplayToggle
+
+
+def _action_icon(widget, standard):
+    icon = widget.style().standardIcon(standard)
+    # Native standard play/pause icons are black on some Qt macOS palettes.
+    # Tint their existing silhouettes so every action remains visible in dark glass.
+    pix = icon.pixmap(20, 20)
+    painter = QtGui.QPainter(pix)
+    painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceIn)
+    painter.fillRect(pix.rect(), QtGui.QColor('#8ee8de'))
+    painter.end()
+    return QtGui.QIcon(pix)
+
+
+class MonitorSwitch(LiquidDisplayToggle):
+    """Use the same liquid glass ON/OFF switch as the 3D editor."""
+    def __init__(self, parent=None):
+        super().__init__(checked=True, parent=parent)
+        self.setAccessibleName('Review alerts')
+
+
+class BusyRunButton(QtWidgets.QPushButton):
+    def __init__(self, text='Run', parent=None):
+        super().__init__(text, parent)
+        self._angle = 0; self._busy = False
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.setIcon(_action_icon(self, QtWidgets.QStyle.SP_MediaPlay))
+        self.setToolTip('Run the complete algorithm')
+        self._spinner_timer = QtCore.QTimer(self); self._spinner_timer.setInterval(65)
+        self._spinner_timer.timeout.connect(self._advance)
+
+    def set_busy(self, busy):
+        self._busy = bool(busy)
+        self.setText('Running' if busy else 'Run')
+        if busy:
+            self._spinner_timer.start(); self._advance()
+        else:
+            self._spinner_timer.stop(); self.setIcon(_action_icon(self, QtWidgets.QStyle.SP_MediaPlay))
+
+    def _advance(self):
+        self._angle = (self._angle + 28) % 360
+        pix = QtGui.QPixmap(20, 20); pix.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(pix); painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        pen = QtGui.QPen(QtGui.QColor('#82eadf'), 2.4); pen.setCapStyle(QtCore.Qt.RoundCap); painter.setPen(pen)
+        painter.drawArc(QtCore.QRectF(3, 3, 14, 14), -self._angle * 16, 250 * 16); painter.end()
+        icon = QtGui.QIcon(pix); icon.addPixmap(pix, QtGui.QIcon.Disabled)
+        self.setIcon(icon)
 
 
 class AssistedRunPanel(QtWidgets.QWidget):
@@ -26,72 +75,101 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.request = None
         self._state = 'idle'
         self._last_status = {}
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(8, 10, 8, 8)
-        self.setup = QtWidgets.QGroupBox('Run a dataset')
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+        self.setup = QtWidgets.QWidget()
+        self.setup.setMinimumWidth(0)
         form = QtWidgets.QFormLayout(self.setup)
+        form.setContentsMargins(0, 0, 0, 0)
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
-        self.mode = QtWidgets.QComboBox()
-        self.mode.addItem('Human assisted - pause for review', 'assisted')
-        self.mode.addItem('Automatic - record warnings and continue', 'automatic')
-        form.addRow('Mode', self.mode)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapAllRows)
+        form.setVerticalSpacing(5)
+        self.mode = QtWidgets.QComboBox(self)
+        self.mode.addItem('Assisted', 'assisted')
+        self.mode.addItem('Automatic', 'automatic')
+        self.mode.hide()  # Public mode selector kept for saved sessions and API compatibility.
+        self.monitor_switch = MonitorSwitch()
+        self.monitor_switch.setToolTip('On: pause and alert for uncertain frames. Off: continue automatically.')
+        self.monitor_switch.setChecked(True)
+        self.monitor_switch.toggled.connect(lambda on: self.mode.setCurrentIndex(0 if on else 1))
+        self.mode.currentIndexChanged.connect(lambda index: self.monitor_switch.setChecked(index == 0))
+        mode_row = QtWidgets.QHBoxLayout()
+        mode_row.addWidget(QtWidgets.QLabel('Review alerts'), 1)
+        mode_row.addWidget(self.monitor_switch)
+        form.addRow(mode_row)
         self.engine_yaml = self.path_field(form, 'Algorithm YAML', 'YAML files (*.yaml *.yml);;All files (*)')
         self.input_dir = self.path_field(form, 'TIFF folder', folder=True)
-        self.output_root = self.path_field(form, 'Session folder', folder=True)
+        self.output_root = self.path_field(form, 'Run folder', folder=True)
+        self.output_root.setToolTip('Results, logs and restart records for this run.')
         self.dataset = QtWidgets.QLineEdit()
-        self.dataset.setPlaceholderText('e.g. Pos3')
+        self.dataset.setMinimumWidth(0)
+        self.dataset.setPlaceholderText('Dataset name, e.g. Pos3')
         form.addRow('Dataset', self.dataset)
         self.start_frame = QtWidgets.QSpinBox(); self.start_frame.setRange(1, 999999)
         self.end_frame = QtWidgets.QSpinBox(); self.end_frame.setRange(1, 999999); self.end_frame.setValue(80)
         row = QtWidgets.QWidget(); row_layout = QtWidgets.QHBoxLayout(row); row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.addWidget(self.start_frame); row_layout.addWidget(QtWidgets.QLabel('to')); row_layout.addWidget(self.end_frame)
+        self.start_frame.setMinimumWidth(0); self.end_frame.setMinimumWidth(0)
+        row_layout.addWidget(self.start_frame, 1); row_layout.addWidget(QtWidgets.QLabel('to')); row_layout.addWidget(self.end_frame, 1)
         form.addRow('Frames', row)
-        self.reviewed_csv = self.path_field(form, 'Reviewed start CSV', 'CSV files (*.csv);;All files (*)')
-        self.reviewed_csv.setPlaceholderText('Optional; only frames through the start frame')
+        self.reviewed_csv = self.path_field(form, 'Start CSV', 'CSV files (*.csv);;All files (*)')
+        self.reviewed_csv.setPlaceholderText('Optional: reviewed starting frame')
+        self.reviewed_csv.setToolTip('Use the reviewed frame as the starting point. Later frames are computed from TIFF.')
         self.delivery_csv = self.path_field(form, 'Final CSV', 'CSV files (*.csv);;All files (*)', save=True)
-        self.delivery_csv.setPlaceholderText('Optional; default is in the session folder')
-        explanation = QtWidgets.QLabel('A reviewed CSV supplies the starting frame. Later frames are predicted from TIFF. Review pauses happen before the next frame starts.')
-        explanation.setWordWrap(True); explanation.setObjectName('MutedLabel'); form.addRow(explanation)
+        self.delivery_csv.setPlaceholderText('Optional: saved in run folder')
         layout.addWidget(self.setup)
         row = QtWidgets.QHBoxLayout()
-        self.start_button = QtWidgets.QPushButton('Start algorithm')
-        self.pause_button = QtWidgets.QPushButton('Pause after frame'); self.pause_button.setEnabled(False)
-        row.addWidget(self.start_button); row.addWidget(self.pause_button); layout.addLayout(row)
-        self.attach_button = QtWidgets.QPushButton('Open saved session…'); layout.addWidget(self.attach_button)
+        self.start_button = BusyRunButton('Run')
+        self.pause_button = self._button('Pause', QtWidgets.QStyle.SP_MediaPause, 'Pause safely after the current frame')
+        self.pause_button.setEnabled(False)
+        row.addWidget(self.start_button, 1); row.addWidget(self.pause_button, 1); layout.addLayout(row)
+        self.attach_button = self._button('Open run', QtWidgets.QStyle.SP_DirOpenIcon, 'Open saved results and restart records')
+        layout.addWidget(self.attach_button)
         self.start_button.clicked.connect(self._start)
         self.pause_button.clicked.connect(self.pause_requested)
         self.attach_button.clicked.connect(self._attach)
-        self.state_label = QtWidgets.QLabel('Ready to start'); self.state_label.setWordWrap(True)
-        self.state_label.setStyleSheet('font-weight: 600; padding: 6px;')
-        layout.addWidget(self.state_label)
-        self.progress = QtWidgets.QProgressBar(); self.progress.setRange(0, 1); self.progress.setValue(0)
-        layout.addWidget(self.progress)
-        self.stage_label = QtWidgets.QLabel('No algorithm is running.'); self.stage_label.setWordWrap(True)
-        self.stage_label.setTextFormat(QtCore.Qt.PlainText); layout.addWidget(self.stage_label)
-        self.session_label = QtWidgets.QLabel(); self.session_label.setWordWrap(True)
-        self.session_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        self.session_label.setObjectName('MutedLabel'); layout.addWidget(self.session_label)
-        self.review_group = QtWidgets.QGroupBox('Review before continuing')
+        from .algorithm_runtime_view import AlgorithmRuntimeView
+        self.runtime_widget = AlgorithmRuntimeView()
+        for name in ('state_label', 'progress', 'stage_label', 'stage_progress', 'session_label'):
+            setattr(self, name, getattr(self.runtime_widget, name))
+        layout.addWidget(self.runtime_widget)
+        self.review_group = QtWidgets.QGroupBox('Review')
+        self.review_group.setMinimumWidth(0)
         review_layout = QtWidgets.QVBoxLayout(self.review_group)
-        self.review_notice = QtWidgets.QLabel('Red outlines mark the objects requiring inspection. Review geometry and lineage together; saving alone does not resume the algorithm.')
+        review_layout.setContentsMargins(8, 8, 8, 8)
+        self.review_notice = QtWidgets.QLabel('Inspect red objects, save, then continue.')
         self.review_notice.setWordWrap(True); review_layout.addWidget(self.review_notice)
-        self.issues = QtWidgets.QListWidget(); self.issues.setWordWrap(True); self.issues.setMinimumHeight(100); self.issues.setMaximumHeight(220)
+        self.issues = QtWidgets.QListWidget(); self.issues.setWordWrap(True); self.issues.setMinimumHeight(95); self.issues.setMaximumHeight(190)
+        self.issues.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.issues.currentItemChanged.connect(self._select_issue); review_layout.addWidget(self.issues)
-        self.edit_button = QtWidgets.QPushButton('Inspect && correct in 3D editor')
+        self.edit_button = self._button('Edit in 3D', QtWidgets.QStyle.SP_FileDialogDetailedView, 'Inspect and correct geometry and lineage')
         self.edit_button.clicked.connect(self.edit_requested); review_layout.addWidget(self.edit_button)
         correction_form = QtWidgets.QFormLayout()
-        self.correction_csv = self.path_field(correction_form, 'Corrected CSV', 'CSV files (*.csv);;All files (*)')
         correction_form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapAllRows)
+        self.correction_csv = self.path_field(correction_form, 'Saved correction', 'CSV files (*.csv);;All files (*)')
         review_layout.addLayout(correction_form)
-        self.resume_button = QtWidgets.QPushButton('Confirm correction && resume')
+        self.resume_button = self._button('Confirm & continue', QtWidgets.QStyle.SP_DialogApplyButton, 'Accept saved correction and continue from this frame')
         self.resume_button.clicked.connect(self._resume); review_layout.addWidget(self.resume_button)
         self.review_group.setVisible(False); layout.addWidget(self.review_group)
-        layout.addStretch(1)
+
+    def _button(self, text, icon, tooltip):
+        button = QtWidgets.QPushButton(text)
+        button.setIcon(_action_icon(self, icon))
+        button.setToolTip(tooltip)
+        button.setMinimumWidth(0)
+        button.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        return button
 
     def path_field(self, form, title, file_filter='', *, folder=False, save=False):
-        widget = QtWidgets.QWidget(); row = QtWidgets.QHBoxLayout(widget); row.setContentsMargins(0, 0, 0, 0)
-        line = QtWidgets.QLineEdit(); line.setMinimumWidth(80)
-        button = QtWidgets.QPushButton('…'); button.setFixedWidth(36); button.setToolTip('Choose ' + title)
+        widget = QtWidgets.QWidget(); widget.setMinimumWidth(0)
+        row = QtWidgets.QHBoxLayout(widget); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(4)
+        line = QtWidgets.QLineEdit(); line.setMinimumWidth(0)
+        line.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        line.textChanged.connect(line.setToolTip)
+        button = QtWidgets.QToolButton(); button.setIcon(self.style().standardIcon(QtWidgets.QStyle.SP_DirOpenIcon))
+        button.setFixedSize(30, 28); button.setToolTip('Choose ' + title); button.setAccessibleName('Choose ' + title)
         def select():
             if folder:
                 selected = choose_directory(self, title, 'assisted_monitor_folder', line.text())
@@ -107,6 +185,12 @@ class AssistedRunPanel(QtWidgets.QWidget):
     def _start(self):
         if self.end_frame.value() < self.start_frame.value():
             QtWidgets.QMessageBox.warning(self, 'Invalid frame range', 'The last frame must be at least the starting frame.')
+            return
+        required = [('Algorithm YAML', self.engine_yaml), ('TIFF folder', self.input_dir), ('Run folder', self.output_root)]
+        missing = [title for title, field in required if not field.text().strip()]
+        if missing:
+            QtWidgets.QMessageBox.warning(self, 'Finish setup', 'Choose: ' + ', '.join(missing) + '.')
+            next(field for _, field in required if not field.text().strip()).setFocus()
             return
         config = {'mode': self.mode.currentData(), 'start': self.start_frame.value(), 'end': self.end_frame.value()}
         for key in ('engine_yaml', 'input_dir', 'output_root', 'dataset', 'reviewed_csv', 'delivery_csv'):
@@ -145,15 +229,18 @@ class AssistedRunPanel(QtWidgets.QWidget):
             item = QtWidgets.QListWidgetItem(message + ('\nObjects: ' + ids if ids else '') + ('\nPrevious identities: ' + previous_ids if previous_ids else ''))
             item.setData(QtCore.Qt.UserRole, dict(issue)); self.issues.addItem(item)
         self.set_status(dict(self._last_status, status='needs_review', frame=request.get('frame'), session_dir=request.get('session_dir')))
-        self.review_notice.setText(f"Frame {request.get('frame', '?')} is paused. Red outlines mark suspect objects. Correct geometry and lineage, save, then explicitly confirm to continue.")
+        self.review_notice.setText(f"Frame {request.get('frame', '?')} paused. Inspect red objects, save, then continue.")
         if self.issues.count(): self.issues.setCurrentRow(0)
 
     def set_correction(self, path):
         self.correction_csv.setText(str(path))
-        self.stage_label.setText('Correction saved. Confirm correction & resume when your inspection is complete.')
+        self.stage_label.setText('Correction saved. Confirm to continue.')
 
     def set_status(self, state):
         incoming = dict(state)
+        if incoming.get('session_dir') and self._last_status.get('session_dir') and incoming['session_dir'] != self._last_status['session_dir']:
+            self._last_status.clear()
+            self.request = None
         phase = str(incoming.get('state') or incoming.get('status') or self._state)
         phase = {'completed': 'complete', 'error': 'failed'}.get(phase, phase)
         incoming.pop('state', None)
@@ -169,7 +256,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
         busy = status in {'running', 'preparing', 'starting', 'approving', 'pause_requested', 'waiting'}
         self.start_button.setEnabled(not busy and status not in {'needs_review', 'paused', 'ready', 'prepared'})
         self.setup.setEnabled(not busy and status != 'needs_review')
-        self.setup.setVisible(status not in {'running', 'preparing', 'starting', 'approving', 'pause_requested', 'waiting', 'needs_review', 'paused', 'ready', 'prepared'})
+        self.start_button.set_busy(busy)
         self.attach_button.setEnabled(not busy)
         self.pause_button.setEnabled(status in {'running', 'waiting'})
         self.review_group.setVisible(status in {'needs_review', 'paused', 'ready', 'prepared'})
@@ -177,25 +264,58 @@ class AssistedRunPanel(QtWidgets.QWidget):
             self.request = None
         self.edit_button.setEnabled(status == 'needs_review' and self.request is not None)
         if status in {'paused', 'ready', 'prepared'} and not self.request:
-            self.review_notice.setText('The saved frame is ready. Resume to calculate the next frame; no correction is currently pending.')
+            self.review_notice.setText('Saved frame ready. Continue when ready.')
         self.resume_button.setEnabled(status in {'needs_review', 'paused', 'ready', 'prepared'})
-        self.resume_button.setText('Resume algorithm' if status in {'paused', 'ready', 'prepared'} and not self.request else 'Confirm correction && resume')
-        labels = {'running': 'Algorithm running', 'preparing': 'Preparing session', 'needs_review': 'Paused - inspection needed', 'paused': 'Paused safely', 'ready': 'Ready to resume', 'prepared': 'Ready to resume', 'waiting': 'Waiting for another session', 'complete': 'Complete - CSV ready', 'failed': 'Stopped - error needs attention'}
+        self.resume_button.setText('Continue' if status in {'paused', 'ready', 'prepared'} and not self.request else 'Confirm && continue')
+        labels = {'idle': 'Ready', 'running': 'Algorithm running', 'preparing': 'Preparing session', 'needs_review': 'Paused - inspection needed', 'paused': 'Paused safely', 'ready': 'Ready to resume', 'prepared': 'Ready to resume', 'waiting': 'Waiting for another session', 'complete': 'Complete - CSV ready', 'failed': 'Stopped - error needs attention'}
         self.state_label.setText(labels.get(status, status.replace('_', ' ').capitalize()))
         color = '#ff7385' if status in {'needs_review', 'failed'} else '#59d7ca'
         self.state_label.setStyleSheet(f'font-weight: 600; padding: 6px; color: {color};')
         frame = state.get('frame', state.get('current_frame'))
-        stage = str(state.get('stage') or state.get('message') or '').replace('_', ' ')
+        detail = state.get('progress') if isinstance(state.get('progress'), dict) else {}
+        stage = str(state.get('stage_label') or detail.get('stage_label') or state.get('stage') or state.get('message') or '').replace('_', ' ')
         self.stage_label.setText(('Frame ' + str(frame) + ' · ' if frame is not None else '') + stage)
         if state.get('error') or state.get('reason'):
             self.stage_label.setText(self.stage_label.text() + '\n' + str(state.get('error') or state.get('reason')))
         start = int(state.get('start') or self.start_frame.value()); end = int(state.get('end') or self.end_frame.value())
         completed = state.get('accepted_frame', state.get('completed_frame', start - 1))
         self.progress.setRange(start - 1, max(start, end)); self.progress.setValue(int(completed or start - 1))
-        self.progress.setFormat(f'Accepted through frame {completed} / {end}' if completed and int(completed) >= start else 'Waiting for first accepted frame')
+        self.progress.setFormat(f'%p% · Accepted {completed} / {end}' if completed and int(completed) >= start else '0% · Waiting for first frame')
         if status == 'needs_review': self.progress.setFormat(f'Frame {frame} waiting for inspection')
         if status == 'complete': self.progress.setValue(end); self.progress.setFormat(f'Complete through frame {end}')
-        if state.get('session_dir'): self.session_label.setText(str(state['session_dir']))
+        if detail.get('total_frames') is not None:
+            total = max(1, int(detail['total_frames']))
+            accepted = int(detail.get('accepted_frames') or 0)
+            computed = int(detail.get('completed_frames') or 0)
+            self.progress.setRange(0, total); self.progress.setValue(accepted)
+            self.progress.setFormat(f'%p% · Accepted {accepted}/{total} · Computed {computed}/{total}')
+        self._update_stage_progress(state, busy)
+        self.runtime_widget.update_timing(state)
+        if state.get('session_dir'):
+            path = str(state['session_dir'])
+            self.session_label.setText('Run folder: ' + Path(path).name)
+            self.session_label.setToolTip(path)
+
+    def _update_stage_progress(self, state, busy):
+        detail = state.get('progress') if isinstance(state.get('progress'), dict) else {}
+        percent = state.get('stage_percent', detail.get('stage_percent', detail.get('percent')))
+        if percent is None and detail.get('stage_fraction') is not None:
+            percent = 100.0 * float(detail['stage_fraction'])
+        done = state.get('stage_completed', detail.get('completed'))
+        total = state.get('stage_total', detail.get('total'))
+        if percent is None and done is not None and total:
+            percent = 100.0 * float(done) / float(total)
+        if percent is not None:
+            self.stage_progress.setRange(0, 1000)
+            self.stage_progress.setValue(max(0, min(1000, round(float(percent) * 10))))
+            self.stage_progress.setFormat(f'Stage: {float(percent):.1f}%')
+        elif busy:
+            self.stage_progress.setRange(0, 0)
+            self.stage_progress.setFormat('Stage running')
+        else:
+            self.stage_progress.setRange(0, 1)
+            self.stage_progress.setValue(1 if self._state == 'complete' else 0)
+            self.stage_progress.setFormat('Stage complete' if self._state == 'complete' else 'Stage paused' if self._state in {'paused', 'needs_review'} else 'Stage: waiting')
 
 
 class _FrameDot(QtWidgets.QGraphicsEllipseItem):

@@ -124,6 +124,8 @@ class AxisHandleDrag:
         return index
 
     def begin(self, index, position, *, owner='qt'):
+        if not getattr(self.editor, "_algorithm_edit_allowed", lambda: True)():
+            return False
         e = self.editor
         cell = e.selected_cell
         if (self.state is None and cell is not None and e.napari_viewer is not None
@@ -166,6 +168,8 @@ class AxisHandleDrag:
         return True
 
     def update(self, position, *, forced=None):
+        if not getattr(self.editor, "_algorithm_edit_allowed", lambda: True)():
+            return False
         s, e = self.state, self.editor
         if s is None:
             return False
@@ -355,6 +359,8 @@ class AxisHandleDrag:
                 'resize' if modifiers & QtCore.Qt.ShiftModifier else None)
 
     def canvas_event(self, watched, event):
+        if not getattr(self.editor, "_algorithm_edit_allowed", lambda: True)():
+            return False
         e = self.editor
         if watched is not getattr(e, '_napari_rotation_canvas', None):
             return False

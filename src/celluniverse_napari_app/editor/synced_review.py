@@ -1260,13 +1260,42 @@ class _ReviewSplitter(QtWidgets.QSplitter):
         return _SplitHandle(self.orientation(), self)
 
 
+class _EmbeddedActionLayout(QtWidgets.QGridLayout):
+    """Keep every original action reachable when its embedded pane narrows."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.buttons = []
+        self._columns = None
+
+    def addWidget(self, widget, *args):
+        if args:
+            return super().addWidget(widget, *args)
+        self.buttons.append(widget)
+        return super().addWidget(widget, 0, len(self.buttons) - 1)
+
+    def reflow(self, width):
+        margins = self.contentsMargins()
+        columns = max(1, int((width - margins.left() - margins.right() + self.spacing()) // (36 + self.spacing())))
+        visible = tuple(button for button in self.buttons if not button.isHidden())
+        signature = (columns, visible)
+        if self._columns == signature:
+            return
+        self._columns = signature
+        for button in self.buttons:
+            self.removeWidget(button)
+        for i, button in enumerate(visible):
+            super().addWidget(button, i // columns, i % columns)
+        self.invalidate()
+
+
 class SynchronizedReviewWindow(QtWidgets.QWidget):
     """Two or four adjacent frames with shared camera and explicit lineage links."""
 
-    def __init__(self, editor, pane_count: int, parent=None, *, progress=None) -> None:
+    def __init__(self, editor, pane_count: int, parent=None, *, progress=None, embedded=False) -> None:
         if pane_count not in (2, 4):
             raise ValueError("Choose two or four synchronized panes.")
-        super().__init__(parent, QtCore.Qt.Window)
+        super().__init__(parent, QtCore.Qt.Widget if embedded else QtCore.Qt.Window)
+        self._monitor_embedded = bool(embedded)
         from .initial_state_tool import infer_tiff_frame_number, InitialStateBuilder
 
         self.editor = editor
@@ -1300,7 +1329,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if callable(retain):
             retain(self)
         prepare = getattr(self.store, "prepare_gallery_playback_cache", None)
-        self._prefetch_all = bool(prepare(self.sequence_indices)[0]) if callable(prepare) else False
+        self._prefetch_all = bool(prepare(self.sequence_indices)[0]) if callable(prepare) and not embedded else False
         self._signals = _LoadSignals(self)
         self._signals.finished.connect(self._loaded)
         self._expanded: ReviewPane | None = None
@@ -1315,7 +1344,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.setWindowTitle("Cell Universe Studio · Synchronized lineage review")
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1300, 800)
-        self.setMinimumSize(760, 520)
+        self.setMinimumSize(0, 0) if embedded else self.setMinimumSize(760, 520)
         self.setProperty("nativeGlassTooltips", True)
         self.setStyleSheet("SynchronizedReviewWindow {background: palette(window); color: palette(window-text);}"
                            "_ReviewSplitter::handle {background: transparent; border: none;}")
@@ -1334,7 +1363,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         for name, group in zip(("syncActions", "syncOutline", "syncFiles"), self.toolbar_groups):
             group.setObjectName(name)
             self.toolbar_widget.add_group(group)
-        toolbar = QtWidgets.QHBoxLayout(self.actions_group)
+        toolbar = _EmbeddedActionLayout(self.actions_group) if embedded else QtWidgets.QHBoxLayout(self.actions_group)
         toolbar.setContentsMargins(8, 6, 8, 6)
         toolbar.setSpacing(5)
         self.annotation_mode = ReviewGlassButton("Labels", "tag.fill", accent="#e5b3ff")
@@ -1381,6 +1410,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         close = ReviewGlassButton("Editor", "arrow.uturn.backward.circle", accent="#b7caff")
         close.setToolTip("Return to editor")
         close.clicked.connect(self.close)
+        close.setVisible(not embedded)
         file_actions.addWidget(close)
         outline_layout = QtWidgets.QHBoxLayout(self.outline_group)
         outline_layout.setContentsMargins(12, 6, 12, 6)
@@ -1404,6 +1434,22 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.outline_value.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Preferred)
         self.shell_width_slider.valueChanged.connect(lambda value: self.outline_value.setText(f"{value / 100:.2f}"))
         outline_layout.addWidget(self.outline_value)
+        if embedded:
+            glyphs = {"link": "↗", "xmark.circle": "×", "arrow.uturn.backward": "↶",
+                      "arrow.backward.to.line": "⇤", "scissors": "✂", "tag.fill": "?",
+                      "move.3d": "✥", "square.and.arrow.down": "↓"}
+            for group in (self.actions_group, self.file_group):
+                for button in group.findChildren(ReviewGlassButton):
+                    button.setToolTip(button.toolTip() or button.text())
+                    button.setProperty("compactNativeIcon", True)
+                    button.setProperty("compactGlyph", glyphs.get(button.symbol, "·"))
+                    button.setText("")
+                    button.setFixedSize(36, 36)
+            self.outline_title.setText("◯")
+            self.outline_title.setFixedWidth(20)
+            self.outline_title.setToolTip("Ellipsoid outline thickness")
+            self.shell_width_slider.setFixedWidth(100)
+            self.outline_value.setFixedWidth(32)
         self.status = ReviewGlassLabel("No selection")
         self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
         self.grid.setChildrenCollapsible(False)
@@ -1453,7 +1499,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.navigation_widget = ReviewGlassPanel(self)
         self.navigation_widget.setObjectName("syncReviewNavigation")
         self.timeline = FrameRangeSlider(self.frame_numbers, pane_count, self)
-        navigation = QtWidgets.QHBoxLayout(self.navigation_widget)
+        navigation = QtWidgets.QGridLayout(self.navigation_widget) if embedded else QtWidgets.QHBoxLayout(self.navigation_widget)
         navigation.setContentsMargins(12, 6, 12, 6)
         navigation.setSpacing(6)
         self.previous_button = SequenceStepButton(-1, self)
@@ -1466,12 +1512,18 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.play_button.clicked.connect(self.toggle_playback)
         self.next_button.clicked.connect(lambda: self.timeline.setValue(self.timeline.value() + 1))
         self.frame_input.frameIndexRequested.connect(self._seek_to_frame)
-        for control in (self.previous_button, self.play_button, self.next_button, self.frame_input):
-            navigation.addWidget(control)
+        for column, control in enumerate((self.previous_button, self.play_button, self.next_button, self.frame_input)):
+            navigation.addWidget(control, 0, column) if embedded else navigation.addWidget(control)
         self.status.setFixedWidth(260)
         self.status.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Preferred)
-        navigation.addWidget(self.status)
-        navigation.addWidget(self.timeline, 1)
+        if embedded:
+            navigation.addWidget(self.status, 0, 4)
+            navigation.setColumnStretch(4, 1)
+            self.timeline.setMinimumWidth(100)
+            navigation.addWidget(self.timeline, 1, 0, 1, 5)
+        else:
+            navigation.addWidget(self.status)
+            navigation.addWidget(self.timeline, 1)
         self._position_review_chrome()
         self.camera_sync = CameraSynchronizer([pane.viewer for pane in self.panes])
         source_viewer = getattr(editor, "napari_viewer", None)
@@ -1507,19 +1559,43 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._diagnostic_timer.start()
         self.show_range(self.timeline.value())
         from ..ui.window_dock import WindowDock
-        self._window_dock = WindowDock(self, "Synchronized Views", "rectangle.split.2x1")
+        self._window_dock = None if embedded else WindowDock(self, "Synchronized Views", "rectangle.split.2x1")
+        self.apply_algorithm_access()
+
+    def apply_algorithm_access(self):
+        managed = getattr(self.editor, "_algorithm_managed", False)
+        if not managed:
+            return
+        editable = (not getattr(self.editor, "_algorithm_running_locked", True)
+                    and getattr(self.editor, "_algorithm_review_frame", None) is not None)
+        for group in (self.actions_group, self.file_group):
+            for button in group.findChildren(QtWidgets.QAbstractButton):
+                button.setEnabled(editable)
+        for pane in self.panes:
+            editor = getattr(pane, "editor", None)
+            if editor is not None:
+                editor.apply_algorithm_access()
+
+    def _algorithm_action_allowed(self):
+        return (not getattr(self.editor, "_algorithm_managed", False) or
+                (not getattr(self.editor, "_algorithm_running_locked", True)
+                 and getattr(self.editor, "_algorithm_review_frame", None) is not None))
 
     def _position_review_chrome(self):
         if not hasattr(self, "navigation_widget"):
             return
         margin = 10
         width = max(1, self.width() - 2 * margin)
+        if self._monitor_embedded:
+            self.actions_group.layout().reflow(width)
+            self.status.setVisible(width >= 330)
         size = self.toolbar_widget.arrange(width)
         self.toolbar_widget.setGeometry(max(margin, (self.width() - size.width()) // 2), margin, size.width(), size.height())
-        self.status.setFixedWidth(260 if self.width() >= 1100 else 150)
+        self.status.setFixedWidth((100 if self._monitor_embedded else 150) if self.width() < 1100 else 260)
         height = max(50, self.navigation_widget.sizeHint().height())
         self.navigation_widget.setGeometry(margin, self.height() - height - margin, width, height)
         drawers_open = any(not pane.isHidden() and hasattr(pane, "editor")
+                           and pane.editor.control_panel.parent() is pane.editor
                            and not pane.editor.control_panel.isHidden() for pane in self.panes)
         # Open sidebars contain real input controls. Give the shared chrome
         # its own rows while editing those controls, instead of covering them.
@@ -1652,6 +1728,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             pane.move_center = self._move_center if enabled else None
 
     def _move_center(self, frame, index, center, begin):
+        if not getattr(self.editor, "_algorithm_edit_allowed", lambda *_: True)(frame):
+            return
+        if not self._algorithm_action_allowed():
+            return
         if not self._editor_matches():
             return
         try:
@@ -2229,6 +2309,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         return first, by_frame[first][0], second, by_frame[second]
 
     def show_annotation_menu(self, frame, index):
+        if not self._algorithm_action_allowed():
+            return
         if not self._editor_matches():
             return
         cells = self.review_cells.get(frame, [])
@@ -2257,6 +2339,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         menu.exec_(QtGui.QCursor.pos())
 
     def label_selected(self, label, remove=False):
+        if not self._algorithm_action_allowed():
+            return
         if not self._editor_matches():
             return
         try:
@@ -2278,6 +2362,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.annotate_selected(category=text)
 
     def edit_description(self):
+        if not self._algorithm_action_allowed():
+            return
         objects = self.selected_objects()
         if not objects:
             return
@@ -2288,6 +2374,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.annotate_selected(description=text)
 
     def annotate_selected(self, *, category=None, description=None):
+        if not self._algorithm_action_allowed():
+            return
         if not self._editor_matches():
             return
         selected = self.selected_objects()
@@ -2306,6 +2394,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                             "Annotations updated · CSV not saved" if changed else "Annotations unchanged")
 
     def link_selected(self) -> None:
+        if not self._algorithm_action_allowed():
+            return
         from ..tracking.manual_lineage import LineageConflictError
         if not self._editor_matches():
             return
@@ -2351,6 +2441,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                             "Linked · CSV not saved")
 
     def undo_link(self) -> None:
+        if not self._algorithm_action_allowed():
+            return
         if self._editor_matches():
             for pane in self.panes:
                 if not isinstance(pane, EditorReviewPane):
@@ -2416,6 +2508,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.refresh_cells()
 
     def edit_frame(self, frame, index=0) -> None:
+        if not self._algorithm_action_allowed():
+            return
         if self._editor_matches():
             picked = [i for f, i in ([self.mother] if self.mother else []) + self.children if f == frame]
             pane = next((pane for pane in self.panes if pane.frame_index == frame), None)
@@ -2426,6 +2520,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self.editor.edit_synced_review_frame(frame, picked[-1] if picked else index)
 
     def repair_earlier_division(self) -> None:
+        if not self._algorithm_action_allowed():
+            return
         candidate = self._selected_link() if self._editor_matches() else None
         if candidate is None or len(candidate[3]) != 2:
             self.status.setText("One mother and two daughters required")
@@ -2449,6 +2545,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.status.setToolTip(result.message)
 
     def detach_selected(self) -> None:
+        if not self._algorithm_action_allowed():
+            return
         if not self._editor_matches():
             return
         selected = self.selected_objects()
@@ -2475,6 +2573,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.status.setToolTip(result.message)
 
     def save(self, *, confirm=False) -> None:
+        if not self._algorithm_action_allowed():
+            return
         if self._editor_matches():
             if (not self.annotation_mode.isChecked() and (self.mother or self.children)
                     and tuple(self.selected_objects()) != self._labelled_selection):

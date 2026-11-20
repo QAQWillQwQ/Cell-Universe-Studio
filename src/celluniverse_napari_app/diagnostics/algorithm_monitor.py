@@ -9,14 +9,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..runtime import paths
 from ..core.colors import ERROR_COLOR, GT_COLOR, frame_color_plan
 from ..runtime.file_dialog_history import choose_directory, choose_open_file
 from ..core.geometry import cell_center_zyx, make_all_rings
 from ..editor.initial_state_tool import COLORMAP_OPTIONS, native_contrast_limits
-from ..ui.viewer_controls import ViewerHostFrame
+from ..ui.viewer_controls import ViewerHostFrame, OverlaySidebarHost, CollapsibleSection, ViewerGlassToolButton
 from ..core.io import CellSequenceReader, load_tif, read_cells, read_gt, resolve_frame_tif
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay
@@ -206,6 +206,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
     """Realtime run, review and display workspace; the engine owns decisions."""
 
     review_edit_requested = QtCore.pyqtSignal(dict)
+    busy_changed = QtCore.pyqtSignal(bool)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -276,171 +277,301 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._sync_monitor_activity()
 
     def _build_ui(self) -> None:
-        main = QtWidgets.QHBoxLayout(self)
+        main = QtWidgets.QVBoxLayout(self)
         main.setContentsMargins(0, 0, 0, 0)
         self.setMinimumSize(900, 560)
-
         controls_container = QtWidgets.QWidget()
-        controls_container.setObjectName("ControlPanel")
+        controls_container.setObjectName('ControlPanelContents')
+        controls_container.setMinimumWidth(0)
         controls = QtWidgets.QVBoxLayout(controls_container)
-        controls.setContentsMargins(16, 14, 16, 14)
-        controls.setSpacing(8)
-
+        controls.setContentsMargins(8, 38, 8, 8); controls.setSpacing(7)
         controls_scroll = QtWidgets.QScrollArea()
-        controls_scroll.setObjectName("AlgorithmControlsSurface")
-        controls_scroll.setProperty("glassControlsScroll", True)
+        controls_scroll.setObjectName('ControlPanel')
+        controls_scroll.setProperty('glassControlsScroll', True)
         controls_scroll.setWidgetResizable(True)
         controls_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         controls_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         controls_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        controls_scroll.setMinimumWidth(350)
-        controls_scroll.setMaximumWidth(460)
+        controls_scroll.setMinimumWidth(0)
         controls_scroll.setWidget(controls_container)
-        main.addWidget(controls_scroll, 0)
-
-        workflow = QtWidgets.QLabel(
-            "Run, inspect, correct, continue. Human assisted mode stops at uncertain frames; "
-            "automatic mode keeps warnings for later review. Processing continues if this page is hidden."
-        )
-        workflow.setObjectName("WorkflowLabel")
-        workflow.setWordWrap(True)
-        controls.addWidget(workflow)
-
-        source_group = QtWidgets.QGroupBox("Step 1: Monitor source")
+        self.controls_scroll = controls_scroll
+        self.algorithm_section = CollapsibleSection('Main algorithm')
+        algorithm_layout = QtWidgets.QVBoxLayout(self.algorithm_section.body)
+        algorithm_layout.setContentsMargins(0, 0, 0, 0)
+        source_group = QtWidgets.QWidget()
         source_form = QtWidgets.QFormLayout(source_group)
-        self.output_dir = self._path_line(
-            _preferred_input(self.settings, "algorithm_monitor/output_dir", None, folder=True)
-        )
-        self.real_tif_dir = self._path_line(
-            _preferred_input(self.settings, "algorithm_monitor/real_tif_dir", DEFAULT_REAL_TIF_DIR, folder=True)
-        )
-        self.gt_csv = self._path_line(
-            _preferred_input(self.settings, "algorithm_monitor/gt_csv", DEFAULT_GT_CSV)
-        )
-        self.output_dir.setPlaceholderText("Choose an algorithm run output folder")
-        self.real_tif_dir.setPlaceholderText("Choose the matching TIFF folder")
-        self.gt_csv.setPlaceholderText("Optional: choose matching GT CSV for comparison")
-        source_form.addRow("output folder", self._path_picker(self.output_dir, "Choose algorithm output folder", folder=True))
-        source_form.addRow("real TIFF folder", self._path_picker(self.real_tif_dir, "Choose real TIFF folder", folder=True))
-        source_form.addRow("ground truth CSV", self._path_picker(self.gt_csv, "Choose GT CSV"))
-
+        source_form.setContentsMargins(8, 8, 8, 8)
+        source_form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapAllRows)
+        source_form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
+        self.output_dir = self._path_line(_preferred_input(self.settings, 'algorithm_monitor/output_dir', None, folder=True))
+        self.real_tif_dir = self._path_line(_preferred_input(self.settings, 'algorithm_monitor/real_tif_dir', DEFAULT_REAL_TIF_DIR, folder=True))
+        self.gt_csv = self._path_line(_preferred_input(self.settings, 'algorithm_monitor/gt_csv', DEFAULT_GT_CSV))
+        self.output_dir.setPlaceholderText('Existing result folder')
+        self.real_tif_dir.setPlaceholderText('Matching TIFF folder')
+        self.gt_csv.setPlaceholderText('Optional reference CSV')
+        source_form.addRow('Results', self._path_picker(self.output_dir, 'Choose algorithm output folder', folder=True))
+        source_form.addRow('TIFF folder', self._path_picker(self.real_tif_dir, 'Choose real TIFF folder', folder=True))
+        source_form.addRow('Reference CSV', self._path_picker(self.gt_csv, 'Choose GT CSV'))
         button_row = QtWidgets.QHBoxLayout()
-        self.start_button = QtWidgets.QPushButton("Start Monitor")
-        self.stop_button = QtWidgets.QPushButton("Stop")
-        self.render_latest_button = QtWidgets.QPushButton("Render Latest")
+        self.start_button = self._tool_button('Watch', QtWidgets.QStyle.SP_MediaPlay, 'Watch existing algorithm output')
+        self.stop_button = self._tool_button('Stop', QtWidgets.QStyle.SP_MediaStop, 'Stop watching output')
+        self.render_latest_button = self._tool_button('Latest', QtWidgets.QStyle.SP_MediaSkipForward, 'Show latest completed frame')
         self.stop_button.setEnabled(False)
         self.start_button.clicked.connect(self.start_monitoring)
         self.stop_button.clicked.connect(self.stop_monitoring)
         self.render_latest_button.clicked.connect(self.render_latest_frame)
-        button_row.addWidget(self.start_button)
-        button_row.addWidget(self.stop_button)
-        button_row.addWidget(self.render_latest_button)
+        button_row.addWidget(self.start_button); button_row.addWidget(self.stop_button); button_row.addWidget(self.render_latest_button)
         source_form.addRow(button_row)
-        from .assisted_monitor_panel import AssistedRunPanel, RecordedLineageView
+        from .assisted_monitor_panel import AssistedRunPanel
         self.assisted_panel = AssistedRunPanel(self)
         source_tabs = QtWidgets.QTabWidget()
-        source_tabs.addTab(self.assisted_panel, "Run && review")
-        source_tabs.addTab(source_group, "Watch existing output")
+        source_tabs.setMinimumWidth(0)
+        source_tabs.addTab(self.assisted_panel, 'Run')
+        source_tabs.addTab(source_group, 'Watch output')
         source_tabs.currentChanged.connect(self._source_tab_changed)
-        controls.addWidget(source_tabs)
+        algorithm_layout.addWidget(source_tabs)
+        controls.addWidget(self.algorithm_section)
         self.source_tabs = source_tabs
-
-        view_group = QtWidgets.QGroupBox("Step 2: View controls")
-        view_form = QtWidgets.QFormLayout(view_group)
-        compact = QtWidgets.QWidget()
-        compact_layout = QtWidgets.QGridLayout(compact)
+        self.passive_source_group = source_group
+        self.view_section = CollapsibleSection('View')
+        view_form = QtWidgets.QFormLayout(self.view_section.body)
+        view_form.setContentsMargins(8, 8, 8, 8)
+        view_form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapAllRows)
+        compact = QtWidgets.QWidget(); compact_layout = QtWidgets.QGridLayout(compact)
         compact_layout.setContentsMargins(0, 0, 0, 0)
-        compact_layout.setHorizontalSpacing(12)
-        compact_layout.setVerticalSpacing(6)
-
         self.z_scale_spin = self._double_spin(1.0, 100.0, 7.0, 0.1)
-        self.colormap_combo = QtWidgets.QComboBox()
-        self.colormap_combo.addItems(COLORMAP_OPTIONS)
-        self.colormap_combo.setCurrentText("gray")
+        self.colormap_combo = QtWidgets.QComboBox(); self.colormap_combo.addItems(COLORMAP_OPTIONS)
+        self.colormap_combo.setCurrentText('gray')
         self.colormap_combo.currentTextChanged.connect(self.apply_image_display_settings)
         self.z_scale_spin.valueChanged.connect(self.apply_image_display_settings)
-        compact_layout.addWidget(QtWidgets.QLabel("z scale"), 0, 0)
-        compact_layout.addWidget(self.z_scale_spin, 1, 0)
-        compact_layout.addWidget(QtWidgets.QLabel("colormap"), 0, 1)
-        compact_layout.addWidget(self.colormap_combo, 1, 1)
-        compact_layout.setColumnStretch(0, 1)
-        compact_layout.setColumnStretch(1, 1)
+        compact_layout.addWidget(QtWidgets.QLabel('Z scale'), 0, 0); compact_layout.addWidget(self.z_scale_spin, 1, 0)
+        compact_layout.addWidget(QtWidgets.QLabel('Color'), 0, 1); compact_layout.addWidget(self.colormap_combo, 1, 1)
+        compact_layout.setColumnStretch(0, 1); compact_layout.setColumnStretch(1, 1)
         view_form.addRow(compact)
-
-        self.outline_button = QtWidgets.QPushButton("Hide Outlines")
-        self.outline_button.setCheckable(True)
-        self.outline_button.setChecked(True)
+        self.outline_button = self._tool_button('Outlines', QtWidgets.QStyle.SP_FileDialogListView, 'Show or hide ellipsoid outlines')
+        self.outline_button.setCheckable(True); self.outline_button.setChecked(True)
         self.outline_button.clicked.connect(self.apply_layer_visibility)
-        self.center_button = QtWidgets.QPushButton("Hide All Centers")
-        self.center_button.setCheckable(True)
-        self.center_button.setChecked(True)
+        self.center_button = self._tool_button('Centers', QtWidgets.QStyle.SP_DialogYesButton, 'Show or hide cell centers')
+        self.center_button.setCheckable(True); self.center_button.setChecked(True)
         self.center_button.clicked.connect(self.apply_layer_visibility)
-        view_form.addRow("outline display", self.outline_button)
-        view_form.addRow("center display", self.center_button)
-
-        self.monitor_status = QtWidgets.QLabel("Waiting for an output folder.")
-        self.monitor_status.setWordWrap(True)
-        self.monitor_status.setObjectName("MutedLabel")
-        view_form.addRow("status", self.monitor_status)
-        controls.addWidget(view_group)
-
-        log_group = QtWidgets.QGroupBox("Realtime drawing log")
-        log_layout = QtWidgets.QVBoxLayout(log_group)
-        self.log = QtWidgets.QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(3000)
-        log_layout.addWidget(self.log, 1)
-        log_group.setMaximumHeight(200)
-        controls.addWidget(log_group)
-
-        workspace = QtWidgets.QGroupBox("3D Algorithm Monitor Workspace")
-        workspace.setObjectName("AlgorithmWorkspaceSurface")
-        workspace_layout = QtWidgets.QVBoxLayout(workspace)
-        workspace_layout.setContentsMargins(22, 22, 22, 22)
-        self.workspace_status = QtWidgets.QLabel(
-            "Choose an algorithm output folder and start monitoring. "
-            "The embedded napari view will show the real frame, prediction outlines, prediction centers, and optional GT centers."
-        )
-        self.workspace_status.setAlignment(QtCore.Qt.AlignCenter)
-        self.workspace_status.setWordWrap(True)
-        self.workspace_status.setObjectName("WorkspaceStatus")
-        self.viewer_host = ViewerHostFrame()
-        self.viewer_host.setObjectName("ViewerHost")
-        self.viewer_host_layout = QtWidgets.QVBoxLayout(self.viewer_host)
-        self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
+        display_row = QtWidgets.QHBoxLayout(); display_row.addWidget(self.outline_button); display_row.addWidget(self.center_button)
+        view_form.addRow(display_row)
+        controls.addWidget(self.view_section)
+        self.view_section.setVisible(False)
+        from .live_monitor_views import LiveMonitorViews
+        self.live_views = LiveMonitorViews(self)
+        self.live_views.failed.connect(self._live_view_failed)
+        self.live_views.loaded.connect(self._live_views_loaded)
+        self._live_controls_ready = False
+        self.live_views.correction_saved_for_request.connect(self._live_correction_saved)
+        controls.addWidget(self.live_views.controls_widget)
+        controls.addStretch(1)
+        workspace = QtWidgets.QWidget()
+        workspace.setObjectName('AlgorithmWorkspaceSurface')
+        workspace.setMinimumSize(0, 0)
+        workspace.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Expanding)
+        self.workspace_layout = QtWidgets.QVBoxLayout(workspace)
+        self.workspace_layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
+        self.workspace_layout.setContentsMargins(8, 8, 8, 8); self.workspace_layout.setSpacing(6)
+        self.workspace_status = QtWidgets.QLabel('Choose a run to view.')
+        self.workspace_status.setAlignment(QtCore.Qt.AlignCenter); self.workspace_status.setWordWrap(True)
+        self.workspace_status.setObjectName('WorkspaceStatus')
+        self.viewer_host = ViewerHostFrame(); self.viewer_host.setObjectName('ViewerHost'); self.viewer_host.setMinimumWidth(0)
+        self.viewer_host_layout = QtWidgets.QVBoxLayout(self.viewer_host); self.viewer_host_layout.setContentsMargins(0, 0, 0, 0)
         self.viewer_host_layout.addWidget(self.workspace_status, 1)
         from ..ui.cell_view_tools import CellViewTools
         self.cell_view_tools = CellViewTools(self.viewer_host, self._cell_view_state)
-        self.viewer_host.set_corner_widgets(self.cell_view_tools.numbers_button,
-                                            self.cell_view_tools.history_button)
+        self.viewer_host.set_corner_widgets(self.cell_view_tools.numbers_button, self.cell_view_tools.history_button)
         self.loading_indicator = LoadingIndicator(self.viewer_host, compact=True)
-        prepare_canvas_overlay(self.loading_indicator)
-        self.loading_indicator.setFixedSize(240, 154)
+        prepare_canvas_overlay(self.loading_indicator); self.loading_indicator.setFixedSize(240, 154)
         self.viewer_host.resized.connect(self._position_loading)
-
+        self.lineage_view = self.live_views.lineage_widget
+        self.sync_stack = QtWidgets.QStackedWidget()
+        self.sync_stack.setMinimumWidth(0)
+        self.sync_stack.addWidget(self.live_views.sync_widget); self.sync_stack.addWidget(self.viewer_host)
+        sync_region = QtWidgets.QWidget(); sync_layout = QtWidgets.QVBoxLayout(sync_region)
+        sync_region.setMinimumWidth(0)
+        sync_region.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Expanding)
+        sync_layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
+        sync_layout.setContentsMargins(0, 0, 0, 0); sync_layout.setSpacing(4)
+        sync_header = QtWidgets.QHBoxLayout(); sync_header.addWidget(QtWidgets.QLabel('3D sync'), 1)
+        self.lineage_button = self._icon_button('Tree', QtWidgets.QStyle.SP_FileDialogDetailedView, 'Open full lineage tree')
+        self.lineage_button.clicked.connect(self.live_views.open_lineage)
+        self.sync_button = self._icon_button('Sync', QtWidgets.QStyle.SP_DesktopIcon, 'Open synchronized views')
+        self.sync_button.clicked.connect(self.live_views.open_sync)
+        self.fullscreen_button = self._icon_button('Expand', QtWidgets.QStyle.SP_TitleBarMaxButton, 'Expand synchronized views')
+        self.fullscreen_button.setCheckable(True); self.fullscreen_button.clicked.connect(self._set_sync_expanded)
+        for button in (self.lineage_button, self.sync_button, self.fullscreen_button):
+            button.setAccessibleName(button.toolTip())
+            button.setText(''); button.setFixedSize(30, 28)
+        sync_header.addWidget(self.lineage_button); sync_header.addWidget(self.sync_button); sync_header.addWidget(self.fullscreen_button)
+        sync_layout.addLayout(sync_header); sync_layout.addWidget(self.sync_stack, 1)
+        self.top_split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+        self.top_split.setChildrenCollapsible(False)
+        self.top_split.addWidget(self.lineage_view); self.top_split.addWidget(sync_region)
+        self.top_split.setStretchFactor(0, 1); self.top_split.setStretchFactor(1, 1)
+        self.top_split.setSizes([500, 560])
+        self.top_split.setMinimumHeight(620)
+        self.runtime_region = QtWidgets.QGroupBox('Live algorithm')
+        self.runtime_region.setMinimumWidth(0)
+        self.runtime_region.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        runtime_layout = QtWidgets.QVBoxLayout(self.runtime_region); runtime_layout.setContentsMargins(8, 5, 8, 6)
+        runtime_layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
+        self.assisted_panel.layout().removeWidget(self.assisted_panel.runtime_widget)
+        runtime_layout.addWidget(self.assisted_panel.runtime_widget)
+        self.assisted_panel.runtime_widget.height_changed.connect(self._update_workspace_height)
+        self.monitor_status = QtWidgets.QLabel('Ready'); self.monitor_status.setWordWrap(True); self.monitor_status.setObjectName('MutedLabel')
+        runtime_layout.addWidget(self.monitor_status)
+        self.log = QtWidgets.QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(1000); self.log.setMinimumHeight(40)
+        self.runtime_details = CollapsibleSection('Details')
+        details_layout = QtWidgets.QVBoxLayout(self.runtime_details.body)
+        details_layout.setContentsMargins(6, 6, 6, 6); details_layout.addWidget(self.log)
+        self.log.setMinimumHeight(140)
+        self.runtime_details.set_expanded(False)
+        self.runtime_details.expandedChanged.connect(lambda _expanded: self._update_workspace_height())
+        runtime_layout.addWidget(self.runtime_details)
+        self.vertical_split = QtWidgets.QSplitter(QtCore.Qt.Vertical); self.vertical_split.setChildrenCollapsible(False)
+        self.vertical_split.addWidget(self.top_split); self.vertical_split.addWidget(self.runtime_region)
+        self.vertical_split.setStretchFactor(0, 1); self.vertical_split.setStretchFactor(1, 1); self.vertical_split.setSizes([720, 640])
+        self.workspace_layout.addWidget(self.vertical_split, 1)
         slider_row = QtWidgets.QHBoxLayout()
-        self.frame_label = QtWidgets.QLabel("Frame: none")
-        self.frame_label.setMinimumWidth(140)
-        self.frame_label.setObjectName("MutedLabel")
-        self.frame_slider = SequenceTimelineSlider(playback_shortcuts=False)
-        self.frame_slider.setEnabled(False)
-        self.frame_slider.valueChanged.connect(self._frame_slider_changed)
-        self.frame_slider.sliderReleased.connect(self.render_slider_frame)
-        slider_row.addWidget(self.frame_label)
-        slider_row.addWidget(self.frame_slider, 1)
+        self.frame_label = QtWidgets.QLabel('Frame: none'); self.frame_label.setMinimumWidth(90)
+        self.frame_label.setObjectName('MutedLabel')
+        self.frame_slider = SequenceTimelineSlider(playback_shortcuts=False); self.frame_slider.setEnabled(False)
+        self.frame_slider.valueChanged.connect(self._frame_slider_changed); self.frame_slider.sliderReleased.connect(self.render_slider_frame)
+        slider_row.addWidget(self.frame_label); slider_row.addWidget(self.frame_slider, 1)
+        self.workspace_layout.addLayout(slider_row)
+        self.workspace_scroll = QtWidgets.QScrollArea()
+        self.workspace_scroll.setObjectName('AlgorithmWorkspaceScroll')
+        self.workspace_scroll.setWidgetResizable(True)
+        self.workspace_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.workspace_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.workspace_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.workspace_scroll.setMinimumSize(0, 0)
+        self.workspace_scroll.setWidget(workspace)
+        self.sidebar_host = OverlaySidebarHost(self.workspace_scroll, controls_scroll, self, sidebar_width=340)
+        self.sidebar_host.sidebarWidthChanged.connect(self._sidebar_width_changed)
+        self._sidebar_width_changed(self.sidebar_host.visible_sidebar_width)
+        main.addWidget(self.sidebar_host)
+        self._update_workspace_height()
 
-        self.lineage_view = RecordedLineageView()
-        self.lineage_view.record_selected.connect(self._lineage_record_selected)
-        split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
-        split.setChildrenCollapsible(False)
-        split.addWidget(self.viewer_host)
-        split.addWidget(self.lineage_view)
-        split.setStretchFactor(0, 4)
-        split.setStretchFactor(1, 1)
-        split.setSizes([650, 230])
-        workspace_layout.addWidget(split, 1)
-        workspace_layout.addLayout(slider_row)
-        main.addWidget(workspace, 1)
+    def _action_icon(self, kind):
+        pix = QtGui.QPixmap(22, 22); pix.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(pix); painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setPen(QtGui.QPen(QtGui.QColor('#8ee8de'), 1.7, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.setBrush(QtCore.Qt.NoBrush)
+        if kind == 'tree':
+            painter.drawLine(11, 17, 11, 11); painter.drawLine(11, 11, 5, 6); painter.drawLine(11, 11, 17, 6)
+            for x, y in ((11, 18), (5, 5), (17, 5)):
+                painter.drawEllipse(QtCore.QPointF(x, y), 2, 2)
+        elif kind == 'sync':
+            painter.drawRoundedRect(QtCore.QRectF(2, 5, 7, 13), 1.5, 1.5)
+            painter.drawRoundedRect(QtCore.QRectF(13, 5, 7, 13), 1.5, 1.5)
+            painter.drawLine(7, 2, 16, 2); painter.drawLine(16, 2, 14, 0)
+        else:
+            for x, y, sx, sy in ((3, 3, 1, 1), (19, 3, -1, 1), (3, 19, 1, -1), (19, 19, -1, -1)):
+                painter.drawLine(x, y, x + 5 * sx, y); painter.drawLine(x, y, x, y + 5 * sy)
+        painter.end(); return QtGui.QIcon(pix)
+
+    def _icon_button(self, text, icon, tooltip):
+        kind = text.lower()
+        symbol = {'tree': 'point.3.connected.trianglepath.dotted', 'sync': 'rectangle.split.2x1', 'expand': 'arrow.up.left.and.arrow.down.right'}[kind]
+        button = ViewerGlassToolButton(symbol=symbol, accent='#8ee8de')
+        button.setIcon(self._action_icon(kind)); button.setToolTip(tooltip)
+        button.setAccessibleName(text); button.setFixedSize(30, 28)
+        return button
+
+    def _tool_button(self, text, icon, tooltip):
+        button = QtWidgets.QPushButton(text)
+        button.setIcon(self.style().standardIcon(icon)); button.setToolTip(tooltip)
+        button.setMinimumWidth(0); button.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        return button
+
+    def _sidebar_width_changed(self, width):
+        expanded = getattr(self, 'fullscreen_button', None) and self.fullscreen_button.isChecked()
+        # At a narrow width the drawer overlays the full workspace. Shrinking
+        # two complete editors beside a 520px drawer would clip their controls.
+        overlay = getattr(self, '_live_controls_ready', False) and self.width() < 1280
+        self.workspace_layout.setContentsMargins(8 if expanded or overlay else width + 8, 8, 8, 8)
+        self._reserve_tree_toggle_space(width)
+
+    def _reserve_tree_toggle_space(self, sidebar_width):
+        tree = getattr(getattr(self, 'live_views', None), 'tree', None)
+        if tree is None or tree.parentWidget() is not self.live_views.lineage_widget:
+            return
+        item = tree.layout().itemAt(0)
+        toolbar = item.layout() if item is not None else None
+        if toolbar is not None:
+            toolbar.setContentsMargins(34 if sidebar_width == 0 else 0, 0, 0, 0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, 'sidebar_host'):
+            return
+        if (getattr(self, '_live_controls_ready', False)
+                and event.size().width() < 1280 <= event.oldSize().width()):
+            self.sidebar_host.set_expanded(False)
+        self._sidebar_width_changed(self.sidebar_host.visible_sidebar_width)
+        self._update_workspace_height()
+
+    def _update_workspace_height(self):
+        if not hasattr(self, 'workspace_scroll'):
+            return
+        expanded = self.fullscreen_button.isChecked()
+        self.top_split.setMinimumHeight(0 if expanded else 620)
+        self.runtime_region.setMinimumHeight(0)
+        runtime_height = max(600, self.runtime_region.minimumSizeHint().height()) if not expanded else 0
+        self.runtime_region.setMinimumHeight(runtime_height)
+        self.vertical_split.setMinimumHeight(0 if expanded else 620 + runtime_height + self.vertical_split.handleWidth())
+        height = max(0, self.workspace_scroll.viewport().height()) if expanded else 620 + runtime_height + 68
+        self.workspace_scroll.widget().setMinimumHeight(height)
+
+    def _set_sync_expanded(self, expanded):
+        self.lineage_view.setVisible(not expanded)
+        self.runtime_region.setVisible(not expanded)
+        self.fullscreen_button.setToolTip('Restore layout' if expanded else 'Expand synchronized views')
+        self.fullscreen_button._glass_symbol = 'arrow.down.right.and.arrow.up.left' if expanded else 'arrow.up.left.and.arrow.down.right'
+        self.fullscreen_button.update()
+        self._sidebar_width_changed(self.sidebar_host.visible_sidebar_width)
+        self._update_workspace_height()
+
+    def _live_views_loaded(self, frame):
+        self.monitor_status.setText(f'Viewing frame {frame}')
+        self._reserve_tree_toggle_space(self.sidebar_host.visible_sidebar_width)
+        if not self._live_controls_ready:
+            self._live_controls_ready = True
+            self.sidebar_host.set_sidebar_width(520)
+            # Original editing controls need their full width. On a smaller
+            # window show the views first; the glass tool drawer stays one click away.
+            if self.width() < 1280:
+                self.sidebar_host.set_expanded(False)
+
+    def _live_view_failed(self, message):
+        self.monitor_status.setText(str(message)); self._append_log(str(message))
+
+    def _live_correction_saved(self, path, request_id, session_dir):
+        self.set_review_csv(path, request_id=request_id, session_dir=session_dir)
+
+    def is_algorithm_busy(self):
+        controller = getattr(self, 'assisted_controller', None)
+        return bool(controller and controller.is_busy())
+
+    def prepare_for_application_close(self):
+        if self.is_algorithm_busy():
+            return False
+        return self.live_views.prepare_for_application_close()
+
+    def _show_alert(self, alert):
+        # Nonmodal: the algorithm and rendering event loop keep their state.
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        box.setWindowTitle(str(alert.get('title') or 'Algorithm needs attention'))
+        frame = alert.get('frame')
+        box.setText(str(alert.get('message') or (f'Inspect frame {frame} before continuing.' if frame is not None else 'Check the run status.')))
+        box.setStandardButtons(QtWidgets.QMessageBox.Ok)
+        box.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        self._alert_box = box
+        box.open()
 
     def _connect_assisted_controller(self):
         from ..runtime.assisted_run_controller import AssistedRunController, default_engine_yaml, default_output_root
@@ -449,16 +580,38 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         panel.engine_yaml.setText(default_engine_yaml())
         from datetime import datetime
         panel.output_root.setText(str(Path(default_output_root()) / datetime.now().strftime("session_%Y%m%d_%H%M%S")))
-        panel.start_requested.connect(lambda config: self._controller_action(self.assisted_controller.start, config))
+        panel.start_requested.connect(lambda config: self._controller_action_with_review_guard(self.assisted_controller.start, config))
         panel.pause_requested.connect(lambda: self._controller_action(self.assisted_controller.pause))
-        panel.resume_requested.connect(lambda csv: self._controller_action(self.assisted_controller.resume, csv))
-        panel.attach_requested.connect(lambda directory: self._controller_action(self.assisted_controller.load_run, directory))
+        panel.resume_requested.connect(self._resume_checked)
+        panel.attach_requested.connect(lambda directory: self._controller_action_with_review_guard(self.assisted_controller.load_run, directory))
         panel.edit_requested.connect(self._edit_review)
         panel.issue_selected.connect(self._focus_issue)
         self.assisted_controller.status_changed.connect(self._assisted_status_changed)
         self.assisted_controller.review_required.connect(self._assisted_review_required)
         self.assisted_controller.log_line.connect(self._append_log)
         self.assisted_controller.finished.connect(self._assisted_status_changed)
+        self.assisted_controller.busy_changed.connect(self._algorithm_busy_changed)
+        self.assisted_controller.alert_requested.connect(self._show_alert)
+
+    def _algorithm_busy_changed(self, busy):
+        self.source_tabs.setTabEnabled(1, not busy)
+        if busy:
+            self.source_tabs.setCurrentIndex(0)
+            self.stop_monitoring()
+        self.passive_source_group.setEnabled(not busy)
+        self.live_views.set_running_locked(bool(busy))
+        self.busy_changed.emit(bool(busy))
+
+    def _resume_checked(self, csv):
+        if self.live_views.has_unsaved_review():
+            QtWidgets.QMessageBox.warning(self, 'Save latest changes',
+                'The review has unsaved edits. Save the correction before continuing.')
+            return
+        self._controller_action(self.assisted_controller.resume, csv)
+
+    def _controller_action_with_review_guard(self, callback, *args):
+        if self.live_views.prepare_for_snapshot_change():
+            self._controller_action(callback, *args)
 
     def _controller_action(self, callback, *args):
         try:
@@ -468,6 +621,14 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, 'Algorithm session', str(exc))
 
     def _source_tab_changed(self, index):
+        if index == 1 and hasattr(self, 'live_views') and not self.live_views.prepare_for_snapshot_change():
+            blocker = QtCore.QSignalBlocker(self.source_tabs)
+            self.source_tabs.setCurrentIndex(0)
+            del blocker
+            return
+        if hasattr(self, 'sync_stack'):
+            self.sync_stack.setCurrentIndex(1 if index == 1 else 0)
+            self.view_section.setVisible(index == 1)
         if index == 1:
             self._assisted_csv = None
             self._review_request = None
@@ -484,6 +645,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         state = dict(state)
         state['status'] = {'completed': 'complete', 'error': 'failed'}.get(state.get('status', state.get('state')), state.get('status', state.get('state', 'idle')))
         self.assisted_panel.set_status(state)
+        self._update_workspace_height()
+        self._algorithm_busy_changed(self.is_algorithm_busy())
         if state.get('input_dir'):
             self.real_tif_dir.setText(str(state['input_dir']))
         if state.get('session_dir'):
@@ -539,7 +702,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def _edit_review(self):
         if self._review_request:
-            self.review_edit_requested.emit(dict(self._review_request))
+            self.live_views.begin_review(dict(self._review_request))
 
     def set_review_csv(self, path, *, request_id=None, session_dir=None):
         """Called by the isolated review editor after saving, never auto accept."""
@@ -554,6 +717,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
     set_review_correction = set_review_csv
 
     def _focus_issue(self, issue):
+        if self._assisted_csv is not None and hasattr(self.live_views, 'focus_issue'):
+            self.live_views.focus_issue(issue)
+            return
         if self.napari_viewer is None or self._current_frame is None:
             return
         from ..tracking.cell_identity import node_id
@@ -607,7 +773,6 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         colors = {c.name: ((1., .12, .25, 1.) if node_id(c) in self._suspect_ids or c.name in self._suspect_ids else color_for_key(root_id(c) or node_id(c) or c.name)) for c in cells}
         rings, owners = make_all_rings(cells, segments=72, rings_per_axis=2, radius_scale=1., layer_scale_zyx=self._image_layer_scale())
         self._cell_view_colors = colors
-        self.lineage_view.set_frames(self._assisted_frames, self._suspect_ids, frame)
         return FrameVisualData(
             np.asarray([cell_center_zyx(c) for c in cells]) if cells else _empty_points(),
             np.asarray([colors[c.name] for c in cells]) if cells else _empty_colors(),
@@ -623,14 +788,17 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def _path_line(self, path: Path | None) -> QtWidgets.QLineEdit:
         line = QtWidgets.QLineEdit(str(path) if path is not None else "")
-        line.setMinimumWidth(110)
+        line.setMinimumWidth(0)
+        line.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         return line
 
     def _path_picker(self, line: QtWidgets.QLineEdit, title: str, *, folder: bool = False) -> QtWidgets.QWidget:
         box = QtWidgets.QWidget()
         layout = QtWidgets.QHBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
-        button = QtWidgets.QPushButton("Browse")
+        button = QtWidgets.QToolButton()
+        button.setIcon(self.style().standardIcon(QtWidgets.QStyle.SP_DirOpenIcon))
+        button.setToolTip(title); button.setFixedSize(30, 28)
 
         def choose() -> None:
             current = line.text().strip()
@@ -796,6 +964,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         scan_driven = reason in {"latest output", "cached backlog"}
         if self._rendering or (scan_driven and not self._monitor_can_refresh()):
             return
+        if self._assisted_csv is not None:
+            self._render_assisted_frame(frame)
+            return
         self._rendering = True
         try:
             self.loading_indicator.setRange(0, 0)
@@ -831,7 +1002,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._cell_view_colors = {cell.name: tuple(color) for cell, color in
                                       zip(cells, data.pred_center_colors)}
             if self._assisted_csv is None:
-                self.lineage_view.set_frames(self._cell_sequence.read(self._displayed_cells_csv), (), frame)
+                self.sidebar_host.set_sidebar_width(520)
+                self.live_views.set_snapshot(str(self._displayed_cells_csv), str(self._real_dir()), frame)
             self.cell_view_tools.refresh(self.napari_viewer)
             self._rendered_frames.add(frame)
             self._updating_slider = True
@@ -852,6 +1024,25 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             QtWidgets.QMessageBox.critical(self, "Render failed", details[-1800:])
         finally:
             self.loading_indicator.setBusy(False)
+            self._rendering = False
+
+    def _render_assisted_frame(self, frame):
+        self._rendering = True
+        try:
+            self.sidebar_host.set_sidebar_width(520)
+            self.live_views.set_snapshot(str(self._assisted_csv), str(self._real_dir()), frame, self._review_request)
+            self.sync_stack.setCurrentIndex(0)
+            self._current_frame = frame
+            self._displayed_cells_csv = self._assisted_csv
+            self._rendered_frames.add(frame)
+            self._updating_slider = True
+            self.frame_slider.setValue(frame)
+            self.frame_label.setText(f'Frame: {frame}' + (f' / {self._frames[-1]}' if self._frames else ''))
+            self.monitor_status.setText(f'Loading completed frame {frame}…')
+        except Exception as exc:
+            self._live_view_failed('Preview unavailable: ' + str(exc))
+        finally:
+            self._updating_slider = False
             self._rendering = False
 
     def _ensure_viewer(self) -> None:
@@ -1327,6 +1518,14 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.cell_view_tools.refresh(self.napari_viewer)
 
     def closeEvent(self, event):
+        if self.is_algorithm_busy():
+            event.ignore()
+            self._show_alert({'title': 'Algorithm is running', 'message': 'Pause the run and wait for the saved frame before closing.'})
+            return
+        if not self.prepare_for_application_close():
+            event.ignore()
+            return
+        self.live_views.shutdown()
         self.cell_view_tools.close()
         self.stop_monitoring()
         super().closeEvent(event)

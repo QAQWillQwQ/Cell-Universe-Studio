@@ -929,7 +929,10 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         pane = self.window.panes[2]
         pane.editor.center_point_size.setValue(7)
         pane.editor.ellipsoid_opacity.setValue(.44)
-        self.assertTrue(np.all(pane.centers.size == pane.editor._diagnostic_center_marker_size()))
+        # Normal review dots use the slider directly. The enlarged markers
+        # belong to diagnostic mode, which this fixture has not enabled.
+        self.assertFalse(pane.editor.diagnostic_mode_enabled())
+        self.assertTrue(np.all(pane.centers.size == pane.editor._center_point_size_value()))
         shells = [layer for layer in pane.viewer.layers if hasattr(layer, "_studio_contour_geometry")]
         self.assertTrue(shells, [layer.name for layer in pane.viewer.layers])
         self.assertTrue(any(abs(layer.opacity - .44) < 1e-5 for layer in shells))

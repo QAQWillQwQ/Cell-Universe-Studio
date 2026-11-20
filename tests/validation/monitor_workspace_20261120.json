@@ -1,0 +1,160 @@
+{
+  "date": "2026-11-20",
+  "scope": "Algorithm Monitor four region workspace and controls",
+  "checks": [
+    {
+      "tests": 44,
+      "test_body_seconds": 6.059,
+      "result": "passed",
+      "modules": [
+        "test_monitor_workspace_layout",
+        "test_assisted_monitor_ui",
+        "test_monitor_idle",
+        "test_loader_startup_monitor"
+      ],
+      "note": "Includes 9 new workspace tests, real original editor controls with Fancy theme, and 35 existing monitor regressions."
+    },
+    {
+      "tests": 1,
+      "test_body_seconds": 2.24,
+      "result": "passed",
+      "case": "test_original_editor_controls_fit_loaded_drawer",
+      "note": "Final icon visibility and real original controls layout verification at widths 1000 and 1680."
+    },
+    {
+      "tests": 1,
+      "test_body_seconds": 0.442,
+      "result": "passed",
+      "case": "test_loaded_workspace_resizes_without_squeezing_two_editors",
+      "note": "Loaded workspace resize 1680 to 1000 collapses drawer; reopening narrow drawer overlays rather than shrinking both original editors."
+    },
+    {
+      "tests": 54,
+      "test_body_seconds": 8.508,
+      "result": "passed",
+      "modules": [
+        "test_algorithm_runtime_view",
+        "test_monitor_workspace_layout",
+        "test_assisted_monitor_ui",
+        "test_monitor_idle",
+        "test_loader_startup_monitor"
+      ],
+      "note": "Final scrollable workspace, runtime flow, missing and not applicable timing, nested residual accounting, history vs live frame, retained details on poll, and prior monitor regressions."
+    },
+    {
+      "tests": 9,
+      "test_body_seconds": 0.295,
+      "result": "passed",
+      "module": "test_algorithm_runtime_view",
+      "note": "Final core operation inclusive scope wording. No assumption that grouped own time and one core call inclusive time have the same scope."
+    },
+    {
+      "tests": 21,
+      "test_body_seconds": 3.394,
+      "result": "passed",
+      "modules": [
+        "test_algorithm_runtime_view",
+        "test_monitor_workspace_layout"
+      ],
+      "note": "All 17 visible timing rows expand into the outer page scroll; collapse and filter shrink the table. Explicit active component selects only one main flow stage, including nested six model work inside volume review. Timing warning and error messages remain visible without interrupting the algorithm."
+    }
+  ],
+  "limitations": [
+    "Offscreen Qt validates original widgets and bounds, not macOS native glass compositing or GPU volume rendering.",
+    "Actual loaded lineage and synchronized pane integration is verified separately by parent and views agent."
+  ],
+  "source_sha256": {
+    "src/celluniverse_napari_app/diagnostics/algorithm_monitor.py": "53b0261aff55f9261234480219425d765c047f7ab3243c0c05b9b2074628c088",
+    "src/celluniverse_napari_app/diagnostics/assisted_monitor_panel.py": "933d6e8bc630966140cc88badd196e6c360b75183f3d9512991263ef0ba0b17e",
+    "tests/test_monitor_workspace_layout.py": "8ff4f6b5b86a63a9e22e49014d3a921200a78f0bb27c094c6bbc84b6ba26e885",
+    "tests/test_assisted_monitor_ui.py": "7a39bf09f19bcca8e3f7e2cca4668c1a3751534bdd0b44cb25b2448915899aaa",
+    "src/celluniverse_napari_app/diagnostics/algorithm_runtime_view.py": "bce84e6ee3352a4d92ad594b1408fcc41546d525459115a4d44d75b30fd88b1f",
+    "tests/test_algorithm_runtime_view.py": "d5904f67b941fbeb429c2f8a775a804c475e18f20bf8a665879648552c2b105b"
+  },
+  "integration_snapshot": {
+    "seconds": 7.4846355,
+    "real_completed_session_loaded": true,
+    "widths": {
+      "1680": {
+        "sidebar": 520,
+        "tree": 538,
+        "sync": 602
+      },
+      "1000": {
+        "sidebar": 0,
+        "tree": 462,
+        "sync": 518
+      }
+    },
+    "pane_frames": [
+      1,
+      2
+    ],
+    "gpu_canvas_tested": false,
+    "native_glass_tested": false,
+    "note": "Container and lineage header responsive fix confirmed; original sync toolbar clipping addressed in separate views changes."
+  },
+  "scroll_integration": {
+    "seconds": 8.022747292,
+    "real_completed_session_loaded": true,
+    "gpu_canvas_tested": false,
+    "native_glass_tested": false,
+    "widths": [
+      1680,
+      1000
+    ],
+    "vertical_scroll_max": 386,
+    "horizontal_scroll_max": 0,
+    "captures_root": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign",
+    "note": "Real original lineage and synchronized view models loaded for completed 2 TIFF session. Legacy run timing displayed as Not recorded; telemetry backend verifies real measured timings separately."
+  },
+  "final_measured_integration": {
+    "seconds": 8.037738792,
+    "result": "passed",
+    "real_completed_session_loaded": true,
+    "pipeline_input": "Two generated TIFF frames, executed by the actual configured pipeline",
+    "gpu_canvas_tested": false,
+    "native_glass_tested": false,
+    "widths": [
+      1680,
+      1000
+    ],
+    "vertical_scroll_max": 411,
+    "horizontal_scroll_max": 0,
+    "captures": [
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign/final_timing_top_1680.png",
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign/final_timing_bottom_1680.png",
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign/final_timing_top_1000.png",
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign/final_timing_bottom_1000.png"
+    ],
+    "metrics": {
+      "total_compute_seconds": 10.871045832471282,
+      "total_elapsed_seconds": 17.57932186126709,
+      "total_review_wait_seconds": 4.318396806716919,
+      "current_frame_seconds": 5.588895082473755
+    }
+  },
+  "final_expanded_timing_integration": {
+    "result": "passed",
+    "seconds": 7.748217209002178,
+    "real_completed_session_loaded": true,
+    "gpu_canvas_tested": false,
+    "native_glass_tested": false,
+    "widths": [
+      1680,
+      1000
+    ],
+    "vertical_scroll_max": 548,
+    "horizontal_scroll_max": 0,
+    "timing_table_height": 357,
+    "timing_table_scroll_max": 0,
+    "visible_timing_rows": 17,
+    "captures": [
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign/final_full_timing_top_1680.png",
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign/final_full_timing_bottom_1680.png",
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign/final_full_timing_top_1000.png",
+      "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign/final_full_timing_bottom_1000.png"
+    ],
+    "note": "Actual completed generated two TIFF pipeline results loaded into original lineage and synchronized editor models. GPU canvas replaced in offscreen test; native glass and GPU rendering are outside this test scope."
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "four_pane_test_baseline_comparison_v1",
+  "baseline_commit": "965edcd3d6cbc5c2b840abe6daefe8885bd08287",
+  "baseline_test_sha256": "ed0a90f0b013a6c327d03a17be89c1b3f9d51b7ee27f02359a7d422d191eb71d",
+  "corrected_test_sha256": "d0ecd3fa7fe4900ea97235b3ab0f247b144225f57b419f210785bda0a4b0707c",
+  "test": "SyncedWorkspaceParityTests.test_four_panes_use_full_controls_and_one_camera_group",
+  "baseline_result": "same failure at diagnostic marker size assertion",
+  "baseline_test_seconds": 1.424,
+  "corrected_result": "pass",
+  "corrected_test_seconds": 7.892,
+  "baseline_log": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261120/monitor_redesign/baseline_parity_result.log",
+  "corrected_log": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261120/monitor_redesign/four_pane_corrected_assertion.log",
+  "change": "Assert normal display mode and compare normal center size; product display behavior unchanged.",
+  "baseline_reproduction": "git archive 965edcd3d6cbc5c2b840abe6daefe8885bd08287 src tests/test_synced_workspace_parity.py into an external directory, then run the named test with QT_QPA_PLATFORM=offscreen and shared Studio Python.",
+  "baseline_source_copy_removed": true
+}

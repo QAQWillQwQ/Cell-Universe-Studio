@@ -1,8 +1,10 @@
 """Qt client for the independently versioned full algorithm engine.
 
-The long running worker owns its checkpoints and survives closing the UI.  The
-GUI only prepares a session, polls small status files, and submits explicit
-human approvals. No algorithm or GT decisions are duplicated here.
+The long running worker owns its checkpoints independently of the UI. Studio
+blocks ordinary closure while it is busy; the detached worker also retains
+recovery state if the UI crashes. The GUI only prepares a session, polls small
+status files, and submits explicit human approvals. No algorithm or GT
+decisions are duplicated here.
 """
 from __future__ import annotations
 
@@ -17,11 +19,61 @@ from pathlib import Path
 from PyQt5 import QtCore, QtWidgets, sip
 
 from . import paths
+from .assisted_timing import AssistedTimingReader
 from .._locations import STUDIO_ROOT
 
 ENGINE_SCRIPT = "scripts/assisted_pipeline.py"
 ENGINE_PROFILE = "config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml"
 EXPERIMENTS = Path("/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬")
+BUSY_STATES = frozenset({'running', 'preparing', 'starting', 'approving', 'pause_requested', 'waiting'})
+STAGE_LABELS = {
+    'prepared': 'Ready', 'preparing_transition': 'Preparing frame', 'starting': 'Starting engine',
+    'preflight': 'Checking inputs', 'input_provenance': 'Checking inputs', 'source_snapshot': 'Checking engine',
+    'baseline': 'Segmentation and tracking', 'initial_segmentation': 'Segmentation',
+    'native_detection_process': 'Cell Lumen segmentation', 'image_read': 'Reading image',
+    'tracking_frame': 'Candidates and perturbation scoring', 'initial_assignment': 'Initial tracking',
+    'scene_review': 'Scene review', 'frame_total': 'Frame preparation', 'effect_summary': 'Recording decisions',
+    'checkpoint_write': 'Saving frame', 'final_events_assembly': 'Saving evidence',
+    'temporal': 'Temporal review', 'joint': 'Joint tracking review', 'texture': 'Image texture review',
+    'family': 'Family review', 'transient': 'Transient object review', 'supported': 'Continuation review',
+    'ownership': 'Object ownership review', 'evidence': 'Evidence review',
+    'reviewed_boundary_integration': 'Applying accepted identities', 'final_volume_review': 'Volume review',
+    'initial_volume_review': 'Volume review', 'initial_csv_export': 'Exporting CSV',
+    'export_and_validation': 'Exporting and checking CSV', 'awaiting_human': 'Waiting for your review',
+    'safe_frame_boundary': 'Paused after frame', 'another_session_is_running': 'Waiting for the other run',
+    'delivered': 'CSV ready', 'accepted': 'Correction accepted',
+    'stopped_without_propagation': 'Stopped safely after an error',
+}
+
+
+def present_status(status: dict) -> dict:
+    """Count completed frames, without inventing time or inner-stage progress."""
+    value = dict(status)
+    value.setdefault('state', value.get('status', 'ready'))
+    stage = str(value.get('stage') or '')
+    activity = value.get('activity') or {}
+    if (value['state'] == 'running' and stage in {'baseline', 'initial_segmentation'}
+            and activity.get('status') == 'running' and activity.get('stage')):
+        stage = str(activity['stage'])
+    label = STAGE_LABELS.get(stage, stage.replace('_', ' ').capitalize() or 'Ready')
+    value['stage_label'] = label
+    start = int(value.get('first_prediction_frame') or value.get('start') or 1)
+    end = int(value.get('end') or start)
+    total = max(0, end - start + 1)
+    accepted_frame = int(value.get('accepted_frame') if value.get('accepted_frame') is not None else start - 1)
+    completed_frame = accepted_frame
+    if value['state'] == 'needs_review':
+        completed_frame = max(completed_frame, int(value.get('frame') or start - 1))
+    if value['state'] in {'completed', 'complete'}:
+        completed_frame = accepted_frame = end
+    accepted = min(total, max(0, accepted_frame - start + 1))
+    completed = min(total, max(0, completed_frame - start + 1))
+    percent = lambda count: 100. * count / total if total else (100. if value['state'] in {'completed', 'complete'} else 0.)
+    value['progress'] = dict(accepted_frames=accepted, completed_frames=completed, total_frames=total,
+        accepted_percent=percent(accepted), completed_percent=percent(completed), basis='frames',
+        stage_label=label, stage_fraction=None, activity_text=label,
+        first_prediction_frame=start, stage_percentage_available=False)
+    return value
 
 
 def discover_engine_root(engine_yaml: str = "") -> Path:
@@ -76,11 +128,15 @@ class AssistedRunController(QtCore.QObject):
     log_line = QtCore.pyqtSignal(str)
     review_required = QtCore.pyqtSignal(dict)
     finished = QtCore.pyqtSignal(dict)
+    alert_requested = QtCore.pyqtSignal(dict)
+    busy_changed = QtCore.pyqtSignal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.session_dir: Path | None = None
         self.request: dict = {}
+        self.status: dict = {'state': 'ready', 'stage': 'prepared'}
+        self._busy = False
         self._engine: Path | None = None
         self._python = sys.executable
         self._command: QtCore.QProcess | None = None
@@ -93,19 +149,37 @@ class AssistedRunController(QtCore.QObject):
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self.poll)
         self._notifications: list[QtCore.QProcess] = []
+        self._last_alert = ''
+        self._timing_reader = AssistedTimingReader()
 
-    def _error(self, exc) -> None:
+    def is_busy(self) -> bool:
+        return bool(self._command is not None or
+                    (self._worker is not None and self._worker.poll() is None) or
+                    self.status.get('state') in BUSY_STATES)
+
+    def _publish(self, status: dict) -> None:
+        self.status = present_status(status)
+        busy = self.is_busy()
+        if busy != self._busy:
+            self._busy = busy
+            self.busy_changed.emit(busy)
+        self.status_changed.emit(self.status)
+
+    def _error(self, exc, *, terminal=False) -> None:
         message = str(exc)
         self.log_line.emit(message)
         if self.session_dir is not None:
             try:
                 saved = _read_json(self.session_dir / "status.json")
-                if saved.get("state", saved.get("status")) == "needs_review":
-                    self.status_changed.emit(dict(saved, message=message, error=message))
+                saved_state = saved.get("state", saved.get("status"))
+                if saved_state == "needs_review" or (not terminal and saved_state in BUSY_STATES):
+                    self._publish(dict(saved, message=message, error=message))
+                    self._alert(dict(kind='error', title='Algorithm needs attention', message=message), 'error:' + message)
                     return
             except (OSError, ValueError):
                 pass
-        self.status_changed.emit({"state": "error", "stage": "controller", "message": message})
+        self._publish({"state": "error", "stage": "controller", "message": message})
+        self._alert(dict(kind='error', title='Algorithm needs attention', message=message), 'error:' + message)
 
     def start(self, inputs: dict) -> None:
         try:
@@ -134,7 +208,9 @@ class AssistedRunController(QtCore.QObject):
             self._log_offset = 0
             config_path = output / "studio_session_input.json"
             _write_json(config_path, config)  # JSON is also valid YAML.
-            self.status_changed.emit({"state": "preparing", "stage": "freezing engine and inputs", "session_dir": str(output)})
+            self._publish({"state": "preparing", "stage": "freezing engine and inputs", "session_dir": str(output),
+                "start": config.get('start', 1), "end": config.get('end', 1),
+                "first_prediction_frame": int(config.get('start', 1)) + bool(config.get('reviewed_csv'))})
             self._select_python(config["engine_yaml"])
             self._short_command(["prepare", "--config", str(config_path), "--cpp-root", str(self._engine)], self._prepared)
         except Exception as exc:
@@ -214,11 +290,11 @@ class AssistedRunController(QtCore.QObject):
                 start_new_session=True, close_fds=True)
         self._terminal = ""
         self._timer.start()
-        self.status_changed.emit({"state": "running", "stage": "starting worker", "session_dir": str(self.session_dir)})
+        self._publish(dict(self.status, state='running', stage='starting worker', session_dir=str(self.session_dir)))
 
     def load_run(self, directory):
         try:
-            if self._command is not None or (self._worker and self._worker.poll() is None):
+            if self.is_busy():
                 raise RuntimeError("Wait for the current command or safe pause before opening another session.")
             session = Path(directory).expanduser().absolute()
             _require_external(session)
@@ -249,6 +325,7 @@ class AssistedRunController(QtCore.QObject):
                 path = Path(corrected_csv).expanduser()
                 if not path.is_file():
                     raise ValueError("Save a corrected review CSV before confirming this frame.")
+                self._publish(dict(status, state='approving', stage='checking correction'))
                 self._short_command(["approve", "--session", str(self.session_dir),
                     "--request-id", str(request["request_id"]), "--source-sha256", str(request["source_sha256"]),
                     "--csv", str(path.absolute())], self._launch_worker)
@@ -263,6 +340,7 @@ class AssistedRunController(QtCore.QObject):
         try:
             if self.session_dir is None:
                 raise RuntimeError("There is no active session.")
+            self._publish(dict(self.status, state='pause_requested', stage='finishing current frame'))
             self._short_command(["pause", "--session", str(self.session_dir)], self.poll)
         except Exception as exc:
             self._error(exc)
@@ -274,10 +352,15 @@ class AssistedRunController(QtCore.QObject):
             status = _read_json(self.session_dir / "status.json")
             status.setdefault("state", status.get("status", "unknown"))
             status.setdefault("session_dir", str(self.session_dir))
+            terminal_encoded = json.dumps(status, sort_keys=True)
+            try:
+                status['timing'] = self._timing_reader.collect(self.session_dir, status)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                status['timing'] = dict(available=False, error='Timing unavailable: ' + str(exc))
             encoded = json.dumps(status, sort_keys=True)
             if encoded != self._last_status:
                 self._last_status = encoded
-                self.status_changed.emit(status)
+                self._publish(status)
             logfile = self.session_dir / "studio_worker.log"
             if logfile.is_file():
                 with logfile.open("rb") as handle:
@@ -293,41 +376,64 @@ class AssistedRunController(QtCore.QObject):
                     self.request = request
                     self._last_request = str(request["request_id"])
                     self.review_required.emit(request)
-                    self._notify(request)
+                    self._alert(dict(request, kind='review', title='Frame needs review',
+                        message=f"{request.get('dataset', 'Dataset')} frame {request.get('frame', '?')} is paused. Inspect the red objects, save corrections, then continue."),
+                        'review:' + str(request['request_id']))
             else:
                 self.request = {}
-            if status["state"] in {"completed", "failed", "paused"} and encoded != self._terminal:
-                self._terminal = encoded
+            if status["state"] in {"completed", "failed", "paused"} and terminal_encoded != self._terminal:
+                self._terminal = terminal_encoded
                 self.finished.emit(status)
+                if status['state'] == 'failed':
+                    self._alert(dict(status, kind='error', title='Algorithm stopped',
+                                     message=str(status.get('error') or 'The run stopped. Saved frames are preserved.')),
+                                'failed:' + str(status.get('updated_unix', encoded)))
             if self._worker and self._worker.poll() is not None:
                 code = self._worker.returncode
                 self._worker = None
                 if code not in {0, 42} and status["state"] not in {"failed", "needs_review"}:
-                    self._error(f"Algorithm worker exited ({code}). Saved checkpoints remain in {self.session_dir}.")
+                    self._error(f"Algorithm worker exited ({code}). Saved checkpoints remain in {self.session_dir}.", terminal=True)
+                else:
+                    self._publish(status)
         except (OSError, ValueError, KeyError) as exc:
             # An unplugged volume or partial write is never interpreted as success.
             self.log_line.emit("Cannot read session status; retrying: " + str(exc))
 
+    def _alert(self, alert: dict, key: str) -> None:
+        if key == self._last_alert:
+            return
+        self._last_alert = key
+        self.alert_requested.emit(alert)
+        self._notify(alert)
+
     def _notify(self, request: dict):
-        # Beep remains useful when the OS suppresses notification banners.
-        QtWidgets.QApplication.beep()
         if sys.platform != "darwin":
+            QtWidgets.QApplication.beep()
             return
         title = "Cell Universe Studio"
-        message = f"{request.get('dataset', 'Dataset')} frame {request.get('frame', '?')} needs your review. Processing is paused."
+        message = str(request.get('message') or f"{request.get('dataset', 'Dataset')} frame {request.get('frame', '?')} needs your review. Processing is paused.")
+        # Direct audio also works when a notification banner is suppressed.
+        # macOS volume, Focus, notification and lock-screen policies still apply.
+        self._notification_process('/usr/bin/afplay', ['/System/Library/Sounds/Glass.aiff'], audio=True)
         script = ('on run argv\n'
-                  'display notification (item 1 of argv) with title (item 2 of argv) sound name "Glass"\n'
+                  'display notification (item 1 of argv) with title (item 2 of argv)\n'
                   'end run')
+        self._notification_process('/usr/bin/osascript', ['-e', script, message, title])
+
+    def _notification_process(self, program, arguments, *, audio=False):
         process = QtCore.QProcess(self)
         self._notifications.append(process)
         def done(*_):
             if sip.isdeleted(process) or sip.isdeleted(self):
                 return
-            if process.exitCode() != 0:
-                self.log_line.emit("macOS notification was unavailable; review alert remains visible in Studio.")
+            if process.exitCode() != 0 or process.error() == QtCore.QProcess.FailedToStart:
+                if audio:
+                    QtWidgets.QApplication.beep()
+                self.log_line.emit("Sound was unavailable; check macOS sound settings." if audio else
+                                   "macOS notification was unavailable; the alert remains visible in Studio.")
             if process in self._notifications:
                 self._notifications.remove(process)
             process.deleteLater()
         process.finished.connect(done)
         process.errorOccurred.connect(lambda error: done() if error == QtCore.QProcess.FailedToStart else None)
-        process.start("/usr/bin/osascript", ["-e", script, message, title])
+        process.start(program, arguments)

@@ -1,0 +1,50 @@
+{
+  "status": "passed",
+  "wall_seconds": 24.471283957995183,
+  "synthetic_frames": [
+    1,
+    2
+  ],
+  "frame_records": 4,
+  "identities": 2,
+  "review_requests": [
+    1,
+    2
+  ],
+  "notification_dispatch_events": 2,
+  "native_notification_delivery_tested": false,
+  "real_3d_gpu_display_tested": false,
+  "actual_eight_postprocessing_stages_frame2": true,
+  "corrected_boundary_x": 20.9377670288086,
+  "correction_used_by_next_frame": true,
+  "no_next_frame_before_approval": true,
+  "saved_session_reopened": true,
+  "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261120/monitor_redesign/runtime_acceptance/result.csv",
+  "engine_sha256": "c90f204519200424ef23702a4ebcc8de3895a05f547fccf0a0f9a2f5382fb611",
+  "schema": "studio_monitor_runtime_validation_v1",
+  "source_of_full_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261120/monitor_redesign/runtime_acceptance_receipt.json",
+  "focused_tests": {
+    "controller": 19,
+    "timing": 9,
+    "assisted_protocol": 35
+  },
+  "focused_test_body_seconds": {
+    "controller_latest": 0.118,
+    "timing": 0.11,
+    "protocol_before_auto_state_fix": 0.406,
+    "auto_state_fix": 0.088
+  },
+  "focused_verification_tool_wall_seconds": 3.865,
+  "notes": [
+    "Two synthetic TIFF frames exercise the actual native detector and eight downstream modules. This is not a Pavac GT accuracy evaluation.",
+    "The final automatic acceptance state fix was verified by its focused protocol test after the synthetic assisted run; the accepted scientific outputs are unchanged.",
+    "The final preparing state metadata adjustment was verified by the controller suite after the synthetic run.",
+    "Audio and notification process arguments and deduplication were tested; OS delivery, audible playback and lock-screen presentation were not tested in this environment.",
+    "Inner-stage percentages are intentionally unavailable; frame percentages count actual completed and accepted predicted frames."
+  ],
+  "verified_source_sha256": {
+    "C++/scripts/assisted_pipeline.py": "d8c3ca1d2fe90ce856ec8c715d8161e8a2891387124b236514946b27cdefe34a",
+    "C++/scripts/hayes_tracking/run_timing.py": "7123974e9740b93a022e62e90ab56152176d34731463057a2d1949d6df12c9a8",
+    "Cell_Universe_Studio/src/celluniverse_napari_app/runtime/assisted_run_controller.py": "ba24b09098bef444380c64d424f1fb2d4fe6bb976b4c81c2db18a4c0da258fc7"
+  }
+}

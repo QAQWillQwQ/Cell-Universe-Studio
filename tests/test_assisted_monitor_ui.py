@@ -26,7 +26,13 @@ class AssistedMonitorTests(unittest.TestCase):
         self.monitor = AlgorithmMonitor()
         self.start_patch = patch.object(self.monitor.assisted_controller, "start")
         self.start_patch.start()
+        self.notify_patch = patch.object(self.monitor.assisted_controller, "_notify")
+        self.notify_patch.start()
+        self.addCleanup(self.notify_patch.stop)
         self.addCleanup(self.start_patch.stop)
+        self.resume_patch = patch.object(self.monitor.assisted_controller, "resume")
+        self.resume_patch.start()
+        self.addCleanup(self.resume_patch.stop)
         self.addCleanup(self.close)
 
     def close(self):
@@ -110,7 +116,7 @@ class AssistedMonitorTests(unittest.TestCase):
 
     def test_lineage_draws_only_recorded_links_and_clicks_exact_frame(self):
         cell = lambda name,parent: CellRecord('t001.tif',name,1,2,3,4,4,4,0,0,0,{'nodeId':name,'parentId':parent})
-        graph = self.monitor.lineage_view
+        graph = RecordedLineageView(self.monitor)
         graph.set_frames({1:[cell('mother','')],2:[cell('daughter','mother')]},{'daughter'},2)
         self.assertIn('2 identities', graph.caption.text())
         dots = [i for i in graph.scene.items() if hasattr(i,'frame')]

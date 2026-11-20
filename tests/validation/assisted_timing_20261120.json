@@ -1,0 +1,51 @@
+{
+  "schema": "assisted_live_timing_validation_v1",
+  "date": "2026-11-20",
+  "status": "passed",
+  "unit_tests": {
+    "engine": 52,
+    "engine_seconds": 0.754,
+    "studio": 24,
+    "studio_seconds": 0.135
+  },
+  "integration": {
+    "wall_seconds": 20.513043124999967,
+    "compute_seconds": 10.871045832471282,
+    "review_wait_seconds": 4.318396806716919,
+    "session_elapsed_seconds": 17.57932186126709,
+    "synthetic_frames": [
+      1,
+      2
+    ],
+    "frame_records": 4,
+    "identities": 2,
+    "all_eight_post_stages_completed": true,
+    "manual_correction_used_by_next_frame": true,
+    "saved_run_reopened": true,
+    "exclusive_accounting_matches_frame_wall": true,
+    "timing_index_bytes": 4129,
+    "current_timing_bytes": 3274
+  },
+  "telemetry_contract": {
+    "current_poll_seconds": 2,
+    "snapshot_throttle_seconds": 1,
+    "history_index_limit_bytes": 16000000,
+    "giant_jsonl_reads": false,
+    "stdout_history": false,
+    "on_telemetry_error": "Warning only; algorithm continues",
+    "inclusive": "Named core spans including children, not comparable with grouped exclusive sums; inclusive_scope labels the operation",
+    "old_missing_times": "Not recorded",
+    "human_wait_is_excluded_from_compute": true
+  },
+  "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261120/monitor_redesign/timing_acceptance_receipt.json",
+  "native_notification_delivery_tested": false,
+  "real_3d_gpu_display_tested": false,
+  "source_hashes": {
+    "C++/scripts/assisted_pipeline.py": "7e2550edc321167770ee7a4703875930fc7337f980f719279a16f80d0d016566",
+    "C++/scripts/assisted_pipeline_timing.py": "2c1db69d91978ded50904b686576b0edb1de418d87c68edfa9f8f09424e42487",
+    "C++/scripts/hayes_tracking/run_timing.py": "ee75b9693392103c14f736df58d85dadfa5daf2bd07e94289350e333f4f243c0",
+    "Cell_Universe_Studio/src/celluniverse_napari_app/runtime/assisted_timing.py": "d0a60059c40928d9ff29e8d1be846c1c1645d4edae2b92bf101a8aa2e31f49f9",
+    "Cell_Universe_Studio/src/celluniverse_napari_app/runtime/assisted_run_controller.py": "aec45543e66bbec5c02e57c8e844645cd51de672c660b9433f0d4f2b702fb6e1"
+  },
+  "post_integration_change": "Added inclusive_scope operation names to existing measured values; no computation or timing arithmetic changed."
+}

@@ -624,6 +624,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._apply_selected_theme(force=True)
         self.open_page("home")
         self._install_memory_monitor()
+        self._algorithm_close_notice = None
+        # macOS Cmd+Q also reaches the application, not only this window's X.
+        QtWidgets.QApplication.instance().installEventFilter(self)
         progress(94, "Workspace ready")
 
     def _memory_pages(self):
@@ -653,6 +656,17 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.memory_monitor.enabledChanged.connect(self.memory_monitor_action.setChecked)
         details_action = menu.addAction("Memory details...")
         details_action.triggered.connect(self._show_memory_details)
+        self._install_quit_action(menu)
+
+    def _install_quit_action(self, menu):
+        # A real QuitRole action owns macOS's app-menu Quit and Cmd+Q. Route
+        # both through closeEvent instead of connecting to QApplication.quit.
+        self.quit_action = QtWidgets.QAction("Quit Cell Universe Studio", self)
+        self.quit_action.setMenuRole(QtWidgets.QAction.QuitRole)
+        self.quit_action.setShortcut(QtGui.QKeySequence.Quit)
+        self.quit_action.setShortcutContext(QtCore.Qt.ApplicationShortcut)
+        self.quit_action.triggered.connect(self.close)
+        menu.addAction(self.quit_action)
 
     def _show_memory_details(self):
         self.memory_monitor.set_enabled(True)
@@ -719,7 +733,14 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
         page = AlgorithmMonitor()
         page.review_edit_requested.connect(self._open_algorithm_review)
+        page.assisted_controller.review_required.connect(self._show_algorithm_review_alert)
         return page
+
+    def _show_algorithm_review_alert(self, _request) -> None:
+        self.open_page("monitor")
+        # A Dock attention request complements the native lock-screen alert.
+        # It never attempts to unlock the Mac or bypass Focus settings.
+        QtWidgets.QApplication.alert(self, 0)
 
     @QtCore.pyqtSlot(dict)
     def _open_algorithm_review(self, request: dict) -> None:
@@ -860,7 +881,51 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         widget = self.pages.widget(index)
         return widget if hasattr(widget, "prepare_for_application_close") else None
 
+    def _algorithm_allows_close(self) -> bool:
+        index = self.page_keys.get("monitor")
+        if index is None:
+            return True
+        monitor = self.pages.widget(index)
+        busy = getattr(monitor, "is_algorithm_busy", None)
+        if not callable(busy) or not busy():
+            return True
+        self.open_page("monitor")
+        notice = getattr(self, "_algorithm_close_notice", None)
+        if notice is None:
+            notice = QtWidgets.QMessageBox(self)
+            notice.setWindowTitle("Algorithm is running")
+            notice.setIcon(QtWidgets.QMessageBox.Information)
+            notice.setText("Pause the algorithm before closing Studio.")
+            notice.setInformativeText("Choose Pause in Algorithm Monitor. Close after the current frame is saved.")
+            notice.setStandardButtons(QtWidgets.QMessageBox.Ok)
+            notice.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+            notice.finished.connect(lambda *_: setattr(self, "_algorithm_close_notice", None))
+            self._algorithm_close_notice = notice
+            notice.open()
+        else:
+            notice.raise_()
+        return False
+
+    def eventFilter(self, watched, event):
+        if (watched is QtWidgets.QApplication.instance()
+                # Qt 5's application Quit event (20) is not exposed by PyQt5.
+                and event.type() == QtCore.QEvent.Type(20)
+                and not self._algorithm_allows_close()):
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
+
     def closeEvent(self, event) -> None:
+        if not self._algorithm_allows_close():
+            event.ignore()
+            return
+        monitor_index = self.page_keys.get("monitor")
+        if monitor_index is not None:
+            monitor = self.pages.widget(monitor_index)
+            prepare_close = getattr(monitor, "prepare_for_application_close", None)
+            if callable(prepare_close) and not prepare_close():
+                event.ignore()
+                return
         self._cancel_dataset_preparation()
         video_index = self.page_keys.get("video")
         if video_index is not None and not self.pages.widget(video_index).prepare_for_application_close():
@@ -900,6 +965,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             if hasattr(diagnostics, "shutdown"):
                 diagnostics.shutdown()
                 diagnostics.close()
+        if monitor_index is not None:
+            if not self.pages.widget(monitor_index).close():
+                event.ignore()
+                return
         self.memory_monitor.shutdown()
         self._remove_top_navigation_glass()
         self._page_glass.remove_all()

@@ -468,9 +468,10 @@ class FrameRecordItem(QtWidgets.QGraphicsItem):
 
 
 class LineageTreeWindow(QtWidgets.QDialog):
-    def __init__(self, owner):
-        super().__init__(owner, QtCore.Qt.Window)
+    def __init__(self, owner, *, embedded=False):
+        super().__init__(owner, QtCore.Qt.Widget if embedded else QtCore.Qt.Window)
         self.owner = owner
+        self._monitor_embedded = bool(embedded)
         self.setWindowTitle('GT Lineage Tree')
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1280, 1000)
@@ -481,8 +482,19 @@ class LineageTreeWindow(QtWidgets.QDialog):
         title.setStyleSheet('font-size: 22px; font-weight: 700; background: transparent;')
         font = title.font(); font.setPointSize(22); font.setBold(True); title.setFont(font)
         toolbar.addWidget(title, 1)
-        for label, callback in [('Refresh', self.rebuild), ('Fit tree', self.fit), ('100%', self.actual_size)]:
-            button = QtWidgets.QPushButton(label); button.clicked.connect(callback); toolbar.addWidget(button)
+        for label, callback, icon in [('Refresh', self.rebuild, QtWidgets.QStyle.SP_BrowserReload),
+                                      ('Fit tree', self.fit, QtWidgets.QStyle.SP_TitleBarMaxButton),
+                                      ('100%', self.actual_size, QtWidgets.QStyle.SP_DesktopIcon)]:
+            if embedded:
+                button = QtWidgets.QToolButton()
+                button.setIcon(self.style().standardIcon(icon))
+                button.setFixedSize(30, 30)
+                button.setToolTip(label)
+                button.setAccessibleName(label)
+            else:
+                button = QtWidgets.QPushButton(label)
+            button.clicked.connect(callback)
+            toolbar.addWidget(button)
         layout.addLayout(toolbar)
         self.caption = QtWidgets.QLabel()
         self.caption.setWordWrap(True); self.caption.setTextFormat(QtCore.Qt.PlainText)
@@ -527,7 +539,24 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.scene.selectionChanged.connect(self.activate_selected)
         self.rebuild()
         from ..ui.window_dock import WindowDock
-        self._window_dock = WindowDock(self, "GT Lineage Tree", "point.3.connected.trianglepath.dotted")
+        self._window_dock = None if embedded else WindowDock(self, "GT Lineage Tree", "point.3.connected.trianglepath.dotted")
+        if embedded:
+            layout.setContentsMargins(8, 8, 8, 8)
+            title.setText("Lineage")
+            title.setStyleSheet("font-size: 14px; font-weight: 600; background: transparent;")
+            title.setMinimumWidth(0)
+            for widget in (self.caption, self.notice, self.status):
+                widget.hide()
+            self.integrity.setMinimumWidth(0)
+            self.integrity.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+            for button, label in zip(self.record_buttons, ("First", "Last", "Parent", "Division")):
+                button.setToolTip(button.text())
+                button.setText(label)
+                button.setMinimumWidth(0)
+                button.setStyleSheet("QPushButton { min-width: 0; padding: 4px; }")
+                button.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+            self.setMinimumWidth(0)
+            self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
 
     def closeEvent(self, event):
         from ..runtime.runtime_diagnostics import record_event
@@ -866,8 +895,8 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.selected_key, self.selected_record = key, record
         self._remember_selection(record)
         first, last = self.frame_ranges[key]
-        self.first_button.setText(f'First frame · {first}')
-        self.last_button.setText(f'Last frame · {last}')
+        self.first_button.setText(f'First {first}' if self._monitor_embedded else f'First frame · {first}')
+        self.last_button.setText(f'Last {last}' if self._monitor_embedded else f'Last frame · {last}')
         self.first_button.setEnabled(True); self.last_button.setEnabled(True)
         self.parent_button.setEnabled(any(key in kids for kids in self.children.values()))
         self.event_button.setEnabled(bool(self.children.get(key)))
@@ -947,8 +976,8 @@ class LineageTreeWindow(QtWidgets.QDialog):
             from .initial_state_tool import _frame_number_from_path
             first_frame, last_frame = (_frame_number_from_path(self.paths[f], f)
                                        for f, _ in (tracks[key]['records'][0], tracks[key]['records'][-1]))
-            self.first_button.setText(f'First frame · {first_frame}')
-            self.last_button.setText(f'Last frame · {last_frame}')
+            self.first_button.setText(f'First {first_frame}' if self._monitor_embedded else f'First frame · {first_frame}')
+            self.last_button.setText(f'Last {last_frame}' if self._monitor_embedded else f'Last frame · {last_frame}')
             if sum(f == frame for f, _ in tracks[key]['records']) != 1:
                 raise ValueError('Duplicate identity records exist in this frame; resolve them first.')
             self.owner.show_lineage_record(frame, index)

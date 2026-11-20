@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 from datetime import datetime
 import fcntl
 import hashlib
@@ -235,6 +236,55 @@ def remove_generated(path):
     shutil.rmtree(path, onerror=missing_is_clean)
 
 
+def clone_local_file(source, target):
+    """APFS copy on write keeps old and staged files independent, unlike links."""
+    if sys.platform != "darwin":
+        return False
+    libc = ctypes.CDLL(None, use_errno=True)
+    clone = getattr(libc, "clonefile", None)
+    if clone is None:
+        return False
+    clone.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+    clone.restype = ctypes.c_int
+    return clone(os.fsencode(source), os.fsencode(target), 0) == 0
+
+
+def stage_local_bundle(source, staging, previous, expected):
+    """Reuse verified unchanged APFS data while retaining a complete new bundle."""
+    counts = dict(cloned_files=0, cloned_bytes=0, copied_files=0, copied_bytes=0)
+
+    def copy(source_file, target_file):
+        relative = Path(source_file).relative_to(source)
+        old = previous / relative
+        record = expected.get(str(relative), {})
+        if not isinstance(record, dict):
+            record = {}
+        if (old.is_file() and not old.is_symlink()
+                and old.resolve().is_relative_to(previous.resolve())
+                and old.stat().st_size == record.get("bytes")
+                and hashlib.sha256(old.read_bytes()).hexdigest() == record.get("sha256")
+                and clone_local_file(old, target_file)):
+            # Metadata belongs to the candidate, not the previous release.
+            shutil.copystat(source_file, target_file)
+            counts["cloned_files"] += 1
+            counts["cloned_bytes"] += record["bytes"]
+        else:
+            shutil.copy2(source_file, target_file)
+            counts["copied_files"] += 1
+            counts["copied_bytes"] += Path(source_file).stat().st_size
+        return str(target_file)
+
+    try:
+        shutil.copytree(source, staging, symlinks=True,
+                        ignore=shutil.ignore_patterns("._*"), copy_function=copy)
+    except BaseException:
+        # Never leave a partial local app consuming the remaining disk space.
+        if staging.is_dir():
+            remove_generated(staging)
+        raise
+    return counts
+
+
 def finish_product_rename(legacy, target, installer):
     """Keep the old outer directory identity so Finder and Dock bookmarks follow.
 
@@ -290,7 +340,8 @@ def install_local(report, output, dataset_cases=None):
         # exFAT stores extended attributes in AppleDouble companions. AppKit
         # ignores those on the source volume, but copying them as ordinary
         # APFS files introduces unsealed resources into the signed bundle.
-        shutil.copytree(source, staging, symlinks=True, ignore=shutil.ignore_patterns("._*"))
+        storage = stage_local_bundle(source, staging, TARGET, expected)
+        (history / "staging_storage.json").write_text(json.dumps(storage, indent=2) + "\n")
         verify_signature(staging)
         if installer.bundle_files(staging) != expected:
             raise RuntimeError("Staging differs from the verified candidate")

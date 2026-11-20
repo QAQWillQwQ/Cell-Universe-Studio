@@ -302,6 +302,82 @@ class PanelHeightResizeHandle(QtWidgets.QWidget):
         painter.drawRoundedRect(rect, 1.5, 1.5)
 
 
+class OverlaySidebarHost(QtWidgets.QWidget):
+    """Keep the scene full size while tools float over its left edge.
+
+    The sidebar has its own vertical scrolling. It never takes width away
+    from the underlying image or promotes the OpenGL canvas to a native view.
+    Callers can use sidebarWidthChanged to keep foreground actions clear.
+    """
+
+    expandedChanged = QtCore.pyqtSignal(bool)
+    sidebarWidthChanged = QtCore.pyqtSignal(int)
+
+    def __init__(self, content, sidebar, parent=None, *, sidebar_width=360):
+        super().__init__(parent)
+        self.content = content
+        self.sidebar = sidebar
+        self._expanded = True
+        self._sidebar_width = max(240, int(sidebar_width))
+        self._last_visible_width = -1
+        content.setParent(self)
+        sidebar.setParent(self)
+        sidebar.setProperty("overlaySidebar", True)
+        self.setMinimumSize(0, 0)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+        self.toggle_button = ViewerGlassToolButton(self)
+        self.toggle_button.setObjectName("OverlaySidebarToggle")
+        self.toggle_button.setFixedSize(28, 28)
+        self.toggle_button.clicked.connect(lambda: self.set_expanded(not self._expanded))
+        self._place_children()
+
+    @property
+    def visible_sidebar_width(self):
+        return self.sidebar.width() if self._expanded else 0
+
+    def is_expanded(self):
+        return self._expanded
+
+    def set_sidebar_width(self, width):
+        self._sidebar_width = max(240, int(width))
+        self._place_children()
+
+    def set_expanded(self, expanded):
+        expanded = bool(expanded)
+        if expanded == self._expanded:
+            return
+        self._expanded = expanded
+        self._place_children()
+        self.expandedChanged.emit(expanded)
+
+    def _place_children(self):
+        self.content.setGeometry(self.rect())
+        self.content.lower()
+        width = min(self.width(), self._sidebar_width)
+        self.sidebar.setGeometry(0, 0, max(0, width), self.height())
+        self.sidebar.setVisible(self._expanded)
+        self.sidebar.raise_()
+        x = max(6, width - 34) if self._expanded else 6
+        self.toggle_button.move(x, 6)
+        self.toggle_button.setArrowType(QtCore.Qt.LeftArrow if self._expanded else QtCore.Qt.RightArrow)
+        label = "Hide tools" if self._expanded else "Show tools"
+        self.toggle_button.setToolTip(label)
+        self.toggle_button.setAccessibleName(label)
+        self.toggle_button.raise_()
+        current = self.visible_sidebar_width
+        if current != self._last_visible_width:
+            self._last_visible_width = current
+            self.sidebarWidthChanged.emit(current)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_children()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._place_children()
+
+
 class ViewerHostFrame(QtWidgets.QFrame):
     """Keep compact corner actions above the embedded napari widget."""
 
@@ -321,6 +397,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._above_timeline_widget: QtWidgets.QWidget | None = None
         self._top_left_x_offset = 0
         self._top_overlay_inset = 0
+        self._corner_bottom = 0
 
     def set_top_overlay_inset(self, height: int) -> None:
         """Make room for review chrome without reducing the 3D canvas."""
@@ -340,6 +417,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._corner_widgets = list(widgets)
         for widget in self._corner_widgets:
             widget.setParent(self)
+            widget.installEventFilter(self)
         self.position_corner_widget()
 
     def position_corner_widget(self) -> None:
@@ -347,13 +425,34 @@ class ViewerHostFrame(QtWidgets.QFrame):
             return
         margin = 10
         spacing = 6
-        total_width = sum(widget.width() for widget in self._corner_widgets)
-        total_width += spacing * max(0, len(self._corner_widgets) - 1)
-        x = max(margin, self.width() - total_width - margin)
-        for widget in self._corner_widgets:
-            widget.move(x, margin + self._top_overlay_inset)
-            widget.raise_()
-            x += widget.width() + spacing
+        visible = [widget for widget in self._corner_widgets if not widget.isHidden()]
+        left = margin
+        for widget in (self._top_left_button_widget, self._top_left_mode_widget):
+            if widget is not None and not widget.isHidden():
+                left = max(left, widget.geometry().right() + spacing)
+        # A small synchronized pane still exposes every action. Reserve the
+        # left controls on the first row, then wrap instead of clipping icons.
+        y = margin + self._top_overlay_inset
+        row = []
+        row_width = 0
+
+        def place_row():
+            x = max(left, self.width() - margin - row_width)
+            for item in row:
+                item.move(x, y)
+                item.raise_()
+                x += item.width() + spacing
+
+        for widget in visible:
+            needed = widget.width() + (spacing if row else 0)
+            if row_width + needed > max(0, self.width() - margin - left):
+                place_row()
+                y += (max((item.height() for item in row), default=30) + spacing)
+                left, row, row_width = margin, [], 0
+            row.append(widget)
+            row_width += widget.width() + (spacing if len(row) > 1 else 0)
+        place_row()
+        self._corner_bottom = y + max((item.height() for item in row), default=0)
 
     def set_center_overlay_widget(self, widget: QtWidgets.QWidget) -> None:
         self._center_overlay_widget = widget
@@ -379,7 +478,8 @@ class ViewerHostFrame(QtWidgets.QFrame):
             return
         widget.adjustSize()
         margin = 10
-        widget.move(max(margin, self.width() - widget.width() - margin), 50 + self._top_overlay_inset)
+        widget.move(max(margin, self.width() - widget.width() - margin),
+                    max(50 + self._top_overlay_inset, self._corner_bottom + 8))
         widget.raise_()
 
     def set_top_left_widgets(
@@ -421,6 +521,9 @@ class ViewerHostFrame(QtWidgets.QFrame):
         panel.move(x, y + button.height() + 10)
         button.raise_()
         panel.raise_()
+        self.position_corner_widget()
+        panel.move(x, max(y + button.height() + 10, self._corner_bottom + 8))
+        self.position_top_right_panel_widget()
 
     def set_bottom_overlay_widgets(
         self,
@@ -473,6 +576,11 @@ class ViewerHostFrame(QtWidgets.QFrame):
         widget.raise_()
 
     def eventFilter(self, watched, event):
+        if watched in self._corner_widgets and event.type() in (
+            QtCore.QEvent.Show, QtCore.QEvent.Hide, QtCore.QEvent.Resize,
+        ):
+            self.position_corner_widget()
+            self.position_top_right_panel_widget()
         if watched is self._above_timeline_widget and event.type() in (
             QtCore.QEvent.Show, QtCore.QEvent.LayoutRequest,
         ):

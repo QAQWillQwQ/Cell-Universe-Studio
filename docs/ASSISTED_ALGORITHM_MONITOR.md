@@ -1,45 +1,88 @@
 # Run and review an algorithm sequence
 
-Open **Algorithm Monitor > Run & review**. Choose the complete pipeline YAML,
+Open **Algorithm Monitor > Main algorithm > Run**. Choose the complete pipeline YAML,
 TIFF folder, dataset name and frame range. Each run has its own session folder
 on the external experiment drive. A reviewed CSV is optional: when supplied,
 only records through the chosen starting frame are used as initialization.
 Later CSV rows are not available to inference.
 
-**Human assisted** pauses when the engine reports an ambiguous decision, an
+**Review alerts ON** pauses when the engine reports an ambiguous decision, an
 unresolved image review, suspicious volume change or a missing identity.
-**Automatic** records warnings and continues; confirmed category conflicts
+**Review alerts OFF** records warnings and continues; confirmed category conflicts
 still require attention. A warning means uncertainty, not proof of an error.
 These checks cannot guarantee detection of every algorithm mistake.
 
-The main view shows the raw 3D image and ellipsoids. Red outlines identify
+The workspace has four areas: collapsible tools on the left, the original
+lineage tree and two synchronized 3D views side by side, and live progress
+below. The right workspace scrolls vertically, so the views and timing
+details do not have to fit into one screen. View controls use the existing editor and shared data. The canvas
+extends under the glass tools; expanding 3D hides the tree and progress area.
+Red outlines identify
 objects associated with the review. A missing object's last known location is
 shown as a red cross, explicitly distinguished from a current detection. The
-recorded lineage below the image supports selecting a frame. The left panel
-shows the current stage, accepted frame and review reasons.
+lineage tree supports its original selection and navigation actions. The
+bottom panel shows the actual processing sequence, completed frame count and
+timing details. Segmentation is followed by perturbation and residual scoring,
+initial assignment, scene review, temporal postprocessing, final volume review
+and export. The six image models belong to scene review; residual evaluation
+also occurs inside other operations. These nested times must not be added to
+their enclosing operation a second time.
+
+Use the timing frame selector to inspect individual completed frames while
+the live status continues following the active calculation. Missing old
+timing fields are shown as not recorded. A step with no measurable inner
+percentage uses an indeterminate progress indicator; completed frame
+percentage is not an estimate of remaining time. Timings describe observed
+runtime, not a theoretical complexity bound.
+
+**Own time** excludes work measured in nested steps. The percentage column
+uses the sum of recorded own times. Selecting a row also shows the named
+core call's inclusive time, with its measured scope in the tooltip. A group
+may include other operations outside that core call, so the two values are
+not directly comparable. Do not add the inclusive value to its children. These are wall times,
+including process startup or waiting for a child process where applicable,
+not CPU time. A reviewed starting frame is initialization data and is not
+counted as a newly computed frame. The first automatically detected frame has
+no previous frame, so its across-frame work is not applicable.
+
+Live display reads compact current timing and completed-frame summaries.
+It does not reread individual perturbation attempts or their large image
+score logs on each update. Older sessions without these measurements retain
+their original results; Studio does not invent missing stage times.
 
 When a frame needs review, Studio sounds an alert and requests a macOS
-notification. System notification settings or Focus may suppress the banner.
-The visible review panel remains available. Processing stops before that
+notification, opens a review alert, and selects the problem frame. macOS can
+display the notification on the lock screen, subject to Studio notification
+permissions, lock screen settings, Focus and system volume. Studio cannot
+bypass those settings. The visible review panel remains available. Processing stops before that
 frame can seed the next frame.
 
-1. Choose **Inspect & correct in 3D editor**. This opens an independent draft
-   with the existing geometry tools and lineage tree. The original algorithm
+1. Choose **Edit in 3D**. This loads an independent draft
+   into the original synchronized editing tools. The original algorithm
    result and the user's GT are preserved.
 2. Correct the requested frame and its incoming lineage. Earlier accepted
    geometry and identities remain fixed. Use the normal editor tools to add,
    remove, resize, move or reconnect objects.
-3. Choose **Save correction for Monitor**. This saves a new revision; saving
+3. Choose **Save correction**. This saves a new revision; saving
    does not resume the algorithm.
-4. Return to Monitor and choose **Confirm correction & resume**. The engine
+4. Choose **Confirm & continue**. The engine
    validates the request version, geometry, identities and category links.
    Only an accepted revision becomes the next frame's input.
 
-**Pause after frame** asks the worker to finish its current calculation and
+If you edit again after saving, save the latest correction before confirming.
+Switching runs or views with unsaved edits requires Save, Discard or Cancel;
+background updates cannot silently replace the pending correction.
+
+**Pause** asks the worker to finish its current calculation and
 stop at the next safe boundary. It does not discard an in-progress frame.
-**Open saved session** reconnects to a durable session after restarting Studio.
-The independent worker continues if the monitor page or Studio is closed;
-keep Studio open to receive its sound and notification alerts. Use the safe
+**Open run** reconnects to a saved run after restarting Studio. **Run folder**
+contains its results, logs and restart records. **Ready** means no calculation
+is currently active. Processing continues when navigating to another page.
+During computation, conflicting imports, auto detection, geometry edits and
+lineage edits are locked in Monitor, including synchronized view shortcuts.
+Camera movement and inspection remain available. Studio blocks window close
+and normal application quit until the calculation has paused safely. This
+does not prevent an operating system force quit or shutdown. Use the safe
 pause control before ejecting the experiment drive.
 
 The final CSV is written to the selected destination. The session retains

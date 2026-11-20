@@ -24,10 +24,13 @@ class AssistedControllerTests(unittest.TestCase):
         self.controller._engine = self.root
         self.events = []
         self.controller.status_changed.connect(self.events.append)
+        self.notify_patch = patch.object(self.controller, '_notify')
+        self.notify_patch.start()
 
     def tearDown(self):
         self.controller._timer.stop()
         self.controller.deleteLater()
+        self.notify_patch.stop()
         self.tmp.cleanup()
 
     def write(self, name, data):
@@ -115,6 +118,74 @@ class AssistedControllerTests(unittest.TestCase):
         self.write("status.json", dict(state="running", frame=8))
         self.controller.poll()
         self.assertEqual(self.controller.request, {})
+
+    def test_frame_progress_separates_calculated_draft_from_accepted_result(self):
+        status = module.present_status(dict(state='needs_review', start=91, end=95,
+            first_prediction_frame=92, accepted_frame=93, frame=94, stage='awaiting_human'))
+        progress = status['progress']
+        self.assertEqual((progress['accepted_frames'], progress['completed_frames'], progress['total_frames']), (2, 3, 4))
+        self.assertEqual((progress['accepted_percent'], progress['completed_percent']), (50., 75.))
+        self.assertIsNone(progress['stage_fraction'])
+
+    def test_preparation_locks_before_command_and_keeps_requested_frame_total(self):
+        with patch.object(module, 'discover_engine_root', return_value=self.root), \
+             patch.object(module, '_require_external'), patch.object(self.controller, '_select_python'), \
+             patch.object(self.controller, '_short_command'):
+            self.controller.start(dict(output_root=str(self.root/'new'), start=91, end=95,
+                                       reviewed_csv='accepted.csv', engine_yaml='engine.yaml'))
+        self.assertTrue(self.controller.is_busy())
+        self.assertEqual(self.events[-1]['progress']['total_frames'], 4)
+        self.assertEqual(self.events[-1]['progress']['accepted_frames'], 0)
+
+    def test_coarse_activity_is_live_only_during_baseline(self):
+        data = dict(state='running', stage='baseline', activity=dict(status='running', stage='scene_review'))
+        self.assertEqual(module.present_status(data)['stage_label'], 'Scene review')
+        data['stage'] = 'ownership'
+        self.assertEqual(module.present_status(data)['stage_label'], 'Object ownership review')
+
+    def test_attached_active_run_cannot_switch_or_unlock_on_rejected_command(self):
+        self.write('status.json', dict(state='running', frame=9))
+        self.controller.poll()
+        self.assertTrue(self.controller.is_busy())
+        self.controller.load_run(self.root/'other')
+        self.assertEqual(self.controller.session_dir, self.root)
+        self.assertTrue(self.controller.is_busy())
+
+    def test_busy_waits_for_worker_exit_even_after_review_status(self):
+        self.controller._worker = Mock()
+        self.controller._worker.poll.return_value = None
+        self.controller._publish(dict(state='needs_review'))
+        self.assertTrue(self.controller.is_busy())
+        self.controller._worker.poll.return_value = 42
+        self.controller._publish(dict(state='needs_review'))
+        self.assertFalse(self.controller.is_busy())
+
+    def test_review_popup_and_sound_dispatch_are_deduplicated(self):
+        alerts = []
+        self.controller.alert_requested.connect(alerts.append)
+        self.write('status.json', dict(state='needs_review', frame=7))
+        self.write('request.json', dict(request_id='r2', frame=7, dataset='Pos8'))
+        self.controller.poll(); self.controller.poll()
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]['kind'], 'review')
+        self.controller._notify.assert_called_once()
+
+    def test_failure_issues_one_alert_but_completion_does_not(self):
+        alerts = []
+        self.controller.alert_requested.connect(alerts.append)
+        self.write('status.json', dict(state='failed', error='Incomplete scene review', updated_unix=123))
+        self.controller.poll(); self.controller.poll()
+        self.assertEqual(len(alerts), 1)
+        self.write('status.json', dict(state='completed'))
+        self.controller.poll()
+        self.assertEqual(len(alerts), 1)
+
+    def test_macos_notification_uses_argument_safe_audio_and_notification_processes(self):
+        with patch.object(module.sys, 'platform', 'darwin'), patch.object(self.controller, '_notification_process') as dispatch:
+            module.AssistedRunController._notify(self.controller, {'message': 'A "quoted" dataset needs review'})
+        self.assertEqual(dispatch.call_args_list[0].args[0], '/usr/bin/afplay')
+        self.assertEqual(dispatch.call_args_list[1].args[0], '/usr/bin/osascript')
+        self.assertIn('A "quoted" dataset needs review', dispatch.call_args_list[1].args[1])
 
 
 if __name__ == "__main__":

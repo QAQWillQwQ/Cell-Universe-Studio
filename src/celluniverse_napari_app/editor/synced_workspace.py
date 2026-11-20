@@ -98,6 +98,14 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         self._review_refreshing = False
 
     def set_control_panel_visible(self, visible):
+        review = getattr(self, "_review_window", None)
+        pane = getattr(self, "_review_pane", None)
+        if (visible and self.control_panel.parent() is self and self.width() < 480 and review is not None and pane is not None
+                and hasattr(review, "panes") and pane in review.panes
+                and getattr(review, "_expanded", None) is not pane):
+            # Original editing controls need their real width. In a narrow
+            # embedded pair, expand this pane before opening its glass drawer.
+            review.toggle_pane(pane)
         super().set_control_panel_visible(visible)
         review = getattr(self, "_review_window", None)
         if review is not None and hasattr(review, "navigation_widget"):
@@ -341,6 +349,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             self._review_bound_cells = self.cells
             self._refresh_editing_source_controls()
             self._configure_sequence_controls()
+            self.apply_algorithm_access()
             self._sync_napari_volume(force=False)
             self._sync_segmentation_ground_truth_layer()
             # EditorReviewPane.set_cells publishes the scientific layers once
@@ -357,6 +366,9 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         return super()._napari_cell_selection_changed(event)
 
     def _napari_auto_mouse_gate(self, viewer, event):
+        if not self._algorithm_edit_allowed():
+            self._give_camera_mouse_control()
+            return
         # Pairing and geometry focus coexist. A real screen hit on an axis
         # belongs to the drag controller; a center remains a lineage pick even
         # after another gesture activated editing in this pane.
@@ -433,6 +445,9 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             else:
                 self._review_window.status.setText("Editing working cells. Switch to imported GT to select lineage connections for this frame.")
         self._refresh_review_selection()
+        callback = getattr(self._review_session_owner, "_algorithm_selection_callback", None)
+        if (callable(callback) and self._review_session_attached and not self._review_refreshing):
+            callback(self)
 
     def focus_review_cell_for_edit(self, index):
         self._review_focus_index = index
@@ -551,16 +566,33 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         else:
             self._owner_at_frame().open_synced_review(pane_count)
 
+    def _ensure_review_panel_width(self, required):
+        review, pane = self._review_window, self._review_pane
+        if self.viewer_host.width() >= required:
+            return
+        if review._expanded is not pane:
+            review.toggle_pane(pane)
+        if review.width() < required:
+            expand = getattr(self._review_session_owner, "_algorithm_expand_callback", None)
+            if callable(expand):
+                expand()
+
     def toggle_control_panel(self):
-        if not self._control_panel_visible and self.width() < 980:
-            self._review_window.toggle_pane(self._review_pane)
+        if not self._control_panel_visible and self.control_panel.parent() is self:
+            self._ensure_review_panel_width(500)
         super().toggle_control_panel()
 
     def toggle_voxel_display_panel(self, visible=None):
         opening = self.voxel_display_panel.isHidden() if visible is None else bool(visible)
-        if opening and self.viewer_host.width() < 560:
-            self._review_window.toggle_pane(self._review_pane)
+        if opening:
+            self._ensure_review_panel_width(520)
         super().toggle_voxel_display_panel(visible)
+
+    def toggle_dataset_display_panel(self, visible=None):
+        opening = self.dataset_display_panel.isHidden() if visible is None else bool(visible)
+        if opening:
+            self._ensure_review_panel_width(390)
+        super().toggle_dataset_display_panel(visible)
 
     def _owner_at_frame(self):
         owner = self._review_session_owner

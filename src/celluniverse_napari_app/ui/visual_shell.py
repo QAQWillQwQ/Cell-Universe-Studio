@@ -374,7 +374,8 @@ class PageGlassController(QtCore.QObject):
                         tint_alpha=tint[3],
                         dark_theme=_uses_dark_theme(widget),
                         clear_style=True,
-                        behind_window=widget.objectName() == "ControlPanel",
+                        behind_window=(widget.objectName() == "ControlPanel"
+                                       and not widget.property("overlaySidebar")),
                     )
                 self._results[widget] = result
                 set_native_glass_state(widget, result)

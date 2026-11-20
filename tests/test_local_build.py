@@ -1,5 +1,7 @@
 """Local and standalone builds must not confuse shared and bundled resources."""
 import importlib.util
+import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +26,72 @@ entry = module("local_entry_tests", "packaging/local_launcher.py")
 
 
 class LocalBuildTests(unittest.TestCase):
+    def _staging_fixture(self, root, old_content, new_content):
+        source = root / "candidate/Cell Universe Studio.app"
+        previous = root / "Dist/Cell Universe Studio.app"
+        staging = previous.parent / ".Studio-local-test.app"
+        for folder, content in ((source, new_content), (previous, old_content)):
+            (folder / "Contents").mkdir(parents=True)
+            (folder / "Contents/payload").write_bytes(content)
+        expected = {"Contents/payload": {"bytes": len(new_content),
+                    "sha256": hashlib.sha256(new_content).hexdigest()}}
+        return source, previous, staging, expected
+
+    def test_unchanged_bundle_file_uses_clone_and_stays_independent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, previous, staging, expected = self._staging_fixture(
+                Path(temp), b"unchanged payload", b"unchanged payload")
+            previous_inode = previous.stat().st_ino
+
+            def clone(old, target):
+                self.assertEqual(Path(old), previous / "Contents/payload")
+                Path(target).write_bytes(Path(old).read_bytes())
+                return True
+
+            with patch.object(builder, "clone_local_file", side_effect=clone) as cloned, \
+                    patch.object(builder.shutil, "copy2", wraps=builder.shutil.copy2) as copied:
+                counts = builder.stage_local_bundle(source, staging, previous, expected)
+            cloned.assert_called_once(); copied.assert_not_called()
+            self.assertEqual(counts, dict(cloned_files=1, cloned_bytes=17,
+                                          copied_files=0, copied_bytes=0))
+            self.assertEqual((staging / "Contents/payload").read_bytes(), b"unchanged payload")
+            (staging / "Contents/payload").write_bytes(b"edit staged copy")
+            self.assertEqual((previous / "Contents/payload").read_bytes(), b"unchanged payload")
+            self.assertEqual(previous.stat().st_ino, previous_inode)
+            self.assertEqual((source / "Contents/payload").read_bytes(), b"unchanged payload")
+
+    def test_changed_same_size_file_is_copied_without_changing_old_app(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, previous, staging, expected = self._staging_fixture(Path(temp), b"old", b"new")
+            previous_inode = previous.stat().st_ino
+            with patch.object(builder, "clone_local_file") as cloned, \
+                    patch.object(builder.shutil, "copy2", wraps=builder.shutil.copy2) as copied:
+                counts = builder.stage_local_bundle(source, staging, previous, expected)
+            cloned.assert_not_called(); copied.assert_called_once()
+            self.assertEqual(counts, dict(cloned_files=0, cloned_bytes=0,
+                                          copied_files=1, copied_bytes=3))
+            self.assertEqual((staging / "Contents/payload").read_bytes(), b"new")
+            self.assertEqual((previous / "Contents/payload").read_bytes(), b"old")
+            self.assertEqual(previous.stat().st_ino, previous_inode)
+
+    def test_staging_copy_failure_removes_partial_app_and_preserves_old_app(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, previous, staging, expected = self._staging_fixture(Path(temp), b"old", b"new")
+            previous_inode = previous.stat().st_ino
+
+            def full_disk(_source, target):
+                Path(target).write_bytes(b"partial")
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            with patch.object(builder, "TARGET", previous), \
+                    patch.object(builder.shutil, "copy2", side_effect=full_disk):
+                with self.assertRaisesRegex(builder.shutil.Error, "No space left on device"):
+                    builder.stage_local_bundle(source, staging, previous, expected)
+            self.assertFalse(staging.exists())
+            self.assertEqual((previous / "Contents/payload").read_bytes(), b"old")
+            self.assertEqual(previous.stat().st_ino, previous_inode)
+            self.assertEqual((source / "Contents/payload").read_bytes(), b"new")
+
     def _install_with_fake_exchange(self, *, previous, fail_probe=False, metadata_companions=False):
         # A relative symlink fixture requires APFS; build artifacts and test
         # logs still live on the configured external build volume.

@@ -4942,6 +4942,62 @@ class InitialStateBuilder(QtWidgets.QWidget):
             menu.popup(slider.mapToGlobal(position))
         slider.customContextMenuRequested.connect(show)
 
+    def _algorithm_source_allowed(self) -> bool:
+        owner = getattr(self, "_review_session_owner", self)
+        return not getattr(owner, "_algorithm_managed", False) or bool(
+            getattr(owner, "_algorithm_internal_load", False))
+
+    def _algorithm_edit_allowed(self, frame=None) -> bool:
+        owner = getattr(self, "_review_session_owner", self)
+        if not getattr(owner, "_algorithm_managed", False):
+            return True
+        if getattr(owner, "_algorithm_internal_load", False):
+            return True
+        if getattr(owner, "_algorithm_running_locked", True):
+            return False
+        target = getattr(owner, "_algorithm_review_frame", None)
+        current = getattr(self, "current_volume_index", -1) if frame is None else frame
+        return target is not None and current == target
+
+    def _algorithm_save_redirect(self) -> bool:
+        owner = getattr(self, "_review_session_owner", self)
+        if not getattr(owner, "_algorithm_managed", False):
+            return False
+        callback = getattr(owner, "_algorithm_save_callback", None)
+        if not getattr(owner, "_algorithm_running_locked", True) and callable(callback):
+            callback()
+        return True
+
+    def apply_algorithm_access(self) -> None:
+        """Lock model mutations as well as controls; camera and display stay usable."""
+        owner = getattr(self, "_review_session_owner", self)
+        if not getattr(owner, "_algorithm_managed", False):
+            return
+        editable = self._algorithm_edit_allowed()
+        for key in ("frame_input", "auto_detection"):
+            section = self.control_sections.get(key)
+            if section is not None:
+                section.body.setEnabled(False)
+                section.setToolTip("Dataset and detection are controlled by Algorithm Monitor.")
+        for key in ("manual_cell", "selected_ellipsoid", "save"):
+            section = self.control_sections.get(key)
+            if section is not None:
+                section.body.setEnabled(editable)
+                section.setToolTip("Edit only the paused review frame." if not editable else "")
+        for name in ("voxel_x", "voxel_y", "voxel_z"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setEnabled(False)
+        if not editable:
+            self._stop_control_drag()
+            self._clear_cell_rotation_drag_state()
+            self._cell_rotation_mode = False
+            self._interaction_mode = "view"
+            if self.napari_viewer is not None:
+                self._give_camera_mouse_control()
+                self._clear_napari_edit_layer("selected 3D center and XYZ handles")
+        self.setAcceptDrops(False)
+
     def _build_ui(self) -> None:
         main = QtWidgets.QHBoxLayout(self)
         main.setContentsMargins(0, 0, 0, 0)
@@ -4949,6 +5005,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self.control_panel = QtWidgets.QFrame(self)
         self.control_panel.setObjectName("ControlPanel")
+        self.control_panel.setProperty("overlaySidebar", True)
         self.control_panel.setMinimumWidth(460)
         self.control_panel.setMaximumWidth(540)
         control_panel_layout = QtWidgets.QVBoxLayout(self.control_panel)
@@ -4987,7 +5044,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.controls_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.controls_scroll.setWidget(controls_container)
         control_panel_layout.addWidget(self.controls_scroll, 1)
-        main.addWidget(self.control_panel, 0)
+        # Floating glass sidebar; the scientific canvas keeps the full width.
 
         self.control_panel_toggle_button = ViewerGlassToolButton(self)
         self.control_panel_toggle_button.setObjectName("ControlPanelToggleButton")
@@ -6706,6 +6763,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _position_control_panel_toggle(self) -> None:
         if not hasattr(self, "control_panel_toggle_button"):
             return
+        if self.control_panel.parent() is self:
+            panel_width = min(540, max(460, round(self.width() * .30)))
+            self.control_panel.setGeometry(0, 0, panel_width, self.height())
+            if self._control_panel_visible:
+                self.control_panel.raise_()
+            if hasattr(self, "viewer_host"):
+                self.viewer_host.set_top_left_x_offset(panel_width + 10 if self._control_panel_visible else 36)
         button = self.control_panel_toggle_button
         margin = 6
         if self._control_panel_visible:
@@ -6854,7 +6918,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # When the left toolbar is hidden its restore button occupies the
             # canvas corner. Keep the voxel panel button beside it, not below it.
             self.viewer_host.set_top_left_x_offset(
-                36 if not self._control_panel_visible else 0
+                36 if not self._control_panel_visible else self.control_panel.width() + 10
             )
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
 
@@ -6916,6 +6980,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.rotation_mode_feedback.hide()
 
     def _set_cell_rotation_mode(self, enabled: bool, *, show_feedback: bool = True) -> bool:
+        if enabled and not self._algorithm_edit_allowed():
+            return False
         enabled = bool(enabled) and self.selected_cell is not None
         if enabled == self._cell_rotation_mode:
             return enabled
@@ -7532,6 +7598,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._recovery_prompt_visible = False
 
     def show_recovery_drafts(self) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         folder = self._initializer_recovery_path().parent
         files = sorted(folder.glob("initializer_unsaved_*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
         valid_files: list[tuple[Path, dict[str, object]]] = []
@@ -8386,6 +8454,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._remember_recent_tiff_source()
 
     def choose_tif(self) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         path = choose_open_file(
             self,
             "Open frame tif",
@@ -8398,6 +8468,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._load_tiff_with_error_dialog(Path(path))
 
     def choose_tiff_folder(self) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         start = str(self.volume_source_path or Path.home())
         path = choose_directory(
             self,
@@ -8971,6 +9043,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return bool(csv_inputs_from_mime(mime) or self._tiff_inputs_from_mime(mime))
 
     def _load_visualizer_mime_with_error_dialog(self, mime) -> bool:
+        if not self._algorithm_source_allowed():
+            return False
         from .csv_open import csv_inputs_from_mime, open_csv_with_error_dialog
         paths = csv_inputs_from_mime(mime)
         if paths:
@@ -9010,6 +9084,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return inputs[0] if inputs else None
 
     def _load_tiff_mime_with_error_dialog(self, mime: QtCore.QMimeData) -> bool:
+        if not self._algorithm_source_allowed():
+            return False
         inputs = self._tiff_inputs_from_mime(mime)
         if not inputs:
             return False
@@ -9028,6 +9104,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return False
 
     def load_tif(self, path: Path) -> bool:
+        if not self._algorithm_source_allowed():
+            return False
         path = Path(path).expanduser()
         if not is_tiff_input_file(path):
             raise ValueError(f"Not a readable TIFF file: {path}")
@@ -9039,6 +9117,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         *,
         reset_voxel_calibration: bool = False,
     ) -> bool:
+        if not self._algorithm_source_allowed():
+            return False
         directory = Path(path).expanduser()
         files = discover_tiff_sequence(directory)
         if not files:
@@ -9062,6 +9142,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         autoplay: bool = False,
         dataset_reference_hint: str = "",
     ) -> bool:
+        if not self._algorithm_source_allowed():
+            return False
         directory = Path(tiff_directory).expanduser()
         self._stop_sequence_playback(restore_full=False)
         try:
@@ -9355,6 +9437,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.toggle_sequence_playback()
 
     def open_auto_lineage(self) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         if self.receivers(self.lineageCreatorRequested):
             self.lineageCreatorRequested.emit()
             return
@@ -9617,6 +9701,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return order, positions, sequence
 
     def synced_review_link(self, mother_frame: int, mother_index: int, child_frame: int, child_indices: list[int], *, replace_existing: bool = False):
+        if not self._algorithm_edit_allowed(child_frame):
+            raise ValueError("This frame is read only while the algorithm owns it.")
         from ..tracking.manual_lineage import link_cells, replace_link_cells
         order, positions, sequence = self._adjacent_review_sequence(mother_frame, child_frame)
         scope = self._lineage_save_component(mother_frame, require_gt=False) | self._lineage_save_component(child_frame, require_gt=False)
@@ -9637,6 +9723,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def annotate_review_objects(self, selected, *, category=None, description=None):
         """Apply one explicit batch edit and persist its recovery immediately."""
+        if not all(self._algorithm_edit_allowed(frame) for frame, _index in selected):
+            raise ValueError("Earlier accepted frames are read only.")
         self._store_sequence_editable_cells()
         grouped = self._review_cells_by_index()
         targets = []
@@ -9666,6 +9754,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return True
 
     def label_review_objects(self, selected, label, remove=False):
+        if not all(self._algorithm_edit_allowed(frame) for frame, _index in selected):
+            raise ValueError("Earlier accepted frames are read only.")
         self._store_sequence_editable_cells()
         grouped = self._review_cells_by_index()
         targets = []
@@ -9696,6 +9786,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return True
 
     def _cell_label_context_menu(self, global_position):
+        if not self._algorithm_edit_allowed():
+            return False
         index, _ = self._diagnostic_cell_under_cursor()
         if index is None:
             return
@@ -9744,6 +9836,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         menu.exec_(global_position)
 
     def synced_review_earlier_division(self, merged_frame, merged_index, child_frame, child_indices):
+        if not self._algorithm_edit_allowed(merged_frame):
+            raise ValueError("Earlier accepted frames are read only.")
         from ..tracking.manual_lineage import move_division_earlier
         order, positions, sequence = self._adjacent_review_sequence(merged_frame, child_frame)
         previous = positions[merged_frame] - 1
@@ -9753,6 +9847,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return self._apply_review_lineage_edit(lambda: move_division_earlier(sequence, positions[merged_frame], merged_index, positions[child_frame], child_indices), order)
 
     def synced_review_detach(self, frame, index):
+        if not self._algorithm_edit_allowed(frame):
+            raise ValueError("This frame is read only while the algorithm owns it.")
         from ..tracking.manual_lineage import detach_branch
         self._store_sequence_editable_cells()
         return self._apply_review_lineage_edit(lambda: detach_branch(self._sequence_editable_cells_by_index, frame, index))
@@ -9781,6 +9877,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return result
 
     def undo_synced_review_link(self) -> None:
+        if not self._algorithm_edit_allowed():
+            return
         if self._lineage_repair_undo_stack and "working" in self._lineage_repair_undo_stack[-1]:
             snapshot = self._lineage_repair_undo_stack.pop()
             self._restore_lineage_repair_snapshot(snapshot)
@@ -9829,6 +9927,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         paths_prevalidated: bool = False,
         dataset_reference_hint: str = "",
     ) -> bool:
+        if not self._algorithm_source_allowed():
+            return False
         files = select_tiff_sequence_paths(list(
             {
                 Path(path).expanduser()
@@ -10290,6 +10390,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def load_segmentation_ground_truth(self, source: Path) -> int:
         """Register validated sparse 2D masks or full 3D label TIFFs."""
+        if not self._algorithm_source_allowed():
+            return False
 
         source = source.expanduser().resolve(strict=False)
         registered = self._validated_segmentation_ground_truth_entries(source)
@@ -10745,6 +10847,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self, source: Path | str | list[Path], *, append: bool = False, allow_empty: bool = False,
         _recovery_snapshots: dict | None = None,
     ) -> int:
+        if not self._algorithm_source_allowed():
+            return False
         sources = source if isinstance(source, list) else [source]
         paths = list(dict.fromkeys(Path(item).expanduser().resolve(strict=False) for item in sources))
         # Validate the entire selection before touching any already loaded GT.
@@ -11896,6 +12000,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._start_gt_inventory()
 
     def _reference_gt_changed(self, _index):
+        if not self._algorithm_source_allowed():
+            return False
         from ..annotations.annotation_paths import dataset_output_key
         source = self.volume_source_path or self.volume_path
         if source is None:
@@ -12004,6 +12110,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, 'Cannot import existing GT', str(exc))
 
     def choose_initial_csv(self) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         path = choose_open_file(
             self,
             "Import Initial CSV for 3D Review",
@@ -12081,6 +12189,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return True
 
     def clear_annotations(self) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         comparison = getattr(self, '_gt_comparison_window', None)
         if comparison is not None and comparison.isVisible():
             comparison.raise_()
@@ -12160,6 +12270,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def close_annotation_source(self) -> None:
         """Toggle GT drawing without unloading its CSV data or unsaved edits."""
+        if not self._algorithm_source_allowed():
+            return False
 
         comparison = getattr(self, '_gt_comparison_window', None)
         if comparison is not None and comparison.isVisible():
@@ -12344,6 +12456,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             window.choose_files()
 
     def choose_annotation_source(self) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         current_text = self.annotation_source_path.text().strip()
         current = Path(current_text).expanduser() if current_text else None
         start_dir = (
@@ -12857,6 +12971,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_auto_detection_overlay()
 
     def run_auto_detect_cells(self) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         from ..algorithms.hayes_integration import is_hayes_config
         config_path = Path(self.auto_config_path.text()).expanduser()
         if is_hayes_config(config_path):
@@ -14946,6 +15062,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._apply_fine_shape_wireframe_style(layer)
 
     def clean_auto_detected_cells(self) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         if self.auto_process is not None and self.auto_process.state() != QtCore.QProcess.NotRunning:
             QtWidgets.QMessageBox.information(self, "Auto detection running", "Wait for Cell Lumen to finish before cleaning results.")
             return
@@ -14978,6 +15096,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._mark_initializer_dirty()
 
     def load_initial_csv(self, path: Path) -> None:
+        if not self._algorithm_source_allowed():
+            return False
         loaded: list[ManualCell] = []
         frame = self.frame_spin.value()
         with path.open("r", newline="", encoding="utf-8-sig") as handle:
@@ -15207,6 +15327,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._mark_initializer_saved(clear_recovery_draft=False)
 
     def add_cell_or_pair(self) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         if self.volume is None:
             QtWidgets.QMessageBox.warning(self, "No frame", "Open a frame tif first.")
             return
@@ -15222,6 +15344,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._creating_candidate = False
 
     def _add_cell_or_pair_impl(self, category: str | None = None, *, center: tuple[float, float, float] | None = None) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         self._push_geometry_undo()
         if self.napari_viewer is None:
             self.open_napari_adjuster()
@@ -15386,6 +15510,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             del self._lineage_repair_undo_stack[0]
 
     def undo_last_lineage_repair(self) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         if not self._editing_annotations():
             review_undo = self._lineage_repair_undo_stack[-1] if self._lineage_repair_undo_stack else None
             working_time = self._working_undo_stack[-1].get("time", 0) if self._working_undo_stack else 0
@@ -15512,6 +15638,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         copied: ManualCell,
         pasted_position: tuple[float, float, float],
     ) -> bool:
+        if not self._algorithm_edit_allowed():
+            return False
         if not self._gallery_lineage_editable:
             QtWidgets.QMessageBox.warning(
                 self,
@@ -15674,6 +15802,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def paste_copied_cell_at_last_click(self) -> bool:
         """Paste a copied editable cell at the most recent 3D world click."""
+        if not self._algorithm_edit_allowed():
+            return False
         source = self._copied_cell
         if source is None:
             self._show_rotation_mode_feedback("Copy a cell first", 1100)
@@ -15860,6 +15990,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return x_size * 0.5, y_size * 0.5, z_size * 0.5
 
     def finish_selected(self) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         cell = self.selected_cell
         if cell is None:
             return
@@ -16084,6 +16216,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return None
 
     def delete_selected(self) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         if self.selected_cell is None:
             return
         self._set_cell_rotation_mode(False, show_feedback=False)
@@ -16378,6 +16512,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._busy_log_widget.clear()
 
     def _controls_to_cell(self) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         if self._updating_controls:
             return
         cell = self.selected_cell
@@ -16400,6 +16536,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_initializer_dirty()
 
     def pick_coordinate(self, plane: str, u: float, v: float, phase: str) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         cell = self.selected_cell
         if cell is None:
             return
@@ -16572,6 +16710,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return
 
     def nudge_selected(self, dx: float = 0.0, dy: float = 0.0, dz: float = 0.0) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         cell = self.selected_cell
         if cell is None:
             return
@@ -16590,6 +16730,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_initializer_dirty()
 
     def scale_selected(self, delta: float) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         cell = self.selected_cell
         if cell is None:
             return
@@ -17267,6 +17409,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         normal case rather than a special one. Both kinds carry the TIFF they
         came from, which is what makes the jump automatic.
         """
+        if not self._algorithm_source_allowed():
+            return False
 
         from ..diagnostics.diagnostics import load_report
 
@@ -19871,7 +20015,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._sync_inactive_cell_source(scale)
             self._prepare_napari_edit_layers(scale)
 
-            control_points, control_colors, control_sizes = self._selected_control_points()
+            control_points, control_colors, control_sizes = self._selected_control_points() if self._algorithm_edit_allowed() else ([], [], [])
             if control_points:
                 control_layer_existed = "selected 3D center and XYZ handles" in self.napari_viewer.layers
                 control_layer = self._replace_points_layer(
@@ -20262,6 +20406,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._log_napari_error(f"raise_interaction_layer:{layer_name}", exc)
 
     def set_interaction_mode(self, mode: str) -> None:
+        if mode == "edit" and not self._algorithm_edit_allowed():
+            mode = "view"
         if self._cell_rotation_mode:
             self._set_cell_rotation_mode(False, show_feedback=False)
         self._interaction_mode = "edit" if mode == "edit" else "view"
@@ -20889,6 +21035,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         data: np.ndarray,
         moved_index: int | None,
     ) -> np.ndarray:
+        if not self._algorithm_edit_allowed():
+            return np.asarray(self._selected_control_points()[0], dtype=float).reshape((-1, 3))
         cell = self.selected_cell
         if cell is None:
             return data
@@ -21028,6 +21176,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         yield from select_control_point(layer, event, index)
 
     def _start_control_drag(self, point_index: int, *, push_undo: bool = True) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         if push_undo:
             self._push_geometry_undo()
         self._dragging_control_point = point_index
@@ -21047,6 +21197,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _on_control_layer_drag(self, layer, event):
         """Napari drag generator that runs after the native Points mover."""
+        if not self._algorithm_edit_allowed():
+            return False
         if (
             self.napari_viewer is None
             or self._syncing_napari
@@ -21317,6 +21469,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             pass
 
     def _napari_controls_changed(self, event=None) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         if self._syncing_napari or self.napari_viewer is None:
             return
         layer_name = "selected 3D center and XYZ handles"
@@ -21349,6 +21503,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     @timed_stage
     def _sync_live_control_drag(self, moved_index: int | None = None, *, finalize: bool = False) -> None:
+        if not self._algorithm_edit_allowed():
+            return False
         probe = getattr(self, "_render_diagnostics", None)
         if probe is not None:
             probe.note_interaction("ellipsoid_edit")
@@ -21610,6 +21766,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             pass
 
     def _napari_auto_mouse_gate(self, viewer, event) -> None:
+        if not self._algorithm_edit_allowed():
+            self._give_camera_mouse_control()
+            return
         if self.napari_viewer is None:
             return
         if self._cell_rotation_mode:
@@ -21759,6 +21918,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         view_zyx: np.ndarray | None = None,
         up_zyx: np.ndarray | None = None,
     ) -> bool:
+        if not self._algorithm_edit_allowed():
+            return False
         if not self._cell_rotation_mode or self.selected_cell is None:
             return False
         if view_zyx is None or up_zyx is None:
@@ -21796,6 +21957,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._refresh_cell_rotation_drag(finalize=False)
 
     def _update_selected_cell_rotation_drag(self, current_pos: np.ndarray) -> bool:
+        if not self._algorithm_edit_allowed():
+            return False
         if (
             not self._cell_rotation_mode
             or self.selected_cell is None
@@ -21828,6 +21991,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _on_selected_cell_rotation_drag(self, viewer, event):
         # The live desktop workspace handles real Qt canvas drags directly.
         # Keep this callback for ViewerModel tests and headless integrations.
+        if not self._algorithm_edit_allowed():
+            return False
         if self._napari_rotation_canvas_bound:
             return
         if (
@@ -23750,6 +23915,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 QtWidgets.QMessageBox.No if clicked is alternate else QtWidgets.QMessageBox.Cancel)
 
     def save_synced_review_csv(self, *, _all_frames: bool = False) -> None:
+        if self._algorithm_save_redirect():
+            return
         if not self._editing_annotations():
             try:
                 self._save_working_csv(all_frames=_all_frames)
@@ -23832,6 +23999,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtWidgets.QMessageBox.information(self._synced_review_window or self, "Lineage saved", f"Saved {target}\nOriginal CSV files were not changed.")
 
     def save_multi_frame_gt(self, *, _confirmed: bool = False) -> None:
+        if self._algorithm_save_redirect():
+            return
         if self._gallery_result_source is not None and not _confirmed:
             self.save_synced_review_csv()
             return
@@ -23893,6 +24062,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._append_auto_log("Multi frame GT save completed. " + " ".join(result_lines))
 
     def show_save_confirmation(self, *, parent=None) -> None:
+        if self._algorithm_save_redirect():
+            return
         from ..annotations.csv_save_confirmation import CsvSaveConfirmation
         existing = getattr(self, "_save_confirmation_dialog", None)
         if existing is not None:
@@ -23911,6 +24082,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.open()
 
     def save_csv(self) -> None:
+        if self._algorithm_save_redirect():
+            return
         if self._editing_annotations():
             self.save_multi_frame_gt()
             return

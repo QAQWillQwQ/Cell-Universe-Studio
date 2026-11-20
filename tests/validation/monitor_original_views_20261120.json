@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-20",
+  "tests": 5,
+  "test_seconds": 5.626,
+  "fixture": {
+    "tiff_frames_opened": [
+      1,
+      2
+    ],
+    "future_frame_3_not_opened": true,
+    "objects_per_frame": 2,
+    "total_frame_records": 4
+  },
+  "verified": [
+    "Original LineageTreeWindow and SynchronizedReviewWindow embedded with two full EditorReviewPane editors",
+    "Actual napari layer and camera models; GPU surface replaced for headless test",
+    "Running locks coordinate edits, raw native handle gestures, source import and auto detection",
+    "Prior accepted frame stays read only at a review pause",
+    "Selecting second object binds left controls to that object; first object unchanged",
+    "Correction saves to unique copy with request ID and session, original CSV unchanged",
+    "Additional edits after Save are detected; cancel switching retains draft and request; discard restores saved revision",
+    "Full screen detaches and restores original view without destroying editor",
+    "Embedded toolbar icons fit narrow scientific view and retain tooltips",
+    "Wide settings panel expands instead of toggling an expanded pane closed"
+  ],
+  "not_verified": [
+    "Real macOS OpenGL drawing and native AppKit materials in an onscreen session",
+    "Algorithm numerical accuracy on biological datasets"
+  ],
+  "log": "/Volumes/T9/\ud83e\udda0Cell Universe/\ud83d\udfe3Output/1\ufe0f\u20e3\ud83e\uddeaExperiment\ud83d\udd2c/goal_20261120/monitor_redesign/live_views_delivery.log",
+  "source_sha256": {
+    "src/celluniverse_napari_app/diagnostics/live_monitor_views.py": "1d8a20fecc8f65c28a546372a1c56847e1ff89ae01753f48a2f6b00fcf67f8f6",
+    "src/celluniverse_napari_app/editor/initial_state_tool.py": "c506c1fbec89eaab74d8d876dbb9e3409718eb7abeb2ccf310dec7263acca510",
+    "src/celluniverse_napari_app/editor/synced_review.py": "377e768dd6d6f645d2ec168efa713f64176d31ea5d0e5c2d59c7cf0556f1371b",
+    "src/celluniverse_napari_app/editor/synced_workspace.py": "0ec5ea7966ea03059d6eba2ae3d419530d0c98cb59849b523922deb768a47d6e",
+    "src/celluniverse_napari_app/editor/lineage_tree.py": "991f592c3ad0df08bc0758a496e7aeede0b469f71ce63d39afd7af09a42c2604",
+    "src/celluniverse_napari_app/editor/axis_handle_drag.py": "42da23c00fe584b9452a030b84b61aedbdd2932b04820852f0c933d1596cf875",
+    "src/celluniverse_napari_app/ui/sync_review_chrome.py": "92704075984f0017a264cef21566790ad67e8d91fa69117237679d77c45a42cc",
+    "tests/test_live_monitor_views.py": "0a74361e265acb4943dc3bd914ce89f78b5abf4fb2ca21b1e26f8c3f934595de"
+  }
+}
