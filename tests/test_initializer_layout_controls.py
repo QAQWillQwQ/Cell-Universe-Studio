@@ -256,6 +256,27 @@ class InitializerLayoutControlTests(unittest.TestCase):
         self.assertEqual(canvas.resize_calls, [])
         self.assertEqual(canvas.size(), QtCore.QSize(640, 480))
 
+    def test_display_resume_refreshes_current_image_without_reloading_geometry(self):
+        from unittest.mock import Mock
+        image = Mock(visible=True)
+        preview = Mock(visible=False)
+        old_viewer, old_volume = self.editor.napari_viewer, self.editor.volume
+        try:
+            self.editor.napari_viewer = Mock()
+            self.editor.volume = np.zeros((2, 3, 4))
+            with patch.object(self.editor, "isVisible", return_value=True), \
+                 patch.object(self.editor, "_sync_napari_time_step") as sync, \
+                 patch.object(self.editor, "_napari_volume_layer", return_value=image), \
+                 patch.object(self.editor, "_napari_preview_layer", return_value=preview), \
+                 patch.object(self.editor, "refresh_views") as geometry:
+                self.editor._refresh_after_display_change()
+                sync.assert_called_once_with(self.editor.current_volume_index)
+                image.refresh.assert_called_once_with()
+                preview.refresh.assert_not_called()
+                geometry.assert_not_called()
+        finally:
+            self.editor.napari_viewer, self.editor.volume = old_viewer, old_volume
+
     def test_display_resume_uses_live_napari_scene_not_cached_canvas(self) -> None:
         from unittest.mock import Mock
 

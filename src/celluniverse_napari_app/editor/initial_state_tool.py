@@ -8771,6 +8771,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         qt_viewer = self._napari_qt_viewer_widget()
         vispy_canvas = getattr(qt_viewer, "canvas", None)
+        # Exposure alone only repaints the previous image slice. Reconcile
+        # the time axis and invalidate that slice after fullscreen/reparenting
+        # so the volume and annotation visuals use the same current frame.
+        # Keep layer identity, geometry, undo state and camera unchanged.
+        if self.napari_viewer is not None and self.volume is not None:
+            self._sync_napari_time_step(self.current_volume_index)
+            for layer in (self._napari_volume_layer(), self._napari_preview_layer()):
+                if layer is not None and layer.visible:
+                    layer.refresh()
         self._queue_render_diagnostics("canvas-exposed")
         # Napari's VispyCanvas is a wrapper with no update() method. Resume
         # its SceneCanvas after exposure, including a request lost while hidden.
