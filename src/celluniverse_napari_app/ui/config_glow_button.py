@@ -5,7 +5,7 @@ without changing the hit target or creating another native window.
 """
 from PyQt5 import QtCore, QtGui
 from .glow_save_button import GlowSaveButton
-from .native_glass import NativeGlassRegion
+from .native_glass import NativeGlassRegion, measure_native_button_width
 from .visual_style import fancy_effects_enabled
 
 
@@ -31,7 +31,8 @@ class ConfigGlowButton(GlowSaveButton):
         self._animation.start()
 
     def sizeHint(self):
-        return QtCore.QSize(QtGui.QFontMetrics(self.font()).horizontalAdvance(self.text()) + 24, 36)
+        native = measure_native_button_width(self, self.text(), "", 13.) or 0
+        return QtCore.QSize(max(int(native + 16), QtGui.QFontMetrics(self.font()).horizontalAdvance(self.text()) + 24), 36)
 
     def minimumSizeHint(self):
         return self.sizeHint()

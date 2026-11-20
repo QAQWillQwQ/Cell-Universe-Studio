@@ -800,7 +800,7 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QFrame#VoxelDisplayPanel[nativeGlassActive="true"] {{
-        background: {voxel_panel_active};
+        background: transparent;
         border-color: {overlay_border_active};
     }}
 

@@ -6097,7 +6097,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_display_panel.setObjectName("VoxelDisplayPanel")
         self.voxel_display_panel.setProperty("userResizablePanel", True)
         self.voxel_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        prepare_canvas_overlay(self.voxel_display_panel)
+        if sys.platform == "darwin":
+            # Only this panel owns a native surface. Do not promote the Vispy
+            # canvas or its ancestors when installing its AppKit backdrop.
+            self.voxel_display_panel.setAttribute(QtCore.Qt.WA_DontCreateNativeAncestors, True)
+            self.voxel_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+            self.voxel_display_panel.setAutoFillBackground(False)
+        else:
+            prepare_canvas_overlay(self.voxel_display_panel)
         self._voxel_native_glass_result = 0
         self._voxel_native_glass_attempts = 0
         self._dataset_display_native_glass_result = 0
@@ -17885,6 +17892,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             tint_blue=tint[2],
             tint_alpha=tint[3],
             dark_theme=self._uses_dark_theme(),
+            clear_style=True,
         )
         set_native_glass_state(panel, self._voxel_native_glass_result)
         if (
