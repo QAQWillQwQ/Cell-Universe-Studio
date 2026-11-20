@@ -195,8 +195,13 @@ class AssistedRunController(QtCore.QObject):
                 config["engine_yaml"] = str(self._engine / ENGINE_PROFILE)
             output = Path(config["output_root"]).expanduser().absolute()
             _require_external(output)
-            if (output / "status.json").exists() or (output / "session_config.json").exists():
-                raise FileExistsError("Session already exists. Reopen it instead of starting a new run here.")
+            if output.is_dir() and any(output.iterdir()):
+                # Run starts a new experiment. Open run is the explicit resume
+                # action. Preserve partial preparations and existing results.
+                previous = output
+                output = output.with_name(output.name + '_' + uuid.uuid4().hex[:10])
+                self.log_line.emit('Existing run preserved: ' + str(previous) + '\nNew run folder: ' + str(output))
+            config['output_root'] = str(output)
             output.mkdir(parents=True, exist_ok=True)
             config.setdefault("delivery_csv", str(output / "result.csv"))
             config.setdefault("studio_source", str(STUDIO_ROOT / "src"))

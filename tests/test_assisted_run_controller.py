@@ -36,6 +36,31 @@ class AssistedControllerTests(unittest.TestCase):
     def write(self, name, data):
         (self.root / name).write_text(json.dumps(data))
 
+    def test_failed_preparation_can_retry_without_overwriting_evidence(self):
+        original = self.root / 'failed'
+        (original / 'engine').mkdir(parents=True)
+        evidence = original / 'studio_session_input.json'
+        evidence.write_text('old dataset evidence')
+        inputs = dict(output_root=str(original), start=1, end=80,
+                      input_dir='Pos2', engine_yaml='engine.yaml')
+        with patch.object(module, 'discover_engine_root', return_value=self.root), \
+             patch.object(module, '_require_external'), \
+             patch.object(self.controller, '_select_python'), \
+             patch.object(self.controller, '_short_command') as command:
+            self.controller.start(inputs)
+            first = self.controller.session_dir
+            self.assertEqual(self.events[-1]['state'], 'preparing')
+            self.assertNotEqual(first, original)
+            config = json.loads((first / 'studio_session_input.json').read_text())
+            self.assertEqual(config['output_root'], str(first))
+            self.assertEqual(config['delivery_csv'], str(first / 'result.csv'))
+            self.assertEqual(config['input_dir'], 'Pos2')
+            self.assertEqual(command.call_args.args[0][2], str(first / 'studio_session_input.json'))
+            self.controller.start(inputs)
+            self.assertNotEqual(self.controller.session_dir, first)
+        self.assertEqual(evidence.read_text(), 'old dataset evidence')
+        self.assertTrue((original / 'engine').is_dir())
+
     def test_review_is_notified_once_and_keeps_request_binding(self):
         request = dict(request_id="r1", source_sha256="abc", frame=7, draft_csv="draft.csv")
         self.write("status.json", dict(state="needs_review", frame=7))

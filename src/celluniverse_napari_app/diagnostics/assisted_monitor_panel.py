@@ -293,6 +293,8 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.runtime_widget.update_timing(state)
         if state.get('session_dir'):
             path = str(state['session_dir'])
+            if self._state == 'preparing':
+                self.output_root.setText(path)
             self.session_label.setText('Run folder: ' + Path(path).name)
             self.session_label.setToolTip(path)
 
