@@ -1,0 +1,129 @@
+{
+  "schema": "assisted_monitor_delivery_validation_v1",
+  "date": "2026-11-20",
+  "status": "passed_with_visual_limits",
+  "algorithm_variant": "incremental_full_mixed",
+  "offline_batch_equivalent": false,
+  "full_cpp_migration_claimed": false,
+  "gt_accuracy_evaluated": false,
+  "focused_tests": {
+    "engine_protocol": 34,
+    "monitor_ui": 15,
+    "controller": 11,
+    "editor": 6,
+    "legacy_monitor": 14,
+    "legacy_loading": 6,
+    "total": 86
+  },
+  "end_to_end": {
+    "status": "passed",
+    "wall_seconds": 17.934807790999912,
+    "synthetic_frames": [
+      1,
+      2
+    ],
+    "frame_records": 4,
+    "identities": 2,
+    "review_requests": [
+      1,
+      2
+    ],
+    "notification_dispatch_events": 2,
+    "native_notification_delivery_tested": false,
+    "real_3d_gpu_display_tested": false,
+    "actual_eight_postprocessing_stages_frame2": true,
+    "corrected_boundary_x": 20.9377670288086,
+    "correction_used_by_next_frame": true,
+    "no_next_frame_before_approval": true,
+    "saved_session_reopened": true,
+    "csv": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261120/assisted_monitor/SyntheticAssisted_delivery_f1_2.csv",
+    "events": [
+      [
+        "running",
+        "starting worker",
+        null
+      ],
+      [
+        "running",
+        "starting",
+        1
+      ],
+      [
+        "running",
+        "baseline",
+        1
+      ],
+      [
+        "running",
+        "initial_volume_review",
+        1
+      ],
+      [
+        "needs_review",
+        "awaiting_human",
+        1
+      ],
+      [
+        "running",
+        "starting worker",
+        null
+      ],
+      [
+        "running",
+        "starting",
+        2
+      ],
+      [
+        "running",
+        "baseline",
+        2
+      ],
+      [
+        "running",
+        "baseline",
+        2
+      ],
+      [
+        "needs_review",
+        "awaiting_human",
+        2
+      ],
+      [
+        "running",
+        "starting worker",
+        null
+      ],
+      [
+        "completed",
+        "delivered",
+        2
+      ]
+    ],
+    "engine_sha256": "cae9852cde25a457f88c8f0eb0578159156c55bcb4c5599001aa1f8e13492999"
+  },
+  "editor_state_test_seconds": 2.24495320799997,
+  "installed_app": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe Studio.app",
+  "package_mode": "local_requires_shared_runtime_and_engine",
+  "installation_receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/20261120_assisted_monitor_final_install_e6792aaa/install_receipt.json",
+  "source_sha256": {
+    "C++/scripts/assisted_pipeline.py": "cae9852cde25a457f88c8f0eb0578159156c55bcb4c5599001aa1f8e13492999",
+    "C++/scripts/assisted_pipeline_scene.py": "872447326842b54d2b0576337f9e57b6112d52e04994f5a271cd19259801dd6c",
+    "Cell_Universe_Studio/src/celluniverse_napari_app/runtime/assisted_run_controller.py": "c30eb17b2e1ea6bf80f770f8fd751a50151a231f568690f9eb7ea738016ff57b",
+    "Cell_Universe_Studio/src/celluniverse_napari_app/diagnostics/algorithm_monitor.py": "2385c4363d0c05baa6c575a69de42e4207231b5413479faadd2222885aaeaba6",
+    "Cell_Universe_Studio/src/celluniverse_napari_app/diagnostics/assisted_monitor_panel.py": "7ca9c6a50cf4678aa69a861c62f21da3f0cffeacbcf66b753dcaf4535e3facbf",
+    "Cell_Universe_Studio/src/celluniverse_napari_app/editor/algorithm_review.py": "3ed04cec66a035fe705dd176f938f8865f9ff424b3c8c430b73ffe4b98cc3972",
+    "Cell_Universe_Studio/src/celluniverse_napari_app/app/local_app.py": "7a48df0e508de3a29675853d4438be50195b02f1187cb6c0d72b6b540e10f36e"
+  },
+  "limitations": [
+    "No available screen or OpenGL context; actual 3D GPU pixels not verified.",
+    "Native macOS notification delivery and audible output not verified; dispatch events tested.",
+    "Incremental downstream refinements cover each transition, not the full offline batch.",
+    "A prior blocked offscreen unittest process PID17038 remains; termination was rejected by the approved process helper."
+  ],
+  "storage": {
+    "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261120/assisted_monitor",
+    "local_experiment_fallback": false,
+    "cpp_tmp_reviewed": "532 MiB of prior source and recovery evidence retained; no new inactive reproducible cache there.",
+    "obsolete_candidate": "Source archive verified by SHA256 before deleting old runnable candidate; current Dist retained."
+  }
+}

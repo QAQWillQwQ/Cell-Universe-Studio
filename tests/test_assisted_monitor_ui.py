@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import csv
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+os.environ.setdefault('CELL_GENESIS_USE_TMP_NAPARI_DIRS', '1')
+from PyQt5 import QtCore, QtWidgets
+from celluniverse_napari_app.diagnostics.algorithm_monitor import AlgorithmMonitor
+from celluniverse_napari_app.diagnostics.assisted_monitor_panel import AssistedRunPanel, RecordedLineageView
+from celluniverse_napari_app.core.models import CellRecord
+
+
+class AssistedMonitorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.monitor = AlgorithmMonitor()
+        self.start_patch = patch.object(self.monitor.assisted_controller, "start")
+        self.start_patch.start()
+        self.addCleanup(self.start_patch.stop)
+        self.addCleanup(self.close)
+
+    def close(self):
+        self.monitor.assisted_controller._timer.stop()
+        self.monitor.close(); self.monitor.deleteLater()
+        self.app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        self.directory.cleanup()
+
+    def test_modes_and_start_payload_are_explicit(self):
+        panel = self.monitor.assisted_panel
+        results = []; panel.start_requested.connect(results.append)
+        panel.input_dir.setText('/raw'); panel.dataset.setText('Pos3')
+        panel.start_frame.setValue(91); panel.end_frame.setValue(95)
+        panel._start()
+        self.assertEqual(results[0]['mode'], 'assisted')
+        self.assertEqual((results[0]['start'], results[0]['end']), (91, 95))
+        panel.mode.setCurrentIndex(1); panel._start()
+        self.assertEqual(results[1]['mode'], 'automatic')
+
+    def test_invalid_range_never_starts(self):
+        panel = self.monitor.assisted_panel; calls = []
+        panel.start_requested.connect(calls.append)
+        panel.start_frame.setValue(90); panel.end_frame.setValue(2)
+        with patch.object(QtWidgets.QMessageBox, 'warning') as warning: panel._start()
+        self.assertEqual(calls, []); warning.assert_called_once()
+
+    def test_request_locks_start_and_waits_for_saved_correction(self):
+        self.monitor._assisted_review_required({'request_id':'one', 'frame':8, 'session_dir':str(self.root), 'issues':[{'reason':'near_tie', 'message':'Two identities compete', 'cell_ids':['A']}], 'draft_csv':'/missing'})
+        panel = self.monitor.assisted_panel
+        self.assertFalse(panel.start_button.isEnabled())
+        self.assertTrue(panel.edit_button.isEnabled())
+        self.assertEqual(self.monitor._suspect_ids, {'A'})
+        self.assertIn('Two identities compete', panel.issues.item(0).text())
+        self.assertEqual(panel.correction_csv.text(), '')
+
+    def test_saving_never_resumes_and_stale_editor_is_rejected(self):
+        self.monitor._review_request = {'request_id':'new','session_dir':str(self.root),'frame':8}
+        saved = self.root / 'saved.csv'; saved.write_text('file,name,x,y,z\n')
+        with patch.object(self.monitor.assisted_controller, 'resume') as resume, patch.object(QtWidgets.QMessageBox,'warning') as warning:
+            self.monitor.set_review_csv(saved, request_id='old', session_dir=str(self.root))
+            warning.assert_called_once(); self.assertEqual(self.monitor.assisted_panel.correction_csv.text(),'')
+            self.monitor.set_review_csv(saved, request_id='new', session_dir=str(self.root))
+            resume.assert_not_called()
+        self.assertEqual(self.monitor.assisted_panel.correction_csv.text(), str(saved))
+
+    def test_controller_state_aliases_preserve_review(self):
+        self.monitor._review_request = {'request_id':'new'}
+        self.monitor._suspect_ids = {'A'}
+        self.monitor._assisted_status_changed({'state':'needs_review','frame':8})
+        self.assertIsNotNone(self.monitor._review_request)
+        self.assertEqual(self.monitor._suspect_ids, {'A'})
+        self.monitor._assisted_status_changed({'state':'completed', 'end':8})
+        self.assertEqual(self.monitor.assisted_panel.state_label.text(),'Complete - CSV ready')
+        self.assertEqual(self.monitor.assisted_panel.progress.value(),8)
+
+    def test_hidden_review_does_not_create_viewer(self):
+        saved = self.root / 'saved.csv'; saved.write_text('file,name,x,y,z\n')
+        with patch.object(self.monitor, '_ensure_viewer') as viewer:
+            self.monitor._queue_assisted_preview(str(saved),8)
+            self.app.processEvents()
+            viewer.assert_not_called()
+        self.assertEqual(self.monitor._pending_preview,(str(saved),8))
+
+    def test_calibrated_csv_uses_raw_slice_center_and_red_suspect(self):
+        (self.root / 't008.tif').touch()
+        source = self.root / 'cells.csv'
+        fields = ['file','name','nodeId','parentId','manualLineageLinked','lineageRoot','x','y','z','displayZ','aRadius','bRadius','cRadius','displayCRadius','voxel_size_x','voxel_size_y','voxel_size_z','theta_x','theta_y','theta_z']
+        with source.open('w',newline='') as handle:
+            writer = csv.DictWriter(handle,fieldnames=fields); writer.writeheader()
+            writer.writerow(dict(file='t008.tif',name='A',nodeId='identityA',manualLineageLinked='1',lineageRoot='identityA',x=11,y=12,z=16,displayZ=4,aRadius=5,bRadius=4,cRadius=8,displayCRadius=2,voxel_size_x=1,voxel_size_y=1,voxel_size_z=4,theta_x=0,theta_y=0,theta_z=0))
+        self.monitor._assisted_csv = source
+        self.monitor.real_tif_dir.setText(str(self.root))
+        self.monitor.z_scale_spin.setValue(4)
+        self.monitor._suspect_ids = {'identityA'}
+        data = self.monitor._assisted_visual_data(8)
+        self.assertEqual(data.cells_count,1)
+        self.assertEqual(data.pred_centers[0].tolist(),[4,12,11])
+        self.assertEqual(data.pred_center_colors[0].tolist(),[1,.12,.25,1])
+        self.assertEqual(self.monitor._overlay_layer_scale(),(4,1,1))
+        self.assertTrue(data.pred_rings)
+
+    def test_lineage_draws_only_recorded_links_and_clicks_exact_frame(self):
+        cell = lambda name,parent: CellRecord('t001.tif',name,1,2,3,4,4,4,0,0,0,{'nodeId':name,'parentId':parent})
+        graph = self.monitor.lineage_view
+        graph.set_frames({1:[cell('mother','')],2:[cell('daughter','mother')]},{'daughter'},2)
+        self.assertIn('2 identities', graph.caption.text())
+        dots = [i for i in graph.scene.items() if hasattr(i,'frame')]
+        self.assertEqual(sorted(i.frame for i in dots),[1,2])
+        self.assertEqual(next(i for i in dots if i.frame==2).brush().color().name(),'#ff405b')
+
+    def test_panel_raw_state_replaces_stale_review_and_error_aliases(self):
+        panel = self.monitor.assisted_panel
+        panel.set_request({'frame':8,'request_id':'one','session_dir':str(self.root),'issues':[]})
+        panel.set_status({'state':'running','frame':9})
+        self.assertEqual(panel._state,'running')
+        self.assertTrue(panel.pause_button.isEnabled())
+        self.assertTrue(panel.review_group.isHidden())
+        panel.set_status({'state':'error','error':'old failure'})
+        panel.set_status({'state':'running','stage':'tracking','frame':9})
+        self.assertNotIn('old failure',panel.stage_label.text())
+        panel.set_status({'state':'completed','end':9})
+        self.assertEqual(panel._state,'complete')
+        self.assertEqual(panel.progress.value(),9)
+
+    def test_current_computation_displays_accepted_geometry_not_old_draft(self):
+        with patch.object(self.monitor, '_queue_assisted_preview') as preview:
+            self.monitor._assisted_status_changed({'state':'running', 'frame':9, 'accepted_frame':8, 'accepted_csv':'/corrected.csv', 'preview_csv':'/old_draft.csv'})
+            preview.assert_called_once_with('/corrected.csv',8)
+
+    def test_saved_ready_session_offers_resume(self):
+        panel = self.monitor.assisted_panel
+        panel.set_status({'status':'ready','frame':8})
+        self.assertFalse(panel.start_button.isEnabled())
+        self.assertTrue(panel.resume_button.isEnabled())
+        results=[]; panel.resume_requested.connect(results.append); panel._resume()
+        self.assertEqual(results,[''])
+
+    def test_return_to_run_tab_restores_completed_csv_not_stale_request(self):
+        self.monitor.assisted_controller.request = {'request_id':'old','frame':8}
+        self.monitor.assisted_panel.set_status({'state':'completed','end':10,'accepted_frame':10,'accepted_csv':'/accepted.csv'})
+        self.monitor._source_tab_changed(1)
+        with patch.object(self.monitor, '_queue_assisted_preview') as preview, patch.object(self.monitor, '_assisted_review_required') as review:
+            self.monitor._source_tab_changed(0)
+            preview.assert_called_once_with('/accepted.csv',10)
+            review.assert_not_called()
+
+    def test_return_to_run_tab_restores_actual_pending_review(self):
+        request={'request_id':'current','frame':8}
+        self.monitor.assisted_controller.request=request
+        self.monitor.assisted_panel.set_status({'state':'needs_review','frame':8})
+        self.monitor._source_tab_changed(1)
+        with patch.object(self.monitor, '_assisted_review_required') as review:
+            self.monitor._source_tab_changed(0)
+            review.assert_called_once_with(request)
+
+    def test_disappeared_identity_remains_available_for_last_position_marker(self):
+        self.monitor._assisted_review_required({'request_id':'one','frame':8,'session_dir':str(self.root),'issues':[{'reason':'identity_disappeared','cell_ids':[],'previous_cell_ids':['missingA']}], 'draft_csv':'/missing'})
+        self.assertIn('missingA', self.monitor._suspect_ids)
+        self.assertIn('Previous identities: missingA', self.monitor.assisted_panel.issues.item(0).text())
+
+    def test_safe_pause_without_review_resumes_with_empty_path(self):
+        panel = self.monitor.assisted_panel
+        panel.set_status({'status':'paused','frame':8})
+        result=[]; panel.resume_requested.connect(result.append); panel._resume()
+        self.assertEqual(result,[''])
+
+
+if __name__ == '__main__': unittest.main()

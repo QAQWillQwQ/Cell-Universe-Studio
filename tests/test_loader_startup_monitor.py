@@ -9,7 +9,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from qtpy import QtCore, QtWidgets
 
-from celluniverse_napari_app.diagnostics.diagnostics import algorithm_monitor as module
+from celluniverse_napari_app.diagnostics import algorithm_monitor as module
 from celluniverse_napari_app.diagnostics.algorithm_monitor import AlgorithmMonitor
 from celluniverse_napari_app.app.bootstrap import application_icon_path, create_startup_splash
 
@@ -58,7 +58,7 @@ class StartupMonitorLoaderTests(unittest.TestCase):
     def test_monitor_shows_busy_during_read_and_hides_after_success(self):
         monitor = self.monitor()
         original_status = monitor.monitor_status.text()
-        data = SimpleNamespace(cells_count=2, gt_count=1, cache_hit=False)
+        data = SimpleNamespace(cells_count=2, gt_count=1, cache_hit=False, pred_center_colors=[])
         def read(frame):
             self.assertEqual(frame, 9)
             self.assertEqual(QtCore.QThread.currentThread(), self.app.thread())

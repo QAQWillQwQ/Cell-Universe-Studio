@@ -203,7 +203,9 @@ def _rgba_to_hex(color: tuple[float, float, float, float]) -> str:
 
 
 class AlgorithmMonitor(QtWidgets.QWidget):
-    """Realtime visual monitor for CellUniverse algorithm output folders."""
+    """Realtime run, review and display workspace; the engine owns decisions."""
+
+    review_edit_requested = QtCore.pyqtSignal(dict)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -219,7 +221,15 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._cell_sequence = CellSequenceReader()
         self._cell_view_colors = {}
         self._displayed_cells_csv = None
+        self._assisted_csv = None
+        self._assisted_frames = {}
+        self._assisted_image_paths = {}
+        self._assisted_signature = None
+        self._review_request = None
+        self._suspect_ids = set()
+        self._pending_preview = None
         self._build_ui()
+        self._connect_assisted_controller()
 
         self.scan_timer = QtCore.QTimer(self)
         self.scan_timer.setInterval(2000)
@@ -258,6 +268,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._sync_monitor_activity()
+        if self._pending_preview is not None:
+            QtCore.QTimer.singleShot(0, self._render_pending_preview)
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
@@ -266,6 +278,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
     def _build_ui(self) -> None:
         main = QtWidgets.QHBoxLayout(self)
         main.setContentsMargins(0, 0, 0, 0)
+        self.setMinimumSize(900, 560)
 
         controls_container = QtWidgets.QWidget()
         controls_container.setObjectName("ControlPanel")
@@ -280,15 +293,14 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         controls_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         controls_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         controls_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        controls_scroll.setMinimumWidth(460)
-        controls_scroll.setMaximumWidth(560)
+        controls_scroll.setMinimumWidth(350)
+        controls_scroll.setMaximumWidth(460)
         controls_scroll.setWidget(controls_container)
         main.addWidget(controls_scroll, 0)
 
         workflow = QtWidgets.QLabel(
-            "Workflow: choose the active algorithm output folder, choose the real TIFF folder, "
-            "then start realtime monitoring. Latest frames are rendered first and older frames "
-            "are cached in the background."
+            "Run, inspect, correct, continue. Human assisted mode stops at uncertain frames; "
+            "automatic mode keeps warnings for later review. Processing continues if this page is hidden."
         )
         workflow.setObjectName("WorkflowLabel")
         workflow.setWordWrap(True)
@@ -324,7 +336,14 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         button_row.addWidget(self.stop_button)
         button_row.addWidget(self.render_latest_button)
         source_form.addRow(button_row)
-        controls.addWidget(source_group)
+        from .assisted_monitor_panel import AssistedRunPanel, RecordedLineageView
+        self.assisted_panel = AssistedRunPanel(self)
+        source_tabs = QtWidgets.QTabWidget()
+        source_tabs.addTab(self.assisted_panel, "Run && review")
+        source_tabs.addTab(source_group, "Watch existing output")
+        source_tabs.currentChanged.connect(self._source_tab_changed)
+        controls.addWidget(source_tabs)
+        self.source_tabs = source_tabs
 
         view_group = QtWidgets.QGroupBox("Step 2: View controls")
         view_form = QtWidgets.QFormLayout(view_group)
@@ -371,7 +390,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(3000)
         log_layout.addWidget(self.log, 1)
-        controls.addWidget(log_group, 1)
+        log_group.setMaximumHeight(200)
+        controls.addWidget(log_group)
 
         workspace = QtWidgets.QGroupBox("3D Algorithm Monitor Workspace")
         workspace.setObjectName("AlgorithmWorkspaceSurface")
@@ -409,9 +429,190 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         slider_row.addWidget(self.frame_label)
         slider_row.addWidget(self.frame_slider, 1)
 
-        workspace_layout.addWidget(self.viewer_host, 1)
+        self.lineage_view = RecordedLineageView()
+        self.lineage_view.record_selected.connect(self._lineage_record_selected)
+        split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        split.setChildrenCollapsible(False)
+        split.addWidget(self.viewer_host)
+        split.addWidget(self.lineage_view)
+        split.setStretchFactor(0, 4)
+        split.setStretchFactor(1, 1)
+        split.setSizes([650, 230])
+        workspace_layout.addWidget(split, 1)
         workspace_layout.addLayout(slider_row)
         main.addWidget(workspace, 1)
+
+    def _connect_assisted_controller(self):
+        from ..runtime.assisted_run_controller import AssistedRunController, default_engine_yaml, default_output_root
+        self.assisted_controller = AssistedRunController(self)
+        panel = self.assisted_panel
+        panel.engine_yaml.setText(default_engine_yaml())
+        from datetime import datetime
+        panel.output_root.setText(str(Path(default_output_root()) / datetime.now().strftime("session_%Y%m%d_%H%M%S")))
+        panel.start_requested.connect(lambda config: self._controller_action(self.assisted_controller.start, config))
+        panel.pause_requested.connect(lambda: self._controller_action(self.assisted_controller.pause))
+        panel.resume_requested.connect(lambda csv: self._controller_action(self.assisted_controller.resume, csv))
+        panel.attach_requested.connect(lambda directory: self._controller_action(self.assisted_controller.load_run, directory))
+        panel.edit_requested.connect(self._edit_review)
+        panel.issue_selected.connect(self._focus_issue)
+        self.assisted_controller.status_changed.connect(self._assisted_status_changed)
+        self.assisted_controller.review_required.connect(self._assisted_review_required)
+        self.assisted_controller.log_line.connect(self._append_log)
+        self.assisted_controller.finished.connect(self._assisted_status_changed)
+
+    def _controller_action(self, callback, *args):
+        try:
+            callback(*args)
+        except Exception as exc:
+            self._append_log(str(exc))
+            QtWidgets.QMessageBox.warning(self, 'Algorithm session', str(exc))
+
+    def _source_tab_changed(self, index):
+        if index == 1:
+            self._assisted_csv = None
+            self._review_request = None
+            self._suspect_ids.clear()
+        elif getattr(self, 'assisted_controller', None) is not None:
+            latest = dict(self.assisted_panel._last_status)
+            self._assisted_status_changed(latest)
+            request = getattr(self.assisted_controller, 'request', None)
+            phase = latest.get('state', latest.get('status'))
+            if phase == 'needs_review' and request:
+                self._assisted_review_required(request)
+
+    def _assisted_status_changed(self, state):
+        state = dict(state)
+        state['status'] = {'completed': 'complete', 'error': 'failed'}.get(state.get('status', state.get('state')), state.get('status', state.get('state', 'idle')))
+        self.assisted_panel.set_status(state)
+        if state.get('input_dir'):
+            self.real_tif_dir.setText(str(state['input_dir']))
+        if state.get('session_dir'):
+            self.output_dir.setText(str(state['session_dir']))
+        # While a new frame computes, display the last accepted result, never
+        # a retained draft path from the previous review request.
+        preview = state.get('delivered_csv') or state.get('delivery_csv') or state.get('accepted_csv')
+        frame = state.get('accepted_frame', state.get('completed_frame'))
+        if state.get('status') == 'complete':
+            frame = state.get('end', state.get('frame', frame))
+        if preview and frame is not None and state.get('status') != 'needs_review':
+            self._queue_assisted_preview(str(preview), int(frame))
+        if state.get('status') not in {'needs_review', 'paused'}:
+            self._review_request = None
+            self._suspect_ids.clear()
+
+    def _assisted_review_required(self, request):
+        self._review_request = dict(request)
+        self._suspect_ids = {str(identity) for issue in request.get('issues', []) for key in ('cell_ids', 'previous_cell_ids') for identity in issue.get(key, [])}
+        self.assisted_panel.set_request(request)
+        if request.get('input_dir'):
+            self.real_tif_dir.setText(str(request['input_dir']))
+        if request.get('session_dir'):
+            self.output_dir.setText(str(request['session_dir']))
+        self._queue_assisted_preview(str(request.get('preview_csv') or request.get('draft_csv') or ''), int(request['frame']))
+
+    def _queue_assisted_preview(self, csv_path, frame):
+        if not csv_path or not Path(csv_path).is_file():
+            return
+        source = Path(csv_path)
+        if self._assisted_csv == source and self._current_frame == frame and self._assisted_signature and self._assisted_signature[1] == CellSequenceReader.signature(source):
+            return
+        self._assisted_csv = source
+        self._pending_preview = (csv_path, frame)
+        # Notification and engine polling continue in the controller when this
+        # page is hidden. Do not allocate a 3D renderer until the user opens it.
+        if self.isVisible():
+            QtCore.QTimer.singleShot(0, self._render_pending_preview)
+
+    def _render_pending_preview(self):
+        if not self.isVisible() or self._pending_preview is None or self._rendering:
+            return
+        csv_path, frame = self._pending_preview
+        self._pending_preview = None
+        self._assisted_csv = Path(csv_path)
+        try:
+            self._load_assisted_frames()
+            self._update_frame_slider(sorted(self._assisted_frames))
+            self.render_frame(frame, reason='assisted review')
+        except Exception as exc:
+            self.monitor_status.setText('Preview unavailable: ' + str(exc))
+            self._append_log('Preview unavailable: ' + str(exc))
+
+    def _edit_review(self):
+        if self._review_request:
+            self.review_edit_requested.emit(dict(self._review_request))
+
+    def set_review_csv(self, path, *, request_id=None, session_dir=None):
+        """Called by the isolated review editor after saving, never auto accept."""
+        request = self._review_request
+        if not request or (request_id is not None and request_id != request.get('request_id')) or (session_dir is not None and Path(session_dir).resolve() != Path(request.get('session_dir', '')).resolve()):
+            QtWidgets.QMessageBox.warning(self, 'Review changed', 'This saved correction belongs to a different review request. Reopen that session before applying it.')
+            return
+        self.assisted_panel.set_correction(path)
+        if self._review_request:
+            self._queue_assisted_preview(str(path), int(self._review_request['frame']))
+
+    set_review_correction = set_review_csv
+
+    def _focus_issue(self, issue):
+        if self.napari_viewer is None or self._current_frame is None:
+            return
+        from ..tracking.cell_identity import node_id
+        ids = set(map(str, issue.get('cell_ids', []) + issue.get('previous_cell_ids', [])))
+        cells = [c for c in self._assisted_frames.get(self._current_frame, ()) if node_id(c) in ids or c.name in ids]
+        if not cells:
+            for old_frame in sorted(self._assisted_frames, reverse=True):
+                if old_frame >= self._current_frame:
+                    continue
+                cells = [c for c in self._assisted_frames[old_frame] if node_id(c) in ids or c.name in ids]
+                if cells:
+                    break
+        if cells:
+            center = np.mean([cell_center_zyx(c) for c in cells], axis=0) * np.asarray(self._overlay_layer_scale())
+            self.napari_viewer.camera.center = tuple(center)
+
+    def _lineage_record_selected(self, frame, identity):
+        if frame in self._frames:
+            self.render_frame(frame, reason='lineage selection')
+            self._focus_issue({'cell_ids': [identity]})
+
+    def _load_assisted_frames(self):
+        if self._assisted_csv is None:
+            return
+        from ..editor.initial_state_tool import result_cells_from_csv_for_sequence, infer_tiff_frame_number
+        paths = sorted(p for p in self._real_dir().iterdir() if p.suffix.lower() in {'.tif', '.tiff'} and not p.name.startswith('._'))
+        signature = (str(self._assisted_csv), CellSequenceReader.signature(self._assisted_csv), float(self.z_scale_spin.value()), tuple(str(p) for p in paths))
+        if signature == self._assisted_signature:
+            return
+        image_paths = {}
+        for image_path in paths:
+            image_frame = infer_tiff_frame_number(image_path)
+            if image_frame is not None:
+                if image_frame in image_paths:
+                    raise ValueError(f'Multiple TIFF files name frame {image_frame}; choose a folder containing one raw volume per frame.')
+                image_paths[int(image_frame)] = image_path
+        imported = result_cells_from_csv_for_sequence(self._assisted_csv, paths, self.z_scale_spin.value(), allow_empty=True)
+        frames = {}
+        for index, cell in imported:
+            frame = infer_tiff_frame_number(paths[index])
+            if frame is not None:
+                frames.setdefault(int(frame), []).append(cell)
+        self._assisted_frames, self._assisted_signature = frames, signature
+        self._assisted_image_paths = image_paths
+
+    def _assisted_visual_data(self, frame):
+        from ..tracking.cell_identity import node_id, root_id
+        from ..tracking.lineage import color_for_key
+        self._load_assisted_frames()
+        cells = self._assisted_frames.get(frame, [])
+        colors = {c.name: ((1., .12, .25, 1.) if node_id(c) in self._suspect_ids or c.name in self._suspect_ids else color_for_key(root_id(c) or node_id(c) or c.name)) for c in cells}
+        rings, owners = make_all_rings(cells, segments=72, rings_per_axis=2, radius_scale=1., layer_scale_zyx=self._image_layer_scale())
+        self._cell_view_colors = colors
+        self.lineage_view.set_frames(self._assisted_frames, self._suspect_ids, frame)
+        return FrameVisualData(
+            np.asarray([cell_center_zyx(c) for c in cells]) if cells else _empty_points(),
+            np.asarray([colors[c.name] for c in cells]) if cells else _empty_colors(),
+            rings, np.asarray([colors[o] for o in owners]) if owners else _empty_colors(),
+            _empty_points(), _empty_colors(), len(cells), 0, False)
 
     def _position_loading(self):
         self.loading_indicator.move(
@@ -422,7 +623,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def _path_line(self, path: Path | None) -> QtWidgets.QLineEdit:
         line = QtWidgets.QLineEdit(str(path) if path is not None else "")
-        line.setMinimumWidth(260)
+        line.setMinimumWidth(110)
         return line
 
     def _path_picker(self, line: QtWidgets.QLineEdit, title: str, *, folder: bool = False) -> QtWidgets.QWidget:
@@ -489,6 +690,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         if not self.output_dir.text().strip() or not run_dir.is_dir():
             QtWidgets.QMessageBox.warning(self, "Missing output folder", "Choose a valid algorithm output folder first.")
             return
+        self._assisted_csv = None
         self._store_settings()
         self._rendered_frames.clear()
         self.start_button.setEnabled(False)
@@ -507,6 +709,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def scan_once(self) -> None:
         if self._rendering or not self._monitor_can_refresh():
+            return
+        if self._assisted_csv is not None:
             return
         run_dir = self._run_dir()
         if not run_dir.is_dir():
@@ -536,6 +740,12 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.render_frame(missing[0], reason="cached backlog")
 
     def render_latest_frame(self) -> None:
+        if self._assisted_csv is not None:
+            self._load_assisted_frames()
+            frames = sorted(self._assisted_frames)
+            if frames:
+                self.render_frame(frames[-1], reason='manual latest')
+            return
         frames = discover_prediction_frames(self._run_dir()) or discover_output_frames(self._run_dir())
         if not frames:
             QtWidgets.QMessageBox.information(self, "No frames", "No output frames were found yet.")
@@ -596,7 +806,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             if scan_driven and not self._monitor_can_refresh():
                 return
             self._ensure_viewer()
-            real_tif = resolve_real_frame_tif(self._real_dir(), frame)
+            if self._assisted_csv is not None:
+                self._load_assisted_frames()
+            real_tif = self._assisted_image_paths.get(frame) if self._assisted_csv is not None else resolve_real_frame_tif(self._real_dir(), frame)
             synth_tif = resolve_frame_tif(self._run_dir(), frame, "synth")
             if real_tif is None:
                 self._append_log(f"Frame {frame}: real TIFF not found in {self._real_dir()}.")
@@ -614,10 +826,12 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._position_loading()  # A newly embedded viewer is now a sibling.
             self._replace_layers(frame, real_tif, synth_tif, data)
             self._current_frame = frame
-            self._displayed_cells_csv = self._run_dir() / "cells.csv"
-            cells = self._cell_sequence.read(self._displayed_cells_csv).get(frame, ())
+            self._displayed_cells_csv = self._assisted_csv or self._run_dir() / "cells.csv"
+            cells = (self._assisted_frames if self._assisted_csv else self._cell_sequence.read(self._displayed_cells_csv)).get(frame, ())
             self._cell_view_colors = {cell.name: tuple(color) for cell, color in
                                       zip(cells, data.pred_center_colors)}
+            if self._assisted_csv is None:
+                self.lineage_view.set_frames(self._cell_sequence.read(self._displayed_cells_csv), (), frame)
             self.cell_view_tools.refresh(self.napari_viewer)
             self._rendered_frames.add(frame)
             self._updating_slider = True
@@ -692,6 +906,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def _load_or_build_visual_data(self, frame: int) -> FrameVisualData:
         run_dir = self._run_dir()
+        if self._assisted_csv is not None:
+            return self._assisted_visual_data(frame)
         cells_csv = run_dir / "cells.csv"
         gt_csv = self._gt_path()
         cache_file = self._cache_file(frame)
@@ -847,6 +1063,23 @@ class AlgorithmMonitor(QtWidgets.QWidget):
                 scale=overlay_scale,
             )
 
+        if self._assisted_csv is not None and self._review_request and frame == int(self._review_request['frame']):
+            from ..tracking.cell_identity import node_id
+            current_ids = {node_id(c) for c in self._assisted_frames.get(frame, ())}
+            missing = self._suspect_ids - current_ids
+            previous = {}
+            for old_frame, old_cells in sorted(self._assisted_frames.items()):
+                if old_frame >= frame: continue
+                for old_cell in old_cells:
+                    if node_id(old_cell) in missing:
+                        previous[node_id(old_cell)] = (old_frame, old_cell)
+            if previous:
+                self._add_points_layer_safely(
+                    np.asarray([cell_center_zyx(c) for _, c in previous.values()]),
+                    f'{MONITOR_LAYER_PREFIX} last known locations - not current detections',
+                    np.asarray([(1., .16, .25, 1.)] * len(previous)), (1., .16, .25, 1.),
+                    size=7., symbol='cross', scale=overlay_scale)
+
         if len(data.gt_centers):
             self._add_points_layer_safely(
                 data.gt_centers,
@@ -866,7 +1099,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         return (float(self.z_scale_spin.value()), 1.0, 1.0)
 
     def _overlay_layer_scale(self) -> tuple[float, float, float]:
-        return (1.0, 1.0, 1.0)
+        return self._image_layer_scale() if self._assisted_csv is not None else (1.0, 1.0, 1.0)
 
     def _style_image_layer(self, layer, scale: tuple[float, float, float]) -> None:
         try:
@@ -1032,6 +1265,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
                 self._append_log(f"{name}: failed to add point layer after all color fallbacks. {final_exc}")
 
     def apply_image_display_settings(self) -> None:
+        if self._assisted_csv is not None and self._current_frame is not None and not self._rendering:
+            self.render_frame(self._current_frame, reason="display calibration")
+            return
         if self.napari_viewer is None:
             return
         image_scale = self._image_layer_scale()
@@ -1077,7 +1313,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         from ..tracking.cell_identity import node_id, root_id
         from ..tracking.lineage import color_for_key
         source = self._displayed_cells_csv or self._run_dir() / "cells.csv"
-        return {"frames": self._cell_sequence.read(source),
+        return {"frames": self._assisted_frames if self._assisted_csv is not None else self._cell_sequence.read(source),
                 "current_frame": self._current_frame if self._current_frame is not None else -1,
                 "scale": self._overlay_layer_scale(), "center_size": 3.0,
                 "centers_visible": self.center_button.isChecked(),

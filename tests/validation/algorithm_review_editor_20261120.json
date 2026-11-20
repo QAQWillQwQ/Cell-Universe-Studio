@@ -1,0 +1,24 @@
+{
+  "schema": "studio_assisted_editor_validation_v1",
+  "date": "2026-11-20",
+  "unit_tests": {"passed": 6, "test_seconds": 0.344},
+  "editor_integration": {
+    "status": "passed",
+    "seconds": 2.24495320799997,
+    "source": "Synthetic_official_f1_2.csv and two synthetic TIFF frames",
+    "frames": [1, 2],
+    "frame_records": 4,
+    "identities": 2,
+    "edited_frame": 2,
+    "edited_x_before": 22.0,
+    "edited_x_after": 23.0,
+    "original_csv_unchanged": true,
+    "continuation_identities_preserved": true,
+    "uncertainty_overlay_ring_points": 144,
+    "window_close_exit_code": 0,
+    "scope": "Real InitialStateBuilder, TIFF reader, geometry controls and CSV export. Only Napari creation and overlay upload were replaced for the headless test."
+  },
+  "visual_render_verified": false,
+  "visual_test_limitation": "Qt offscreen cannot create OpenGL contexts; Cocoa test reported no screens available. Neither result proves real 3D pixels were rendered.",
+  "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261120/assisted_monitor/editor_integration"
+}

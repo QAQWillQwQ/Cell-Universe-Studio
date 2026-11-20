@@ -717,7 +717,37 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def _build_algorithm_monitor_panel(self) -> QtWidgets.QWidget:
         from ..diagnostics.algorithm_monitor import AlgorithmMonitor
 
-        return AlgorithmMonitor()
+        page = AlgorithmMonitor()
+        page.review_edit_requested.connect(self._open_algorithm_review)
+        return page
+
+    @QtCore.pyqtSlot(dict)
+    def _open_algorithm_review(self, request: dict) -> None:
+        """Keep a pending algorithm correction apart from other unsaved edits."""
+        from ..editor.algorithm_review import AlgorithmReviewWindow
+        for window in self._initializer_windows:
+            if isinstance(window, AlgorithmReviewWindow) and (
+                window.request.get("request_id") == request.get("request_id")
+                and window.request.get("session_dir") == request.get("session_dir")
+            ):
+                window.show()
+                window.raise_()
+                window.activateWindow()
+                return
+        try:
+            window = AlgorithmReviewWindow(self, request)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Cannot open algorithm review", str(exc))
+            return
+        monitor = self.pages.widget(self.page_keys["monitor"])
+        window.correctionSaved.connect(
+            lambda path, token=request.get("request_id"), session=request.get("session_dir"):
+                monitor.set_review_csv(path, request_id=token, session_dir=session)
+        )
+        self._initializer_windows.add(window)
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     def _build_webgl_tracks_panel(self) -> QtWidgets.QWidget:
         # Archived, external-browser-only panel. No normal navigation factory.
@@ -857,6 +887,13 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             return
         if lineage_index is not None:
             self.pages.widget(lineage_index).editor.close()
+        # Review windows own frame loaders and recovery hooks. Close their
+        # editor explicitly before the application destroys child widgets.
+        from ..editor.algorithm_review import AlgorithmReviewWindow
+        for window in list(self._initializer_windows):
+            if isinstance(window, AlgorithmReviewWindow) and not window.close():
+                event.ignore()
+                return
         diagnostics_index = self.page_keys.get("diagnostics")
         if diagnostics_index is not None:
             diagnostics = self.pages.widget(diagnostics_index)

@@ -11,7 +11,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.diagnostics.diagnostics import algorithm_monitor as monitor_module
+from celluniverse_napari_app.diagnostics import algorithm_monitor as monitor_module
 from celluniverse_napari_app.diagnostics.algorithm_monitor import (
     AlgorithmMonitor,
     discover_output_frames,
