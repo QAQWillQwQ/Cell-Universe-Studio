@@ -1,0 +1,7 @@
+schema: cell_lumen_evidence_review_v1
+upstream:
+  path: celluniverse://config/experimental/JointTemporalOwnershipDevelopment_20261119.2117.yaml
+  sha256: 713ac6d910789c54a62d326c57af81cdaee08252e2c368922d47571ae30bc7ea
+body_evidence: quadratic_background_spatial_blocks
+rejection: unsupported_unbranched_endpoints
+connections: motion_mixture_unoccupied_endpoints

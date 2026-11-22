@@ -1,0 +1,2 @@
+﻿file,name,cellType,z,y,x,aRadius,bRadius,cRadius,displayZ,displayCRadius,pairId,pairRole,manualCategory,objectCategory,description,isTrash,theta_x,theta_y,theta_z,voxel_size_x,voxel_size_y,voxel_size_z,finalized,notes,lineageColorMode,cellLabels,cellAge,nodeId,parentId,lineageRoot,lineageColor,manualLineageLinked,annotationGeometrySchema,autoLineageStatus,autoLineageReviewStatus,autoLineageSource,autoLineageEvidence,labelPairId
+,,,,,,,,,,,,,,,,,,,,0.1625,0.1625,0.65,,,,,,,,,,,,,,,,

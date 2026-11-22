@@ -126,6 +126,9 @@ def local_build(output, python, dataset_cases=None):
     before = snapshot.capture(ROOT)
     shutil.copytree(ROOT / "src", resources / "app/src",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", "._*", ".DS_Store"))
+    # The full tracking pipeline belongs to this app, not a neighboring C++ checkout.
+    shutil.copytree(ROOT / "algorithms/FullPipeline", resources / "app/algorithms/FullPipeline",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", "._*", ".DS_Store"))
     if (ROOT / "resources/intracktive").is_dir():
         shutil.copytree(ROOT / "resources/intracktive", resources / "app/resources/intracktive")
     for source, target in (("local_launcher.py", "local_launcher.py"), ("launcher.py", "standalone_entry.py")):
@@ -188,6 +191,8 @@ exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH -u PYTHONOPTIMIZE -u QT_PLUGIN_PAT
             copied = resources / "app" / relative
             if hashlib.sha256(copied.read_bytes()).hexdigest() != digest:
                 raise RuntimeError("Copied source changed: " + relative)
+    checks['full_pipeline_payload'] = snapshot.verify_resource_copy(
+        before, 'algorithms/FullPipeline', resources / 'app/algorithms/FullPipeline')
     snapshot.verify_unchanged(ROOT, before)
     report = {"status": "completed", "mode": "local", "artifact": str(bundle), "runtime": config,
               "artifact_bytes": sum(p.stat().st_size for p in bundle.rglob("*") if p.is_file()),
@@ -207,8 +212,10 @@ def preserve_old(bundle, archive):
                     saved.writestr("frozen_python/" + name + ".marshal", marshal.dumps(modules.extract(name)))
             saved.writestr("frozen_python/launcher.marshal", container.extract("launcher"))
         for path in bundle.rglob("*"):
-            if path.is_file() and not path.is_symlink() and path.suffix in {".py", ".csv", ".yaml", ".yml", ".json"}:
-                if "celluniverse_napari_app" in path.parts or path.name in {
+            full_pipeline_resource = 'FullPipeline' in path.parts and 'algorithms' in path.parts
+            if (path.is_file() and not path.is_symlink()
+                    and (full_pipeline_resource or path.suffix in {".py", ".csv", ".yaml", ".yml", ".json"})):
+                if full_pipeline_resource or "celluniverse_napari_app" in path.parts or path.name in {
                         "source_snapshot.json", "local_runtime.json", "local_launcher.py", "standalone_entry.py"}:
                     saved.write(path, "resources/" + str(path.relative_to(bundle)))
     with zipfile.ZipFile(archive) as saved:

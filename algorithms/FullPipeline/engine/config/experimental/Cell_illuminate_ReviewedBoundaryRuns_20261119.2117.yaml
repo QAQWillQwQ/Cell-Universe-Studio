@@ -1,0 +1,64 @@
+schema: cell_universe_full_pipeline_v1
+release_status: development_not_verified_stable
+runner: celluniverse://scripts/run_cell_universe_pipeline.py
+baseline_runner: celluniverse://scripts/hayes_scene_review_runtime.py
+baseline_profile: celluniverse://config/experimental/BasinHierarchyEmptyRouteDevelopment_20261119.2117.yaml
+final_profile: celluniverse://config/experimental/JointEvidenceReviewDevelopment_20261119.2117.yaml
+temporal_reference_policy: incremental
+python: "/Volumes/T9/\U0001F9A0Cell Universe/\U0001F7E3Output/\u2394Cell_Universe_Studio_App_Biuld/Required_Build_Resources/Python_3.12_Studio_And_Algorithms/bin/python"
+output_root: "/Volumes/T9/\U0001F9A0Cell Universe/\U0001F7E3Output/1\uFE0F\u20E3\U0001F9EA\
+  Experiment\U0001F52C/goal_20261119/reviewed_boundary_runs_20261119.2117"
+run_tag: '20261119.2117'
+initialization: automatic
+execution:
+  max_parallel: 1
+  trace_level: decisions
+  solver_seconds: 120.0
+export:
+  schema_csv: "/Volumes/T9/\U0001F9A0Cell Universe/\U0001F7E3Output/1\uFE0F\u20E3\U0001F9EA\
+    Experiment\U0001F52C/goal_20261113/Pos7_full80/export_schema.csv"
+  studio_source: /Users/wangyiding/CellUniverse/Cell_Universe_Studio/Dist/Cell Universe
+    Studio.app/Contents/Resources/app/src
+jobs:
+- name: Pos3
+  dataset: Pos3
+  initialization: reviewed_boundary
+  reviewed_boundary:
+    frame: 91
+    csv: "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's\
+      \ Datasets/Pos3/\U0001F39E\uFE0Ff1~91\u2705pos3_Lineage_11192026.2045.csv"
+    csv_sha256: ef5b8ab09ed50ffeda1b29ec0eb30fb29bf1c649cf70a8e9debb6ec101bffd3d
+  input_dir: "/Volumes/T9/\U0001F9A0Cell Universe/\U0001F4BFData/PAVAK_2026/Pos3/SPIMA"
+  start: 91
+  end: 95
+  delivery_dir: /Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's
+    Datasets/Pos3
+- name: Pos2
+  dataset: Pos2
+  initialization: reviewed_boundary
+  reviewed_boundary:
+    frame: 23
+    csv: "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's\
+      \ Datasets/Pos2/\U0001F39E\uFE0Ff1~23\u2705pos2 2_abnormal Lineage_11192026.2016.csv"
+    csv_sha256: fc52b719c0d2ad9c619ac4145e4a3b418051d15a962e10091acf004dd86d8b6a
+  input_dir: "/Volumes/T9/\U0001F9A0Cell Universe/\U0001F4BFData/PAVAK_2026/Pos2/SPIMA"
+  start: 23
+  end: 40
+  delivery_dir: /Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's
+    Datasets/Pos2
+- name: Pos4
+  dataset: Pos4
+  initialization: reviewed_boundary
+  reviewed_boundary:
+    frame: 1
+    csv: "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's\
+      \ Datasets/Pos4/1\u27056 Cells 3 Abnormal pos4 11192026.2007.csv"
+    csv_sha256: a6abb51a146decb8e0b866ca6c0c45fe83f904c7a56f9010a2af8193626e733f
+  input_dir: "/Volumes/T9/\U0001F9A0Cell Universe/\U0001F4BFData/PAVAK_2026/Pos4/SPIMA"
+  start: 1
+  end: 30
+  delivery_dir: /Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's
+    Datasets/Pos4
+volume_review_calibration:
+  path: celluniverse://scripts/validation/volume_review_20261118/calibration_policy.json
+  sha256: 56c6dec9e1864cd525e2dda86e96c4b26771de3f87bbbb2fc9d58c7988ba4622

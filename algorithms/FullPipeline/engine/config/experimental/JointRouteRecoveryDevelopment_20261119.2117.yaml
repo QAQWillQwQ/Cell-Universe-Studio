@@ -1,0 +1,7 @@
+schema: cell_lumen_joint_body_v1
+base_profile: celluniverse://config/experimental/BasinHierarchyEmptyRouteDevelopment_20261119.2117.yaml
+base_profile_sha256: ec9e9f3fde3ab01008a6044f9af069857ab64a8b2b0669024d010fc9a7a5f9eb
+division_model: predictive_separation
+center_refinement: bracketed_native
+persistence_evidence: hierarchy_continuation
+temporal_reference_policy: incremental

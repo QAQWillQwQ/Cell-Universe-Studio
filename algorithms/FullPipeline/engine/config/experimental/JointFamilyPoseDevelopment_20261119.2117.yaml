@@ -1,0 +1,3 @@
+schema: celluniverse_family_pose_v1
+texture_profile: celluniverse://config/experimental/JointTextureCenterDevelopment_20261119.2117.yaml
+texture_profile_sha256: c32297edc9d4d9b46e17aedba7fb5d58e4e8b7884079548e41400a3d5367c3ba

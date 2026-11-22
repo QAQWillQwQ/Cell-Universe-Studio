@@ -1,0 +1,6 @@
+schema: cell_lumen_joint_body_v1
+base_profile: celluniverse://config/Yaml_Cell_Illuminate/Cell_illuminate_BasinHierarchyLineage_20261024.1935.yaml
+base_profile_sha256: fce02a8f677f96f121f2448ee4ffa8bbe76014575ad24bbc1a8d46e4cfbf843a
+division_model: predictive_separation
+center_refinement: bracketed_native
+persistence_evidence: hierarchy_continuation

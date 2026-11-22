@@ -1,0 +1,25 @@
+{
+  "csv_sha256": "4ab66972411bce6b1cb7f4241507101af637283b55a36e4b8e3210e5afd5627a",
+  "expected_sha256": "4ab66972411bce6b1cb7f4241507101af637283b55a36e4b8e3210e5afd5627a",
+  "prefix_rows": 324,
+  "prefix_rows_unchanged": true,
+  "auto_dataset": "Pos0",
+  "auto_tiffs": "/Volumes/T9/🦠Cell Universe/💿Data/PAVAK_2026/Pos0/CleanData_pos0_2.45G",
+  "auto_start": 30,
+  "auto_end": 149,
+  "tested_transition": [
+    30,
+    31
+  ],
+  "state": "needs_review",
+  "full_algorithm_stages_completed": true,
+  "review_issues": 13,
+  "prepare_seconds": 3.724945708003361,
+  "ui_tests": 46,
+  "backend_tests": 38,
+  "ui_tests_seconds": 1.929,
+  "backend_tests_seconds": 0.615,
+  "native_3d_visual_check": "Unavailable in command environment: no physical display or OpenGL context; input import and preview dispatch tested",
+  "transition_status_elapsed_seconds": 41.116,
+  "evidence_directory": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/pos0_csv_continuation_20261120"
+}

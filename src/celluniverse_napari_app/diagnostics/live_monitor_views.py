@@ -60,7 +60,7 @@ class LiveMonitorViews(QtCore.QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.lineage_widget = _slot(parent, "Lineage appears after a frame finishes")
-        self.sync_widget = _slot(parent, "Completed frames appear here")
+        self.sync_widget = _slot(parent, "Drop a saved lineage CSV here to continue automatically.\nYour saved frames appear before new frames are computed.")
         self.controls_widget = _slot(parent, "Frame tools appear with the result")
         self.builder = self.tree = self.sync = None
         self._generation = 0

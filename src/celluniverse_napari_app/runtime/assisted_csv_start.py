@@ -1,0 +1,87 @@
+"""Resolve a continuation CSV using known acquisitions, without loading pixels."""
+from __future__ import annotations
+
+from datetime import datetime
+import importlib.util
+import json
+from pathlib import Path
+import re
+from types import SimpleNamespace
+import uuid
+
+from ..tracking.lineage_selection import inspect_csv_selection, resolve_tiffs, assert_selection_unchanged
+from ..editor.csv_open import recent_csv_entries, _manual_tiff_match as explicit_tiff_match
+from .assisted_run_controller import default_output_root, discover_engine_root, _require_external
+
+
+class SettingsSnapshot(dict):
+    def value(self, key, default=None):
+        return self.get(key, default)
+
+
+def _previous_folder(source, settings, history):
+    # Only explicit associations to this exact CSV count, never another Pos0 run.
+    for entry in recent_csv_entries(settings):
+        if entry['path'] == str(source) and entry['tiff_source']:
+            return Path(entry['tiff_source'])
+    entries = sorted(Path(history).glob('*/studio_session_input.json'),
+                     key=lambda p: p.stat().st_mtime, reverse=True)[:100]
+    for path in entries:
+        try:
+            config = json.loads(path.read_text(encoding='utf-8'))
+            if config.get('reviewed_csv') and Path(config['reviewed_csv']).resolve() == source:
+                if config.get('input_dir'):
+                    return Path(config['input_dir'])
+        except (OSError, ValueError, TypeError):
+            continue
+    return None
+
+
+def resolve_continuation(source, settings, engine_yaml, *, mode='assisted', folder=None, history=None):
+    """Return selection, candidate matches and config (None when choice is needed).
+
+    Dragging a CSV explicitly designates all its frames as the user's seed.
+    No other annotation file is opened to select predictions.
+    """
+    selection = inspect_csv_selection([source], for_generation=False)
+    if selection.gaps:
+        raise ValueError('Start CSV has missing frames: ' + ', '.join(map(str, selection.gaps)))
+    if selection.frames[0] < 1:
+        raise ValueError('Continuation requires frame numbers starting at 1 or later.')
+    history = Path(history or default_output_root())
+    if folder:
+        matches = (explicit_tiff_match(selection, Path(folder)),)
+    else:
+        known = []
+        previous = _previous_folder(selection.paths[0], settings, history)
+        if previous is not None:
+            if not previous.exists():
+                raise ValueError('The TIFF source previously chosen for this CSV is unavailable. Reconnect its drive: ' + str(previous))
+            match = explicit_tiff_match(selection, previous)
+            known.append(SimpleNamespace(volume_paths=match.volume_paths, volume_source_path=match.source_path,
+                                         _gallery_csv_sources=selection.paths))
+        matches = resolve_tiffs(selection, settings, known_editors=known)
+    if len(matches) != 1:
+        return selection, matches, None
+    match = matches[0]
+    engine = discover_engine_root(engine_yaml)
+    if not engine_yaml or not Path(engine_yaml).is_file():
+        raise ValueError('The full algorithm preset is unavailable: ' + str(engine_yaml))
+    # Use exactly the engine's crop exclusion and duplicate-frame rules.
+    spec = importlib.util.spec_from_file_location('_studio_tiff_sequence_inputs', engine / 'scripts/tiff_sequence_inputs.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    frames, _ = module.select_frames(match.source_path)
+    start, end = selection.frames[-1], max(frames, default=0)
+    if end <= start:
+        raise ValueError(f'This CSV already reaches frame {start}; there are no later TIFF frames to compute.')
+    missing = set(range(selection.frames[0], end + 1)) - frames.keys()
+    if missing:
+        raise ValueError('TIFF frames are missing: ' + ', '.join(map(str, sorted(missing))))
+    dataset = re.sub(r'[^A-Za-z0-9_]+', '_', selection.dataset_name).strip('_') or 'Dataset'
+    output = history / f'session_{datetime.now():%Y%m%d_%H%M%S}_{dataset}_{uuid.uuid4().hex[:8]}'
+    _require_external(output)
+    assert_selection_unchanged(selection)
+    config = dict(mode=mode, dataset=dataset, input_dir=str(match.source_path),
+                  engine_yaml=engine_yaml, output_root=str(output), start=start, end=end,
+                  reviewed_csv=str(selection.paths[0]), reviewed_csv_sha256=selection.source_hashes[selection.paths[0]])
+    return selection, matches, config

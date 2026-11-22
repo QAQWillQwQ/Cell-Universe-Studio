@@ -186,7 +186,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
         if self.end_frame.value() < self.start_frame.value():
             QtWidgets.QMessageBox.warning(self, 'Invalid frame range', 'The last frame must be at least the starting frame.')
             return
-        required = [('Algorithm YAML', self.engine_yaml), ('TIFF folder', self.input_dir), ('Run folder', self.output_root)]
+        required = [('Algorithm YAML', self.engine_yaml), ('TIFF folder', self.input_dir), ('Run folder', self.output_root), ('Dataset name (e.g. Pos0)', self.dataset)]
         missing = [title for title, field in required if not field.text().strip()]
         if missing:
             QtWidgets.QMessageBox.warning(self, 'Finish setup', 'Choose: ' + ', '.join(missing) + '.')

@@ -390,6 +390,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.sync_stack.setMinimumWidth(0)
         self.sync_stack.addWidget(self.live_views.sync_widget); self.sync_stack.addWidget(self.viewer_host)
         sync_region = QtWidgets.QWidget(); sync_layout = QtWidgets.QVBoxLayout(sync_region)
+        from .continuation_drop import ContinuationDrop
+        self.continuation_drop = ContinuationDrop(sync_region, self)
+        self.continuation_drop.dropped.connect(self._drop_continuation)
+        self.continuation_drop.rejected.connect(lambda message: self._show_alert({'message': message}))
+        self._continuation_task = None
         sync_region.setMinimumWidth(0)
         sync_region.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Expanding)
         sync_layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
@@ -557,7 +562,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         return bool(controller and controller.is_busy())
 
     def prepare_for_application_close(self):
-        if self.is_algorithm_busy():
+        if self.is_algorithm_busy() or getattr(self, '_continuation_task', None) is not None:
             return False
         return self.live_views.prepare_for_application_close()
 
@@ -580,7 +585,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         panel.engine_yaml.setText(default_engine_yaml())
         from datetime import datetime
         panel.output_root.setText(str(Path(default_output_root()) / datetime.now().strftime("session_%Y%m%d_%H%M%S")))
-        panel.start_requested.connect(lambda config: self._controller_action_with_review_guard(self.assisted_controller.start, config))
+        panel.start_requested.connect(self._start_assisted)
+        self._seed_preview_timer = QtCore.QTimer(self)
+        self._seed_preview_timer.setSingleShot(True)
+        self._seed_preview_timer.setInterval(400)
+        self._seed_preview_timer.timeout.connect(self._preview_start_csv)
+        panel.reviewed_csv.textChanged.connect(lambda: self._seed_preview_timer.start())
+        panel.input_dir.textChanged.connect(lambda: self._seed_preview_timer.start())
         panel.pause_requested.connect(lambda: self._controller_action(self.assisted_controller.pause))
         panel.resume_requested.connect(self._resume_checked)
         panel.attach_requested.connect(lambda directory: self._controller_action_with_review_guard(self.assisted_controller.load_run, directory))
@@ -592,6 +603,97 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.assisted_controller.finished.connect(self._assisted_status_changed)
         self.assisted_controller.busy_changed.connect(self._algorithm_busy_changed)
         self.assisted_controller.alert_requested.connect(self._show_alert)
+
+    def _preview_start_csv(self):
+        if self.is_algorithm_busy() or self._continuation_task is not None:
+            return
+        panel = self.assisted_panel
+        source, folder = panel.reviewed_csv.text().strip(), panel.input_dir.text().strip()
+        if not source or not folder or not Path(source).is_file() or not Path(folder).is_dir():
+            return
+        if not self.live_views.prepare_for_snapshot_change():
+            return
+        try:
+            from ..tracking.lineage_selection import inspect_csv_selection
+            from ..editor.csv_open import _manual_tiff_match
+            selection = inspect_csv_selection([source], for_generation=False)
+            _manual_tiff_match(selection, Path(folder))
+            self.real_tif_dir.setText(folder)
+            self._review_request = None
+            self._queue_assisted_preview(source, selection.frames[-1])
+        except Exception as exc:
+            self._live_view_failed('Start CSV preview: ' + str(exc))
+
+    def _start_assisted(self, config):
+        if self.is_algorithm_busy() or not self.live_views.prepare_for_snapshot_change():
+            return
+        self._seed_preview_timer.stop()
+        if config.get('reviewed_csv'):
+            self.real_tif_dir.setText(config['input_dir'])
+            self._review_request = None
+            self._queue_assisted_preview(config['reviewed_csv'], config['start'])
+        self._controller_action(self.assisted_controller.start, config)
+
+    def _drop_continuation(self, source, folder=None):
+        if self.is_algorithm_busy() or self._continuation_task is not None:
+            self._show_alert({'message': 'A run or CSV lookup is active. Pause the run before dropping another CSV.'})
+            return
+        if not self.live_views.prepare_for_snapshot_change():
+            return
+        from .continuation_drop import ContinuationTask
+        from ..runtime.assisted_csv_start import SettingsSnapshot
+        from ..runtime.assisted_run_controller import default_engine_yaml
+        settings = SettingsSnapshot({key: self.settings.value(key) for key in self.settings.allKeys()})
+        panel = self.assisted_panel
+        task = ContinuationTask(source, settings, panel.engine_yaml.text().strip() or default_engine_yaml(),
+                                panel.mode.currentData(), folder)
+        self._continuation_task = task
+        panel.setup.setEnabled(False); panel.start_button.setEnabled(False); panel.attach_button.setEnabled(False)
+        self.monitor_status.setText('Matching CSV and TIFF frames...')
+        task.signals.ready.connect(self._continuation_ready)
+        task.signals.failed.connect(self._continuation_failed)
+        QtCore.QThreadPool.globalInstance().start(task)
+
+    def _finish_continuation_lookup(self):
+        self._continuation_task = None
+        self.assisted_panel.set_status(self.assisted_panel._last_status)
+
+    def _continuation_failed(self, message):
+        self._finish_continuation_lookup()
+        self._live_view_failed(message)
+        self._show_alert({'title': 'Cannot continue this CSV', 'message': message})
+
+    def _continuation_ready(self, result):
+        self._finish_continuation_lookup()
+        if self.is_algorithm_busy():
+            return
+        selection, matches, config = result
+        if config is None:
+            if matches:
+                labels = [str(match.source_path) for match in matches]
+                folder, ok = QtWidgets.QInputDialog.getItem(self, 'Choose TIFF source once',
+                    'More than one acquisition matches this CSV. Which should be continued?', labels, 0, False)
+                if not ok:
+                    return
+            else:
+                folder = choose_directory(self, 'Locate TIFF source once', 'assisted_csv_tiffs', selection.paths[0].parent)
+                if not folder:
+                    return
+            self._drop_continuation(str(selection.paths[0]), str(folder))
+            return
+        from ..tracking.lineage_selection import assert_selection_unchanged
+        try:
+            assert_selection_unchanged(selection)
+        except Exception as exc:
+            self._continuation_failed(str(exc)); return
+        panel = self.assisted_panel
+        for key in ('engine_yaml', 'input_dir', 'output_root', 'dataset', 'reviewed_csv'):
+            getattr(panel, key).setText(config[key])
+        panel.delivery_csv.clear()
+        panel.start_frame.setValue(config['start']); panel.end_frame.setValue(config['end'])
+        self.source_tabs.setCurrentIndex(0)
+        self._append_log(f"{config['dataset']}: keep CSV through frame {config['start']}; compute frames {config['start'] + 1}-{config['end']}. TIFF: {config['input_dir']}")
+        self._start_assisted(config)
 
     def _algorithm_busy_changed(self, busy):
         self.source_tabs.setTabEnabled(1, not busy)

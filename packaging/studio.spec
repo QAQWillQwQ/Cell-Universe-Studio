@@ -90,6 +90,28 @@ for path in sorted(ALGORITHMS.rglob("*")):
     destination = str(Path("algorithms/CellLumen") / path.relative_to(ALGORITHMS).parent)
     (binaries if is_native(path) else datas).append((str(path), destination))
 
+
+# Keep pinned FullPipeline bytes as resources. A platform rewrite would break
+# its integrity bindings; package_studio verifies this payload after freezing.
+# Resource inclusion alone is not certification of standalone worker execution.
+full_pipeline = ROOT / "algorithms/FullPipeline"
+if not (full_pipeline / "engine/scripts/assisted_pipeline.py").is_file():
+    raise ValueError("Studio's full algorithm pipeline is missing")
+for path in sorted(full_pipeline.rglob("*")):
+    relative = path.relative_to(full_pipeline)
+    if (not path.is_file() or any(part == "__pycache__" or part.startswith("._") for part in relative.parts)
+            or path.name == ".DS_Store" or path.suffix in {".pyc", ".pyo"}):
+        continue
+    datas.append((str(path), str(Path("algorithms/FullPipeline") / relative.parent)))
+
+
+# The complete pipeline runs in a real Python interpreter. Its CSV validation
+# imports Studio's exact source rather than trying to import the frozen PYZ.
+snapshot_spec = importlib.util.spec_from_file_location("pipeline_source_payload", ROOT / "packaging/source_snapshot.py")
+snapshot_module = importlib.util.module_from_spec(snapshot_spec)
+snapshot_spec.loader.exec_module(snapshot_module)
+datas.extend((str(source), str(destination)) for source, destination in snapshot_module.pipeline_reader_sources(ROOT))
+
 a = Analysis([str(ROOT / "packaging/launcher.py")], pathex=sorted(search_paths),
              binaries=binaries, datas=datas, hiddenimports=sorted(hiddenimports),
              hookspath=[str(ROOT / "packaging/hooks")], runtime_hooks=[],

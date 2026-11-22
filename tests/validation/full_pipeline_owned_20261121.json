@@ -1,0 +1,76 @@
+{
+  "schema": "studio_owned_pipeline_equivalence_v1",
+  "scope": "Pos0 automatic initialization frame 1 and full transition to frame 2; no GT accuracy certification",
+  "reference": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/startup_retry_20261120/Pos0_full_f1_f2",
+  "actual": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/studio_full_pipeline_20261121/Pos0_f1_f2",
+  "runtime": {
+    "exit_code": 0,
+    "wall_seconds": 627.4541323340018,
+    "engine_root": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/algorithms/FullPipeline/engine",
+    "entrypoint": "/Users/wangyiding/CellUniverse/Cell_Universe_Studio/algorithms/FullPipeline/engine/scripts/assisted_pipeline.py",
+    "path": "/usr/bin:/bin:/usr/sbin:/sbin"
+  },
+  "stages": {
+    "baseline": {
+      "frames_identical": true,
+      "edges_identical": true
+    },
+    "temporal": {
+      "frames_identical": true,
+      "edges_identical": true
+    },
+    "joint": {
+      "frames_identical": true,
+      "edges_identical": true
+    },
+    "texture": {
+      "frames_identical": true,
+      "edges_identical": true
+    },
+    "family": {
+      "frames_identical": true,
+      "edges_identical": true
+    },
+    "transient": {
+      "frames_identical": true,
+      "edges_identical": true
+    },
+    "supported": {
+      "frames_identical": true,
+      "edges_identical": true
+    },
+    "ownership": {
+      "frames_identical": true,
+      "edges_identical": true
+    },
+    "evidence": {
+      "frames_identical": true,
+      "edges_identical": true
+    },
+    "anchored_final": {
+      "frames_identical": true,
+      "edges_identical": true
+    }
+  },
+  "csv": {
+    "frame_records": 15,
+    "counts": {
+      "SPIMA_t001.tif": 7,
+      "SPIMA_t002.tif": 8
+    },
+    "maximum_numeric_difference": 0.0,
+    "identity_and_lineage_equal": true,
+    "sha256": "2c2c35ea6f5e78563a907f7b53cce661f359ac8439f8f56a1ccc893044161bec"
+  },
+  "code_import_manifest_sha256": "4c4c0988692229f8a47096fa751ceff7662c81f3cb6d331264f43f8d60490a7a",
+  "candidate_prepare": {
+    "state": "ready",
+    "engine_root": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261121_full_pipeline_owned_final/dist/Cell Universe Studio.app/Contents/Resources/app/algorithms/FullPipeline/engine",
+    "module": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261121_full_pipeline_owned_final/dist/Cell Universe Studio.app/Contents/Resources/app/algorithms/FullPipeline/engine/scripts/assisted_pipeline.py",
+    "python": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Required_Build_Resources/Python_3.12_Studio_And_Algorithms/bin/python",
+    "studio_source": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/20261121_full_pipeline_owned_final/dist/Cell Universe Studio.app/Contents/Resources/app/src",
+    "seconds": 1.3252035420009634
+  },
+  "accuracy_verified": false,
+  "review_warnings_retained": true
+}

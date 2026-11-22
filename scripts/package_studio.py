@@ -535,6 +535,16 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
                 link.symlink_to(os.path.relpath(receipt, link.parent))
     licenses = inventory_dependencies()
     metadata_root = bundle / ("Contents/Resources" if sys.platform == "darwin" else "_internal")
+    full_pipeline_audit = _snapshot.verify_resource_copy(
+        provenance, 'algorithms/FullPipeline', metadata_root / 'algorithms/FullPipeline')
+    (metadata_root / 'full_pipeline_payload.json').write_text(
+        json.dumps(full_pipeline_audit, indent=2) + '\n', encoding='utf-8')
+    reader_inputs = {'files': {name: digest for name, digest in provenance['files'].items()
+                              if name.startswith('src/celluniverse_napari_app/') and name.endswith('.py')}}
+    pipeline_reader_audit = _snapshot.verify_resource_copy(
+        reader_inputs, 'src', metadata_root / 'pipeline_studio_source')
+    (metadata_root / 'pipeline_studio_source.json').write_text(
+        json.dumps(pipeline_reader_audit, indent=2) + '\n', encoding='utf-8')
     reference_report = verify_reference_gt_payload(reference_source, metadata_root / "celluniverse_napari_app/resources/ground_truth")
     (metadata_root / "python_dependencies.json").write_text(
         json.dumps(licenses, indent=2) + "\n", encoding="utf-8")

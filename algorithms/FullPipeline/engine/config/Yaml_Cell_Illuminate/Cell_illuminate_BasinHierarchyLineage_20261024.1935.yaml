@@ -1,0 +1,64 @@
+hayes_demo:
+  schema: celluniverse_hayes_demo_v1
+  status: POS1_DEVELOPMENT_SOURCE_REGRESSION_VERIFIED
+  runtime:
+    path: celluniverse://scripts/hayes_hierarchy_runtime.py
+    sha256: 32c656844259c9fd9f5cea0730230fa26fc095cb1cd7b23affee407035c63eae
+  binary:
+    path: celluniverse://runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse
+    sha256: 82d8c28684b0331fdfc4e12bb092e4b92d957348b1093f3cc23341b7b27f241c
+  source_config:
+    path: celluniverse://config/Yaml_Cell_Illuminate/Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml
+    sha256: 7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7
+  spacing_xyz:
+  - 1.0
+  - 1.0
+  - 4.0
+  optimization:
+    roi_extent_multiplier: 1.5
+    screen_voxels: 4096
+    step_fractions:
+    - 0.2
+    - 0.08
+    minimum_axis: 0.5
+    search_radius_multiplier: 2.5
+    extra_body_penalty: 0.03
+    motion_weight: 0.01
+    volume_weight: 0.01
+    birth_cost: 0.6
+    disappearance_cost: 1.05
+    unobserved_penalty: 0.15
+  notes:
+  - Native Cell Lumen brightness only; G2 source configuration does not enable ML
+    in this runner.
+  - Whole 3D watershed regions propose one or two bodies; original residual and perturbation
+    score them.
+  - Nearest previous parent supplement preserves distant candidates without forcing
+    ancestry.
+  - Exact assignment excludes simultaneous centers inside other ellipsoids; approximate
+    geometry, not a biological mask.
+  - Pos1 f1-15 is development data. This version is not a generalization or exact
+    shape accuracy claim.
+  - Every watershed saddle level offers larger connected native candidate unions;
+    ties are simultaneous. No ellipsoid containment ownership closure.
+  - Fresh native detection and this repository entry matched 361 known observations
+    on Pos1 f1-26 without missing or extra under all three center criteria.
+    Complete geometry, ownership and lineage matched the sealed development experiment.
+  - GT f16 to f17 division may be omitted per user. Shape accuracy and Pos0-8 generalization
+    remain unverified.
+  tracking_helpers:
+    __init__.py:
+      path: celluniverse://scripts/hayes_tracking/__init__.py
+      sha256: 54d9ff0b310890721f0548eee4bdb74851a348868f5df05066fa69ce552505d3
+    assignment.py:
+      path: celluniverse://scripts/hayes_tracking/assignment.py
+      sha256: 5c1c84ba852e94bf4dd16eafedd8ecf328280ad356c70f36aac2529d3c5b1aa5
+    proposals.py:
+      path: celluniverse://scripts/hayes_tracking/proposals.py
+      sha256: 1120b77971aa3f36f5454357d487debafbc0a1884fa3b60c4fc95d00b5592c50
+    regions.py:
+      path: celluniverse://scripts/hayes_tracking/regions.py
+      sha256: 27702000af3ac72c20005eb66ba89312ac82e27f63ecd31e7aa191812e1184e1
+    hierarchy.py:
+      path: celluniverse://scripts/hayes_tracking/hierarchy.py
+      sha256: db9cea7afd0228cea34b309d803bb26427bcd996b34873a58a4b7d6ee06cb035

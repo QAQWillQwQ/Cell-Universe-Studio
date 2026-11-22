@@ -1,0 +1,81 @@
+{
+  "schema": "volume_review_policy_calibration_v1",
+  "status": "empirically_calibrated_review_triggers_not_full_pipeline_validation",
+  "thresholds": {
+    "peer_large": 3.5,
+    "peer_small": 0.1,
+    "growth_large": 2.5,
+    "growth_small": 0.25
+  },
+  "strict_comparison": true,
+  "peer_reference": "np.median(V), arithmetic mean of middle two for even N; candidate included",
+  "growth_reference": "Same identity observed single-body continuation to adjacent frame; exclude divisions and unobserved propagation",
+  "quantile_basis": [
+    {
+      "pool": "row_unflagged",
+      "records": 3389,
+      "peer_q025": 0.11316365610697718,
+      "peer_q975": 3.2425204148836952,
+      "continuations": 3165,
+      "growth_q01": 0.34194214752445073,
+      "growth_q99": 2.318983237542195
+    },
+    {
+      "pool": "identity_unflagged",
+      "records": 3313,
+      "peer_q025": 0.16160237794171486,
+      "peer_q975": 3.2122138731895435,
+      "continuations": 3097,
+      "growth_q01": 0.34047321419042764,
+      "growth_q99": 2.3201142366049017
+    }
+  ],
+  "analysis_source": {
+    "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261118/volume_calibration/review_calibration_receipt.json",
+    "sha256": "9eefebcdff83ec4b5bea5ef6595b9f5dd5c98e209f70de876ee16d00c1a8a978"
+  },
+  "counterexample_source": {
+    "path": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/goal_20261118/volume_calibration/focused_volume_comparison.json",
+    "sha256": "ae20fc1c587d068b4d3f2332768735dae711b87ad611d107ee924ed345784b6f"
+  },
+  "GT_bindings": [
+    {
+      "dataset": "Pos3",
+      "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos3/🎞️f1~91✅pos3_Lineage_11182026.1732.csv",
+      "sha256": "07d3caf496a575a7ce0dce2526e25bd4310e6c2a95a64c473d63fb219f0d8be6",
+      "verified_frame_range": [
+        1,
+        91
+      ]
+    },
+    {
+      "dataset": "Pos7",
+      "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos7/🎞️f1~60✅pos7_Lineage_11182026.1844.csv",
+      "sha256": "018926d346074afdf0208d891978ce66a7b05e3fcdad8127027a3f0265423c90",
+      "verified_frame_range": [
+        1,
+        60
+      ]
+    },
+    {
+      "dataset": "Pos8",
+      "path": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos8/Pos8_f1_80_GTthrough25_F8Continuations_20261118.2051.csv",
+      "sha256": "ce5615029b3c48ff9bf10bd8fe4ef1b9a07c4e4f7af2b2c18bf53b7f0d98cad9",
+      "verified_frame_range": [
+        1,
+        25
+      ]
+    }
+  ],
+  "runtime_does_not_read_GT": true,
+  "review_only": true,
+  "safety": "Alarm never alone authorizes division, deletion, abnormal classification or identity termination. Completed image and history review is required; unresolved evidence stays explicit.",
+  "independent_validation": false,
+  "reuse_disclosure": "GT used to choose review thresholds is the same development GT later used for acceptance. No independent test performance claim.",
+  "sample_handling": "Analysis retains N<=2 separately. Runtime must explicitly log insufficient peer support; historical review remains available.",
+  "artifacts_verified_visually": [
+    "GT_volume_ratios.png",
+    "GT_continuation_volume_changes.png",
+    "GT_vs_old_overcontainment_examples.png"
+  ]
+}

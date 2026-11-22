@@ -37,6 +37,26 @@ class LocalBuildTests(unittest.TestCase):
                     "sha256": hashlib.sha256(new_content).hexdigest()}}
         return source, previous, staging, expected
 
+    def test_retired_archive_preserves_full_pipeline_source_and_pinned_native(self):
+        import plistlib
+        import zipfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bundle = root / 'old.app'
+            contents = bundle / 'Contents'
+            payload = contents / 'Resources/app/algorithms/FullPipeline/engine'
+            (payload / 'src').mkdir(parents=True)
+            (payload / 'src/CellLumen.cpp').write_bytes(b'unique prior C++ implementation')
+            (payload / 'native').write_bytes(b'pinned prior native bytes')
+            (contents / 'Resources/local_runtime.json').write_text('{}')
+            (contents / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable': 'Studio'}))
+            archive = root / 'previous.zip'
+            builder.preserve_old(bundle, archive)
+            with zipfile.ZipFile(archive) as saved:
+                prefix = 'resources/Contents/Resources/app/algorithms/FullPipeline/engine/'
+                self.assertEqual(saved.read(prefix + 'src/CellLumen.cpp'), b'unique prior C++ implementation')
+                self.assertEqual(saved.read(prefix + 'native'), b'pinned prior native bytes')
+
     def test_unchanged_bundle_file_uses_clone_and_stays_independent(self):
         with tempfile.TemporaryDirectory() as temp:
             source, previous, staging, expected = self._staging_fixture(

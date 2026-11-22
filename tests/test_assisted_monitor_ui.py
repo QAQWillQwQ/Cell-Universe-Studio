@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('CELL_GENESIS_USE_TMP_NAPARI_DIRS', '1')
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 from celluniverse_napari_app.diagnostics.algorithm_monitor import AlgorithmMonitor
 from celluniverse_napari_app.diagnostics.assisted_monitor_panel import AssistedRunPanel, RecordedLineageView
 from celluniverse_napari_app.core.models import CellRecord
@@ -51,6 +51,65 @@ class AssistedMonitorTests(unittest.TestCase):
         self.assertEqual((results[0]['start'], results[0]['end']), (91, 95))
         panel.mode.setCurrentIndex(1); panel._start()
         self.assertEqual(results[1]['mode'], 'automatic')
+
+    def test_csv_drop_on_nested_sync_child_starts_once_with_preview(self):
+        import hashlib
+        from types import SimpleNamespace
+        source = self.root/'seed.csv'; source.write_text('saved prefix')
+        selection = SimpleNamespace(paths=(source,), source_hashes={source: hashlib.sha256(source.read_bytes()).hexdigest()})
+        config = dict(dataset='Pos0', start=30, end=149, input_dir=str(self.root),
+                      output_root=str(self.root/'new'), reviewed_csv=str(source),
+                      engine_yaml='/engine.yaml', mode='assisted')
+        region = self.monitor.continuation_drop.region
+        child = QtWidgets.QWidget(region); child.setAcceptDrops(True)
+        mime = QtCore.QMimeData(); mime.setUrls([QtCore.QUrl.fromLocalFile(str(source))])
+        with patch('celluniverse_napari_app.runtime.assisted_csv_start.resolve_continuation', return_value=(selection, (), config)), \
+             patch.object(self.monitor, '_queue_assisted_preview') as preview:
+            enter = QtGui.QDragEnterEvent(QtCore.QPoint(1,1), QtCore.Qt.CopyAction, mime, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+            self.app.sendEvent(child, enter)
+            self.assertTrue(enter.isAccepted())
+            drop = QtGui.QDropEvent(QtCore.QPointF(1,1), QtCore.Qt.CopyAction, mime, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+            self.app.sendEvent(child, drop)
+            timer = QtCore.QElapsedTimer(); timer.start()
+            while self.monitor._continuation_task is not None and timer.elapsed() < 5000:
+                self.app.processEvents(); QtCore.QThread.msleep(5)
+            self.assertIsNone(self.monitor._continuation_task)
+            self.monitor.assisted_controller.start.assert_called_once_with(config)
+            preview.assert_called_once_with(str(source), 30)
+            self.assertEqual(self.monitor.assisted_panel.dataset.text(), 'Pos0')
+            self.assertEqual(self.monitor.assisted_panel.end_frame.value(), 149)
+
+    def test_start_previews_csv_even_before_engine_result(self):
+        config = dict(reviewed_csv='/seed.csv', input_dir='/images', start=30)
+        events = []
+        with patch.object(self.monitor, '_queue_assisted_preview', side_effect=lambda *a: events.append('preview')), \
+             patch.object(self.monitor.assisted_controller, 'start', side_effect=lambda *a: events.append('start')):
+            self.monitor._start_assisted(config)
+        self.assertEqual(events, ['preview', 'start'])
+
+    def test_drop_during_run_does_not_replace_inputs(self):
+        with patch.object(self.monitor, 'is_algorithm_busy', return_value=True), \
+             patch.object(self.monitor, '_show_alert') as alert:
+            self.monitor._drop_continuation('/seed.csv')
+        alert.assert_called_once(); self.monitor.assisted_controller.start.assert_not_called()
+
+    def test_unsaved_review_guard_cancels_csv_drop(self):
+        with patch.object(self.monitor.live_views, 'prepare_for_snapshot_change', return_value=False):
+            self.monitor._drop_continuation('/seed.csv')
+        self.assertIsNone(self.monitor._continuation_task)
+        self.monitor.assisted_controller.start.assert_not_called()
+
+    def test_missing_dataset_never_starts_and_can_retry(self):
+        panel = self.monitor.assisted_panel; calls = []
+        panel.start_requested.connect(calls.append)
+        panel.engine_yaml.setText('/engine.yaml'); panel.input_dir.setText('/Pos0')
+        panel.output_root.setText(str(self.root)); panel.dataset.clear()
+        with patch.object(QtWidgets.QMessageBox, 'warning') as warning:
+            panel._start()
+        self.assertEqual(calls, [])
+        self.assertIn('Dataset name', warning.call_args.args[2])
+        panel.dataset.setText('Pos0'); panel._start()
+        self.assertEqual(calls[0]['dataset'], 'Pos0')
 
     def test_invalid_range_never_starts(self):
         panel = self.monitor.assisted_panel; calls = []

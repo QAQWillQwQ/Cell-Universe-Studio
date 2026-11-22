@@ -1,0 +1,22 @@
+{
+  "schema": "selection_relation_endpoint_v1",
+  "checkpoint_sha256": "3258c35b6b89acd3447f65e3817d512bf06e491857dc4fbbb317f5a49b6aacd0",
+  "epoch": 300,
+  "epoch_meaning": "last_relation_stage_additional_epochs",
+  "checkpoint_contract": "selection_then_relation_additional_v1",
+  "training_schedule": [
+    {
+      "stage": "selection_head",
+      "additional_epochs": 300
+    },
+    {
+      "stage": "relation_heads",
+      "additional_epochs": 300
+    }
+  ],
+  "protocol_sha256": "2cff9656e4569231f4ceb261b67fbbbed5130835cbf2f449691dd12a13f773ba",
+  "parent_checkpoint_sha256": "bc7779e8abe750d82140ca6e41b0dd4ec41048d9c71bdd22e2a35d95ecbd4124",
+  "full_epochs": null,
+  "last_stage_epochs": 300,
+  "description": "Clean300 parent, selection head +300, then relation heads +300. Distinct stages, not full900 epochs."
+}

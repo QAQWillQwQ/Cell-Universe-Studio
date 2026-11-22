@@ -8,6 +8,8 @@ See [setup and platform status](../STANDALONE.md) before building.
 
 | What you want to change or inspect | Location |
 | --- | --- |
+| Complete Algorithm Monitor workflow, all review stages and session control | [`FullPipeline/README.md`](FullPipeline/README.md) |
+| Complete algorithm file responsibilities and source hashes | [`FullPipeline/FILE_MAP.md`](FullPipeline/FILE_MAP.md), [`FullPipeline/SOURCE_IMPORT.json`](FullPipeline/SOURCE_IMPORT.json) |
 | Cell Lumen 3D segmentation implementation | `CellLumen/src/` and `CellLumen/includes/` |
 | Published algorithm parameter presets | `CellLumen/config/Yaml_Cell_Illuminate/` |
 | G2 inference code, normalization and checkpoint | `CellLumen/runtime/cell_lumen_g2_expanded108_s300r300/` |

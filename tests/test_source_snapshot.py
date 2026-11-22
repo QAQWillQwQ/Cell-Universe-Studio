@@ -82,6 +82,47 @@ class SourceSnapshotTests(unittest.TestCase):
         (self.package / "._feature.py").write_text("ignored")
         self.assertEqual(len(snapshot.capture(self.root)["files"]), 3)
 
+    def test_full_pipeline_payload_is_tracked_and_must_be_byte_identical(self):
+        import shutil
+        source = self.root / 'algorithms/FullPipeline/engine/scripts'
+        source.mkdir(parents=True)
+        (source / 'assisted_pipeline.py').write_text('version = 1')
+        (source.parent / 'native').write_bytes(b'pinned native bytes')
+        ignored = self.root / 'algorithms/CellLumen'
+        ignored.mkdir()
+        (ignored / 'separate_resource').write_text('existing independent inventory')
+        record = snapshot.capture(self.root)
+        self.assertIn('algorithms/FullPipeline/engine/native', record['files'])
+        self.assertNotIn('algorithms/CellLumen/separate_resource', record['files'])
+        copied = self.root / 'copied'
+        shutil.copytree(source.parent.parent, copied)
+        self.assertTrue(snapshot.verify_resource_copy(record, 'algorithms/FullPipeline', copied)['byte_identical'])
+        (copied / 'engine/native').write_bytes(b'changed native bytes')
+        with self.assertRaisesRegex(ValueError, 'differs from source'):
+            snapshot.verify_resource_copy(record, 'algorithms/FullPipeline', copied)
+        (source / 'assisted_pipeline.py').write_text('version = 2')
+        with self.assertRaisesRegex(ValueError, 'changed during build'):
+            snapshot.verify_unchanged(self.root, record)
+
+    def test_pipeline_reader_sources_preserve_layout_and_skip_caches(self):
+        cache = self.package / '__pycache__'
+        cache.mkdir()
+        (cache / 'skip.py').write_text('not source')
+        (self.package / '._feature.py').write_text('metadata')
+        (self.package / 'large_image.png').write_bytes(b'not Python')
+        sources = dict(snapshot.pipeline_reader_sources(self.root))
+        self.assertEqual(set(sources), {self.module, self.package / '__init__.py'})
+        self.assertEqual(sources[self.module], Path('pipeline_studio_source/celluniverse_napari_app'))
+        copied = self.root / 'reader_copy'
+        for source, destination in sources.items():
+            target = copied / destination.relative_to('pipeline_studio_source') / source.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
+        record = snapshot.capture(self.root)
+        subset = {'files': {name: digest for name, digest in record['files'].items()
+                            if name.startswith('src/celluniverse_napari_app/') and name.endswith('.py')}}
+        self.assertTrue(snapshot.verify_resource_copy(subset, 'src', copied)['byte_identical'])
+
     def test_source_symlinks_cannot_claim_external_inputs(self):
         external = self.root.parent / (self.root.name + "-external.py")
         external.write_text("external = True\n", encoding="utf-8")

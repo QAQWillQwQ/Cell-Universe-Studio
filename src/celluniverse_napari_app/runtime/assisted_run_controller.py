@@ -18,12 +18,10 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets, sip
 
-from . import paths
+from .full_pipeline_engine import ENGINE_SCRIPT, ENGINE_PROFILE, resolve_engine_root, runtime_python, studio_source_root
 from .assisted_timing import AssistedTimingReader
 from .._locations import STUDIO_ROOT
 
-ENGINE_SCRIPT = "scripts/assisted_pipeline.py"
-ENGINE_PROFILE = "config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml"
 EXPERIMENTS = Path("/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬")
 BUSY_STATES = frozenset({'running', 'preparing', 'starting', 'approving', 'pause_requested', 'waiting'})
 STAGE_LABELS = {
@@ -77,18 +75,7 @@ def present_status(status: dict) -> dict:
 
 
 def discover_engine_root(engine_yaml: str = "") -> Path:
-    candidates = []
-    explicit = os.environ.get("CELL_GENESIS_PIPELINE_ROOT", "").strip()
-    if explicit:
-        candidates.append(Path(explicit).expanduser())
-    if engine_yaml and not engine_yaml.startswith("celluniverse://"):
-        p = Path(engine_yaml).expanduser().absolute()
-        candidates.extend(parent for parent in p.parents if (parent / ENGINE_SCRIPT).is_file())
-    candidates.extend((paths.cpp_root(), STUDIO_ROOT.parent / "C++", paths.LEGACY_PROJECT_ROOT / "C++"))
-    for root in candidates:
-        if (root / ENGINE_SCRIPT).is_file() and (root / "scripts/run_cell_universe_pipeline.py").is_file():
-            return root.resolve()
-    raise FileNotFoundError("The complete pipeline engine is unavailable. Choose its YAML from the CellUniverse C++ installation. The single frame G2 detector is a different engine.")
+    return resolve_engine_root(engine_yaml)
 
 
 def default_engine_yaml() -> str:
@@ -178,7 +165,7 @@ class AssistedRunController(QtCore.QObject):
                     return
             except (OSError, ValueError):
                 pass
-        self._publish({"state": "error", "stage": "controller", "message": message})
+        self._publish({"state": "error", "stage": "controller", "message": message, "error": message})
         self._alert(dict(kind='error', title='Algorithm needs attention', message=message), 'error:' + message)
 
     def start(self, inputs: dict) -> None:
@@ -204,7 +191,7 @@ class AssistedRunController(QtCore.QObject):
             config['output_root'] = str(output)
             output.mkdir(parents=True, exist_ok=True)
             config.setdefault("delivery_csv", str(output / "result.csv"))
-            config.setdefault("studio_source", str(STUDIO_ROOT / "src"))
+            config.setdefault("studio_source", str(studio_source_root()))
             if not config.get("reviewed_csv"):
                 config.pop("reviewed_csv", None)
             self.session_dir = output
@@ -222,13 +209,7 @@ class AssistedRunController(QtCore.QObject):
             self._error(exc)
 
     def _select_python(self, yaml_path: str) -> None:
-        import yaml
-        path = Path(yaml_path.replace("celluniverse://", str(self._engine) + "/", 1))
-        config = yaml.safe_load(path.read_text(encoding="utf-8"))
-        candidate = str(config.get("python") or sys.executable)
-        if not Path(candidate).is_file():
-            raise FileNotFoundError("The algorithm Python runtime is unavailable: " + candidate)
-        self._python = candidate
+        self._python = runtime_python(self._engine, yaml_path)
 
     def _short_command(self, arguments: list[str], success) -> None:
         if self._command is not None:

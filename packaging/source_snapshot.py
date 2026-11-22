@@ -18,7 +18,7 @@ SCHEMA = "cell_genesis_source_snapshot_v1"
 
 
 def _inputs(root: Path):
-    for directory in ("src", "packaging", "resources", "native"):
+    for directory in ("src", "packaging", "resources", "native", "algorithms/FullPipeline"):
         for path in sorted((root / directory).rglob("*")):
             if (not path.is_file() or any(part in {"__pycache__", ".git", ".DS_Store"}
                                           or part.startswith("._") for part in path.parts)
@@ -58,6 +58,47 @@ def verify_unchanged(root: Path, snapshot: dict) -> dict:
     if differences:
         raise ValueError("Source inputs changed during build: " + ", ".join(differences[:20]))
     return {"checked_files": len(current), "unchanged": True}
+
+
+
+
+def pipeline_reader_sources(root: Path):
+    """Source files needed when CSV validation runs in a separate Python."""
+    source_root = Path(root) / 'src'
+    package_root = source_root / 'celluniverse_napari_app'
+    for path in sorted(package_root.rglob('*.py')):
+        if (not path.is_file() or any(part == '__pycache__' or part.startswith('._')
+                                    for part in path.relative_to(source_root).parts)):
+            continue
+        if not path.resolve().is_relative_to(source_root.resolve()):
+            raise ValueError('Studio Python source points outside checkout: ' + str(path))
+        yield path, Path('pipeline_studio_source') / path.relative_to(source_root).parent
+
+
+def verify_resource_copy(snapshot: dict, prefix: str, destination: Path) -> dict:
+    """Verify an entire algorithm payload, including its exact native bytes."""
+    prefix = prefix.rstrip('/') + '/'
+    expected = {name[len(prefix):]: digest for name, digest in snapshot['files'].items()
+                if name.startswith(prefix)}
+    if not expected:
+        raise ValueError('Algorithm payload was not recorded in build inputs: ' + prefix)
+    destination = Path(destination)
+    actual = {}
+    for path in destination.rglob('*'):
+        if (not path.is_file() or any(part == '__pycache__' or part.startswith('._')
+                                     for part in path.relative_to(destination).parts)
+                or path.name == '.DS_Store' or path.suffix in {'.pyc', '.pyo'}):
+            continue
+        digest = hashlib.sha256()
+        with path.open('rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(block)
+        actual[path.relative_to(destination).as_posix()] = digest.hexdigest()
+    differences = sorted(name for name in expected.keys() | actual.keys()
+                         if expected.get(name) != actual.get(name))
+    if differences:
+        raise ValueError('Packaged full pipeline differs from source: ' + ', '.join(differences[:20]))
+    return {'status': 'passed', 'files': len(expected), 'byte_identical': True}
 
 
 def normalize_code(code: CodeType) -> CodeType:
