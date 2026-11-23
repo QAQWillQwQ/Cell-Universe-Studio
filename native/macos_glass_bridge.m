@@ -104,6 +104,129 @@ static CGSNativeGlassPlane *CGSRegionPlaneForHost(NSView *host) {
 - (BOOL)acceptsFirstResponder { return NO; }
 @end
 
+// StealthWorm's space button, composited inside the native glass content view.
+static void CGSLinkMotion(CALayer *layer, NSString *key, id from, id to,
+                          double duration, BOOL reverse, BOOL enabled) {
+    if (!enabled) { [layer removeAnimationForKey:key]; return; }
+    if ([layer animationForKey:key]) return;
+    CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:key];
+    animation.fromValue = from;
+    animation.toValue = to;
+    animation.duration = duration;
+    animation.autoreverses = reverse;
+    animation.repeatCount = HUGE_VALF;
+    animation.timingFunction = [CAMediaTimingFunction functionWithName:
+        reverse ? kCAMediaTimingFunctionEaseInEaseOut : kCAMediaTimingFunctionLinear];
+    [layer addAnimation:animation forKey:key];
+}
+
+static NSColor *CGSLinkColor(unsigned rgb) {
+    return [NSColor colorWithSRGBRed:(rgb >> 16)/255. green:((rgb >> 8)&255)/255.
+                               blue:(rgb&255)/255. alpha:1.];
+}
+
+static void CGSStyleStarLink(CGSNativeGlassRegion *region, NSGlassEffectView *glass,
+                             BOOL hovered, BOOL pressed, BOOL enabled) API_AVAILABLE(macos(26.0)) {
+    CALayer *face = glass.contentView.layer;
+    CGRect bounds = region.bounds;
+    CGFloat w = CGRectGetWidth(bounds), h = CGRectGetHeight(bounds);
+    if (w < 6 || h < 6) return;
+    BOOL motion = enabled && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    NSColor *pink = CGSLinkColor(0xfe53bb), *purple = CGSLinkColor(0x8f51ea);
+    glass.cornerRadius = h/2.;
+    glass.tintColor = [CGSLinkColor(0x212121) colorWithAlphaComponent:hovered ? .78 : .57];
+    face.cornerRadius = h/2.;
+    face.masksToBounds = YES;
+    BOOL fresh = face.sublayers.count == 0;
+    if (fresh) {
+        for (int i=0; i<2; ++i) {
+            CAGradientLayer *light = [CAGradientLayer layer];
+            light.type = kCAGradientLayerRadial;
+            light.startPoint = CGPointMake(.5,.5);
+            light.endPoint = CGPointMake(1.,1.);
+            [face addSublayer:light];
+        }
+        for (int i=0; i<2; ++i) {
+            CAShapeLayer *stars = [CAShapeLayer layer];
+            stars.fillColor = NSColor.whiteColor.CGColor;
+            [face addSublayer:stars];
+        }
+        CAGradientLayer *rim = [CAGradientLayer layer];
+        rim.mask = [CAShapeLayer layer];
+        [face addSublayer:rim];
+    }
+    NSArray *layers = face.sublayers;
+    if (layers.count != 5) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (int i=0; i<2; ++i) {
+        CAGradientLayer *light = layers[i];
+        NSColor *ink = i && !pressed ? purple : pink;
+        light.colors = @[(id)[ink colorWithAlphaComponent:.63].CGColor,
+                         (id)[ink colorWithAlphaComponent:0].CGColor];
+        light.frame = CGRectMake(w*(i*.36-.08), -h*.28, w*.8, h*1.56);
+        CGSLinkMotion(light, @"transform.scale", @.75, @1., 2., YES, motion);
+        CAShapeLayer *stars = layers[2+i];
+        CGFloat side = ceil(hypot(w,h)/20.)*20.+40.;
+        if (CGRectGetWidth(stars.bounds) != side) {
+            stars.bounds = CGRectMake(0,0,side,side);
+            CGMutablePathRef dots = CGPathCreateMutable();
+            for (int y=0; y<side; y+=20)
+                for (int x=0; x<side; x+=20)
+                    CGPathAddEllipseInRect(dots,NULL,CGRectMake(x+4+i*7,y+3+i*9,1.3,1.3));
+            stars.path = dots; CGPathRelease(dots);
+        }
+        stars.position = CGPointMake(w/2.,h/2.);
+        stars.opacity = (hovered ? .88 : .45)/(i+1);
+        if (i) CGSLinkMotion(stars, @"transform.rotation.z", @0., @(-2*M_PI), 90., NO, motion);
+        else CGSLinkMotion(stars, @"transform.translation.y", @0., @(-20.), 60./108., NO, motion);
+    }
+    CAGradientLayer *rim = layers.lastObject;
+    rim.frame = bounds;
+    rim.colors = pressed ? @[(id)pink.CGColor,(id)pink.CGColor] :
+        @[(id)CGSLinkColor(0xffdb3b).CGColor,(id)pink.CGColor,(id)purple.CGColor,(id)CGSLinkColor(0x0044ff).CGColor];
+    rim.locations = pressed ? nil : @[@.10,@.45,@.67,@.87];
+    rim.startPoint = CGPointMake(-.3,0.);
+    rim.endPoint = CGPointMake(1.,1.);
+    CGSLinkMotion(rim, @"startPoint", [NSValue valueWithPoint:NSMakePoint(-.3,0)],
+                  [NSValue valueWithPoint:NSMakePoint(.7,.7)], 2.5, YES, motion && !pressed);
+    CAShapeLayer *mask = (CAShapeLayer *)rim.mask;
+    CGRect inset = CGRectInset(bounds,2,2);
+    CGPathRef outline = CGPathCreateWithRoundedRect(inset,h/2.-2,h/2.-2,NULL);
+    mask.path = outline; CGPathRelease(outline);
+    mask.fillColor = NSColor.clearColor.CGColor;
+    mask.strokeColor = NSColor.whiteColor.CGColor;
+    mask.lineWidth = 4.;
+    region.label.textColor = NSColor.whiteColor;
+    region.symbol.contentTintColor = NSColor.whiteColor;
+    region.label.wantsLayer = YES;
+    region.label.layer.shadowColor = NSColor.whiteColor.CGColor;
+    region.label.layer.shadowOpacity = .7;
+    region.label.layer.shadowOffset = CGSizeZero;
+    region.label.layer.shadowRadius = 2.;
+    region.layer.shadowColor = pink.CGColor;
+    region.layer.shadowOpacity = enabled ? (hovered ? .58 : .27) : 0.;
+    region.layer.shadowRadius = hovered ? 10. : 6.;
+    face.opacity = enabled ? 1. : .38;
+    // Scale around the center inside the button's fixed layout and hit box.
+    CGFloat scale = hovered && enabled ? 1. : 1./1.1;
+    CATransform3D target = CATransform3DMakeTranslation(w/2.,h/2.,0);
+    target = CATransform3DScale(target,scale,scale,1);
+    target = CATransform3DTranslate(target,-w/2.,-h/2.,0);
+    if (!CATransform3DEqualToTransform(region.layer.sublayerTransform,target)) {
+        if (motion && !fresh) {
+            CABasicAnimation *zoom = [CABasicAnimation animationWithKeyPath:@"sublayerTransform"];
+            zoom.fromValue = [NSValue valueWithCATransform3D:(region.layer.presentationLayer ?: region.layer).sublayerTransform];
+            zoom.toValue = [NSValue valueWithCATransform3D:target];
+            zoom.duration = .5;
+            zoom.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [region.layer addAnimation:zoom forKey:@"linkZoom"];
+        }
+        region.layer.sublayerTransform = target;
+    }
+    [CATransaction commit];
+}
+
 // Glass views are decorative siblings below their Qt host.  AppKit normally
 // includes NSVisualEffectView and its children in hit testing, which can make
 // an OpenGL/Vispy canvas behind a large overlay stop receiving mouse drags.
@@ -950,46 +1073,6 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 NSString *role = config[@"role"] ?: @"control";
                 BOOL syncToolbar = [role isEqualToString:@"sync_toolbar"];
                 BOOL syncButton = [role isEqualToString:@"sync_button"];
-                // Link alone gets compositor animations; the live NSGlassEffectView stays underneath.
-                if (syncButton && [config[@"starLink"] boolValue]) {
-                    CAGradientLayer *rim = nil;
-                    for (CALayer *child in region.layer.sublayers)
-                        if ([child.name isEqualToString:@"starLinkRim"]) rim = (CAGradientLayer *)child;
-                    if (!rim) {
-                        rim = [CAGradientLayer layer]; rim.name = @"starLinkRim";
-                        rim.colors = @[(id)NSColor.systemYellowColor.CGColor, (id)NSColor.systemPinkColor.CGColor,
-                                       (id)NSColor.systemPurpleColor.CGColor, (id)NSColor.systemBlueColor.CGColor];
-                        rim.startPoint = CGPointMake(0,0); rim.endPoint = CGPointMake(1,1);
-                        rim.mask = [CAShapeLayer layer];
-                        [region.layer addSublayer:rim];
-                        for (int i=0; i<12; ++i) {
-                            CALayer *star = [CALayer layer]; star.name = @"starLinkSpark";
-                            star.backgroundColor = NSColor.whiteColor.CGColor;
-                            star.cornerRadius = .7;
-                            star.frame = CGRectMake(7 + (i*23 % 73), 5 + (i*13 % 28), 1.4, 1.4);
-                            star.opacity = .25;
-                            [region.layer insertSublayer:star below:rim];
-                        }
-                    }
-                    rim.frame = region.bounds;
-                    CAShapeLayer *mask = (CAShapeLayer *)rim.mask;
-                    CGPathRef path = CGPathCreateWithRoundedRect(CGRectInset(region.bounds,2,2), height/2-2,height/2-2,NULL);
-                    mask.path = path; CGPathRelease(path);
-                    mask.fillColor = NSColor.clearColor.CGColor;
-                    mask.strokeColor = NSColor.whiteColor.CGColor; mask.lineWidth = pressed ? 3.5 : 2.;
-                    BOOL animate = enabled && !pressed && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-                    if (animate && ![rim animationForKey:@"flow"]) {
-                        CABasicAnimation *flow = [CABasicAnimation animationWithKeyPath:@"startPoint"];
-                        flow.fromValue = [NSValue valueWithPoint:NSMakePoint(0,0)];
-                        flow.toValue = [NSValue valueWithPoint:NSMakePoint(1,0)];
-                        flow.duration = 2.5; flow.autoreverses = YES; flow.repeatCount = HUGE_VALF;
-                        [rim addAnimation:flow forKey:@"flow"];
-                    } else if (!animate) [rim removeAllAnimations];
-                    rim.opacity = enabled ? 1. : .3;
-                    region.layer.shadowColor = NSColor.systemPinkColor.CGColor;
-                    region.layer.shadowOpacity = enabled ? (hovered ? .6 : .28) : 0.;
-                    region.layer.shadowRadius = hovered ? 14. : 8.;
-                }
                 BOOL viewerButton = [role isEqualToString:@"viewer_button"];
                 BOOL syncSplitter = [role isEqualToString:@"sync_splitter"];
                 BOOL syncLabel = [role isEqualToString:@"sync_label"];
@@ -1103,6 +1186,8 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     region.label.frame = NSMakeRect(textX, (height-textHeight)/2.,
                         fmax(0., width-textX-CGSGlassButtonRightPadding()), textHeight);
                 }
+                if (syncButton && [config[@"starLink"] boolValue])
+                    CGSStyleStarLink(region, glass, hovered, pressed, enabled);
                 if ([role isEqualToString:@"config_glow"]) {
                     // Keep the entire light within a padded native region, rather
                     // than casting a shadow outside the clipped button bounds.
