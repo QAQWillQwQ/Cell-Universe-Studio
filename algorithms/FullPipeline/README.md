@@ -12,6 +12,35 @@ require the detector to be rewritten in Python. The non-ML monitored workflow ma
 a separate brightness configuration and disables `neuralController`. Auto Detect's
 ML workflow remains separate and retains its own presets.
 
+## One maintained algorithm (2026-11-21)
+
+The production direction is the complete mixed Python and C++ implementation.
+The separate all-C++ migration remains preserved research code, not a second
+production implementation to keep in sync. Its runnable entry and component tests
+do not establish complete downstream equivalence.
+
+Scientific changes have one editable source: the CellUniverse repository's `C++/`
+scripts, configurations and detector sources. Despite that directory name, the
+complete orchestration is Python. Studio's `engine/` is a generated, versioned
+release copy of that source; update it with `vendor_full_pipeline.py`, not parallel
+manual edits. Studio owns the UI, process adapter and platform packaging. Native
+packaging adaptations must preserve the scientific implementation and are not an
+independent tracking algorithm. An installed release does not read the upstream
+checkout to execute the default Monitor pipeline.
+
+Monitor uses `incremental_full_mixed`: every transition completes all eight
+downstream stages, with accepted history available to temporal evidence. The
+refinement stages operate on that transition. This supports human correction
+without changing accepted frames; it is not a claim of equivalence to historical
+offline batch refinement over a whole sequence. The Pos0 parity receipt compares
+the same incremental workflow before and after bundling.
+
+Language changes are not a release requirement. A future measured optimization
+may replace an individual kernel after scientific validation, without maintaining
+two independent full pipelines. See [Store readiness](../../packaging/STORE_READINESS.md)
+for the remaining distribution work; the current local application is not a
+self-contained Store build.
+
 ## Where to look
 
 | Responsibility | Location |

@@ -21,12 +21,17 @@ def lineage_icon():
 
 def lineage_tracks(grouped):
     from ..annotations.annotation_metadata import is_abnormal_spheroid
+    from ..tracking.manual_lineage import explicitly_abnormal
     tracks = {}
     for frame, cells in sorted(grouped.items()):
         for index, cell in enumerate(cells):
             key = str(cell.source_node_id) if cell.source_node_id else (str(cell.name) if cell.manual_lineage_linked else f'@{frame}:{index}')
             track = tracks.setdefault(key, dict(name=cell.name, records=[], parents=set(), abnormal_records=[], color=None))
             track['records'].append((frame, index))
+            observation = getattr(cell, 'abnormal_observation_id', '')
+            incoming = getattr(cell, 'abnormal_sources', ())
+            if observation or incoming:
+                track.setdefault('abnormal_links', {})[frame, index] = (observation, incoming)
             color = getattr(cell, 'lineage_color_rgb', None)
             if track['color'] is None and isinstance(color, (tuple, list)) and len(color) == 3:
                 try:
@@ -35,7 +40,7 @@ def lineage_tracks(grouped):
                         track['color'] = rgb
                 except (TypeError, ValueError):
                     pass
-            if is_abnormal_spheroid(cell):
+            if is_abnormal_spheroid(cell) or explicitly_abnormal(cell):
                 track['abnormal_records'].append((frame, index))
             if cell.source_parent_id and cell.source_parent_id != key:
                 track['parents'].add(str(cell.source_parent_id))
@@ -591,6 +596,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
                 tuple(self.owner._gallery_csv_sources),
                 tuple((frame, tuple((c.name, c.source_node_id, c.source_parent_id,
                       c.manual_lineage_linked, tuple(getattr(c, 'lineage_color_rgb', None) or ()),
+                      getattr(c, 'abnormal_observation_id', ''), getattr(c, 'abnormal_sources', ()),
                       is_abnormal_spheroid(c), tuple(getattr(c, 'cell_labels', ()) or ()),
                       getattr(c, 'object_category', ''), getattr(c, 'description', ''),
                       getattr(c, 'source_csv_row', -1), getattr(c, 'source_template_csv_row', -1))

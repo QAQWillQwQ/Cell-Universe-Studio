@@ -393,7 +393,17 @@ class SyncedReviewTests(unittest.TestCase):
             window.save()
             self.assertEqual(editor.calls, [('save',)])
             window.link_selected()
-            self.assertEqual(editor.calls[-1], ('link', (0, 0, 1, [0])))
+            self.assertEqual(editor.calls[-1], ('link', (0, (0,), 1, [0])))
+
+    def test_abnormal_sources_can_be_picked_after_the_result(self):
+        window, editor = self.window()
+        for frame, index in ((0, 0), (0, 1), (0, 2), (1, 0)):
+            window.review_cells[frame][index].cell_labels = ('Abnormal Spheroid',)
+        for pick in ((1, 0), (0, 0), (0, 2), (0, 1)):
+            window.select_cell(*pick)
+        self.assertTrue(window.link_button.isEnabled())
+        window.link_selected()
+        self.assertEqual(editor.calls[-1], ('link', (0, (0, 2, 1), 1, [0])))
 
     def test_working_source_stays_separate_and_pair_selection_is_available(self):
         from celluniverse_napari_app.annotations.annotation_metadata import apply_cell_label, PAIR_LABEL

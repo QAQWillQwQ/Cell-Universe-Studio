@@ -20,6 +20,7 @@ from ..runtime.performance_diagnostics import trace_operation, timed_stage, coun
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
+from ..tracking.manual_lineage import explicitly_abnormal
 from ..core.geometry import make_cell_rings
 from ..core.contour_tubes import tube_mesh
 from ..annotations.prediction_audit import audit_reasons, audit_details, style_audit_centers
@@ -63,7 +64,13 @@ def _observation_index(reference, cells):
     return None
 
 
-def _lineage_pick_state(mother, children, item, sequence_indices, *, remove=False):
+def _link_summary(link):
+    if isinstance(link[1], tuple):
+        return f"Abnormal spheroids · {len(link[1])} → {len(link[3])}"
+    return "1 mother · 1 daughter · Continuation" if len(link[3]) == 1 else "1 mother · 2 daughters · Division"
+
+
+def _lineage_pick_state(mother, children, item, sequence_indices, *, remove=False, abnormal=False):
     """Accumulate observations first; assign biological roles by TIFF order.
 
     The existing pair of fields also holds up to two provisional observations
@@ -81,7 +88,7 @@ def _lineage_pick_state(mother, children, item, sequence_indices, *, remove=Fals
             return previous, "already_selected"
         frames = {frame for frame, _ in selected}
         # With an established link, changing its mother retains both daughters.
-        if len(frames) == 2 and item[0] == mother[0]:
+        if not abnormal and len(frames) == 2 and item[0] == mother[0]:
             selected[0] = item
         else:
             selected.append(item)
@@ -95,9 +102,9 @@ def _lineage_pick_state(mother, children, item, sequence_indices, *, remove=Fals
     frames = sorted(by_frame, key=ranks.get)
     if len(frames) > 2 or (len(frames) == 2 and ranks[frames[1]] != ranks[frames[0]] + 1):
         return previous, "nonadjacent_frames"
-    if len(frames) == 1 and len(selected) > 2:
+    if not abnormal and len(frames) == 1 and len(selected) > 2:
         return previous, "too_many_provisional_picks"
-    if len(frames) == 2:
+    if not abnormal and len(frames) == 2:
         if len(by_frame[frames[0]]) != 1:
             return previous, "multiple_mothers"
         if len(by_frame[frames[1]]) > 2:
@@ -1379,7 +1386,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.move_mode.toggled.connect(self._set_center_drag)
         self.link_button = ReviewGlassButton("Link", "link", accent="#80eadb")
         self.link_button.setProperty("starLink", True)
-        self.link_button.setToolTip("Link selected cells (L)")
+        self.link_button.setToolTip("Link selected cells (L). For labelled abnormal spheroids, link each selected source to each selected result in the next frame.")
         self.link_button.clicked.connect(self.link_selected)
         self.link_button.setEnabled(False)
         toolbar.addWidget(self.link_button)
@@ -2233,16 +2240,18 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self.annotation_selection.append(item)
             count = len(self.annotation_selection)
             link = self._selected_link()
-            message = (f"1 mother · {len(link[3])} " + ("daughter" if len(link[3]) == 1 else "daughters")
-                       if link is not None else f"{count} selected" if count else "No selection")
+            message = _link_summary(link) if link else f"{count} selected" if count else "No selection"
             audit = audit_reasons(cells[index])
             self.status.setText(message + (" · Needs review" if audit else ""))
             record_result("annotation_toggled", True)
             self.refresh_selection()
             return
         item = (frame, index)
+        picks = self.selected_objects() + [item]
+        abnormal = all(0 <= i < len(self.review_cells.get(f, [])) and explicitly_abnormal(self.review_cells[f][i])
+                       for f, i in picks)
         after, reason = _lineage_pick_state(self.mother, self.children, item,
-                                           self.sequence_indices, remove=remove)
+                                           self.sequence_indices, remove=remove, abnormal=abnormal)
         rejected = {
             "frame_unavailable": "Frame unavailable",
             "nonadjacent_frames": "Adjacent frames required",
@@ -2264,9 +2273,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._selection_history = self._selection_history[-30:]
         link = self._selected_link()
         if link is not None:
-            children = link[3]
-            message = ("1 mother · 1 daughter · Continuation" if len(children) == 1 else
-                       "1 mother · 2 daughters · Division")
+            message = _link_summary(link)
         elif self.mother is not None:
             count = 1 + len(self.children)
             message = f"{count} selected · Frame {self._frame_numbers_by_index[self.mother[0]]}"
@@ -2282,6 +2289,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if link is None:
             return ["Selected" for _ in indices]
         mother_frame, mother_index, child_frame, children = link
+        if isinstance(mother_index, tuple):
+            return ["Source" if frame == mother_frame and index in mother_index else
+                    "Result" if frame == child_frame and index in children else "Selected" for index in indices]
         mother = (mother_frame, mother_index)
         children = [(child_frame, index) for index in children]
         return ["Mother" if (frame, index) == mother else
@@ -2294,7 +2304,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
     def _selected_link(self):
         """Derive the same valid link for either selection mode, without mutation."""
         selected = self.selected_objects()
-        if len(selected) not in (2, 3) or len(set(selected)) != len(selected):
+        if len(selected) < 2 or len(set(selected)) != len(selected):
             return None
         by_frame = {}
         for frame, index in selected:
@@ -2304,7 +2314,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if len(by_frame) != 2:
             return None
         first, second = sorted(by_frame, key=self.sequence_indices.index)
-        if len(by_frame[first]) != 1 or self.sequence_indices.index(second) != self.sequence_indices.index(first) + 1:
+        if self.sequence_indices.index(second) != self.sequence_indices.index(first) + 1:
+            return None
+        labelled = [explicitly_abnormal(self.review_cells[f][i]) for f, i in selected]
+        if all(labelled):
+            return first, tuple(by_frame[first]), second, by_frame[second]
+        if any(labelled) or len(by_frame[first]) != 1 or len(by_frame[second]) > 2:
             return None
         return first, by_frame[first][0], second, by_frame[second]
 
@@ -2466,7 +2481,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 return
             if self._selection_history:
                 self.mother, self.children = self._selection_history.pop()
-                self.link_button.setEnabled(bool(self.children))
+                self.link_button.setEnabled(self._selected_link() is not None)
                 self.status.setText("Selection undone")
                 self.refresh_selection()
                 return
@@ -2523,7 +2538,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if not self._algorithm_action_allowed():
             return
         candidate = self._selected_link() if self._editor_matches() else None
-        if candidate is None or len(candidate[3]) != 2:
+        if candidate is None or isinstance(candidate[1], tuple) or len(candidate[3]) != 2:
             self.status.setText("One mother and two daughters required")
             return
         answer = QtWidgets.QMessageBox.question(self, "Move division one frame earlier?",
@@ -2551,6 +2566,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return
         selected = self.selected_objects()
         candidate = self._selected_link()
+        if candidate is not None and isinstance(candidate[1], tuple):
+            self.status.setText("Select one result to detach its incoming links")
+            return
         target = candidate[:2] if candidate is not None else selected[0] if len(selected) == 1 else None
         if target is None:
             self.status.setText("Select one branch")

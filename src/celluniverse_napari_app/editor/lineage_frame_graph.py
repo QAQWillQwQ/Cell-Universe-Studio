@@ -20,6 +20,9 @@ def build_frame_graph(tracks, children, frame_numbers):
     numbers = [integer_index(number) for number in frame_numbers]
     nodes, edges, gaps, issues = {}, [], [], []
     by_track = {}
+    abnormal_ids = defaultdict(list)
+    incoming = {}
+    connected = set()
     for i, (before, after) in enumerate(zip(numbers, numbers[1:])):
         if after <= before:
             issues.append(f'Frame order is not increasing at sequence indices {i} and {i + 1}: {before} → {after}.')
@@ -40,6 +43,11 @@ def build_frame_graph(tracks, children, frame_numbers):
             nodes[key] = dict(track_key=track_key, frame_index=frame, row_index=row,
                               frame_number=numbers[frame], abnormal=(frame, row) in abnormal,
                               ambiguous=False)
+            observation, sources = track.get('abnormal_links', {}).get((frame, row), ('', ()))
+            if observation:
+                abnormal_ids[(numbers[frame], observation)].append(key)
+            if sources:
+                incoming[key] = sources
             groups[frame].append(key)
             by_number[numbers[frame]].append(key)
         by_track[track_key] = groups
@@ -50,6 +58,10 @@ def build_frame_graph(tracks, children, frame_numbers):
                     nodes[key]['ambiguous'] = True
 
     def connect(source, target, relation):
+        if (source, target) in connected:
+            return
+        if target in incoming and relation != 'abnormal':
+            return
         if nodes[source]['ambiguous'] or nodes[target]['ambiguous']:
             return
         first, last = nodes[source]['frame_number'], nodes[target]['frame_number']
@@ -58,9 +70,19 @@ def build_frame_graph(tracks, children, frame_numbers):
             return
         edge = dict(source=source, target=target, kind=relation if last == first + 1 else 'gap',
                     relation=relation, missing_frames=tuple(range(first + 1, last)))
+        connected.add((source, target))
         edges.append(edge)
         if edge['kind'] == 'gap':
             gaps.append(edge)
+
+    for target, sources in incoming.items():
+        number = nodes[target]['frame_number']
+        for observation in sources:
+            matches = abnormal_ids.get((number - 1, observation), ())
+            if len(matches) != 1:
+                issues.append(f'{target[0]}: abnormal source in frame {number - 1} is missing or ambiguous.')
+            elif nodes[target]['abnormal'] and nodes[matches[0]]['abnormal']:
+                connect(matches[0], target, 'abnormal')
 
     for track_key, groups in by_track.items():
         frames = sorted(groups)

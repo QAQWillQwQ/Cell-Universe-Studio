@@ -27,6 +27,12 @@ class Cell:
 
 
 class ManualLineageTests(unittest.TestCase):
+    def test_abnormal_links_require_explicit_labels_on_all_picks(self):
+        labelled = Cell("light", cell_labels=("Abnormal Spheroid",))
+        cells = {0: [labelled, Cell("ordinary")], 1: [Cell("result", cell_labels=labelled.cell_labels)]}
+        self.assertUnchangedOnError(cells, 0, (0, 1), 1, [0])
+        self.assertUnchangedOnError(cells, 0, 1, 1, [0])
+
     def test_abnormal_history_can_return_to_parent_without_rewriting_records(self):
         cells = {8: [Cell("A")],
                  9: [Cell("A0", source_parent_id="A"), Cell("A1", source_parent_id="A")],

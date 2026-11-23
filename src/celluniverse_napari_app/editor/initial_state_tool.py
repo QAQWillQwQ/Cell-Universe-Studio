@@ -73,6 +73,7 @@ from ..runtime.file_dialog_history import (
 )
 from ..tracking.lineage import lineage_parent, lineage_root
 from ..annotations.prediction_audit import audit_reasons, audit_details, style_audit_centers, sync_audit_overlay
+from ..tracking.manual_lineage import parse_abnormal_sources
 from ..annotations.annotation_metadata import (parse_cell_labels, cell_labels_json, apply_cell_label,
     populate_cell_label_menu, PAIR_LABEL, sync_abnormal_markers)
 from ..diagnostics.diagnostic_dialog import DiagnosticLabelDialog
@@ -3159,6 +3160,8 @@ class ManualCell:
     description: str = ""
     cell_labels: tuple[str, ...] = ()
     label_pair_id: str = ""
+    abnormal_observation_id: str = ""
+    abnormal_sources: tuple[str, ...] = ()
 
     @property
     def cell_type(self) -> str:
@@ -3773,6 +3776,8 @@ def result_cells_from_csv_for_sequence(
                         object_category=_csv_alias_value(row, ("objectCategory", "object_category", "annotationCategory")),
                         description=_csv_alias_value(row, ("description", "objectDescription")),
                         cell_labels=parse_cell_labels(_csv_alias_value(row, ("cellLabels", "cell_labels"))),
+                        abnormal_observation_id=_csv_alias_value(row, ("abnormalObservationId",)),
+                        abnormal_sources=parse_abnormal_sources(_csv_alias_value(row, ("abnormalSources",))),
                         label_pair_id=_csv_alias_value(row, ("labelPairId", "label_pair_id")),
                     ),
                 )
@@ -7537,6 +7542,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             object_category=str(row.get("object_category", "")),
             description=str(row.get("description", "")),
             cell_labels=parse_cell_labels(row.get("cell_labels", ())),
+            abnormal_observation_id=str(row.get("abnormal_observation_id", "")),
+            abnormal_sources=parse_abnormal_sources(row.get("abnormal_sources")),
             label_pair_id=str(row.get("label_pair_id", "")),
         )
 
@@ -9700,7 +9707,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         sequence = {positions[index]: cells for index, cells in self._review_cells_by_index().items() if index in positions}
         return order, positions, sequence
 
-    def synced_review_link(self, mother_frame: int, mother_index: int, child_frame: int, child_indices: list[int], *, replace_existing: bool = False):
+    def synced_review_link(self, mother_frame: int, mother_index: int | tuple[int, ...], child_frame: int, child_indices: list[int], *, replace_existing: bool = False):
         if not self._algorithm_edit_allowed(child_frame):
             raise ValueError("This frame is read only while the algorithm owns it.")
         from ..tracking.manual_lineage import link_cells, replace_link_cells
@@ -15302,6 +15309,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         object_category=_csv_alias_value(row, ("objectCategory", "object_category", "annotationCategory")),
                         description=_csv_alias_value(row, ("description", "objectDescription")),
                         cell_labels=parse_cell_labels(_csv_alias_value(row, ("cellLabels", "cell_labels"))),
+                        abnormal_observation_id=_csv_alias_value(row, ("abnormalObservationId",)),
+                        abnormal_sources=parse_abnormal_sources(_csv_alias_value(row, ("abnormalSources",))),
                         label_pair_id=_csv_alias_value(row, ("labelPairId", "label_pair_id")),
                     )
                 )
@@ -22438,7 +22447,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             cell.object_category,
             cell.description,
             cell.cell_labels,
-            cell.label_pair_id,
+            cell.label_pair_id, cell.abnormal_observation_id, cell.abnormal_sources,
         )
 
     @staticmethod
@@ -22855,6 +22864,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             (("objectCategory", "object_category", "annotationCategory"), cell.object_category),
             (("description", "objectDescription"), cell.description),
             (("cellLabels", "cell_labels"), cell_labels_json(cell)),
+            (("abnormalObservationId",), cell.abnormal_observation_id),
+            (("abnormalSources",), json.dumps(cell.abnormal_sources) if cell.abnormal_sources else ""),
             (("labelPairId", "label_pair_id"), cell.label_pair_id),
         ):
             for alias in aliases:
@@ -22911,6 +22922,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             result.append("description")
         if "celllabels" not in normalized:
             result.append("cellLabels")
+        for field in ("abnormalObservationId", "abnormalSources"):
+            if field.lower() not in normalized:
+                result.append(field)
         if "labelpairid" not in normalized:
             result.append("labelPairId")
         if "lineagecolormode" not in normalized:
@@ -24138,7 +24152,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "objectCategory",
             "description",
             "cellLabels",
-            "labelPairId",
+            "labelPairId", "abnormalObservationId", "abnormalSources",
             "isTrash",
             "theta_x",
             "theta_y",
@@ -24177,6 +24191,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "description": cell.description,
                     "cellLabels": cell_labels_json(cell),
                     "labelPairId": cell.label_pair_id,
+                    "abnormalObservationId": cell.abnormal_observation_id,
+                    "abnormalSources": json.dumps(cell.abnormal_sources) if cell.abnormal_sources else "",
                     "isTrash": "0",
                     "theta_x": f"{cell.theta_x:.6f}",
                     "theta_y": f"{cell.theta_y:.6f}",

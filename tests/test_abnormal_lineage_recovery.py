@@ -22,6 +22,34 @@ class AbnormalRecoveryTests(unittest.TestCase):
         cell = InitialStateBuilder._manual_cell_from_recovery_row({'a': 0, 'b': -1, 'c': float('nan')})
         self.assertEqual((cell.a, cell.b, cell.c), (13., 13., 8.))
 
+    def test_three_merge_then_three_outputs_survive_save_reload_and_undo(self):
+        from celluniverse_napari_app.editor.lineage_tree import lineage_tracks
+        from celluniverse_napari_app.editor.lineage_frame_graph import build_frame_graph
+        rows = [fixtures.SyncedLineageSaveTests.row(f, j, cellLabels='["Abnormal Spheroid"]')
+                for f, count in ((1, 3), (2, 1), (3, 3)) for j in range(1, count + 1)]
+        e = self.editor
+        e.load_gallery_result_cells_csv(self.write('light-bodies.csv', rows))
+        e.synced_review_link(0, (0, 1, 2), 1, [0])
+        self.assertFalse(e.synced_review_link(0, (2, 1, 0), 1, [0]).changed)
+        e.synced_review_link(1, 0, 2, [0, 1, 2])
+        payload = e._initializer_recovery_payload()
+        recovered = [e._manual_cell_from_recovery_row(row) for row in payload["cells"]]
+        self.assertEqual([(c.abnormal_sources, c.abnormal_observation_id) for c in recovered],
+                         [(c.abnormal_sources, c.abnormal_observation_id) for c in e.cells])
+        target = self.root / 'connections.csv'
+        e.export_merged_lineage_csv(target, adopt=False)
+        grouped = {}
+        for frame, cell in result_cells_from_csv_for_sequence(target, e.volume_paths, e.z_display_scale()):
+            grouped.setdefault(frame, []).append(cell)
+        tracks, children, _ = lineage_tracks(grouped)
+        graph = build_frame_graph(tracks, children, [1, 2, 3, 4])
+        self.assertEqual(graph['issues'], [])
+        self.assertEqual({(e['source'][1:], e['target'][1:]) for e in graph['edges']},
+                         {((0, i), (1, 0)) for i in range(3)} | {((1, 0), (2, i)) for i in range(3)})
+        e.undo_synced_review_link()
+        self.assertEqual(len(e._sequence_editable_cells_by_index[1][0].abnormal_sources), 3)
+        self.assertFalse(any(c.abnormal_sources for c in e._sequence_editable_cells_by_index[2]))
+
     def prepare_split(self):
         rows = []
         for frame, names in ((1, ('A',)), (2, ('A0', 'A1')), (3, ('A0', 'A1')), (4, ('A0', 'A1'))):

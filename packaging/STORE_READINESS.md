@@ -61,6 +61,32 @@ in force.
 
 ## Evidence gates
 
+### Complete algorithm audit, 2026-11-21
+
+The Monitor's default complete algorithm is now included under the application's
+`algorithms/FullPipeline/engine`; it does not discover a sibling source checkout.
+This completes source ownership, not standalone distribution. The installed local
+launcher and main profile still use the T9 Python environment (with Anaconda
+dependencies), the pinned detector links Homebrew OpenCV, and Auto Detect still
+uses local algorithm resources. FullPipeline data in `studio.spec` alone does not
+provide an independently runnable Python worker in a frozen application.
+
+Keep the same mixed scientific algorithm for release. Embed the interpreter,
+Python dependencies, native helpers, models and relative native library bindings
+inside the signed bundle. Replace fixed T9 output rules with authorized data
+locations, implement persistent access for input and output directories, and
+validate helper sandbox permissions. The Store execution entry must use signed
+bundled code; retain code snapshots as audit evidence without executing arbitrary
+external research overrides. Background work after app closure requires explicit
+user consent. Check Qt and other dependency redistribution licenses.
+
+Acceptance must run TIFF to CSV on a Mac without this repository, T9 runtime,
+Anaconda or Homebrew, including external data access, pause and resume. No such
+clean-machine or Store acceptance is claimed by the current local build.
+Apple documents embedding language runtimes (including Python) and sandboxed
+command-line tools; choosing one programming language is not an alternative to
+these packaging requirements.
+
 Codec compatibility and native codecs must pass actual decode tests in the
 finished app, not only Python imports. Run `scripts/package_studio.py` with
 `--dataset-cases` and compare decoded pixels, labels, centers and GEFF nodes
@@ -77,6 +103,8 @@ enable sandboxing, change business terms, or claim licenses were approved.
 - Apple review rules (2.1, 2.4.5, 2.5, 5.1, 5.2): https://developer.apple.com/app-store/review/guidelines/
 - Apple review process and timing: https://developer.apple.com/distribute/app-review/
 - Apple Sandbox: https://developer.apple.com/documentation/security/app-sandbox
+- Apple embedded language runtimes: https://developer.apple.com/documentation/xcode/embedding-nonstandard-code-structures-in-a-bundle
+- Apple sandboxed helpers: https://developer.apple.com/documentation/xcode/embedding-a-helper-tool-in-a-sandboxed-app
 - Microsoft policies and effective version: https://learn.microsoft.com/en-us/windows/apps/publish/store-policies
 - Microsoft MSIX certification: https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-certification-process
 - Microsoft EXE/MSI certification: https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msi/app-certification-process
