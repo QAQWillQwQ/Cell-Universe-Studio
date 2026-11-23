@@ -8,6 +8,7 @@ from __future__ import annotations
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from ..annotations.annotation_metadata import is_abnormal_spheroid
 from ..core.geometry import rotation_matrix
 from ..runtime.runtime_diagnostics import record_event
 from .handle_gesture import HandleGesture, screen_drag_rotation
@@ -106,7 +107,11 @@ class AxisHandleDrag:
         visible = np.asarray(layer.size) > .01
         colors = np.asarray(layer.face_color)
         if colors.ndim == 2 and len(colors) == len(points):
-            visible = visible & (colors[:, 3] > 0)
+            painted = colors[:, 3] > 0
+            # The question mark is drawn on a separate layer at the center.
+            if is_abnormal_spheroid(self.editor.selected_cell):
+                painted[0] = True
+            visible = visible & painted
         if not self.editor._cell_centers_visible():
             visible[0] = False
         distances = np.where(visible, distances, np.inf)

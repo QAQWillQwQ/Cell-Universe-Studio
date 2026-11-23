@@ -43,8 +43,14 @@ def assert_released(editor, layer):
     np.testing.assert_allclose(layer.data, editor._selected_control_points()[0], atol=1e-5)
 
 
-def test_visible_center_overrides_foreground_tip_through_gate_and_native_drag(drag):
+@pytest.mark.parametrize("abnormal", [False, True])
+def test_visible_center_overrides_foreground_tip_through_gate_and_native_drag(drag, abnormal):
     e, layer = drag.editor, controls(drag)
+    if abnormal:
+        e.selected_cell.cell_labels = ["Abnormal Spheroid"]
+        colors = layer.face_color.copy()
+        colors[0, 3] = 0
+        layer.face_color = colors
     projected = drag.screen_points()
     projected[4] = projected[0] + [2., 0.]
     before = drag.state()
