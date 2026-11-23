@@ -105,9 +105,19 @@ class RecentFilesUITests(unittest.TestCase):
         with patch('celluniverse_napari_app.editor.csv_open.open_csv_with_error_dialog', return_value=True) as opened:
             self.app.sendEvent(target, enter)
             self.app.sendEvent(target, drop)
+            opened.assert_not_called()
+            self.app.processEvents()
+            self.assertTrue(self.editor._recent_open_dialog.isVisible())
+            from PyQt5.QtTest import QTest
+            for _ in range(120):
+                if opened.called:
+                    break
+                QTest.qWait(50)
         self.assertTrue(enter.isAccepted())
         self.assertTrue(drop.isAccepted())
-        opened.assert_called_once_with(self.editor, path)
+        opened.assert_called_once()
+        self.assertEqual(opened.call_args.args, (self.editor, path))
+
     def test_recent_rows_fit_resized_viewport_without_clipped_text(self):
         from celluniverse_napari_app.ui.recent_files import RecentFileButton
         from celluniverse_napari_app.ui.theme import apply_theme

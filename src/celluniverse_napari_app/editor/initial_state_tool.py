@@ -8382,7 +8382,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         from ..ui.loading_indicators import OrbProgressDialog
         dialog = OrbProgressDialog('Preparing dataset…', '', 0, 0, self)
-        dialog.setWindowTitle('Opening recent dataset')
+        dialog.setWindowTitle('Opening dataset')
         dialog.setCancelButton(None)
         dialog.setMinimumDuration(0)
         dialog.setAutoClose(False)
@@ -8663,7 +8663,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if event.type() == QtCore.QEvent.Drop:
             if self._visualizer_inputs_from_mime(event.mimeData()):
                 event.acceptProposedAction()
-                self._load_visualizer_mime_with_error_dialog(event.mimeData())
+                self._open_dropped_data(event.mimeData())
                 return True
         return super().eventFilter(watched, event)
 
@@ -9041,9 +9041,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def dropEvent(self, event: QtGui.QDropEvent) -> None:
         if self._visualizer_inputs_from_mime(event.mimeData()):
             event.acceptProposedAction()
-            self._load_visualizer_mime_with_error_dialog(event.mimeData())
+            self._open_dropped_data(event.mimeData())
         else:
             super().dropEvent(event)
+
+    def _open_dropped_data(self, mime):
+        from .csv_open import csv_inputs_from_mime
+        paths = csv_inputs_from_mime(mime)
+        if len(paths) == 1 and self._algorithm_source_allowed():
+            # Finish the native drag before showing the dialog and scanning TIFFs.
+            entry = {"kind": "csv", "path": str(paths[0])}
+            QtCore.QTimer.singleShot(0, lambda: self._open_recent_tiff(entry))
+            return
+        from ..ui.loading_indicators import page_loading
+        with page_loading(self, "Opening dropped data…"):
+            self._load_visualizer_mime_with_error_dialog(mime)
 
     def _visualizer_inputs_from_mime(self, mime) -> bool:
         from .csv_open import csv_inputs_from_mime

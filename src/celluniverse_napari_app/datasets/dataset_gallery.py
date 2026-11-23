@@ -2019,15 +2019,15 @@ class DatasetGalleryPage(QtWidgets.QScrollArea):
             return
         self.registry.settings.setValue(LAST_LOCAL_DATASET_KEY, selected)
         self.registry.settings.sync()
-        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        from ..ui.loading_indicators import page_loading
         try:
-            records = self.registry.add_local_datasets(Path(selected))
+            with page_loading(self, "Loading local datasets…"):
+                self.registry.add_local_datasets(Path(selected))
+                self._rebuild_gallery_cards()
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "Cannot create dataset", str(exc))
             return
-        finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
-        self._rebuild_gallery_cards()
+
 
     def pin_dataset(self, dataset_id: str) -> None:
         self.registry.move_to_top(dataset_id)

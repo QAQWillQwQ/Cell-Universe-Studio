@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from .._locations import RESOURCE_ROOT as PACKAGE_RESOURCE_ROOT
 
+from contextlib import contextmanager
 from collections import OrderedDict
 import json
 import math
@@ -398,8 +399,32 @@ class OrbProgressDialog(QtWidgets.QProgressDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        from .native_glass import apply_macos_vibrancy
+        apply_macos_vibrancy(self, behind_window=True)
         self._fit_contents()
 
     def setLabelText(self, text):
         super().setLabelText(text)
         self._fit_contents()
+
+def show_page_loader(owner, message):
+    dialog = OrbProgressDialog(message, "", 0, 0, owner)
+    dialog.setWindowTitle("Loading")
+    dialog.setCancelButton(None)
+    dialog.setAutoClose(False)
+    dialog.setMinimumDuration(0)
+    dialog.setWindowModality(QtCore.Qt.WindowModal)
+    dialog.show()
+    dialog.repaint()
+    QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
+    return dialog
+
+
+@contextmanager
+def page_loading(owner, message):
+    dialog = show_page_loader(owner, message)
+    try:
+        yield dialog
+    finally:
+        dialog.close()
+        dialog.deleteLater()

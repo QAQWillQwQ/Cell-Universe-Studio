@@ -647,6 +647,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         panel = self.assisted_panel
         task = ContinuationTask(source, settings, panel.engine_yaml.text().strip() or default_engine_yaml(),
                                 panel.mode.currentData(), folder)
+        from ..ui.loading_indicators import show_page_loader
+        self._continuation_loader = show_page_loader(self, "Matching CSV and TIFF frames…")
         self._continuation_task = task
         panel.setup.setEnabled(False); panel.start_button.setEnabled(False); panel.attach_button.setEnabled(False)
         self.monitor_status.setText('Matching CSV and TIFF frames...')
@@ -655,6 +657,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         QtCore.QThreadPool.globalInstance().start(task)
 
     def _finish_continuation_lookup(self):
+        dialog = getattr(self, "_continuation_loader", None)
+        if dialog is not None:
+            self._continuation_loader = None
+            dialog.close()
+            dialog.deleteLater()
         self._continuation_task = None
         self.assisted_panel.set_status(self.assisted_panel._last_status)
 

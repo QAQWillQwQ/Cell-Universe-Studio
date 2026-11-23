@@ -779,6 +779,13 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def open_page(self, key: str) -> QtWidgets.QWidget | None:
         if key in ARCHIVED_PAGE_KEYS:
             return None
+        if self.isVisible() and key in self.page_factories.keys() | self.page_keys.keys() and self.page_keys.get(key) != self.pages.currentIndex():
+            from ..ui.loading_indicators import page_loading
+            with page_loading(self, "Opening page…"):
+                return self._open_page(key)
+        return self._open_page(key)
+
+    def _open_page(self, key):
         index = self.page_keys.get(key)
         if index is None and key in self.page_factories:
             self._add_page(key, self.page_factories[key]())
