@@ -32,7 +32,7 @@ SESSION_FIELDS = (
     "_lineage_repair_messages", "_gallery_lineage_editable", "_gallery_lineage_reason",
     "_manual_lineage_mode", "_lineage_columns_need_save", "_gt_link_edges",
     "_promoted_working_indices", "_pair_counter", "_cell_counter",
-    "_annotation_source", "_gallery_gt_points_tzyx", "_gallery_gt_node_ids",
+    "_copied_cell", "_annotation_source", "_gallery_gt_points_tzyx", "_gallery_gt_node_ids",
     "_gallery_gt_source", "_segmentation_gt_source", "_segmentation_gt_by_frame",
     "_segmentation_gt_cache", "_annotation_labels", "_annotation_centers_zyx",
     "_annotation_mask_path", "_annotation_match_active",

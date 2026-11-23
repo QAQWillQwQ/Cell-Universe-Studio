@@ -114,6 +114,26 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
             self.app.processEvents()
             self.window = None
 
+    def test_paste_template_between_panes(self):
+        for count in (2, 4):
+            self.window = SynchronizedReviewWindow(self.owner, count)
+            left, right = self.window.panes[0].editor, self.window.panes[-1].editor
+            left.focus_review_cell_for_edit(0)
+            self.assertTrue(left.copy_selected_cell())
+            right._last_world_click_position = (2., 4., 5.)
+            previous = len(right.cells)
+            self.assertTrue(right.paste_copied_cell_at_last_click())
+            self.assertEqual(len(right.cells), previous + 1)
+            self.assertEqual(right.cells[-1].a, left.cells[0].a)
+            self.assertEqual(right.cells[-1].frame, right.frame_spin.value())
+            self.assertEqual(len(left.cells), 1)
+            right.undo_last_lineage_repair()
+            self.assertEqual(len(self.owner._working_cells_by_index[right.current_volume_index]), previous)
+            self.window.close()
+            self.window.deleteLater()
+            self.app.processEvents()
+            self.window = None
+
     def test_complete_controls_share_edits_and_keep_display_independent(self):
         self.window = SynchronizedReviewWindow(self.owner, 2)
         left, right = self.window.panes
