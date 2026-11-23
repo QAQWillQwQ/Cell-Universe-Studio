@@ -487,6 +487,11 @@ class LineageTreeWindow(QtWidgets.QDialog):
         title.setStyleSheet('font-size: 22px; font-weight: 700; background: transparent;')
         font = title.font(); font.setPointSize(22); font.setBold(True); title.setFont(font)
         toolbar.addWidget(title, 1)
+        self.show_abnormal = QtWidgets.QCheckBox("Show ? branches")
+        self.show_abnormal.setToolTip("Show tracks marked with an abnormal spheroid question mark")
+        self.show_abnormal.setChecked(True)
+        self.show_abnormal.toggled.connect(lambda: self._rebuild(store_owner=False))
+        toolbar.addWidget(self.show_abnormal)
         for label, callback, icon in [('Refresh', self.rebuild, QtWidgets.QStyle.SP_BrowserReload),
                                       ('Fit tree', self.fit, QtWidgets.QStyle.SP_TitleBarMaxButton),
                                       ('100%', self.actual_size, QtWidgets.QStyle.SP_DesktopIcon)]:
@@ -504,9 +509,6 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.caption = QtWidgets.QLabel()
         self.caption.setWordWrap(True); self.caption.setTextFormat(QtCore.Qt.PlainText)
         layout.addWidget(self.caption)
-        self.notice = QtWidgets.QLabel()
-        self.notice.setWordWrap(True); self.notice.setTextFormat(QtCore.Qt.PlainText)
-        layout.addWidget(self.notice)
         self.scene = QtWidgets.QGraphicsScene(self)
         self.view = TreeView(self.scene)
         self.view.setRenderHint(QtGui.QPainter.Antialiasing)
@@ -550,7 +552,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
             title.setText("Lineage")
             title.setStyleSheet("font-size: 14px; font-weight: 600; background: transparent;")
             title.setMinimumWidth(0)
-            for widget in (self.caption, self.notice, self.status):
+            for widget in (self.caption, self.status):
                 widget.hide()
             self.integrity.setMinimumWidth(0)
             self.integrity.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
@@ -658,6 +660,11 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.paths = tuple(self.owner.volume_paths)
         self.store = self.owner._sequence_store
         self.tracks, self.children, warnings = lineage_tracks(self.owner._sequence_editable_cells_by_index)
+        numbers = {key: i for i, key in enumerate(self.tracks, 1)}
+        if not self.show_abnormal.isChecked():
+            self.tracks = {k: t for k, t in self.tracks.items() if not t['abnormal_records']}
+            self.children = {k: [c for c in kids if c in self.tracks]
+                             for k, kids in self.children.items() if k in self.tracks}
         frame_numbers = [_frame_number_from_path(path, i) for i, path in enumerate(self.paths)]
         self.frame_graph = build_frame_graph(self.tracks, self.children, frame_numbers)
         self.view.set_frame_records({})
@@ -684,7 +691,6 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.integrity.setVisible(bool(self.early_terminals))
         self.integrity.setStyleSheet('QComboBox {color: #ffcf70; padding: 6px;}')
         self.isolated_keys = {key for key in roots if not self.children.get(key)}
-        numbers = {key: i for i, key in enumerate(self.tracks, 1)}
         self.display_labels = {key: f'{"?" if t["abnormal_records"] else "C"}{numbers[key]}'
                                for key, t in self.tracks.items()}
         self.record_labels = {key: f'{"?" if n["abnormal"] else "C"}{numbers[n["track_key"]]} · f{n["frame_number"]}'
@@ -843,11 +849,10 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.scene.setSceneRect(-outer, -outer, 2 * outer, 2 * outer)
         self.scene.blockSignals(False)
         sources = ', '.join(p.name for p in self.owner._gallery_csv_sources)
-        self.caption.setText(f'{sources or "No imported GT CSV"}\nEvery recorded frame · {len(nodes)} frame records · {len(self.tracks)} tracked identities · Frames {first_frame}–{last_frame}. Time runs from inner to outer rings.')
-        self.notice.setText(f'{len(self.early_terminals)} early endpoints need review (! amber); dashed extensions are unverified. All {len(nodes)} frame nodes remain selectable. Hover or click a node for its exact frame. '
-                           f'{len(self.late_roots)} later unconnected branches use distinct review colors; founder colors and CSV data are unchanged. '
-                           f'Dashed amber links: {len(self.frame_graph["gaps"])} gaps in saved records. ?: annotation in that frame.')
-        self.status.setText('; '.join([*warnings, *self.frame_graph['issues']]) or 'Click any node to view that exact frame. Use View division / next link to inspect an event. Scroll or pinch to zoom; drag to pan.')
+        self.caption.setText(sources or "No imported GT CSV")
+        issues = [*warnings, *self.frame_graph['issues']]
+        self.status.setText(f"{len(issues)} lineage warnings" if issues else "")
+        self.status.setToolTip("\n".join(issues))
         self._tree_signature = self._model_signature()
         if preserve_view:
             record = self._resolve_selection(token)

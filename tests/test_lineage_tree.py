@@ -144,6 +144,10 @@ def test_isolated_abnormal_track_can_jump_without_inventing_division():
     owner.open_synced_review.assert_not_called()
     assert all(edge.data(1) == 'gap' for edge in window.relationship_items)
     assert not window.event_button.isEnabled()
+    window.show_abnormal.setChecked(False)
+    assert not window.cards and not window.relationship_items
+    window.show_abnormal.setChecked(True)
+    assert set(window.cards) == {('lone', 0, 0), ('lone', 3, 0)}
     window.close(); owner.close()
 
 
