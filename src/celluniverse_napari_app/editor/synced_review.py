@@ -1457,6 +1457,13 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.outline_title.setToolTip("Ellipsoid outline thickness")
             self.shell_width_slider.setFixedWidth(100)
             self.outline_value.setFixedWidth(32)
+        from ..ui.link_guide import LinkGuide
+        self.guide_button = ReviewGlassButton("Guide", accent="#ffda43")
+        self.guide_button.setProperty("userGuide", True)
+        self.guide_button.setToolTip("Start or close the linking guide (Esc to close)")
+        file_actions.addWidget(self.guide_button)
+        self.link_guide = LinkGuide(self)
+        self.guide_button.clicked.connect(self.link_guide.toggle)
         self.status = ReviewGlassLabel("No selection")
         self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
         self.grid.setChildrenCollapsible(False)
@@ -1942,6 +1949,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._position_review_chrome()
 
     def escape(self) -> None:
+        if not self.link_guide.isHidden():
+            self.link_guide.hide()
+            return
         if self._expanded is not None:
             self.restore_grid()
         elif self.isFullScreen():
@@ -2450,6 +2460,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         except (ValueError, RuntimeError) as exc:
             QtWidgets.QMessageBox.warning(self, "Lineage link", str(exc))
             return
+        if self.link_guide.isVisible():
+            self.link_guide.completed = True
         self.clear_selection(refresh=False)
         self.refresh_cells()
         self.status.setText("Linked · Recovery failed · Save CSV now" if getattr(self.editor, "_recovery_write_error_fingerprint", "") else

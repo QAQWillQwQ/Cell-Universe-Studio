@@ -227,6 +227,140 @@ static void CGSStyleStarLink(CGSNativeGlassRegion *region, NSGlassEffectView *gl
     [CATransaction commit];
 }
 
+static void CGSGuideButton(CGSNativeGlassRegion *region, NSGlassEffectView *glass,
+                           BOOL hover, BOOL pressed) API_AVAILABLE(macos(26.0)) {
+    // Original 132 by 48 CSS coordinate space, at 0%, 33% and 66%.
+    static const int route[12][6] = {
+        {0, -40, 0, 16, 12, 64},
+        {92, 8, 80, -10, 72, -48},
+        {-12, -12, 20, 12, 12, 4},
+        {80, -12, 76, -12, 112, -8},
+        {12, -4, 84, 28, 40, -32},
+        {56, 16, 28, -16, 76, -56},
+        {8, 28, 8, 28, 20, -60},
+        {28, -4, 32, -4, 56, -20},
+        {20, -12, 20, -12, 80, -8},
+        {64, 16, 68, 20, 100, 28},
+        {4, 4, 4, 4, 68, 20},
+        {52, 4, 56, 0, 60, -32}
+    };
+    static const unsigned inks[] = {0xffe81a,0xffa31a,0x1a23ff,0x1a23ff,0xe21bda,0xe21bda,
+                                    0xffa31a,0xffa31a,0xffe81a,0xffe81a,0xffa31a,0xffa31a};
+    CALayer *face = glass.contentView.layer;
+    CGFloat w = NSWidth(region.bounds), h = NSHeight(region.bounds);
+    glass.cornerRadius = h/2.;
+    glass.tintColor = [CGSLinkColor(0xffdc39) colorWithAlphaComponent:.78];
+    face.cornerRadius = h/2.;
+    face.masksToBounds = YES;
+    region.layer.shadowColor = CGSLinkColor(0xffdf57).CGColor;
+    region.layer.shadowRadius = pressed ? 3 : 7;
+    region.layer.shadowOpacity = pressed ? .32 : .65;
+    region.layer.shadowOffset = CGSizeZero;
+    region.label.textColor = NSColor.whiteColor;
+    if (!face.sublayers.count) {
+        for (int i=0; i<12; i++) {
+            CAGradientLayer *orb = [CAGradientLayer layer];
+            NSColor *ink = CGSLinkColor(inks[i]);
+            orb.type = kCAGradientLayerRadial;
+            orb.startPoint = CGPointMake(.5,.5);
+            orb.endPoint = CGPointMake(1,1);
+            orb.colors = @[(id)ink.CGColor,(id)[ink colorWithAlphaComponent:0].CGColor];
+            [face insertSublayer:orb atIndex:0];
+        }
+    }
+    if (face.sublayers.count != 12) return;
+    for (int i=0; i<12; i++) {
+        CALayer *orb = face.sublayers[11-i];
+        orb.bounds = CGRectMake(0,0,w*.57,h*1.65);
+        NSMutableArray *positions = [NSMutableArray array];
+        for (int j=0; j<4; j++) {
+            int k = 2*(j%3);
+            [positions addObject:[NSValue valueWithPoint:NSMakePoint(
+                w*(route[i][k]+20)/132., h*(route[i][k+1]+20)/48.)]];
+        }
+        orb.position = [positions[0] pointValue];
+        if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+            [orb removeAnimationForKey:@"orbit"];
+            continue;
+        }
+        if (![orb animationForKey:@"orbit"] || !CGSizeEqualToSize(orb.superlayer.bounds.size,
+                CGSizeMake([[orb valueForKey:@"guideWidth"] doubleValue],[[orb valueForKey:@"guideHeight"] doubleValue]))) {
+            CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"position"];
+            move.values = positions;
+            move.duration = 7.;
+            move.repeatCount = HUGE_VALF;
+            [orb addAnimation:move forKey:@"orbit"];
+            [orb setValue:@(w) forKey:@"guideWidth"];
+            [orb setValue:@(h) forKey:@"guideHeight"];
+        }
+        float speed = hover ? 5. : 1.;
+        if (orb.speed != speed) {
+            CFTimeInterval now = CACurrentMediaTime();
+            CFTimeInterval local = [orb convertTime:now fromLayer:nil];
+            orb.beginTime = [face convertTime:now fromLayer:nil];
+            orb.timeOffset = local;
+            orb.speed = speed;
+        }
+    }
+}
+
+static void CGSGuideMark(CGSNativeGlassRegion *region, NSGlassEffectView *glass,
+                         NSDictionary *config, BOOL ring) API_AVAILABLE(macos(26.0)) {
+    region.label.hidden = YES;
+    region.symbol.hidden = YES;
+    glass.cornerRadius = 0;
+    glass.tintColor = [NSColor colorWithSRGBRed:.78 green:.98 blue:1 alpha:.85];
+    region.layer.shadowOpacity = 0;
+    NSString *step = config[@"step"] ?: config[@"text"];
+    CAShapeLayer *shape = (CAShapeLayer *)glass.layer.mask;
+    BOOL redraw = !shape || ![shape.name isEqualToString:step] || !CGRectEqualToRect(shape.frame,glass.bounds);
+    if (!redraw) return;
+    shape = [CAShapeLayer layer];
+    shape.name = step;
+    shape.frame = glass.bounds;
+    CGMutablePathRef path = CGPathCreateMutable();
+    if (ring) {
+        CGRect rect = CGRectInset(glass.bounds,2,2);
+        CGPathAddRoundedRect(path,NULL,rect,rect.size.height/2,rect.size.height/2);
+        shape.fillColor = nil;
+        shape.strokeColor = NSColor.whiteColor.CGColor;
+        shape.lineWidth = 3.5;
+    } else {
+        for (NSArray *contour in config[@"contours"]) {
+            BOOL first = YES;
+            for (NSArray *xy in contour) {
+                CGFloat x = [xy[0] doubleValue], y = [xy[1] doubleValue];
+                if (!glass.isFlipped) y = NSHeight(glass.bounds)-y;
+                if (first) CGPathMoveToPoint(path,NULL,x,y);
+                else CGPathAddLineToPoint(path,NULL,x,y);
+                first = NO;
+            }
+            CGPathCloseSubpath(path);
+        }
+        shape.fillRule = kCAFillRuleEvenOdd;
+    }
+    shape.path = path; CGPathRelease(path);
+    glass.layer.mask = shape;
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        CALayer *animated = shape;
+        if (!ring) {
+            CAShapeLayer *pen = [CAShapeLayer layer];
+            CGFloat h = NSHeight(glass.bounds);
+            CGMutablePathRef line = CGPathCreateMutable();
+            CGPathMoveToPoint(line,NULL,0,h/2);
+            CGPathAddLineToPoint(line,NULL,NSWidth(glass.bounds),h/2);
+            pen.path = line; CGPathRelease(line);
+            pen.strokeColor = NSColor.whiteColor.CGColor;
+            pen.lineWidth = h;
+            shape.mask = pen;
+            animated = pen;
+        }
+        CABasicAnimation *draw = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
+        draw.fromValue = @0.; draw.toValue = @1.; draw.duration = ring ? .85 : .65;
+        [animated addAnimation:draw forKey:@"draw"];
+    }
+}
+
 // Glass views are decorative siblings below their Qt host.  AppKit normally
 // includes NSVisualEffectView and its children in hit testing, which can make
 // an OpenGL/Vispy canvas behind a large overlay stop receiving mouse drags.
@@ -1088,7 +1222,7 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 // Qt paint/raise order does not order this separate AppKit
                 // decoration plane. Keep dividers below floating backgrounds,
                 // and both below controls, independent of creation order.
-                NSInteger stackingPriority = syncSplitter ? 0 : syncToolbar ? 1 : 2;
+                NSInteger stackingPriority = [role hasPrefix:@"guide_"] ? 3 : syncSplitter ? 0 : syncToolbar ? 1 : 2;
                 if (region.stackingPriority != stackingPriority) {
                     region.stackingPriority = stackingPriority;
                     NSView *next = nil;
@@ -1406,6 +1540,10 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     glass.cornerRadius = 18.;
                     [CATransaction commit];
                 }
+                if (syncButton && [config[@"userGuide"] boolValue])
+                    CGSGuideButton(region,glass,[config[@"pointerInside"] boolValue],pressed);
+                if ([role hasPrefix:@"guide_"])
+                    CGSGuideMark(region,glass,config,[role isEqualToString:@"guide_ring"]);
                 if (configGlow) [CATransaction commit];
                 return 2;
             }

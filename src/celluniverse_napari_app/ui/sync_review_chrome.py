@@ -171,7 +171,9 @@ class ReviewGlassButton(QtWidgets.QPushButton):
                                  color=self.accent,
                                  active=self.isChecked(), pressed=self.isDown(),
                                  hovered=self.underMouse() or self.hasFocus(),
-                                 details={"fontSize": 13, "starLink": self.property("starLink") is True}):
+                                 details={"fontSize": 13, "starLink": self.property("starLink") is True,
+                                          "userGuide": self.property("userGuide") is True,
+                                          "pointerInside": self.underMouse()}):
             return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)

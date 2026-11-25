@@ -29,6 +29,29 @@ class SyncedSelectionOrderTests(unittest.TestCase):
         self.app.processEvents()
         self.factory.stop()
 
+    def test_guide_follows_real_picks_and_requires_a_successful_link(self):
+        window = self.window
+        window.show()
+        window.guide_button.click()
+        guide = window.link_guide
+        self.assertTrue(guide.isVisible())
+        self.assertIn("earlier frame", guide.message)
+        window.select_cell(4, 0)
+        guide.refresh()
+        self.assertIn("next frame", guide.message)
+        window.select_cell(5, 1)
+        guide.refresh()
+        self.assertIn("press L", guide.message)
+        with patch.object(self.editor, "synced_review_link", return_value=False):
+            window.link_button.click()
+        self.assertFalse(guide.completed)
+        window.link_button.click()
+        guide.refresh()
+        self.assertIn("lineage tree", guide.message)
+        window.escape()
+        self.assertTrue(guide.isHidden())
+        self.assertFalse(guide.timer.isActive())
+
     def test_every_division_pick_order_keeps_all_highlights_until_explicit_link(self):
         window = self.window
         picks = ((4, 0), (5, 1), (5, 2))
