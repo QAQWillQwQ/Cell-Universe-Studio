@@ -66,6 +66,21 @@ int main(int argc, const char **argv) {
         check([glass isKindOfClass:NSGlassEffectView.class] && glass.style == NSGlassEffectViewStyleClear &&
             !glass.hidden && fabs(glass.cornerRadius - 12.) < .01,
             "button has distinct clear Liquid Glass material");
+        void *guidePointer = create((__bridge void *)root);
+        NSView *guide = (__bridge NSView *)guidePointer;
+        for (int state = 0; state < 3; state++) {
+            NSDictionary *config = @{@"visible":@YES, @"role":@"sync_button", @"userGuide":@YES,
+                @"text":@"Guide", @"pointerInside":@(state != 0), @"pressed":@(state == 2)};
+            NSData *json = [NSJSONSerialization dataWithJSONObject:config options:0 error:nil];
+            NSString *raw = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+            check(update(guidePointer, 220, 30, 66, 38, raw.UTF8String) == 2,
+                "guide uses its native material");
+            NSGlassEffectView *guideGlass = (id)guide.subviews.firstObject;
+            check(guide.layer.masksToBounds && guide.layer.cornerRadius == 19. &&
+                guide.layer.shadowOpacity == 0. && guideGlass.contentView.layer.sublayers.count == 12,
+                "guide clips its material and colors to one capsule at rest, on hover and on press");
+        }
+        remove(guidePointer);
         NSImageView *actionSymbol = (id)button.subviews[1];
         NSTextField *actionLabel = (id)button.subviews[2];
         NSColor *symbolInk = [actionSymbol.contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -142,6 +157,27 @@ int main(int argc, const char **argv) {
             }
         }
         check(YES, "all shared viewer control symbols exist in the native symbol catalog");
+        void *markPointer = create((__bridge void *)root);
+        NSView *mark = (__bridge NSView *)markPointer;
+        const char *ringConfig = "{\"visible\":true,\"role\":\"guide_ring\",\"step\":\"pick\"}";
+        check(update(markPointer, 180, 90, 56, 56, ringConfig) == 2, "guide creates SwiftUI ring");
+        NSView *ink = mark.subviews.lastObject;
+        check(mark.subviews.count == 4 && mark.subviews.firstObject.hidden &&
+            [ink hitTest:NSMakePoint(28,28)] == nil && !ink.acceptsFirstResponder && !ink.opaque,
+            "only the transparent pass through ink host is visible");
+        check(update(markPointer, 170, 90, 88, 48, ringConfig) == 2 &&
+            mark.subviews.lastObject == ink && NSEqualSizes(ink.frame.size, mark.bounds.size),
+            "moving and resizing the target keeps the live drawing");
+        const char *captionConfig = "{\"visible\":true,\"role\":\"guide_caption\",\"text\":\"O\","
+            "\"contours\":[[[4,4],[28,4],[28,28],[4,28]],[[11,11],[21,11],[21,21],[11,21]]]}";
+        check(update(markPointer, 100, 100, 36, 34, captionConfig) == 2 &&
+            mark.subviews.count == 4 && mark.subviews.lastObject != ink && !ink.superview,
+            "caption replaces the prior drawing using the supplied glyph contours");
+        check(update(markPointer, 100, 100, 36, 34, "{\"visible\":false}") == 2 &&
+            mark.hidden && mark.subviews.count == 3, "hiding the guide detaches its drawing timeline");
+        check(update(markPointer, 180, 90, 56, 56, ringConfig) == 2 && !mark.hidden &&
+            mark.subviews.count == 4 && mark.subviews.lastObject != ink, "reopening starts fresh ink");
+        remove(markPointer);
         void *splitterPointer = create((__bridge void *)root);
         NSView *splitter = (__bridge NSView *)splitterPointer;
         update(splitterPointer, 308, 10, 8, 390,

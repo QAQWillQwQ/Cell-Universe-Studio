@@ -1,6 +1,7 @@
 """A click-through walkthrough of a real synchronized lineage edit."""
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from ..tracking.manual_lineage import explicitly_abnormal
 from .native_glass import NativeGlassRegion
 
 
@@ -9,13 +10,17 @@ class LinkGuide(QtWidgets.QWidget):
         super().__init__(review)
         self.review = review
         self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(QtCore.Qt.WA_NoSystemBackground)
         self.caption = NativeGlassRegion(self, role="guide_caption")
         self.rings = [NativeGlassRegion(self, role="guide_ring") for _ in range(3)]
+        # Poll the 3D projections. The native material animates independently.
         self.timer = QtCore.QTimer(self, interval=110)
         self.timer.timeout.connect(self.refresh)
         self.completed = False
         self.message = ""
         self.targets = []
+        self._caption_key = None
+        self._caption_rect = QtCore.QRectF()
         self.hide()
 
     def toggle(self):
@@ -37,110 +42,173 @@ class LinkGuide(QtWidgets.QWidget):
         self.caption.hide()
         for ring in self.rings:
             ring.hide()
+        self._caption_key = None
+        self.targets = []
         super().hideEvent(event)
 
     def center_examples(self, pane):
-        layer = pane.centers
-        if layer is None or not layer.visible or not len(layer.data):
-            return []
+        import numpy as np
         viewer = pane.viewer_widget
         if not hasattr(viewer, "canvas") or pane.viewer.dims.ndisplay != 3:
             return []
-        import numpy as np
-        try:
-            transform = viewer.layer_to_visual[layer].node.get_transform("visual", "canvas")
-            mapped = np.asarray(transform.map(np.asarray(layer.data)[:, ::-1]))
-        except (AttributeError, KeyError, RuntimeError, ValueError):
-            return []
         canvas = viewer.canvas.native
         origin = canvas.mapTo(self.review, QtCore.QPoint())
+        editor = getattr(pane, "editor", None)
+        centers = pane.centers
+        layers = []
+        if centers is not None and centers.visible:
+            indices = getattr(editor, "_center_layer_cell_indices", range(len(centers.data)))
+            layers.append((centers, centers.data, indices))
+        # The full editor draws its focused center separately from the other centers.
+        control_name = "selected 3D center and XYZ handles"
+        if editor is not None and control_name in pane.viewer.layers:
+            controls = pane.viewer.layers[control_name]
+            if controls.visible and len(controls.data):
+                layers.append((controls, controls.data[:1], [editor.selected_index]))
+
+        picks = self.review.selected_objects()
+        selected = [self.review.review_cells[f][i] for f, i in picks
+                    if 0 <= i < len(self.review.review_cells.get(f, []))]
+        abnormal = explicitly_abnormal(selected[0]) if selected else None
         result = []
-        for x, y, _, w in mapped:
-            if abs(w) < 1e-8:
+        viewport = QtCore.QRectF(canvas.rect()).translated(QtCore.QPointF(origin))
+        chrome = (self.review.toolbar_widget, self.review.navigation_widget)
+        for layer, points, indices in layers:
+            if not len(points):
                 continue
-            x, y = x / w, y / w
-            if not (20 < x < canvas.width()-20 and 48 < y < canvas.height()-24):
+            try:
+                transform = viewer.layer_to_visual[layer].node.get_transform("visual", "canvas")
+                mapped = np.asarray(transform.map(np.asarray(points)[:, ::-1]))
+            except (AttributeError, KeyError, RuntimeError, ValueError):
                 continue
-            point = QtCore.QPointF(origin) + QtCore.QPointF(x, y)
-            rect = QtCore.QRectF(point.x()-17, point.y()-17, 34, 34)
-            if all(not rect.intersects(other) for other in result):
-                result.append(rect)
-            if len(result) == 3:
-                break
+            for (x, y, _, w), index in zip(mapped, indices):
+                if index is None or not 0 <= index < len(pane.cells) or w <= 1e-8:
+                    continue
+                if abnormal is not None and explicitly_abnormal(pane.cells[index]) != abnormal:
+                    continue
+                x, y = x / w, y / w
+                if not (0 <= x < canvas.width() and 0 <= y < canvas.height()):
+                    continue
+                rect = QtCore.QRectF(x + origin.x() - 28, y + origin.y() - 28, 56, 56)
+                if not viewport.contains(rect) or any(rect.intersects(QtCore.QRectF(widget.geometry()))
+                                                      for widget in chrome if widget.isVisible()):
+                    continue
+                if all(not rect.intersects(other) for other in result):
+                    result.append(rect)
+                if len(result) == len(self.rings):
+                    return result
         return result
 
-    def refresh(self):
+    def _current_step(self):
         r = self.review
-        self.setGeometry(r.rect())
-        self.targets = []
-        visible = [p for p in r.panes if p.isVisible() and p.frame_index is not None]
-        picks = r.selected_objects()
         if self.completed:
-            self.message = "Linked. View the connection in the lineage tree."
-        elif not r._algorithm_action_allowed():
-            self.message = "Pause for review to edit lineage links."
-        elif not r._uses_annotations():
-            self.message = "Import a lineage CSV to start linking cells."
-        elif r.link_button.isEnabled():
-            self.message = "Click Link or press L to connect the selected cells."
+            return "Linked. View the connection in the lineage tree.", []
+        if not r._algorithm_action_allowed():
+            return "Pause for review to edit lineage links.", []
+        if not r._uses_annotations():
+            return "Import a lineage CSV to start linking cells.", []
+        if r.link_button.isEnabled():
             target = r.link_button
-            self.targets = [QtCore.QRectF(QtCore.QPointF(target.mapTo(r, QtCore.QPoint())),
-                                          QtCore.QSizeF(target.size())).adjusted(-2,-2,2,2)]
-        else:
-            pane = next(iter(visible), None)
-            if picks:
-                index = r.sequence_indices.index(picks[0][0]) if picks[0][0] in r.sequence_indices else -1
-                following = r.sequence_indices[index+1:index+2] if index >= 0 else []
-                pane = next((p for p in visible if p.frame_index in following), None)
-            if pane is None:
-                self.message = "Show two consecutive frames to choose a pair."
-            elif picks:
-                self.message = "Click the corresponding cell center in the next frame."
+            rect = QtCore.QRectF(QtCore.QPointF(target.mapTo(r, QtCore.QPoint())),
+                                 QtCore.QSizeF(target.size()))
+            return "Click Link or press L.", [rect.adjusted(-3, -3, 3, 3)]
+
+        visible = {pane.frame_index: pane for pane in r.panes if pane.isVisible()}
+        pairs = [(a, b) for a, b in zip(r.sequence_indices, r.sequence_indices[1:])
+                 if a in visible and b in visible]
+        if not pairs:
+            return "Show two consecutive frames to choose a pair.", []
+        picks = r.selected_objects()
+        frames = {frame for frame, _ in picks}
+        if not picks:
+            return "Click a cell center in the earlier frame.", self.center_examples(visible[pairs[0][0]])
+        if len(frames) == 1:
+            frame = picks[0][0]
+            # Two provisional daughters need a source in the preceding pane.
+            prefer_previous = len(picks) > 1 and any(
+                not explicitly_abnormal(r.review_cells[f][i]) for f, i in picks
+                if 0 <= i < len(r.review_cells.get(f, [])))
+            for a, b in pairs:
+                if a == frame and not prefer_previous:
+                    return "Click its match in the next frame.", self.center_examples(visible[b])
+            for a, b in pairs:
+                if b == frame:
+                    return "Click its match in the earlier frame.", self.center_examples(visible[a])
+        return "Clear the selection and choose a matching pair.", []
+
+    def _layout_caption(self):
+        # A heavy script gives the refracting strokes enough surface at reading size.
+        font = QtGui.QFont("Snell Roundhand")
+        font.setWeight(QtGui.QFont.Black)
+        font.setPixelSize(32)
+        metrics = QtGui.QFontMetricsF(font)
+        max_width = max(1, self.width() - 28)
+        lines = []
+        for word in self.message.split():
+            if lines and metrics.horizontalAdvance(lines[-1] + " " + word) <= max_width:
+                lines[-1] += " " + word
             else:
-                self.message = "Click a cell center in the earlier frame."
-            if pane is not None:
-                self.targets = self.center_examples(pane)
-        self.setAccessibleName(self.message)
-        self.update()
+                lines.append(word)
+        path = QtGui.QPainterPath()
+        for row, line in enumerate(lines):
+            glyphs = QtGui.QPainterPath()
+            glyphs.addText(0, row * metrics.lineSpacing(), font, line)
+            glyphs.translate(-glyphs.boundingRect().center().x(), 0)
+            path.addPath(glyphs)
+        bounds = path.boundingRect().adjusted(-4, -4, 4, 4)
+        path.translate(-bounds.left(), -bounds.top())
+        self._caption_path = path
+        self._contours = [[[point.x(), point.y()] for point in polygon]
+                          for polygon in path.toSubpathPolygons()]
+
+        nav = self.review.navigation_widget
+        bottom = nav.geometry().top() if nav.isVisible() else self.height()
+        return QtCore.QRectF((self.width() - bounds.width()) / 2,
+                             max(0, bottom - 14 - bounds.height()), bounds.width(), bounds.height())
+
+    def refresh(self):
+        if self.isHidden():
+            return
+        self.setGeometry(self.review.rect())
+        self.message, targets = self._current_step()
+        nav = self.review.navigation_widget
+        key = (self.message, self.size(), nav.isVisible(), nav.geometry().top())
+        step_changed = not self._caption_key or self._caption_key[0] != self.message
+        # Send outlines only on layout or step changes. Moving cell centers
+        # update their own small views without restarting the drawing cycle.
+        if key != self._caption_key:
+            self._caption_key = key
+            self.setAccessibleName(self.message)
+            previous = self._caption_rect
+            self._caption_rect = self._layout_caption()
+            self.caption.update(self._caption_rect, text=self.message,
+                                details={"contours": self._contours, "completed": self.completed})
+            self.update(previous.united(self._caption_rect).toAlignedRect())
+        for i, ring in enumerate(self.rings):
+            previous = self.targets[i] if i < len(self.targets) else QtCore.QRectF()
+            rect = targets[i] if i < len(targets) else QtCore.QRectF()
+            if rect == previous and not step_changed:
+                continue
+            if rect.isEmpty():
+                ring.hide()
+            else:
+                ring.update(rect, details={"step": self.message})
+            self.update(previous.united(rect).toAlignedRect())
+        self.targets = targets
 
     def paintEvent(self, event):
+        # Native regions own the entire drawing, including the space between
+        # the letters. Minimal mode still needs legible, unboxed instructions.
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        font = QtGui.QFont(self.font())
-        font.setPixelSize(16)
-        font.setBold(True)
-        painter.setFont(font)
-        width = min(self.width()-8, painter.fontMetrics().horizontalAdvance(self.message)+28)
-        rect = QtCore.QRectF((self.width()-width)/2, self.height()-112, width, 50)
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(20, 24, 39, 190))
-        painter.drawRoundedRect(rect, 15, 15)
-        key = (self.message, width, font.toString())
-        if getattr(self, "_caption_key", None) != key:
-            self._caption_key = key
-            path = QtGui.QPainterPath()
-            metrics = painter.fontMetrics()
-            words = self.message.split()
-            lines = [words.pop(0)] if words else []
-            for word in words:
-                joined = lines[-1] + " " + word
-                if metrics.horizontalAdvance(joined) <= width-8:
-                    lines[-1] = joined
-                else:
-                    lines.append(word)
-            y = (rect.height()-len(lines)*metrics.height())/2 + metrics.ascent()
-            for line in lines:
-                path.addText((width-metrics.horizontalAdvance(line))/2, y, font, line)
-                y += metrics.height()
-            self._contours = [[[point.x(), point.y()] for point in polygon]
-                              for polygon in path.toSubpathPolygons()]
-        if not self.caption.update(rect, text=self.message, details={"contours": self._contours}):
-            painter.setPen(QtCore.Qt.white)
-            painter.drawText(rect, QtCore.Qt.AlignCenter | QtCore.Qt.TextWordWrap, self.message)
-        for i, ring in enumerate(self.rings):
-            if i >= len(self.targets):
-                ring.hide()
-            elif not ring.update(self.targets[i], details={"step": self.message}):
+        if not self.caption.active and self._caption_key:
+            glyphs = self._caption_path.translated(self._caption_rect.topLeft())
+            painter.setPen(QtGui.QPen(QtGui.QColor(17, 24, 34, 215), 2.5))
+            painter.drawPath(glyphs)
+            painter.fillPath(glyphs, QtCore.Qt.white)
+        for ring, rect in zip(self.rings, self.targets):
+            if not ring.active:
                 painter.setBrush(QtCore.Qt.NoBrush)
-                painter.setPen(QtGui.QPen(QtGui.QColor("#c6fff9"), 3))
-                painter.drawRoundedRect(self.targets[i].adjusted(2,2,-2,-2), 15, 15)
+                painter.setPen(QtGui.QPen(QtCore.Qt.white, 3))
+                radius = rect.height() / 2 - 2
+                painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), radius, radius)

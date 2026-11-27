@@ -2,6 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
+#import <dlfcn.h>
 
 // Keep the Cocoa implementation behind a C ABI so the packaged Qt/Python
 // application can use native macOS glass without depending on PyObjC.
@@ -96,6 +97,9 @@ static CGSNativeGlassPlane *CGSRegionPlaneForHost(NSView *host) {
 @property(nonatomic, strong) CALayer *inputSelection;
 @property(nonatomic, strong) CALayer *inputCaret;
 @property(nonatomic) NSInteger stackingPriority;
+@property(nonatomic, strong) NSView *guideInk;
+@property(nonatomic, copy) NSString *guideStep;
+@property(nonatomic, copy) NSArray *guideContours;
 @end
 
 @implementation CGSNativeGlassRegion
@@ -252,10 +256,14 @@ static void CGSGuideButton(CGSNativeGlassRegion *region, NSGlassEffectView *glas
     glass.tintColor = [CGSLinkColor(0xffdc39) colorWithAlphaComponent:.78];
     face.cornerRadius = h/2.;
     face.masksToBounds = YES;
-    region.layer.shadowColor = CGSLinkColor(0xffdf57).CGColor;
-    region.layer.shadowRadius = pressed ? 3 : 7;
-    region.layer.shadowOpacity = pressed ? .32 : .65;
-    region.layer.shadowOffset = CGSizeZero;
+    // AppKit clips an exterior shadow at this NSView's rectangular bounds.
+    // Keep the highlight inside the capsule and clip the entire composite,
+    // including the system's backdrop as well as the animated colors.
+    region.layer.shadowOpacity = 0.;
+    region.layer.cornerRadius = h/2.;
+    region.layer.masksToBounds = YES;
+    face.borderColor = [CGSLinkColor(0xffea88) colorWithAlphaComponent:pressed ? .32 : hover ? .78 : .54].CGColor;
+    face.borderWidth = 1.;
     region.label.textColor = NSColor.whiteColor;
     if (!face.sublayers.count) {
         for (int i=0; i<12; i++) {
@@ -304,61 +312,54 @@ static void CGSGuideButton(CGSNativeGlassRegion *region, NSGlassEffectView *glas
     }
 }
 
-static void CGSGuideMark(CGSNativeGlassRegion *region, NSGlassEffectView *glass,
-                         NSDictionary *config, BOOL ring) API_AVAILABLE(macos(26.0)) {
+// Both Studio packaging modes place the startup SwiftUI renderer alongside
+// this bridge. Resolve it relative to this binary (also works in source runs
+// pointed at the built libraries), without changing other glass controls.
+typedef void *(*CGSCreateGuideInk)(int32_t, int32_t, void *);
+static CGSCreateGuideInk CGSGuideInkFactory(void) {
+    static CGSCreateGuideInk create;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Dl_info info = {};
+        if (!dladdr((const void *)&CGSGuideInkFactory, &info) || !info.dli_fname) return;
+        NSString *bridge = [NSFileManager.defaultManager stringWithFileSystemRepresentation:info.dli_fname
+            length:strlen(info.dli_fname)];
+        NSString *path = [bridge.stringByDeletingLastPathComponent
+            stringByAppendingPathComponent:@"libCellGenesisGrowingGlass.dylib"];
+        void *library = dlopen(path.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL);
+        if (library) create = (CGSCreateGuideInk)dlsym(library, "CGSCreateGuideInkView");
+    });
+    return create;
+}
+
+static void CGSClearGuideMark(CGSNativeGlassRegion *region) {
+    [region.guideInk removeFromSuperview];
+    region.guideInk = nil;
+    region.guideStep = nil;
+    region.guideContours = nil;
+}
+
+static BOOL CGSGuideMark(CGSNativeGlassRegion *region, NSDictionary *config, BOOL ring) {
+    region.glass.hidden = YES;
     region.label.hidden = YES;
     region.symbol.hidden = YES;
-    glass.cornerRadius = 0;
-    glass.tintColor = [NSColor colorWithSRGBRed:.78 green:.98 blue:1 alpha:.85];
     region.layer.shadowOpacity = 0;
-    NSString *step = config[@"step"] ?: config[@"text"];
-    CAShapeLayer *shape = (CAShapeLayer *)glass.layer.mask;
-    BOOL redraw = !shape || ![shape.name isEqualToString:step] || !CGRectEqualToRect(shape.frame,glass.bounds);
-    if (!redraw) return;
-    shape = [CAShapeLayer layer];
-    shape.name = step;
-    shape.frame = glass.bounds;
-    CGMutablePathRef path = CGPathCreateMutable();
-    if (ring) {
-        CGRect rect = CGRectInset(glass.bounds,2,2);
-        CGPathAddRoundedRect(path,NULL,rect,rect.size.height/2,rect.size.height/2);
-        shape.fillColor = nil;
-        shape.strokeColor = NSColor.whiteColor.CGColor;
-        shape.lineWidth = 3.5;
-    } else {
-        for (NSArray *contour in config[@"contours"]) {
-            BOOL first = YES;
-            for (NSArray *xy in contour) {
-                CGFloat x = [xy[0] doubleValue], y = [xy[1] doubleValue];
-                if (!glass.isFlipped) y = NSHeight(glass.bounds)-y;
-                if (first) CGPathMoveToPoint(path,NULL,x,y);
-                else CGPathAddLineToPoint(path,NULL,x,y);
-                first = NO;
-            }
-            CGPathCloseSubpath(path);
-        }
-        shape.fillRule = kCAFillRuleEvenOdd;
-    }
-    shape.path = path; CGPathRelease(path);
-    glass.layer.mask = shape;
-    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-        CALayer *animated = shape;
-        if (!ring) {
-            CAShapeLayer *pen = [CAShapeLayer layer];
-            CGFloat h = NSHeight(glass.bounds);
-            CGMutablePathRef line = CGPathCreateMutable();
-            CGPathMoveToPoint(line,NULL,0,h/2);
-            CGPathAddLineToPoint(line,NULL,NSWidth(glass.bounds),h/2);
-            pen.path = line; CGPathRelease(line);
-            pen.strokeColor = NSColor.whiteColor.CGColor;
-            pen.lineWidth = h;
-            shape.mask = pen;
-            animated = pen;
-        }
-        CABasicAnimation *draw = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
-        draw.fromValue = @0.; draw.toValue = @1.; draw.duration = ring ? .85 : .65;
-        [animated addAnimation:draw forKey:@"draw"];
-    }
+    NSString *step = config[@"step"] ?: config[@"text"] ?: @"";
+    NSArray *contours = config[@"contours"];
+    if (region.guideInk && [region.guideStep isEqualToString:step] &&
+        (ring || [region.guideContours isEqualToArray:contours])) return YES;
+    CGSClearGuideMark(region);
+    CGSCreateGuideInk create = CGSGuideInkFactory();
+    if (!create) return NO;
+    NSView *ink = (__bridge_transfer NSView *)create(ring, ![config[@"completed"] boolValue],
+        (__bridge void *)contours);
+    if (!ink) return NO;
+    ink.frame = region.bounds;
+    [region addSubview:ink];
+    region.guideInk = ink;
+    region.guideStep = step;
+    region.guideContours = contours;
+    return YES;
 }
 
 // Glass views are decorative siblings below their Qt host.  AppKit normally
@@ -1147,12 +1148,16 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 CGSNativeGlassRegion *region = (__bridge CGSNativeGlassRegion *)pointer;
                 NSView *host = region.coordinateHost;
                 NSView *parent = CGSRegionPlaneForHost(host);
-                if (host == nil || parent == nil) { region.hidden = YES; return 0; }
+                if (host == nil || parent == nil) { region.hidden = YES; CGSClearGuideMark(region); return 0; }
                 NSData *data = [[NSString stringWithUTF8String:jsonConfig] dataUsingEncoding:NSUTF8StringEncoding];
                 NSDictionary *config = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
                 if (![config isKindOfClass:NSDictionary.class]) return 0;
                 BOOL visible = [config[@"visible"] boolValue] && width > 0 && height > 0;
-                if (!visible) { region.hidden = YES; return 2; }
+                if (!visible) {
+                    region.hidden = YES;
+                    if (region.guideInk) CGSClearGuideMark(region);
+                    return 2;
+                }
                 NSRect local = NSMakeRect(x, host.flipped ? y : host.bounds.size.height-y-height, width, height);
                 NSRect frame = [host convertRect:local toView:parent];
                 [CATransaction begin];
@@ -1234,6 +1239,8 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     }
                     [parent addSubview:region positioned:next ? NSWindowBelow : NSWindowAbove relativeTo:next];
                 }
+                if ([role hasPrefix:@"guide_"])
+                    return CGSGuideMark(region, config, [role isEqualToString:@"guide_ring"]) ? 2 : 0;
                 if (memoryDetails) glass.cornerRadius = 18.;
                 glass.hidden = syncToolbar || syncLabel || (navigation && !(hovered || active || pressed));
                 region.label.hidden = syncToolbar;
@@ -1542,8 +1549,6 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 }
                 if (syncButton && [config[@"userGuide"] boolValue])
                     CGSGuideButton(region,glass,[config[@"pointerInside"] boolValue],pressed);
-                if ([role hasPrefix:@"guide_"])
-                    CGSGuideMark(region,glass,config,[role isEqualToString:@"guide_ring"]);
                 if (configGlow) [CATransaction commit];
                 return 2;
             }
@@ -1559,6 +1564,7 @@ void CGSRemoveGlassRegion(void *pointer) {
     if (pointer == NULL || !NSThread.isMainThread) return;
     CGSNativeGlassRegion *region = (__bridge_transfer CGSNativeGlassRegion *)pointer;
     CGSNativeGlassPlane *plane = (CGSNativeGlassPlane *)region.superview;
+    if (region.guideInk) CGSClearGuideMark(region);
     [region removeFromSuperview];
     if ([plane isKindOfClass:CGSNativeGlassPlane.class] && plane.subviews.count == 0) {
         NSView *root = plane.coordinateRoot;

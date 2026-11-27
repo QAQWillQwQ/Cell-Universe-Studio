@@ -118,7 +118,8 @@ def build_growing_glass_bridge(root: Path, workspace: Path) -> Path:
             "-target", f"{platform.machine()}-apple-macos26.0",
             "-module-cache-path", str(cache), "-module-name", "CellGenesisGrowingGlass",
             "-Xlinker", "-install_name", "-Xlinker", "@rpath/libCellGenesisGrowingGlass.dylib",
-            str(root / "native/macos_growing_glass.swift"), "-o", str(bridge),
+            str(root / "native/macos_growing_glass.swift"),
+            str(root / "native/macos_link_guide.swift"), "-o", str(bridge),
         ], env=env, check=True)
     return bridge
 

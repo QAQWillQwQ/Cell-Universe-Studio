@@ -180,7 +180,8 @@ class ReviewGlassButton(QtWidgets.QPushButton):
         bounds = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
         painter.setPen(self.palette().color(QtGui.QPalette.Mid))
         painter.setBrush(self.palette().color(QtGui.QPalette.Highlight if self.isChecked() or self.isDown() else QtGui.QPalette.Button))
-        painter.drawRoundedRect(bounds, 10, 10)
+        radius = bounds.height() / 2 if self.property("userGuide") else 10
+        painter.drawRoundedRect(bounds, radius, radius)
         painter.setFont(self.font())
         painter.setPen(self.palette().color(QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled, QtGui.QPalette.ButtonText))
         if self.text() or self.property("compactGlyph"):

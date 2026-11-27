@@ -1,10 +1,11 @@
 """Regression coverage for geometry focus and chronological lineage picks."""
 
 from itertools import permutations
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from qtpy import QtWidgets
+from qtpy import QtCore, QtGui, QtTest, QtWidgets
 
 from test_synced_review import editor_fixture, stub_renderer
 from celluniverse_napari_app.editor.synced_review import (
@@ -44,13 +45,105 @@ class SyncedSelectionOrderTests(unittest.TestCase):
         self.assertIn("press L", guide.message)
         with patch.object(self.editor, "synced_review_link", return_value=False):
             window.link_button.click()
+        guide.refresh()
         self.assertFalse(guide.completed)
-        window.link_button.click()
+        self.assertIn("press L", guide.message)
+        QtTest.QTest.keyClick(window.panes[0].viewer_widget, QtCore.Qt.Key_L)
         guide.refresh()
         self.assertIn("lineage tree", guide.message)
         window.escape()
         self.assertTrue(guide.isHidden())
         self.assertFalse(guide.timer.isActive())
+
+    def test_guide_button_closes_during_a_step_and_reopens_with_the_same_pick(self):
+        window = self.window
+        window.show()
+        guide = window.link_guide
+        window.guide_button.click()
+        window.select_cell(4, 0)
+        guide.refresh()
+        message = guide.message
+        self.assertIn("next frame", message)
+        window.guide_button.click()
+        self.assertTrue(guide.isHidden())
+        self.assertFalse(guide.timer.isActive())
+        self.assertEqual(window.selected_objects(), [(4, 0)])
+        window.guide_button.click()
+        self.assertTrue(guide.isVisible())
+        self.assertTrue(guide.timer.isActive())
+        self.assertEqual(guide.message, message)
+        self.assertEqual(self.editor.calls, [])
+
+    def test_guide_points_to_earlier_pane_when_later_cell_is_picked_first(self):
+        window = self.window
+        window.show()
+        guide = window.link_guide
+        window.guide_button.click()
+        with patch.object(guide, "center_examples", return_value=[]) as centers:
+            window.select_cell(5, 1)
+            guide.refresh()
+            self.assertIn("earlier frame", guide.message)
+            self.assertIs(centers.call_args.args[0], window.panes[0])
+            window.select_cell(4, 99)
+            guide.refresh()
+            self.assertIn("earlier frame", guide.message)
+            self.assertEqual(window.selected_objects(), [(5, 1)])
+            self.assertIs(centers.call_args.args[0], window.panes[0])
+            window.select_cell(4, 0)
+            guide.refresh()
+            self.assertIn("press L", guide.message)
+        self.assertFalse(guide.completed)
+
+    def test_guide_caption_has_no_qt_backplate_and_fits_above_timeline(self):
+        window = self.window
+        window.show()
+        self.app.processEvents()
+        guide = window.link_guide
+        bar = window.navigation_widget
+        bar.setGeometry(bar.geometry().adjusted(0, -48, 0, 0))
+        with patch.object(guide.caption, "_active", True), \
+                patch.object(guide.caption, "update", return_value=True) as present_caption:
+            window.guide_button.click()
+            image = QtGui.QImage(guide.size(), QtGui.QImage.Format_ARGB32_Premultiplied)
+            image.fill(QtCore.Qt.transparent)
+            guide.render(image, QtCore.QPoint(), QtGui.QRegion(), QtWidgets.QWidget.DrawChildren)
+        bounds = present_caption.call_args.args[0]
+        self.assertGreater(bounds.width(), 0)
+        self.assertGreaterEqual(bounds.top(), 0)
+        self.assertLess(bounds.bottom(), bar.geometry().top())
+        self.assertEqual(image.pixelColor(bounds.center().toPoint()).alpha(), 0)
+
+    def test_guide_rings_follow_projected_centers_and_only_suggest_compatible_cells(self):
+        from vispy.visuals.transforms import STTransform
+
+        window = self.window
+        window.resize(1440, 880)
+        window.show()
+        self.app.processEvents()
+        left, right = window.panes
+        left.cells[1].cell_labels = right.cells[1].cell_labels = ("Abnormal Spheroid",)
+        canvas = right.viewer_widget
+        transform = STTransform(scale=(72, 1, 1), translate=(-144, 160, 0))
+        node = Mock()
+        node.get_transform.return_value = transform
+        guide = window.link_guide
+        with patch.object(canvas, "canvas", SimpleNamespace(native=canvas), create=True), \
+                patch.object(canvas, "layer_to_visual", {right.centers: SimpleNamespace(node=node)}, create=True):
+            origin = QtCore.QPointF(canvas.mapTo(window, QtCore.QPoint()))
+            window.guide_button.click()
+            window.select_cell(left.frame_index, 0)
+            guide.refresh()
+            node.get_transform.assert_called_with("visual", "canvas")
+            self.assertEqual([ring.center() - origin for ring in guide.targets],
+                             [QtCore.QPointF(72, 164), QtCore.QPointF(216, 164)])
+            transform.translate = (-120, 180, 0)
+            guide.refresh()
+            self.assertEqual([ring.center() - origin for ring in guide.targets],
+                             [QtCore.QPointF(96, 184), QtCore.QPointF(240, 184)])
+            window.clear_selection()
+            window.select_cell(left.frame_index, 1)
+            guide.refresh()
+            self.assertEqual([ring.center() - origin for ring in guide.targets], [QtCore.QPointF(168, 184)])
 
     def test_every_division_pick_order_keeps_all_highlights_until_explicit_link(self):
         window = self.window

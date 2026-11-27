@@ -36,7 +36,7 @@ private enum GlyphError: Error { case invalidDocument, invalidGeometry, invalidP
 
 // SwiftUI's lazy strokedPath can still expose an open centerline to Boolean
 // operations. Materialize the closed nib outline with Core Graphics first.
-private func penSweep(_ route: Path, width: CGFloat) -> Path {
+func penSweep(_ route: Path, width: CGFloat) -> Path {
     Path(route.cgPath.copy(strokingWithWidth: width, lineCap: .round,
                           lineJoin: .round, miterLimit: 10))
 }
@@ -44,7 +44,7 @@ private func penSweep(_ route: Path, width: CGFloat) -> Path {
 // Keep Boolean operands materialized as CGPaths. SwiftUI's deferred Path
 // operations can return the uncut second operand when chained on macOS 26.
 // Core Graphics produces the actual closed outline, including letter holes.
-private func intersect(_ first: Path, _ second: Path) -> Path {
+func intersect(_ first: Path, _ second: Path) -> Path {
     Path(first.cgPath.intersection(second.cgPath, using: .winding))
 }
 
@@ -289,11 +289,24 @@ private struct GrowingGlyphShape: Shape {
     let outline: Path
     let artSize: CGSize
     func path(in rect: CGRect) -> Path {
+        guard artSize.width > 0, artSize.height > 0, !rect.isEmpty else { return Path() }
         let scale = min(rect.width / artSize.width, rect.height / artSize.height)
         return outline.applying(CGAffineTransform(
             a: scale, b: 0, c: 0, d: scale,
             tx: rect.midX - artSize.width * scale / 2,
             ty: rect.midY - artSize.height * scale / 2))
+    }
+}
+
+// The startup lettering and the linking guide both give SwiftUI the current
+// ink outline. The system refracts the backdrop inside that geometry.
+@available(macOS 26.0, *)
+struct GrowingGlassInk: View {
+    let outline: Path
+    let artSize: CGSize
+
+    var body: some View {
+        Color.clear.glassEffect(.clear, in: GrowingGlyphShape(outline: outline, artSize: artSize))
     }
 }
 
@@ -368,8 +381,7 @@ private struct GrowingGlassContent: View {
                     context.stroke(lines, with: .color(.black.opacity(0.8)), lineWidth: 1.5)
                 }
             }
-            Color.clear
-                .glassEffect(.clear, in: GrowingGlyphShape(outline: state.outline, artSize: artwork.size))
+            GrowingGlassInk(outline: state.outline, artSize: artwork.size)
             if state.calibration {
                 VStack {
                     Color.clear.frame(width: 200, height: 58)
