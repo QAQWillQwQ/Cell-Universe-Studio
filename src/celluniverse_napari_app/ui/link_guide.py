@@ -16,6 +16,12 @@ class LinkGuide(QtWidgets.QWidget):
         # Poll the 3D projections. The native material animates independently.
         self.timer = QtCore.QTimer(self, interval=110)
         self.timer.timeout.connect(self.refresh)
+        self.settle_timer = QtCore.QTimer(self, interval=160, singleShot=True)
+        self.settle_timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self.settle_timer.timeout.connect(self.refresh)
+        self._camera_emitters = []
+        self._canvases = []
+        self._dragging_canvas = None
         self.completed = False
         self.message = ""
         self.targets = []
@@ -35,16 +41,66 @@ class LinkGuide(QtWidgets.QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        from ..editor.synced_review import CAMERA_FIELDS
+
+        for pane in self.review.panes:
+            viewer = pane.viewer_widget
+            canvas = getattr(getattr(viewer, "canvas", None), "native", viewer)
+            canvas.installEventFilter(self)
+            self._canvases.append(canvas)
+            for field in CAMERA_FIELDS:
+                emitter = getattr(pane.viewer.camera.events, field, None)
+                if emitter is not None:
+                    emitter.connect(self._camera_moved)
+                    self._camera_emitters.append(emitter)
         self.timer.start()
 
     def hideEvent(self, event):
         self.timer.stop()
+        self.settle_timer.stop()
+        for emitter in self._camera_emitters:
+            emitter.disconnect(self._camera_moved)
+        self._camera_emitters.clear()
+        for canvas in self._canvases:
+            canvas.removeEventFilter(self)
+        self._canvases.clear()
+        self._dragging_canvas = None
         self.caption.hide()
         for ring in self.rings:
             ring.hide()
         self._caption_key = None
         self.targets = []
         super().hideEvent(event)
+
+    def _camera_moved(self, event=None):
+        # The native strokes have their own clocks. Hiding their hosts stops
+        # them immediately, even before napari publishes the new camera pose.
+        for ring, rect in zip(self.rings, self.targets):
+            ring.hide()
+            self.update(rect.toAlignedRect())
+        self.targets = []
+        self.settle_timer.start()
+
+    def eventFilter(self, canvas, event):
+        kind = event.type()
+        if kind == QtCore.QEvent.MouseMove:
+            if event.buttons():
+                self._dragging_canvas = canvas
+                self._camera_moved()
+            elif self._dragging_canvas is not None:
+                # A release can be delivered outside this window, e.g. after
+                # switching apps mid-drag. Hovering either canvas ends it.
+                self._dragging_canvas = None
+                self._camera_moved()
+        elif self._dragging_canvas is canvas and kind in (
+                QtCore.QEvent.MouseButtonRelease, QtCore.QEvent.UngrabMouse,
+                QtCore.QEvent.WindowDeactivate, QtCore.QEvent.Hide,
+                QtCore.QEvent.TouchEnd, QtCore.QEvent.TouchCancel):
+            self._dragging_canvas = None
+            self._camera_moved()
+        elif kind in (QtCore.QEvent.Wheel, QtCore.QEvent.NativeGesture, QtCore.QEvent.TouchUpdate):
+            self._camera_moved()
+        return False
 
     def center_examples(self, pane):
         import numpy as np
@@ -137,10 +193,9 @@ class LinkGuide(QtWidgets.QWidget):
         return "Clear the selection and choose a matching pair.", []
 
     def _layout_caption(self):
-        # A heavy script gives the refracting strokes enough surface at reading size.
-        font = QtGui.QFont("Snell Roundhand")
-        font.setWeight(QtGui.QFont.Black)
-        font.setPixelSize(32)
+        font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.GeneralFont)
+        font.setWeight(max(QtGui.QFont.DemiBold, font.weight()))
+        font.setPixelSize(max(24, round(QtGui.QFontMetricsF(font).height())))
         metrics = QtGui.QFontMetricsF(font)
         max_width = max(1, self.width() - 28)
         lines = []
@@ -167,7 +222,7 @@ class LinkGuide(QtWidgets.QWidget):
                              max(0, bottom - 14 - bounds.height()), bounds.width(), bounds.height())
 
     def refresh(self):
-        if self.isHidden():
+        if self.isHidden() or self._dragging_canvas is not None or self.settle_timer.isActive():
             return
         self.setGeometry(self.review.rect())
         self.message, targets = self._current_step()
@@ -181,8 +236,7 @@ class LinkGuide(QtWidgets.QWidget):
             self.setAccessibleName(self.message)
             previous = self._caption_rect
             self._caption_rect = self._layout_caption()
-            self.caption.update(self._caption_rect, text=self.message,
-                                details={"contours": self._contours, "completed": self.completed})
+            self.caption.update(self._caption_rect, text=self.message, details={"contours": self._contours})
             self.update(previous.united(self._caption_rect).toAlignedRect())
         for i, ring in enumerate(self.rings):
             previous = self.targets[i] if i < len(self.targets) else QtCore.QRectF()
@@ -203,8 +257,8 @@ class LinkGuide(QtWidgets.QWidget):
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         if not self.caption.active and self._caption_key:
             glyphs = self._caption_path.translated(self._caption_rect.topLeft())
-            painter.setPen(QtGui.QPen(QtGui.QColor(17, 24, 34, 215), 2.5))
-            painter.drawPath(glyphs)
+            painter.strokePath(glyphs, QtGui.QPen(QtGui.QColor(14, 18, 26), 3,
+                                                  QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
             painter.fillPath(glyphs, QtCore.Qt.white)
         for ring, rect in zip(self.rings, self.targets):
             if not ring.active:

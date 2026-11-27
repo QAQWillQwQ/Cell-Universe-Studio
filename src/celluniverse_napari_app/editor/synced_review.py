@@ -2623,6 +2623,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 event.ignore()
                 return
             self._closed = True
+            self.link_guide.hide()
             if hasattr(self, "_diagnostic_timer"):
                 self._diagnostic_timer.stop()
             self._shared_refresh_timer.stop()

@@ -113,6 +113,79 @@ class SyncedSelectionOrderTests(unittest.TestCase):
         self.assertLess(bounds.bottom(), bar.geometry().top())
         self.assertEqual(image.pixelColor(bounds.center().toPoint()).alpha(), 0)
 
+    def test_guide_caption_uses_solid_system_type_and_a_contrasting_edge(self):
+        window = self.window
+        window.show()
+        guide = window.link_guide
+        window.guide_button.click()
+        font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.GeneralFont)
+        font.setWeight(QtGui.QFont.DemiBold)
+        font.setPixelSize(24)
+        expected = QtGui.QPainterPath()
+        expected.addText(0, 0, font, guide.message)
+        actual = guide._caption_path
+        actual_bounds, expected_bounds = actual.boundingRect(), expected.boundingRect()
+        self.assertEqual(actual.elementCount(), expected.elementCount())
+        self.assertGreaterEqual(actual_bounds.height(), expected_bounds.height())
+        for i in range(actual.elementCount()):
+            a, e = actual.elementAt(i), expected.elementAt(i)
+            self.assertAlmostEqual((a.x - actual_bounds.left()) / actual_bounds.width(),
+                                   (e.x - expected_bounds.left()) / expected_bounds.width(),
+                                   delta=0.003)
+
+        image = QtGui.QImage(guide.size(), QtGui.QImage.Format_ARGB32_Premultiplied)
+        image.fill(QtCore.Qt.transparent)
+        guide.render(image, QtCore.QPoint(), QtGui.QRegion(), QtWidgets.QWidget.DrawChildren)
+        bounds = guide._caption_rect.toAlignedRect()
+        ink = [image.pixelColor(x, y) for y in range(bounds.top(), bounds.bottom() + 1)
+               for x in range(bounds.left(), bounds.right() + 1)]
+        self.assertGreater(sum(p.alpha() > 245 and p.lightness() > 240 for p in ink), 80)
+        self.assertGreater(sum(p.alpha() > 200 and p.lightness() < 60 for p in ink), 80)
+
+    def test_guide_keeps_rings_hidden_while_dragging_and_cancels_pending_resume_on_exit(self):
+        window = self.window
+        window.show()
+        self.app.processEvents()
+        guide = window.link_guide
+        canvas = window.panes[1].viewer_widget
+        target = QtCore.QRectF(180, 250, 56, 56)
+        with patch.object(guide, "center_examples", return_value=[target]) as project:
+            window.guide_button.click()
+            self.assertEqual(guide.targets, [target])
+            QtTest.QTest.mouseClick(canvas, QtCore.Qt.LeftButton, pos=QtCore.QPoint(70, 80))
+            self.assertEqual(guide.targets, [target])
+            project.reset_mock()
+            QtTest.QTest.mousePress(canvas, QtCore.Qt.LeftButton, pos=QtCore.QPoint(70, 80))
+            move = QtGui.QMouseEvent(QtCore.QEvent.MouseMove, QtCore.QPointF(110, 100),
+                                     QtCore.Qt.NoButton, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+            self.app.sendEvent(canvas, move)
+            self.assertEqual(guide.targets, [])
+            window.panes[1].viewer.camera.angles = (31., 42., 53.)
+            self.assertEqual(guide.targets, [])
+            QtTest.QTest.qWait(235)
+            project.assert_not_called()
+            self.assertEqual(guide.targets, [])
+            QtTest.QTest.mouseRelease(canvas, QtCore.Qt.LeftButton, pos=QtCore.QPoint(110, 100))
+            self.assertEqual(guide.targets, [])
+            window.guide_button.click()
+            QtTest.QTest.qWait(235)
+            project.assert_not_called()
+            self.assertTrue(guide.isHidden())
+            window.guide_button.click()
+            self.assertEqual(guide.targets, [target])
+
+            # A release outside the original pane can get lost. Moving back
+            # over the other pane with no button down also ends the gesture.
+            self.app.sendEvent(canvas, move)
+            self.assertEqual(guide.targets, [])
+            other = window.panes[0].viewer_widget
+            hover = QtGui.QMouseEvent(QtCore.QEvent.MouseMove, QtCore.QPointF(80, 90),
+                                      QtCore.Qt.NoButton, QtCore.Qt.NoButton, QtCore.Qt.NoModifier)
+            other.setMouseTracking(True)
+            self.app.sendEvent(other, hover)
+            QtTest.QTest.qWait(235)
+            self.assertEqual(guide.targets, [target])
+
     def test_guide_rings_follow_projected_centers_and_only_suggest_compatible_cells(self):
         from vispy.visuals.transforms import STTransform
 
@@ -136,8 +209,19 @@ class SyncedSelectionOrderTests(unittest.TestCase):
             node.get_transform.assert_called_with("visual", "canvas")
             self.assertEqual([ring.center() - origin for ring in guide.targets],
                              [QtCore.QPointF(72, 164), QtCore.QPointF(216, 164)])
+            # Moving the OTHER pane affects this pane's synchronized camera.
+            # Projection must wait until the latest pan/rotation has settled.
+            node.get_transform.reset_mock()
+            left.viewer.camera.angles = (31., 42., 53.)
+            self.assertEqual(guide.targets, [])
+            QtTest.QTest.qWait(95)
+            right.viewer.camera.center = (7., 8., 9.)
             transform.translate = (-120, 180, 0)
+            QtTest.QTest.qWait(90)
             guide.refresh()
+            node.get_transform.assert_not_called()
+            self.assertEqual(guide.targets, [])
+            QtTest.QTest.qWait(230)
             self.assertEqual([ring.center() - origin for ring in guide.targets],
                              [QtCore.QPointF(96, 184), QtCore.QPointF(240, 184)])
             window.clear_selection()

@@ -1,4 +1,5 @@
 // Compile alongside macos_growing_glass.swift and macos_link_guide.swift.
+import AppKit
 import SwiftUI
 
 @available(macOS 26.0, *)
@@ -15,40 +16,56 @@ struct GuideInkGeometryCheck {
         return samples
     }
 
-    static func main() {
-        let ring = GuideWriting(isRing: true)
-        let size = CGSize(width: 56, height: 56)
-        func ringInk(_ elapsed: Double, _ reduceMotion: Bool = false) -> Set<Int> {
-            let progress = ring.fraction(elapsed: elapsed, repeats: true, reduceMotion: reduceMotion)
-            return paintedPoints(GuideWriting.ring(size: size, fraction: progress))
+    @MainActor
+    static func checkCaption(_ caption: GuideCaption, on background: Color) {
+        let rendered = ImageRenderer(content: caption.frame(width: 44, height: 32).background(background))
+        let bitmap = NSBitmapImageRep(cgImage: rendered.cgImage!)
+        func brightness(x: Int) -> CGFloat {
+            let color = bitmap.colorAt(x: x, y: 16)!.usingColorSpace(.sRGB)!
+            return (color.redComponent + color.greenComponent + color.blueComponent) / 3
         }
-        let half = ringInk(0.6), full = ringInk(1.5)
+        // The character itself should read at once even on a black frame.
+        // Its dark edge should separate it from even a bright white frame.
+        precondition(brightness(x: 7) > 0.9 && brightness(x: 35) > 0.9)
+        precondition(brightness(x: 3) < 0.19)
+        precondition(abs(brightness(x: 16) - brightness(x: 43)) < 0.02)
+    }
+
+    @MainActor
+    static func main() {
+        let size = CGSize(width: 56, height: 56)
+        func cycle(_ elapsed: Double, _ reduceMotion: Bool = false) -> GuideRingCycle {
+            GuideRingCycle(elapsed: elapsed, reduceMotion: reduceMotion)
+        }
+        let half = paintedPoints(cycle(0.6).outline(size: size))
+        let full = paintedPoints(cycle(1.2).outline(size: size))
         precondition(half.count > full.count / 3 && half.count < full.count * 2 / 3)
         precondition(!full.contains(28 * 100 + 28), "cell center must remain unobstructed")
-        precondition(ringInk(2.06).count < full.count / 8 && ringInk(2.65) == half)
-        precondition(ringInk(0, true) == full && ringInk(2.06, true) == full)
-        precondition(GuideWriting.ring(size: .zero, fraction: 1).isEmpty)
-        let capsule = GuideWriting.ring(size: CGSize(width: 88, height: 48), fraction: 1)
+        // Hold the complete ring for 1.5s. Keep its shape intact as its opacity fades.
+        precondition(cycle(1.2).opacity == 1 && cycle(2.7).opacity > 0.999999)
+        precondition(paintedPoints(cycle(2.7).outline(size: size)) == full)
+        let fade = [2.70, 2.80, 2.95, 3.10, 3.19].map { cycle($0).opacity }
+        precondition(zip(fade, fade.dropFirst()).allSatisfy { $0 > $1 })
+        precondition(abs(fade[2] - 0.5) < 0.000001 && fade.last! < 0.002)
+        precondition(paintedPoints(cycle(3.19).outline(size: size)) == full)
+        precondition(cycle(3.2).outline(size: size).isEmpty)
+        precondition(paintedPoints(cycle(3.8).outline(size: size)) == half)
+        precondition(cycle(3.1, true).opacity == 1 && paintedPoints(cycle(0, true).outline(size: size)) == full)
+        precondition(cycle(1.2).outline(size: .zero).isEmpty)
+        let capsule = cycle(1.2).outline(size: CGSize(width: 88, height: 48))
         precondition(capsule.contains(CGPoint(x: 44, y: 3)) && !capsule.contains(CGPoint(x: 44, y: 24)))
-        print("PASS ring drawing, pause, next cycle, reduced motion, empty target and button outline")
+        print("PASS ring draw, 1.5s hold, gradual fade and restart; reduced motion stays opaque")
 
-        // The O's hole comes first and has the same winding as its outline.
+        // O and I are deliberately simple so the same ink and outline pixels
+        // can be sampled on multiple backgrounds without font rasterizer differences.
         let caption = GuideCaption([
             [[11,11],[21,11],[21,21],[11,21]],
             [[4,4],[28,4],[28,28],[4,28]],
             [[34,4],[38,4],[38,28],[34,28]],
         ])!
-        let text = GuideWriting(isRing: false)
-        func textInk(_ elapsed: Double, repeats: Bool = true, reduceMotion: Bool = false) -> Set<Int> {
-            let progress = text.fraction(elapsed: elapsed, repeats: repeats, reduceMotion: reduceMotion)
-            return paintedPoints(caption.outline(at: progress))
+        for background in [Color.black, Color.white, Color(red: 0.1, green: 0.32, blue: 0.66)] {
+            checkCaption(caption, on: background)
         }
-        let early = textInk(0.4), late = textInk(1.65), complete = textInk(3.0)
-        precondition(!early.isEmpty && early.isStrictSubset(of: late) && late.isStrictSubset(of: complete))
-        precondition(!early.contains(12 * 100 + 35) && complete.contains(12 * 100 + 35))
-        precondition(!complete.contains(16 * 100 + 16) && complete.contains(7 * 100 + 16))
-        precondition(textInk(5.9) == early && textInk(5.9, repeats: false) == complete)
-        precondition(textInk(0, reduceMotion: true) == complete && textInk(5.9, reduceMotion: true) == complete)
-        print("PASS writing follows letter contours, preserves holes, repeats, stops on completion and respects reduced motion")
+        print("PASS full caption on first render: near-white fill, dark outline and legible counters on three backgrounds")
     }
 }
