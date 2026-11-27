@@ -12992,6 +12992,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def run_auto_detect_cells(self) -> None:
         if not self._algorithm_source_allowed():
             return False
+        # Progress dialogs pump Qt events before QProcess starts and during
+        # CSV import. The workspace owns this entire interval, including
+        # cancellation until the previous worker has actually exited.
+        if self._active_auto_result is not None:
+            return
         from ..algorithms.hayes_integration import is_hayes_config
         config_path = Path(self.auto_config_path.text()).expanduser()
         if is_hayes_config(config_path):

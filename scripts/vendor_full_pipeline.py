@@ -256,7 +256,9 @@ def main():
     native = 'runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse'
     manifest = dict(schema='studio_full_pipeline_source_import_v1',
         source_repository='CellUniverse', source_commit=git(cpp, 'rev-parse', 'HEAD'),
-        source_worktree_changes=git(cpp, 'status', '--porcelain', '--', 'scripts', 'config/experimental', 'config/native_pipeline'),
+        source_worktree_changes=git(cpp, 'status', '--porcelain', '--', 'scripts',
+                                   'config/experimental', 'config/native_pipeline',
+                                   'config/Algorithm_Yaml', 'config/Yaml_Cell_Illuminate'),
         source_root_at_import=str(cpp), scientific_default_profile=PROFILE, files=records,
         checks=checks, dormant_unresolved_directories=dormant,
         native=dict(binary_sha256=records[native]['sha256'], architecture='Apple Silicon macOS',
