@@ -13,17 +13,18 @@ RECENT_CSV_SETTINGS_KEY = "initial_state/recent_gt_csv_sources"
 RECENT_CSV_LIMIT = 12
 
 
-def csv_inputs_from_mime(mime):
+def csv_inputs_from_mime(mime, *, check_files=True):
     candidates = []
     if mime.hasUrls():
         candidates.extend(url.toLocalFile() for url in mime.urls() if url.isLocalFile())
-    if mime.hasText():
+    if not mime.hasUrls() and mime.hasText():
         candidates.extend(line.strip().strip("'\"") for line in mime.text().splitlines())
     result = []
     for candidate in candidates:
         path = Path(candidate).expanduser() if candidate else None
-        if path is not None and path.suffix.casefold() == ".csv" and path.is_file():
-            path = path.resolve()
+        if path is not None and path.suffix.casefold() == ".csv" and (not check_files or path.is_file()):
+            if check_files:
+                path = path.resolve()
             if path not in result:
                 result.append(path)
     return result
@@ -117,7 +118,24 @@ def _choose_match(editor, selection, matches):
     return _manual_tiff_match(selection, folder) if folder else None
 
 
-def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda message: None):
+def _prepare_while_visible(function):
+    """Keep Qt painting the modal loader while storage work runs off thread."""
+    from concurrent.futures import ThreadPoolExecutor
+    from PyQt5 import QtCore
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="csv-open") as executor:
+        future = executor.submit(function)
+        loop = QtCore.QEventLoop()
+        timer = QtCore.QTimer()
+        timer.timeout.connect(lambda: loop.quit() if future.done() else None)
+        timer.start(20)
+        if not future.done():
+            loop.exec_()
+        timer.stop()
+        return future.result()
+
+
+def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda message: None, background=False):
     """Resolve first, validate before replacement, then reuse normal GT loading.
 
     Existing unsaved edits keep the editor's normal replacement confirmation.
@@ -131,7 +149,17 @@ def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda me
         remember_csv_annotation(editor, path)
         return True
     progress("Finding the TIFF sequence for this CSV…")
-    selection, matches = resolve_csv_dataset(editor, path)
+    if background:
+        from ..runtime.assisted_csv_start import SettingsSnapshot
+        snapshot = SimpleNamespace(
+            settings=SettingsSnapshot({key: editor.settings.value(key) for key in editor.settings.allKeys()}),
+            volume_paths=tuple(editor.volume_paths or ()),
+            volume_source_path=editor.volume_source_path,
+            _gallery_csv_sources=tuple(editor._gallery_csv_sources),
+        )
+        selection, matches = _prepare_while_visible(lambda: resolve_csv_dataset(snapshot, path))
+    else:
+        selection, matches = resolve_csv_dataset(editor, path)
     match = (choose_match or _choose_match)(editor, selection, matches)
     if match is None:
         return False
@@ -139,8 +167,13 @@ def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda me
     # discarded: the normal importer reparses after the target TIFF has set
     # its own calibration, so the previous dataset's Z scale cannot leak in.
     progress("Validating annotation records…")
-    result_cells_from_csv_for_sequence(path, list(match.volume_paths), 1.0)
-    assert_selection_unchanged(selection)
+    def validate():
+        result_cells_from_csv_for_sequence(path, list(match.volume_paths), 1.0)
+        assert_selection_unchanged(selection)
+    if background:
+        _prepare_while_visible(validate)
+    else:
+        validate()
     previous = next((entry for entry in recent_csv_entries(editor.settings) if entry["path"] == str(path)), None)
     progress("Loading TIFF data…")
     if not editor.load_tiff_paths(list(match.volume_paths), source_path=match.source_path,
@@ -162,7 +195,7 @@ def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda me
 def open_csv_with_error_dialog(editor, source, *, progress=lambda message: None):
     from PyQt5 import QtWidgets
     try:
-        return open_csv_annotation(editor, source, progress=progress)
+        return open_csv_annotation(editor, source, progress=progress, background=True)
     except (ValueError, OSError, RuntimeError) as exc:
         QtWidgets.QMessageBox.warning(editor, "Could not open GT CSV", str(exc))
         return False

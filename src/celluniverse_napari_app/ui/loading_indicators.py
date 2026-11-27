@@ -305,9 +305,58 @@ class GlowProgressBar(QtWidgets.QProgressBar):
                              f"{round(fraction * 100)}%")
 
 
+class _WindowLoadingTasks(QtCore.QObject):
+    """Several visible previews or panes share a single nonblocking window."""
+    def __init__(self, window):
+        super().__init__(window)
+        self.tasks = weakref.WeakSet()
+        self.dialog = None
+        self.timer = QtCore.QTimer(self)
+        self.timer.setInterval(80)
+        self.timer.timeout.connect(self.refresh)
+
+    def refresh(self):
+        from PyQt5 import sip
+        visible = [task for task in self.tasks if not sip.isdeleted(task) and task.isVisible()]
+        window = self.parent()
+        # A dedicated operation dialog already provides foreground feedback.
+        covered = any(other is not self.dialog and other.isVisible()
+                      for other in window.findChildren(OrbProgressDialog))
+        if not visible or covered:
+            if self.dialog is not None:
+                self.dialog.hide()
+            if not visible:
+                self.timer.stop()
+            return
+        if self.dialog is None:
+            self.dialog = OrbProgressDialog("", "", 0, 0, window)
+            self.dialog.setWindowTitle("Loading")
+            self.dialog.setCancelButton(None)
+            self.dialog.setAutoClose(False)
+            self.dialog.setAutoReset(False)
+            self.dialog.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
+            self.dialog.setWindowFlag(QtCore.Qt.WindowDoesNotAcceptFocus)
+        task = visible[0]
+        message = task.label.text() or "Loading data…"
+        if len(visible) > 1:
+            message = f"Loading {len(visible)} views…"
+        if self.dialog.labelText() != message:
+            self.dialog.setLabelText(message)
+        bar = task.progress_bar
+        limits = (bar.minimum(), bar.maximum()) if len(visible) == 1 else (0, 0)
+        if limits != (self.dialog.minimum(), self.dialog.maximum()):
+            self.dialog.setRange(*limits)
+        if limits[1] > limits[0] and self.dialog.value() != bar.value():
+            self.dialog.setValue(bar.value())
+        if not self.dialog.isVisible():
+            self.dialog.show()
+            self.dialog.raise_()
+
+
 class LoadingIndicator(QtWidgets.QWidget):
     def __init__(self, parent=None, compact=False, *, orb_size=None):
         super().__init__(parent)
+        self._popup_for_wait = compact
         self.setObjectName("StudioLoadingIndicator")
         self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         layout = QtWidgets.QVBoxLayout(self)
@@ -325,6 +374,17 @@ class LoadingIndicator(QtWidgets.QWidget):
         layout.addWidget(self.label)
         self.setRange(0, 0)
         self.hide()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._popup_for_wait:
+            window = self.window()
+            manager = getattr(window, "_studio_loading_tasks", None)
+            if manager is None:
+                manager = window._studio_loading_tasks = _WindowLoadingTasks(window)
+            manager.tasks.add(self)
+            manager.timer.start()
+            manager.refresh()
 
     def setRange(self, minimum, maximum):
         self.progress_bar.setRange(minimum, maximum)
@@ -408,13 +468,14 @@ class OrbProgressDialog(QtWidgets.QProgressDialog):
         self._fit_contents()
 
 def show_page_loader(owner, message):
-    dialog = OrbProgressDialog(message, "", 0, 0, owner)
+    dialog = OrbProgressDialog(message, "", 0, 0, owner.window())
     dialog.setWindowTitle("Loading")
     dialog.setCancelButton(None)
     dialog.setAutoClose(False)
     dialog.setMinimumDuration(0)
     dialog.setWindowModality(QtCore.Qt.WindowModal)
     dialog.show()
+    dialog.raise_()
     dialog.repaint()
     QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
     return dialog

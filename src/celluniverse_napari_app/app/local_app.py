@@ -331,7 +331,9 @@ class HomePage(QtWidgets.QWidget):
                     self, "Cannot import", "The Cell Initializer is unavailable."
                 )
                 return
-            importer([record.path for record in records])
+            from ..ui.loading_indicators import page_loading
+            with page_loading(page, "Importing selected results…"):
+                importer([record.path for record in records])
         except Exception as exc:
             import traceback
 
@@ -571,6 +573,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             "main" if self.workspace_number is None else f"window_{self.workspace_number}"
         )
         self._process_exit_started = False
+        self.setAcceptDrops(True)
         self.setWindowTitle(
             "Cell Universe Studio"
             if self.workspace_number is None
@@ -756,7 +759,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
                 window.activateWindow()
                 return
         try:
-            window = AlgorithmReviewWindow(self, request)
+            from ..ui.loading_indicators import page_loading
+            with page_loading(self, "Opening algorithm review…"):
+                window = AlgorithmReviewWindow(self, request)
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "Cannot open algorithm review", str(exc))
             return
@@ -775,6 +780,33 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         from ..replay.webgl_tracks import WebGLTracksPanel
 
         return WebGLTracksPanel()
+
+    def dragEnterEvent(self, event):
+        from ..editor.csv_open import csv_inputs_from_mime
+        if len(csv_inputs_from_mime(event.mimeData(), check_files=False)) == 1:
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        from ..editor.csv_open import csv_inputs_from_mime
+        paths = csv_inputs_from_mime(event.mimeData(), check_files=False)
+        if len(paths) != 1:
+            return super().dropEvent(event)
+        event.acceptProposedAction()
+        from ..ui.loading_indicators import page_loading
+        from ..editor.csv_open import open_csv_with_error_dialog
+
+        def open_dropped_csv():
+            try:
+                with page_loading(self, "Opening GT CSV in Cell Initializer…") as dialog:
+                    page = self._open_page("initializer")
+                    if page is not None and page._algorithm_source_allowed():
+                        open_csv_with_error_dialog(page, paths[0], progress=dialog.setLabelText)
+            except Exception as exc:
+                QtWidgets.QMessageBox.warning(self, "Could not open GT CSV", str(exc))
+
+        QtCore.QTimer.singleShot(0, open_dropped_csv)
 
     def open_page(self, key: str) -> QtWidgets.QWidget | None:
         if key in ARCHIVED_PAGE_KEYS:

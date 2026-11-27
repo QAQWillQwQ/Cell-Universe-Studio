@@ -8472,7 +8472,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if not path:
             return
-        self._load_tiff_with_error_dialog(Path(path))
+        from ..ui.loading_indicators import page_loading
+        with page_loading(self, "Reading TIFF frame…"):
+            self._load_tiff_with_error_dialog(Path(path))
 
     def choose_tiff_folder(self) -> None:
         if not self._algorithm_source_allowed():
@@ -8486,10 +8488,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if not path:
             return
-        try:
-            self.load_tiff_folder(Path(path))
-        except Exception as exc:
-            self._show_tiff_load_error(Path(path), exc)
+        from ..ui.loading_indicators import page_loading
+        with page_loading(self, "Reading TIFF sequence…"):
+            self._load_tiff_with_error_dialog(Path(path))
 
     def _load_tiff_with_error_dialog(self, path: Path) -> bool:
         try:
@@ -9047,7 +9048,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _open_dropped_data(self, mime):
         from .csv_open import csv_inputs_from_mime
-        paths = csv_inputs_from_mime(mime)
+        paths = csv_inputs_from_mime(mime, check_files=False)
         if len(paths) == 1 and self._algorithm_source_allowed():
             # Finish the native drag before showing the dialog and scanning TIFFs.
             entry = {"kind": "csv", "path": str(paths[0])}
@@ -9059,7 +9060,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _visualizer_inputs_from_mime(self, mime) -> bool:
         from .csv_open import csv_inputs_from_mime
-        return bool(csv_inputs_from_mime(mime) or self._tiff_inputs_from_mime(mime))
+        return bool(csv_inputs_from_mime(mime, check_files=False) or self._tiff_inputs_from_mime(mime, inspect_folder=False))
 
     def _load_visualizer_mime_with_error_dialog(self, mime) -> bool:
         if not self._algorithm_source_allowed():
@@ -9073,7 +9074,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return open_csv_with_error_dialog(self, paths[0])
         return self._load_tiff_mime_with_error_dialog(mime)
 
-    def _tiff_inputs_from_mime(self, mime: QtCore.QMimeData) -> list[Path]:
+    def _tiff_inputs_from_mime(self, mime: QtCore.QMimeData, *, inspect_folder=True) -> list[Path]:
         candidates: list[str] = []
         if mime.hasUrls():
             candidates.extend(url.toLocalFile() for url in mime.urls() if url.isLocalFile())
@@ -9088,7 +9089,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if path in seen:
                 continue
             if path.is_dir():
-                if discover_tiff_sequence(path):
+                if not inspect_folder or discover_tiff_sequence(path):
                     inputs.append(path)
                     seen.add(path)
             elif is_tiff_input_file(path):
@@ -9538,14 +9539,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
         owner = getattr(self, "_review_session_owner", self)
         if owner is not self:
             return owner.open_lineage_tree()
-        from .lineage_tree import LineageTreeWindow
-        window = getattr(self, "_lineage_tree_window", None)
-        if window is None:
-            window = LineageTreeWindow(self)
-            self._lineage_tree_window = window
-            window.destroyed.connect(lambda: setattr(self, "_lineage_tree_window", None))
-        else:
-            window.rebuild()
+        from ..ui.loading_indicators import page_loading
+        with page_loading(self, "Building lineage tree…"):
+            from .lineage_tree import LineageTreeWindow
+            window = getattr(self, "_lineage_tree_window", None)
+            if window is None:
+                window = LineageTreeWindow(self)
+                self._lineage_tree_window = window
+                window.destroyed.connect(lambda: setattr(self, "_lineage_tree_window", None))
+            else:
+                window.rebuild()
         window.show()
         window.raise_()
         window.activateWindow()
@@ -12118,7 +12121,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _import_existing_gt(self, source):
         try:
-            self.load_gallery_result_cells_csv(source, append=True)
+            from ..ui.loading_indicators import page_loading
+            with page_loading(self, "Reading existing GT…"):
+                self.load_gallery_result_cells_csv(source, append=True)
             self._set_annotation_source_path(self._gallery_result_source, persist=True)
         except ValueError as exc:
             if str(exc).startswith('Conflicting annotations'):
@@ -12140,7 +12145,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if not path:
             return
-        self.load_initial_csv(Path(path))
+        from ..ui.loading_indicators import page_loading
+        with page_loading(self, "Importing initial cells…"):
+            self.load_initial_csv(Path(path))
 
     def choose_auto_config(self) -> None:
         config_root = self._cell_lumen_config_root()
@@ -12468,7 +12475,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if window is None:
             window = GTComparisonWindow(self)
             self._gt_comparison_window = window
-        window.import_files(list(self._gallery_csv_sources) + list(sources))
+        from ..ui.loading_indicators import page_loading
+        with page_loading(self, "Opening GT comparison…"):
+            window.import_files(list(self._gallery_csv_sources) + list(sources))
         window.show()
         window.raise_()
         if choose:
@@ -12497,7 +12506,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         )
         if paths and all(Path(path).suffix.lower() == ".csv" for path in paths):
             try:
-                count = self.load_gallery_result_cells_csv([Path(path) for path in paths], append=True)
+                from ..ui.loading_indicators import page_loading
+                with page_loading(self, "Importing GT annotations…"):
+                    count = self.load_gallery_result_cells_csv([Path(path) for path in paths], append=True)
                 self._clear_segmentation_ground_truth()
                 if len(self._gallery_gt_points_tzyx):
                     # Clearing the old GEFF/reference overlay must not erase
@@ -12538,7 +12549,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
             ):
                 try:
-                    count = self.load_segmentation_ground_truth(chosen_path)
+                    from ..ui.loading_indicators import page_loading
+                    with page_loading(self, "Reading segmentation annotations…"):
+                        count = self.load_segmentation_ground_truth(chosen_path)
                     frames = sorted(self._segmentation_gt_by_frame)
                     QtWidgets.QMessageBox.information(
                         self,

@@ -54,6 +54,26 @@ class LoadingIndicatorTests(unittest.TestCase):
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         loading.animation_clock().tick()
 
+    def test_visible_panes_share_one_popup_until_last_wait_finishes(self):
+        window = self.keep(QtWidgets.QWidget())
+        a, b = [loading.LoadingIndicator(window, compact=True) for _ in range(2)]
+        window.show()
+        a.setBusy(True)
+        b.setBusy(True)
+        manager = window._studio_loading_tasks
+        dialog = manager.dialog
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(dialog.labelText(), "Loading 2 views…")
+        a.setBusy(False)
+        b.setLabelText("Reading frame 4")
+        manager.refresh()
+        self.assertEqual(dialog.labelText(), "Reading frame 4")
+        self.assertIs(manager.dialog, dialog)
+        b.setBusy(False)
+        manager.refresh()
+        self.assertFalse(dialog.isVisible())
+        self.assertFalse(manager.timer.isActive())
+
     def test_constructor_preserves_real_and_unknown_ranges(self):
         for bounds in ((0, 0), (0, 17), (5, 10), (-10, 30)):
             dialog = self.keep(loading.OrbProgressDialog("Reading", "Cancel", *bounds))

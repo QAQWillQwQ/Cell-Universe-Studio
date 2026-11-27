@@ -91,6 +91,37 @@ class RecentFilesUITests(unittest.TestCase):
         self.assertTrue(native.call_args.kwargs['behind_window'])
         self.assertEqual(panel.property('nativeGlassResult'),2)
 
+    def test_main_window_drop_displays_one_loader_through_navigation_and_import(self):
+        from PyQt5.QtTest import QTest
+        from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
+        from celluniverse_napari_app.ui.loading_indicators import OrbProgressDialog
+
+        host = QtWidgets.QMainWindow()
+        host.show()
+        observed = []
+        def record(stage):
+            dialogs = [d for d in host.findChildren(OrbProgressDialog) if d.isVisible()]
+            observed.append((stage, len(dialogs), id(dialogs[0]) if dialogs else None))
+
+        def navigate(key):
+            record(key)
+            return self.editor
+
+        host._open_page = navigate
+        mime = QtCore.QMimeData()
+        mime.setUrls([QtCore.QUrl.fromLocalFile(str(self.path / "sample.csv"))])
+        drop = QtGui.QDropEvent(QtCore.QPointF(4, 4), QtCore.Qt.CopyAction,
+                                mime, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        with patch("celluniverse_napari_app.editor.csv_open.open_csv_with_error_dialog",
+                   side_effect=lambda *args, **kwargs: record("import")):
+            CellUniverseLocalApp.dropEvent(host, drop)
+            self.assertTrue(drop.isAccepted())
+            QTest.qWait(40)
+        self.assertEqual([r[:2] for r in observed], [("initializer", 1), ("import", 1)])
+        self.assertEqual(observed[0][2], observed[1][2])
+        self.assertFalse(any(d.isVisible() for d in host.findChildren(OrbProgressDialog)))
+        host.close()
+
     def test_csv_drop_reaches_editor_from_nested_recent_viewport(self):
         path = self.path / 'sample.csv'
         path.write_text('frame,x,y,z\n1,2,3,4\n')

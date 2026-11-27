@@ -234,7 +234,7 @@ class CsvOpenTests(unittest.TestCase):
             editor = InitialStateBuilder(settings=settings)
             editor._recovery_prompt_handled = True
             try:
-                self.assertTrue(open_csv_annotation(editor, source))
+                self.assertTrue(open_csv_annotation(editor, source, background=True))
                 app.processEvents()
                 self.assertEqual(editor.volume_source_path, folder)
                 self.assertEqual(len(editor.volume_paths), 3)

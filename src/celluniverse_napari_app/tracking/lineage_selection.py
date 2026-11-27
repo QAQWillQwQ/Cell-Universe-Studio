@@ -259,9 +259,8 @@ def resolve_tiffs(selection: CsvSelection, settings, known_editors=()) -> tuple[
         candidates[key] = (source, title or source.name, associated or bool(previous and previous[2]))
 
     # Existing absolute image references have the strongest identity evidence.
-    for image in selection.image_paths:
-        if image.is_file():
-            add(image.parent, associated=True)
+    for folder in {image.parent for image in selection.image_paths if image.is_file()}:
+        add(folder, associated=True)
     for editor in known_editors:
         if editor is None:
             continue
