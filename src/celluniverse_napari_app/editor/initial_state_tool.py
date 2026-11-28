@@ -9866,14 +9866,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if previous < 0:
             raise ValueError("Load the preceding mother frame before moving this division earlier.")
         self._adjacent_review_sequence(order[previous], merged_frame)
-        return self._apply_review_lineage_edit(lambda: move_division_earlier(sequence, positions[merged_frame], merged_index, positions[child_frame], child_indices), order)
+        return self._apply_review_lineage_edit(lambda: move_division_earlier(sequence, positions[merged_frame], merged_index, positions[child_frame], child_indices), order, scope={merged_frame, child_frame})
 
     def synced_review_detach(self, frame, index):
         if not self._algorithm_edit_allowed(frame):
             raise ValueError("This frame is read only while the algorithm owns it.")
         from ..tracking.manual_lineage import detach_branch
         self._store_sequence_editable_cells()
-        return self._apply_review_lineage_edit(lambda: detach_branch(self._sequence_editable_cells_by_index, frame, index))
+        return self._apply_review_lineage_edit(lambda: detach_branch(self._sequence_editable_cells_by_index, frame, index), scope={frame})
 
     def _apply_review_lineage_edit(self, operation, order=None, *, scope=()):
         self._push_lineage_repair_undo()
@@ -9888,6 +9888,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._lineage_repair_undo_stack.pop()
             return result
         snapshot = self._lineage_repair_undo_stack[-1]
+        snapshot["review_frames"] = set(scope)
         snapshot["scope"] = set(scope) | {frame for frame, _ in result.changed_cells} | (self._promoted_working_indices ^ snapshot["promoted"])
         snapshot["changed_edges"] = self._gt_link_edges ^ snapshot["gt_link_edges"]
         self._manual_lineage_mode = self._gallery_lineage_editable = True
@@ -22493,9 +22494,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             for cell in frame_cells
         ]
 
-    def _modified_gallery_cells_by_index(self) -> dict[int, list[ManualCell]]:
+    def _modified_gallery_cells_by_index(self, *, review_progress=False) -> dict[int, list[ManualCell]]:
         self._store_sequence_editable_cells()
         modified: dict[int, list[ManualCell]] = {}
+        propagated = set()
+        if review_progress:
+            selected = set()
+            for edit in self._lineage_repair_undo_stack:
+                if "review_frames" in edit:
+                    selected.update(edit["review_frames"])
+                    propagated.update(edit["scope"])
+            propagated -= selected
+            for frame in selected:
+                modified[frame] = []
         for frame_index, frame_cells in self._sequence_editable_cells_by_index.items():
             for cell in frame_cells:
                 if cell.source_csv_row < 0:
@@ -22503,9 +22514,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     continue
                 original = self._gallery_result_original_geometry.get(cell.source_csv_row)
                 original_identity = self._gallery_result_original_identity.get(cell.source_csv_row)
+                identity = self._gallery_cell_identity(cell)
+                if frame_index in propagated and original_identity is not None:
+                    # Linking can rename or recolor the rest of a track automatically.
+                    original_identity, identity = original_identity[7:11], identity[7:11]
                 if (
                     original is None
-                    or original_identity != self._gallery_cell_identity(cell)
+                    or original_identity != identity
                     or not np.allclose(
                     np.asarray(self._gallery_cell_geometry(cell), dtype=float),
                     np.asarray(original, dtype=float),

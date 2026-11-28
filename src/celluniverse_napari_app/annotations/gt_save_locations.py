@@ -14,7 +14,7 @@ class SaveLocations(QtWidgets.QGroupBox):
         super().__init__("Save locations", parent)
         self.editor = editor
         layout = QtWidgets.QVBoxLayout(self)
-        self.enabled = QtWidgets.QCheckBox("Save the same CSV to dataset folders in one or more roots")
+        self.enabled = QtWidgets.QCheckBox("Sync copies to other dataset folders")
         error = ""
         try:
             roots = gt_save_roots.load_roots(editor.settings)
@@ -60,6 +60,9 @@ class SaveLocations(QtWidgets.QGroupBox):
             warning.setWordWrap(True)
             warning.setProperty("themeTextRole", "warning")
             layout.addWidget(warning)
+        for control in (self.roots, self.add_button, self.remove_button, self.relative, note):
+            control.setVisible(self.enabled.isChecked())
+            self.enabled.toggled.connect(control.setVisible)
         self.enabled.toggled.connect(self.changed)
         self.relative.textChanged.connect(self.changed)
         self.add_button.clicked.connect(self._add)

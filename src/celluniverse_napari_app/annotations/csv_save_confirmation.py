@@ -13,10 +13,28 @@ from .gt_save_locations import SaveLocations
 from ..ui.save_dialog_glass import SaveDialogGlass
 
 
+def _review_name(first, last, reviewed, dataset, stamp):
+    parts = []
+    if reviewed >= first:
+        parts.append(f"{first}~{reviewed}✅")
+    if reviewed < last:
+        parts.append(f"{max(first, reviewed + 1)}-{last}⚠️")
+    return f"{''.join(parts)}{dataset}_{stamp}.csv"
+
+
+def _available_path(proposed):
+    stem = proposed.stem
+    number = 2
+    while proposed.exists():
+        proposed = proposed.with_name(f"{stem}_{number}.csv")
+        number += 1
+    return proposed
+
+
 class CsvSaveConfirmation(QtWidgets.QDialog):
     def __init__(self, editor, parent=None):
         super().__init__(parent or editor.window())
-        from ..editor.initial_state_tool import _frame_number_from_path
+        from ..editor.initial_state_tool import _frame_number_from_path, infer_tiff_frame_number
 
         self.editor = editor
         self.annotations = editor._editing_annotations()
@@ -25,31 +43,61 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         if self.annotations and self.details is None:
             raise ValueError("Move to a frame with imported GT or a linked lineage before saving.")
         self.indices = set(self.details[0]) if self.details else {editor.current_volume_index}
+        if self.details and len(editor._gallery_csv_sources) == 1:
+            # One imported document may contain separated ranges of annotated frames.
+            self.indices.update(editor._gallery_source_row_frame_index.values())
+            self.details = editor._gt_component_save_details(self.indices)
         self.primary = self.details[1] if self.details else None
         try:
             self.read_only = bool(editor._read_only_gt_sources()) if self.annotations else False
         except ValueError:
             self.read_only = self.annotations  # The editable locations section repairs invalid settings.
         self.independent = editor._independent_gt_sources() if self.annotations else None
-        self.frames = sorted(_frame_number_from_path(editor.volume_paths[i], i)
-                             if i < len(editor.volume_paths) else editor.frame_spin.value()
-                             for i in self.indices)
+        frame_numbers = {i: _frame_number_from_path(editor.volume_paths[i], i)
+                         if i < len(editor.volume_paths) else editor.frame_spin.value()
+                         for i in self.indices}
+        frames = set(frame_numbers.values())
+        unmatched_count = 0
+        if self.details:
+            sources = {source for row, (source, _) in editor._gallery_row_sources.items()
+                       if editor._gallery_source_row_frame_index.get(row) in self.indices}
+            for row, (source, local) in editor._gallery_row_sources.items():
+                if source in sources and row not in editor._gallery_source_row_frame_index:
+                    unmatched_count += 1
+                    raw = editor._gallery_csv_sources[source][1][local]
+                    number = infer_tiff_frame_number(Path(raw.get("file") or ""))
+                    if number is not None:
+                        frames.add(number)
+        self.frames = sorted(frames)
         self.cells = [cell for i in sorted(self.indices) for cell in
                       (editor._sequence_editable_cells_by_index.get(i, []) if self.annotations else editor.cells)]
-        stamp = editor._multi_frame_save_timestamp()
-        if self.primary and len(self.indices) > 1:
-            proposed = editor._lineage_component_save_path(self.indices, self.primary)
+        self.stamp = editor._multi_frame_save_timestamp()
+        self.dataset = re.sub(r"^pos[ _-]?(\d+)$", r"Pos\1", editor._output_dataset_short_name(), flags=re.I)
+        self.review_end = None
+        self.suggested_name = None
+        if self.primary and len(self.frames) > 1:
+            first, last = self.frames[0], self.frames[-1]
+            changed = editor._modified_gallery_cells_by_index(review_progress=True)
+            reviewed = max((frame_numbers[i] for i in changed if i in frame_numbers), default=first - 1)
+            previous = re.match(r"^(\d+)~(\d+)✅", self.primary.name)
+            if previous and int(previous[1]) == first and first <= int(previous[2]) <= last:
+                reviewed = max(reviewed, int(previous[2]))
+            proposed = self.primary.with_name(_review_name(first, last, reviewed, self.dataset, self.stamp))
+            self.review_end = QtWidgets.QSpinBox()
+            self.review_end.setAccessibleName("Reviewed through frame")
+            self.review_end.setToolTip("Suggested from your edits and previously saved review progress. Adjust before saving.")
+            self.review_end.setRange(first - 1, last)
+            self.review_end.setSpecialValueText("None")
+            self.review_end.setKeyboardTracking(False)
+            self.review_end.setValue(reviewed)
         else:
             folder = self.primary.parent if self.primary else Path(editor.output_dir.text()).expanduser()
-            proposed = folder / editor._single_frame_csv_name(self.frames[0], self.cells, stamp)
+            proposed = folder / editor._single_frame_csv_name(self.frames[0], self.cells, self.stamp)
         if self.read_only:
             proposed = Path(editor.output_dir.text()).expanduser() / proposed.name
-        stem, number = proposed.stem, 2
-        while proposed.exists():
-            proposed = proposed.with_name(f"{stem}_{number}.csv")
-            number += 1
+        proposed = _available_path(proposed)
         self.new_target = proposed
-        self.single_source = self.annotations and len(self.indices) == 1
+        self.single_source = self.annotations and len(self.frames) == 1
         self._snapshot = self._context()
         self.setWindowTitle("Save CSV")
         self.setWindowModality(QtCore.Qt.WindowModal)
@@ -76,9 +124,37 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         layout.addWidget(title)
         frame_text = ", ".join(map(str, self.frames)) if len(self.frames) <= 3 else f"{self.frames[0]}–{self.frames[-1]}"
         self.summary = self._label(
-            f"Dataset: {editor._output_dataset_short_name()} · Frame(s): {frame_text} · {len(self.cells)} cells\n"
-            + ("Imported GT / connected lineage" if self.annotations else "Auto Detect / manual edits"))
+            f"{self.dataset}  ·  Frames {frame_text}  ·  {len(self.cells) + unmatched_count} cell records")
         layout.addWidget(self.summary)
+        if self.review_end is not None:
+            panel = QtWidgets.QFrame()
+            panel.setObjectName("CsvReviewRange")
+            panel_layout = QtWidgets.QVBoxLayout(panel)
+            panel_layout.setContentsMargins(12, 9, 12, 9)
+            panel_layout.setSpacing(4)
+            review_row = QtWidgets.QHBoxLayout()
+            review_label = self._label("Reviewed through frame")
+            review_label.setWordWrap(False)
+            review_label.setBuddy(self.review_end)
+            review_row.addWidget(review_label)
+            review_row.addWidget(self.review_end)
+            review_row.addStretch()
+            panel_layout.addLayout(review_row)
+            self.review_note = self._label("")
+            panel_layout.addWidget(self.review_note)
+            layout.addWidget(panel)
+        self.filename_edit = QtWidgets.QLineEdit(proposed.name)
+        self.filename_edit.setAccessibleName("CSV filename")
+        layout.addWidget(self._label("CSV filename"))
+        name_row = QtWidgets.QHBoxLayout()
+        name_row.addWidget(self.filename_edit, 1)
+        if self.review_end is not None:
+            self.use_suggestion = QtWidgets.QPushButton("Use suggested name")
+            self.use_suggestion.setAutoDefault(False)
+            self.use_suggestion.clicked.connect(lambda: self.filename_edit.setText(self.suggested_name))
+            self.filename_edit.textChanged.connect(lambda text: self.use_suggestion.setVisible(text != self.suggested_name))
+            name_row.addWidget(self.use_suggestion)
+        layout.addLayout(name_row)
         self.mode = QtWidgets.QComboBox()
         self.mode.addItem("Save a new CSV", "new")
         if self.annotations:
@@ -102,10 +178,6 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         folder_row.addWidget(self.folder_edit, 1)
         folder_row.addWidget(self.choose_folder_button)
         layout.addLayout(folder_row)
-        self.filename_edit = QtWidgets.QLineEdit(proposed.name)
-        self.filename_edit.setAccessibleName("CSV filename")
-        layout.addWidget(self._label("CSV filename"))
-        layout.addWidget(self.filename_edit)
         self.target_label = self._label("")
         self.target_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         layout.addWidget(self.target_label)
@@ -139,11 +211,27 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
         self.folder_edit.textChanged.connect(self._refresh_preview)
         self.filename_edit.textChanged.connect(self._refresh_preview)
         self.locations.changed.connect(self._locations_changed)
+        if self.review_end is not None:
+            self.review_end.valueChanged.connect(self._update_review)
+            self._update_review(self.review_end.value())
         self._mode_changed()
         screen = QtWidgets.QApplication.primaryScreen()
         available = screen.availableGeometry() if screen is not None else QtCore.QRect(0, 0, 1000, 900)
         self.resize(min(760, max(440, available.width() - 80)), min(820, max(360, available.height() - 100)))
         self.glass_surface.refresh()
+
+    def _update_review(self, reviewed):
+        first, last = self.frames[0], self.frames[-1]
+        status = f"Pending review: {max(first, reviewed + 1)}–{last}" if reviewed < last else "All frames reviewed"
+        self.review_note.setText(f"{status}  ·  Saving all {len(self.frames)} frames")
+        use_suggestion = self.suggested_name is None or self.filename_edit.text() == self.suggested_name
+        folder = Path(self.folder_edit.text()).expanduser()
+        name = _review_name(first, last, reviewed, self.dataset, self.stamp)
+        self.suggested_name = _available_path(folder / name).name
+        self.use_suggestion.setToolTip(self.suggested_name)
+        if use_suggestion:
+            self.filename_edit.setText(self.suggested_name)
+        self.use_suggestion.setVisible(self.filename_edit.text() != self.suggested_name)
 
     def showEvent(self, event):
         self.glass_surface.capture()

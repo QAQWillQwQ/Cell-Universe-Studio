@@ -139,11 +139,78 @@ class CsvSaveConfirmationTests(unittest.TestCase):
             self.editor.show_save_confirmation()
         return source, self.editor._save_confirmation_dialog
 
+    def test_review_suggestion_and_manual_boundary_keep_all_80_frames(self):
+        e = self.editor
+        e.volume_source_path = self.root / "pos3"
+        e.volume_paths = [self.root / f"SPIMA_t{i:03d}.tif" for i in range(1, 81)]
+        source = self.write("annotation.csv", [self.row(i, note=f"keep {i}") for i in range(1, 81)])
+        before = source.read_bytes()
+        e.load_gallery_result_cells_csv(source)
+        e.set_sequence_index(36)
+        e.cells[0].x = 10
+        e._mark_initializer_dirty(immediate=True)
+        e.set_sequence_index(70)
+        with patch.object(e, "_multi_frame_save_timestamp", return_value="11282026.0900"):
+            e.show_save_confirmation()
+        dialog = e._save_confirmation_dialog
+        self.assertEqual(dialog.filename_edit.text(), "1~37✅38-80⚠️Pos3_11282026.0900.csv")
+        dialog.review_end.setValue(0)
+        self.assertEqual(dialog.filename_edit.text(), "1-80⚠️Pos3_11282026.0900.csv")
+        dialog.review_end.setValue(80)
+        self.assertEqual(dialog.filename_edit.text(), "1~80✅Pos3_11282026.0900.csv")
+        dialog.review_end.setValue(45)
+        target = dialog._target()
+        self.assertEqual(target.name, "1~45✅46-80⚠️Pos3_11282026.0900.csv")
+        self.assertFalse(target.exists())
+        with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        warning.assert_not_called()
+        self.assertEqual(source.read_bytes(), before)
+        rows = self.read(target)[1]
+        self.assertEqual([r["note"] for r in rows], [f"keep {i}" for i in range(1, 81)])
+        self.assertEqual(float(rows[36]["x"]), 10)
+        e.show_save_confirmation()
+        self.assertEqual(e._save_confirmation_dialog.review_end.value(), 45)
+
+    def test_linking_two_frames_does_not_mark_renamed_descendants_reviewed(self):
+        e = self.editor
+        rows = []
+        for frame, node in enumerate(("A", "B", "B", "B"), 1):
+            row = self.row(frame, nodeId=node, lineageRoot=node)
+            row["name"] = node
+            rows.append(row)
+        e.load_gallery_result_cells_csv(self.write("tracks.csv", rows))
+        e.synced_review_link(0, 0, 1, [0])
+        self.assertIn(3, e._modified_gallery_cells_by_index())
+        e.show_save_confirmation()
+        self.assertEqual(e._save_confirmation_dialog.review_end.value(), 2)
+
+    def test_gaps_and_unloaded_tiff_rows_are_saved_with_custom_name(self):
+        e = self.editor
+        source = self.write("sparse.csv", [self.row(i) for i in (1, 4, 8)])
+        e.load_gallery_result_cells_csv(source)
+        e.show_save_confirmation()
+        dialog = e._save_confirmation_dialog
+        self.assertEqual(dialog.frames, [1, 4, 8])
+        self.assertEqual(dialog.review_end.value(), 0)
+        dialog.review_end.setValue(4)
+        dialog.filename_edit.setText("my reviewed cells.csv")
+        dialog.review_end.setValue(1)
+        self.assertEqual(dialog.filename_edit.text(), "my reviewed cells.csv")
+        dialog.use_suggestion.click()
+        self.assertTrue(dialog.filename_edit.text().startswith("1~1✅2-8⚠️"))
+        dialog.filename_edit.setText("my reviewed cells.csv")
+        target = dialog._target()
+        with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        warning.assert_not_called()
+        self.assertEqual([row["file"] for row in self.read(target)[1]], ["t001.tif", "t004.tif", "t008.tif"])
+
     def test_complete_lineage_file_overwrites_and_renames_without_extending_range(self):
         source, dialog = self.lineage_file()
         self.assertFalse(dialog.details[2])
         target = dialog._target(overwrite=True)
-        self.assertIn("f1~3", target.name)
+        self.assertEqual(target.name, "1~1✅2-3⚠️Pos0_10252026.1701.csv")
         self.assertNotEqual(target, source)
         with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:
             dialog.overwrite_button.click()
@@ -286,7 +353,7 @@ class CsvSaveConfirmationTests(unittest.TestCase):
         e.show_save_confirmation()
         dialog = e._save_confirmation_dialog
         target = dialog._target(overwrite=True)
-        self.assertIn("f1~6", target.name)
+        self.assertEqual(dialog.frames, list(range(1, 7)))
         self.assertEqual(target.parent, self.primary.parent)
         with patch.object(e, "_multi_frame_save_timestamp", return_value="later"), patch.object(QtWidgets.QMessageBox, "information"):
             dialog.overwrite_button.click()

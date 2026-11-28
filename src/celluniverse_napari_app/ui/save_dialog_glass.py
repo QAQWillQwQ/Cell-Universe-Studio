@@ -23,6 +23,7 @@ class SaveDialogGlass(QtCore.QObject):
         self.dialog.setStyleSheet(f"""
             QScrollArea#CsvSaveScroll, QScrollArea#CsvSaveScroll > QWidget,
             QWidget#CsvSaveBody {{ background: transparent; border: 0; }}
+            QFrame#CsvReviewRange {{ background: {theme.panel}; border: 1px solid {theme.border}; border-radius: 10px; }}
             QDialog#CsvSaveConfirmation QLabel {{ background: transparent; color: {theme.text}; }}
         """)
         self.dialog.update()
