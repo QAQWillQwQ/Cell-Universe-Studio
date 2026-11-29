@@ -59,6 +59,32 @@ def explicitly_abnormal(cell) -> bool:
                for label in getattr(cell, "cell_labels", ()))
 
 
+def detach_unlabelled_abnormal_edges(cells_by_frame, *, targets=None):
+    """Drop only incident exceptional edges. Keep stable observation IDs for partial imports."""
+    selected = None if targets is None else {id(cell) for cell in targets}
+    removed_sources = set()
+    changed_frames = set()
+    for frame, cells in cells_by_frame.items():
+        for cell in cells:
+            if (selected is not None and id(cell) not in selected) or explicitly_abnormal(cell):
+                continue
+            if cell.abnormal_observation_id:
+                removed_sources.add((cell.frame, cell.abnormal_observation_id))
+            if cell.abnormal_sources:
+                cell.abnormal_sources = ()
+                changed_frames.add(frame)
+    if removed_sources:
+        for frame, cells in cells_by_frame.items():
+            for cell in cells:
+                if cell.abnormal_sources:
+                    remaining = tuple(source for source in cell.abnormal_sources
+                                      if (cell.frame - 1, source) not in removed_sources)
+                    if remaining != cell.abnormal_sources:
+                        cell.abnormal_sources = remaining
+                        changed_frames.add(frame)
+    return changed_frames
+
+
 def parse_abnormal_sources(value):
     if not value:
         return ()

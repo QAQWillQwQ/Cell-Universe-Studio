@@ -73,7 +73,7 @@ from ..runtime.file_dialog_history import (
 )
 from ..tracking.lineage import lineage_parent, lineage_root
 from ..annotations.prediction_audit import audit_reasons, audit_details, style_audit_centers, sync_audit_overlay
-from ..tracking.manual_lineage import parse_abnormal_sources
+from ..tracking.manual_lineage import detach_unlabelled_abnormal_edges, explicitly_abnormal, parse_abnormal_sources
 from ..annotations.annotation_metadata import (parse_cell_labels, cell_labels_json, apply_cell_label,
     populate_cell_label_menu, PAIR_LABEL, sync_abnormal_markers)
 from ..diagnostics.diagnostic_dialog import DiagnosticLabelDialog
@@ -7878,6 +7878,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._editing_source = "working"
                 self.cells = restored_cells
                 self._working_cells_by_index[self.current_volume_index] = self.cells
+            detach_unlabelled_abnormal_edges(self._review_cells_by_index())
+            detach_unlabelled_abnormal_edges(self._working_cells_by_index)
             self._refresh_editing_source_controls()
             self._refresh_multi_frame_save_visibility()
             self._cell_counter = (
@@ -9781,11 +9783,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_initializer_dirty(immediate=True)
         return True
 
-    def label_review_objects(self, selected, label, remove=False):
+    def label_review_objects(self, selected, label, remove=False, *, working=False):
         if not all(self._algorithm_edit_allowed(frame) for frame, _index in selected):
             raise ValueError("Earlier accepted frames are read only.")
         self._store_sequence_editable_cells()
-        grouped = self._review_cells_by_index()
+        grouped = self._working_cells_by_index if working else self._review_cells_by_index()
         targets = []
         for frame, index in dict.fromkeys(selected):
             cells = grouped.get(frame, [])
@@ -9803,8 +9805,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return False
         self._push_lineage_repair_undo()
         self._lineage_repair_undo_stack[-1]["scope"] = {frame for frame, _ in selected}
+        unlabelled = [cell for cell, edited in zip(targets, trial)
+                      if explicitly_abnormal(cell) and not explicitly_abnormal(edited)]
         for cell, edited in zip(targets, trial):
             cell.cell_labels, cell.label_pair_id = edited.cell_labels, edited.label_pair_id
+        if unlabelled:
+            affected = detach_unlabelled_abnormal_edges(grouped, targets=unlabelled)
+            self._lineage_repair_undo_stack[-1]["scope"].update(affected)
         if self._editing_annotations():
             self._refresh_synced_lineage_state()
         else:
@@ -9836,22 +9843,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     return
                 indices = [index, candidates[names.index(name)]]
             try:
-                if self._editing_annotations():
-                    self.label_review_objects([(self.current_volume_index, i) for i in indices], label, remove)
-                else:
-                    targets = [self.cells[i] for i in indices]
-                    if remove and label == PAIR_LABEL:
-                        pairs = {c.label_pair_id for c in targets if c.label_pair_id}
-                        targets = [c for c in self.cells if c in targets or c.label_pair_id in pairs]
-                    trial = copy.deepcopy(targets)
-                    if not apply_cell_label(trial, label, remove=remove):
-                        return
-                    self._push_geometry_undo()
-                    for cell, edited in zip(targets, trial):
-                        cell.cell_labels, cell.label_pair_id = edited.cell_labels, edited.label_pair_id
-                    self._store_sequence_editable_cells()
-                    self.update_napari_edit_layers()
-                    self._mark_initializer_dirty(immediate=True)
+                self.label_review_objects([(self.current_volume_index, i) for i in indices],
+                                          label, remove, working=not self._editing_annotations())
                 self._show_rotation_mode_feedback("Cell labels updated. Save writes the CSV.", 2200)
             except (ValueError, OSError) as exc:
                 QtWidgets.QMessageBox.warning(self, "Cell label", str(exc))
@@ -10965,6 +10958,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
                 self._gallery_result_original_identity[cell.source_csv_row] = self._gallery_cell_identity(cell)
                 self._gallery_source_row_frame_index[cell.source_csv_row] = time_index
+        detach_unlabelled_abnormal_edges(grouped)
         self._sequence_editable_cells_by_index = grouped
         cells = [(index, cell) for index, frame_cells in grouped.items() for cell in frame_cells]
         self._gallery_result_cells = cells

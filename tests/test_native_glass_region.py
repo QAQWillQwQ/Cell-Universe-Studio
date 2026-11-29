@@ -65,3 +65,31 @@ def test_reparent_detaches_old_decoration_and_destruction_cancels_queued_sync():
         assert bridge.CGSRemoveGlassRegion.call_count==2
     for w in (window,other):w.close();w.deleteLater()
     app.sendPostedEvents(None,QtCore.QEvent.DeferredDelete)
+
+
+def test_parented_loader_uses_its_own_window_clip():
+    app, window, owner, unused, bridge = make_region()
+    dialog = QtWidgets.QDialog(owner)
+    dialog.resize(380, 280)
+    bar = QtWidgets.QWidget(dialog)
+    bar.setGeometry(16, 46, 348, 212)
+    dialog.show()
+    app.processEvents()
+    region = module.NativeGlassRegion(bar, role="loader")
+    try:
+        with patch.object(module, "_has_cocoa_window", return_value=True), \
+             patch.object(module, "glass_effects_enabled", return_value=True), \
+             patch.object(module, "_load_bridge", return_value=bridge):
+            for offset in (-120, 180):
+                dialog.move(window.pos() + QtCore.QPoint(offset, 70))
+                app.processEvents()
+                assert region.update(bar.rect())
+                args = bridge.CGSUpdateGlassRegion.call_args.args
+                assert args[1:5] == (16., 46., 348., 212.)
+                assert json.loads(args[-1])["clip"] == [0., 0., 348., 212.]
+    finally:
+        region.close()
+        unused.close()
+        window.close()
+        window.deleteLater()
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)

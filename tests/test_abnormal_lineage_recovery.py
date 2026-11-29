@@ -50,6 +50,41 @@ class AbnormalRecoveryTests(unittest.TestCase):
         self.assertEqual(len(e._sequence_editable_cells_by_index[1][0].abnormal_sources), 3)
         self.assertFalse(any(c.abnormal_sources for c in e._sequence_editable_cells_by_index[2]))
 
+    def test_remove_merge_source_relink_save_reload_and_undo(self):
+        row = fixtures.SyncedLineageSaveTests.row
+        rows = [row(frame, serial, cellLabels='["Abnormal Spheroid"]')
+                for frame, count in ((1, 3), (2, 2), (3, 1))
+                for serial in range(1, count + 1)]
+        e = self.editor
+        source = self.write('merge.csv', rows)
+        original = source.read_bytes()
+        e.load_gallery_result_cells_csv(source)
+        e.synced_review_link(0, (0, 1, 2), 1, [0, 1])
+        e.synced_review_link(1, (0, 1), 2, [0])
+        grouped = e._sequence_editable_cells_by_index
+        incoming = grouped[1][0].abnormal_sources
+        e.label_review_objects([(0, 0)], 'Abnormal Spheroid', remove=True)
+        self.assertEqual(grouped[1][0].abnormal_sources, incoming[1:])
+        self.assertEqual(grouped[1][1].abnormal_sources, incoming[1:])
+        validate_lineage(grouped)
+        e.undo_last_lineage_repair()
+        grouped = e._sequence_editable_cells_by_index
+        self.assertEqual(grouped[1][0].abnormal_sources, incoming)
+        self.assertIn('Abnormal Spheroid', grouped[0][0].cell_labels)
+        e.label_review_objects([(0, 0), (1, 0)], 'Abnormal Spheroid', remove=True)
+        self.assertEqual(grouped[1][0].abnormal_sources, ())
+        self.assertEqual(grouped[2][0].abnormal_sources, (grouped[1][1].abnormal_observation_id,))
+        e.synced_review_link(0, 0, 1, [0])
+        output = self.root / 'corrected.csv'
+        e.export_merged_lineage_csv(output, adopt=False)
+        restored = {}
+        for frame, cell in result_cells_from_csv_for_sequence(output, e.volume_paths, e.z_display_scale()):
+            restored.setdefault(frame, []).append(cell)
+        validate_lineage(restored)
+        self.assertEqual(restored[0][0].source_node_id, restored[1][0].source_node_id)
+        self.assertEqual(restored[1][1].abnormal_sources, incoming[1:])
+        self.assertEqual(source.read_bytes(), original)
+
     def prepare_split(self):
         rows = []
         for frame, names in ((1, ('A',)), (2, ('A0', 'A1')), (3, ('A0', 'A1')), (4, ('A0', 'A1'))):

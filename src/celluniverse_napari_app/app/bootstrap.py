@@ -199,6 +199,11 @@ def run_app() -> int:
         if splash is not None:
             QtCore.QTimer.singleShot(0, splash.complete)
             app.aboutToQuit.connect(splash.abort)
+        # Opening the editor triggers its existing Restore / Not now prompt.
+        # Check the workspace-specific draft only on a real application launch.
+        editor = window._existing_initializer()
+        if editor is not None and editor._initializer_recovery_path().is_file():
+            QtCore.QTimer.singleShot(0, lambda: window.open_page("initializer"))
     except BaseException:
         if splash is not None:
             splash.abort()

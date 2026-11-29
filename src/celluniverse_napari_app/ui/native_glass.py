@@ -65,6 +65,8 @@ class NativeGlassRegion(QtCore.QObject):
         while watched is not None:
             watched.installEventFilter(self)
             self._watched.append(weakref.ref(watched))
+            if watched.isWindow():
+                break
             watched = watched.parentWidget()
 
     def update(self, rect, *, text="", symbol="", color=None,
@@ -157,11 +159,13 @@ class NativeGlassRegion(QtCore.QObject):
         # decoration mirrors that clipping, including scrolling viewports.
         clip = (QtCore.QRectF(self._rect) if getattr(self, "allow_parent_overflow", False)
                 else QtCore.QRectF(self.widget.rect()))
-        ancestor = self.widget.parentWidget()
-        while ancestor is not None:
+        # A parented dialog has its own native window and coordinate system.
+        # Its owner and the owner's child widgets cannot clip its contents.
+        ancestor = self.widget
+        while ancestor is not window:
+            ancestor = ancestor.parentWidget()
             pos = self.widget.mapFrom(ancestor, QtCore.QPoint())
             clip = clip.intersected(QtCore.QRectF(ancestor.rect()).translated(pos))
-            ancestor = ancestor.parentWidget()
         clip = clip.intersected(self._rect)
         state["clip"] = [clip.x()-self._rect.x(), clip.y()-self._rect.y(), clip.width(), clip.height()]
         if clip.isEmpty():
