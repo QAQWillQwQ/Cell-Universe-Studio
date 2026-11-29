@@ -145,7 +145,7 @@ def test_isolated_abnormal_track_can_jump_without_inventing_division():
     assert all(edge.data(1) == 'gap' for edge in window.relationship_items)
     assert not window.event_button.isEnabled()
     window.show_abnormal.setChecked(False)
-    assert not window.cards and not window.relationship_items
+    assert set(window.cards) == {('lone', 0, 0)} and not window.relationship_items
     window.show_abnormal.setChecked(True)
     assert set(window.cards) == {('lone', 0, 0), ('lone', 3, 0)}
     window.close(); owner.close()
@@ -423,7 +423,7 @@ def test_3d_branch_colors_match_tree_and_restore_after_link():
     owner = SimpleNamespace(_branch_review_colors=cache)
     owner._branch_review_color = lambda c: cache.color(c)
     assert InitialStateBuilder._rgba_for_cell(owner, detached, alpha=.6) == (*expected, .6)
-    review = SimpleNamespace(sequence_indices=[0,2,3], review_cells=grouped, _review_color_palette=None,
+    review = SimpleNamespace(_frame_numbers_by_index=[1,2,3,4], sequence_indices=[0,2,3], review_cells=grouped, _review_color_palette=None,
                              editor=SimpleNamespace(_sequence_editable_cells_by_index=grouped))
     assert SynchronizedReviewWindow.color_for_cell(review, detached, 2) == expected
     detached.source_parent_id = 'A'
@@ -466,3 +466,52 @@ def test_reverse_navigation_focuses_exact_frame_without_editor_callback(lineage_
         window.cards[('A', 0, 0)].setSelected(True)
     finally:
         window.close(); owner.close()
+
+
+def test_linked_abnormal_merge_and_split_share_a_sector_and_color():
+    from celluniverse_napari_app.editor.synced_review import SynchronizedReviewWindow
+    from celluniverse_napari_app.editor.lineage_tree import BranchReviewColors
+
+    def marked(name, obs, sources=()):
+        c = cell(name)
+        c.cell_labels = ('Abnormal Spheroid',)
+        c.abnormal_observation_id = obs
+        c.abnormal_sources = sources
+        return c
+
+    a, b = marked('M004', 'a'), marked('M005', 'b')
+    merged = marked('merged', 'm', ('a', 'b'))
+    left, right = marked('left', '', ('m',)), marked('right', '', ('m',))
+    other = marked('independent', 'z')
+    grouped = {0: [a, cell('normal'), other, b], 1: [merged, cell('normal')],
+               2: [left, cell('normal'), right]}
+    owner = QtWidgets.QWidget()
+    owner.volume_paths = [Path(f'f{i}.tif') for i in (10, 11, 12)]
+    owner._sequence_editable_cells_by_index = grouped
+    owner._sequence_store = object()
+    owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    window = LineageTreeWindow(owner)
+    review = SimpleNamespace(_frame_numbers_by_index=[10,11,12], sequence_indices=[0,1,2],
+                             review_cells=grouped, _review_color_palette=None)
+    rgb = SynchronizedReviewWindow.color_for_cell(review, a, 0)
+    color = QtGui.QColor.fromRgbF(*rgb).name()
+    family_angles, outside_angles = [], []
+    for key, item in window.cards.items():
+        _, frame, row = key
+        c = grouped[frame][row]
+        if c in (a,b,merged,left,right):
+            family_angles.append(window.node_angles[key])
+            assert SynchronizedReviewWindow.color_for_cell(review, c, frame) == rgb
+            assert QtGui.QColor(item.color).name() == color
+        else:
+            outside_angles.append(window.node_angles[key])
+    assert all(angle < min(family_angles) or angle > max(family_angles) for angle in outside_angles)
+    abnormal = [item for item in window.relationship_items if item.data(1) == 'abnormal']
+    assert len(abnormal) == 4 and all(item.pen().color().name() == color for item in abnormal)
+    cache = BranchReviewColors()
+    cache.update(grouped, [10,11,12])
+    merged.abnormal_sources = ('a',)
+    assert cache.update(grouped, [10,11,12])
+    assert cache.color(b) != cache.color(a) == cache.color(right)
+    window.close()

@@ -64,6 +64,10 @@ def build_frame_graph(tracks, children, frame_numbers):
             return
         if nodes[source]['ambiguous'] or nodes[target]['ambiguous']:
             return
+        if nodes[source]['abnormal'] != nodes[target]['abnormal']:
+            issues.append(f'{source[0]} (frame {nodes[source]["frame_number"]}) → '
+                          f'{target[0]} (frame {nodes[target]["frame_number"]}): different spheroid labels.')
+            return
         first, last = nodes[source]['frame_number'], nodes[target]['frame_number']
         if last <= first:
             issues.append(f'{source[0]} → {target[0]}: cannot connect nonincreasing frames {first} → {last}.')

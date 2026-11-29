@@ -9,12 +9,12 @@ def test_continuing_cell_has_a_node_and_link_for_every_recorded_frame():
     source = {'A': track((0, 0), (1, 0), (2, 0), (3, 0), abnormal=((2, 0),))}
     graph = build_frame_graph(source, {}, [1, 2, 3, 4])
     assert list(graph['nodes']) == [('A', i, 0) for i in range(4)]
-    assert [e['kind'] for e in graph['edges']] == ['continuation'] * 3
-    assert [e['source'] for e in graph['edges']] == [('A', i, 0) for i in range(3)]
-    assert [e['target'] for e in graph['edges']] == [('A', i, 0) for i in range(1, 4)]
+    assert [e['kind'] for e in graph['edges']] == ['continuation']
+    assert [e['source'] for e in graph['edges']] == [('A', 0, 0)]
+    assert [e['target'] for e in graph['edges']] == [('A', 1, 0)]
     assert graph['nodes'][('A', 2, 0)]['abnormal'] is True
     assert not graph['nodes'][('A', 1, 0)]['abnormal']
-    assert not graph['gaps'] and not graph['issues']
+    assert not graph['gaps'] and len(graph['issues']) == 2
     assert source['A']['records'] == [(0, 0), (1, 0), (2, 0), (3, 0)]
 
 

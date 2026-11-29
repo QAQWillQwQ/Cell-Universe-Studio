@@ -1,5 +1,6 @@
 """Read-only lineage navigation from the initializer's imported GT records."""
 from collections import defaultdict
+import hashlib
 import math
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -108,17 +109,57 @@ def component_review_colors(tracks, roots, late_roots):
     return colors
 
 
+def abnormal_families(graph):
+    """Partition marked observations using only the edges actually displayed."""
+    neighbors = {key: [] for key, node in graph['nodes'].items() if node['abnormal']}
+    for edge in graph['edges']:
+        source, target = edge['source'], edge['target']
+        if source in neighbors and target in neighbors:
+            neighbors[source].append(target)
+            neighbors[target].append(source)
+    families = []
+    used_colors = set()
+    for key in sorted(neighbors, key=lambda k: (k[1], k[0], k[2])):
+        if key not in neighbors:
+            continue
+        records, pending = [], [key]
+        while pending:
+            record = pending.pop()
+            if record in neighbors:
+                records.append(record)
+                pending.extend(neighbors.pop(record))
+        # The earliest recorded identity anchors a stable display color on reopen.
+        seed = f'{key[0]}:{graph["nodes"][key]["frame_number"]}'
+        hue = int.from_bytes(hashlib.sha256(seed.encode()).digest()[:2], 'big') % 360
+        attempt = 0
+        while True:
+            color = QtGui.QColor.fromHsv((hue + 137 * attempt) % 360,
+                                          183 - (attempt // 360) % 64, 250).name()
+            if color not in used_colors or attempt >= 360 * 64:
+                break
+            attempt += 1
+        used_colors.add(color)
+        families.append((records, color))
+    return families
+
+
 class BranchReviewColors:
     """Display-only colors shared by tree and 3D; rebuild only after metadata changes."""
     def __init__(self):
         self.signature = None
         self.colors = {}
 
-    def update(self, grouped):
+    def update(self, grouped, frame_numbers=None):
+        from ..annotations.annotation_metadata import is_abnormal_spheroid
+        from ..tracking.manual_lineage import explicitly_abnormal
+        from .lineage_frame_graph import build_frame_graph
         signature = tuple((frame, tuple((id(c), c.name, c.source_node_id,
                            c.source_parent_id, c.manual_lineage_linked,
+                           is_abnormal_spheroid(c) or explicitly_abnormal(c),
+                           getattr(c, 'abnormal_observation_id', ''), tuple(getattr(c, 'abnormal_sources', ())),
                            tuple(getattr(c, "lineage_color_rgb", None) or ())) for c in cells))
                           for frame, cells in sorted(grouped.items()))
+        signature = (tuple(frame_numbers) if frame_numbers is not None else None, signature)
         if signature == self.signature:
             return False
         tracks, children, _ = lineage_tracks(grouped)
@@ -136,6 +177,14 @@ class BranchReviewColors:
                 for frame, index in tracks[key]['records']:
                     colors[id(grouped[frame][index])] = rgb
                 pending.extend(children.get(key, ()))
+        if any(t['abnormal_records'] for t in tracks.values()):
+            if frame_numbers is None:
+                frame_numbers = [i + 1 for i in range(max(grouped) + 1)]
+            graph = build_frame_graph(tracks, children, frame_numbers)
+            for records, color in abnormal_families(graph):
+                rgb = QtGui.QColor(color).getRgbF()[:3]
+                for _, frame, index in records:
+                    colors[id(grouped[frame][index])] = rgb
         changed = colors != self.colors
         self.colors, self.signature = colors, signature
         return changed
@@ -661,12 +710,20 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.store = self.owner._sequence_store
         self.tracks, self.children, warnings = lineage_tracks(self.owner._sequence_editable_cells_by_index)
         numbers = {key: i for i, key in enumerate(self.tracks, 1)}
-        if not self.show_abnormal.isChecked():
-            self.tracks = {k: t for k, t in self.tracks.items() if not t['abnormal_records']}
-            self.children = {k: [c for c in kids if c in self.tracks]
-                             for k, kids in self.children.items() if k in self.tracks}
         frame_numbers = [_frame_number_from_path(path, i) for i, path in enumerate(self.paths)]
         self.frame_graph = build_frame_graph(self.tracks, self.children, frame_numbers)
+        families = abnormal_families(self.frame_graph) if self.show_abnormal.isChecked() else []
+        if not self.show_abnormal.isChecked():
+            visible = {k: n for k, n in self.frame_graph['nodes'].items() if not n['abnormal']}
+            self.frame_graph['nodes'] = visible
+            for name in ('edges', 'gaps'):
+                self.frame_graph[name] = [e for e in self.frame_graph[name]
+                                          if e['source'] in visible and e['target'] in visible]
+            self.tracks = {k: dict(t, records=records, abnormal_records=[])
+                           for k, t in self.tracks.items()
+                           if (records := [r for r in t['records'] if (k, *r) in visible])}
+            self.children = {k: [c for c in kids if c in self.tracks]
+                             for k, kids in self.children.items() if k in self.tracks}
         self.view.set_frame_records({})
         self.scene.blockSignals(True)
         self.scene.clear()
@@ -715,8 +772,19 @@ class LineageTreeWindow(QtWidgets.QDialog):
                 cursor = end
         cursor = -math.pi / 2
         total = sum(weights[r] for r in roots) or 1
-        for i, root in enumerate(roots):
-            end = cursor + math.tau * weights[root] / total
+        # Reserve a contiguous sector for the marked families. Each family gets
+        # neighboring lanes wide enough for all of its simultaneous observations.
+        lanes = []
+        for records, color in families:
+            by_frame = defaultdict(list)
+            for record in records:
+                by_frame[record[1]].append(record)
+            lanes.append((by_frame, max(map(len, by_frame.values())), color))
+        lane_count = sum(width for _, width, _ in lanes)
+        normal_count = sum(not n['abnormal'] for n in nodes.values())
+        abnormal_span = math.tau if not normal_count else min(math.pi, math.tau * lane_count / (total + lane_count))
+        for root in roots:
+            end = cursor + (math.tau - abnormal_span) * weights[root] / total
             color = self.component_colors[root]
             gap = min(.025, (end - cursor) / 8)
             place(root, cursor + gap, end - gap, color, root)
@@ -732,13 +800,23 @@ class LineageTreeWindow(QtWidgets.QDialog):
             spread = min(.04, (hi - lo) / (len(keys) + 1))
             for i, key in enumerate(keys):
                 self.node_angles[key] = angles[track] + spread * (i - (len(keys) - 1) / 2)
+        record_colors = {key: colors[key[0]] for key in nodes}
+        for by_frame, width, color in lanes:
+            span = abnormal_span * width / lane_count
+            for records in by_frame.values():
+                ordered = sorted(records)
+                for i, record in enumerate(ordered):
+                    self.node_angles[record] = cursor + span * (i + .5) / len(ordered)
+                    record_colors[record] = color
+            cursor += span
+        incoming = {edge['target'] for edge in self.frame_graph['edges']}
         for key, n in nodes.items():
             track = n['track_key']
             is_start = (n['frame_index'], n['row_index']) == self.tracks[track]['records'][0]
-            early = track in self.early_terminals
+            early = track in self.early_terminals and not n['abnormal']
             label = ('! ' if early else '') + self.record_labels[key]
-            card = FrameRecordItem(key, label, colors[track], font,
-                                   unconnected=is_start and track in self.late_roots)
+            unconnected = is_start and track in self.late_roots and key not in incoming
+            card = FrameRecordItem(key, label, record_colors[key], font, unconnected=unconnected)
             first, last = self.frame_ranges[track]
             tip = f'{card.label}: {self.tracks[track]["name"]}\nThis record: frame {n["frame_number"]}. Track: {first}–{last}.'
             cell = self._record_cells[key]
@@ -753,10 +831,10 @@ class LineageTreeWindow(QtWidgets.QDialog):
                 tip += '\nAbnormal/Unknown spheroid annotation in this frame.'
             if n['ambiguous']:
                 tip += '\nDuplicate identity in this frame; resolve before navigation.'
-            if is_start and track in self.late_roots:
+            if unconnected:
                 tip += '\nEarlier ancestry is not connected in the loaded GT.'
             root = self.component_roots[track]
-            if root in self.late_roots:
+            if root in self.late_roots and not n['abnormal']:
                 tip += f'\nUnconnected branch {self.display_labels[root]}: distinct review color, not a confirmed new family. CSV color unchanged.'
             if early:
                 tip += f'\nREVIEW: no saved continuation after frame {last}; expected coverage ends at {last_frame}. Dashed extension is unverified, not recorded cells.'
@@ -822,7 +900,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
             source, target = edge['source'], edge['target']
             start, end = self.positions[source], self.positions[target]
             path = QtGui.QPainterPath(start)
-            if edge['relation'] == 'continuation':
+            if self.node_angles[source] == self.node_angles[target]:
                 path.lineTo(end)
             else:
                 start_angle, end_angle = self.node_angles[source], self.node_angles[target]
@@ -831,10 +909,12 @@ class LineageTreeWindow(QtWidgets.QDialog):
                 path.arcTo(QtCore.QRectF(-radius, -radius, 2 * radius, 2 * radius),
                            -math.degrees(start_angle), -math.degrees(end_angle - start_angle))
                 path.lineTo(end)
-            pen = QtGui.QPen(QtGui.QColor(colors[source[0]]), 1.1)
+            pen = QtGui.QPen(QtGui.QColor(record_colors[source]), 1.1)
             pen.setCosmetic(True)
             if edge['kind'] == 'gap':
-                pen.setColor(QtGui.QColor('#ffb769')); pen.setStyle(QtCore.Qt.DashLine)
+                if not nodes[source]['abnormal']:
+                    pen.setColor(QtGui.QColor('#ffb769'))
+                pen.setStyle(QtCore.Qt.DashLine)
             line = self.scene.addPath(path, pen); line.setZValue(-1)
             line.setData(1, edge['kind']); line.setData(2, (source, target))
             tip = f'{self.record_labels[source]} → {self.record_labels[target]}'

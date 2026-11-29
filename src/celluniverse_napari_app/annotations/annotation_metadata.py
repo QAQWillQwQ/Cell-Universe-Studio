@@ -133,11 +133,12 @@ def hide_abnormal_center_disks(layer, cells):
         layer.face_color = faces
 
 
-def sync_abnormal_markers(viewer, cells, scale, *, visible=True):
+def sync_abnormal_markers(viewer, cells, scale, *, visible=True, color_for_cell=None):
     """Text overlay shares the real centers, without changing their pick IDs."""
     import numpy as np
     name = "Abnormal spheroid markers"
-    positions = np.asarray([(c.z, c.y, c.x) for c in cells if is_abnormal_spheroid(c)], dtype=np.float32).reshape(-1, 3)
+    marked = [c for c in cells if is_abnormal_spheroid(c)]
+    positions = np.asarray([(c.z, c.y, c.x) for c in marked], dtype=np.float32).reshape(-1, 3)
     layer = viewer.layers[name] if name in viewer.layers else None
     if not len(positions) or not visible:
         if layer is not None:
@@ -147,19 +148,25 @@ def sync_abnormal_markers(viewer, cells, scale, *, visible=True):
                              marker_count=len(positions), centers_visible=visible)
             layer.visible = False
         return
+    colors = ['#ff74dc'] * len(marked)
+    if color_for_cell is not None:
+        colors = ['#' + ''.join(f'{round(v * 255):02x}' for v in color_for_cell(c, alpha=1.)[:3])
+                  for c in marked]
+    properties = {"marker": ["?"] * len(marked), "family_color": colors}
     if layer is None:
         layer = viewer.add_points(positions, name=name, scale=scale, size=1,
             face_color="transparent", border_color="transparent",
-            properties={"marker": ["?"] * len(positions)},
-            text={"string": "{marker}", "size": 18, "color": "#ff74dc", "anchor": "center",
+            properties=properties,
+            text={"string": "{marker}", "size": 18, "color": {"feature": "family_color"}, "anchor": "center",
                   "blending": "translucent_no_depth"},
             blending="translucent_no_depth")
         layer.editable = False
         layer.mode = "pan_zoom"
     else:
-        if layer.data.shape != positions.shape or not np.array_equal(layer.data, positions):
+        if (not np.array_equal(layer.data, positions)
+                or not np.array_equal(layer.properties.get("family_color"), colors)):
             from ..ui.napari_updates import update_points
-            update_points(layer, positions, properties={"marker": ["?"] * len(positions)}, scale=scale)
+            update_points(layer, positions, properties=properties, scale=scale)
         layer.scale = scale
     layer.visible = True
     # Text has its own GL state, independent of the transparent hit markers.

@@ -632,7 +632,8 @@ class ReviewPane(QtWidgets.QWidget):
             xyz += np.asarray([cell.x, cell.y, cell.z])
             vertices.append(xyz[:, ::-1])
             faces.append(triangles + index * len(unit))
-            colors.extend([_cell_color(cell, index)] * len(unit))
+            color = self.color_for_cell(cell, alpha=1.) if self.color_for_cell else _cell_color(cell, index)
+            colors.extend([color] * len(unit))
         vertices, faces = np.concatenate(vertices), np.concatenate(faces)
         if kind == "Faces":
             layer = self.viewer.add_surface((vertices, faces), vertex_colors=np.asarray(colors),
@@ -703,7 +704,7 @@ class ReviewPane(QtWidgets.QWidget):
     def set_cells(self, cells, scale, selected=()) -> None:
         record_event("sync_pane_cells", frame_index=self.frame_index, cells=len(cells),
                      abnormal_markers=sum(is_abnormal_spheroid(cell) for cell in cells))
-        sync_abnormal_markers(self.viewer, cells, scale)
+        sync_abnormal_markers(self.viewer, cells, scale, color_for_cell=self.color_for_cell)
         colors = [(self.color_for_cell(cell, alpha=1.0) if self.color_for_cell else _cell_color(cell, index))
                   for index, cell in enumerate(cells)]
         linked = [bool(getattr(cell, "manual_lineage_linked", False) or getattr(cell, "object_category", "")) for cell in cells]
@@ -803,7 +804,7 @@ class ReviewPane(QtWidgets.QWidget):
                 self._selection_layer.visible = True
         elif self._selection_layer is not None:
             self._selection_layer.visible = False
-        sync_abnormal_markers(self.viewer, self.cells, self.centers.scale,
+        sync_abnormal_markers(self.viewer, self.cells, self.centers.scale, color_for_cell=self.color_for_cell,
                               visible=self.centers.visible)
         # A points layer in edit mode would consume Shift drag. Camera owns
         # all gestures; selection is a click-only observer on the viewer.
@@ -1501,7 +1502,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self.panes.append(pane)
                 if movable:
                     pane.move_center = self._move_center
-                    pane.color_for_cell = editor._rgba_for_cell
+                if isinstance(pane, ReviewPane):
+                    pane.color_for_cell = lambda cell, *, alpha, pane=pane: (*self.color_for_cell(cell, pane.frame_index), alpha)
             row.setSizes([640, 640])
             self.grid.addWidget(row)
         self.grid.setSizes([400] * len(self.rows))
@@ -2180,8 +2182,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if self._review_color_palette is None:
             from .lineage_tree import BranchReviewColors
             self._branch_review_colors = BranchReviewColors()
-            self._branch_review_colors.update(self.editor._sequence_editable_cells_by_index)
-            self._review_color_palette = ReviewColorPalette(self.review_cells.get(first, ()))
+            grouped = self.review_cells
+            self._branch_review_colors.update(grouped, self._frame_numbers_by_index)
+            self._review_color_palette = ReviewColorPalette(grouped.get(first, ()))
         branch_color = self._branch_review_colors.color(cell)
         if branch_color is not None:
             return branch_color

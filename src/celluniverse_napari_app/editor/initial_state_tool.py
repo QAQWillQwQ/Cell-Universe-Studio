@@ -20036,7 +20036,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         scale = self._layer_scale()
         self._sync_center_point_layer(scale)
-        sync_abnormal_markers(self.napari_viewer, self.cells, scale, visible=self._cell_centers_visible())
+        sync_abnormal_markers(self.napari_viewer, self.cells, scale, color_for_cell=self._rgba_for_cell, visible=self._cell_centers_visible())
         self._sync_gallery_ground_truth_layer()
         # After the rebuilds, never before. A replaced layer gets a brand new
         # vispy visual back on Napari's own defaults, so scene scaling and the
@@ -20066,7 +20066,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         try:
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
-            sync_abnormal_markers(self.napari_viewer, self.cells, scale, visible=self._cell_centers_visible())
+            sync_abnormal_markers(self.napari_viewer, self.cells, scale, color_for_cell=self._rgba_for_cell, visible=self._cell_centers_visible())
             self._sync_gallery_ground_truth_layer()
             self._sync_inactive_cell_source(scale)
             self._prepare_napari_edit_layers(scale)
@@ -20917,7 +20917,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._prepare_napari_edit_layers(scale)
             self._sync_center_point_layer(scale)
             self._sync_annotation_center_layer(scale)
-            sync_abnormal_markers(self.napari_viewer, self.cells, scale, visible=self._cell_centers_visible())
+            sync_abnormal_markers(self.napari_viewer, self.cells, scale, color_for_cell=self._rgba_for_cell, visible=self._cell_centers_visible())
             current_selected_id = self.selected_cell.name if self.selected_cell is not None else None
             if self._background_rings_dirty or current_selected_id != self._background_selected_cell_id:
                 self._sync_background_ring_layer(scale, force=True)
@@ -22142,7 +22142,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 marker = (self.napari_viewer.layers["Abnormal spheroid markers"]
                           if "Abnormal spheroid markers" in self.napari_viewer.layers else None)
                 if marker is not None and marker.visible:
-                    sync_abnormal_markers(self.napari_viewer, self.cells, self._layer_scale(),
+                    sync_abnormal_markers(self.napari_viewer, self.cells, self._layer_scale(), color_for_cell=self._rgba_for_cell,
                                           visible=self._cell_centers_visible())
             self._syncing_napari = False
         except Exception:
@@ -22242,7 +22242,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         grouped = dict(self._sequence_editable_cells_by_index)
         if self._editing_annotations():
             grouped[self.current_volume_index] = self.cells
-        if cache.update(grouped):
+        paths = tuple(self.volume_paths)
+        if paths != getattr(self, '_branch_color_paths', None):
+            self._branch_color_frame_numbers = tuple(_frame_number_from_path(p, i) for i, p in enumerate(paths))
+            self._branch_color_paths = paths
+        if cache.update(grouped, self._branch_color_frame_numbers or None):
             self._mark_background_rings_dirty()
 
     def _branch_review_color(self, cell):
