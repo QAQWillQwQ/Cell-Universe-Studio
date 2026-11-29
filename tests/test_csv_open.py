@@ -50,7 +50,7 @@ class Editor:
     def z_display_scale(self):
         return self.scale
 
-    def load_tiff_paths(self, paths, *, source_path, reset_voxel_calibration):
+    def load_tiff_paths(self, paths, *, source_path, reset_voxel_calibration, background_io=False):
         self.calls.append(("images", reset_voxel_calibration))
         if not self.allow_replace:
             return False

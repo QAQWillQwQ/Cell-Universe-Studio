@@ -163,6 +163,9 @@ def run_app() -> int:
 
     from ..ui.visual_style import VISUAL_STYLE_SETTING, apply_visual_style
     settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+    appearance = str(settings.value("appearance/mode", "system"))
+    if appearance in ("light", "dark"):
+        app.setProperty("cellGenesisTheme", appearance)
     apply_visual_style(app, settings.value(VISUAL_STYLE_SETTING, "fancy"))
 
     from ..startup.startup_process import StartupProcess
@@ -180,11 +183,9 @@ def run_app() -> int:
         # presentation runs separately, so expensive imports cannot freeze it.
         from .local_app import CellUniverseLocalApp
         from ..ui.dialog_glass import install_dialog_glass
-        from ..ui.theme import apply_theme
         from .workspace_process import register_workspace_process, release_workspace_process
 
         progress(28, "Preparing the interface")
-        apply_theme(app, "dark")
         install_dialog_glass(app)
         # Milestones describe real startup work. The decorative wordmark may
         # finish first and wait; only a displayed main window closes it.

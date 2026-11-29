@@ -38,7 +38,12 @@ class RecentFilesUITests(unittest.TestCase):
         self.assertEqual(len(buttons), 1)
         self.assertIn('GT CSV', buttons[0].text())
         self.assertFalse(bool(buttons[0].property('qtCanvasOverlay')))
-        with patch('celluniverse_napari_app.editor.csv_open.open_csv_with_error_dialog', return_value=True) as opened:
+        with patch('celluniverse_napari_app.ui.native_loader.preparation') as animation, patch(
+            'celluniverse_napari_app.editor.csv_open.open_csv_with_error_dialog', return_value=True,
+        ) as opened:
+            animation.return_value.started = True
+            animation.return_value.complete = False
+            animation.return_value.error = ""
             buttons[0].click()
             dialog = self.editor._recent_open_dialog
             self.assertTrue(dialog.isVisible())

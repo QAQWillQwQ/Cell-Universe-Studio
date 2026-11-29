@@ -174,6 +174,17 @@ class LineageCreatorWorkflowTests(unittest.TestCase):
             load.assert_not_called()
         self.assertIsNone(self.page._baseline)
 
+    def test_setup_tab_can_show_and_close_without_creating_the_hidden_workspace(self):
+        self.page.show()
+        self.page.prepare_native_glass_before_show()
+        self.page.synchronize_native_glass_after_show()
+        self.page._schedule_display_refresh()
+        self.app.processEvents()
+        self.assertTrue(self.page.prepare_for_application_close())
+        self.page.close_editor()
+        self.assertIsNone(self.page._editor)
+        self.assertIsNone(self.page._flow)
+
     def test_expanded_settings_show_the_actual_image_and_object_label_controls(self):
         self.page.resize(1100, 850)
         self.page.show()

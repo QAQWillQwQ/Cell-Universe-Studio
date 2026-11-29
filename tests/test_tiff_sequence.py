@@ -95,6 +95,25 @@ def write_ctc_stack(
 
 
 class TiffSequenceDiscoveryTests(unittest.TestCase):
+    def test_header_cache_rechecks_replaced_and_missing_frames(self):
+        from celluniverse_napari_app.editor.initial_state_tool import _compatible_tiff_sequence_paths
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "t001.tif"
+            pixels = np.zeros((8, 12), dtype=np.uint16)
+            tifffile.imwrite(path, pixels)
+            def compatible():
+                return _compatible_tiff_sequence_paths([path], (1, 8, 12), pixels.dtype)
+            with patch.object(tifffile, "TiffFile", wraps=tifffile.TiffFile) as read:
+                self.assertEqual(compatible(), [path])
+                self.assertEqual(compatible(), [path])
+                self.assertEqual(read.call_count, 1)
+            replacement = path.with_name("new.tif")
+            tifffile.imwrite(replacement, pixels.T)
+            replacement.replace(path)
+            self.assertEqual(compatible(), [])
+            path.unlink()
+            self.assertEqual(compatible(), [])
+
     def test_pavac_aliases_use_acquisition_spacing_without_changing_other_fallbacks(self) -> None:
         expected_spacing = (0.1625, 0.1625, 0.65)
         expected_profile = (expected_spacing, "Pavac PAVAK_2026 acquisition fallback")

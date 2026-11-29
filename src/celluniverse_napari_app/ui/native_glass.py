@@ -407,6 +407,19 @@ def system_uses_dark_appearance(widget: QtWidgets.QWidget) -> bool:
     return color.lightness() < 128
 
 
+def set_dialog_appearance(widget: QtWidgets.QDialog, theme) -> None:
+    if not _has_cocoa_window() or not os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+        return
+    bridge = _load_bridge(widget)
+    if bridge is None or not hasattr(bridge, "CGSSetDialogAppearance"):
+        return
+    color = QtGui.QColor(theme.window)
+    setter = bridge.CGSSetDialogAppearance
+    setter.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_double, ctypes.c_double, ctypes.c_double]
+    setter.restype = None
+    setter(int(widget.winId()), theme.name == "dark", color.redF(), color.greenF(), color.blueF())
+
+
 def apply_macos_vibrancy(
     widget: QtWidgets.QWidget,
     *,
@@ -542,6 +555,9 @@ def set_native_glass_state(widget: QtWidgets.QWidget, result: int) -> None:
     """Expose native material state to Qt styling and repaint immediately."""
 
     active = int(result) in (1, 2)
+    if (widget.property("nativeGlassResult") == (int(result) if active else 0)
+            and widget.property("nativeGlassActive") == active):
+        return
     widget.setProperty("nativeGlassActive", active)
     widget.setProperty("nativeGlassResult", int(result) if active else 0)
     style = widget.style()

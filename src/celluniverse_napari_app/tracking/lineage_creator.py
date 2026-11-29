@@ -229,13 +229,11 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self._cancelled = False
         self._next_job = None
         self._progress_dialog = None
-        self.editor = LineageWorkspaceEditor(settings=settings, workspace_id=workspace_id + "_lineage_creator")
-        self.editor.newViewerRequested.connect(lambda: self.editor.open_synced_review(2))
-        self._root = self.editor._initializer_recovery_path().parent / ("lineage_creator_" + self.editor._workspace_id)
+        self._editor = None
+        self._workspace_id = InitialStateBuilder.normalized_workspace_id(workspace_id + "_lineage_creator")
+        self._draft_path = InitialStateBuilder.recovery_path_for_workspace(self._workspace_id)
+        self._root = self._draft_path.parent / ("lineage_creator_" + self._workspace_id)
         self._manifest = self._root / "session.json"
-        self.editor.private_root = self._root
-        self.editor.recoveryStatus.connect(self._recovery_status)
-        self.editor.workspaceChanged.connect(self._checkpoint)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(18, 12, 18, 12)
         self.stack = QtWidgets.QStackedWidget()
@@ -368,26 +366,49 @@ class LineageCreatorPage(QtWidgets.QWidget):
         review_row.addWidget(self.two_views)
         review_row.addWidget(self.save_button)
         edit_layout.addLayout(review_row)
-        edit_layout.addWidget(self.editor, 1)
+        self._edit_layout = edit_layout
         self.stack.addWidget(edit_host)
-        self.editor.lineageCreatorRequested.connect(lambda: self.show_mode(0))
         layout.addWidget(self.stack, 1)
         self.recovery_label = QtWidgets.QLabel()
         self.recovery_label.setWordWrap(True)
         self.recovery_label.hide()
         layout.addWidget(self.recovery_label)
-        self._make_flow()
         from ..ui.theme import theme_notifier
         notifier = theme_notifier()
         if notifier is not None:
             notifier.changed.connect(self._style_workflow)
         self._style_workflow()
         self._suspend = False
-        self.editor.sequence_slider.valueChanged.connect(self._checkpoint)
+
+    def _ensure_workspace(self):
+        if self._editor is not None:
+            return
+        from ..ui.loading_indicators import page_loading
+        with page_loading(self, "Preparing lineage tools…"):
+            editor = LineageWorkspaceEditor(settings=self._settings, workspace_id=self._workspace_id)
+            editor.private_root = self._root
+            editor.newViewerRequested.connect(lambda: editor.open_synced_review(2))
+            editor.lineageCreatorRequested.connect(lambda: self.show_mode(0))
+            editor.recoveryStatus.connect(self._recovery_status)
+            editor.workspaceChanged.connect(self._checkpoint)
+            editor.sequence_slider.valueChanged.connect(self._checkpoint)
+            self._edit_layout.addWidget(editor, 1)
+            self._editor = editor
+            self._make_flow()
+
+    @property
+    def editor(self):
+        self._ensure_workspace()
+        return self._editor
 
     @property
     def flow(self):
+        self._ensure_workspace()
         return self._flow
+
+    def close_editor(self):
+        if self._editor is not None:
+            self._editor.close()
 
     def _recovery_status(self, success, message):
         self.recovery_label.setText(message)
@@ -432,13 +453,15 @@ class LineageCreatorPage(QtWidgets.QWidget):
             "QPushButton:hover:enabled { background:#0994a3; }")
 
     def _toggle_parameters(self, opened):
+        if opened and self._flow is None:
+            self._ensure_workspace()
         self.parameters_host.setVisible(opened)
         self.advanced_button.setArrowType(QtCore.Qt.DownArrow if opened else QtCore.Qt.RightArrow)
 
     def choose_files(self):
         from ..runtime.file_dialog_history import choose_open_files
         paths = choose_open_files(self, "Choose Files to Build Lineage", "lineage_creator_csvs",
-                                  self.editor.output_dir.text(), "GT CSV (*.csv)")
+                                  self._editor.output_dir.text() if self._editor is not None else "", "GT CSV (*.csv)")
         if paths:
             self.select_files(paths)
 
@@ -535,7 +558,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self._update_actions()
 
     def _update_actions(self):
-        busy = self._building or (self.flow is not None and self.flow.running)
+        busy = self._building or (self._flow is not None and self._flow.running)
         self.choose_button.setEnabled(not busy)
         self.advanced_button.setEnabled(not busy)
         self.locate_button.setEnabled(not busy)
@@ -560,7 +583,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
             self.ready_hint.setText("Continuous frames and matching images found. Ready to connect cells.")
 
     def generate_lineage(self):
-        if (self._building or self.flow.running or self._selection is None or self._selection.gaps
+        if (self._building or self._selection is None or self.flow.running or self._selection.gaps
                 or len(self._matches) != 1 or self._selection.anchor_frame == self._selection.frames[-1]):
             return
         if self._selection.anchor_confirmation_required and not self._selection.trusted_prefix_confirmed:
@@ -691,7 +714,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
             _save_json(self._root / ("history_session_" + uuid.uuid4().hex + ".json"), previous)
 
     def _can_replace(self):
-        if self._building or (self.flow is not None and self.flow.running):
+        if self._building or (self._flow is not None and self._flow.running):
             QtWidgets.QMessageBox.information(self, "Lineage job is running", "Finish or cancel the running job before changing files.")
             return False
         return True
@@ -894,7 +917,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
             self._checkpoint()
 
     def _ui_state(self):
-        if self.flow is None:
+        if self._flow is None:
             return {}
         return {"seed": self.flow.seed_path.text(),
                 "later": [self.flow.later_files.item(i).data(QtCore.Qt.UserRole) for i in range(self.flow.later_files.count())],
@@ -906,7 +929,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
                 "log": self.flow.log.toPlainText()}
 
     def _checkpoint(self, *_args):
-        if self._suspend or getattr(self, "_checkpoint_blocked", False) or not self.editor.volume_paths:
+        if self._suspend or self._editor is None or getattr(self, "_checkpoint_blocked", False) or not self.editor.volume_paths:
             return
         try:
             payload = {"schema": "studio_lineage_creator_session_v1", "saved_at": datetime.now().astimezone().isoformat(),
@@ -929,7 +952,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
             return False
 
     def restore_session(self):
-        if self.flow is not None and self.flow.running:
+        if self._flow is not None and self._flow.running:
             return
         if self.editor._has_unsaved_initializer_changes():
             QtWidgets.QMessageBox.information(self, "Keep current edits", "Save current lineage edits before restoring an earlier session.")
@@ -1041,7 +1064,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
             try:
                 payload = json.loads(self._manifest.read_text(encoding="utf-8"))
                 current = payload.get("current_csv", "")
-                draft = self.editor._initializer_recovery_path()
+                draft = self._draft_path
                 unfinished = (current == payload.get("baseline") and bool(current)) or draft.is_file()
                 self.restore_button.setVisible(unfinished)
             except (OSError, ValueError, TypeError):
@@ -1055,7 +1078,9 @@ class LineageCreatorPage(QtWidgets.QWidget):
             self.restore_session()
 
     def prepare_for_application_close(self):
-        if self._building or (self.flow is not None and self.flow.running):
+        if self._editor is None:
+            return True
+        if self._building or (self._flow is not None and self._flow.running):
             self.show_mode(0)
             QtWidgets.QMessageBox.information(self, "Lineage job is running", "Finish or cancel generation before closing Studio.")
             return False
@@ -1067,12 +1092,14 @@ class LineageCreatorPage(QtWidgets.QWidget):
         return self.editor.prepare_for_application_close()
 
     def prepare_native_glass_before_show(self):
-        self.editor.prepare_native_glass_before_show()
+        if self.stack.currentIndex() == 1:
+            self.editor.prepare_native_glass_before_show()
 
     def synchronize_native_glass_after_show(self):
-        self.editor.synchronize_native_glass_after_show()
         if self.stack.currentIndex() == 1:
+            self.editor.synchronize_native_glass_after_show()
             self.editor._schedule_display_refresh()
 
     def _schedule_display_refresh(self):
-        self.editor._schedule_display_refresh()
+        if self.stack.currentIndex() == 1:
+            self.editor._schedule_display_refresh()

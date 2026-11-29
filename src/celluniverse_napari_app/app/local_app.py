@@ -581,7 +581,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         )
         self.resize(1680, 1040)
         self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
-        apply_visual_style(QtWidgets.QApplication.instance(), self.settings.value(VISUAL_STYLE_SETTING, "fancy"))
+        app = QtWidgets.QApplication.instance()
+        style = normalize_visual_style(self.settings.value(VISUAL_STYLE_SETTING, "fancy"))
+        if app.property("cellGenesisVisualStyle") != style:
+            apply_visual_style(app, style)
         self.settings.setValue(NEXT_WORKSPACE_NUMBER_KEY, 2)
         self.settings.sync()
         self._initializer_windows: set[InitializerWindow] = set()
@@ -811,7 +814,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def open_page(self, key: str) -> QtWidgets.QWidget | None:
         if key in ARCHIVED_PAGE_KEYS:
             return None
-        if self.isVisible() and key in self.page_factories.keys() | self.page_keys.keys() and self.page_keys.get(key) != self.pages.currentIndex():
+        # Existing pages already own their controls and model. Showing a modal
+        # progress window for this stack switch forces another full-window paint.
+        if self.isVisible() and key in self.page_factories and key not in self.page_keys:
             from ..ui.loading_indicators import page_loading
             with page_loading(self, "Opening page…"):
                 return self._open_page(key)
@@ -990,7 +995,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             event.ignore()
             return
         if lineage_index is not None:
-            self.pages.widget(lineage_index).editor.close()
+            self.pages.widget(lineage_index).close_editor()
         # Review windows own frame loaders and recovery hooks. Close their
         # editor explicitly before the application destroys child widgets.
         from ..editor.algorithm_review import AlgorithmReviewWindow
@@ -1482,8 +1487,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if not force and theme_name == self._effective_theme_name:
             return
         self._effective_theme_name = theme_name
-        app.setProperty("cellGenesisTheme", theme_name)
-        apply_theme(app, theme_name)
+        # Bootstrap already styled the application before constructing the editor.
+        # Reapplying QSS here synchronously repolishes every hidden editor control.
+        if app.property("cellGenesisTheme") != theme_name:
+            apply_theme(app, theme_name)
         QtCore.QTimer.singleShot(0, self._refresh_all_glass_materials)
 
 

@@ -25,6 +25,24 @@ class DialogGlassTests(unittest.TestCase):
                          QtCore.QEvent.MouseMove, QtCore.QEvent.DynamicPropertyChange):
                 self.assertFalse(self.manager.eventFilter(widget, QtCore.QEvent(kind)))
 
+    def test_first_loader_show_uses_one_material_and_selected_window_theme(self):
+        from celluniverse_napari_app.ui.loading_indicators import OrbProgressDialog
+        for name in ("dark", "light"):
+            apply_theme(self.app, name)
+            dialog = OrbProgressDialog("Opening data", "", 0, 0)
+            try:
+                with patch.object(type(self.manager), "_native_requested", return_value=True), patch(
+                    "celluniverse_napari_app.ui.native_glass.apply_macos_vibrancy", return_value=2,
+                ) as material, patch("celluniverse_napari_app.ui.native_glass.set_dialog_appearance") as window:
+                    dialog.show()
+                    self.assertEqual(material.call_count, 1)
+                    self.assertEqual(material.call_args.kwargs["dark_theme"], name == "dark")
+                    self.assertEqual(material.call_args.kwargs["clear_style"], name == "light")
+                    self.assertEqual(window.call_args.args[1].name, name)
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+
     def test_deleted_wrappers_are_ignored(self):
         from PyQt5 import sip
         from celluniverse_napari_app.ui.visual_style import visual_style_controller

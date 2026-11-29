@@ -500,7 +500,10 @@ class ViewerHostFrame(QtWidgets.QFrame):
     def set_top_left_x_offset(self, offset: int) -> None:
         """Move canvas controls aside when another overlay occupies the corner."""
 
-        self._top_left_x_offset = max(0, int(offset))
+        offset = max(0, int(offset))
+        if offset == self._top_left_x_offset:
+            return
+        self._top_left_x_offset = offset
         self.position_top_left_widgets()
 
     def position_top_left_widgets(self) -> None:

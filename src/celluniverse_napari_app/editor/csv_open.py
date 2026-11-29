@@ -177,7 +177,7 @@ def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda me
     previous = next((entry for entry in recent_csv_entries(editor.settings) if entry["path"] == str(path)), None)
     progress("Loading TIFF data…")
     if not editor.load_tiff_paths(list(match.volume_paths), source_path=match.source_path,
-                                  reset_voxel_calibration=True):
+                                  reset_voxel_calibration=True, background_io=background):
         return False
     progress("Building cell ellipsoids and lineage display…")
     added_count = editor.load_gallery_result_cells_csv(path)

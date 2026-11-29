@@ -728,6 +728,21 @@ void CGSDumpGlassDiagnostics(void *nativeView, const char *reason) {
     }
 }
 
+// Qt's palette controls the client area, while AppKit owns the title bar
+// and the backing color shown before the first material frame is composited.
+__attribute__((visibility("default")))
+void CGSSetDialogAppearance(void *nativeView, int dark, double red, double green, double blue) {
+    if (nativeView == NULL || ![NSThread isMainThread]) return;
+    @autoreleasepool {
+        NSView *view = (__bridge NSView *)nativeView;
+        NSWindow *window = view.window;
+        if (window == nil) return;
+        window.appearance = [NSAppearance appearanceNamed:
+            dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        window.backgroundColor = [NSColor colorWithSRGBRed:red green:green blue:blue alpha:1.0];
+    }
+}
+
 // Return values are intentionally stable for logging and package validation:
 //   2 = macOS 26 NSGlassEffectView (Liquid Glass)
 //   1 = legacy NSVisualEffectView fallback

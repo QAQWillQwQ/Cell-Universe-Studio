@@ -150,18 +150,22 @@ class DialogGlassManager(QtCore.QObject):
 
     @staticmethod
     def _install(popup: QtWidgets.QWidget) -> None:
+        theme = current_theme()
+        if isinstance(popup, QtWidgets.QDialog) and popup.isWindow():
+            native_glass.set_dialog_appearance(popup, theme)
         if not DialogGlassManager._native_requested():
             return
-        dark = current_theme().name == "dark"
+        dark = theme.name == "dark"
+        dark_loader = dark and isinstance(popup, QtWidgets.QProgressDialog)
         result = native_glass.apply_macos_vibrancy(
             popup,
             corner_radius=16 if isinstance(popup, QtWidgets.QMenu) or popup.inherits("QTipLabel") else 24,
             tint_red=.08 if dark else .96,
             tint_green=.10 if dark else .98,
             tint_blue=.16 if dark else 1.,
-            tint_alpha=.14 if dark else .18,
+            tint_alpha=.38 if dark_loader else (.14 if dark else .18),
             dark_theme=dark,
-            clear_style=True,
+            clear_style=not dark_loader,
             behind_window=True,
         )
         native_glass.set_native_glass_state(popup, result)

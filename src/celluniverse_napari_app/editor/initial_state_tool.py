@@ -115,6 +115,7 @@ from ..algorithms.output_calibration import (
     verified_reconciled_scale,
 )
 from ..ui.ui_activity import ui_activity_monitor
+from ..ui.panel_reveal import PanelReveal
 from ..ui.visual_style import fancy_effects_enabled, visual_style_controller
 from ..runtime.output_storage import (
     MANUAL_FOLDER_NAME,
@@ -3265,12 +3266,15 @@ def _normalized_csv_key(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(value).casefold())
 
 
-def _csv_alias_value(row: dict[str, str], aliases: tuple[str, ...]) -> str:
+@lru_cache(maxsize=512)
+def _csv_alias_columns(fields, aliases):
     wanted = {_normalized_csv_key(alias) for alias in aliases}
-    for key, value in row.items():
-        if _normalized_csv_key(key) not in wanted:
-            continue
-        text = str(value or "").strip()
+    return tuple(key for key in fields if _normalized_csv_key(key) in wanted)
+
+
+def _csv_alias_value(row: dict[str, str], aliases: tuple[str, ...]) -> str:
+    for key in _csv_alias_columns(tuple(row), aliases):
+        text = str(row[key] or "").strip()
         if text:
             return text
     return ""
@@ -3410,6 +3414,7 @@ def _csv_lineage_color_mode(row: dict[str, str]) -> str:
     return ""
 
 
+@lru_cache(maxsize=1024)
 def normalize_csv_field(name: str) -> str:
     """Fold a header to letters and digits so spelling stops mattering."""
 
@@ -3453,6 +3458,11 @@ def resolve_csv_columns(fieldnames) -> dict[str, str]:
     required rather than every reader insisting on one house spelling.
     """
 
+    return _csv_column_roles(tuple(fieldnames or ())).copy()
+
+
+@lru_cache(maxsize=256)
+def _csv_column_roles(fieldnames: tuple[str, ...]) -> dict[str, str]:
     lookup: dict[str, str] = {}
     for field in fieldnames or ():
         folded = normalize_csv_field(field)
@@ -3665,13 +3675,6 @@ def result_cells_from_csv_for_sequence(
             if time_index is None:
                 continue
 
-            # A header can be present but blank on an individual row. Resolve
-            # populated aliases per row so an empty displayZ never masks rawZ
-            # or a valid scaled fallback. Keep schema columns for unit rules.
-            row_columns = resolve_csv_columns(
-                key for key, value in row.items() if str(value or "").strip()
-            )
-
             def number(*roles: str, default: float = 0.0) -> float:
                 for role in roles:
                     key = row_columns.get(role)
@@ -3843,22 +3846,28 @@ def _read_compatible_sequence_frame(path: Path, shape: tuple[int, int, int], dty
     return volume
 
 
+@lru_cache(maxsize=2048)
+def _tiff_series_layout(path: Path, file_signature: tuple[int, ...]):
+    """Cache only header metadata for this revision; never hold the file open."""
+    import tifffile
+
+    with tifffile.TiffFile(path) as tif:
+        series = tif.series[0]
+        shape = tuple(int(value) for value in series.shape)
+        return ((1, *shape) if len(shape) == 2 else shape), np.dtype(series.dtype)
+
+
 def _compatible_tiff_sequence_paths(
     paths: list[Path], shape: tuple[int, int, int], dtype: np.dtype
 ) -> list[Path]:
     """Ignore incomplete TIFF frames without preventing the usable sequence from opening."""
-    import tifffile
-
+    expected = tuple(shape), np.dtype(dtype)
     compatible: list[Path] = []
     for path in paths:
         try:
-            with tifffile.TiffFile(path) as tif:
-                series = tif.series[0]
-                candidate_shape = tuple(int(value) for value in series.shape)
-                if len(candidate_shape) == 2:
-                    candidate_shape = (1, *candidate_shape)
-                candidate_dtype = np.dtype(series.dtype)
-            if candidate_shape == tuple(shape) and candidate_dtype == np.dtype(dtype):
+            info = path.stat()
+            signature = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if _tiff_series_layout(path, signature) == expected:
                 compatible.append(path)
         except Exception:
             continue
@@ -4558,7 +4567,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     ) -> None:
         super().__init__(parent)
         self._editor_event_filters_active = False
-        self._workspace_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", workspace_id) or "main"
+        self._workspace_id = self.normalized_workspace_id(workspace_id)
         self.settings = (
             settings
             if settings is not None
@@ -5010,6 +5019,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self.control_panel = QtWidgets.QFrame(self)
         self.control_panel.setObjectName("ControlPanel")
+        self._controls_reveal = PanelReveal(self.control_panel, horizontal=True)
         self.control_panel.setProperty("overlaySidebar", True)
         self.control_panel.setMinimumWidth(460)
         self.control_panel.setMaximumWidth(540)
@@ -6157,6 +6167,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         self.voxel_display_panel = QtWidgets.QFrame(self.viewer_host)
         self.voxel_display_panel.setObjectName("VoxelDisplayPanel")
+        self._voxel_reveal = PanelReveal(self.voxel_display_panel, horizontal=False)
+        self._voxel_reveal.settled.connect(self._voxel_panel_settled)
         self.voxel_display_panel.setProperty("userResizablePanel", True)
         self.voxel_display_panel.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         if sys.platform == "darwin":
@@ -6816,6 +6828,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(0, self._offer_initializer_recovery)
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
+        for reveal in (self._controls_reveal, self._voxel_reveal):
+            if reveal.running:
+                reveal.finish()
         self._recent_tiff_availability_timer.stop()
         # QStackedWidget already hides the complete native view hierarchy.
         # Keep installed glass children alive across page navigation so the
@@ -6910,7 +6925,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def set_control_panel_visible(self, visible: bool) -> None:
         self._control_panel_visible = bool(visible)
-        self.control_panel.setVisible(self._control_panel_visible)
+        animate = (self.sender() is self.control_panel_toggle_button
+                   and self.control_panel.parentWidget() is self and fancy_effects_enabled())
+        self._controls_reveal.set_visible(visible, animate)
         if self._control_panel_visible:
             self.control_panel_toggle_button.setArrowType(QtCore.Qt.LeftArrow)
             action = "Hide controls"
@@ -6919,13 +6936,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             action = "Show controls"
         self.control_panel_toggle_button.setToolTip(action)
         self.control_panel_toggle_button.setAccessibleName(action)
-        if hasattr(self, "viewer_host"):
-            # When the left toolbar is hidden its restore button occupies the
-            # canvas corner. Keep the voxel panel button beside it, not below it.
-            self.viewer_host.set_top_left_x_offset(
-                36 if not self._control_panel_visible else self.control_panel.width() + 10
-            )
-        QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
+        self._position_control_panel_toggle()
 
     def toggle_control_panel(self) -> None:
         if self._workspace_fullscreen:
@@ -7107,11 +7118,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _initializer_recovery_path(self) -> Path:
         """Return the small, durable recovery file used for unsaved edits."""
+        return self.recovery_path_for_workspace(self._workspace_id)
+
+    @staticmethod
+    def normalized_workspace_id(workspace_id):
+        return re.sub(r"[^A-Za-z0-9_.-]+", "_", workspace_id) or "main"
+
+    @staticmethod
+    def recovery_path_for_workspace(workspace_id):
         configured_directory = os.environ.get("CELL_GENESIS_RECOVERY_DIR", "").strip()
         if configured_directory:
             return (
                 Path(configured_directory).expanduser()
-                / f"initializer_unsaved_{self._workspace_id}.json"
+                / f"initializer_unsaved_{workspace_id}.json"
             )
         # A source checkout is often launched by a constrained parent process
         # that cannot create arbitrary folders directly below macOS
@@ -7129,7 +7148,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 candidate.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryFile(dir=candidate):
                     pass
-                return candidate / f"initializer_unsaved_{self._workspace_id}.json"
+                return candidate / f"initializer_unsaved_{workspace_id}.json"
             except OSError:
                 pass  # Read-only source checkout: use the user's data folder.
         app_data = QtCore.QStandardPaths.writableLocation(
@@ -7150,7 +7169,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # a bare ``Application Support/recovery`` folder.
         if base.name.casefold() in {"application support", "appdata"}:
             base = base / "Cell Genesis Studio"
-        return base / "recovery" / f"initializer_unsaved_{self._workspace_id}.json"
+        return base / "recovery" / f"initializer_unsaved_{workspace_id}.json"
 
     def _initializer_recovery_payload(self) -> dict[str, object] | None:
         """Create a compact snapshot without ever copying TIFF voxel data."""
@@ -8412,22 +8431,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
         dialog.show()
         progress('Preparing dataset…')
-        # Let AppKit finish installing the animation before TIFF work occupies
-        # the GUI thread. Core Animation can then keep playing during that work.
-        from ..ui.native_loader import preparation
-        ready_clock = QtCore.QElapsedTimer()
-        ready_clock.start()
-        timer = QtCore.QTimer(dialog)
-
-        def start_when_ready():
-            assets = preparation()
-            if assets.started and not assets.complete and not assets.error and ready_clock.elapsed() < 5000:
-                return
-            timer.stop()
-            load()
-
-        timer.timeout.connect(start_when_ready)
-        timer.start(16)
+        # Submit the first painted dialog, then start I/O on the next turn.
+        # The animated asset cache prepares independently of dataset work.
+        QtCore.QTimer.singleShot(0, load)
 
     def _open_recent_tiff_loaded(self, entry, *, progress=lambda message: None):
         if entry.get("kind") == "csv":
@@ -9948,6 +9954,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         reset_voxel_calibration: bool = False,
         prepared_first_volume: np.ndarray | None = None,
         paths_prevalidated: bool = False,
+        background_io: bool = False,
         dataset_reference_hint: str = "",
     ) -> bool:
         if not self._algorithm_source_allowed():
@@ -9976,21 +9983,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._fine_topology_spec = None
         self._fine_topology_output_dir = None
         self._auto_detect_input_path = None
-        first_volume = (
-            np.asarray(prepared_first_volume)
-            if prepared_first_volume is not None
-            else np.asarray(read_volume(files[0]))
-        )
-        if first_volume.ndim != 3:
-            raise ValueError(f"A frame must load as a 3D TIFF stack, but {files[0].name} has shape {first_volume.shape}.")
-        if not paths_prevalidated:
-            files = _compatible_tiff_sequence_paths(
-                files,
-                tuple(first_volume.shape),
-                first_volume.dtype,
+        def prepare_sequence(paths):
+            first_volume = (
+                np.asarray(prepared_first_volume)
+                if prepared_first_volume is not None
+                else np.asarray(read_volume(paths[0]))
             )
-        if not files:
-            raise ValueError("No compatible TIFF frames were found in this dataset.")
+            if first_volume.ndim != 3:
+                raise ValueError(f"A frame must load as a 3D TIFF stack, but {paths[0].name} has shape {first_volume.shape}.")
+            if not paths_prevalidated:
+                paths = _compatible_tiff_sequence_paths(
+                    paths,
+                    tuple(first_volume.shape),
+                    first_volume.dtype,
+                )
+            if not paths:
+                raise ValueError("No compatible TIFF frames were found in this dataset.")
+            store = TiffSequenceStore(paths, first_volume)
+            return paths, first_volume, store, self._build_sequence_volume(store, first_volume)
+
+        if background_io:
+            from .csv_open import _prepare_while_visible
+            files, first_volume, sequence_store, sequence_volume = _prepare_while_visible(lambda: prepare_sequence(files))
+        else:
+            files, first_volume, sequence_store, sequence_volume = prepare_sequence(files)
         resolved_source = (
             Path(source_path).expanduser()
             if source_path is not None
@@ -10001,8 +10017,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             len(files),
             files,
         )
-        sequence_store = TiffSequenceStore(files, first_volume)
-        sequence_volume = self._build_sequence_volume(sequence_store, first_volume)
 
         self._stop_control_drag()
         self._stop_sequence_playback(restore_full=False)
@@ -18001,7 +18015,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def toggle_voxel_display_panel(self, visible: bool | None = None) -> None:
         if visible is None:
-            visible = self.voxel_display_panel.isHidden()
+            visible = (not self._voxel_reveal.target_visible if self._voxel_reveal.running
+                       else self.voxel_display_panel.isHidden())
         visible = bool(visible)
         if not visible and self._voxel_native_glass_result in (1, 2):
             # Remove the native sibling before hiding its Qt host.  Otherwise
@@ -18011,12 +18026,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._voxel_native_glass_result = 0
             self._voxel_native_glass_attempts = 0
             set_native_glass_state(self.voxel_display_panel, 0)
-        self.voxel_display_panel.setVisible(visible)
         self.voxel_display_toggle_button.setChecked(visible)
         self.settings.setValue("initializer/voxel_display_panel_open", visible)
-        self.settings.sync()
+        animate = self.sender() is self.voxel_display_toggle_button and fancy_effects_enabled()
+        self._voxel_reveal.set_visible(visible, animate)
         self._refresh_voxel_display_toggle()
-        self._schedule_voxel_panel_resize()
+        if visible:
+            self._schedule_voxel_panel_resize()
+
+    def _voxel_panel_settled(self, visible: bool) -> None:
         if not visible:
             self.viewer_host.update()
         elif self._voxel_native_glass_result in (1, 2):
@@ -18024,9 +18042,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._voxel_native_glass_result = 0
                 self._voxel_native_glass_attempts = 0
                 set_native_glass_state(self.voxel_display_panel, 0)
-                if visible:
-                    QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
-        elif visible:
+                QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
+        else:
             QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
 
     @staticmethod
@@ -18062,7 +18079,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _install_voxel_display_native_glass(self, allow_hidden: bool = False) -> None:
         """Attach packaged macOS glass after the native overlay has a parent view."""
 
-        if not fancy_effects_enabled():
+        if self._voxel_reveal.running or not fancy_effects_enabled():
             return
         panel = getattr(self, "voxel_display_panel", None)
         if panel is not None and panel.property("qtCanvasOverlay"):
@@ -18508,9 +18525,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _schedule_voxel_panel_resize(self, *_args) -> None:
         """Wait for nested layout visibility changes before measuring the panel."""
 
-        QtCore.QTimer.singleShot(0, self._resize_voxel_display_panel)
+        if (not self.voxel_display_panel.isHidden()
+                and not getattr(self, "_voxel_resize_pending", False)):
+            self._voxel_resize_pending = True
+            QtCore.QTimer.singleShot(0, self._resize_voxel_display_panel)
 
     def _resize_voxel_display_panel(self) -> None:
+        self._voxel_resize_pending = False
         if not hasattr(self, "voxel_display_panel"):
             return
         body_layout = self.voxel_display_overlay_body.layout()
@@ -18558,7 +18579,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.viewer_host.position_top_left_widgets()
 
     def _refresh_voxel_display_toggle(self) -> None:
-        visible = not self.voxel_display_panel.isHidden()
+        visible = (self._voxel_reveal.target_visible if self._voxel_reveal.running
+                   else not self.voxel_display_panel.isHidden())
         self.voxel_display_toggle_button.setArrowType(
             QtCore.Qt.DownArrow if visible else QtCore.Qt.RightArrow
         )

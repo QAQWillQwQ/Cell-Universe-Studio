@@ -353,7 +353,7 @@ class PageGlassController(QtCore.QObject):
                 widget.style().unpolish(widget)
                 widget.style().polish(widget)
             self._results.setdefault(widget, 0)
-            if not fancy_effects_enabled():
+            if not fancy_effects_enabled() or widget.property("studioPanelRevealActive"):
                 continue
             if not widget.property("pageGlassPrepared"):
                 if os.environ.get("CELL_GENESIS_APP_CONTENTS"):
@@ -407,7 +407,17 @@ class PageGlassController(QtCore.QObject):
                 self.synchronize_page(widget)
 
     def eventFilter(self, watched, event):
-        if event.type() in (QtCore.QEvent.Show, QtCore.QEvent.Resize,
+        if (event.type() == QtCore.QEvent.DynamicPropertyChange
+                and event.propertyName() == b"studioPanelRevealActive"):
+            # A native sibling cannot inherit the Qt widget's animated clip.
+            if watched.property("studioPanelRevealActive"):
+                if self._results.get(watched, 0) in (1, 2):
+                    remove_macos_vibrancy(watched)
+                    self._results[watched] = 0
+                    set_native_glass_state(watched, 0)
+            elif watched.isVisible():
+                self._schedule_sync(watched)
+        elif event.type() in (QtCore.QEvent.Show, QtCore.QEvent.Resize,
                             QtCore.QEvent.Move, QtCore.QEvent.ParentChange):
             self._schedule_sync(watched)
         elif event.type() in (QtCore.QEvent.Hide, QtCore.QEvent.Close):

@@ -102,7 +102,7 @@ class LineageCreatorSaveTests(unittest.TestCase):
         with patch.object(self.editor, "_multi_frame_save_timestamp", return_value="20261024_101112"):
             self.sheet = CsvSaveConfirmation(self.editor)
         self.assertEqual(self.sheet.indices, set(range(31)))
-        self.assertEqual(self.sheet.filename_edit.text(), "🎞️f1~31✅Pos1_Lineage_20261024_101112.csv")
+        self.assertEqual(self.sheet.filename_edit.text(), "1-31⚠️Pos1_20261024_101112.csv")
         self.assertTrue(self.sheet.read_only)
         target = self.sheet._target()
         with patch.object(QtWidgets.QMessageBox, "information"), patch.object(QtWidgets.QMessageBox, "warning") as warning:

@@ -403,6 +403,10 @@ class LoadingIndicator(QtWidgets.QWidget):
 class OrbProgressDialog(QtWidgets.QProgressDialog):
     """Keep Qt's existing cancellation, range and auto-close contract."""
     def __init__(self, *args, **kwargs):
+        # Standalone workspaces can construct an Orb before the main app has
+        # installed its popup manager. Give the native surface a single owner.
+        from .dialog_glass import install_dialog_glass
+        install_dialog_glass(QtWidgets.QApplication.instance())
         super().__init__(*args, **kwargs)
         minimum, maximum, value = self.minimum(), self.maximum(), self.value()
         self._orb_bar = GlowProgressBar(self, with_orb=True, orb_size=176)
@@ -459,8 +463,6 @@ class OrbProgressDialog(QtWidgets.QProgressDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        from .native_glass import apply_macos_vibrancy
-        apply_macos_vibrancy(self, behind_window=True)
         self._fit_contents()
 
     def setLabelText(self, text):

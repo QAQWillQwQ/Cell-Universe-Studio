@@ -229,7 +229,8 @@ class LocalAppToolbarTests(unittest.TestCase):
     def test_gallery_dataset_load_queues_fresh_visible_refresh_batch(self) -> None:
         initializer = self.window._existing_initializer()
         prepared = SimpleNamespace(
-            record=SimpleNamespace(tiff_path=Path("/tmp/gallery-dataset"), geff=None),
+            record=SimpleNamespace(tiff_path=Path("/tmp/gallery-dataset"), geff=None,
+                                   dataset_id="pos4", title="Pos4"),
             ground_truth_points_tzyx=None,
             ground_truth_node_ids=None,
             ground_truth_source=None,
@@ -257,10 +258,12 @@ class LocalAppToolbarTests(unittest.TestCase):
     def test_gallery_page_is_lazy_and_reused(self) -> None:
         with patch(
             "celluniverse_napari_app.datasets.dataset_gallery.DatasetGalleryPage.start_missing_previews"
-        ):
+        ), patch("celluniverse_napari_app.ui.loading_indicators.page_loading") as loader:
             first = self.window.open_page("gallery")
+            self.window.open_page("home")
             second = self.window.open_page("gallery")
 
+        loader.assert_called_once_with(self.window, "Opening page…")
         self.assertIs(first, second)
         self.assertEqual(self.window.pages.count(), 3)
         self.assertTrue(self.window.nav_buttons["gallery"].isChecked())
@@ -406,7 +409,7 @@ class ExtraWindowTests(unittest.TestCase):
         window = self.make_window(3)
         self.assertEqual(
             set(window.nav_buttons),
-            {"home", "gallery", "initializer", "lineage_creator", "monitor", "video"},
+            {"home", "gallery", "initializer", "lineage_creator", "monitor", "diagnostics", "video"},
         )
 
     def test_extra_window_can_reach_the_gallery(self) -> None:
@@ -468,7 +471,7 @@ class HomePageImportTests(unittest.TestCase):
         imported: list = []
         self._imported = imported
 
-        class FakeInitializer:
+        class FakeInitializer(QtWidgets.QWidget):
             def import_generated_files(self, paths):
                 imported.append(list(paths))
                 return True
