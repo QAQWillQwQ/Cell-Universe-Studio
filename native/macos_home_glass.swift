@@ -144,6 +144,7 @@ private struct HomePlate: View {
     let page: HomeDestination
     let boardSize: CGFloat
     let width: CGFloat
+    let height: CGFloat
     let highlighted: Bool
     let pressed: Bool
     let focused: Bool
@@ -180,7 +181,7 @@ private struct HomePlate: View {
             .padding([.horizontal, .top], inset)
             .scaleEffect(pressed ? 0.97 : 1, anchor: .topTrailing)
         }
-        .frame(width: width, height: width)
+        .frame(width: width, height: height)
         .shadow(color: Color(red: 0.07, green: 0.20, blue: 0.30).opacity(0.15), radius: 7, x: -3, y: 4)
         .contentShape(shape)
         .accessibilityElement(children: .ignore)
@@ -194,25 +195,26 @@ private struct HomePlate: View {
 private struct LayeredHome: View {
     @ObservedObject var input: HomeInteraction
 
-    @ViewBuilder func wordmark(side: CGFloat, phase: CGFloat) -> some View {
+    @ViewBuilder func wordmark(size: CGSize, phase: CGFloat) -> some View {
+        let side = min(size.width, size.height)
         let art = input.ink
         let titleWidth = side * (0.74 - 0.27*phase)
         let headingHeight = titleWidth * art.headingBounds.height / art.headingBounds.width
         HomeLens(ink: art.heading)
             .frame(width: titleWidth, height: headingHeight)
-            .position(x: side/2, y: side*(0.43 - 0.345*phase))
+            .position(x: size.width/2, y: size.height*(0.43 - 0.345*phase))
         let scale = side * 0.43 / art.studioBounds.width
         ForEach(art.studio.indices, id: \.self) { index in
             let glyph = art.studio[index]
             let box = glyph.inkBounds
-            let x = side/2 + (box.midX-art.studioBounds.midX)*scale
-            let y = side*0.62 + (box.midY-art.studioBounds.midY)*scale
+            let x = size.width/2 + (box.midX-art.studioBounds.midX)*scale
+            let y = size.height*0.62 + (box.midY-art.studioBounds.midY)*scale
             let finalScale = min(side*0.078/box.width, side*0.068/box.height)
             let s = scale + (finalScale-scale)*phase
             HomeLens(ink: glyph.shape)
                 .frame(width: box.width*s, height: box.height*s)
-                .position(x: x + (side*0.923-x)*phase,
-                          y: y + (side*(0.531 + 0.075*CGFloat(index))-y)*phase)
+                .position(x: x + (size.width*0.923-x)*phase,
+                          y: y + (size.height*(0.531 + 0.075*CGFloat(index))-y)*phase)
         }
     }
 
@@ -220,7 +222,7 @@ private struct LayeredHome: View {
         GeometryReader { proxy in
             TimelineView(.animation(paused: !input.animating)) { _ in
                 let layout = HomeCardLayout(size: proxy.size, progress: input.progress)
-                let side = layout.board.width
+                let side = min(layout.board.width, layout.board.height)
                 let hovered = input.pointer.flatMap { layout.page(at: $0) }
                 let outer = RoundedRectangle(cornerRadius: side*0.14, style: .continuous)
                 ZStack(alignment: .topLeading) {
@@ -229,19 +231,19 @@ private struct LayeredHome: View {
                         .init(color: Color(red: 0.61, green: 0.72, blue: 0.93), location: 0.30),
                         .init(color: Color(red: 0.00, green: 1, blue: 0.93), location: 0.60),
                         .init(color: Color(red: 0.38, green: 0.76, blue: 1), location: 1)
-                    ], center: UnitPoint(x: 1, y: 1.07), startRadius: 0, endRadius: side*1.47)
+                    ], center: UnitPoint(x: 1, y: 1.07), startRadius: 0, endRadius: hypot(layout.board.width, layout.board.height*1.07))
                     ForEach(input.pages.indices, id: \.self) { i in
                         let plate = layout.plate(i)
-                        HomePlate(page: input.pages[i], boardSize: side, width: plate.width,
+                        HomePlate(page: input.pages[i], boardSize: side, width: plate.width, height: plate.height,
                                   highlighted: i == hovered || (hovered == nil && i == input.keyboard),
                                   pressed: i == input.pressed && i == hovered, focused: i == input.keyboard,
                                   activate: { input.open(i) })
                             .position(x: plate.midX-layout.board.minX, y: plate.midY-layout.board.minY)
                     }
-                    wordmark(side: side, phase: layout.titleProgress)
+                    wordmark(size: layout.board.size, phase: layout.titleProgress)
                         .accessibilityHidden(true)
                 }
-                .frame(width: side, height: side)
+                .frame(width: layout.board.width, height: layout.board.height)
                 .clipShape(outer)
                 .overlay { outer.strokeBorder(.white.opacity(0.35), lineWidth: 0.8).accessibilityHidden(true) }
                 .shadow(color: .black.opacity(0.15), radius: min(side*0.02, 12), y: 3)

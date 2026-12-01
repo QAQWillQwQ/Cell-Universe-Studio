@@ -4,16 +4,17 @@ import SwiftUI
 @main
 struct HomeLayoutChecks {
     static func main() {
-        let sizes = [CGSize(width: 320, height: 340), CGSize(width: 830, height: 600),
+        let sizes = [CGSize(width: 320, height: 340), CGSize(width: 1920, height: 1080), CGSize(width: 590, height: 980),
                      CGSize(width: 1700, height: 940)]
         for size in sizes {
             let closed = HomeCardLayout(size: size, progress: 0)
             let open = HomeCardLayout(size: size, progress: 1)
             precondition(open.board.width <= size.width && open.board.height <= size.height)
             precondition(abs(open.board.width/closed.board.width - 1.1) < 0.00001)
+            precondition(abs(open.board.width/open.board.height - size.width/size.height) < 0.00001)
             for i in HomeCardLayout.plateFractions.indices {
                 let plate = open.plate(i)
-                let inset = open.board.width * 0.046
+                let inset = min(open.board.width, open.board.height) * 0.046
                 let icon = CGPoint(x: plate.maxX-inset, y: plate.minY+inset)
                 precondition(open.page(at: icon) == i, "All six visible page icons must be clickable")
                 let band = CGPoint(x: plate.midX, y: plate.minY+inset)
@@ -29,6 +30,6 @@ struct HomeLayoutChecks {
             precondition(!open.onCard(CGPoint(x: open.board.minX, y: open.board.minY)))
             precondition(open.page(at: CGPoint(x: open.board.midX, y: open.board.minY+10)) == nil)
         }
-        print("PASS: six native paths, icon and band clicks, transparent corners, zoom and stagger at three sizes")
+        print("PASS: six native paths, icon and band clicks, transparent corners, zoom and stagger across window sizes")
     }
 }

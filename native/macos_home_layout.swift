@@ -33,22 +33,23 @@ struct HomeCardLayout {
 
     init(size: CGSize, progress: CGFloat) {
         self.progress = progress
-        let resting = min(680, min(size.width, size.height) * 0.88)
-        let side = resting * (1 + 0.10 * Self.ease(progress * Self.duration))
-        board = CGRect(x: (size.width-side)/2, y: (size.height-side)/2, width: side, height: side)
+        let scale = 0.88 * (1 + 0.10 * Self.ease(progress * Self.duration))
+        let width = size.width * scale, height = size.height * scale
+        board = CGRect(x: (size.width-width)/2, y: (size.height-height)/2, width: width, height: height)
     }
 
     var titleProgress: CGFloat { Self.ease(progress * Self.duration / 0.6) }
 
     func plate(_ index: Int) -> CGRect {
         let span = board.width * Self.plateFractions[index]
+        let height = board.height * Self.plateFractions[index]
         let travel = Self.ease(progress * Self.duration - CGFloat(index) * 0.20)
-        return CGRect(x: board.minX - (1-travel)*span, y: board.maxY - travel*span,
-                      width: span, height: span)
+        return CGRect(x: board.minX - (1-travel)*span, y: board.maxY - travel*height,
+                      width: span, height: height)
     }
 
     func onCard(_ p: CGPoint) -> Bool {
-        RoundedRectangle(cornerRadius: board.width * 0.14, style: .continuous)
+        RoundedRectangle(cornerRadius: min(board.width, board.height) * 0.14, style: .continuous)
             .path(in: board).contains(p)
     }
 

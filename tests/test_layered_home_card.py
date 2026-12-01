@@ -30,13 +30,15 @@ def point_on_slice(bounds, fraction):
     ).toPoint()
 
 
-@pytest.mark.parametrize("size", [(350, 350), (1000, 620)])
+@pytest.mark.parametrize("size", [(350, 350), (1920, 1080), (590, 980)])
 def test_each_exposed_slice_routes_a_real_click(card, size):
     widget, opened = card
     widget.resize(*size)
     QtWidgets.QApplication.sendEvent(widget, QtCore.QEvent(QtCore.QEvent.Enter))
     QtTest.QTest.mouseMove(widget, widget.rect().center())
     QtTest.QTest.qWait(2250)
+    bounds = widget.card_rect()
+    assert bounds.width() / bounds.height() == pytest.approx(widget.width() / widget.height())
     assert PAGES[0][0] == "initializer"
     assert {key for key, _ in PAGES} == {
         "initializer", "gallery", "lineage_creator", "monitor", "diagnostics", "video",

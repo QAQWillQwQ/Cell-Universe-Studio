@@ -154,13 +154,14 @@ class LayeredHomeCard(QtWidgets.QWidget):
         return QtCore.QSize(260, 260)
 
     def card_rect(self):
-        side = min(680., min(self.width(), self.height()) * .88)
-        side *= 1. + .10 * _ease(self._amount / 1000)
-        return Rect((self.width() - side) / 2, (self.height() - side) / 2, side, side)
+        scale = .88 * (1. + .10 * _ease(self._amount / 1000))
+        w, h = self.width() * scale, self.height() * scale
+        return Rect((self.width()-w)/2, (self.height()-h)/2, w, h)
 
     def _board_point(self, position):
         rect = self.card_rect()
-        return (Point(position) - rect.topLeft()) * (_BOARD / max(1., rect.width()))
+        return Point((position.x()-rect.x()) * _BOARD / max(1.,rect.width()),
+                     (position.y()-rect.y()) * _BOARD / max(1.,rect.height()))
 
     def _offset(self, index):
         side = _FRACTIONS[index] * _BOARD
@@ -387,6 +388,10 @@ class LayeredHomeCard(QtWidgets.QWidget):
             p.fillPath(path, QtGui.QColor(10, 39, 53, 40))
         if self._keyboard == index:
             p.strokePath(path, QtGui.QPen(QtGui.QColor("#204860"), 2., QtCore.Qt.DashLine))
+        sx, sy = p.transform().m11(), p.transform().m22()
+        unit = min(sx, sy)
+        p.scale(unit/sx, unit/sy)
+        side *= sx/unit
         font = QtGui.QFont(self.font())
         font.setPixelSize(17)
         font.setWeight(QtGui.QFont.DemiBold)
@@ -406,19 +411,23 @@ class LayeredHomeCard(QtWidgets.QWidget):
         p.restore()
 
     def _paint_title(self, p):
+        sx, sy = p.transform().m11(), p.transform().m22()
+        unit = min(sx, sy)
+        p.scale(unit/sx, unit/sy)
+        w, h = _BOARD*sx/unit, _BOARD*sy/unit
         top, *studio = _wordmark()
         t = _ease(self._amount / 600.)
         bounds, vector = top
         top_target = Rect(0, 0, _BOARD * (.72 - .25 * t), _BOARD)
-        top_target.moveCenter(Point(300, 259 - 204 * t))
+        top_target.moveCenter(Point(w/2, h*(259 - 204*t)/_BOARD))
         vector.render(p, _row_transform(bounds, top_target).mapRect(bounds))
         row = Rect()
         for glyph, _ in studio:
             row = row.united(glyph)
-        rest = _row_transform(row, Rect(174, 311, 252, 110))
+        rest = _row_transform(row, Rect(w/2-126, h*.61-55, 252, 110))
         for i, (glyph, vector) in enumerate(studio):
             initial = rest.mapRect(glyph)
-            final = _row_transform(glyph, Rect(532, 263 + i * 50, 53, 42)).mapRect(glyph)
+            final = _row_transform(glyph, Rect(w*.93-26.5, h*(284+i*50)/_BOARD-21, 53, 42)).mapRect(glyph)
             origin = initial.topLeft() * (1. - t) + final.topLeft() * t
             size = initial.size() * (1. - t) + final.size() * t
             vector.render(p, Rect(origin, size))
