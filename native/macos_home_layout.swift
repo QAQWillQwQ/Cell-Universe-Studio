@@ -33,9 +33,7 @@ struct HomeCardLayout {
 
     init(size: CGSize, progress: CGFloat) {
         self.progress = progress
-        let scale = 0.88 * (1 + 0.10 * Self.ease(progress * Self.duration))
-        let width = size.width * scale, height = size.height * scale
-        board = CGRect(x: (size.width-width)/2, y: (size.height-height)/2, width: width, height: height)
+        board = CGRect(origin: .zero, size: size)
     }
 
     var titleProgress: CGFloat { Self.ease(progress * Self.duration / 0.6) }
@@ -49,8 +47,7 @@ struct HomeCardLayout {
     }
 
     func onCard(_ p: CGPoint) -> Bool {
-        RoundedRectangle(cornerRadius: min(board.width, board.height) * 0.14, style: .continuous)
-            .path(in: board).contains(p)
+        board.contains(p)
     }
 
     func page(at p: CGPoint) -> Int? {

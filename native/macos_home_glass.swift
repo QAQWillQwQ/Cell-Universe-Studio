@@ -224,7 +224,6 @@ private struct LayeredHome: View {
                 let layout = HomeCardLayout(size: proxy.size, progress: input.progress)
                 let side = min(layout.board.width, layout.board.height)
                 let hovered = input.pointer.flatMap { layout.page(at: $0) }
-                let outer = RoundedRectangle(cornerRadius: side*0.14, style: .continuous)
                 ZStack(alignment: .topLeading) {
                     RadialGradient(stops: [
                         .init(color: Color(red: 1, green: 0.54, blue: 0.80), location: 0),
@@ -244,9 +243,7 @@ private struct LayeredHome: View {
                         .accessibilityHidden(true)
                 }
                 .frame(width: layout.board.width, height: layout.board.height)
-                .clipShape(outer)
-                .overlay { outer.strokeBorder(.white.opacity(0.35), lineWidth: 0.8).accessibilityHidden(true) }
-                .shadow(color: .black.opacity(0.15), radius: min(side*0.02, 12), y: 3)
+                .clipped()
                 .position(x: layout.board.midX, y: layout.board.midY)
             }
         }

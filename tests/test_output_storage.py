@@ -141,7 +141,9 @@ class OutputStorageTests(unittest.TestCase):
             self.assertEqual(scan.call_count, 0)
             self.assertFalse(page.property("animatedBackdropEnabled"))
 
-            page.generated_files_button.click()
+            self.assertEqual(page.layered_card.geometry(), page.rect())
+            self.assertFalse(any(b.text() == "Generated files" for b in page.findChildren(QtWidgets.QPushButton)))
+            choices["classic"].trigger()
             self.app.processEvents()
             self.app.processEvents()
             self._wait_for_storage(page)
@@ -149,7 +151,7 @@ class OutputStorageTests(unittest.TestCase):
             self.assertEqual(table.topLevelItemCount(), 1)
             self.assertEqual(table.topLevelItem(0).data(0, QtCore.Qt.UserRole), str(destination))
             table.topLevelItem(0).setSelected(True)
-            page.files_back_button.click()
+            choices["layered"].trigger()
             self.assertTrue(page.layered_card.isVisible())
             self.assertEqual(page.home_layout, "layered")
 
@@ -157,7 +159,6 @@ class OutputStorageTests(unittest.TestCase):
             self.assertTrue(table.isVisible())
             self.assertTrue(page.property("animatedBackdropEnabled"))
             self.assertTrue(page.open_selected_output_button.isEnabled())
-            self.assertFalse(page.files_back_button.isVisible())
             self.assertEqual(page.findChildren(QtWidgets.QTreeWidget), [table])
             for button in page._classic_header.findChildren(QtWidgets.QPushButton):
                 self.assertTrue(button.isVisible())
@@ -166,7 +167,7 @@ class OutputStorageTests(unittest.TestCase):
             self.assertEqual(scan.call_count, 1)
         reopened = HomePage(opened.append, QtCore.QSettings(self.settings.fileName(), QtCore.QSettings.IniFormat))
         self.assertEqual(reopened.home_layout, "classic")
-        self.assertIsNone(reopened._layered_view)
+        self.assertIsNone(reopened.layered_card)
         choices["layered"].trigger()
         self.assertTrue(page.layered_card.isVisible())
         self.assertEqual(self.settings.value(HOME_LAYOUT_SETTING), "layered")

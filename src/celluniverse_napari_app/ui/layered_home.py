@@ -144,7 +144,7 @@ class LayeredHomeCard(QtWidgets.QWidget):
         self.buttons = tuple(_PageButton(self, i) for i in range(len(PAGES)))
         self._paths = [_plate(fraction * _BOARD) for fraction in _FRACTIONS]
         self._border = QtGui.QPainterPath()
-        self._border.addRoundedRect(Rect(0, 0, _BOARD, _BOARD), 76, 76)
+        self._border.addRect(Rect(0, 0, _BOARD, _BOARD))
         visual_style_controller().styleChanged.connect(self._sync_renderer)
 
     def sizeHint(self):
@@ -154,9 +154,7 @@ class LayeredHomeCard(QtWidgets.QWidget):
         return QtCore.QSize(260, 260)
 
     def card_rect(self):
-        scale = .88 * (1. + .10 * _ease(self._amount / 1000))
-        w, h = self.width() * scale, self.height() * scale
-        return Rect((self.width()-w)/2, (self.height()-h)/2, w, h)
+        return Rect(self.rect())
 
     def _board_point(self, position):
         rect = self.card_rect()

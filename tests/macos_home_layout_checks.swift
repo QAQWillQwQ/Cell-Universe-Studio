@@ -10,7 +10,7 @@ struct HomeLayoutChecks {
             let closed = HomeCardLayout(size: size, progress: 0)
             let open = HomeCardLayout(size: size, progress: 1)
             precondition(open.board.width <= size.width && open.board.height <= size.height)
-            precondition(abs(open.board.width/closed.board.width - 1.1) < 0.00001)
+            precondition(open.board == CGRect(origin: .zero, size: size) && open.board == closed.board)
             precondition(abs(open.board.width/open.board.height - size.width/size.height) < 0.00001)
             for i in HomeCardLayout.plateFractions.indices {
                 let plate = open.plate(i)
@@ -27,9 +27,9 @@ struct HomeLayoutChecks {
                 let completed = HomeCardLayout(size: size, progress: (Double(i)*0.20+1)/HomeCardLayout.duration)
                 precondition(abs(completed.plate(i).minX - completed.board.minX) < 0.0001)
             }
-            precondition(!open.onCard(CGPoint(x: open.board.minX, y: open.board.minY)))
+            precondition(open.onCard(CGPoint(x: open.board.minX, y: open.board.minY)))
             precondition(open.page(at: CGPoint(x: open.board.midX, y: open.board.minY+10)) == nil)
         }
-        print("PASS: six native paths, icon and band clicks, transparent corners, zoom and stagger across window sizes")
+        print("PASS: six native paths, icon and band clicks, transparent corners, full coverage and stagger across window sizes")
     }
 }

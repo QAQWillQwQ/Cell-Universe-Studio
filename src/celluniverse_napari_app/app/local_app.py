@@ -91,7 +91,7 @@ class HomePage(QtWidgets.QWidget):
     def _build_ui(self) -> None:
         self._views = QtWidgets.QStackedLayout(self)
         self._views.setContentsMargins(0, 0, 0, 0)
-        self._layered_view = None
+        self.layered_card = None
         scroll = QtWidgets.QScrollArea()
         scroll.setObjectName("HomeScrollArea")
         scroll.setWidgetResizable(True)
@@ -104,10 +104,6 @@ class HomePage(QtWidgets.QWidget):
 
         self._classic_header = self._build_classic_header()
         layout.addWidget(self._classic_header)
-        self.files_back_button = QtWidgets.QPushButton("Back to Home")
-        self.files_back_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.SP_ArrowBack))
-        self.files_back_button.clicked.connect(self._show_layered_view)
-        layout.addWidget(self.files_back_button, 0, QtCore.Qt.AlignLeft)
         layout.addWidget(self._storage_panel())
         layout.addStretch(1)
         scroll.setWidget(contents)
@@ -179,27 +175,14 @@ class HomePage(QtWidgets.QWidget):
         return header
 
     def _show_layered_view(self):
-        if self._layered_view is None:
+        if self.layered_card is None:
             from ..ui.layered_home import LayeredHomeCard
 
-            self._layered_view = QtWidgets.QWidget()
-            self._layered_view.setAutoFillBackground(True)
-            layout = QtWidgets.QVBoxLayout(self._layered_view)
-            layout.setContentsMargins(12, 12, 12, 20)
-            layout.setSpacing(6)
             self.layered_card = LayeredHomeCard(self._open_page)
-            layout.addWidget(self.layered_card, 1)
-            self.generated_files_button = QtWidgets.QPushButton("Generated files")
-            self.generated_files_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.SP_DirIcon))
-            self.generated_files_button.clicked.connect(self._show_storage_view)
-            layout.addWidget(self.generated_files_button, 0, QtCore.Qt.AlignHCenter)
-            self._views.addWidget(self._layered_view)
-        self._views.setCurrentWidget(self._layered_view)
+            self._views.addWidget(self.layered_card)
+        self._views.setCurrentWidget(self.layered_card)
 
     def _show_storage_view(self):
-        classic = self.home_layout == "classic"
-        self._classic_header.setVisible(classic)
-        self.files_back_button.setVisible(not classic)
         self._storage_needs_paint = True
         self._views.setCurrentWidget(self._storage_scroll)
         self._storage_scroll.verticalScrollBar().setValue(0)
