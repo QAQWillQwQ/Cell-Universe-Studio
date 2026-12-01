@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5 import QtCore, QtWidgets
 
-from celluniverse_napari_app.app.local_app import HomePage
+from celluniverse_napari_app.app.local_app import HOME_LAYOUT_SETTING, HomePage
 from celluniverse_napari_app.runtime.output_storage import (
     MANIFEST_NAME,
     OUTPUT_ROOT_ENV,
@@ -39,6 +39,7 @@ class OutputStorageTests(unittest.TestCase):
             str(self.root / "settings.ini"),
             QtCore.QSettings.IniFormat,
         )
+        self.settings.setValue(HOME_LAYOUT_SETTING, "classic")
         self.env = patch.dict(
             os.environ,
             {
@@ -120,6 +121,57 @@ class OutputStorageTests(unittest.TestCase):
         self.assertEqual(item.data(0, QtCore.Qt.UserRole), str(destination))
         self.assertIn("1 saved result", page.storage_summary.text())
         page.deleteLater()
+
+    def test_home_layout_switch_keeps_file_selection_and_original_actions(self):
+        self.settings.remove(HOME_LAYOUT_SETTING)
+        destination = persist_result(self._pending(), self.settings)
+        opened = []
+        page = HomePage(opened.append, self.settings)
+        menu = QtWidgets.QMenu()
+        page.install_layout_menu(menu)
+        choices = {action.data(): action for action in menu.actions()[0].menu().actions()}
+        with patch("celluniverse_napari_app.runtime.output_storage.legacy_output_root",
+                   return_value=self.root / "missing_legacy"), patch(
+                   "celluniverse_napari_app.runtime.output_storage.scan_diagnostic_reports", return_value=[]):
+            records = scan_outputs(self.settings)
+        with patch("celluniverse_napari_app.app.local_app.scan_outputs", return_value=records) as scan:
+            self._show_home(page)
+            self.assertTrue(choices["layered"].isChecked())
+            self.assertTrue(page.layered_card.isVisible())
+            self.assertEqual(scan.call_count, 0)
+            self.assertFalse(page.property("animatedBackdropEnabled"))
+
+            page.generated_files_button.click()
+            self.app.processEvents()
+            self.app.processEvents()
+            self._wait_for_storage(page)
+            table = page.storage_table
+            self.assertEqual(table.topLevelItemCount(), 1)
+            self.assertEqual(table.topLevelItem(0).data(0, QtCore.Qt.UserRole), str(destination))
+            table.topLevelItem(0).setSelected(True)
+            page.files_back_button.click()
+            self.assertTrue(page.layered_card.isVisible())
+            self.assertEqual(page.home_layout, "layered")
+
+            choices["classic"].trigger()
+            self.assertTrue(table.isVisible())
+            self.assertTrue(page.property("animatedBackdropEnabled"))
+            self.assertTrue(page.open_selected_output_button.isEnabled())
+            self.assertFalse(page.files_back_button.isVisible())
+            self.assertEqual(page.findChildren(QtWidgets.QTreeWidget), [table])
+            for button in page._classic_header.findChildren(QtWidgets.QPushButton):
+                self.assertTrue(button.isVisible())
+                button.click()
+            self.assertEqual(opened, ["initializer", "monitor", "video"])
+            self.assertEqual(scan.call_count, 1)
+        reopened = HomePage(opened.append, QtCore.QSettings(self.settings.fileName(), QtCore.QSettings.IniFormat))
+        self.assertEqual(reopened.home_layout, "classic")
+        self.assertIsNone(reopened._layered_view)
+        choices["layered"].trigger()
+        self.assertTrue(page.layered_card.isVisible())
+        self.assertEqual(self.settings.value(HOME_LAYOUT_SETTING), "layered")
+        page.close()
+        reopened.close()
 
     def _wait_for_storage(self, page):
         deadline = time.monotonic() + 3

@@ -8,10 +8,12 @@ from PyQt5 import QtCore, QtTest, QtWidgets
 from celluniverse_napari_app.ui.navigation import GlassNavButton, PAGE_APPEARANCE
 
 
-def test_six_pages_keep_unique_symbols_colors_and_native_content():
+def test_pages_keep_unique_symbols_colors_and_native_content():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    assert len({v[0] for v in PAGE_APPEARANCE.values()}) == 6
-    assert len({v[1] for v in PAGE_APPEARANCE.values()}) == 6
+    pages = {'home', 'initializer', 'gallery', 'lineage_creator', 'monitor', 'diagnostics', 'video'}
+    assert set(PAGE_APPEARANCE) == pages
+    assert len({v[0] for v in PAGE_APPEARANCE.values()}) == len(pages)
+    assert len({v[1] for v in PAGE_APPEARANCE.values()}) == len(pages)
     for key in PAGE_APPEARANCE:
         button = GlassNavButton(key, page_key=key)
         button.setCheckable(True)

@@ -91,32 +91,33 @@ class GlassNavButton(QtWidgets.QPushButton):
         painter.translate(10 if label else (self.width()-18)/2, (self.height()-18)/2)
         painter.setPen(QtGui.QPen(self.accent, 1.7, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
         painter.setBrush(QtCore.Qt.NoBrush)
-        self._paint_flat_icon(painter)
+        paint_page_icon(painter, self.page_key)
         painter.restore()
         if label:
             painter.setFont(self._label_font())
             painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
             painter.drawText(QtCore.QRectF(35, 0, self.width()-43, self.height()), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, label)
 
-    def _paint_flat_icon(self, p):
-        key = self.page_key
-        if key == 'home':
-            p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(x,y) for x,y in [(1,8),(9,1),(17,8)]]))
-            p.drawRect(QtCore.QRectF(4,8,10,9)); p.drawRect(QtCore.QRectF(8,12,3,5))
-        elif key == 'gallery':
-            for x in (1,11):
-                for y in (1,11): p.drawRoundedRect(QtCore.QRectF(x,y,6,6),1,1)
-        elif key == 'initializer':
-            for x,y,r in [(6,6,5),(13,12,4)]: p.drawEllipse(QtCore.QPointF(x,y),r,r)
-            p.drawPoint(QtCore.QPointF(6,6)); p.drawPoint(QtCore.QPointF(13,12))
-        elif key == 'lineage_creator':
-            p.drawLine(9,2,9,8); p.drawLine(3,8,15,8)
-            p.drawLine(3,8,3,15); p.drawLine(15,8,15,15)
-            for x,y in [(9,2),(3,15),(15,15)]: p.drawEllipse(QtCore.QPointF(x,y),2,2)
-        elif key == 'diagnostics':
-            p.drawEllipse(QtCore.QPointF(7,7),6,6); p.drawLine(12,12,18,18)
-        elif key == 'monitor':
-            p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(x,y) for x,y in [(0,10),(4,10),(6,3),(9,16),(12,6),(14,10),(18,10)]]))
-        else:
-            p.drawRoundedRect(QtCore.QRectF(1,2,16,14),2,2)
-            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(7,6),QtCore.QPointF(12,9),QtCore.QPointF(7,12)]))
+
+def paint_page_icon(p, key):
+    """Draw the navigation symbol in its 18 by 18 coordinate system."""
+    if key == 'home':
+        p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(x,y) for x,y in [(1,8),(9,1),(17,8)]]))
+        p.drawRect(QtCore.QRectF(4,8,10,9)); p.drawRect(QtCore.QRectF(8,12,3,5))
+    elif key == 'gallery':
+        for x in (1,11):
+            for y in (1,11): p.drawRoundedRect(QtCore.QRectF(x,y,6,6),1,1)
+    elif key == 'initializer':
+        for x,y,r in [(6,6,5),(13,12,4)]: p.drawEllipse(QtCore.QPointF(x,y),r,r)
+        p.drawPoint(QtCore.QPointF(6,6)); p.drawPoint(QtCore.QPointF(13,12))
+    elif key == 'lineage_creator':
+        p.drawLine(9,2,9,8); p.drawLine(3,8,15,8)
+        p.drawLine(3,8,3,15); p.drawLine(15,8,15,15)
+        for x,y in [(9,2),(3,15),(15,15)]: p.drawEllipse(QtCore.QPointF(x,y),2,2)
+    elif key == 'diagnostics':
+        p.drawEllipse(QtCore.QPointF(7,7),6,6); p.drawLine(12,12,18,18)
+    elif key == 'monitor':
+        p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(x,y) for x,y in [(0,10),(4,10),(6,3),(9,16),(12,6),(14,10),(18,10)]]))
+    else:
+        p.drawRoundedRect(QtCore.QRectF(1,2,16,14),2,2)
+        p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(7,6),QtCore.QPointF(12,9),QtCore.QPointF(7,12)]))

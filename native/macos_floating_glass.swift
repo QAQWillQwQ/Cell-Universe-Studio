@@ -8,7 +8,7 @@ import QuartzCore
 
 // The bundled authoring tool emits absolute SVG M/L/C/Z commands. The very
 // same paths (including counters and disconnected dots) are painted by CSS.
-private func readGlyph(_ record: [String: Any]) -> CGPath? {
+func readStudioHandwritingGlyph(_ record: [String: Any]) -> CGPath? {
     guard let d = record["d"] as? String, let box = record["bounds"] as? [Double],
           box.count == 4, box[2] > 0, box[3] > 0 else { return nil }
     // Read the generated ASCII path directly. Double handles decimal conversion
@@ -244,7 +244,7 @@ private final class ClearWebView: WKWebView {
               let timestamp = frame["timestamp"] as? Double, timestamp.isFinite,
               let poses = frame["poses"] as? [Double] else { return }
         if let glyphs = frame["glyphs"] as? [[String: Any]] {
-            model.setOutlines(glyphs.compactMap(readGlyph))
+            model.setOutlines(glyphs.compactMap(readStudioHandwritingGlyph))
         }
         guard model.submit(poses, sx: bounds.width / width, sy: bounds.height / height) else {
             status = -1

@@ -224,6 +224,9 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
             signal = getattr(page, "scrollingChanged", None)
             if signal is not None:
                 signal.connect(lambda _active: self._synchronize_backdrop_playback(self.pages.currentIndex()))
+            backdrop_changed = getattr(page, "backdropChanged", None)
+            if backdrop_changed is not None:
+                backdrop_changed.connect(lambda: self._synchronize_backdrop_playback(self.pages.currentIndex()))
         self._glass_result = 0
         visual_style_controller().styleChanged.connect(self._style_changed)
         self._style_changed()

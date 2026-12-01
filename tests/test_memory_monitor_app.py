@@ -36,7 +36,7 @@ class MemoryMonitorAppTests(unittest.TestCase):
             host._initializer_windows = (SimpleNamespace(builder=extra),)
             host.page_factories = {"lineage_creator": lambda: self.fail("Monitor opened a page")}
             with patch("celluniverse_napari_app.ui.memory_monitor.MemoryMonitor._request_sample"):
-                host._install_memory_monitor()
+                host._install_memory_monitor(host.menuBar().addMenu("Settings"))
                 self.assertFalse(host.memory_monitor.is_enabled())
                 host.memory_monitor_action.setChecked(True)
                 self.assertTrue(host.memory_monitor.is_enabled())

@@ -45,6 +45,7 @@ from ..ui.visual_shell import PageGlassController, SharedWorkspaceSurface
 
 PROJECT_ROOT = paths.project_root()
 NEXT_WORKSPACE_NUMBER_KEY = "multi_window/next_workspace_number"
+HOME_LAYOUT_SETTING = "appearance/home_layout"
 # Keep the experimental implementation, but neither navigation nor old page
 # callbacks may initialize Chromium in the scientific editor process.
 ARCHIVED_PAGE_KEYS = frozenset({"webgl_tracks"})
@@ -68,6 +69,8 @@ class _StorageScan(QtCore.QObject):
 
 
 class HomePage(QtWidgets.QWidget):
+    backdropChanged = QtCore.pyqtSignal()
+
     def __init__(
         self,
         open_page,
@@ -86,8 +89,9 @@ class HomePage(QtWidgets.QWidget):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        outer_layout = QtWidgets.QVBoxLayout(self)
-        outer_layout.setContentsMargins(0, 0, 0, 0)
+        self._views = QtWidgets.QStackedLayout(self)
+        self._views.setContentsMargins(0, 0, 0, 0)
+        self._layered_view = None
         scroll = QtWidgets.QScrollArea()
         scroll.setObjectName("HomeScrollArea")
         scroll.setWidgetResizable(True)
@@ -98,6 +102,29 @@ class HomePage(QtWidgets.QWidget):
         layout.setContentsMargins(42, 36, 42, 42)
         layout.setSpacing(24)
 
+        self._classic_header = self._build_classic_header()
+        layout.addWidget(self._classic_header)
+        self.files_back_button = QtWidgets.QPushButton("Back to Home")
+        self.files_back_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.SP_ArrowBack))
+        self.files_back_button.clicked.connect(self._show_layered_view)
+        layout.addWidget(self.files_back_button, 0, QtCore.Qt.AlignLeft)
+        layout.addWidget(self._storage_panel())
+        layout.addStretch(1)
+        scroll.setWidget(contents)
+        self._storage_scroll = scroll
+        self._views.addWidget(scroll)
+        self._views.currentChanged.connect(self._update_backdrop)
+        self._apply_home_layout(self.settings.value(HOME_LAYOUT_SETTING, "layered"))
+
+    def _update_backdrop(self):
+        self.setProperty("animatedBackdropEnabled", self._views.currentWidget() is self._storage_scroll)
+        self.backdropChanged.emit()
+
+    def _build_classic_header(self) -> QtWidgets.QWidget:
+        header = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(header)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(24)
         title = QtWidgets.QLabel("Cell Universe Studio")
         title.setObjectName("HomeTitle")
         title_shadow = QtWidgets.QGraphicsDropShadowEffect(title)
@@ -149,10 +176,57 @@ class HomePage(QtWidgets.QWidget):
             2,
         )
         layout.addLayout(card_grid)
-        layout.addWidget(self._storage_panel())
-        layout.addStretch(1)
-        scroll.setWidget(contents)
-        outer_layout.addWidget(scroll)
+        return header
+
+    def _show_layered_view(self):
+        if self._layered_view is None:
+            from ..ui.layered_home import LayeredHomeCard
+
+            self._layered_view = QtWidgets.QWidget()
+            self._layered_view.setAutoFillBackground(True)
+            layout = QtWidgets.QVBoxLayout(self._layered_view)
+            layout.setContentsMargins(12, 12, 12, 20)
+            layout.setSpacing(6)
+            self.layered_card = LayeredHomeCard(self._open_page)
+            layout.addWidget(self.layered_card, 1)
+            self.generated_files_button = QtWidgets.QPushButton("Generated files")
+            self.generated_files_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.SP_DirIcon))
+            self.generated_files_button.clicked.connect(self._show_storage_view)
+            layout.addWidget(self.generated_files_button, 0, QtCore.Qt.AlignHCenter)
+            self._views.addWidget(self._layered_view)
+        self._views.setCurrentWidget(self._layered_view)
+
+    def _show_storage_view(self):
+        classic = self.home_layout == "classic"
+        self._classic_header.setVisible(classic)
+        self.files_back_button.setVisible(not classic)
+        self._storage_needs_paint = True
+        self._views.setCurrentWidget(self._storage_scroll)
+        self._storage_scroll.verticalScrollBar().setValue(0)
+        self.update()
+
+    def _apply_home_layout(self, choice):
+        self.home_layout = "classic" if choice == "classic" else "layered"
+        if self.home_layout == "classic":
+            self._show_storage_view()
+        else:
+            self._show_layered_view()
+
+    def set_home_layout(self, choice):
+        self._apply_home_layout(choice)
+        self.settings.setValue(HOME_LAYOUT_SETTING, self.home_layout)
+        self.settings.sync()
+
+    def install_layout_menu(self, settings_menu):
+        menu = settings_menu.addMenu("Home layout")
+        group = QtWidgets.QActionGroup(menu)
+        for choice, label in (("layered", "Layered"), ("classic", "Classic")):
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setData(choice)
+            group.addAction(action)
+            action.setChecked(choice == self.home_layout)
+        group.triggered.connect(lambda action: self.set_home_layout(action.data()))
 
     def _storage_panel(self) -> QtWidgets.QWidget:
         panel = QtWidgets.QFrame()
@@ -250,7 +324,7 @@ class HomePage(QtWidgets.QWidget):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self._storage_needs_paint:
+        if self._storage_needs_paint and self._storage_scroll.isVisible():
             self._storage_needs_paint = False
             QtCore.QTimer.singleShot(0, self._refresh_visible_storage)
 
@@ -272,7 +346,7 @@ class HomePage(QtWidgets.QWidget):
         if force:
             self._storage_key = None
             self._storage_pending_result = None
-        if not self.isVisible() or self._storage_needs_paint:
+        if not self._storage_scroll.isVisible() or self._storage_needs_paint:
             return
         pending, self._storage_pending_result = self._storage_pending_result, None
         if pending is not None and pending[0] == key:
@@ -294,7 +368,7 @@ class HomePage(QtWidgets.QWidget):
         if rescan or key != self._storage_request():
             self.refresh_storage(force=True)
             return
-        if not self.isVisible() or self._storage_needs_paint:
+        if not self._storage_scroll.isVisible() or self._storage_needs_paint:
             self._storage_pending_result = key, records, error
             return
         self._display_storage_result(key, records, error)
@@ -694,7 +768,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             "diagnostics": self._build_algorithm_diagnostics_panel,
             "video": VideoExportPanel,
         }
-        self._add_page("home", HomePage(self.open_page, self.settings))
+        home = HomePage(self.open_page, self.settings)
+        self._add_page("home", home)
         progress(48, "Preparing the cell editor")
         # Build the main scientific workspace while the startup splash is still
         # covering the window. The Initializer itself stays hidden and Napari is
@@ -711,7 +786,11 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._activity_monitor.activityChanged.connect(self._synchronize_appearance_polling)
         self._apply_selected_theme(force=True)
         self.open_page("home")
-        self._install_memory_monitor()
+        settings_menu = self.menuBar().addMenu("Settings")
+        home.install_layout_menu(settings_menu)
+        self._install_startup_design_menu(settings_menu)
+        self._install_memory_monitor(settings_menu)
+        self._install_quit_action(settings_menu)
         self._algorithm_close_notice = None
         # macOS Cmd+Q also reaches the application, not only this window's X.
         QtWidgets.QApplication.instance().installEventFilter(self)
@@ -732,12 +811,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             pages[f"Extra workspace {number}"] = window.builder
         return pages
 
-    def _install_memory_monitor(self):
+    def _install_memory_monitor(self, menu):
         from ..ui.memory_monitor import MemoryMonitor
 
         self.memory_monitor = MemoryMonitor(self, self.settings, self._memory_pages)
-        menu = self.menuBar().addMenu("Settings")
-        self._install_startup_design_menu(menu)
         self.memory_monitor_action = menu.addAction("Show memory monitor")
         self.memory_monitor_action.setCheckable(True)
         self.memory_monitor_action.setChecked(self.memory_monitor.is_enabled())
@@ -745,7 +822,6 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.memory_monitor.enabledChanged.connect(self.memory_monitor_action.setChecked)
         details_action = menu.addAction("Memory details...")
         details_action.triggered.connect(self._show_memory_details)
-        self._install_quit_action(menu)
 
     def _install_startup_design_menu(self, settings_menu):
         from ..startup.startup_entry import DESIGNS, DESIGN_SETTING, selected_design

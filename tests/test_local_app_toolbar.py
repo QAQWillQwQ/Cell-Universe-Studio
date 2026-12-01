@@ -149,8 +149,12 @@ class LocalAppToolbarTests(unittest.TestCase):
             1,
         )
 
-    def test_backdrop_runs_only_on_home_and_gallery_pages(self) -> None:
+    def test_backdrop_runs_on_classic_home_and_gallery(self) -> None:
         backdrop = self.window.workspace_surface.backdrop
+        home = self.window.pages.widget(self.window.page_keys["home"])
+        home._apply_home_layout("layered")
+        self.assertFalse(backdrop._running_requested)
+        home._apply_home_layout("classic")
         self.assertTrue(backdrop._running_requested)
 
         self.window.open_page("initializer")

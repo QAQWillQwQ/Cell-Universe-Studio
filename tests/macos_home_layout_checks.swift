@@ -1,0 +1,34 @@
+// Compile alongside native/macos_home_layout.swift.
+import SwiftUI
+
+@main
+struct HomeLayoutChecks {
+    static func main() {
+        let sizes = [CGSize(width: 320, height: 340), CGSize(width: 830, height: 600),
+                     CGSize(width: 1700, height: 940)]
+        for size in sizes {
+            let closed = HomeCardLayout(size: size, progress: 0)
+            let open = HomeCardLayout(size: size, progress: 1)
+            precondition(open.board.width <= size.width && open.board.height <= size.height)
+            precondition(abs(open.board.width/closed.board.width - 1.1) < 0.00001)
+            for i in HomeCardLayout.plateFractions.indices {
+                let plate = open.plate(i)
+                let inset = open.board.width * 0.046
+                let icon = CGPoint(x: plate.maxX-inset, y: plate.minY+inset)
+                precondition(open.page(at: icon) == i, "All six visible page icons must be clickable")
+                let band = CGPoint(x: plate.midX, y: plate.minY+inset)
+                precondition(open.page(at: band) == i, "Each name and exposed band lead to the same page")
+                let curve = CGPoint(x: plate.maxX-1, y: plate.maxY-1)
+                precondition(open.page(at: curve) != i, "Transparent corners must pass through")
+                precondition(closed.page(at: icon) == nil)
+                let justBefore = HomeCardLayout(size: size, progress: Double(i)*0.20/HomeCardLayout.duration)
+                precondition(abs(justBefore.plate(i).maxX - justBefore.board.minX) < 0.0001)
+                let completed = HomeCardLayout(size: size, progress: (Double(i)*0.20+1)/HomeCardLayout.duration)
+                precondition(abs(completed.plate(i).minX - completed.board.minX) < 0.0001)
+            }
+            precondition(!open.onCard(CGPoint(x: open.board.minX, y: open.board.minY)))
+            precondition(open.page(at: CGPoint(x: open.board.midX, y: open.board.minY+10)) == nil)
+        }
+        print("PASS: six native paths, icon and band clicks, transparent corners, zoom and stagger at three sizes")
+    }
+}
