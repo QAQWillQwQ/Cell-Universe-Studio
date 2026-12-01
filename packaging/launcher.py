@@ -294,6 +294,7 @@ def _gui_self_test(output_parent: Path) -> dict:
     from celluniverse_napari_app.tracking.auto_lineage_dialog import AutoLineageDialog
     from celluniverse_napari_app.startup.startup_clear_glass import StartupSplash
     from celluniverse_napari_app.startup.startup_growing_glass import StartupSplash as GrowingSplash, PATHS as GLYPH_PATHS
+    from celluniverse_napari_app.startup.startup_floating_glass import SCENE as floating_scene
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["Studio acceptance"])
     app.setQuitOnLastWindowClosed(False)
@@ -306,6 +307,9 @@ def _gui_self_test(output_parent: Path) -> dict:
     viewer = None
     widgets = []
     try:
+        for name in ("index.html", "glyphs.js", "scene.css", "scene.js"):
+            if not floating_scene.with_name(name).is_file():
+                raise RuntimeError(f"Missing floating startup resource: {name}")
         startup = StartupSplash(style="fancy", theme="dark")
         widgets.append(startup)
         if startup.asset_error:
@@ -338,7 +342,8 @@ def _gui_self_test(output_parent: Path) -> dict:
                 if bridge.CGSValidateGrowingGlass(os.fsencode(GLYPH_PATHS)) != 2:
                     raise RuntimeError(f"Native wordmark geometry validation failed for {module}")
                 if module == "CellGenesisGrowingGlass":
-                    for symbol in ("CGSInstallFloatingGlass", "CGSUpdateFloatingGlass", "CGSRemoveFloatingGlass"):
+                    for symbol in ("CGSInstallFloatingScene", "CGSFloatingSceneState",
+                                   "CGSFloatingSceneTime", "CGSRemoveFloatingGlass"):
                         getattr(bridge, symbol)
         seed = SimpleNamespace(name="founder", source_node_id="founder", source_parent_id="",
                                lineage_root_id="founder", lineage_color_rgb=(.2, .8, .4),

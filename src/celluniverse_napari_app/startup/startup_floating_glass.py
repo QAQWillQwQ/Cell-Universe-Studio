@@ -1,106 +1,37 @@
-"""Assemble the three words from individually refracting, floating letters."""
+"""Play the reference CSS on the desktop with live, individual handwriting lenses."""
 import ctypes
-from dataclasses import dataclass
-import json
 import math
-import random
+import os
 import time
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ..ui import native_growing_glass
+from .._locations import RESOURCE_ROOT
 from ..ui.native_glass import _has_cocoa_window, glass_effects_enabled
+from ..ui.native_growing_glass import _load_bridge
 from .startup_clear_glass import StartupSplash as GlassSplash, _diagnostic
 
 
-WIDTH, HEIGHT = 1000, 510
-ASSEMBLY_SECONDS = 2.35
+SCENE = RESOURCE_ROOT / "startup_floating" / "index.html"
+CYCLE_SECONDS = 10.
 
 
-@dataclass
-class Letter:
-    path: QtGui.QPainterPath
-    x: float
-    y: float
-    dx: float
-    dy: float
-    angle: float
-    delay: float
-
-    def pose(self, seconds):
-        t = min(1., max(0., (seconds - self.delay) / 1.52))
-        rest = (1. - t) ** 3
-        arc = math.sin(math.pi * t) * rest
-        return (self.x + self.dx * rest + self.dy * .34 * arc,
-                self.y + self.dy * rest - self.dx * .22 * arc,
-                self.angle * rest, 1. + .32 * rest, min(1., t * 3.6))
-
-
-def _wordmark():
-    """Set type on shared baselines before assigning each letter a flight."""
-    rng = random.Random(501)
-    letters = []
-    for text, size, baseline, tracking in (("Cell Universe", 114, 265, .4),
-                                           ("Studio", 54, 347, 9.)):
-        font = QtGui.QFont("Baskerville")
-        font.setStyleHint(QtGui.QFont.Serif)
-        font.setPixelSize(size)
-        font.setWeight(QtGui.QFont.DemiBold)
-        metrics = QtGui.QFontMetricsF(font)
-        row = []
-        for i, char in enumerate(text):
-            if char.isspace():
-                continue
-            path = QtGui.QPainterPath()
-            path.addText(0, 0, font, char)
-            # Start at the character advance on the shaped baseline (includes kerning).
-            x = metrics.horizontalAdvance(text[:i + 1]) - metrics.horizontalAdvance(char) + i * tracking
-            row.append(path.translated(x, baseline))
-        bounds = row[0].boundingRect()
-        for path in row[1:]:
-            bounds = bounds.united(path.boundingRect())
-        for i, path in enumerate(row):
-            center = path.boundingRect().center()
-            word = (0 if i < 4 else 1) if size == 114 else 2
-            direction = (-1., 1., (-1.) ** i)[word]
-            dx = direction * rng.uniform(50, 128)
-            dy = (-1.) ** (i + word) * rng.uniform(48, 124)
-            delay = (.03, .17, .39)[word] + rng.uniform(0., .31)
-            letters.append(Letter(path.translated(-center), WIDTH / 2 + center.x() - bounds.center().x(),
-                                  center.y(), dx, dy, rng.uniform(-35, 35), delay))
-    return letters
-
-
-def _commands(path):
-    commands = []
-    i = 0
-    while i < path.elementCount():
-        point = path.elementAt(i)
-        if point.type == QtGui.QPainterPath.CurveToElement:
-            second, end = path.elementAt(i + 1), path.elementAt(i + 2)
-            commands.append([2, point.x, point.y, second.x, second.y, end.x, end.y])
-            i += 3
-        else:
-            commands.append([int(point.type), point.x, point.y])
-            i += 1
-    return commands
-
-
-def _install(surface, letters):
+def _install(surface):
     if not _has_cocoa_window() or not glass_effects_enabled():
         return None
-    lib = native_growing_glass._load_bridge(surface)
+    lib = _load_bridge(surface)
     if lib is None:
         return None
     try:
-        lib.CGSInstallFloatingGlass.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-        lib.CGSInstallFloatingGlass.restype = ctypes.c_int32
-        lib.CGSUpdateFloatingGlass.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_double), ctypes.c_int32]
-        lib.CGSUpdateFloatingGlass.restype = None
+        lib.CGSInstallFloatingScene.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.CGSInstallFloatingScene.restype = ctypes.c_int32
         lib.CGSRemoveFloatingGlass.argtypes = [ctypes.c_void_p]
         lib.CGSRemoveFloatingGlass.restype = None
-        paths = json.dumps([_commands(letter.path) for letter in letters]).encode()
-        if lib.CGSInstallFloatingGlass(int(surface.winId()), paths) == 2:
+        lib.CGSFloatingSceneState.argtypes = [ctypes.c_void_p]
+        lib.CGSFloatingSceneState.restype = ctypes.c_int32
+        lib.CGSFloatingSceneTime.argtypes = [ctypes.c_void_p]
+        lib.CGSFloatingSceneTime.restype = ctypes.c_double
+        if lib.CGSInstallFloatingScene(int(surface.winId()), os.fsencode(SCENE)) == 2:
             return lib
     except (AttributeError, OSError) as error:
         _diagnostic("floating_bridge_unavailable", detail=str(error))
@@ -109,119 +40,146 @@ def _install(surface, letters):
 
 class StartupSplash(GlassSplash):
     def __init__(self, icon_path=None, *, style=None, theme=None):
-        app = QtWidgets.QApplication.instance()
-        style = style or app.property("cellGenesisVisualStyle") or "fancy"
         super().__init__(icon_path, style="minimal", theme=theme)
-        self.style = style
+        self.style = "fancy"
         self._native = None
-        self._last_native_poses = None
-        self._letters = _wordmark()
+        self._web = None
+        self._web_loaded = False
+        self._web_query_pending = False
+        self._hover = None
+        self._scene_seconds = -1.
+        self._close_at = None
+        self._last_advance = time.monotonic()
         self._surface.setObjectName("startupFloatingLetterSurface")
+        self.setWindowFlag(QtCore.Qt.NoDropShadowWindowHint)
+        app = QtWidgets.QApplication.instance()
         screen = app.screenAt(QtGui.QCursor.pos()) or app.primaryScreen()
         available = screen.availableGeometry() if screen else QtCore.QRect(0, 0, 1440, 900)
-        width = min(1100, int(.83 * available.width()), int(.82 * available.height() * WIDTH / HEIGHT))
-        self.setFixedSize(width, round(width * HEIGHT / WIDTH))
+        width = min(1100, int(.83 * available.width()), int(available.height() * .82 * 1.70))
+        self.setFixedSize(width, round(width / 1.70))
         self.move(available.center() - self.rect().center())
         self._surface.setGeometry(self.rect())
-        self._timer.setTimerType(QtCore.Qt.PreciseTimer)
-        self._timer.setInterval(16)
-        rng = random.Random(430)
-        self._dust = [(rng.uniform(115, 885), rng.uniform(98, 410), rng.random() * 6.3)
-                      for _ in range(38)]
-        self._poses = [letter.pose(0.) for letter in self._letters]
+        # WebKit drives every frame. Qt only watches for the end of a cycle.
+        self._timer.setInterval(50)
 
     def _attach_material(self):
-        if self.isVisible() and self._native is None:
-            self._native = _install(self._surface, self._letters)
-            self._last_native_poses = None
-            self.native_glass_result = 2 if self._native else 0
-            self.setProperty("nativeGlyphGlassResult", self.native_glass_result)
-            _diagnostic("floating_material", material="native per letter" if self._native else "vector")
-            self._tick()
+        if not self.isVisible() or self._native or self._web:
+            return
+        self._native = _install(self._surface)
+        if self._native:
+            return
+        # Qt's offscreen plugin supplies no composited surface for WebEngine.
+        if QtWidgets.QApplication.platformName() in ("offscreen", "minimal"):
+            self._compact_fallback("no composited desktop")
+            return
+        self._start_web_scene()
 
-    def hideEvent(self, event):
+    def _start_web_scene(self):
+        try:
+            from PyQt5.QtWebEngineWidgets import QWebEnginePage, QWebEngineProfile, QWebEngineView
+            view = QWebEngineView(self._surface)
+            profile = QWebEngineProfile(view)
+            page = QWebEnginePage(profile, view)
+            page.setBackgroundColor(QtCore.Qt.transparent)
+            view.setPage(page)
+            view.setAttribute(QtCore.Qt.WA_TranslucentBackground)
+            view.setStyleSheet("background: transparent")
+            view.setGeometry(self._surface.rect())
+            self._web = view
+            view.loadFinished.connect(self._page_loaded)
+            page.renderProcessTerminated.connect(lambda *_: self._compact_fallback("web process stopped"))
+            view.show()
+            view.load(QtCore.QUrl.fromLocalFile(str(SCENE)))
+        except (ImportError, RuntimeError) as error:
+            self._compact_fallback(str(error))
+
+    def _page_loaded(self, ok):
+        if ok:
+            self._web_loaded = True
+        else:
+            self._compact_fallback("could not load bundled artwork")
+
+    def _compact_fallback(self, reason):
+        _diagnostic("floating_fallback", detail=reason)
+        self._remove_native()
+        if self._web is not None:
+            self._web.hide()
+            self._web.deleteLater()
+            self._web = None
+        self.style = "minimal"
+        self._surface.update()
+
+    def _remove_native(self):
         if self._native is not None:
             self._native.CGSRemoveFloatingGlass(int(self._surface.winId()))
             self._native = None
             self.native_glass_result = 0
+
+    def hideEvent(self, event):
+        self._remove_native()
         super().hideEvent(event)
 
-    def _tick(self):
-        elapsed = max(0., time.monotonic() - self._started)
-        self.visual_progress = min(100., 100. * elapsed / ASSEMBLY_SECONDS)
-        self._poses = [letter.pose(elapsed) for letter in self._letters]
-        if self._native is not None and self._poses != self._last_native_poses:
-            values = (ctypes.c_double * (len(self._letters) * 5))(
-                *(v for pose in self._poses for v in pose))
-            self._native.CGSUpdateFloatingGlass(int(self._surface.winId()), values, len(self._letters))
-            self._last_native_poses = self._poses
-        if self.visual_progress == 100. and self._timer.interval() != 40:
-            self._timer.setInterval(40)  # Only the slow ambient light still moves.
-        self._surface.update()
-        if self._complete and elapsed >= ASSEMBLY_SECONDS + .2:
-            self.close()
+    def _register_time(self, value):
+        if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0:
+            if value > self._scene_seconds:
+                self._last_advance = time.monotonic()
+            self._scene_seconds = value
+            if not self.visual_progress:
+                _diagnostic("floating_scene_started", material="macOS glass" if self._native else "web")
+            self.visual_progress = min(100., value * 100. / CYCLE_SECONDS)
+        self._web_query_pending = False
 
-    def _paint_scene(self, p, rect, progress, seconds):
-        p.save()
-        p.setRenderHint(QtGui.QPainter.Antialiasing)
-        scale = min(rect.width() / WIDTH, rect.height() / HEIGHT)
-        p.translate(rect.center())
-        p.scale(scale, scale)
-        p.translate(-WIDTH / 2, -HEIGHT / 2)
-        pulse = .5 + .5 * math.sin(1.9 * seconds)
-        # The outer canvas is transparent. Two very soft pools of light pick
-        # up the wallpaper around the moving type without drawing a panel.
-        p.setPen(QtCore.Qt.NoPen)
-        for x, y, hue in ((420, 254, (9, 85, 131)), (604, 265, (17, 132, 128))):
-            haze = QtGui.QRadialGradient(x, y, 222.)
-            haze.setColorAt(0, QtGui.QColor(*hue, int(50 + 8 * pulse)))
-            haze.setColorAt(1, QtGui.QColor(*hue, 0))
-            p.setBrush(haze)
-            p.drawEllipse(QtCore.QPointF(x, y), 222, 222)
-        for x, y, phase in self._dust:
-            p.setBrush(QtGui.QColor(135, 255, 244, int(44 + 25 * math.sin(seconds + phase))))
-            p.drawEllipse(QtCore.QPointF(x + 5 * math.sin(seconds * .24 + phase),
-                                         y + 8 * math.cos(seconds * .34 + phase)), .9, .9)
-        reveal = min(1., max(0., (seconds - .19) / 1.48))
-        span = 320 * (1. - (1. - reveal) ** 3)
-        p.setBrush(QtCore.Qt.NoBrush)
-        if span > .1:
-            for y, width in ((146, span), (373, span * .60)):
-                line = QtGui.QLinearGradient(500 - width, y, 500 + width, y)
-                for pos, alpha in ((0, 0), (.07, 174), (.5, 215), (.93, 174), (1, 0)):
-                    line.setColorAt(pos, QtGui.QColor(108, 250, 232, alpha))
-                p.setPen(QtGui.QPen(QtGui.QBrush(line), 1.4))
-                p.drawLine(QtCore.QLineF(500 - width, y, 500 + width, y))
-        for letter, pose in zip(self._letters, self._poses):
-            x, y, angle, magnification, opacity = pose
-            if opacity <= 0.:
-                continue
-            p.save()
-            p.translate(x, y)
-            p.rotate(angle)
-            p.scale(magnification, magnification)
-            p.setOpacity(opacity)
-            p.setBrush(QtCore.Qt.NoBrush)
-            for width, glow in ((9., 10), (5., 22), (2.6, 65)):
-                p.setPen(QtGui.QPen(QtGui.QColor(36, 255, 222, glow), width))
-                p.drawPath(letter.path)
-            bounds = letter.path.boundingRect()
-            if self.native_glass_result != 2:
-                ink = QtGui.QLinearGradient(bounds.topLeft(), bounds.bottomRight())
-                for stop, color in ((0., '#e1fff9'), (.38, '#befff5'), (.47, '#62bfae'),
-                                    (.53, '#e7fffe'), (.62, '#94e8e0'), (1., '#399fba')):
-                    ink.setColorAt(stop, QtGui.QColor(color))
-                p.setBrush(ink)
-            edge = QtGui.QLinearGradient(bounds.topLeft(), bounds.bottomRight())
-            edge.setColorAt(0., QtGui.QColor(232, 255, 250, 247))
-            edge.setColorAt(.45, QtGui.QColor(84, 236, 221, 205))
-            edge.setColorAt(1., QtGui.QColor(27, 104, 137, 226))
-            p.setPen(QtGui.QPen(QtGui.QBrush(edge), 1.2))
-            p.drawPath(letter.path)
-            p.restore()
-        p.restore()
+    def _sample_web(self):
+        if not self._web_loaded or self._web_query_pending:
+            return
+        self._web_query_pending = True
+        hovered = self.rect().contains(self.mapFromGlobal(QtGui.QCursor.pos()))
+        change = ""
+        if hovered != self._hover:
+            self._hover = hovered
+            change = "document.documentElement.classList.toggle('desktop-hover', " + str(hovered).lower() + ");"
+        script = change + """
+            (() => {
+                const first = document.querySelector('.letter');
+                const clock = first && first.getAnimations().find(a => a.animationName === 'neonFlicker');
+                return clock ? clock.currentTime / 1000 : -1;
+            })()
+        """
+        self._web.page().runJavaScript(script, self._register_time)
+
+    def complete(self):
+        if not self._complete:
+            # Use the displayed page's clock, including the initial load time.
+            self._close_at = CYCLE_SECONDS * max(1, math.ceil(self._scene_seconds / CYCLE_SECONDS))
+        super().complete()
+
+    def _tick(self):
+        if self.style == "minimal":
+            return super()._tick()
+        if self._native:
+            handle = int(self._surface.winId())
+            state = self._native.CGSFloatingSceneState(handle)
+            if state == 2:
+                self.native_glass_result = 2
+                self._register_time(self._native.CGSFloatingSceneTime(handle))
+            elif state < 0:
+                self._compact_fallback("native scene failed to load")
+                return
+        elif self._web is not None:
+            self._sample_web()
+        if self._close_at is not None and self._scene_seconds >= self._close_at:
+            self.close()
+        elif time.monotonic() - self._last_advance > 8.:
+            self._compact_fallback("scene clock stopped")
+
+    def _paint_scene(self, painter, rect, progress, seconds):
+        if self.style == "minimal":
+            super()._paint_scene(painter, rect, progress, seconds)
+        # The entire foreground belongs to the local web scene. Keep Qt clear.
 
 
 def run_splash_process(arguments=None):
     from .startup_growing_glass import run_splash_process as run
+    if QtCore.QCoreApplication.instance() is None:
+        QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts)
     return run(arguments, splash_factory=StartupSplash, design="floating")

@@ -1,80 +1,86 @@
-// Retained outlines share geometry with the Qt highlights. Every glyph has its
-// own glass material and moves independently over the live desktop.
+// WebKit runs the original title animation. Only the animated letter interiors
+// use system glass. Both layers use the same glyph bounds in CSS pixels.
 import AppKit
 import SwiftUI
+import WebKit
 import ObjectiveC
 
-private struct LetterOutline: Shape {
-    let outline: Path
-    let width: Double
-    let height: Double
-
-    func path(in rect: CGRect) -> Path {
-        outline.applying(CGAffineTransform(scaleX: rect.width / width,
-                                           y: rect.height / height))
+// The bundled authoring tool emits absolute SVG M/L/C/Z commands. The very
+// same paths (including counters and disconnected dots) are painted by CSS.
+private func readGlyph(_ record: [String: Any]) -> CGPath? {
+    guard let d = record["d"] as? String, let box = record["bounds"] as? [Double],
+          box.count == 4, box[2] > 0, box[3] > 0 else { return nil }
+    let scanner = Scanner(string: d)
+    scanner.locale = Locale(identifier: "en_US_POSIX")
+    scanner.charactersToBeSkipped = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ","))
+    var path = Path()
+    func point() -> CGPoint? {
+        guard let x = scanner.scanDouble(), let y = scanner.scanDouble(),
+              x.isFinite, y.isFinite else { return nil }
+        return CGPoint(x: x, y: y)
     }
-}
-
-private struct FloatingLetter {
-    let shape: LetterOutline
-
-    init?(commands: [[Double]]) {
-        var path = Path()
-        for coords in commands {
-            switch coords.count {
-            case 3 where coords[0] == 0:
-                path.move(to: CGPoint(x: coords[1], y: coords[2]))
-            case 3 where coords[0] == 1:
-                path.addLine(to: CGPoint(x: coords[1], y: coords[2]))
-            case 7 where coords[0] == 2:
-                path.addCurve(to: CGPoint(x: coords[5], y: coords[6]),
-                              control1: CGPoint(x: coords[1], y: coords[2]),
-                              control2: CGPoint(x: coords[3], y: coords[4]))
-            default: return nil
-            }
+    while !scanner.isAtEnd {
+        switch scanner.scanCharacter() {
+        case "M":
+            guard let p = point() else { return nil }
+            path.move(to: p)
+        case "L":
+            guard let p = point() else { return nil }
+            path.addLine(to: p)
+        case "Q":
+            guard let c = point(), let p = point() else { return nil }
+            path.addQuadCurve(to: p, control: c)
+        case "C":
+            guard let c1 = point(), let c2 = point(), let p = point() else { return nil }
+            path.addCurve(to: p, control1: c1, control2: c2)
+        case "Z":
+            path.closeSubpath()
+        default:
+            return nil
         }
-        let bounds = path.boundingRect
-        guard bounds.width > 0, bounds.height > 0 else { return nil }
-        shape = LetterOutline(outline: path.offsetBy(dx: -bounds.minX, dy: -bounds.minY),
-                              width: bounds.width, height: bounds.height)
     }
+    let local = CGAffineTransform(a: 1 / box[2], b: 0, c: 0, d: 1 / box[3],
+                                  tx: -box[0] / box[2] - 0.5, ty: -box[1] / box[3] - 0.5)
+    return path.normalized(eoFill: true).applying(local).cgPath
 }
 
-private struct LetterPose {
-    var x = 0.0, y = 0.0, angle = 0.0, scale = 1.0, opacity = 0.0
+private struct MovingGlyph: Identifiable {
+    let id: Int
+    let outline: CGPath
+    let transform: CGAffineTransform
+    let opacity: Double
 }
 
-private final class FloatingWordmark: ObservableObject {
-    let letters: [FloatingLetter]
-    @Published var poses: [LetterPose]
-    init(_ letters: [FloatingLetter]) {
-        self.letters = letters
-        poses = Array(repeating: LetterPose(), count: letters.count)
-    }
+private final class FloatingModel: ObservableObject {
+    @Published var letters: [MovingGlyph] = []
+}
+
+private struct GlassOutline: Shape {
+    let path: Path
+    func path(in rect: CGRect) -> Path { path }
 }
 
 @available(macOS 26.0, *)
 private struct FloatingGlassContent: View {
-    @ObservedObject var wordmark: FloatingWordmark
+    @ObservedObject var model: FloatingModel
     var body: some View {
-        GeometryReader { box in
-            let s = min(box.size.width / 1000, box.size.height / 510)
-            ZStack(alignment: .topLeading) {
-                ForEach(wordmark.letters.indices, id: \.self) { index in
-                    let shape = wordmark.letters[index].shape
-                    let pose = wordmark.poses[index]
-                    Color.clear
-                        .frame(width: shape.width * s, height: shape.height * s)
-                        .glassEffect(.clear.tint(.cyan.opacity(0.20)), in: shape)
-                        .scaleEffect(pose.scale)
-                        .rotationEffect(.degrees(pose.angle))
-                        .opacity(pose.opacity)
-                        .position(x: (box.size.width - 1000 * s) / 2 + pose.x * s,
-                                  y: (box.size.height - 510 * s) / 2 + pose.y * s)
-                }
+        ZStack(alignment: .topLeading) {
+            ForEach(model.letters) { letter in
+                // Transform the *shape* in desktop coordinates before applying
+                // glass. Moving a rasterized, previously refracted layer would
+                // drag yesterday's background along with the letter.
+                let path = Path(letter.outline).applying(letter.transform)
+                let box = path.boundingRect
+                Color.clear
+                    .frame(width: box.width, height: box.height)
+                    .glassEffect(.clear.tint(.cyan.opacity(0.10)),
+                                 in: GlassOutline(path: path.offsetBy(dx: -box.minX, dy: -box.minY)))
+                    .opacity(letter.opacity)
+                    .position(x: box.midX, y: box.midY)
             }
-            .frame(width: box.size.width, height: box.size.height, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .transaction { $0.animation = nil }
         .allowsHitTesting(false)
     }
 }
@@ -85,61 +91,166 @@ private final class FloatingHostingView: NSHostingView<FloatingGlassContent> {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-private var floatingKey: UInt8 = 0
+private final class ClearWebView: WKWebView {
+    override var isOpaque: Bool { false }
+}
 
-@_cdecl("CGSInstallFloatingGlass")
-public func CGSInstallFloatingGlass(_ handle: UnsafeMutableRawPointer?,
-                                    _ json: UnsafePointer<CChar>?) -> Int32 {
-    guard Thread.isMainThread, let handle, let json else { return 0 }
-    guard #available(macOS 26.0, *) else { return 0 }
-    return MainActor.assumeIsolated {
-        guard let host = Unmanaged<AnyObject>.fromOpaque(handle).takeUnretainedValue() as? NSView,
-              let parent = host.superview, host.window != nil, !host.bounds.isEmpty,
-              let outlines = try? JSONDecoder().decode([[[Double]]].self,
-                                                        from: Data(String(cString: json).utf8))
-        else { return 0 }
-        let letters = outlines.compactMap { FloatingLetter(commands: $0) }
-        guard !letters.isEmpty, letters.count == outlines.count else { return 0 }
-        CGSRemoveFloatingGlass(handle)
-        let hosting = FloatingHostingView(rootView: FloatingGlassContent(wordmark: FloatingWordmark(letters)))
-        hosting.sizingOptions = []
-        hosting.safeAreaRegions = []
-        hosting.frame = host.frame
-        hosting.autoresizingMask = [.width, .height]
-        hosting.wantsLayer = true
-        hosting.layer?.backgroundColor = NSColor.clear.cgColor
-        hosting.layer?.isOpaque = false
-        host.window?.isOpaque = false
-        host.window?.backgroundColor = .clear
-        parent.addSubview(hosting, positioned: .below, relativeTo: host)
-        objc_setAssociatedObject(host, &floatingKey, hosting, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        return hosting.window === host.window ? 2 : 0
+@available(macOS 26.0, *)
+@MainActor private final class FloatingScene: NSView, WKScriptMessageHandler, WKNavigationDelegate {
+    private let web: ClearWebView
+    private let glass: FloatingHostingView
+    private let model = FloatingModel()
+    private var outlines: [CGPath] = []
+    private var lastHover: Bool?
+    private(set) var status: Int32 = 1
+    private(set) var seconds: Double = -1
+
+    override var isOpaque: Bool { false }
+
+    init(frame: NSRect, page: URL) {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        web = ClearWebView(frame: .zero, configuration: config)
+        glass = FloatingHostingView(rootView: FloatingGlassContent(model: model))
+        super.init(frame: frame)
+
+        autoresizingMask = [.width, .height]
+        glass.sizingOptions = []
+        glass.safeAreaRegions = []
+        for layerView in [glass as NSView, web] {
+            layerView.frame = bounds
+            layerView.autoresizingMask = [.width, .height]
+            layerView.wantsLayer = true
+            layerView.layer?.isOpaque = false
+            layerView.layer?.backgroundColor = NSColor.clear.cgColor
+            addSubview(layerView)
+        }
+
+        web.underPageBackgroundColor = .clear
+        // WebKit for macOS can still paint its default white canvas beneath
+        // transparent HTML. This existing WebKit setting suppresses the canvas.
+        if web.responds(to: NSSelectorFromString("_setDrawsBackground:")) ||
+            web.responds(to: NSSelectorFromString("setDrawsBackground:")) {
+            web.setValue(false, forKey: "drawsBackground")
+        }
+        web.navigationDelegate = self
+        web.configuration.userContentController.add(self, name: "floatingGlass")
+        web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+    }
+
+    required init?(coder: NSCoder) { fatalError("FloatingScene is constructed from a local page") }
+
+    func detach() {
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "floatingGlass")
+        web.navigationDelegate = nil
+        web.stopLoading()
+        removeFromSuperview()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) { status = -1 }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
+                 withError error: Error) { status = -1 }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { status = -1 }
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,
+              let frame = message.body as? [String: Any],
+              let width = frame["width"] as? Double, width > 0,
+              let height = frame["height"] as? Double, height > 0,
+              let time = frame["time"] as? Double, time.isFinite,
+              let letters = frame["letters"] as? [[String: Any]], !letters.isEmpty else { return }
+        if let glyphs = frame["glyphs"] as? [[String: Any]] {
+            outlines = glyphs.compactMap(readGlyph)
+        }
+        guard outlines.count == letters.count else {
+            status = -1
+            return
+        }
+        let sx = bounds.width / width, sy = bounds.height / height
+        var result: [MovingGlyph] = []
+        result.reserveCapacity(letters.count)
+        for (i, item) in letters.enumerated() {
+            guard let w = item["inkWidth"] as? Double, let h = item["inkHeight"] as? Double,
+                  let x = item["x"] as? Double, let y = item["y"] as? Double,
+                  let a = item["a"] as? Double, let b = item["b"] as? Double,
+                  let c = item["c"] as? Double, let d = item["d"] as? Double,
+                  let opacity = item["opacity"] as? Double else { return }
+            let m = CGAffineTransform(a: a * w * sx, b: b * w * sy,
+                                      c: c * h * sx, d: d * h * sy, tx: x * sx, ty: y * sy)
+            // CSS blurs the moving outlines. Soften the lens at those same
+            // instants without applying an image filter that flattens it.
+            let blur = max(0, item["blur"] as? Double ?? 0)
+            let glassOpacity = opacity / (1 + blur / 6)
+            result.append(MovingGlyph(id: i, outline: outlines[i], transform: m, opacity: glassOpacity))
+        }
+        model.letters = result
+        seconds = time
+        status = 2
+        if let window {
+            let screenRect = window.convertToScreen(convert(bounds, to: nil))
+            let hover = screenRect.contains(NSEvent.mouseLocation)
+            if hover != lastHover {
+                lastHover = hover
+                web.evaluateJavaScript("document.documentElement.classList.toggle('desktop-hover', \(hover))",
+                                       completionHandler: nil)
+            }
+        }
     }
 }
 
-@_cdecl("CGSUpdateFloatingGlass")
-public func CGSUpdateFloatingGlass(_ handle: UnsafeMutableRawPointer?,
-                                    _ data: UnsafePointer<Double>?, _ count: Int32) {
-    guard Thread.isMainThread, let handle, let data else { return }
-    guard #available(macOS 26.0, *) else { return }
-    MainActor.assumeIsolated {
-        let host = Unmanaged<AnyObject>.fromOpaque(handle).takeUnretainedValue()
-        guard let view = objc_getAssociatedObject(host, &floatingKey) as? FloatingHostingView else { return }
-        let model = view.rootView.wordmark
-        guard model.letters.count == Int(count) else { return }
-        model.poses = (0..<Int(count)).map { index in
-            let p = data.advanced(by: index * 5)
-            return LetterPose(x: p[0], y: p[1], angle: p[2], scale: p[3], opacity: p[4])
-        }
+private var floatingKey: UInt8 = 0
+
+@_cdecl("CGSInstallFloatingScene")
+public func CGSInstallFloatingScene(_ handle: UnsafeMutableRawPointer?,
+                                    _ pagePath: UnsafePointer<CChar>?) -> Int32 {
+    guard Thread.isMainThread, let handle, let pagePath else { return 0 }
+    guard #available(macOS 26.0, *) else { return 0 }
+    return MainActor.assumeIsolated {
+        guard let host = Unmanaged<AnyObject>.fromOpaque(handle).takeUnretainedValue() as? NSView,
+              let window = host.window, !host.bounds.isEmpty else { return 0 }
+        let page = URL(fileURLWithPath: String(cString: pagePath))
+        guard FileManager.default.fileExists(atPath: page.path) else { return 0 }
+        CGSRemoveFloatingGlass(handle)
+        window.hasShadow = false
+        window.invalidateShadow()
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        let scene = FloatingScene(frame: host.bounds, page: page)
+        host.addSubview(scene)
+        objc_setAssociatedObject(host, &floatingKey, scene, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return 2
     }
+}
+
+@available(macOS 26.0, *)
+@MainActor private func sceneFor(_ handle: UnsafeMutableRawPointer) -> FloatingScene? {
+    let host = Unmanaged<AnyObject>.fromOpaque(handle).takeUnretainedValue()
+    return objc_getAssociatedObject(host, &floatingKey) as? FloatingScene
+}
+
+@_cdecl("CGSFloatingSceneState")
+public func CGSFloatingSceneState(_ handle: UnsafeMutableRawPointer?) -> Int32 {
+    guard Thread.isMainThread, let handle else { return 0 }
+    guard #available(macOS 26.0, *) else { return 0 }
+    return MainActor.assumeIsolated { sceneFor(handle)?.status ?? 0 }
+}
+
+@_cdecl("CGSFloatingSceneTime")
+public func CGSFloatingSceneTime(_ handle: UnsafeMutableRawPointer?) -> Double {
+    guard Thread.isMainThread, let handle else { return -1 }
+    guard #available(macOS 26.0, *) else { return -1 }
+    return MainActor.assumeIsolated { sceneFor(handle)?.seconds ?? -1 }
 }
 
 @_cdecl("CGSRemoveFloatingGlass")
 public func CGSRemoveFloatingGlass(_ handle: UnsafeMutableRawPointer?) {
     guard Thread.isMainThread, let handle else { return }
+    guard #available(macOS 26.0, *) else { return }
     MainActor.assumeIsolated {
         let host = Unmanaged<AnyObject>.fromOpaque(handle).takeUnretainedValue()
-        (objc_getAssociatedObject(host, &floatingKey) as? NSView)?.removeFromSuperview()
+        sceneFor(handle)?.detach()
         objc_setAssociatedObject(host, &floatingKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 }

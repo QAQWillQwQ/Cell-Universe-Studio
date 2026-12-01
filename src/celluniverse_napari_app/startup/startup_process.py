@@ -64,6 +64,8 @@ class StartupProcess:
         self.finished = False
         self._registered = False
         self._exit_recorded = False
+        # Floating letters play a complete ten second CSS cycle after launch.
+        self._completion_timeout = 24 if selected_design(design) == "floating" else 5
         self._exit_lock = threading.Lock()
         self._expected_exit = "running"
         self.diagnostic_path = None
@@ -189,7 +191,7 @@ class StartupProcess:
 
     def _reap(self):
         try:
-            self.process.wait(timeout=5)
+            self.process.wait(timeout=self._completion_timeout)
         except subprocess.TimeoutExpired:
             self._record("completion_timeout", seconds=time.monotonic() - self._started)
             self.abort()

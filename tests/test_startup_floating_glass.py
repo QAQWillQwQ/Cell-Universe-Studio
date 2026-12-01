@@ -1,6 +1,7 @@
-"""Glyph geometry stays registered with the desktop lens throughout assembly."""
+"""Keep the original handwriting and give the CSS time to finish a whole cycle."""
+import json
 import os
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -15,40 +16,51 @@ def app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
-def test_poses_assemble_into_three_words_without_clipping(app):
-    letters = module._wordmark()
-    assert len(letters) == len("CellUniverseStudio")
-    assert max(g.delay for g in letters) + 1.52 < module.ASSEMBLY_SECONDS
-    for letter in letters:
-        assert letter.pose(0.)[-1] == 0.
-        assert letter.pose(module.ASSEMBLY_SECONDS) == (letter.x, letter.y, 0., 1., 1.)
-        box = letter.path.boundingRect().translated(letter.x, letter.y)
-        assert QtCore.QRectF(0, 0, module.WIDTH, module.HEIGHT).contains(box)
-        assert {cmd[0] for cmd in module._commands(letter.path)} <= {0, 1, 2}
-    top, bottom = letters[:12], letters[12:]
-    assert max(g.y for g in top) < min(g.y for g in bottom)
-    word_space = top[4].path.boundingRect().translated(top[4].x, top[4].y).left()
-    assert word_space - top[3].path.boundingRect().translated(top[3].x, top[3].y).right() > 10
+def test_original_letters_are_bundled_in_reading_order():
+    assert module.SCENE.is_file()
+    data = module.SCENE.with_name("glyphs.js").read_text()
+    wordmark = json.loads(data.split("window.floatingGlyphs = ")[1].rstrip(";\n"))
+    assert wordmark["size"] == [1672, 941]
+    assert "".join(g["char"] for g in wordmark["letters"]) == "CellUniverseStudio"
+    assert all(g["d"].startswith("M") and g["bounds"][2] > 0 for g in wordmark["letters"])
 
 
-def test_transparent_fallback_completes_only_when_main_window_ready(app):
-    splash = module.StartupSplash(style="fancy")
+@pytest.mark.parametrize("ready_at, finish_at", [(-1, 10), (2.35, 10), (9.9, 10), (12.2, 20)])
+def test_ready_editor_finishes_the_current_css_cycle(app, ready_at, finish_at):
+    splash = module.StartupSplash()
     try:
-        with patch.object(module.time, "monotonic", return_value=splash._started + 20):
-            with patch.object(splash, "close") as close:
-                splash._tick()
-                close.assert_not_called()
-                assert splash.visual_progress == 100.
-                img = QtGui.QImage(1000, 510, QtGui.QImage.Format_ARGB32_Premultiplied)
-                img.fill(QtCore.Qt.transparent)
-                p = QtGui.QPainter(img)
-                splash._paint_scene(p, QtCore.QRectF(img.rect()), 100, 20)
-                p.end()
-                assert all(img.pixelColor(x, y).alpha() == 0 for x in (0, 999) for y in (0, 509))
-                assert any(img.pixelColor(x, 229).alpha() > 200 for x in range(150, 850))
-                splash.complete()
-                splash._tick()
-                close.assert_called_once()
+        splash._native = Mock()
+        splash._native.CGSFloatingSceneState.return_value = 2
+        clock = splash._native.CGSFloatingSceneTime
+        clock.return_value = ready_at
+        with patch.object(splash, "close") as close:
+            splash._tick()
+            splash.complete()
+            clock.return_value = finish_at - .02
+            splash._tick()
+            close.assert_not_called()
+            clock.return_value = finish_at
+            splash._tick()
+            close.assert_called_once()
+    finally:
+        splash._native = None
+        splash.close()
+
+
+def test_waiting_editor_can_loop_and_qt_canvas_is_clear(app):
+    splash = module.StartupSplash()
+    try:
+        with patch.object(splash, "close") as close:
+            splash._register_time(22.5)
+            splash._tick()
+            close.assert_not_called()
+        image = QtGui.QImage(500, 310, QtGui.QImage.Format_ARGB32_Premultiplied)
+        image.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(image)
+        splash._paint_scene(painter, QtCore.QRectF(image.rect()), 100, 4.)
+        painter.end()
+        assert not any(image.constBits().asstring(image.sizeInBytes()))
+        assert splash.windowFlags() & QtCore.Qt.NoDropShadowWindowHint
+        assert splash.windowFlags() & QtCore.Qt.WindowTransparentForInput
     finally:
         splash.close()
-        splash.deleteLater()

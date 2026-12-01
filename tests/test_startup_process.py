@@ -277,3 +277,14 @@ def test_minimal_editor_starts_selected_animation(choice, helper_style, tmp_path
             bootstrap.run_app()
     assert apply_style.call_args.args[1] == "minimal"
     launch.assert_called_once_with(style=helper_style, theme="dark", design=choice or "floating")
+
+
+@pytest.mark.parametrize("design,minimum_wait", [("floating", 10), ("classic", 5)])
+def test_reaper_allows_the_full_selected_animation(design, minimum_wait):
+    child = Mock(stdin=CapturedInput(), poll=lambda: None)
+    with patch.object(module.subprocess, "Popen", return_value=child), \
+         patch.object(module.atexit, "register"):
+        splash = module.StartupProcess(design=design)
+        splash._reap()
+        assert child.wait.call_args.kwargs["timeout"] >= minimum_wait
+        child.terminate.assert_not_called()
