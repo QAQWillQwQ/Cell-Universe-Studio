@@ -8,7 +8,8 @@ from .native_glass import _has_cocoa_window, _report, glass_effects_enabled
 
 def _load_bridge(widget):
     contents = os.environ.get("CELL_GENESIS_APP_CONTENTS", "")
-    path = Path(contents) / "Frameworks/libCellGenesisGrowingGlass.dylib"
+    name = "libCellGenesisScanGlass.dylib" if widget.property("studioStartupDesign") == "scan" else "libCellGenesisGrowingGlass.dylib"
+    path = Path(contents) / "Frameworks" / name
     if not contents or not path.is_file():
         _report(widget, "growing unavailable: native library missing")
         return None

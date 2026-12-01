@@ -99,13 +99,23 @@ def build_glass_bridge(root: Path, workspace: Path) -> Path:
 
 
 def build_growing_glass_bridge(root: Path, workspace: Path) -> Path:
-    """Both package modes use the same public SwiftUI Shape based material."""
+    return _build_swift_bridge(root, workspace, "CellGenesisGrowingGlass", (
+        "macos_growing_glass.swift", "macos_link_guide.swift", "macos_floating_glass.swift",
+    ))
+
+
+def build_scan_glass_bridge(root: Path, workspace: Path) -> Path:
+    # The archived scan renderer has the same external symbols as handwriting.
+    return _build_swift_bridge(root, workspace, "CellGenesisScanGlass", ("macos_scan_glass.swift",))
+
+
+def _build_swift_bridge(root: Path, workspace: Path, module: str, sources: tuple[str, ...]) -> Path:
     workspace.mkdir(parents=True, exist_ok=True)
     temporary = workspace / "temp"
     temporary.mkdir(exist_ok=True)
     cache = workspace / "clang_cache"
     env = dict(os.environ, TMPDIR=str(temporary), CLANG_MODULE_CACHE_PATH=str(cache))
-    bridge = workspace / "libCellGenesisGrowingGlass.dylib"
+    bridge = workspace / f"lib{module}.dylib"
     # Swift 6.3.2's temporary directory helper traps on non-ASCII TMPDIR
     # bytes. Only the symlink lives locally; all compiler data stays in the
     # selected build workspace, including when its path contains emoji.
@@ -116,10 +126,9 @@ def build_growing_glass_bridge(root: Path, workspace: Path) -> Path:
         subprocess.run([
             "/usr/bin/xcrun", "swiftc", "-emit-library", "-O", "-parse-as-library",
             "-target", f"{platform.machine()}-apple-macos26.0",
-            "-module-cache-path", str(cache), "-module-name", "CellGenesisGrowingGlass",
-            "-Xlinker", "-install_name", "-Xlinker", "@rpath/libCellGenesisGrowingGlass.dylib",
-            str(root / "native/macos_growing_glass.swift"),
-            str(root / "native/macos_link_guide.swift"), "-o", str(bridge),
+            "-module-cache-path", str(cache), "-module-name", module,
+            "-Xlinker", "-install_name", "-Xlinker", f"@rpath/{bridge.name}",
+            *(str(root / "native" / source) for source in sources), "-o", str(bridge),
         ], env=env, check=True)
     return bridge
 

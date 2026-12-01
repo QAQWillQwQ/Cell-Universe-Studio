@@ -160,8 +160,12 @@ exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH -u PYTHONOPTIMIZE -u QT_PLUGIN_PAT
     bridge = frameworks / "libCellGenesisGlass.dylib"
     native_ui = load("local_ui_bridge", ROOT / "packaging/macos_native.py")
     shutil.copyfile(native_ui.build_glass_bridge(ROOT, output / "native_ui"), bridge)
-    shutil.copyfile(native_ui.build_growing_glass_bridge(ROOT, output / "native_ui"),
-                    frameworks / "libCellGenesisGrowingGlass.dylib")
+    swift_bridges = []
+    for build_bridge in (native_ui.build_growing_glass_bridge, native_ui.build_scan_glass_bridge):
+        source = build_bridge(ROOT, output / "native_ui")
+        target = frameworks / source.name
+        shutil.copyfile(source, target)
+        swift_bridges.append(target)
     shutil.copyfile(native_ui.build_window_dock(ROOT, output / "native_ui"), frameworks / "CellUniverseWindowDock")
     (frameworks / "CellUniverseWindowDock").chmod(0o755)
     # Use the PNG already owned by Studio. Pillow writes ICNS directly, including
@@ -176,7 +180,7 @@ exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH -u PYTHONOPTIMIZE -u QT_PLUGIN_PAT
             "NSHighResolutionCapable": True, "StudioBuildMode": "local"}
     (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
     native_ui.clear_generated_bundle_metadata(bundle)
-    for binary in (native, bridge, frameworks / "libCellGenesisGrowingGlass.dylib", frameworks / "CellUniverseWindowDock"):
+    for binary in (native, bridge, *swift_bridges, frameworks / "CellUniverseWindowDock"):
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(binary)], check=True)
     # Signing Mach-O files on exFAT can recreate AppleDouble ._* companions.
     # These are metadata, not executable bundle members. Remove them after

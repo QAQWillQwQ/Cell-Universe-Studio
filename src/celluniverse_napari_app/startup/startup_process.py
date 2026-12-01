@@ -6,6 +6,7 @@ completed startup milestones; EOF also closes it if the editor crashes.
 from __future__ import annotations
 
 from .._locations import SOURCE_ROOT
+from .startup_entry import selected_design
 
 import atexit
 from datetime import datetime
@@ -18,13 +19,13 @@ import threading
 import time
 
 
-def startup_command(*, style: str, theme: str) -> tuple[list[str], dict[str, str]]:
+def startup_command(*, style: str, theme: str, design: str | None = None) -> tuple[list[str], dict[str, str]]:
     """Use the same renderer in source, local and frozen applications."""
     style = "minimal" if str(style).strip().lower() == "minimal" else "fancy"
     theme = str(theme).strip().lower()
     if theme not in {"dark", "light", "system"}:
         theme = "system"
-    arguments = ["--studio-startup-screen", "--style", style, "--theme", theme]
+    arguments = ["--studio-startup-screen", "--design", selected_design(design), "--style", style, "--theme", theme]
     environment = os.environ.copy()
     environment["QT_API"] = "pyqt5"
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -56,7 +57,7 @@ def _diagnostic_directory():
 class StartupProcess:
     """Best-effort artwork: its failure must never block the scientific editor."""
 
-    def __init__(self, *, style="fancy", theme="system"):
+    def __init__(self, *, style="fancy", theme="system", design=None):
         self._started = time.monotonic()
         self.process = None
         self.value = 0
@@ -66,7 +67,7 @@ class StartupProcess:
         self._exit_lock = threading.Lock()
         self._expected_exit = "running"
         self.diagnostic_path = None
-        command, environment = startup_command(style=style, theme=theme)
+        command, environment = startup_command(style=style, theme=theme, design=design)
         diagnostic_stream = self._open_diagnostic(command)
         try:
             options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}

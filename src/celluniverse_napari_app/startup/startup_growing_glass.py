@@ -37,6 +37,11 @@ def row_progress(progress):
 
 
 class StartupSplash(LiquidSplash):
+    design = "growing"
+
+    def _make_outline(self, rows):
+        return Handwriting.load(rows, STROKES).outline
+
     def __init__(self, icon_path=None, *, style=None, theme=None):
         # Reuse the verified accessory window, focus policy and progress timing.
         # Minimal mode also keeps the same accessible presentation.
@@ -55,6 +60,7 @@ class StartupSplash(LiquidSplash):
             self._surface.setGeometry(self.rect())
             _diagnostic("growing_display_sized", width=self.width(), height=self.height())
         self._surface.setObjectName("startupGrowingGlyphSurface")
+        self._surface.setProperty("studioStartupDesign", self.design)
         self._rows = []
         self._native_complete_seen = None
         self._fallback_reported = False
@@ -68,7 +74,7 @@ class StartupSplash(LiquidSplash):
                 if document["size"] != [1672, 941] or len(document["rows"]) != 2:
                     raise ValueError("Unexpected wordmark geometry")
                 self._rows = document["rows"]
-                self._handwriting = Handwriting.load(self._rows, STROKES)
+                self._outline = self._make_outline(self._rows)
             except (OSError, KeyError, ValueError, TypeError) as error:
                 self.asset_error = f"Growing wordmark unavailable: {error}"
                 self.style = "minimal"
@@ -143,14 +149,14 @@ class StartupSplash(LiquidSplash):
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.translate(rect.topLeft())
         painter.scale(rect.width() / ART_SIZE.width(), rect.height() / ART_SIZE.height())
-        shape = self._handwriting.outline(progress / 100.)
+        shape = self._outline(progress / 100.)
         painter.setBrush(QtGui.QColor(150, 150, 150, 24))
         painter.setPen(QtGui.QPen(QtGui.QColor(220, 220, 220, 200), 1.5))
         painter.drawPath(shape)
         painter.restore()
 
 
-def run_splash_process(arguments=None):
+def run_splash_process(arguments=None, *, splash_factory=None, design="growing"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--studio-startup-screen", action="store_true")
     parser.add_argument("--style", choices=("fancy", "minimal"), default="fancy")
@@ -160,10 +166,10 @@ def run_splash_process(arguments=None):
     if sys.platform == "darwin":
         os.environ["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([TITLE + " startup"])
-    _diagnostic("application_created", platform=app.platformName(), screens=len(app.screens()), design="growing")
+    _diagnostic("application_created", platform=app.platformName(), screens=len(app.screens()), design=design)
     present_native = _mac_accessory_application(app)
     app.setQuitOnLastWindowClosed(True)
-    splash = StartupSplash(style=args.style, theme=args.theme)
+    splash = (splash_factory or StartupSplash)(style=args.style, theme=args.theme)
     splash.calibration = args.calibration_grid
     splash.closed.connect(app.quit)
     if splash.asset_error:
@@ -199,7 +205,7 @@ def run_splash_process(arguments=None):
                     continue
 
     splash.show()
-    _diagnostic("show_requested", visible=splash.isVisible(), style=splash.style, design="growing")
+    _diagnostic("show_requested", visible=splash.isVisible(), style=splash.style, design=design)
     if present_native is not None:
         present_native(splash)
     threading.Thread(target=read_input, name="studio-startup-input", daemon=True).start()

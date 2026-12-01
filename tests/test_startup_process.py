@@ -78,11 +78,13 @@ def test_source_local_and_standalone_use_same_renderer(tmp_path):
         resources.mkdir(parents=True)
         (resources / "local_launcher.py").touch()
         os.environ["CELL_GENESIS_APP_CONTENTS"] = str(resources.parent)
-        command, _ = module.startup_command(style="fancy", theme="dark")
+        command, _ = module.startup_command(style="fancy", theme="dark", design="scan")
+        assert command[command.index("--design") + 1] == "scan"
         assert command[1:4] == ["-I", "-B", str(resources / "local_launcher.py")]
     with patch.object(sys, "frozen", True, create=True), \
          patch.object(sys, "executable", "/app/Contents/MacOS/Cell Genesis Studio"):
-        command, _ = module.startup_command(style="fancy", theme="dark")
+        command, _ = module.startup_command(style="fancy", theme="dark", design="scan")
+        assert command[command.index("--design") + 1] == "scan"
         assert Path(command[0]).stem == "CellGenesisWorker"
         assert command[1] == "--studio-startup-screen"
 
@@ -217,20 +219,61 @@ def test_log_failure_does_not_prevent_startup(tmp_path):
 
 
 @pytest.mark.parametrize("argument,environment,expected", [
-    ([], "", "growing"),
+    ([], "", "floating"),
+    ([], "unknown", "floating"),
     ([], "liquid", "liquid"),
     (["--design", "liquid"], "growing", "liquid"),
     (["--design", "growing"], "liquid", "growing"),
+    (["--design", "scan"], "", "scan"),
+    (["--design", "classic"], "", "classic"),
+    (["--design", "minimal"], "", "minimal"),
 ])
 def test_dispatcher_preserves_old_design_and_explicit_choice(argument, environment, expected):
     from celluniverse_napari_app.startup import startup_entry
-    growing = SimpleNamespace(run_splash_process=Mock(return_value=23))
-    liquid = SimpleNamespace(run_splash_process=Mock(return_value=17))
-    arguments = argument + ["--style", "fancy", "--theme", "dark"]
+    modules = {
+        "floating": "startup_floating_glass", "growing": "startup_growing_glass",
+        "liquid": "startup_clear_glass", "scan": "startup_scan_glass",
+        "classic": "startup_splash", "minimal": "startup_clear_glass",
+    }
+    renderers = {name: SimpleNamespace(run_splash_process=Mock(return_value=17))
+                 for name in set(modules.values())}
+    arguments = ["--style", "fancy", "--theme", "dark"]
     with patch.dict(os.environ, {"CELL_GENESIS_STARTUP_DESIGN": environment}), \
-         patch.dict(sys.modules, {"celluniverse_napari_app.startup.startup_growing_glass": growing,
-                                  "celluniverse_napari_app.startup.startup_clear_glass": liquid}):
-        assert startup_entry.run_splash_process(arguments) == (17 if expected == "liquid" else 23)
-    selected, unused = (liquid, growing) if expected == "liquid" else (growing, liquid)
-    selected.run_splash_process.assert_called_once_with(["--style", "fancy", "--theme", "dark"])
-    unused.run_splash_process.assert_not_called()
+         patch.dict(sys.modules, {"celluniverse_napari_app.startup." + name: renderer
+                                  for name, renderer in renderers.items()}):
+        assert startup_entry.run_splash_process(argument + arguments) == 17
+    if expected == "minimal":
+        arguments.extend(["--style", "minimal"])
+    for name, renderer in renderers.items():
+        if name == modules[expected]:
+            renderer.run_splash_process.assert_called_once_with(arguments)
+        else:
+            renderer.run_splash_process.assert_not_called()
+
+
+@pytest.mark.parametrize("choice,helper_style", [(None, "fancy"), ("scan", "fancy"), ("minimal", "minimal")])
+def test_minimal_editor_starts_selected_animation(choice, helper_style, tmp_path, monkeypatch):
+    from PyQt5 import QtCore
+    from celluniverse_napari_app.app import bootstrap
+    from celluniverse_napari_app.startup.startup_entry import DESIGN_SETTING
+    from celluniverse_napari_app.ui.visual_style import VISUAL_STYLE_SETTING
+
+    monkeypatch.delenv("CELL_GENESIS_STARTUP_DESIGN", raising=False)
+    settings = QtCore.QSettings(str(tmp_path / "preferences.ini"), QtCore.QSettings.IniFormat)
+    settings.setValue(VISUAL_STYLE_SETTING, "minimal")
+    settings.setValue("appearance/mode", "dark")
+    if choice is not None:
+        settings.setValue(DESIGN_SETTING, choice)
+
+    with patch.object(bootstrap, "_configure_hardware_opengl"), \
+         patch.object(bootstrap, "configure_application"), \
+         patch.object(bootstrap.QtWidgets.QApplication, "instance", return_value=Mock()), \
+         patch.object(bootstrap.QtCore, "QSettings", return_value=settings), \
+         patch("celluniverse_napari_app.runtime.runtime_diagnostics.install_runtime_diagnostics"), \
+         patch("celluniverse_napari_app.runtime.runtime_diagnostics.record_event"), \
+         patch("celluniverse_napari_app.ui.visual_style.apply_visual_style") as apply_style, \
+         patch.object(module, "StartupProcess", side_effect=RuntimeError("end of probe")) as launch:
+        with pytest.raises(RuntimeError, match="end of probe"):
+            bootstrap.run_app()
+    assert apply_style.call_args.args[1] == "minimal"
+    launch.assert_called_once_with(style=helper_style, theme="dark", design=choice or "floating")

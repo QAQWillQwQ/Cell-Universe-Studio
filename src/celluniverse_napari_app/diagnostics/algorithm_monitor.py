@@ -4,6 +4,7 @@ import csv
 import math
 import re
 import traceback
+from bisect import bisect_left
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,8 @@ from ..ui.viewer_controls import ViewerHostFrame, OverlaySidebarHost, Collapsibl
 from ..core.io import CellSequenceReader, load_tif, read_cells, read_gt, resolve_frame_tif
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import prepare_canvas_overlay
-from ..ui.sequence_controls import SequenceTimelineSlider
+from ..ui.frame_number_input import FrameNumberInput
+from ..ui.sequence_controls import SequenceStepButton, SequenceTimelineSlider
 
 
 PROJECT_ROOT = paths.project_root()
@@ -439,13 +441,6 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.vertical_split.addWidget(self.top_split); self.vertical_split.addWidget(self.runtime_region)
         self.vertical_split.setStretchFactor(0, 1); self.vertical_split.setStretchFactor(1, 1); self.vertical_split.setSizes([720, 640])
         self.workspace_layout.addWidget(self.vertical_split, 1)
-        slider_row = QtWidgets.QHBoxLayout()
-        self.frame_label = QtWidgets.QLabel('Frame: none'); self.frame_label.setMinimumWidth(90)
-        self.frame_label.setObjectName('MutedLabel')
-        self.frame_slider = SequenceTimelineSlider(playback_shortcuts=False); self.frame_slider.setEnabled(False)
-        self.frame_slider.valueChanged.connect(self._frame_slider_changed); self.frame_slider.sliderReleased.connect(self.render_slider_frame)
-        slider_row.addWidget(self.frame_label); slider_row.addWidget(self.frame_slider, 1)
-        self.workspace_layout.addLayout(slider_row)
         self.workspace_scroll = QtWidgets.QScrollArea()
         self.workspace_scroll.setObjectName('AlgorithmWorkspaceScroll')
         self.workspace_scroll.setWidgetResizable(True)
@@ -457,7 +452,32 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.sidebar_host = OverlaySidebarHost(self.workspace_scroll, controls_scroll, self, sidebar_width=340)
         self.sidebar_host.sidebarWidthChanged.connect(self._sidebar_width_changed)
         self._sidebar_width_changed(self.sidebar_host.visible_sidebar_width)
-        main.addWidget(self.sidebar_host)
+        main.addWidget(self.sidebar_host, 1)
+        # Keep frame navigation reachable while the user scrolls the run log.
+        navigation = QtWidgets.QWidget()
+        navigation.setObjectName('SequenceControls')
+        row = QtWidgets.QHBoxLayout(navigation)
+        row.setContentsMargins(8, 0, 8, 0)
+        row.setSpacing(5)
+        self.previous_frame_button = SequenceStepButton(-1)
+        self.next_frame_button = SequenceStepButton(1)
+        self.frame_input = FrameNumberInput()
+        self.frame_slider = SequenceTimelineSlider(playback_shortcuts=False)
+        self.frame_slider.setAccessibleName('Completed frames')
+        self.frame_slider.setRange(0, 0)
+        self.frame_slider.setEnabled(False)
+        self.frame_input.set_frames([])
+        self.previous_frame_button.setEnabled(False)
+        self.next_frame_button.setEnabled(False)
+        self.previous_frame_button.clicked.connect(lambda: self._step_available_frame(-1))
+        self.next_frame_button.clicked.connect(lambda: self._step_available_frame(1))
+        self.frame_input.frameIndexRequested.connect(self._show_frame_at_index)
+        self.frame_slider.valueChanged.connect(self._frame_slider_changed)
+        self.frame_slider.sliderReleased.connect(self.render_slider_frame)
+        for widget in (self.previous_frame_button, self.next_frame_button, self.frame_input):
+            row.addWidget(widget)
+        row.addWidget(self.frame_slider, 1)
+        main.addWidget(navigation)
         self._update_workspace_height()
 
     def _action_icon(self, kind):
@@ -735,6 +755,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.source_tabs.setCurrentIndex(0)
             del blocker
             return
+        self._update_frame_slider([])
         if hasattr(self, 'sync_stack'):
             self.sync_stack.setCurrentIndex(1 if index == 1 else 0)
             self.view_section.setVisible(index == 1)
@@ -1037,32 +1058,43 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._updating_slider = True
         try:
             self.frame_slider.setEnabled(bool(frames))
+            self.frame_input.set_frames(frames)
+            self.frame_slider.setRange(frames[0] if frames else 0, frames[-1] if frames else 0)
             if frames:
-                self.frame_slider.setRange(frames[0], frames[-1])
-                value = self._current_frame if self._current_frame in frames else frames[-1]
-                self.frame_slider.setValue(int(value))
-                self.frame_label.setText(f"Frame: {int(value)} / latest {frames[-1]}")
-            else:
-                self.frame_label.setText("Frame: none")
+                frame = self._current_frame if self._current_frame in frames else frames[-1]
+                self.frame_slider.setValue(frame)
+            self._frame_slider_changed(self.frame_slider.value())
         finally:
             self._updating_slider = False
 
     def _nearest_available_frame(self, value: int) -> int | None:
         if not self._frames:
             return None
-        return min(self._frames, key=lambda frame: (abs(frame - value), -frame))
+        position = bisect_left(self._frames, value)
+        neighbors = self._frames[max(0, position - 1):position + 1]
+        return min(neighbors, key=lambda frame: (abs(frame - value), -frame))
+
+    def _show_frame_at_index(self, index: int) -> None:
+        if 0 <= index < len(self._frames):
+            self.slider_debounce_timer.stop()
+            self.render_frame(self._frames[index], reason='timeline')
+
+    def _step_available_frame(self, direction: int) -> None:
+        nearest = self._nearest_available_frame(self.frame_slider.value())
+        if nearest is not None:
+            self._show_frame_at_index(bisect_left(self._frames, nearest) + direction)
 
     def _frame_slider_changed(self, value: int) -> None:
-        nearest = self._nearest_available_frame(int(value))
-        if nearest is None:
-            self.frame_label.setText("Frame: none")
-            return
-        suffix = f" / latest {self._frames[-1]}" if self._frames else ""
-        self.frame_label.setText(f"Frame: {nearest}{suffix}")
-        if not self._updating_slider and self.frame_slider.isSliderDown():
+        frame = self._nearest_available_frame(int(value))
+        index = bisect_left(self._frames, frame) if frame is not None else 0
+        self.frame_input.set_current_index(index)
+        self.previous_frame_button.setEnabled(index > 0)
+        self.next_frame_button.setEnabled(index + 1 < len(self._frames))
+        if not self._updating_slider and frame is not None:
             self.slider_debounce_timer.start()
 
     def render_slider_frame(self) -> None:
+        self.slider_debounce_timer.stop()
         if not self._monitor_can_refresh():
             return
         frame = self._nearest_available_frame(int(self.frame_slider.value()))
@@ -1119,7 +1151,6 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             try:
                 if self._frames:
                     self.frame_slider.setValue(frame)
-                    self.frame_label.setText(f"Frame: {frame} / latest {self._frames[-1]}")
             finally:
                 self._updating_slider = False
             cache_text = "cache" if data.cache_hit else "fresh draw"
@@ -1146,7 +1177,6 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._rendered_frames.add(frame)
             self._updating_slider = True
             self.frame_slider.setValue(frame)
-            self.frame_label.setText(f'Frame: {frame}' + (f' / {self._frames[-1]}' if self._frames else ''))
             self.monitor_status.setText(f'Loading completed frame {frame}…')
         except Exception as exc:
             self._live_view_failed('Preview unavailable: ' + str(exc))

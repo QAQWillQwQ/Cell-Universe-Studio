@@ -168,13 +168,17 @@ def run_app() -> int:
         app.setProperty("cellGenesisTheme", appearance)
     apply_visual_style(app, settings.value(VISUAL_STYLE_SETTING, "fancy"))
 
+    from ..startup.startup_entry import DESIGN_SETTING, selected_design
     from ..startup.startup_process import StartupProcess
+    design = selected_design(settings.value(DESIGN_SETTING, type=str))
+    splash_style = "minimal" if design == "minimal" else "fancy"
     record_event("startup_presentation_requested", workspace_number=workspace_number,
-                 style=str(settings.value(VISUAL_STYLE_SETTING, "fancy")),
-                 skipped=workspace_number is not None)
+                 style=splash_style,
+                 design=design, skipped=workspace_number is not None)
     splash = None if workspace_number is not None else StartupProcess(
-        style=str(settings.value(VISUAL_STYLE_SETTING, "fancy")),
+        style=splash_style,
         theme=str(settings.value("appearance/mode", "system")),
+        design=design,
     )
     progress = splash.set_progress if splash is not None else lambda *_: None
     try:

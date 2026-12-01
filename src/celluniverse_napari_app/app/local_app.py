@@ -655,6 +655,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
         self.memory_monitor = MemoryMonitor(self, self.settings, self._memory_pages)
         menu = self.menuBar().addMenu("Settings")
+        self._install_startup_design_menu(menu)
         self.memory_monitor_action = menu.addAction("Show memory monitor")
         self.memory_monitor_action.setCheckable(True)
         self.memory_monitor_action.setChecked(self.memory_monitor.is_enabled())
@@ -663,6 +664,33 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         details_action = menu.addAction("Memory details...")
         details_action.triggered.connect(self._show_memory_details)
         self._install_quit_action(menu)
+
+    def _install_startup_design_menu(self, settings_menu):
+        from ..startup.startup_entry import DESIGNS, DESIGN_SETTING, selected_design
+
+        menu = settings_menu.addMenu("Startup animation")
+        group = QtWidgets.QActionGroup(menu)
+        for design, title in DESIGNS.items():
+            action = menu.addAction(title)
+            action.setCheckable(True)
+            action.setData(design)
+            group.addAction(action)
+
+        def refresh_choice():
+            self.settings.sync()
+            design = selected_design(self.settings.value(DESIGN_SETTING, type=str))
+            for action in group.actions():
+                if action.data() == design:
+                    action.setChecked(True)
+                    break
+
+        def save_choice(action):
+            self.settings.setValue(DESIGN_SETTING, action.data())
+            self.settings.sync()
+
+        group.triggered.connect(save_choice)
+        refresh_choice()
+        menu.aboutToShow.connect(refresh_choice)
 
     def _install_quit_action(self, menu):
         # A real QuitRole action owns macOS's app-menu Quit and Cmd+Q. Route

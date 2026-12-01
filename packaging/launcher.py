@@ -330,12 +330,16 @@ def _gui_self_test(output_parent: Path) -> dict:
             raise RuntimeError("Could not paint growing wordmark geometry")
         if sys.platform == "darwin":
             import ctypes
-            native_growing = ctypes.CDLL(str(Path(os.environ["CELL_GENESIS_APP_CONTENTS"]) /
-                                            "Frameworks/libCellGenesisGrowingGlass.dylib"))
-            native_growing.CGSValidateGrowingGlass.argtypes = [ctypes.c_char_p]
-            native_growing.CGSValidateGrowingGlass.restype = ctypes.c_int
-            if native_growing.CGSValidateGrowingGlass(os.fsencode(GLYPH_PATHS)) != 2:
-                raise RuntimeError("Native growing wordmark geometry validation failed")
+            frameworks = Path(os.environ["CELL_GENESIS_APP_CONTENTS"]) / "Frameworks"
+            for module in ("CellGenesisGrowingGlass", "CellGenesisScanGlass"):
+                bridge = ctypes.CDLL(str(frameworks / f"lib{module}.dylib"))
+                bridge.CGSValidateGrowingGlass.argtypes = [ctypes.c_char_p]
+                bridge.CGSValidateGrowingGlass.restype = ctypes.c_int
+                if bridge.CGSValidateGrowingGlass(os.fsencode(GLYPH_PATHS)) != 2:
+                    raise RuntimeError(f"Native wordmark geometry validation failed for {module}")
+                if module == "CellGenesisGrowingGlass":
+                    for symbol in ("CGSInstallFloatingGlass", "CGSUpdateFloatingGlass", "CGSRemoveFloatingGlass"):
+                        getattr(bridge, symbol)
         seed = SimpleNamespace(name="founder", source_node_id="founder", source_parent_id="",
                                lineage_root_id="founder", lineage_color_rgb=(.2, .8, .4),
                                cell_labels=("founder label",), x=4., y=4., z=2., a=3., b=2., c=2.)
@@ -518,7 +522,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "gallery_glow": "native gradient rim and hover painted; card input and pause passed",
                 "visual_styles": "Fancy and Minimal painted in dark and light; controls and progress preserved",
                 "popup_contrast": popup_contrast,
-                "startup_artwork": "Legacy liquid and growing vector geometry painted; macOS native paths validated; desktop refraction not verified offscreen",
+                "startup_artwork": "Legacy startup artwork painted. On macOS the handwriting and scan paths and floating glass entry points are checked.",
                 "automatic_lineage": "Synthetic candidate preserved inputs, founder identity and labels; controls painted",
                 "lineage_creator": "Independent page imported and painted; recovery workspace isolated",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",

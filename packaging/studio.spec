@@ -52,6 +52,8 @@ if sys.platform == "darwin":
     binaries.append((str(bridge), "."))
     growing_bridge = bridge_module.build_growing_glass_bridge(ROOT, Path(CONF["workpath"]) / "native_ui")
     binaries.append((str(growing_bridge), "."))
+    scan_bridge = bridge_module.build_scan_glass_bridge(ROOT, Path(CONF["workpath"]) / "native_ui")
+    binaries.append((str(scan_bridge), "."))
     dock = bridge_module.build_window_dock(ROOT, Path(CONF["workpath"]) / "native_ui")
     binaries.append((str(dock), "."))
 ffmpeg_root = Path(imageio_ffmpeg.__file__).resolve().parent

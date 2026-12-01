@@ -91,6 +91,32 @@ class MonitorWorkspaceTests(unittest.TestCase):
             # Detach no renderer exists: this fixture checks actual controls,
             # while live GPU frame rendering has separate platform coverage.
 
+    def test_frame_navigation_stays_visible_and_skips_missing_results(self):
+        m = self.monitor
+        m.resize(1000, 660)
+        m.show()
+        m._update_frame_slider([13, 27, 41])
+        self.app.processEvents()
+        bar = m.workspace_scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        initial = m.frame_input.mapTo(m, QtCore.QPoint())
+        bar.setValue(bar.maximum())
+        self.app.processEvents()
+        self.assertEqual(m.frame_input.mapTo(m, QtCore.QPoint()), initial)
+        self.assertLessEqual(initial.y() + m.frame_input.height(), m.height())
+        self.assertEqual(m.frame_input.text(), '41')
+        self.assertFalse(m.next_frame_button.isEnabled())
+        with patch.object(m, 'render_frame') as render:
+            m.previous_frame_button.click()
+            render.assert_called_once_with(27, reason='timeline')
+            m.frame_input.setText('13')
+            m.frame_input.returnPressed.emit()
+            render.assert_called_with(13, reason='timeline')
+        m._update_frame_slider([])
+        self.assertFalse(m.frame_input.isEnabled())
+        self.assertFalse(m.previous_frame_button.isEnabled())
+        self.assertFalse(m.next_frame_button.isEnabled())
+
     def test_collapse_and_expand_preserve_full_underlying_workspace(self):
         m = self.monitor; m.resize(1440, 900); m.show(); self.app.processEvents()
         width = m.sidebar_host.content.width()
