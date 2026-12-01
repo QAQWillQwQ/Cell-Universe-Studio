@@ -65,7 +65,7 @@ class StartupProcess:
         self._registered = False
         self._exit_recorded = False
         # Floating letters play a complete ten second CSS cycle after launch.
-        self._completion_timeout = 24 if selected_design(design) == "floating" else 5
+        self._completion_timeout = 14 if selected_design(design) == "floating" else 5
         self._exit_lock = threading.Lock()
         self._expected_exit = "running"
         self.diagnostic_path = None
@@ -176,18 +176,23 @@ class StartupProcess:
             except (OSError, ValueError):
                 pass
 
-    def complete(self):
+    @property
+    def awaiting_exit(self) -> bool:
+        return self._expected_exit == "complete" and self.process is not None and self.process.poll() is None
+
+    def complete(self) -> bool:
         if self.finished:
-            return
+            return False
         self.finished = True
         self.value = 100
         self._expected_exit = "complete"
         self._record("completion_requested", seconds=time.monotonic() - self._started)
-        self._send({"complete": True})
+        delivered = self._send({"complete": True})
         self._close_input()
         if self.process is not None:
             # Reap asynchronously; the helper shows its completed state briefly.
             threading.Thread(target=self._reap, daemon=True, name="studio-startup-reaper").start()
+        return delivered
 
     def _reap(self):
         try:

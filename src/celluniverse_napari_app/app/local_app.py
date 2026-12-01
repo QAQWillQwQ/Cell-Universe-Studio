@@ -51,6 +51,22 @@ ARCHIVED_PAGE_KEYS = frozenset({"webgl_tracks"})
 from ..export.video_export_panel import VideoExportPanel
 
 
+class _StorageScan(QtCore.QObject):
+    finished = QtCore.pyqtSignal(object, str)
+
+    def __init__(self, root: Path, revision: int):
+        super().__init__()
+        self.key = (root, revision)
+
+    def run(self):
+        try:
+            records = scan_outputs(root=self.key[0])
+        except Exception as error:
+            self.finished.emit(None, str(error) or type(error).__name__)
+        else:
+            self.finished.emit(records, "")
+
+
 class HomePage(QtWidgets.QWidget):
     def __init__(
         self,
@@ -62,7 +78,11 @@ class HomePage(QtWidgets.QWidget):
         self._open_page = open_page
         self.settings = settings
         self._storage_records: dict[str, StoredOutput] = {}
-        self._storage_revision: int | None = None
+        self._storage_key: tuple[Path, int] | None = None
+        self._storage_scan: _StorageScan | None = None
+        self._storage_rescan = False
+        self._storage_pending_result = None
+        self._storage_needs_paint = True
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -184,6 +204,7 @@ class HomePage(QtWidgets.QWidget):
             ("Result", "Dataset", "Frame", "Type", "YAML", "Size", "Location")
         )
         self.storage_table.setRootIsDecorated(False)
+        self.storage_table.setUniformRowHeights(True)
         self.storage_table.setAlternatingRowColors(True)
         self.storage_table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.storage_table.setMinimumHeight(170)
@@ -195,6 +216,9 @@ class HomePage(QtWidgets.QWidget):
             lambda _item, _column: self.reveal_selected_output()
         )
         header_view = self.storage_table.header()
+        # All rows contain single-line text. Size the six automatic columns
+        # from the visible rows instead of measuring up to 1,000 per column.
+        header_view.setResizeContentsPrecision(0)
         header_view.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         for column in range(1, 7):
             header_view.setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeToContents)
@@ -217,16 +241,74 @@ class HomePage(QtWidgets.QWidget):
         self._sync_storage_actions()
         return panel
 
+    def _storage_request(self) -> tuple[Path, int]:
+        return output_root(self.settings), int(self.settings.value(STORAGE_REVISION_SETTING, 0) or 0)
+
+    def showEvent(self, event):
+        self._storage_needs_paint = True
+        super().showEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._storage_needs_paint:
+            self._storage_needs_paint = False
+            QtCore.QTimer.singleShot(0, self._refresh_visible_storage)
+
+    @QtCore.pyqtSlot()
+    def _refresh_visible_storage(self):
+        self.refresh_storage(force=False)
+
     def refresh_storage(self, *, force: bool = True) -> None:
-        revision = int(self.settings.value(STORAGE_REVISION_SETTING, 0) or 0)
-        if not force and self._storage_revision == revision:
+        key = self._storage_request()
+        if str(key[0]) != self.storage_path.text():
+            self.storage_path.setText(str(key[0]))
+            self.storage_path.setCursorPosition(0)
+            self._storage_records.clear()
+            self.storage_table.clear()
+            self._storage_key = None
+        if self._storage_scan is not None:
+            self._storage_rescan |= force
             return
-        self.storage_path.setText(str(output_root(self.settings)))
-        self.storage_path.setCursorPosition(0)
-        records = scan_outputs(self.settings)
+        if force:
+            self._storage_key = None
+            self._storage_pending_result = None
+        if not self.isVisible() or self._storage_needs_paint:
+            return
+        pending, self._storage_pending_result = self._storage_pending_result, None
+        if pending is not None and pending[0] == key:
+            self._display_storage_result(*pending)
+            return
+        if not force and self._storage_key == key:
+            return
+        self.storage_summary.setText("Checking saved output...")
+        scan = self._storage_scan = _StorageScan(*key)
+        scan.finished.connect(self._finish_storage_scan, QtCore.Qt.QueuedConnection)
+        # An unmounted or sleeping external drive must not hold up closing Studio.
+        threading.Thread(target=scan.run, name="studio-output-scan", daemon=True).start()
+
+    @QtCore.pyqtSlot(object, str)
+    def _finish_storage_scan(self, records, error: str) -> None:
+        key = self._storage_scan.key
+        self._storage_scan = None
+        rescan, self._storage_rescan = self._storage_rescan, False
+        if rescan or key != self._storage_request():
+            self.refresh_storage(force=True)
+            return
+        if not self.isVisible() or self._storage_needs_paint:
+            self._storage_pending_result = key, records, error
+            return
+        self._display_storage_result(key, records, error)
+
+    def _display_storage_result(self, key, records, error: str) -> None:
+        if error:
+            self._storage_key = None
+            self.storage_summary.setText(f"Could not read saved output: {error}")
+            return
+        self._storage_key = key
         self._storage_records = {str(record.path): record for record in records}
         self.storage_table.setSortingEnabled(False)
         self.storage_table.clear()
+        items = []
         for record in records:
             item = QtWidgets.QTreeWidgetItem(
                 (
@@ -243,7 +325,8 @@ class HomePage(QtWidgets.QWidget):
             item.setTextAlignment(2, QtCore.Qt.AlignCenter)
             item.setTextAlignment(5, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
             item.setToolTip(0, str(record.path))
-            self.storage_table.addTopLevelItem(item)
+            items.append(item)
+        self.storage_table.addTopLevelItems(items)
         self.storage_table.setSortingEnabled(True)
         total = sum(record.size_bytes for record in records)
         managed = sum(1 for record in records if record.location == "Managed")
@@ -258,7 +341,6 @@ class HomePage(QtWidgets.QWidget):
             )
             empty.setDisabled(True)
             self.storage_table.addTopLevelItem(empty)
-        self._storage_revision = revision
         self._sync_storage_actions()
 
     def _selected_storage_records(self) -> list[StoredOutput]:

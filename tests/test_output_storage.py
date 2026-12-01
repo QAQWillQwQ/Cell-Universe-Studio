@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -110,12 +112,112 @@ class OutputStorageTests(unittest.TestCase):
             return_value=self.root / "missing_legacy",
         ):
             page = HomePage(lambda _key: None, self.settings)
-            page.refresh_storage()
+            self._show_home(page)
+            self._wait_for_storage(page)
 
         self.assertEqual(page.storage_table.topLevelItemCount(), 1)
         item = page.storage_table.topLevelItem(0)
         self.assertEqual(item.data(0, QtCore.Qt.UserRole), str(destination))
         self.assertIn("1 saved result", page.storage_summary.text())
+        page.deleteLater()
+
+    def _wait_for_storage(self, page):
+        deadline = time.monotonic() + 3
+        while page._storage_scan is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(.002)
+        self.assertIsNone(page._storage_scan)
+
+    def _show_home(self, page):
+        page.resize(900, 600)
+        page.show()
+        self.app.processEvents()  # First paint schedules the refresh.
+        self.app.processEvents()
+
+    def test_hidden_home_defers_scan_and_defers_results_when_user_navigates_away(self):
+        page = HomePage(lambda _key: None, self.settings)
+        entered, release = threading.Event(), threading.Event()
+
+        def scan(*, root):
+            entered.set()
+            release.wait(2)
+            return []
+
+        with patch("celluniverse_napari_app.app.local_app.scan_outputs", side_effect=scan) as worker:
+            page.refresh_storage(force=False)
+            self.app.processEvents()
+            self.assertEqual(worker.call_count, 0)
+            self._show_home(page)
+            try:
+                self.assertTrue(entered.wait(1))
+                page.hide()
+            finally:
+                release.set()
+            self._wait_for_storage(page)
+            self.assertEqual(page.storage_table.topLevelItemCount(), 0)
+            self._show_home(page)
+            self.assertEqual(page.storage_table.topLevelItemCount(), 1)
+            self.assertEqual(worker.call_count, 1)
+        page.close()
+
+    def test_home_scan_keeps_ui_responsive_and_only_shows_latest_folder(self):
+        page = HomePage(lambda _key: None, self.settings)
+        persist_result(self._pending(), self.settings)
+        with patch("celluniverse_napari_app.runtime.output_storage.legacy_output_root",
+                   return_value=self.root / "missing_legacy"), patch(
+                   "celluniverse_napari_app.runtime.output_storage.scan_diagnostic_reports",
+                   return_value=[]):
+            self._show_home(page)
+            self._wait_for_storage(page)
+        page.storage_table.topLevelItem(0).setSelected(True)
+        self.assertTrue(page.delete_selected_output_button.isEnabled())
+        entered, release = threading.Event(), threading.Event()
+        roots = []
+        threads = []
+
+        def scan(*, root):
+            roots.append(root)
+            threads.append(threading.get_ident())
+            if len(roots) == 1:
+                entered.set()
+                release.wait(2)
+                raise OSError("Old folder unavailable")
+            return []
+
+        with patch("celluniverse_napari_app.app.local_app.scan_outputs", side_effect=scan):
+            page.refresh_storage()
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertFalse(release.is_set())
+                page.refresh_storage(force=False)
+                self.assertEqual(len(roots), 1)
+                other = self.root / "another output"
+                os.environ[OUTPUT_ROOT_ENV] = str(other)
+                page.refresh_storage()
+                self.assertEqual(page.storage_table.topLevelItemCount(), 0)
+                self.assertFalse(page.delete_selected_output_button.isEnabled())
+                page.refresh_storage()
+            finally:
+                release.set()
+            self._wait_for_storage(page)
+            page.refresh_storage(force=False)
+            self.assertIsNone(page._storage_scan)
+        self.assertEqual(roots, [self.root / "user_files", other])
+        self.assertNotIn(threading.get_ident(), threads)
+        self.assertEqual(page.storage_path.text(), str(other))
+        self.assertIn("0 saved results", page.storage_summary.text())
+        page.deleteLater()
+
+    def test_home_can_retry_storage_read_error(self):
+        page = HomePage(lambda _key: None, self.settings)
+        with patch("celluniverse_napari_app.app.local_app.scan_outputs",
+                   side_effect=[OSError("Drive unavailable"), []]):
+            self._show_home(page)
+            self._wait_for_storage(page)
+            self.assertIn("Drive unavailable", page.storage_summary.text())
+            page.refresh_storage(force=False)
+            self._wait_for_storage(page)
+        self.assertIn("0 saved results", page.storage_summary.text())
         page.deleteLater()
 
     def test_legacy_csv_and_matching_fine_shape_are_one_deletable_result(self) -> None:

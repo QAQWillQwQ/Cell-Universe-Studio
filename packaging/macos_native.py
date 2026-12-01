@@ -100,7 +100,8 @@ def build_glass_bridge(root: Path, workspace: Path) -> Path:
 
 def build_growing_glass_bridge(root: Path, workspace: Path) -> Path:
     return _build_swift_bridge(root, workspace, "CellGenesisGrowingGlass", (
-        "macos_growing_glass.swift", "macos_link_guide.swift", "macos_floating_glass.swift",
+        "macos_growing_glass.swift", "macos_link_guide.swift",
+        "macos_floating_glass.swift", "macos_floating_metrics.swift",
     ))
 
 

@@ -137,6 +137,49 @@ def create_startup_splash(icon_path: Path | None) -> QtWidgets.QWidget:
     return splash
 
 
+def _present_ready_editor(app, window, splash, design):
+    def show_editor(complete=None):
+        window.show()
+        if complete is not None:
+            QtCore.QTimer.singleShot(0, complete)
+        # Opening the editor triggers its existing Restore / Not now prompt.
+        editor = window._existing_initializer()
+        if editor is not None and editor._initializer_recovery_path().is_file():
+            QtCore.QTimer.singleShot(0, lambda: window.open_page("initializer"))
+
+    if splash is None:
+        show_editor()
+        return
+
+    app.aboutToQuit.connect(splash.abort)
+    if design != "floating":
+        show_editor(splash.complete)
+        return
+
+    # Showing the native editor allocates its window and glass layers. Let the
+    # floating wordmark finish its current cycle before competing for a frame.
+    if not splash.complete():
+        splash.abort()
+        show_editor()
+        return
+    if not splash.awaiting_exit:
+        show_editor()
+        return
+
+    poll = QtCore.QTimer(window)
+
+    def check_exit():
+        # The helper's existing timeout also releases a stalled presentation.
+        if not splash.awaiting_exit:
+            poll.stop()
+            poll.deleteLater()
+            show_editor()
+
+    app.aboutToQuit.connect(poll.stop)
+    poll.timeout.connect(check_exit)
+    poll.start(32)
+
+
 def run_app() -> int:
     workspace_number: int | None = None
     if "--workspace-only" in sys.argv:
@@ -191,23 +234,13 @@ def run_app() -> int:
 
         progress(28, "Preparing the interface")
         install_dialog_glass(app)
-        # Milestones describe real startup work. The decorative wordmark may
-        # finish first and wait; only a displayed main window closes it.
         window = CellUniverseLocalApp(
             workspace_number=workspace_number, startup_progress=progress,
         )
         if workspace_number is not None:
             register_workspace_process(workspace_number)
         progress(97, "Opening Studio")
-        window.show()
-        if splash is not None:
-            QtCore.QTimer.singleShot(0, splash.complete)
-            app.aboutToQuit.connect(splash.abort)
-        # Opening the editor triggers its existing Restore / Not now prompt.
-        # Check the workspace-specific draft only on a real application launch.
-        editor = window._existing_initializer()
-        if editor is not None and editor._initializer_recovery_path().is_file():
-            QtCore.QTimer.singleShot(0, lambda: window.open_page("initializer"))
+        _present_ready_editor(app, window, splash, design)
     except BaseException:
         if splash is not None:
             splash.abort()

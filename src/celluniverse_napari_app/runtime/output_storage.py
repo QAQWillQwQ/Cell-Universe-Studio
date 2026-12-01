@@ -267,9 +267,9 @@ def _stored_output(
     )
 
 
-def scan_outputs(settings: QtCore.QSettings | None = None) -> list[StoredOutput]:
+def scan_outputs(settings: QtCore.QSettings | None = None, *, root: Path | None = None) -> list[StoredOutput]:
     records: list[StoredOutput] = []
-    managed = output_root(settings) / RESULTS_FOLDER_NAME
+    managed = (root if root is not None else output_root(settings)) / RESULTS_FOLDER_NAME
     if managed.is_dir():
         for path in managed.iterdir():
             if path.name.startswith("."):

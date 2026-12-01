@@ -288,3 +288,57 @@ def test_reaper_allows_the_full_selected_animation(design, minimum_wait):
         splash._reap()
         assert child.wait.call_args.kwargs["timeout"] >= minimum_wait
         child.terminate.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome", ["complete", "crash", "timeout", "missing", "quit", "classic", "workspace"])
+def test_ready_editor_and_recovery_follow_the_floating_helper(outcome, tmp_path):
+    from PyQt5 import QtCore, QtWidgets
+    from celluniverse_napari_app.app.bootstrap import _present_ready_editor
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    # A local quit signal exercises shutdown without quitting the test runner.
+    class Lifecycle(QtCore.QObject):
+        aboutToQuit = QtCore.pyqtSignal()
+
+    class Window(QtWidgets.QWidget):
+        def _existing_initializer(self):
+            return SimpleNamespace(_initializer_recovery_path=lambda: tmp_path / "draft")
+
+        def open_page(self, key):
+            events.append((key, self.isVisible()))
+
+    (tmp_path / "draft").touch()
+    events = []
+    window = Window()
+    lifecycle = Lifecycle()
+    child = Mock(stdin=CapturedInput(), returncode=None)
+    child.poll.side_effect = lambda: child.returncode
+    design = "classic" if outcome == "classic" else "floating"
+    with patch.object(module.subprocess, "Popen", return_value=child), \
+         patch.object(module.atexit, "register"), patch.object(module.StartupProcess, "_report"):
+        splash = module.StartupProcess(design=design)
+    if outcome == "missing":
+        splash.process = None
+
+    _present_ready_editor(lifecycle, window, None if outcome == "workspace" else splash, design)
+    if outcome in {"missing", "classic", "workspace"}:
+        assert window.isVisible()
+    else:
+        assert splash.finished and not window.isVisible() and events == []
+        if outcome == "timeout":
+            child.wait.side_effect = module.subprocess.TimeoutExpired("startup", splash._completion_timeout)
+            splash._reap()
+            child.terminate.assert_called_once()
+        elif outcome == "quit":
+            lifecycle.aboutToQuit.emit()
+        else:
+            child.returncode = 0 if outcome == "complete" else 7
+    # Let the real GUI timer deliver the exit and the deferred recovery action.
+    loop = QtCore.QEventLoop()
+    QtCore.QTimer.singleShot(100, loop.quit)
+    loop.exec_()
+    if outcome == "quit":
+        assert not window.isVisible() and events == []
+    else:
+        assert window.isVisible() and events == [("initializer", True)]
+    window.close()

@@ -134,12 +134,13 @@ class StartupSplash(QtWidgets.QWidget):
             except (OSError, ValueError, KeyError, TypeError) as error:
                 self.asset_error = f"Clear glass artwork unavailable: {error}; using minimal presentation"
                 self.style = "minimal"
-        self._liquid = QtGui.QImage(ART_SIZE, QtGui.QImage.Format_ARGB32_Premultiplied)
-        self._row_liquid = QtGui.QImage(ART_SIZE, QtGui.QImage.Format_ARGB32_Premultiplied)
-        self._shine = QtGui.QImage(ART_SIZE, QtGui.QImage.Format_ARGB32_Premultiplied)
-        rng = random.Random(43)
-        self._bubbles = [(rng.uniform(20, 1660), rng.random(), rng.uniform(1.4, 3.4),
-                          rng.uniform(10, 20)) for _ in range(110)]
+        if self.style != "minimal":
+            self._liquid = QtGui.QImage(ART_SIZE, QtGui.QImage.Format_ARGB32_Premultiplied)
+            self._row_liquid = QtGui.QImage(ART_SIZE, QtGui.QImage.Format_ARGB32_Premultiplied)
+            self._shine = QtGui.QImage(ART_SIZE, QtGui.QImage.Format_ARGB32_Premultiplied)
+            rng = random.Random(43)
+            self._bubbles = [(rng.uniform(20, 1660), rng.random(), rng.uniform(1.4, 3.4),
+                              rng.uniform(10, 20)) for _ in range(110)]
         self.setWindowTitle(TITLE)
         self.setAccessibleName(TITLE + " startup")
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground)

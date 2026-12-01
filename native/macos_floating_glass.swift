@@ -4,36 +4,61 @@ import AppKit
 import SwiftUI
 import WebKit
 import ObjectiveC
+import QuartzCore
 
 // The bundled authoring tool emits absolute SVG M/L/C/Z commands. The very
 // same paths (including counters and disconnected dots) are painted by CSS.
 private func readGlyph(_ record: [String: Any]) -> CGPath? {
     guard let d = record["d"] as? String, let box = record["bounds"] as? [Double],
           box.count == 4, box[2] > 0, box[3] > 0 else { return nil }
-    let scanner = Scanner(string: d)
-    scanner.locale = Locale(identifier: "en_US_POSIX")
-    scanner.charactersToBeSkipped = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ","))
-    var path = Path()
+    // Read the generated ASCII path directly. Double handles decimal conversion
+    // without consulting the user locale for each coordinate.
+    let bytes = Array(d.utf8) + [0]
+    let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+    var i = 0
+    func skipSeparators() {
+        while bytes[i] == UInt8(ascii: ",") || (bytes[i] > 0 && bytes[i] <= 32) { i += 1 }
+    }
+    func skipSign() {
+        if bytes[i] == UInt8(ascii: "+") || bytes[i] == UInt8(ascii: "-") { i += 1 }
+    }
+    func number() -> Double? {
+        skipSeparators()
+        let start = i
+        skipSign()
+        while digits.contains(bytes[i]) || bytes[i] == UInt8(ascii: ".") { i += 1 }
+        if bytes[i] == UInt8(ascii: "E") || bytes[i] == UInt8(ascii: "e") {
+            i += 1
+            skipSign()
+            while digits.contains(bytes[i]) { i += 1 }
+        }
+        guard let n = Double(String(decoding: bytes[start..<i], as: UTF8.self)), n.isFinite else { return nil }
+        return n
+    }
     func point() -> CGPoint? {
-        guard let x = scanner.scanDouble(), let y = scanner.scanDouble(),
-              x.isFinite, y.isFinite else { return nil }
+        guard let x = number(), let y = number() else { return nil }
         return CGPoint(x: x, y: y)
     }
-    while !scanner.isAtEnd {
-        switch scanner.scanCharacter() {
-        case "M":
+    var path = Path()
+    while true {
+        skipSeparators()
+        let cmd = bytes[i]
+        if i == bytes.count - 1 { break }
+        i += 1
+        switch cmd {
+        case UInt8(ascii: "M"):
             guard let p = point() else { return nil }
             path.move(to: p)
-        case "L":
+        case UInt8(ascii: "L"):
             guard let p = point() else { return nil }
             path.addLine(to: p)
-        case "Q":
+        case UInt8(ascii: "Q"):
             guard let c = point(), let p = point() else { return nil }
             path.addQuadCurve(to: p, control: c)
-        case "C":
+        case UInt8(ascii: "C"):
             guard let c1 = point(), let c2 = point(), let p = point() else { return nil }
             path.addCurve(to: p, control1: c1, control2: c2)
-        case "Z":
+        case UInt8(ascii: "Z"):
             path.closeSubpath()
         default:
             return nil
@@ -44,15 +69,73 @@ private func readGlyph(_ record: [String: Any]) -> CGPath? {
     return path.normalized(eoFill: true).applying(local).cgPath
 }
 
+// Only cache vector geometry. SwiftUI still samples the live backdrop at each
+// new screen position when the desktop or a moving letter changes.
+private struct GlyphGeometry {
+    let linear: CGAffineTransform
+    let bounds: CGRect
+    let local: Path
+
+    init(outline: Path, linear: CGAffineTransform) {
+        self.linear = linear
+        let path = outline.applying(linear)
+        bounds = path.boundingRect
+        local = path.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+    }
+}
+
 private struct MovingGlyph: Identifiable {
     let id: Int
-    let outline: CGPath
-    let transform: CGAffineTransform
+    let geometry: GlyphGeometry
+    let center: CGPoint
     let opacity: Double
 }
 
 private final class FloatingModel: ObservableObject {
-    @Published var letters: [MovingGlyph] = []
+    @Published private(set) var letters: [MovingGlyph] = []
+    private var outlines: [Path] = []
+    private var lastPoses: [Double] = []
+    private var lastScale = CGSize.zero
+
+    func setOutlines(_ paths: [CGPath]) {
+        outlines = paths.map { Path($0) }
+        lastPoses.removeAll()
+    }
+
+    func submit(_ poses: [Double], sx: Double, sy: Double) -> Bool {
+        // Each WebKit pose contains x, y, ink width, ink height, the four
+        // linear matrix coefficients, opacity and blur, in that order.
+        guard !outlines.isEmpty, poses.count == outlines.count * 10 else { return false }
+        let scale = CGSize(width: sx, height: sy)
+        if scale == lastScale && poses == lastPoses { return true }
+
+        let reusable = !lastPoses.isEmpty && letters.count == outlines.count
+        var result: [MovingGlyph] = []
+        result.reserveCapacity(outlines.count)
+        for i in outlines.indices {
+            let k = i * 10
+            let w = poses[k + 2], h = poses[k + 3]
+            let linear = CGAffineTransform(a: poses[k + 4] * w * sx, b: poses[k + 5] * w * sy,
+                                           c: poses[k + 6] * h * sx, d: poses[k + 7] * h * sy,
+                                           tx: 0, ty: 0)
+            let geometry: GlyphGeometry
+            if reusable && letters[i].geometry.linear == linear {
+                geometry = letters[i].geometry
+            } else {
+                geometry = GlyphGeometry(outline: outlines[i], linear: linear)
+            }
+            let center = CGPoint(x: poses[k] * sx + geometry.bounds.midX,
+                                 y: poses[k + 1] * sy + geometry.bounds.midY)
+            // Soften the moving lens with the CSS blur amount while keeping
+            // the background refraction live.
+            let opacity = poses[k + 8] / (1 + max(0, poses[k + 9]) / 6)
+            result.append(MovingGlyph(id: i, geometry: geometry, center: center, opacity: opacity))
+        }
+        lastScale = scale
+        lastPoses = poses
+        letters = result
+        return true
+    }
 }
 
 private struct GlassOutline: Shape {
@@ -66,17 +149,12 @@ private struct FloatingGlassContent: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(model.letters) { letter in
-                // Transform the *shape* in desktop coordinates before applying
-                // glass. Moving a rasterized, previously refracted layer would
-                // drag yesterday's background along with the letter.
-                let path = Path(letter.outline).applying(letter.transform)
-                let box = path.boundingRect
+                let geometry = letter.geometry
                 Color.clear
-                    .frame(width: box.width, height: box.height)
-                    .glassEffect(.clear.tint(.cyan.opacity(0.10)),
-                                 in: GlassOutline(path: path.offsetBy(dx: -box.minX, dy: -box.minY)))
+                    .frame(width: geometry.bounds.width, height: geometry.bounds.height)
+                    .glassEffect(.clear.tint(.cyan.opacity(0.10)), in: GlassOutline(path: geometry.local))
                     .opacity(letter.opacity)
-                    .position(x: box.midX, y: box.midY)
+                    .position(letter.center)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -100,7 +178,8 @@ private final class ClearWebView: WKWebView {
     private let web: ClearWebView
     private let glass: FloatingHostingView
     private let model = FloatingModel()
-    private var outlines: [CGPath] = []
+    private let frameMetrics = FloatingFrameMetrics()
+    private var displayHz = 0
     private var lastHover: Bool?
     private(set) var status: Int32 = 1
     private(set) var seconds: Double = -1
@@ -141,6 +220,7 @@ private final class ClearWebView: WKWebView {
     required init?(coder: NSCoder) { fatalError("FloatingScene is constructed from a local page") }
 
     func detach() {
+        frameMetrics.finish(displayHz: window?.screen?.maximumFramesPerSecond ?? displayHz)
         web.configuration.userContentController.removeScriptMessageHandler(forName: "floatingGlass")
         web.navigationDelegate = nil
         web.stopLoading()
@@ -155,37 +235,23 @@ private final class ClearWebView: WKWebView {
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
+        let arrivalSeconds = CACurrentMediaTime()
         guard message.frameInfo.isMainFrame,
               let frame = message.body as? [String: Any],
               let width = frame["width"] as? Double, width > 0,
               let height = frame["height"] as? Double, height > 0,
               let time = frame["time"] as? Double, time.isFinite,
-              let letters = frame["letters"] as? [[String: Any]], !letters.isEmpty else { return }
+              let timestamp = frame["timestamp"] as? Double, timestamp.isFinite,
+              let poses = frame["poses"] as? [Double] else { return }
         if let glyphs = frame["glyphs"] as? [[String: Any]] {
-            outlines = glyphs.compactMap(readGlyph)
+            model.setOutlines(glyphs.compactMap(readGlyph))
         }
-        guard outlines.count == letters.count else {
+        guard model.submit(poses, sx: bounds.width / width, sy: bounds.height / height) else {
             status = -1
             return
         }
-        let sx = bounds.width / width, sy = bounds.height / height
-        var result: [MovingGlyph] = []
-        result.reserveCapacity(letters.count)
-        for (i, item) in letters.enumerated() {
-            guard let w = item["inkWidth"] as? Double, let h = item["inkHeight"] as? Double,
-                  let x = item["x"] as? Double, let y = item["y"] as? Double,
-                  let a = item["a"] as? Double, let b = item["b"] as? Double,
-                  let c = item["c"] as? Double, let d = item["d"] as? Double,
-                  let opacity = item["opacity"] as? Double else { return }
-            let m = CGAffineTransform(a: a * w * sx, b: b * w * sy,
-                                      c: c * h * sx, d: d * h * sy, tx: x * sx, ty: y * sy)
-            // CSS blurs the moving outlines. Soften the lens at those same
-            // instants without applying an image filter that flattens it.
-            let blur = max(0, item["blur"] as? Double ?? 0)
-            let glassOpacity = opacity / (1 + blur / 6)
-            result.append(MovingGlyph(id: i, outline: outlines[i], transform: m, opacity: glassOpacity))
-        }
-        model.letters = result
+        if displayHz == 0 { displayHz = window?.screen?.maximumFramesPerSecond ?? 0 }
+        frameMetrics.record(pageSeconds: timestamp, arrivalSeconds: arrivalSeconds)
         seconds = time
         status = 2
         if let window {

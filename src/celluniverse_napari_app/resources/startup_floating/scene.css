@@ -540,3 +540,18 @@ html.desktop-hover .uiverse-title-pattern .main-title .letter {
 :is(.uiverse-title-pattern:hover, html.desktop-hover .uiverse-title-pattern) .main-title .halo-far {
   stroke: rgba(0, 255, 217, .6); filter: blur(20px);
 }
+
+/* A decoded atlas supplies only the stationary neon bloom. The SVG ink and
+   jitter layers continue to animate over the moving native glass. */
+.glows-ready .letter::before {
+  content: "";
+  position: absolute;
+  inset: -47px;
+  background: var(--glow-atlas) var(--glow-normal) / var(--glow-atlas-size) no-repeat;
+  pointer-events: none;
+}
+:is(.uiverse-title-pattern:hover, html.desktop-hover .uiverse-title-pattern) .glows-ready .main-title .letter::before {
+  inset: -62px;
+  background-position: var(--glow-hover);
+}
+.glows-ready .letter :is(.halo-near, .halo-mid, .halo-far) { display: none; }

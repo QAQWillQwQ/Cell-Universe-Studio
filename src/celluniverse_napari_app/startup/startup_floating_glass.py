@@ -121,11 +121,11 @@ class StartupSplash(GlassSplash):
 
     def _register_time(self, value):
         if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0:
+            if self._scene_seconds < 0:
+                _diagnostic("floating_scene_started", material="macOS glass" if self._native else "web")
             if value > self._scene_seconds:
                 self._last_advance = time.monotonic()
             self._scene_seconds = value
-            if not self.visual_progress:
-                _diagnostic("floating_scene_started", material="macOS glass" if self._native else "web")
             self.visual_progress = min(100., value * 100. / CYCLE_SECONDS)
         self._web_query_pending = False
 
@@ -138,13 +138,7 @@ class StartupSplash(GlassSplash):
         if hovered != self._hover:
             self._hover = hovered
             change = "document.documentElement.classList.toggle('desktop-hover', " + str(hovered).lower() + ");"
-        script = change + """
-            (() => {
-                const first = document.querySelector('.letter');
-                const clock = first && first.getAnimations().find(a => a.animationName === 'neonFlicker');
-                return clock ? clock.currentTime / 1000 : -1;
-            })()
-        """
+        script = change + "typeof window.floatingSceneSeconds === 'function' ? window.floatingSceneSeconds() : -1;"
         self._web.page().runJavaScript(script, self._register_time)
 
     def complete(self):
