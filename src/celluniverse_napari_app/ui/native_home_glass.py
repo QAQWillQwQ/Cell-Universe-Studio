@@ -30,6 +30,8 @@ def _library(path):
     lib = ctypes.CDLL(str(path))
     lib.CGSInstallHomeGlass.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, _OPEN_PAGE]
     lib.CGSInstallHomeGlass.restype = ctypes.c_int32
+    lib.CGSHomePalette.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+    lib.CGSHomePalette.restype = None
     lib.CGSHomeFocus.argtypes = [ctypes.c_void_p, ctypes.c_int32]
     lib.CGSHomeFocus.restype = None
     lib.CGSHomeFocusIndex.argtypes = [ctypes.c_void_p]
@@ -92,3 +94,8 @@ def remove(widget):
     if binding is not None:
         binding[0].CGSRemoveHomeGlass(binding[1])
         widget._home_glass = None
+
+def set_palette(widget, violet):
+    binding = getattr(widget, "_home_glass", None)
+    if binding is not None:
+        binding[0].CGSHomePalette(binding[1], int(violet))

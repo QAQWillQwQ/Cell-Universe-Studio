@@ -73,6 +73,7 @@ private struct HomeWordmark {
 }
 
 @MainActor private final class HomeInteraction: ObservableObject {
+    @Published var violet = true
     private(set) var pointer: CGPoint?
     @Published var pressed: Int?
     @Published var keyboard: Int?
@@ -191,6 +192,25 @@ private struct HomePlate: View {
     }
 }
 
+private struct HomeAurora: View {
+    let size: CGSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0/30, paused: reduceMotion)) { tick in
+            let phase = reduceMotion ? 0 : tick.date.timeIntervalSinceReferenceDate * 2 * Double.pi / 24
+            RadialGradient(colors: [
+                Color(red: 0.49, green: 0.88, blue: 0.32),
+                Color(red: 0.12, green: 0.58, blue: 0.32),
+                Color(red: 0.15, green: 0.31, blue: 0.26),
+                Color(red: 0.25, green: 0.09, blue: 0.40),
+                Color(red: 0.12, green: 0.04, blue: 0.23)
+            ], center: UnitPoint(x: 0.76 + 0.19*cos(phase), y: 0.57 + 0.29*sin(phase)),
+               startRadius: 0, endRadius: hypot(size.width, size.height)*0.74)
+        }
+    }
+}
+
 @available(macOS 26.0, *)
 private struct LayeredHome: View {
     @ObservedObject var input: HomeInteraction
@@ -225,12 +245,16 @@ private struct LayeredHome: View {
                 let side = min(layout.board.width, layout.board.height)
                 let hovered = input.pointer.flatMap { layout.page(at: $0) }
                 ZStack(alignment: .topLeading) {
+                    if input.violet {
+                        HomeAurora(size: layout.board.size)
+                    } else {
                     RadialGradient(stops: [
                         .init(color: Color(red: 1, green: 0.54, blue: 0.80), location: 0),
                         .init(color: Color(red: 0.61, green: 0.72, blue: 0.93), location: 0.30),
                         .init(color: Color(red: 0.00, green: 1, blue: 0.93), location: 0.60),
                         .init(color: Color(red: 0.38, green: 0.76, blue: 1), location: 1)
                     ], center: UnitPoint(x: 1, y: 1.07), startRadius: 0, endRadius: hypot(layout.board.width, layout.board.height*1.07))
+                    }
                     ForEach(input.pages.indices, id: \.self) { i in
                         let plate = layout.plate(i)
                         HomePlate(page: input.pages[i], boardSize: side, width: plate.width, height: plate.height,
@@ -413,5 +437,14 @@ public func CGSRemoveHomeGlass(_ handle: UnsafeMutableRawPointer?) {
         let host = Unmanaged<AnyObject>.fromOpaque(handle).takeUnretainedValue()
         (objc_getAssociatedObject(host, &homeKey) as? HomeHosting)?.removeFromSuperview()
         objc_setAssociatedObject(host, &homeKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+}
+@_cdecl("CGSHomePalette")
+public func CGSHomePalette(_ handle: UnsafeMutableRawPointer?, _ violet: Int32) {
+    guard Thread.isMainThread, let handle else { return }
+    guard #available(macOS 26.0, *) else { return }
+    MainActor.assumeIsolated {
+        let host = Unmanaged<AnyObject>.fromOpaque(handle).takeUnretainedValue()
+        (objc_getAssociatedObject(host, &homeKey) as? HomeHosting)?.input.violet = violet != 0
     }
 }

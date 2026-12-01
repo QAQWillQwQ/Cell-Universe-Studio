@@ -92,6 +92,7 @@ class HomePage(QtWidgets.QWidget):
         self._views = QtWidgets.QStackedLayout(self)
         self._views.setContentsMargins(0, 0, 0, 0)
         self.layered_card = None
+        self.home_palette = self.settings.value("appearance/home_palette", "violet")
         scroll = QtWidgets.QScrollArea()
         scroll.setObjectName("HomeScrollArea")
         scroll.setWidgetResizable(True)
@@ -179,6 +180,7 @@ class HomePage(QtWidgets.QWidget):
             from ..ui.layered_home import LayeredHomeCard
 
             self.layered_card = LayeredHomeCard(self._open_page)
+            self.layered_card.set_home_palette(self.home_palette != "original")
             self._views.addWidget(self.layered_card)
         self._views.setCurrentWidget(self.layered_card)
 
@@ -210,6 +212,23 @@ class HomePage(QtWidgets.QWidget):
             group.addAction(action)
             action.setChecked(choice == self.home_layout)
         group.triggered.connect(lambda action: self.set_home_layout(action.data()))
+
+        colors = settings_menu.addMenu("Home colors")
+        palettes = QtWidgets.QActionGroup(colors)
+        for key, name in (("violet", "Deep purple & green"), ("original", "Original aqua")):
+            action = colors.addAction(name.replace("&", "&&"))
+            action.setCheckable(True)
+            action.setData(key)
+            palettes.addAction(action)
+            action.setChecked(key == self.home_palette)
+        palettes.triggered.connect(lambda action: self.set_home_palette(action.data()))
+
+    def set_home_palette(self, key):
+        self.home_palette = key
+        self.settings.setValue("appearance/home_palette", key)
+        self.settings.sync()
+        if self.layered_card is not None:
+            self.layered_card.set_home_palette(key == "violet")
 
     def _storage_panel(self) -> QtWidgets.QWidget:
         panel = QtWidgets.QFrame()

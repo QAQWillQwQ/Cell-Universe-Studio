@@ -2,6 +2,8 @@
 
 from functools import lru_cache
 import json
+import math
+import time
 
 from PyQt5 import QtCore, QtGui, QtSvg, QtWidgets, sip
 
@@ -120,6 +122,10 @@ class _PageButton(QtWidgets.QAbstractButton):
 class LayeredHomeCard(QtWidgets.QWidget):
     def __init__(self, open_page, parent=None):
         super().__init__(parent)
+        self.violet = True
+        self._flow = QtCore.QTimer(self)
+        self._flow.setInterval(33)
+        self._flow.timeout.connect(self.update)
         self.open_page = open_page
         self.setObjectName("LayeredHomeCard")
         self.setAccessibleName("Cell Universe Studio")
@@ -183,9 +189,20 @@ class LayeredHomeCard(QtWidgets.QWidget):
                 self._native = False
             elif not self._native and glass_effects_enabled():
                 self._native = native_home_glass.install(self, PAGES, self.open_page)
+        self.set_home_palette(self.violet)
         self.setFocusPolicy(QtCore.Qt.TabFocus if self._native else QtCore.Qt.NoFocus)
         for button in self.buttons:
             button.setVisible(not self._native)
+        self.update()
+
+    def set_home_palette(self, violet):
+        self.violet = violet
+        if self._native:
+            native_home_glass.set_palette(self, violet)
+        if violet and not self._native and self.isVisible() and fancy_effects_enabled():
+            self._flow.start()
+        else:
+            self._flow.stop()
         self.update()
 
     def showEvent(self, event):
@@ -230,6 +247,7 @@ class LayeredHomeCard(QtWidgets.QWidget):
         super().keyPressEvent(event)
 
     def hideEvent(self, event):
+        self._flow.stop()
         self._retry_native.stop()
         if self._native:
             native_home_glass.remove(self)
@@ -350,8 +368,15 @@ class LayeredHomeCard(QtWidgets.QWidget):
         p.translate(rect.topLeft())
         p.scale(rect.width() / _BOARD, rect.height() / _BOARD)
         p.setClipPath(self._border)
-        field = QtGui.QRadialGradient(600, 642, 900)
-        for stop, color in [(0., "#ff89cc"), (.30, "#9cb8ec"), (.60, "#00ffee"), (1., "#62c2fe")]:
+        if self.violet:
+            phase = time.monotonic() * math.tau / 24 if self._flow.isActive() else 0
+            field = QtGui.QRadialGradient(600*(.76+.19*math.cos(phase)), 600*(.57+.29*math.sin(phase)), 630)
+            stops = enumerate(("#7de052", "#1f9452", "#264f42", "#401766", "#1f0a3b"))
+            stops = [(i/4, color) for i, color in stops]
+        else:
+            field = QtGui.QRadialGradient(600, 642, 900)
+            stops = [(0., "#ff89cc"), (.30, "#9cb8ec"), (.60, "#00ffee"), (1., "#62c2fe")]
+        for stop, color in stops:
             field.setColorAt(stop, QtGui.QColor(color))
         p.fillPath(self._border, field)
         for i, fraction in enumerate(_FRACTIONS):
