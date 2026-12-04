@@ -840,6 +840,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.source_tabs.setCurrentIndex(0)
         self._append_log(f"{config['dataset']}: keep CSV through frame {config['start']}; compute frames {config['start'] + 1}-{config['end']}. TIFF: {config['input_dir']}")
         self._start_assisted(config)
+        if config.get('input_notice'):
+            self._append_log(config['input_notice'])
+            self._show_alert({'title': 'TIFF sequence ends early', 'message': config['input_notice']})
 
     def _algorithm_busy_changed(self, busy):
         self.source_tabs.setTabEnabled(1, not busy)

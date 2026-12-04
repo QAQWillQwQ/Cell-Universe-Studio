@@ -33,7 +33,10 @@ class ContinuationInputTests(unittest.TestCase):
 
     def images(self, name, frames):
         folder = self.root/'Pavac/Pos0'/name; folder.mkdir()
-        for f in frames: (folder/f't{f:03}.tif').touch()
+        import numpy as np
+        import tifffile
+        for f in frames:
+            tifffile.imwrite(folder/f't{f:03}.tif', np.zeros((2, 3, 4), np.uint8), photometric='minisblack')
         return folder
 
     def resolve(self, **kwargs):
@@ -71,6 +74,20 @@ class ContinuationInputTests(unittest.TestCase):
     def test_missing_future_frame_blocks_start(self):
         (self.clean/'t031.tif').unlink()
         with self.assertRaisesRegex(ValueError, 'TIFF frames are missing: 31'):
+            self.resolve(folder=self.clean)
+
+    def test_truncated_tail_limits_run_and_records_reason(self):
+        path = self.clean/'t036.tif'
+        path.write_bytes(path.read_bytes()[:40])
+        config = self.resolve(folder=self.clean)[2]
+        self.assertEqual(config['end'], 35)
+        self.assertIn('t036.tif', config['input_notice'])
+
+    def test_does_not_bridge_an_unreadable_interior_frame(self):
+        (self.clean/'t033.tif').write_bytes(b'broken')
+        self.assertEqual(self.resolve(folder=self.clean)[2]['end'], 32)
+        (self.clean/'t031.tif').write_bytes(b'broken')
+        with self.assertRaisesRegex(ValueError, 't031.tif'):
             self.resolve(folder=self.clean)
 
     def test_finished_sequence_does_not_start_empty_run(self):

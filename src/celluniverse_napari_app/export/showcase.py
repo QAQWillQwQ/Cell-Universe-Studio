@@ -80,6 +80,11 @@ def observation_graph(cells_by_frame, rows_by_frame=None):
 class LineagePlot:
     def __init__(self, cells_by_frame, rows_by_frame=None):
         self.observations, self.edges = observation_graph(cells_by_frame, rows_by_frame)
+        # Keep a family's first saved color stable across all its descendants and frames.
+        self.family_colors = {}
+        for cell in self.observations.values():
+            if cell.lineage_root_id and cell.lineage_color_rgb is not None:
+                self.family_colors.setdefault(cell.lineage_root_id, cell_color(cell))
         children, incoming = defaultdict(list), set()
         for parent, child in self.edges:
             children[parent].append(child)
@@ -117,6 +122,11 @@ class LineagePlot:
         self.first, self.last = frames[0], frames[-1]
         self._bounds = {}
 
+    def family_color(self, cell):
+        if cell.lineage_root_id in self.family_colors:
+            return self.family_colors[cell.lineage_root_id]
+        return cell_color(cell)
+
     def bounds(self, scale):
         """One stable view of all annotated geometry, including future frames."""
         key = tuple(scale)
@@ -129,51 +139,60 @@ class LineagePlot:
         return self._bounds[key]
 
     def render(self, frame, width, height):
-        canvas = np.full((height, width, 3), (23, 20, 19), np.uint8)
-        unit = width / 900
-        left, right, top, bottom = int(55 * unit), width - int(25 * unit), int(25 * unit), height - int(65 * unit)
+        cache_key = (frame, width, height)
+        if getattr(self, "_render_key", None) == cache_key:
+            return self._rendered
+        canvas = np.full((height, width, 3), 7, np.uint8)
+        unit = width / 760
+        center = (width // 2, round(height * .49))
+        outer = min(width * .44, height * .42)
+        first, span = self.first, max(1, self.last - self.first)
+        def time_fraction(f):
+            return .06 + .94 * (f - first) / span
+        # Original showcase framing: open up sparse early frames while keeping every active tip in view.
+        zoom = max(1., min(18., .66 / time_fraction(frame)))
+        def radius(f):
+            return outer * time_fraction(f) * zoom
         def point(key):
-            x = left + (right - left) * (self.lanes[key] + .5) / (self.lane_count + .5)
-            y = top + (bottom - top) * (key[0] - self.first) / max(1, self.last - self.first)
-            return round(x), round(y)
-        for f in sorted({self.first, self.last, frame}):
-            y = round(top + (bottom - top) * (f - self.first) / max(1, self.last - self.first))
-            cv2.line(canvas, (left, y), (right, y), (49, 45, 43), 1)
-            cv2.putText(canvas, str(f), (int(10 * unit), y + int(5 * unit)),
-                        cv2.FONT_HERSHEY_SIMPLEX, .5 * unit, (160, 164, 172), max(1, round(unit)), cv2.LINE_AA)
+            theta = -math.pi / 2 + 2 * math.pi * (self.lanes[key] + .5) / self.lane_count
+            r = radius(key[0])
+            return (round(center[0] + r * math.cos(theta)), round(center[1] + r * math.sin(theta)))
+        for tick in sorted({first, frame, self.last, *range(first, self.last + 1, max(1, span // 12))}):
+            if radius(tick) > outer + .5:
+                continue
+            color = 51 if tick == frame else 22
+            cv2.circle(canvas, center, round(radius(tick)), (color,) * 3, 1, cv2.LINE_AA)
         for parent, child in self.edges:
             if child[0] > frame:
                 continue
-            color = cell_color(self.observations[child])
-            a, b = np.asarray(point(parent)), np.asarray(point(child))
-            thickness = max(1, round(1.7 * unit))
-            if child in self.candidates:
-                steps = max(2, math.ceil(np.linalg.norm(b - a) / max(2, 3 * unit)))
-                for index in range(0, steps, 2):
-                    start = tuple(np.round(a + (b - a) * index / steps).astype(int))
-                    end = tuple(np.round(a + (b - a) * (index + 1) / steps).astype(int))
-                    cv2.line(canvas, start, end, color, thickness, cv2.LINE_AA)
+            a, b = point(parent), point(child)
+            color = self.family_color(self.observations[child])
+            if child in self.candidates and math.dist(a, b) > 4:
+                # Long proposed branches are dashed. Short continuations retain their family color.
+                n = math.ceil(math.dist(a, b) / max(3, 4 * unit))
+                for i in range(0, n, 2):
+                    def along(j):
+                        return tuple(round(x + (y - x) * j / n) for x, y in zip(a, b))
+                    cv2.line(canvas, along(i), along(i + 1), color, 1, cv2.LINE_AA)
             else:
-                cv2.line(canvas, tuple(a), tuple(b), color, thickness, cv2.LINE_AA)
-        for key, cell in self.observations.items():
-            if key[0] == frame and key in self.lanes:
-                cv2.circle(canvas, point(key), max(2, round(3 * unit)), cell_color(cell), -1, cv2.LINE_AA)
-        standalone = sorted(k for k in self.unlinked if k[0] == frame)
-        if standalone:
-            y = height - int(38 * unit)
-            cv2.putText(canvas, f"Unlinked: {len(standalone)}", (left, y),
-                        cv2.FONT_HERSHEY_SIMPLEX, .42 * unit, (160, 164, 172), max(1, round(unit)), cv2.LINE_AA)
-            start = left + int(130 * unit)
-            for index, key in enumerate(standalone):
-                x = round(start + (right - start) * (index + .5) / len(standalone))
-                cv2.circle(canvas, (x, y - int(4 * unit)), max(2, round(2 * unit)),
-                           cell_color(self.observations[key]), -1, cv2.LINE_AA)
+                cv2.line(canvas, a, b, color, max(1, round(unit)), cv2.LINE_AA)
+        active = [key for key in self.observations if key[0] == frame]
+        for key in active:
+            if key in self.lanes:
+                cv2.circle(canvas, point(key), max(1, round(2.5 * unit)),
+                           self.family_color(self.observations[key]), -1, cv2.LINE_AA)
+        def label(value, x, y):
+            cv2.putText(canvas, value, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
+                        max(.24, .48 * unit), (211, 216, 219), max(1, round(unit)), cv2.LINE_AA)
+        label(f"Live cells  {len(active)}", round(width * .75), max(10, round(19 * unit)))
+        unlinked = sum(k in self.unlinked for k in active)
+        y = height - max(4, round(8 * unit))
         if self.candidates:
-            cv2.putText(canvas, "Dashed = saved candidate, review required", (left, height - int(12 * unit)),
-                        cv2.FONT_HERSHEY_SIMPLEX, .42 * unit, (160, 164, 172), max(1, round(unit)), cv2.LINE_AA)
-        if not self.edges:
-            cv2.putText(canvas, "No temporal links in this CSV", (left, height // 2),
-                        cv2.FONT_HERSHEY_SIMPLEX, .65 * unit, (180, 185, 195), max(1, round(unit)), cv2.LINE_AA)
+            label("Saved candidates - needs review", round(width * .025), y)
+            y -= max(11, round(19 * unit))
+        if unlinked:
+            label(f"Unlinked observations  {unlinked}", round(width * .025), y)
+        self._render_key, self._rendered = cache_key, canvas
         return canvas
 
 
@@ -201,7 +220,7 @@ class FrameProjection:
     def volume(self, stack, limits):
         low, high = limits
         gray = np.clip((stack.astype(np.float32) - low) / max(1., high - low), 0, 1)
-        gray = (gray ** .65 * 255).astype(np.uint8)
+        gray = (gray ** .80 * 255).astype(np.uint8)
         width, height = self.size
         output = np.zeros((height, width), np.uint8)
         matrix = np.empty((2, 3), float)
@@ -214,65 +233,91 @@ class FrameProjection:
         return output
 
 
-def draw_cells(base, cells, projection, scale_zyx, *, filled=False):
-    canvas = base.copy()
-    unit = canvas.shape[1] / 900
-    for cell in cells:
-        color = cell_color(cell)
-        rings = make_cell_rings(cell, segments=96, rings_per_axis=1, layer_scale_zyx=scale_zyx)
-        outlines = [np.round(projection.points(r[:, ::-1])).astype(np.int32) for r in rings]
-        if filled:
-            hull = cv2.convexHull(np.concatenate(outlines))
-            overlay = canvas.copy()
-            cv2.fillConvexPoly(overlay, hull, color, cv2.LINE_AA)
-            canvas = cv2.addWeighted(canvas, .84, overlay, .16, 0)
-        for outline in outlines:
-            cv2.polylines(canvas, [outline], True, color, max(1, round(unit)), cv2.LINE_AA)
-        x, y = np.round(projection.points([[cell.x, cell.y, cell.z]])[0]).astype(int)
-        cv2.circle(canvas, (x, y), max(2, round(3.5 * unit)), color, -1, cv2.LINE_AA)
-        cv2.circle(canvas, (x, y), max(2, round(3.5 * unit)), (230, 235, 240), max(1, round(unit)), cv2.LINE_AA)
-    return canvas
+def showcase_rectangles(width, height):
+    """Scaled geometry from the original 16:9 embryo showcase."""
+    unit = width / 1920
+    margin, gap = round(24 * unit), round(18 * unit)
+    inner_w, inner_h = width - 2 * margin - gap, height - 2 * margin
+    left = round(inner_w * .41)
+    top = round(inner_h * .30)
+    small = (left - gap) // 2
+    return {
+        "real": (margin, margin, small, top),
+        "synth": (margin + small + gap, margin, left - small - gap, top),
+        "tree": (margin, margin + top + gap, left, inner_h - top - gap),
+        "review": (margin + left + gap, margin, inner_w - left, inner_h),
+    }
 
 
 def compose_frame(stack, cells, tree, frame, frames, scale, width, height, phase, rotate, needs_review, dataset, limits):
     unit = width / 1920
-    margin, gap = round(28 * unit), round(16 * unit)
-    header, footer, caption = round(80 * unit), round(38 * unit), round(40 * unit)
-    pw = (width - 2 * margin - gap) // 2
-    ph = (height - header - footer - gap) // 2
-    size = (pw, ph - caption)
+    rects = showcase_rectangles(width, height)
+    caption = max(12, round(32 * unit))
+    pad = max(2, round(7 * unit))
+    rw, rh = rects["review"][2:]
+    size = (rw - 2 * pad, rh - caption - 2 * pad)
     yaw = math.radians(-12 + 24 * phase) if rotate else 0.
     pitch = math.radians(16) if rotate else 0.
     projection = FrameProjection(stack.shape, scale, size, yaw, pitch, tree.bounds(scale))
-    raw = projection.volume(stack, limits)
-    raw_rgb = cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
-    color_raw = cv2.applyColorMap(raw, cv2.COLORMAP_VIRIDIS)
-    color_raw[raw == 0] = 0
-    geometry = draw_cells(np.full_like(raw_rgb, (23, 20, 19)), cells, projection, scale, filled=True)
-    overlay = draw_cells(color_raw, cells, projection, scale)
-    panels = (raw_rgb, geometry, overlay, tree.render(frame, *size))
-    titles = ("01   ORIGINAL TIFF  /  3D projection", "02   GT ELLIPSOIDS  /  family colors",
-              "03   IMAGE + GT  /  alignment review", "04   LINEAGE  /  saved connections")
-    canvas = np.full((height, width, 3), (16, 13, 12), np.uint8)
-    def text(value, xy, size=.7, color=(220, 225, 235), bold=False):
-        cv2.putText(canvas, value, xy, cv2.FONT_HERSHEY_SIMPLEX, size * unit,
-                    color, max(1, round(unit * (2 if bold else 1))), cv2.LINE_AA)
-    text(f"{dataset}  |  Cell lineage", (margin, round(43 * unit)), 1., bold=True)
-    text(f"FRAME {frame:02d} / {frames[-1]:02d}     {len(cells)} cells",
-         (width - round(420 * unit), round(43 * unit)), .7)
-    for index, (panel, title) in enumerate(zip(panels, titles)):
-        x = margin + (index % 2) * (pw + gap)
-        y = header + (index // 2) * (ph + gap)
-        canvas[y:y + ph, x:x + pw] = (23, 20, 19)
-        canvas[y + caption:y + ph, x:x + pw] = panel
-        text(title, (x + round(14 * unit), y + round(26 * unit)), .57)
-    status = "Candidate lineage - human review required" if needs_review else "GT visualization - source annotations preserved"
-    text(status, (margin, height - round(13 * unit)), .48, (140, 177, 218) if needs_review else (150, 160, 175))
-    text("Cell Universe Studio", (width - round(230 * unit), height - round(13 * unit)), .48)
+    raw = cv2.cvtColor(projection.volume(stack, limits), cv2.COLOR_GRAY2BGR)
+    synth = np.full_like(raw, (84, 1, 68))
+    rings_image = raw.copy()
+    centers = []
+    for cell in cells:
+        rings = make_cell_rings(cell, segments=72, rings_per_axis=2, layer_scale_zyx=scale)
+        outlines = [np.rint(projection.points(r[:, ::-1])).astype(np.int32) for r in rings]
+        hull = cv2.convexHull(np.concatenate(outlines))
+        color = tree.family_color(cell)
+        cv2.fillConvexPoly(synth, hull, color, cv2.LINE_AA)
+        cv2.polylines(rings_image, outlines, True, color, max(1, round(unit)), cv2.LINE_AA)
+        xy = tuple(np.rint(projection.points([[cell.x, cell.y, cell.z]])[0]).astype(int))
+        centers.append((xy, color))
+    review = cv2.addWeighted(raw, .34, rings_image, .66, 0)
+    marker = max(2, round(2.5 * unit))
+    for xy, color in centers:
+        cv2.circle(review, xy, marker + 1, (18, 18, 18), -1, cv2.LINE_AA)
+        cv2.circle(review, xy, marker, color, -1, cv2.LINE_AA)
+    canvas = np.full((height, width, 3), 3, np.uint8)
+    def panel(which, title, image):
+        x, y, w, h = rects[which]
+        area = canvas[y:y+h, x:x+w]
+        area[:] = 7
+        cv2.rectangle(area, (0, 0), (w - 1, h - 1), (70,) * 3, max(1, round(unit)), cv2.LINE_AA)
+        # A narrow cool highlight is confined to the header and border.
+        header = np.linspace((41, 35, 31), (18, 16, 15), caption - 1, dtype=np.uint8)
+        area[1:caption, 1:-1] = header[:, None, :]
+        cv2.line(area, (1, 0), (w - 2, 0), (96, 84, 77), 1)
+        label_scale = max(.23, .58 * unit)
+        baseline = round(caption * .72)
+        cv2.putText(area, title, (pad, baseline), cv2.FONT_HERSHEY_SIMPLEX,
+                    label_scale, (230,) * 3, max(1, round(unit)), cv2.LINE_AA)
+        count = f"{frame:03d} / {frames[-1]:03d}"
+        text_w = cv2.getTextSize(count, cv2.FONT_HERSHEY_SIMPLEX, label_scale, 1)[0][0]
+        cv2.putText(area, count, (w - pad - text_w, baseline), cv2.FONT_HERSHEY_SIMPLEX,
+                    label_scale, (185,) * 3, max(1, round(unit)), cv2.LINE_AA)
+        cw, ch = w - 2 * pad, h - caption - 2 * pad
+        fit = min(cw / image.shape[1], ch / image.shape[0])
+        iw, ih = max(1, round(image.shape[1] * fit)), max(1, round(image.shape[0] * fit))
+        dx, dy = pad + (cw - iw) // 2, caption + pad + (ch - ih) // 2
+        area[dy:dy+ih, dx:dx+iw] = cv2.resize(image, (iw, ih), interpolation=cv2.INTER_AREA)
+    panel("real", "Real Image", raw)
+    panel("synth", "Family ellipsoids", synth)
+    tw, th = rects["tree"][2:]
+    panel("tree", "Lineage Tree", tree.render(frame, tw - 2*pad, th - caption - 2*pad))
+    panel("review", "Review over Real   rings + centers" + ("   |   Needs review" if needs_review else ""), review)
     return canvas
 
 
 def validate_movie(path, expected, width, height):
+    if Path(path).suffix.lower() == ".gif":
+        from PIL import Image
+        with Image.open(path) as animation:
+            if animation.size != (width, height) or animation.n_frames != expected:
+                raise RuntimeError("Encoded GIF has an unexpected size or frame count.")
+            for index in range(expected):
+                animation.seek(index)
+                animation.load()
+        return expected
     capture = cv2.VideoCapture(str(path))
     count = 0
     try:
@@ -300,18 +345,19 @@ def export_video(job, emit=print):
     source, prepared = source_from_job(job)
     width, height = int(job.get("width", 1920)), int(job.get("height", 1080))
     rate = float(job.get("data_fps", 4))
-    if (width, height) not in {(1920, 1080), (3840, 2160), (640, 360)} or not math.isfinite(rate) or not 1 <= rate <= 24:
-        raise ValueError("Choose 1080p or 4K and 1 to 24 dataset frames per second.")
+    if (width, height) not in {(1920, 1080), (3840, 2160), (640, 360), (480, 270), (960, 540)} or not math.isfinite(rate) or not 1 <= rate <= 24:
+        raise ValueError("Choose a supported export resolution and 1 to 24 dataset frames per second.")
     frames = tuple(f for f in prepared.frames if int(job.get("first_frame", prepared.frames[0])) <= f <= int(job.get("last_frame", prepared.frames[-1])))
     if not frames:
         raise ValueError("The selected frame range is empty.")
     output = Path(job["output"]).expanduser().resolve()
-    if output.suffix.lower() != ".mp4":
-        raise ValueError("Output filename must end with .mp4")
+    is_gif = output.suffix.lower() == ".gif"
+    if output.suffix.lower() not in (".mp4", ".gif"):
+        raise ValueError("Output filename must end with .mp4 or .gif")
     if output.exists() and not job.get("overwrite", False):
         raise FileExistsError("Output already exists. Choose a new filename or confirm replacement.")
     output.parent.mkdir(parents=True, exist_ok=True)
-    subframes = max(1, round(24 / rate))
+    subframes = 1 if is_gif else max(1, round(24 / rate))
     fps = rate * subframes
     total = len(frames) * subframes
     tree = LineagePlot({f: prepared.cells_by_frame[f] for f in frames}, prepared.rows_by_frame)
@@ -319,13 +365,20 @@ def export_video(job, emit=print):
     process = None
     with tempfile.TemporaryFile() as errors:
         try:
-            fd, name = tempfile.mkstemp(prefix="." + output.stem + "-", suffix=".partial.mp4", dir=output.parent)
+            fd, name = tempfile.mkstemp(prefix="." + output.stem + "-", suffix=".partial" + output.suffix.lower(), dir=output.parent)
             os.close(fd)
             temporary = Path(name)
             command = [resolve_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
-                       "-pix_fmt", "bgr24", "-s", f"{width}x{height}", "-r", str(fps), "-i", "-", "-an",
-                       "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
-                       "-threads", "2", "-movflags", "+faststart", str(temporary)]
+                       "-pix_fmt", "bgr24", "-s", f"{width}x{height}", "-r", str(fps), "-i", "-", "-an"]
+            if is_gif:
+                # A palette per frame keeps microscopy detail without buffering the whole movie.
+                command += ["-filter_complex_threads", "1", "-filter_complex",
+                            "split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=new=1:dither=sierra2_4a",
+                            "-loop", "0"]
+            else:
+                command += ["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                       "-threads", "2", "-movflags", "+faststart"]
+            command.append(str(temporary))
             process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors)
             limits = None
             frame_receipt = []
@@ -337,7 +390,7 @@ def export_video(job, emit=print):
                 if stack.ndim != 3 or not np.isfinite(stack).all():
                     raise ValueError(f"Expected a finite 3D TIFF: {path.name}")
                 if limits is None:
-                    low, high = np.percentile(stack, [1, 99.95])
+                    low, high = np.percentile(stack.max(axis=0), [2, 99.78])
                     limits = (float(low), max(float(high), float(low) + 1))
                 cells = prepared.cells_by_frame[frame]
                 still = None
@@ -370,9 +423,9 @@ def export_video(job, emit=print):
                            video_frames=total, dataset_frames=frame_receipt, needs_review=source.needs_review,
                            scale_zyx=prepared.scale_zyx, intensity_limits=limits,
                            elapsed_seconds=round(time.monotonic() - started, 3))
-            output.with_suffix(".json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8")
+            output.with_suffix(".gif.json" if is_gif else ".json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8")
             if preview is not None:
-                cv2.imwrite(str(output.with_suffix(".preview.jpg")), preview)
+                cv2.imwrite(str(output.with_suffix(".gif.preview.jpg" if is_gif else ".preview.jpg")), preview)
             emit(json.dumps(dict(event="complete", output=str(output), elapsed=receipt["elapsed_seconds"])), flush=True)
             return receipt
         finally:

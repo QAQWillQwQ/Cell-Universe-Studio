@@ -37,6 +37,42 @@ def _previous_folder(source, settings, history):
     return None
 
 
+def _check_stack(path):
+    """Check TIFF geometry and stored pixel ranges without decoding the volume."""
+    import tifffile
+
+    size = path.stat().st_size
+    with tifffile.TiffFile(path) as tif:
+        series = tif.series[0]
+        if len(series.shape) != 3 or min(series.shape) < 2:
+            raise ValueError(f'expected a 3D TIFF stack, found shape {series.shape}')
+        if series.dataoffset is not None:
+            if series.dataoffset + series.nbytes > size:
+                raise ValueError('the pixel stack extends past the end of the file')
+            return
+        for page in series.pages:
+            if page is None or any(offset + length > size for offset, length
+                                   in zip(page.dataoffsets, page.databytecounts)):
+                raise ValueError('a TIFF page is missing or extends past the end of the file')
+
+
+def _continuous_stack_end(frames, start, end):
+    from tifffile import TiffFileError
+
+    for frame in range(start, end + 1):
+        path = frames[frame]
+        try:
+            _check_stack(path)
+        except (TiffFileError, ValueError, IndexError, EOFError) as exc:
+            problem = f'Frame {frame} ({path.name}): {exc}.'
+            if frame <= start + 1:
+                raise ValueError(f'{problem} Restore this TIFF to continue the CSV.') from exc
+            notice = (f'{problem} This run ends at frame {frame - 1}. '
+                      f'Restore frame {frame} before continuing beyond it.')
+            return frame - 1, notice
+    return end, None
+
+
 def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', folder=None, history=None,
                          selection=None, progress=None):
     """Return selection, candidate matches and config (None when choice is needed).
@@ -91,6 +127,7 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
     missing = set(range(selection.frames[0], end + 1)) - frames.keys()
     if missing:
         raise ValueError('TIFF frames are missing: ' + ', '.join(map(str, sorted(missing))))
+    end, input_notice = _continuous_stack_end(frames, start, end)
     dataset = re.sub(r'[^A-Za-z0-9_]+', '_', selection.dataset_name).strip('_') or 'Dataset'
     output = history / f'session_{datetime.now():%Y%m%d_%H%M%S}_{dataset}_{uuid.uuid4().hex[:8]}'
     _require_external(output)
@@ -98,4 +135,6 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
     config = dict(mode=mode, dataset=dataset, input_dir=str(match.source_path),
                   engine_yaml=engine_yaml, output_root=str(output), start=start, end=end,
                   reviewed_csv=str(selection.paths[0]), reviewed_csv_sha256=selection.source_hashes[selection.paths[0]])
+    if input_notice:
+        config['input_notice'] = input_notice
     return selection, matches, config

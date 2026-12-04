@@ -134,6 +134,64 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(len(tree.unlinked), 1200)
         self.assertEqual(tree.render(43, 900, 400).shape, (400, 900, 3))
 
+    def test_showcase_keeps_review_large_and_saved_root_visible_on_the_first_ring(self):
+        rects = showcase.showcase_rectangles(960, 540)
+        rx, ry, rw, rh = rects["review"]
+        tx, ty, tw, th = rects["tree"]
+        self.assertGreater(rw, 960 * .55)
+        self.assertGreater(rh, 540 * .9)
+        self.assertLess(tx + tw, rx)
+        self.assertLess(ry, ty)
+        self.assertEqual(tx, rects["real"][0])
+        self.assertEqual(ty + th, ry + rh)
+        prepared = video_source.prepare_video_source(self.source, self.match)
+        tree = showcase.LineagePlot(prepared.cells_by_frame, prepared.rows_by_frame)
+        im = tree.render(1, tw, th)
+        # The fixture has one linked red family. Its first tip sits well outside the center.
+        blue, green, red = cv2.split(im)
+        ys, xs = np.where((red > 180) & (green < 75) & (blue < 75))
+        self.assertGreater(len(xs), 0)
+        distance = np.hypot(xs - tw // 2, ys - round(th * .49))
+        self.assertGreater(distance.max(), min(tw, th) * .23)
+
+    def test_family_colors_match_each_rendered_ellipsoid_center_outline_and_tree(self):
+        colors = [(1., .2, .4), None, (.2, .8, 1.), None]
+        cells = [
+            ManualCell(str(i), 1, "normal", x, y, 3, a=3, b=3, c=2,
+                       lineage_root_id=root, source_node_id=str(i), lineage_color_rgb=rgb)
+            for i, (x, y, root, rgb) in enumerate(zip(
+                [8, 25, 8, 25], [8, 8, 22, 22], ["A", "A", "B", ""], colors))
+        ]
+        cells_by_frame = {1: cells, 2: [replace(cell, frame=2) for cell in cells]}
+        tree = showcase.LineagePlot(cells_by_frame)
+        width, height = 1920, 1080
+        rects = showcase.showcase_rectangles(width, height)
+        rx, ry, rw, rh = rects["review"]
+        sx, sy, sw, sh = rects["synth"]
+        tx, ty, tw, th = rects["tree"]
+        pad, caption = 7, 32
+        size = (rw - 2 * pad, rh - 2 * pad - caption)
+        stack = np.zeros((8, 32, 40), np.uint8)
+        scale = (1., 1., 1.)
+        projection = showcase.FrameProjection(stack.shape, scale, size, bounds=tree.bounds(scale))
+        image = showcase.compose_frame(stack, cells, tree, 1, (1, 2), scale, width, height,
+                                       0, False, False, "sample", (0, 1))
+        fit = min((sw - 2 * pad) / size[0], (sh - caption - 2 * pad) / size[1])
+        ox = sx + (sw - round(size[0] * fit)) // 2
+        oy = sy + caption + (sh - caption - round(size[1] * fit)) // 2
+        tree_pixels = image[ty:ty + th, tx:tx + tw]
+        for cell, bgr in zip(cells, [(102, 51, 255), (102, 51, 255), (255, 204, 51), (174, 184, 192)]):
+            x, y = projection.points([[cell.x, cell.y, cell.z]])[0]
+            np.testing.assert_array_equal(image[oy + round(y * fit), ox + round(x * fit)], bgr)
+            cx, cy = rx + pad + round(x), ry + caption + pad + round(y)
+            np.testing.assert_array_equal(image[cy, cx], bgr)
+            # Away from the center marker, the semi-transparent ring has the same family hue.
+            patch = image[cy - 55:cy + 56, cx - 55:cx + 56].copy()
+            patch[47:64, 47:64] = 0
+            blend = np.rint(np.array(bgr) * .66)
+            self.assertTrue(np.any(np.max(np.abs(patch - blend), axis=2) < 4))
+            self.assertTrue(np.any(np.all(tree_pixels == bgr, axis=2)))
+
     def test_video_does_not_require_a_trusted_generation_prefix(self):
         for row in self.rows:
             row["manualLineageLinked"] = ""
@@ -172,6 +230,20 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(showcase.validate_movie(self.root / "movie.mp4", 3, 640, 360), 3)
         self.assertEqual(self.csv_path.read_bytes(), before)
 
+    def test_gif_preserves_timing_and_uses_separate_sidecars(self):
+        from PIL import Image
+        output = self.root / "movie.gif"
+        (self.root / "movie.json").write_text("MP4 receipt")
+        receipt = showcase.export_video(self.job(output=str(output), width=480, height=270, data_fps=4))
+        with Image.open(output) as image:
+            self.assertEqual((image.size, image.n_frames, image.info["loop"]), ((480, 270), 3, 0))
+            for index in range(3):
+                image.seek(index)
+                self.assertEqual(image.info["duration"], 250)
+        self.assertEqual(receipt["video_frames"], 3)
+        self.assertTrue(output.with_suffix(".gif.preview.jpg").is_file())
+        self.assertEqual((self.root / "movie.json").read_text(), "MP4 receipt")
+
     def test_ui_ambiguous_match_stays_disabled_and_stale_result_is_ignored(self):
         settings = QtCore.QSettings(str(self.root / "ui.ini"), QtCore.QSettings.IniFormat)
         with patch.object(video_export_panel, "output_root", return_value=self.root):
@@ -187,6 +259,14 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual((panel.first_frame.value(), panel.last_frame.value()), (1, 3))
         self.assertTrue(panel.run_btn.isEnabled())
         self.assertTrue(panel.review.text())
+        panel.file_format.setCurrentText("GIF")
+        self.assertEqual(panel.quality.currentData(), (960, 540))
+        self.assertEqual(panel.run_btn.text(), "Export GIF")
+        self.assertTrue(panel.output_mp4.text().endswith(".gif"))
+        panel._inspected(2, self.source, "")
+        self.assertTrue(panel.output_mp4.text().endswith(".gif"))
+        panel.file_format.setCurrentText("MP4")
+        self.assertTrue(panel.output_mp4.text().endswith(".mp4"))
 
     def test_frozen_worker_uses_bundled_executable_not_environment_flag(self):
         with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", "/app/Studio"), \

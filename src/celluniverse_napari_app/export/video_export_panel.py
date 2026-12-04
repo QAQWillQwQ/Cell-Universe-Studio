@@ -60,7 +60,7 @@ class VideoExportPanel(QtWidgets.QWidget):
         title = QtWidgets.QLabel("Create a lineage video")
         font = title.font(); font.setPointSize(24); font.setBold(True); title.setFont(font)
         main.addWidget(title)
-        main.addWidget(QtWidgets.QLabel("Choose one GT CSV. Studio finds its images and frames, then exports a four panel MP4."))
+        main.addWidget(QtWidgets.QLabel("Choose one GT CSV. Studio finds its images and frames, then exports a four panel MP4 or animated GIF."))
 
         form = QtWidgets.QGroupBox()
         form.setObjectName("VideoExportFormSurface")
@@ -77,7 +77,7 @@ class VideoExportPanel(QtWidgets.QWidget):
         selection.addWidget(self.choose_btn)
         selection.addWidget(self.lineage_csv, 1)
         layout.addLayout(selection)
-        self.summary = QtWidgets.QLabel("1  Choose GT CSV    →    2  Check the matched dataset    →    3  Export MP4")
+        self.summary = QtWidgets.QLabel("1  Choose GT CSV    →    2  Check the matched dataset    →    3  Export movie")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         self.review = QtWidgets.QLabel()
@@ -86,10 +86,16 @@ class VideoExportPanel(QtWidgets.QWidget):
         layout.addWidget(self.review)
 
         row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel("Format"))
+        self.file_format = QtWidgets.QComboBox()
+        self.file_format.addItems(["MP4", "GIF"])
+        row.addWidget(self.file_format)
         row.addWidget(QtWidgets.QLabel("Quality"))
         self.quality = QtWidgets.QComboBox()
         self.quality.addItem("Full HD · 1920 × 1080", (1920, 1080))
         self.quality.addItem("4K · 3840 × 2160", (3840, 2160))
+        self.quality.addItem("Email · 480 × 270", (480, 270))
+        self.quality.addItem("Share · 960 × 540", (960, 540))
         row.addWidget(self.quality)
         row.addSpacing(18)
         row.addWidget(QtWidgets.QLabel("Dataset frames / second"))
@@ -104,7 +110,7 @@ class VideoExportPanel(QtWidgets.QWidget):
         destination = QtWidgets.QHBoxLayout()
         destination.addWidget(QtWidgets.QLabel("Save to"))
         self.output_mp4 = QtWidgets.QLineEdit(str(output_root(self.settings) / "Videos" / "cell_showcase.mp4"))
-        self.output_mp4.setPlaceholderText("Choose a destination for the MP4")
+        self.output_mp4.setPlaceholderText("Choose an export destination")
         self.destination_btn = QtWidgets.QPushButton("Choose…")
         self.destination_btn.clicked.connect(self.choose_output)
         destination.addWidget(self.output_mp4, 1)
@@ -144,6 +150,7 @@ class VideoExportPanel(QtWidgets.QWidget):
 
         actions = QtWidgets.QHBoxLayout()
         self.run_btn = QtWidgets.QPushButton("Export MP4")
+        self.file_format.currentTextChanged.connect(self._format_changed)
         self.run_btn.setMinimumHeight(42); self.run_btn.setEnabled(False)
         self.run_btn.clicked.connect(self.run_export)
         self.stop_btn = QtWidgets.QPushButton("Cancel export"); self.stop_btn.hide()
@@ -158,7 +165,7 @@ class VideoExportPanel(QtWidgets.QWidget):
         self.export_loading.hide(); main.addWidget(self.export_loading)
 
         self.preview_stack = QtWidgets.QStackedWidget()
-        standby = QtWidgets.QLabel("ORIGINAL TIFF                         GT ELLIPSOIDS\n\n\nIMAGE + GT                              LINEAGE\n\nYour movie preview will appear here.")
+        standby = QtWidgets.QLabel("Preview appears here after export")
         standby.setObjectName("VideoExportOutputSurface")
         standby.setAlignment(QtCore.Qt.AlignCenter)
         self.preview_stack.addWidget(standby)
@@ -226,7 +233,7 @@ class VideoExportPanel(QtWidgets.QWidget):
         self.summary.setText(f"{source.selection.dataset_name}  ·  Frames {start}–{end}  ·  {len(source.selection.frames)} frames\nImages: {self.match.source_path}")
         self.review.setText("This CSV is marked Needs Review. The video will show this status; review the lineage before presenting it as verified GT.")
         self.review.setVisible(source.needs_review)
-        self.output_mp4.setText(str(Path(self.output_mp4.text()).parent / f"{source.selection.dataset_name}_f{start}-{end}_lineage.mp4"))
+        self.output_mp4.setText(str(Path(self.output_mp4.text()).parent / f"{source.selection.dataset_name}_f{start}-{end}_lineage.{self.file_format.currentText().lower()}"))
         self.run_btn.setEnabled(True); self.status.setText("Dataset matched")
         self._duration()
 
@@ -235,10 +242,19 @@ class VideoExportPanel(QtWidgets.QWidget):
             seconds = max(0, self.last_frame.value() - self.first_frame.value() + 1) / self.fps.value()
             self.duration.setText(f"≈ {seconds:.1f} s video")
 
+    def _format_changed(self, name):
+        path = self.output_mp4.text().strip()
+        if path and Path(path).name:
+            self.output_mp4.setText(str(Path(path).with_suffix("." + name.lower())))
+        self.quality.setCurrentIndex(3 if name == "GIF" else 0)
+        self.run_btn.setText("Export " + name)
+
     def choose_output(self):
-        path = choose_save_file(self, "Save lineage video", "video_export_output", self.output_mp4.text(), "MP4 video (*.mp4)")
+        name = self.file_format.currentText()
+        suffix = "." + name.lower()
+        path = choose_save_file(self, "Save lineage video", "video_export_output", self.output_mp4.text(), f"{name} (*{suffix})")
         if path:
-            self.output_mp4.setText(path if path.lower().endswith(".mp4") else path + ".mp4")
+            self.output_mp4.setText(path if path.lower().endswith(suffix) else path + suffix)
 
     def run_export(self):
         if self.process is not None:
@@ -250,8 +266,8 @@ class VideoExportPanel(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, "Frame range", "The first frame must not be later than the last frame.")
             return
         output = Path(self.output_mp4.text()).expanduser()
-        if not self.output_mp4.text().strip() or output.suffix.lower() != ".mp4":
-            QtWidgets.QMessageBox.warning(self, "Video destination", "Choose an MP4 filename before exporting.")
+        if not self.output_mp4.text().strip() or output.suffix.lower() != "." + self.file_format.currentText().lower():
+            QtWidgets.QMessageBox.warning(self, "Video destination", f"Choose a .{self.file_format.currentText().lower()} filename before exporting.")
             return
         overwrite = output.exists()
         if overwrite and QtWidgets.QMessageBox.question(self, "Replace video?", f"Replace this video after the new export succeeds?\n{output}", QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
@@ -315,7 +331,7 @@ class VideoExportPanel(QtWidgets.QWidget):
         self.status.setText(f"Export complete · {time.monotonic() - self._started:.1f} s" if successful else "Export stopped — see details")
         if successful:
             self.open_btn.show()
-            self._preview_pixmap = QtGui.QPixmap(str(self._output.with_suffix(".preview.jpg")))
+            self._preview_pixmap = QtGui.QPixmap(str(self._output.with_suffix(".gif.preview.jpg" if self._output.suffix.lower() == ".gif" else ".preview.jpg")))
             self._update_preview()
         else:
             self.details.setChecked(True)
