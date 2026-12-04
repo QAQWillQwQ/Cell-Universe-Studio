@@ -219,7 +219,6 @@ private struct HomePlate: View {
             .renderingMode(.template)
             .symbolRenderingMode(.monochrome)
             .font(.system(size: icon, weight: .semibold))
-        let backing = Color(red: 0.025, green: 0.041, blue: 0.075).opacity(0.80)
         ZStack(alignment: .topLeading) {
             Color.clear.glassEffect(.clear, in: glassRim).clipShape(glassRim)
             rim.stroke(pressed ? page.color : .white.opacity(0.25), lineWidth: pressed ? 1.8 : 0.65)
@@ -231,13 +230,13 @@ private struct HomePlate: View {
                     .font(.system(size: min(23, max(14, boardSize * 0.034)), weight: .semibold))
                     .lineLimit(2).minimumScaleFactor(0.73)
                     .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(backing, in: RoundedRectangle(cornerRadius: 5))
+                    .shadow(color: .black.opacity(0.9), radius: 0.9, y: 0.6)
                 Spacer(minLength: 0)
                 // Some symbols carry their own foreground. Use their alpha as
                 // the template so every destination gets its exact tab color.
                 symbol.hidden().overlay { page.color.mask(symbol) }
                     .padding(4)
-                    .background(backing, in: RoundedRectangle(cornerRadius: 7))
+                    .shadow(color: .black.opacity(0.9), radius: 1, y: 0.6)
             }
             .foregroundStyle(page.color)
             .padding(.leading, width*0.10*corner + 10)
@@ -322,7 +321,7 @@ private struct HomeAuroraField: View {
             .position(x: size.width*x, y: size.height*y)
     }
 
-    private var grid: some View {
+    private func grid(_ progress: Double) -> some View {
         // Both diagonals advance by whole periods, hiding the 20 s loop seam.
         let dx = 300 * sqrt(2.0), dy = 180 * sqrt(2.0)
         let width = size.width + dx, height = size.height + dy
@@ -338,39 +337,37 @@ private struct HomeAuroraField: View {
             }
         }
         .frame(width: width, height: height)
-        .phaseAnimator(moving ? [false, true] : [false]) { layer, end in
-            layer.offset(x: end ? -dx : 0, y: end ? -dy : 0)
-        } animation: { end in end ? .linear(duration: 20) : nil }
+        .offset(x: -dx * progress, y: -dy * progress)
     }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear
-                .phaseAnimator(moving ? [0, 1, 2, 1] : [0]) { _, phase in
-                    let purpleX: [CGFloat] = [0.20, 0.10, 0.25], purpleY: [CGFloat] = [0.30, 0.25, 0.40]
-                    let blueX: [CGFloat] = [0.80, 0.85, 0.70], blueY: [CGFloat] = [0.50, 0.60, 0.45]
-                    let greenX: [CGFloat] = [0.50, 0.50, 0.65], greenY: [CGFloat] = [0.80, 0.95, 0.80]
-                    ZStack(alignment: .topLeading) {
-                        LinearGradient(colors: [.black, dusk], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        glow(lime, opacity: 0.6, reach: 0.65, x: greenX[phase], y: greenY[phase]).blendMode(.hardLight)
-                        glow(cyan, opacity: 0.7, reach: 0.70, x: blueX[phase], y: blueY[phase]).blendMode(.screen)
-                        // Overlay alone cannot lift black. A violet underglow
-                        // keeps the purple lobe visible on Studio's dark base.
-                        glow(violet, opacity: 0.45, reach: 0.60, x: purpleX[phase], y: purpleY[phase])
-                        glow(violet, opacity: 0.8, reach: 0.60, x: purpleX[phase], y: purpleY[phase]).blendMode(.overlay)
-                    }
-                    .compositingGroup()
-                    .hueRotation(.degrees(Double(phase)*30))
-                    .contrast(phase == 1 ? 1.2 : 1)
-                    .brightness(phase == 1 ? 0.1 : 0)
-                } animation: { _ in .easeInOut(duration: 12.5) }
-            grid
+        TimelineView(.animation(paused: !moving)) { tick in
+            field(at: moving ? tick.date.timeIntervalSinceReferenceDate : 0)
+        }
+    }
+
+    private func field(at seconds: Double) -> some View {
+        let angle = seconds * .pi / 25
+        let drift = sin(angle)
+        let cross = cos(angle)
+        let pulse = (1 - cos(seconds * .pi / 4)) / 2
+        return ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                LinearGradient(colors: [.black, dusk], startPoint: .topLeading, endPoint: .bottomTrailing)
+                glow(lime, opacity: 0.6, reach: 0.65, x: 0.50 + 0.17 * drift, y: 0.78 + 0.13 * cross).blendMode(.hardLight)
+                glow(cyan, opacity: 0.7, reach: 0.70, x: 0.78 - 0.14 * cross, y: 0.50 + 0.17 * drift).blendMode(.screen)
+                glow(violet, opacity: 0.45, reach: 0.60, x: 0.22 + 0.16 * drift, y: 0.31 - 0.13 * cross)
+                glow(violet, opacity: 0.8, reach: 0.60, x: 0.22 + 0.16 * drift, y: 0.31 - 0.13 * cross).blendMode(.overlay)
+            }
+            .compositingGroup()
+            .hueRotation(.degrees(30 * (1 - cross)))
+            .brightness(0.05 * drift * drift)
+            grid(seconds.truncatingRemainder(dividingBy: 20) / 20)
             RadialGradient(stops: [.init(color: .clear, location: 0.70),
                                    .init(color: dusk.opacity(0.9), location: 1)],
                            center: .center, startRadius: 0, endRadius: max(1, hypot(size.width, size.height)/2))
-                .phaseAnimator(moving ? [false, true] : [false]) { layer, pulse in
-                    layer.opacity(pulse ? 0.5 : 0.8).scaleEffect(pulse ? 1.05 : 1)
-                } animation: { _ in .easeInOut(duration: 4) }
+                .opacity(0.8 - 0.3 * pulse)
+                .scaleEffect(1 + 0.05 * pulse)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
@@ -491,7 +488,7 @@ private struct LayeredHome: View {
             ZStack(alignment: .topLeading) {
                 switch input.theme {
                 case .aurora:
-                    HomeAuroraField(size: proxy.size, moving: input.windowVisible && !reduceMotion)
+                    HomeAuroraField(size: proxy.size, moving: !reduceMotion)
                 case .cellGIF:
                     HomeCellFilm(url: input.cellGIF, moving: input.windowVisible && !reduceMotion)
                         .aspectRatio(16/9, contentMode: .fill)

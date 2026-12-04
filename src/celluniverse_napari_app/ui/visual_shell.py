@@ -4,6 +4,8 @@ from .._locations import RESOURCE_ROOT
 
 import os
 import weakref
+import time
+from .home_aurora import paint_aurora, paint_gradient
 from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets, sip
@@ -64,6 +66,10 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         super().__init__(parent)
         self.setObjectName("AnimatedCellBackdrop")
         self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
+        self.wallpaper = "cell_gif"
+        self._flow = QtCore.QTimer(self)
+        self._flow.setInterval(33)
+        self._flow.timeout.connect(self.update)
         self._player = None
         self._video = None
         self._movie: QtGui.QMovie | None = None
@@ -79,7 +85,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._start_media()
 
     def _style_changed(self, *_args):
-        self._fallback.setVisible(fancy_effects_enabled())
+        self._fallback.setVisible(self.wallpaper == "cell_gif")
         self._synchronize_playback()
 
     def _start_media(self) -> None:
@@ -139,6 +145,12 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
             and QtWidgets.QApplication.instance().applicationState() == QtCore.Qt.ApplicationActive
             and not self.window().isMinimized()
         )
+        if should_run and self.wallpaper in ("aurora", "violet"):
+            if not self._flow.isActive():
+                self._flow.start()
+        else:
+            self._flow.stop()
+        should_run = should_run and self.wallpaper == "cell_gif"
         if self._player is not None:
             if should_run:
                 self._player.play()
@@ -161,6 +173,24 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
                 self._movie.setPaused(False)
         elif self._movie.state() != QtGui.QMovie.NotRunning:
             self._movie.setPaused(True)
+
+    def set_wallpaper(self, key):
+        self.wallpaper = key
+        self._fallback.setVisible(key == "cell_gif" and fancy_effects_enabled())
+        self._synchronize_playback()
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.wallpaper != "cell_gif":
+            painter = QtGui.QPainter(self)
+            rect = QtCore.QRectF(self.rect())
+            seconds = time.monotonic() if fancy_effects_enabled() else 0
+            if self.wallpaper == "aurora":
+                paint_aurora(painter, rect, seconds)
+            else:
+                paint_gradient(painter, rect, self.wallpaper, seconds)
+            painter.end()
 
     def _media_status_changed(self, status) -> None:
         if self._player is None:
@@ -239,9 +269,6 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
 
     def _style_changed(self, *_args):
         fancy = fancy_effects_enabled()
-        self.backdrop.setVisible(fancy)
-        self.wash.setVisible(fancy)
-        self.glass.setVisible(fancy)
         self.refresh_glass_material()
         self._synchronize_backdrop_playback(self.pages.currentIndex())
         self.update()
@@ -254,8 +281,13 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
             if explicit is not None
             else page is not None and type(page).__name__ in self._ANIMATED_PAGE_TYPES
         )
+        selected = getattr(self, "explicit_wallpaper", False)
+        fancy = fancy_effects_enabled()
+        self.backdrop.setVisible(fancy or selected)
+        self.wash.setVisible(fancy and not selected)
+        self.glass.setVisible(fancy and not selected)
         self.backdrop.set_scroll_active(bool(getattr(page, "_scroll_active", False)))
-        self.backdrop.set_running(enabled)
+        self.backdrop.set_running(enabled or (selected and explicit is not False))
         self._layout_pages()
 
     def _layout_pages(self):

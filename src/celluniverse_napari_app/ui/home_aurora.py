@@ -67,3 +67,20 @@ def paint_aurora(painter, rect, seconds):
             top_x += period
         painter.drawLines(lines)
     painter.restore()
+
+
+def paint_gradient(p, rect, key, seconds):
+    p.save()
+    p.scale(rect.width() / 600, rect.height() / 600)
+    if key == "violet":
+        phase = seconds * math.tau / 24
+        field = QtGui.QRadialGradient(600*(.76+.19*math.cos(phase)), 600*(.57+.29*math.sin(phase)), 630)
+        stops = enumerate(("#7de052", "#1f9452", "#264f42", "#401766", "#1f0a3b"))
+        stops = [(i/4, color) for i, color in stops]
+    else:
+        field = QtGui.QRadialGradient(600, 642, 900)
+        stops = [(0., "#ff89cc"), (.30, "#9cb8ec"), (.60, "#00ffee"), (1., "#62c2fe")]
+    for stop, color in stops:
+        field.setColorAt(stop, QtGui.QColor(color))
+    p.fillRect(QtCore.QRectF(0, 0, 600, 600), field)
+    p.restore()

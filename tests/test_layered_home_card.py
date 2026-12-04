@@ -91,25 +91,32 @@ def test_hover_only_tints_the_exposed_surface_of_its_own_plate(card):
         widget._tint(i, 0.)
 
 
-def test_theme_menu_preserves_explicit_choices_across_reopens(tmp_path, card):
-    from celluniverse_napari_app.app.local_app import HomePage
+def test_theme_menu_preserves_page_and_global_choices(tmp_path, card, monkeypatch):
+    from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
 
+    settings_type = QtCore.QSettings
     path = str(tmp_path / "preferences.ini")
-    keys = ["aurora", "violet", "original", "cell_gif"]
-    page = HomePage(lambda _: None, QtCore.QSettings(path, QtCore.QSettings.IniFormat))
-    menu = QtWidgets.QMenu()
-    page.install_layout_menu(menu)
-    submenu = next(action.menu() for action in menu.actions() if action.text() == "Home theme")
-    choices = {action.data(): action for action in submenu.actions()}
-    assert list(choices) == keys
-    assert choices["aurora"].isChecked() and page.layered_card.home_palette == "aurora"
-    for key in keys[1:] + keys[:1]:
-        choices[key].trigger()
-        assert page.layered_card.home_palette == key
-        reopened = HomePage(lambda _: None, QtCore.QSettings(path, QtCore.QSettings.IniFormat))
-        assert reopened.layered_card.home_palette == key
-        reopened.deleteLater()
-    page.deleteLater()
+    monkeypatch.setattr(QtCore, "QSettings", lambda *args: settings_type(path, settings_type.IniFormat))
+    window = CellUniverseLocalApp()
+    theme = next(action.menu() for action in window.menuBar().actions() if action.text() == "Theme")
+    entire, current = [action.menu() for action in theme.actions()]
+    def choose(menu, key):
+        next(action for action in menu.actions() if action.data() == key).trigger()
+    choose(entire, "violet")
+    window.open_page("gallery")
+    assert window.workspace_surface.backdrop.wallpaper == "violet"
+    choose(current, "aurora")
+    window.open_page("home")
+    assert window.pages.currentWidget().layered_card.home_palette == "violet"
+    reopened = CellUniverseLocalApp()
+    reopened.open_page("gallery")
+    assert reopened.workspace_surface.backdrop.wallpaper == "aurora"
+    window.open_page("gallery")
+    choose(current, "inherit")
+    assert window.workspace_surface.backdrop.wallpaper == "violet"
+    for owner in (window, reopened):
+        owner.close()
+        owner.deleteLater()
 
 
 @pytest.mark.parametrize("size", [(1680, 945), (590, 980)])

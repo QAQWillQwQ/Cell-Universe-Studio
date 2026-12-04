@@ -226,20 +226,8 @@ class HomePage(QtWidgets.QWidget):
             action.setChecked(choice == self.home_layout)
         group.triggered.connect(lambda action: self.set_home_layout(action.data()))
 
-        colors = settings_menu.addMenu("Home theme")
-        palettes = QtWidgets.QActionGroup(colors)
-        for key, name in HOME_THEMES.items():
-            action = colors.addAction(name.replace("&", "&&"))
-            action.setCheckable(True)
-            action.setData(key)
-            palettes.addAction(action)
-            action.setChecked(key == self.home_palette)
-        palettes.triggered.connect(lambda action: self.set_home_palette(action.data()))
-
     def set_home_palette(self, key):
         self.home_palette = key
-        self.settings.setValue(HOME_PALETTE_SETTING, key)
-        self.settings.sync()
         if self.layered_card is not None:
             self.layered_card.set_home_palette(key)
 
@@ -803,8 +791,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.open_page("home")
         settings_menu = self.menuBar().addMenu("Settings")
         home.install_layout_menu(settings_menu)
+        self._install_theme_menu()
         self._install_startup_design_menu(settings_menu)
-        self._install_memory_monitor(settings_menu)
+        self._install_memory_monitor(self.menuBar().addMenu("Performance"))
         self._install_quit_action(settings_menu)
         self._algorithm_close_notice = None
         # macOS Cmd+Q also reaches the application, not only this window's X.
@@ -837,6 +826,61 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.memory_monitor.enabledChanged.connect(self.memory_monitor_action.setChecked)
         details_action = menu.addAction("Memory details...")
         details_action.triggered.connect(self._show_memory_details)
+
+    def _page_theme_setting(self, page):
+        return HOME_PALETTE_SETTING if page == "home" else f"appearance/page_themes/{page}"
+
+    def _install_theme_menu(self):
+        menu = self.menuBar().addMenu("Theme")
+        for title, whole in (("Entire application", True), ("Current page", False)):
+            scope = menu.addMenu(title)
+            group = QtWidgets.QActionGroup(scope)
+            options = dict(HOME_THEMES)
+            if not whole:
+                options = {"inherit": "Use application theme", **options}
+            for key, label in options.items():
+                action = scope.addAction(label.replace("&", "&&"))
+                action.setData(key)
+                action.setCheckable(True)
+                group.addAction(action)
+            def refresh(group=group, whole=whole):
+                self.settings.sync()
+                setting = "appearance/application_theme" if whole else self._page_theme_setting(self._theme_page)
+                selected = self.settings.value(setting, "" if whole else "inherit")
+                for action in group.actions():
+                    action.setChecked(action.data() == selected)
+            scope.aboutToShow.connect(refresh)
+            group.triggered.connect(lambda action, whole=whole: self._choose_wallpaper(action.data(), whole))
+
+    def _choose_wallpaper(self, key, whole):
+        if whole:
+            self.settings.setValue("appearance/application_theme", key)
+            for page in self.nav_buttons:
+                self.settings.remove(self._page_theme_setting(page))
+        elif key == "inherit":
+            self.settings.remove(self._page_theme_setting(self._theme_page))
+        else:
+            self.settings.setValue(self._page_theme_setting(self._theme_page), key)
+        self.settings.sync()
+        for window in QtWidgets.QApplication.topLevelWidgets():
+            if isinstance(window, CellUniverseLocalApp) and hasattr(window, "_theme_page"):
+                window._apply_page_wallpaper(window._theme_page)
+
+    def _apply_page_wallpaper(self, page):
+        self._theme_page = page
+        self.settings.sync()
+        global_key = self.settings.value("appearance/application_theme")
+        key = self.settings.value(self._page_theme_setting(page), global_key)
+        explicit = key in HOME_THEMES
+        if not explicit:
+            key = "aurora" if page == "home" else "cell_gif"
+        home = self.pages.widget(self.page_keys["home"])
+        if page == "home":
+            home.set_home_palette(key)
+        surface = self.workspace_surface
+        surface.explicit_wallpaper = explicit
+        surface.backdrop.set_wallpaper(key)
+        surface._synchronize_backdrop_playback(self.pages.currentIndex())
 
     def _install_startup_design_menu(self, settings_menu):
         from ..startup.startup_entry import DESIGNS, DESIGN_SETTING, selected_design
@@ -1035,6 +1079,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if key in {"initializer", "lineage_creator"} and hasattr(page, "prepare_native_glass_before_show"):
             page.prepare_native_glass_before_show()
         self.pages.setCurrentIndex(index)
+        self._apply_page_wallpaper(key)
         QtCore.QTimer.singleShot(
             0,
             lambda current=page: self._synchronize_page_glass_after_show(current),
@@ -1248,6 +1293,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
+        if event.type() == QtCore.QEvent.ActivationChange and self.isActiveWindow() and hasattr(self, "_theme_page"):
+            self._apply_page_wallpaper(self._theme_page)
         if event.type() == QtCore.QEvent.WindowStateChange:
             self._synchronize_appearance_polling()
 

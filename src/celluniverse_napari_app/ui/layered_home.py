@@ -9,7 +9,7 @@ from PyQt5 import QtCore, QtGui, QtSvg, QtWidgets, sip
 
 from .._locations import RESOURCE_ROOT
 from . import native_home_glass
-from .home_aurora import paint_aurora
+from .home_aurora import paint_aurora, paint_gradient
 from .navigation import PAGE_APPEARANCE, paint_page_icon
 from .native_glass import _has_cocoa_window, glass_effects_enabled
 from .visual_shell import BACKGROUND_GIF
@@ -445,20 +445,7 @@ class LayeredHomeCard(QtWidgets.QWidget):
                 p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
                 p.drawPixmap(rect, frame, source)
             return
-        p.save()
-        p.scale(self.width() / _BOARD, self.height() / _BOARD)
-        if self.home_palette == "violet":
-            phase = seconds * math.tau / 24
-            field = QtGui.QRadialGradient(600*(.76+.19*math.cos(phase)), 600*(.57+.29*math.sin(phase)), 630)
-            stops = enumerate(("#7de052", "#1f9452", "#264f42", "#401766", "#1f0a3b"))
-            stops = [(i/4, color) for i, color in stops]
-        else:
-            field = QtGui.QRadialGradient(600, 642, 900)
-            stops = [(0., "#ff89cc"), (.30, "#9cb8ec"), (.60, "#00ffee"), (1., "#62c2fe")]
-        for stop, color in stops:
-            field.setColorAt(stop, QtGui.QColor(color))
-        p.fillRect(Rect(0, 0, _BOARD, _BOARD), field)
-        p.restore()
+        paint_gradient(p, rect, self.home_palette, seconds)
 
     def _visible_bands(self, amount):
         # Use the current staggered positions. Otherwise the outer highlight
