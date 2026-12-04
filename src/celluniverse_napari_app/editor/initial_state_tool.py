@@ -3552,6 +3552,14 @@ def result_cells_from_csv_for_sequence(
     *, allow_empty: bool = False,
 ) -> list[tuple[int, ManualCell]]:
     """Read a CellUniverse cells.csv and map every row to one TIFF time index."""
+    cells, _, _ = prepare_gallery_result_csv(source, volume_paths, z_display_scale, allow_empty=allow_empty)
+    return cells
+
+
+def prepare_gallery_result_csv(
+    source: Path | str, volume_paths: list[Path], z_display_scale: float, *, allow_empty: bool = False,
+) -> tuple[list[tuple[int, ManualCell]], list[str], list[dict[str, str]]]:
+    """Parse geometry and retain the exact source rows for editing in a single read."""
     path = Path(source).expanduser()
     if not path.is_file():
         raise FileNotFoundError(f"The cells.csv file does not exist: {path}")
@@ -3569,7 +3577,8 @@ def result_cells_from_csv_for_sequence(
     results: list[tuple[int, ManualCell]] = []
     with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
-        columns = resolve_csv_columns(reader.fieldnames)
+        fields = list(reader.fieldnames or ())
+        columns = resolve_csv_columns(fields)
         found = ", ".join(reader.fieldnames or ()) or "none"
         if "x" not in columns or "y" not in columns:
             raise ValueError(
@@ -3604,7 +3613,7 @@ def result_cells_from_csv_for_sequence(
             row_columns = resolve_csv_columns(
                 key for key, value in row.items() if str(value or "").strip()
             )
-            schema_fields = list(reader.fieldnames or ())
+            schema_fields = fields
             saved_schema = _csv_alias_value(row, ("annotationGeometrySchema",))
             if saved_schema:
                 try:
@@ -3791,7 +3800,7 @@ def result_cells_from_csv_for_sequence(
             "Check the file/frame columns against TIFF names such as: "
             + ", ".join(item.name for item in volume_paths[:5])
         )
-    return results
+    return results, fields, rows
 
 
 def unique_nearest_detection_matches(
@@ -10915,12 +10924,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     self._atomic_write_csv_rows(snapshot_path, fields, rows)
                     parsed = result_cells_from_csv_for_sequence(snapshot_path, self.volume_paths, self.z_display_scale(), allow_empty=allow_empty)
             else:
-                parsed = result_cells_from_csv_for_sequence(path, self.volume_paths, self.z_display_scale(), allow_empty=allow_empty)
-                with path.open(newline="", encoding="utf-8-sig") as handle:
-                    reader = csv.DictReader(handle)
-                    fields = list(reader.fieldnames or ())
-                    rows = [dict(row) for row in reader]
+                parsed, fields, rows = prepare_gallery_result_csv(
+                    path, self.volume_paths, self.z_display_scale(), allow_empty=allow_empty)
             pending.append((path, parsed, fields, rows))
+        return self._install_gallery_result_tables(pending, append=append, restoring=_recovery_snapshots is not None)
+
+    def _install_gallery_result_tables(self, pending, *, append=False, restoring=False):
+        """Install fully parsed source tables on the editor thread."""
         if not pending:
             return 0
         retaining = append and self._gallery_result_source is not None
@@ -11032,7 +11042,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sync_napari()
         # Navigate using the newly selected sources, not every GT loaded in
         # this session. Recovery restores its own saved viewing position.
-        if imported_frame_indices and _recovery_snapshots is None:
+        if imported_frame_indices and not restoring:
             target = (
                 self.current_volume_index
                 if self.current_volume_index in imported_frame_indices
@@ -11041,7 +11051,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if target != self.current_volume_index:
                 self._on_sequence_slider_changed(target)
         self._queue_annotation_views_refresh()
-        if _recovery_snapshots is None and added_count:
+        if not restoring and added_count:
             from .csv_open import remember_csv_annotation
             for path, _parsed, _fields, _rows in pending:
                 remember_csv_annotation(self, path)

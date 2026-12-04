@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, is_dataclass
 from collections import Counter
 from datetime import datetime
+from functools import lru_cache
 import csv
 import ctypes
 import errno
@@ -97,6 +98,11 @@ def _check_identities(evidence: set[str]) -> None:
             raise ValueError("Selected CSVs contain different dataset identities: " + ", ".join(sorted(values)))
 
 
+@lru_cache(maxsize=256)
+def _voxel_columns(headers: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(key for key in headers if _key(key) in {"voxelsizex", "voxelsizey", "voxelsizez"})
+
+
 def _validate_row(row: Mapping[str, str], path: Path, row_index: int, *, require_shape: bool = True) -> dict[str, str]:
     from ..editor.initial_state_tool import resolve_csv_columns
     columns = resolve_csv_columns(k for k, v in row.items() if str(v or "").strip())
@@ -118,8 +124,9 @@ def _validate_row(row: Mapping[str, str], path: Path, row_index: int, *, require
             raise ValueError(f"Invalid {role} in {path.name}, row {row_index + 2}") from exc
         if not math.isfinite(number) or (role in {"a", "b", "c", "display_c"} and number <= 0):
             raise ValueError(f"Nonfinite or nonpositive {role} in {path.name}, row {row_index + 2}")
-    for key, value in row.items():
-        if _key(key) in {"voxelsizex", "voxelsizey", "voxelsizez"} and str(value or "").strip():
+    for key in _voxel_columns(tuple(row)):
+        value = row[key]
+        if str(value or "").strip():
             try:
                 number = float(value)
             except (ValueError, TypeError) as exc:

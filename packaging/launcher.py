@@ -117,17 +117,22 @@ def run_worker(arguments: list[str], root: Path) -> int:
     if not args or args[0].startswith("-"):
         raise ValueError("A bundled algorithm script is required")
     script = Path(args.pop(0)).resolve(strict=True)
-    from celluniverse_napari_app.runtime.paths import algorithm_resource_roots
     monitored = False
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS") and script.suffix == ".py":
         monitored = _monitor_script(script)
+    if monitored:
+        # The export stage verifies the installed reader's source and its hash.
+        # Select it before any Studio import can cache the frozen PYZ package.
+        sys.path.insert(0, str((Path(sys._MEIPASS) / "pipeline_studio_source").resolve()))
+    else:
+        from celluniverse_napari_app.runtime.paths import algorithm_resource_roots
+        if script.suffix != ".py" or not any(script.is_relative_to(allowed) for allowed in algorithm_resource_roots(root)):
+            raise ValueError("Algorithm workers can only run bundled Python scripts")
     if monitored and sys.platform == "darwin":
         # Only a Monitor subprocess needs the bundled /usr/bin/env python3 adapter.
         folder = str(Path(sys.executable).parent)
         search = os.environ.get("PATH", os.defpath).split(os.pathsep)
         os.environ["PATH"] = os.pathsep.join([folder, *(p for p in search if p != folder)])
-    if not monitored and (not any(script.is_relative_to(allowed) for allowed in algorithm_resource_roots(root)) or script.suffix != ".py"):
-        raise ValueError("Algorithm workers can only run bundled Python scripts")
     if getattr(sys, "frozen", False) and not monitored:
         # Pinned ML runtimes install a strict data-read guard. Complete lazy
         # scientific imports and checkpoint loader initialization first, while
@@ -146,8 +151,10 @@ def run_worker(arguments: list[str], root: Path) -> int:
 
 def self_test(root: Path, *, include_reference_gt: bool = False) -> dict:
     import io
+    from importlib.metadata import distribution
     import cv2
     import numpy as np
+    import scipy
     import torch
     import tifffile
     import yaml
@@ -157,11 +164,24 @@ def self_test(root: Path, *, include_reference_gt: bool = False) -> dict:
     from scipy.optimize import linear_sum_assignment, milp
     from scipy.spatial import cKDTree
     from scipy.spatial.transform import Rotation
+    from scipy.stats import qmc
 
     if not __debug__:
         raise RuntimeError("ML requires Python assertions enabled")
     if not (root / "config").is_dir() or not (root / "runtime").is_dir():
         raise RuntimeError(f"Bundled algorithms are missing: {root}")
+    monitor_versions = {}
+    for module in (np, scipy, tifffile):
+        metadata = distribution(module.__name__)
+        if metadata.version != module.__version__:
+            raise RuntimeError(f"{module.__name__} distribution version differs from the imported library")
+        if getattr(sys, "frozen", False) and not _in_bundle(Path(metadata.locate_file(""))):
+            raise RuntimeError(f"{module.__name__} distribution metadata is outside the application bundle")
+        monitor_versions[module.__name__] = metadata.version
+    # SciPy can return bad samples after a missing direction table without raising.
+    sobol = qmc.Sobol(d=3, scramble=False).random_base2(2)
+    if not np.array_equal(sobol, [[0, 0, 0], [.5, .5, .5], [.75, .25, .25], [.25, .75, .75]]):
+        raise RuntimeError("Bundled Sobol direction numbers failed the Monitor sampling check")
     points = np.array([[0., 0., 0.], [1., 1., 1.]], dtype=np.float32)
     cKDTree(points).query(points)
     Rotation.from_rotvec(np.zeros(3)).as_matrix()
@@ -196,7 +216,7 @@ def self_test(root: Path, *, include_reference_gt: bool = False) -> dict:
             "executable": sys.executable, "algorithms": str(root),
             "torch": torch.__version__, "numpy": np.__version__,
             "opencv": cv2.__version__, "yaml": yaml.__version__, "tifffile": tifffile.__version__,
-            "module_origins": origins, "reference_ground_truth": reference_gt,
+            "module_origins": origins, "monitor_versions": monitor_versions, "reference_ground_truth": reference_gt,
             "codecs": codecs}
 
 

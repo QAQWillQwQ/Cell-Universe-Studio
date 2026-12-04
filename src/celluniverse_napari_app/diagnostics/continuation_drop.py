@@ -36,16 +36,17 @@ class ContinuationDrop(QtCore.QObject):
 
 
 class _Signals(QtCore.QObject):
+    progress = QtCore.pyqtSignal(str)
     ready = QtCore.pyqtSignal(object)
     failed = QtCore.pyqtSignal(str)
 
 
 class ContinuationTask(QtCore.QRunnable):
-    def __init__(self, source, settings, engine_yaml, mode, folder=None):
+    def __init__(self, source, settings, engine_yaml, mode, folder=None, selection=None):
         super().__init__()
         self.args = source, settings, engine_yaml
-        self.kwargs = dict(mode=mode, folder=folder)
         self.signals = _Signals()
+        self.kwargs = dict(mode=mode, folder=folder, selection=selection, progress=self.signals.progress.emit)
 
     def run(self):
         try:

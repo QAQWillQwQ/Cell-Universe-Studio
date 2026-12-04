@@ -37,18 +37,24 @@ def _previous_folder(source, settings, history):
     return None
 
 
-def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', folder=None, history=None):
+def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', folder=None, history=None,
+                         selection=None, progress=None):
     """Return selection, candidate matches and config (None when choice is needed).
 
     Dragging a CSV explicitly designates all its frames as the user's seed.
     No other annotation file is opened to select predictions.
     """
-    selection = inspect_csv_selection([source], for_generation=False)
+    if selection is None:
+        selection = inspect_csv_selection([source], for_generation=False)
+    elif selection.paths != (Path(source).expanduser().resolve(),):
+        raise ValueError('The selected CSV changed. Drop it again.')
     if selection.gaps:
         raise ValueError('Start CSV has missing frames: ' + ', '.join(map(str, selection.gaps)))
     if selection.frames[0] < 1:
         raise ValueError('Continuation requires frame numbers starting at 1 or later.')
     history = Path(history or default_output_root())
+    if progress:
+        progress(f'Matching TIFFs for {len(selection.frames)} saved frames…')
     if folder:
         matches = (explicit_tiff_match(selection, Path(folder)),)
     else:
@@ -60,10 +66,18 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
             match = explicit_tiff_match(selection, previous)
             known.append(SimpleNamespace(volume_paths=match.volume_paths, volume_source_path=match.source_path,
                                          _gallery_csv_sources=selection.paths))
-        matches = resolve_tiffs(selection, settings, known_editors=known)
+        # An exact previous choice outranks every gallery match. Competing
+        # image paths embedded in the CSV still need the normal disambiguation.
+        if known and all(not path.is_file() or path.parent.resolve() == match.source_path
+                         for path in selection.image_paths):
+            matches = (match,)
+        else:
+            matches = resolve_tiffs(selection, settings, known_editors=known)
     if len(matches) != 1:
         return selection, matches, None
     match = matches[0]
+    if progress:
+        progress('Checking the TIFF sequence and saved starting frame…')
     engine = discover_engine_root(engine_yaml)
     if not engine_yaml or not Path(engine_yaml).is_file():
         raise ValueError('The full algorithm preset is unavailable: ' + str(engine_yaml))

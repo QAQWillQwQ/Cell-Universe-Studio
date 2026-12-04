@@ -742,23 +742,27 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._queue_assisted_preview(config['reviewed_csv'], config['start'])
         self._controller_action(self.assisted_controller.start, config)
 
-    def _drop_continuation(self, source, folder=None):
+    def _drop_continuation(self, source, folder=None, selection=None):
         if self.is_algorithm_busy() or self._continuation_task is not None:
             self._show_alert({'message': 'A run or CSV lookup is active. Pause the run before dropping another CSV.'})
             return
         if not self.live_views.prepare_for_snapshot_change():
             return
+        self._preview_loading("Reading the saved CSV…" if selection is None else "Checking the selected TIFF folder…")
         from .continuation_drop import ContinuationTask
+        from ..datasets.dataset_gallery import DATASET_SETTINGS_KEY
+        from ..editor.csv_open import RECENT_CSV_SETTINGS_KEY
         from ..runtime.assisted_csv_start import SettingsSnapshot
         from ..runtime.assisted_run_controller import default_engine_yaml
-        settings = SettingsSnapshot({key: self.settings.value(key) for key in self.settings.allKeys()})
+        keys = (DATASET_SETTINGS_KEY, RECENT_CSV_SETTINGS_KEY, 'initial_state/recent_tiff_sources')
+        settings = SettingsSnapshot({key: self.settings.value(key) for key in keys})
         panel = self.assisted_panel
         task = ContinuationTask(source, settings, panel.engine_yaml.text().strip() or default_engine_yaml(),
-                                panel.mode.currentData(), folder)
-        self._preview_loading("Reading the CSV and matching TIFF frames…")
+                                panel.mode.currentData(), folder, selection)
         self._continuation_task = task
         panel.setup.setEnabled(False); panel.start_button.setEnabled(False); panel.attach_button.setEnabled(False)
         self.monitor_status.setText('Matching CSV and TIFF frames...')
+        task.signals.progress.connect(self._preview_loading)
         task.signals.ready.connect(self._continuation_ready)
         task.signals.failed.connect(self._continuation_failed)
         QtCore.QThreadPool.globalInstance().start(task)
@@ -789,13 +793,10 @@ class AlgorithmMonitor(QtWidgets.QWidget):
                 folder = choose_directory(self, 'Locate TIFF source once', 'assisted_csv_tiffs', selection.paths[0].parent)
                 if not folder:
                     return
-            self._drop_continuation(str(selection.paths[0]), str(folder))
+            self._drop_continuation(str(selection.paths[0]), str(folder), selection)
             return
-        from ..tracking.lineage_selection import assert_selection_unchanged
-        try:
-            assert_selection_unchanged(selection)
-        except Exception as exc:
-            self._continuation_failed(str(exc)); return
+        # The lookup worker checked the selected bytes. The algorithm checks
+        # that same digest again around its own read of the starting CSV.
         panel = self.assisted_panel
         for key in ('engine_yaml', 'input_dir', 'output_root', 'dataset', 'reviewed_csv'):
             getattr(panel, key).setText(config[key])

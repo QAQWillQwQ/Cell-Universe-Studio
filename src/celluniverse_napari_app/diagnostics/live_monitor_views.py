@@ -38,6 +38,23 @@ class _SnapshotTask(QtCore.QRunnable):
             self.signals.failed.emit(self.generation, str(exc))
 
 
+class _AnnotationTask(QtCore.QRunnable):
+    def __init__(self, generation, source, paths, z_scale, index, draft):
+        super().__init__()
+        self.generation, self.source = generation, Path(source).resolve()
+        self.paths, self.z_scale = paths, z_scale
+        self.index, self.draft = index, draft
+        self.signals = _SnapshotSignals()
+
+    def run(self):
+        try:
+            from ..editor.initial_state_tool import prepare_gallery_result_csv
+            table = prepare_gallery_result_csv(self.source, self.paths, self.z_scale, allow_empty=True)
+            self.signals.ready.emit(self.generation, (self.source, *table))
+        except Exception as exc:
+            self.signals.failed.emit(self.generation, str(exc))
+
+
 def _slot(parent, text):
     widget = QtWidgets.QWidget(parent)
     widget.setMinimumSize(0, 0)
@@ -302,8 +319,6 @@ class LiveMonitorViews(QtCore.QObject):
         _task, request, signature = task_info
         source, paths, index, volume, draft = payload
         try:
-            from ..editor.synced_review import SynchronizedReviewWindow
-            from ..editor.lineage_tree import LineageTreeWindow
             if self.has_unsaved_correction():
                 raise ValueError("The correction changed while a new view was loading. Save it before switching.")
             if self.builder is None:
@@ -333,7 +348,31 @@ class LiveMonitorViews(QtCore.QObject):
                         paths_prevalidated=True,
                         dataset_reference_hint=str((request or {}).get("dataset", ""))):
                     raise ValueError("The TIFF sequence could not be opened.")
-                builder.load_gallery_result_cells_csv(source, allow_empty=True)
+            finally:
+                builder._algorithm_internal_load = False
+            self._request = self._draft = None
+            builder._algorithm_review_frame = None
+            task = _AnnotationTask(generation, source, paths, builder.z_display_scale(), index, draft)
+            self._tasks[generation] = (task, request, signature)
+            task.signals.ready.connect(self._annotations_ready)
+            task.signals.failed.connect(self._snapshot_failed)
+            QtCore.QThreadPool.globalInstance().start(task)
+        except Exception as exc:
+            self._snapshot_failed(generation, str(exc))
+
+    def _annotations_ready(self, generation, table):
+        task_info = self._tasks.pop(generation, None)
+        if self._closed or generation != self._generation or task_info is None:
+            return
+        task, request, signature = task_info
+        index, draft = task.index, task.draft
+        builder = self.builder
+        try:
+            from ..editor.synced_review import SynchronizedReviewWindow
+            from ..editor.lineage_tree import LineageTreeWindow
+            builder._algorithm_internal_load = True
+            try:
+                builder._install_gallery_result_tables([table])
                 builder.set_sequence_index(index)
                 builder._algorithm_running_locked = self._locked
                 builder._algorithm_review_frame = index if request else None

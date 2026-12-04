@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -128,10 +129,21 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         loaded, stages = [], []
         self.bridge.loaded.connect(loaded.append)
         self.bridge.loading.connect(stages.append)
+        from celluniverse_napari_app.editor import initial_state_tool as editor
+        parse = editor.prepare_gallery_result_csv
+        parser_threads = []
+
+        def record_parser(*args, **kwargs):
+            parser_threads.append(threading.get_ident())
+            return parse(*args, **kwargs)
+
         with patch("celluniverse_napari_app.runtime.assisted_run_controller.default_output_root",
-                   return_value=self.root), patch("celluniverse_napari_app.runtime.assisted_run_controller._require_external"):
+                   return_value=self.root), patch("celluniverse_napari_app.runtime.assisted_run_controller._require_external"), \
+             patch.object(editor, 'prepare_gallery_result_csv', side_effect=record_parser):
             self.bridge.set_snapshot(self.csv, self.input, 2)
             self.wait_for(lambda: loaded == [2])
+        self.assertEqual(len(parser_threads), 1)
+        self.assertNotEqual(parser_threads[0], threading.get_ident())
         tree, sync = self.bridge.tree, self.bridge.sync
         self.assertTrue(any("lineage" in message.lower() for message in stages))
         self.assertTrue(any("3D renderer" in message for message in stages))

@@ -191,11 +191,17 @@ class AssistedRunController(QtCore.QObject):
             if self._command is not None or (self._worker and self._worker.poll() is None):
                 raise RuntimeError("This controller already has an active run.")
             if self.session_dir and (self.session_dir / "status.json").is_file():
-                active = _read_json(self.session_dir / "status.json")
+                try:
+                    active = _read_json(self.session_dir / "status.json")
+                except (OSError, ValueError):
+                    if self._unexpected_exit != (self.session_dir, None):
+                        raise
+                    active = {}
                 if (active.get("state", active.get("status")) in {"running", "preparing", "waiting"}
                         and (self.session_dir, active) != self._unexpected_exit):
                     raise RuntimeError("Pause the current session at a safe frame before starting another dataset.")
             config = dict(inputs, schema="cell_universe_assisted_v1")
+            config.setdefault("mode", "automatic")
             self._engine = discover_engine_root(str(config.get("engine_yaml", "")))
             if not config.get("engine_yaml"):
                 config["engine_yaml"] = str(self._engine / ENGINE_PROFILE)
@@ -380,7 +386,17 @@ class AssistedRunController(QtCore.QObject):
             # Read the final status only after observing process exit. The worker
             # writes it atomically before exiting, sometimes in the same timer tick.
             worker_exit = self._worker.poll() if self._worker is not None else None
-            status = _read_json(self.session_dir / "status.json")
+            try:
+                status = _read_json(self.session_dir / "status.json")
+            except (OSError, ValueError) as exc:
+                if worker_exit is None:
+                    raise
+                self._worker = None
+                self._unexpected_exit = (self.session_dir, None)
+                self._timer.stop()
+                self._log_tail.poll(dict(self.status, state="error"))
+                self._error(f"Algorithm worker exited ({worker_exit}). Its final status could not be read: {exc}", terminal=True)
+                return
             if worker_exit is not None:
                 self._worker = None
                 if status.get('state', status.get('status')) not in {'completed', 'paused', 'needs_review', 'failed'}:

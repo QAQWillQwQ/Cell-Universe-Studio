@@ -59,6 +59,15 @@ class ContinuationInputTests(unittest.TestCase):
         (old/'studio_session_input.json').write_text(json.dumps(dict(reviewed_csv=str(self.source.with_name('other.csv')), input_dir=str(self.clean))))
         self.assertIsNone(self.resolve()[2])
 
+    def test_folder_choice_reuses_inspection_and_rejects_modified_csv(self):
+        selection, _, _ = self.resolve()
+        with patch.object(module, 'inspect_csv_selection', side_effect=AssertionError('parsed twice')):
+            self.assertEqual(self.resolve(folder=self.clean, selection=selection)[2]['start'], 30)
+            with self.source.open('a') as stream:
+                stream.write('\n')
+            with self.assertRaises(ValueError):
+                self.resolve(folder=self.clean, selection=selection)
+
     def test_missing_future_frame_blocks_start(self):
         (self.clean/'t031.tif').unlink()
         with self.assertRaisesRegex(ValueError, 'TIFF frames are missing: 31'):

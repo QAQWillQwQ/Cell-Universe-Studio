@@ -74,15 +74,14 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
         hashes[source] = hashlib.sha256(source_bytes).hexdigest()
         reader = csv.DictReader(io.StringIO(source_bytes.decode("utf-8-sig"), newline=""))
         headers = reader.fieldnames or ()
-        rows = list(reader)
-        if not rows or len(set(headers)) != len(headers):
+        if not headers or len(set(headers)) != len(headers):
             raise ValueError(f"Empty CSV or duplicate headers: {source.name}")
         evidence.update(_evidence(source))
         source_frames, linked_frames, unreviewed_frames, track_metadata = set(), set(), set(), {}
         has_relationship_metadata = False
         image_frames = {}
         normalized_headers = {key: _key(key) for key in headers}
-        for index, row in enumerate(rows):
+        for index, row in enumerate(reader):
             if None in row or any(value is None for value in row.values()):
                 raise ValueError(f"Malformed CSV row in {source.name}, row {index + 2}")
             columns = _validate_row(row, source, index, require_shape=for_generation)
@@ -114,7 +113,7 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
                 raise ValueError(f"No frame number in {source.name}, row {index + 2}; add a frame or TIFF filename column")
             source_frames.add(frame)
             for key in ("dataset", "datasetname", "datasetid", "acquisitionid"):
-                if values.get(key):
+                if values.get(key) and values[key] not in declared_names:
                     declared_names.add(values[key])
                     evidence.add("declared:" + _key(values[key]))
                     evidence.update(_evidence(values[key]))
@@ -144,6 +143,8 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
                     calibration.append(scale)
             except (KeyError, ValueError):
                 pass
+        if not source_frames:
+            raise ValueError(f"Empty CSV or duplicate headers: {source.name}")
         _check_identities(evidence)
         overlap = source_frames.intersection(frame_sources)
         if overlap:

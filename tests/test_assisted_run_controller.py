@@ -55,6 +55,7 @@ class AssistedControllerTests(unittest.TestCase):
             self.assertEqual(config['output_root'], str(first))
             self.assertEqual(config['delivery_csv'], str(first / 'result.csv'))
             self.assertEqual(config['input_dir'], 'Pos2')
+            self.assertEqual(config['mode'], 'automatic')
             self.assertEqual(command.call_args.args[0][2], str(first / 'studio_session_input.json'))
             self.controller.start(inputs)
             self.assertNotEqual(self.controller.session_dir, first)
@@ -140,6 +141,26 @@ class AssistedControllerTests(unittest.TestCase):
         self.assertFalse(self.controller.is_busy())
         self.assertFalse(self.controller._timer.isActive())
         self.controller._notify.assert_called_once()
+
+    def test_dead_worker_with_unreadable_status_unlocks_and_allows_a_new_run(self):
+        self.controller._publish(dict(state="running", frame=61))
+        self.controller._timer.start()
+        (self.root / "status.json").write_bytes(b"\x00\xff")
+        self.controller._worker = Mock()
+        self.controller._worker.poll.return_value = 1
+        self.controller.poll()
+        self.assertFalse(self.controller.is_busy())
+        self.assertFalse(self.controller._timer.isActive())
+        self.assertIn("final status could not be read", self.events[-1]["error"])
+        self.controller._notify.assert_called_once()
+        with patch.object(module, 'discover_engine_root', return_value=self.root), \
+             patch.object(module, '_require_external'), patch.object(self.controller, '_select_python'), \
+             patch.object(self.controller, '_short_command'):
+            self.controller.start(dict(output_root=str(self.root/'retry'), engine_yaml='engine.yaml', mode='assisted'))
+        self.assertEqual(self.events[-1]["state"], "preparing")
+        config = json.loads((self.root / 'retry' / 'studio_session_input.json').read_text())
+        self.assertEqual(config['mode'], 'assisted')
+        self.assertEqual((self.root / "status.json").read_bytes(), b"\x00\xff")
 
     def test_worker_writes_final_error_while_previous_status_is_visible(self):
         self.write("status.json", dict(state="running", frame=61))

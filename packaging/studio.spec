@@ -71,6 +71,7 @@ hiddenimports.update(runtime_imports)
 # Monitor imports these from scripts retained as data, outside PyInstaller's analysis.
 hiddenimports.update({"scipy.signal", "scipy.stats", "scipy.sparse", "scipy.special",
                       "skimage.morphology", "skimage.segmentation"})
+datas += collect_data_files("scipy.stats", includes=["_sobol_direction_numbers.npz"])
 # Keep every Studio module, including CLI/plugin entry points not statically
 # imported by the main window. The final bytecode audit rejects omissions.
 hiddenimports.update(collect_submodules("celluniverse_napari_app"))
@@ -85,7 +86,8 @@ for name in ("napari", "vispy", "magicgui", "npe2", "app_model"):
     hiddenimports.update(collect_submodules(name, filter=lambda module:
         not any(part in {"tests", "_tests", "benchmarks"} for part in module.split("."))
         and module != "napari.utils.settings"))
-for name in ("napari", "torch", "imagecodecs", "cell-genesis-studio"):
+# Monitor records these distribution versions in its per-stage checkpoints.
+for name in ("numpy", "scipy", "tifffile", "napari", "torch", "imagecodecs", "cell-genesis-studio"):
     datas += copy_metadata(name)
 
 for path in sorted(ALGORITHMS.rglob("*")):
