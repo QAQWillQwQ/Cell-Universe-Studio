@@ -139,8 +139,8 @@
       "purpose": "Pinned resource referenced by the unchanged scientific configuration"
     },
     "scripts/assisted_pipeline.py": {
-      "sha256": "9a5757ed1c47ccb52e946310dcbe5ab96059198f84c1208b7b3fbbee0eba1042",
-      "bytes": 51529,
+      "sha256": "2356bbb401908bb3d083485471fd347c105732044b6c293456a534cdab16afbe",
+      "bytes": 53338,
       "source_path": "scripts/assisted_pipeline.py",
       "purpose": "Frame barriers, human review, acceptance and resumable sessions"
     },
@@ -181,8 +181,8 @@
       "purpose": "Score a completed lineage JSON against a Studio GT CSV after inference."
     },
     "scripts/export_hayes_studio_review.py": {
-      "sha256": "2fd5119fcda88fcf95f80871867e73d2eaf0af28a7f0defab76e3ef4f9709ee0",
-      "bytes": 17948,
+      "sha256": "fdb4053f632438b8090963616cf716be91459ec20660a17fb4c7c83cd79e3add",
+      "bytes": 17992,
       "source_path": "scripts/export_hayes_studio_review.py",
       "purpose": "Export geometry, lineage and warnings to Studio CSV"
     },
@@ -589,8 +589,8 @@
       "purpose": "Create initial identities from an explicitly reviewed frame"
     },
     "scripts/run_cell_universe_pipeline.py": {
-      "sha256": "a9e4ce0da7a2f2dd70b47c1d480795ee15ed9874cf44651e8594ae9d8f325cec",
-      "bytes": 36929,
+      "sha256": "234594cfb8bb5105e8cd2a85f052736391547611aa99ed3d40c1e241f663da3e",
+      "bytes": 37464,
       "source_path": "scripts/run_cell_universe_pipeline.py",
       "purpose": "Freeze inputs and execute all complete algorithm stages"
     },
@@ -633,8 +633,25 @@
       "PyYAML"
     ],
     "native_libraries": "Historical macOS executable uses Homebrew OpenCV libraries. Standalone packaging must collect and validate these dependencies.",
-    "storage": "Current frame session engine still requires configured T9 experiment storage.",
+    "storage": "Research sessions use T9. Standalone Monitor sessions use the selected run directory.",
     "no_gt_or_tiff_data_copied": true
   },
-  "policy": "Scientific implementation and profile bytes are unchanged. Imported working tree changes are explicitly recorded; this is not a new GT accuracy certification."
+  "policy": "Scientific implementation and profile bytes are unchanged. Imported working tree changes are explicitly recorded; this is not a new GT accuracy certification.",
+  "monitor_update": {
+    "basis": "Scoped updates to the previously imported engine. Other pending research changes were not imported.",
+    "files": {
+      "scripts/assisted_pipeline.py": {
+        "previous_sha256": "9a5757ed1c47ccb52e946310dcbe5ab96059198f84c1208b7b3fbbee0eba1042",
+        "packaged_sha256": "2356bbb401908bb3d083485471fd347c105732044b6c293456a534cdab16afbe"
+      },
+      "scripts/export_hayes_studio_review.py": {
+        "previous_sha256": "2fd5119fcda88fcf95f80871867e73d2eaf0af28a7f0defab76e3ef4f9709ee0",
+        "packaged_sha256": "fdb4053f632438b8090963616cf716be91459ec20660a17fb4c7c83cd79e3add"
+      },
+      "scripts/run_cell_universe_pipeline.py": {
+        "previous_sha256": "a9e4ce0da7a2f2dd70b47c1d480795ee15ed9874cf44651e8594ae9d8f325cec",
+        "packaged_sha256": "234594cfb8bb5105e8cd2a85f052736391547611aa99ed3d40c1e241f663da3e"
+      }
+    }
+  }
 }

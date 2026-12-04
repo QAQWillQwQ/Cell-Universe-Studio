@@ -57,6 +57,7 @@ class LiveMonitorViews(QtCore.QObject):
     correction_saved_for_request = QtCore.pyqtSignal(str, str, str)
     failed = QtCore.pyqtSignal(str)
     loaded = QtCore.pyqtSignal(int)
+    loading = QtCore.pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -89,12 +90,19 @@ class LiveMonitorViews(QtCore.QObject):
         token = str(request.get("request_id", "")) if request else ""
         source = Path(csv_path).expanduser()
         try:
-            stamp = source.stat().st_mtime_ns
+            from ..core.io import CellSequenceReader
+            stamp = CellSequenceReader.signature(source)
         except OSError as exc:
             self.failed.emit(str(exc))
             return
         signature = (str(source), str(input_dir), int(frame), stamp, token)
-        if signature == self._signature or signature == self._pending_signature:
+        if signature == self._pending_signature:
+            return
+        if signature == self._signature:
+            if self._pending_signature is not None:
+                self._generation += 1
+                self._pending_signature = None
+            self.loaded.emit(int(frame))
             return
         # A polling refresh must not discard a human's unsaved correction.
         if (self._request and request and token == self._request.get("request_id")
@@ -102,7 +110,24 @@ class LiveMonitorViews(QtCore.QObject):
             return
         if not self.prepare_for_snapshot_change():
             return
+        # Keep both renderers and the full lineage model when browsing an
+        # immutable snapshot already loaded through a later frame.
+        if (not request and self._request is None and self.sync is not None
+                and self._pending_signature is None and self._signature is not None
+                and signature[:2] == self._signature[:2] and stamp == self._signature[3]
+                and frame in self.sync._frame_numbers_by_index):
+            index = self.sync._frame_numbers_by_index.index(frame)
+            if index in self.sync.sequence_indices:
+                self._index, self._frame = index, int(frame)
+                self.builder.set_sequence_index(index)
+                position = self.sync.sequence_indices.index(index)
+                start = max(0, position - 1)
+                self.sync.show_range(start, frame_indices=self.sync.sequence_indices[start:position + 1])
+                self._signature = signature
+                self.loaded.emit(int(frame))
+                return
         self._generation += 1
+        self.loading.emit(f"Reading TIFF data for frame {frame}…")
         self._pending_signature = signature
         task = _SnapshotTask(self._generation, source, input_dir, frame, request)
         self._tasks[self._generation] = (task, request, signature)
@@ -121,6 +146,8 @@ class LiveMonitorViews(QtCore.QObject):
         from ..editor.initial_state_tool import InitialStateBuilder
 
         class MonitorEditor(InitialStateBuilder):
+            _algorithm_managed = True
+
             # The two original synchronized editors own the GPU canvases. The
             # data owner must not create a third hidden renderer or read GT.
             def open_napari_adjuster(self):
@@ -140,7 +167,6 @@ class LiveMonitorViews(QtCore.QObject):
 
         settings = QtCore.QSettings(str(settings_file), QtCore.QSettings.IniFormat)
         builder = MonitorEditor(settings=settings, workspace_id="algorithm_live_" + uuid.uuid4().hex)
-        builder._algorithm_managed = True
         builder._algorithm_running_locked = True
         builder._algorithm_review_frame = None
         builder._algorithm_save_callback = self.save_correction
@@ -281,6 +307,7 @@ class LiveMonitorViews(QtCore.QObject):
             if self.has_unsaved_correction():
                 raise ValueError("The correction changed while a new view was loading. Save it before switching.")
             if self.builder is None:
+                self.loading.emit("Opening Monitor editing controls…")
                 # Preview settings live beside the external run, never in the
                 # repository or a raw TIFF directory.
                 if draft:
@@ -291,6 +318,8 @@ class LiveMonitorViews(QtCore.QObject):
                     _require_external(settings_root)
                     settings_root.mkdir(parents=True, exist_ok=False)
                 self.builder = self._create_builder(settings_root / "monitor_view.ini")
+            self.loading.emit("Preparing calibrated annotations…")
+            self._signature = None
             self._close_views()
             builder = self.builder
             builder._algorithm_internal_load = True
@@ -310,10 +339,11 @@ class LiveMonitorViews(QtCore.QObject):
                 builder._algorithm_review_frame = index if request else None
                 self._request, self._draft = request, draft
                 self._frame, self._index = int(signature[2]), index
+                self.loading.emit("Building lineage tree…")
                 self.tree = LineageTreeWindow(builder, embedded=True)
                 builder._lineage_tree_window = self.tree
                 self._replace(self.lineage_widget, self.tree)
-                self.sync = SynchronizedReviewWindow(builder, 2, embedded=True)
+                self.sync = SynchronizedReviewWindow(builder, 2, embedded=True, progress=self.loading.emit)
                 builder._synced_review_window = self.sync
                 self._replace(self.sync_widget, self.sync)
                 self.tree.installEventFilter(self)

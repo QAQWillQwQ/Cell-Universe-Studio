@@ -125,7 +125,8 @@ source and build entry are available, including portability adaptations; this im
 does **not** certify that rebuilding them reproduces the historical executable bit for
 bit. Standalone packaging must collect and validate its native library dependencies.
 
-The engine still enforces the current project's T9 experiment storage policy and uses
+Local runs use the research installation’s T9 experiment storage. Standalone Monitor workers
+use the selected session directory and serialize computation with a per-user lock. The engine uses
 POSIX session locks and process groups. Source ownership in Studio is complete;
 Windows execution and a clean-machine standalone runtime are separate acceptance
 requirements. Python dependencies are NumPy, SciPy, scikit-image, tifffile and PyYAML,

@@ -17,8 +17,7 @@ ENGINE_PROFILE = 'config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261
 
 def bundled_engine_root() -> Path:
     """Same resource layout in source, the local app and frozen packaging."""
-    bases = [Path(sys._MEIPASS)] if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS') else []
-    bases.append(STUDIO_ROOT)
+    bases = [Path(sys._MEIPASS)] if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS') else [STUDIO_ROOT]
     for base in bases:
         root = base / 'algorithms/FullPipeline/engine'
         if (root / ENGINE_SCRIPT).is_file() and (root / ENGINE_PROFILE).is_file():
@@ -27,6 +26,13 @@ def bundled_engine_root() -> Path:
 
 
 def resolve_engine_root(engine_yaml: str = '') -> Path:
+    if getattr(sys, 'frozen', False):
+        root = bundled_engine_root()
+        if engine_yaml and not engine_yaml.startswith('celluniverse://'):
+            selected = Path(engine_yaml).expanduser()
+            if selected.suffix.lower() not in {'.yaml', '.yml', '.json'} or not selected.is_file():
+                raise ValueError('Select an existing algorithm YAML or JSON configuration.')
+        return root
     explicit = os.environ.get('CELL_GENESIS_PIPELINE_ROOT', '').strip()
     if explicit:
         root = Path(explicit).expanduser().absolute()
@@ -46,6 +52,13 @@ def runtime_python(root: Path, yaml_path: str) -> str:
     """Follow preset wrappers to the configured interpreter; never use a GUI as Python."""
     import yaml
     root = root.resolve()
+    if getattr(sys, 'frozen', False):
+        if not hasattr(sys, '_MEIPASS') or root != bundled_engine_root():
+            raise ValueError('The standalone worker requires its bundled pipeline.')
+        worker = Path(sys.executable).with_name('CellGenesisWorker' + ('.exe' if os.name == 'nt' else ''))
+        if not worker.is_file() or not os.access(worker, os.X_OK):
+            raise FileNotFoundError('The bundled algorithm worker is unavailable: ' + str(worker))
+        return str(worker)
     current = yaml_path
     seen = set()
     while current:
@@ -62,12 +75,8 @@ def runtime_python(root: Path, yaml_path: str) -> str:
             candidate = Path(candidate).expanduser().absolute()
             if not candidate.is_file():
                 raise FileNotFoundError('The algorithm Python runtime is unavailable: ' + str(candidate))
-            if getattr(sys, 'frozen', False) and candidate.resolve() == Path(sys.executable).resolve():
-                raise ValueError('The full pipeline requires a Python interpreter, not the frozen Studio executable.')
             return str(candidate)
         current = config.get('engine_yaml')
-    if getattr(sys, 'frozen', False):
-        raise RuntimeError('This pipeline preset must specify a Python interpreter for the frozen app.')
     return sys.executable
 
 

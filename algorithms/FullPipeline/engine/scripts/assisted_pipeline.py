@@ -49,9 +49,9 @@ def read(path):
 
 def write(path, value):
     path = Path(path)
-    if path.is_relative_to('/Volumes/T9'):
+    if path.is_relative_to('/Volumes'):
         from run_cell_universe_pipeline import mounted
-        mounted()
+        mounted(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.partial')
     try:
@@ -69,10 +69,17 @@ def check_storage(path):
     from run_cell_universe_pipeline import mounted
     mounted()
     path = Path(path).resolve()
-    if EXPERIMENTS.resolve() not in path.parents:
-        raise ValueError('Session output must be under external experiment storage')
-    if shutil.disk_usage(EXPERIMENTS).free < 512 * 1024 * 1024:
-        raise OSError('External disk has less than 512 MiB free; no new frame started')
+    selected = os.environ.get('CELLUNIVERSE_STUDIO_SESSION_DIR')
+    if selected:
+        if path != Path(selected).resolve():
+            raise ValueError('Session output differs from the selected run folder')
+        storage = path if path.exists() else path.parent
+    else:
+        if EXPERIMENTS.resolve() not in path.parents:
+            raise ValueError('Session output must be under external experiment storage')
+        storage = EXPERIMENTS
+    if shutil.disk_usage(storage).free < 512 * 1024 * 1024:
+        raise OSError('Run storage has less than 512 MiB free; no new frame started')
 
 
 @contextmanager
@@ -107,7 +114,11 @@ def serial_worker(function):
         with session_lock(root) as session_guard:
             return invoke_owned(root,session_guard.fileno())
     def invoke_owned(root,session_fd):
-        with (EXPERIMENTS / '.studio_assisted_engine.lock').open('a+') as guard:
+        lock_dir = EXPERIMENTS
+        if os.environ.get('CELLUNIVERSE_STUDIO_SESSION_DIR'):
+            lock_dir = Path.home() / 'Library/Application Support/Cell Universe Studio'
+            lock_dir.mkdir(parents=True, exist_ok=True)
+        with (lock_dir / '.studio_assisted_engine.lock').open('a+') as guard:
             while True:
                 try:
                     fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -161,9 +172,9 @@ def active(row):
 
 def save_csv(path, fields, rows):
     path = Path(path)
-    if path.is_relative_to('/Volumes/T9'):
+    if path.is_relative_to('/Volumes'):
         from run_cell_universe_pipeline import mounted
-        mounted()
+        mounted(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('x', encoding='utf-8-sig', newline='') as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
@@ -255,8 +266,12 @@ def load_engine_profile(value,cpp):
             raise ValueError('Assisted preset must bind an engine_yaml')
         if Path(value).is_absolute():
             path=Path(value).resolve()
-            if cpp not in path.parents or not path.is_file():
-                raise ValueError('Engine YAML must belong to the selected C++ installation')
+            # A standalone user can move or edit their top-level parameters.
+            # Nested resources stay bound to the bundled engine.
+            selected_yaml = (getattr(sys, 'frozen', False) and not seen
+                             and path.suffix.lower() in {'.yaml', '.yml', '.json'})
+            if not path.is_file() or (cpp not in path.parents and not selected_yaml):
+                raise ValueError('Referenced engine YAML must belong to the selected algorithm installation')
         else:
             path=full.resolve(value,cpp).resolve()
         if path in seen:
@@ -289,7 +304,7 @@ def prepare(config_path, cpp):
     for key in ('input_dir', 'output_root', 'delivery_csv'):
         if not Path(cfg[key]).is_absolute():
             raise ValueError(key + ' must be an absolute path')
-    if cfg.get('mode', 'assisted') not in ('assisted', 'automatic'):
+    if cfg.setdefault('mode', 'automatic') not in ('assisted', 'automatic'):
         raise ValueError('Mode must be assisted or automatic')
     if type(cfg['start']) is not int or type(cfg['end']) is not int or not 1 <= cfg['start'] <= cfg['end']:
         raise ValueError('Invalid frame range')
@@ -311,7 +326,7 @@ def prepare(config_path, cpp):
     engine,defaults=load_engine_profile(cfg.get('engine_yaml', DEFAULT_ENGINE),cpp)
     for key,value in defaults.items():
         cfg.setdefault(key,value)
-    engine.update(output_root=str(root / 'engine'), run_tag='assisted_' + uuid.uuid4().hex[:12])
+    engine.update(output_root=str(root / 'engine'), python=sys.executable, run_tag='assisted_' + uuid.uuid4().hex[:12])
     engine['baseline_runner'] = 'celluniverse://scripts/assisted_pipeline_scene.py'
     engine['export']['schema_csv'] = str(cpp / 'config/native_pipeline/StudioSchema.csv')
     if cfg.get('studio_source'):
@@ -433,6 +448,8 @@ def prepare_transition(root, session, ledger, frame):
         method = ledger['revisions'][-1]['method'] if ledger['revisions'] else ledger['initial_source']
         bind_history(ledger['accepted_csv'], loc / name / 'boundary', plan['jobs'][0]['raw_images'], method)
         for p in (loc / name / 'boundary').glob('*.json'):
+            if p.name.startswith('._'):
+                continue
             auxiliary[str(p.relative_to(loc))] = sha(p)
     raw = [r for r in plan['jobs'][0]['raw_images'] if job['start'] <= r['frame'] <= frame]
     if [r['frame'] for r in raw] != list(range(job['start'], frame + 1)):
@@ -462,24 +479,42 @@ def walk(value):
             yield from walk(item)
 
 
-def collect_issues(csv_path, frame, prefix=None, evidence_paths=(), thresholds=None, confirmed_categories=None, log_identity_map=None):
+def collect_issues(csv_path, frame, prefix=None, evidence_paths=(), thresholds=None, confirmed_categories=None, log_identity_map=None, *, review_uncertainty=True):
     """Conservative, explicit alarms. Suspected does not mean confirmed wrong."""
+    if not review_uncertainty and not (confirmed_categories and prefix):
+        return []
+    _, rows = csv_rows(csv_path)
+    current = {identity(r): r for r in rows if frame_of(r) == frame and active(r)}
+    confirmed = confirmed_categories or {}
+    issues = []
+    def add(reason, message, ids, **detail):
+        ids=sorted(set(ids))
+        issues.append(dict(reason=reason, message=message, cell_ids=ids,
+                           scope='objects' if ids else 'frame', **detail))
+    prev = {}
+    if prefix:
+        _, prior_rows = csv_rows(prefix)
+        prev = {identity(r): r for r in prior_rows if frame_of(r) == frame - 1 and active(r)}
+    if confirmed and prefix:
+        for cid, row in current.items():
+            parent = cid if cid in prev else row.get('parentId')
+            if parent in confirmed and cid in confirmed and confirmed[parent] != confirmed[cid]:
+                add('confirmed_category_conflict', 'This link joins two human confirmed objects of incompatible classes.',
+                    [cid], previous_cell_ids=[parent], blocking=True)
+            elif review_uncertainty and parent in confirmed and abnormal(row) != confirmed[parent]:
+                add('classification_conflict', 'An algorithm label disagrees with the human confirmed class of the incoming identity.',
+                    [cid], previous_cell_ids=[parent])
+    if not review_uncertainty:
+        return issues
+
     import numpy as np
     policy = dict(peer_large=3.5, peer_small=0.1, growth_large=2.5, growth_small=0.25,
                   topology_cost_gap=0.03)
     policy.update(thresholds or {})
     if any(not math.isfinite(float(v)) or float(v) < 0 for v in policy.values()):
         raise ValueError('Invalid ambiguity thresholds')
-    _, rows = csv_rows(csv_path)
-    current = {identity(r): r for r in rows if frame_of(r) == frame and active(r)}
-    confirmed = confirmed_categories or {}
     geometry = geometry_rows(csv_path)
     bodies = {cid: geometry[frame, cid] for cid in current}
-    issues = []
-    def add(reason, message, ids, **detail):
-        ids=sorted(set(ids))
-        issues.append(dict(reason=reason, message=message, cell_ids=ids,
-                           scope='objects' if ids else 'frame', **detail))
     volume = {cid: float(np.sqrt(np.linalg.det(g['tensor']))) for cid, g in bodies.items()}
     peers=[v for cid,v in volume.items() if confirmed.get(cid) is not True]
     median = float(np.median(peers)) if peers else 0
@@ -491,8 +526,6 @@ def collect_issues(csv_path, frame, prefix=None, evidence_paths=(), thresholds=N
             if ratio > policy['peer_large'] or ratio < policy['peer_small']:
                 add('peer_volume', f'Volume is {ratio:.3g} times the same-frame median.', [cid], ratio=ratio)
     if prefix:
-        _, prior_rows = csv_rows(prefix)
-        prev = {identity(r): r for r in prior_rows if frame_of(r) == frame - 1 and active(r)}
         prev_geom = geometry_rows(prefix)
         for cid, row in prev.items():
             if confirmed.get(cid) is True:
@@ -507,14 +540,6 @@ def collect_issues(csv_path, frame, prefix=None, evidence_paths=(), thresholds=N
                 ratio = volume[cid] / float(np.sqrt(np.linalg.det(prev_geom[frame-1, cid]['tensor'])))
                 if ratio > policy['growth_large'] or ratio < policy['growth_small']:
                     add('volume_change', f'Volume changed by a factor of {ratio:.3g} in one frame.', [cid], ratio=ratio)
-        for cid, row in current.items():
-            parent = cid if cid in prev else row.get('parentId')
-            if parent in confirmed and cid in confirmed and confirmed[parent] != confirmed[cid]:
-                add('confirmed_category_conflict', 'This link joins two human confirmed objects of incompatible classes.',
-                    [cid], previous_cell_ids=[parent], blocking=True)
-            elif parent in confirmed and abnormal(row) != confirmed[parent]:
-                add('classification_conflict', 'An algorithm label disagrees with the human confirmed class of the incoming identity.',
-                    [cid], previous_cell_ids=[parent])
     # Actual review logs, including six-model disagreement and unresolved volume checks.
     seen = set()
     track_map={}
@@ -550,9 +575,14 @@ def collect_issues(csv_path, frame, prefix=None, evidence_paths=(), thresholds=N
         elif isinstance(value,list):
             for child in value:yield from scoped_walk(child,inherited)
     for path in evidence_paths:
-        if not Path(path).is_file():
+        path = Path(path)
+        # Finder stores binary AppleDouble metadata next to real JSON on external disks.
+        if path.name.startswith('._') or not path.is_file():
             continue
-        data = read(path)
+        try:
+            data = read(path)
+        except ValueError as exc:
+            raise ValueError(f'Cannot read review evidence {path}: {exc}') from exc
         for item,affected in scoped_walk(data):
             state = item.get('status')
             if item.get('close_legacy_costs') is True or (
@@ -809,12 +839,18 @@ def run(root,_locked=False,_guard_fds=()):
                 draft = Path(result['delivered_csv'])
                 if sha(draft) != result['csv_sha256']:
                     raise ValueError('Transition CSV differs from delivery receipt')
-                evidence = list((loc / cfg['dataset'] / 'baseline/scene_reviews').glob('*.json'))
-                evidence += list((loc / cfg['dataset'] / 'final_volume_review').glob('**/f*.json'))
-                evidence += [loc / cfg['dataset'] / 'pipeline_quality_gate.json']
-                identity_path=loc/cfg['dataset']/'boundary/export_identity_mapping.json'
-                log_mapping={cid:v['identity'] for cid,v in read(identity_path).items()} if identity_path.exists() else {}
-                issues = collect_issues(draft, frame, ledger['accepted_csv'], evidence, cfg.get('ambiguity'),ledger.get('confirmed_categories',{}),log_mapping)
+                review_uncertainty = cfg.get('mode', 'assisted') == 'assisted'
+                evidence = []
+                log_mapping = {}
+                if review_uncertainty:
+                    evidence = list((loc / cfg['dataset'] / 'baseline/scene_reviews').glob('*.json'))
+                    evidence += list((loc / cfg['dataset'] / 'final_volume_review').glob('**/f*.json'))
+                    evidence += [loc / cfg['dataset'] / 'pipeline_quality_gate.json']
+                    identity_path=loc/cfg['dataset']/'boundary/export_identity_mapping.json'
+                    log_mapping={cid:v['identity'] for cid,v in read(identity_path).items()} if identity_path.exists() else {}
+                issues = collect_issues(draft, frame, ledger['accepted_csv'], evidence, cfg.get('ambiguity'),
+                                        ledger.get('confirmed_categories', {}), log_mapping,
+                                        review_uncertainty=review_uncertainty)
                 request = dict(schema=PROTOCOL, run_id=session['run_id'], session_dir=str(root), request_id=uuid.uuid4().hex,
                                frame=frame, dataset=cfg['dataset'], input_dir=cfg['input_dir'], draft_csv=str(draft),
                                preview_csv=str(draft), source_sha256=sha(draft), accepted_csv=ledger['accepted_csv'],
@@ -824,7 +860,7 @@ def run(root,_locked=False,_guard_fds=()):
                                created_unix=time.time())
                 write(root / 'request.json', request)
                 if (any(i.get('blocking') for i in issues) or
-                        (cfg.get('mode', 'assisted') == 'assisted' and (issues or cfg.get('review_every_frame', False)))):
+                        (review_uncertainty and (issues or cfg.get('review_every_frame', False)))):
                     status(root, 'needs_review', stage='awaiting_human', frame=frame, request=request,
                            preview_csv=str(draft), accepted_csv=ledger['accepted_csv'], worker_pid=None)
                     return 42

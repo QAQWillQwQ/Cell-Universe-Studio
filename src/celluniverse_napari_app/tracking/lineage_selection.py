@@ -58,7 +58,7 @@ def _evidence(path):
 def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
                           for_generation: bool = True) -> CsvSelection:
     """Inventory selected GTs before any TIFF or viewer has been opened."""
-    from ..editor.initial_state_tool import infer_tiff_frame_number, resolve_csv_columns
+    from ..editor.initial_state_tool import infer_tiff_frame_number
     selected = tuple(dict.fromkeys(Path(p).expanduser().resolve() for p in paths))
     if not selected:
         raise ValueError("Choose one or more GT CSV files")
@@ -80,21 +80,23 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
         evidence.update(_evidence(source))
         source_frames, linked_frames, unreviewed_frames, track_metadata = set(), set(), set(), {}
         has_relationship_metadata = False
+        image_frames = {}
+        normalized_headers = {key: _key(key) for key in headers}
         for index, row in enumerate(rows):
             if None in row or any(value is None for value in row.values()):
                 raise ValueError(f"Malformed CSV row in {source.name}, row {index + 2}")
-            _validate_row(row, source, index, require_shape=for_generation)
-            columns = resolve_csv_columns(k for k, v in row.items() if str(v).strip())
-            values = {_key(key): str(value).strip() for key, value in row.items()}
+            columns = _validate_row(row, source, index, require_shape=for_generation)
+            values = {normalized_headers[key]: value.strip() for key, value in row.items()}
             image = row.get(columns.get("file", ""), "").strip().replace("\\", "/")
-            frame_from_image = infer_tiff_frame_number(Path(image)) if image else None
-            if image:
+            if image and image not in image_frames:
+                image_frames[image] = infer_tiff_frame_number(Path(image))
                 names.add(Path(image).name.casefold())
                 evidence.update(_evidence(image))
                 if Path(image).is_absolute():
                     images.add(Path(image))
                 elif (source.parent / image).is_file():
                     images.add((source.parent / image).resolve())
+            frame_from_image = image_frames.get(image)
             frame = frame_from_image
             if "frame" in columns:
                 number = float(row[columns["frame"]])

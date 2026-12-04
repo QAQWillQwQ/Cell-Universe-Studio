@@ -1,6 +1,7 @@
 """Small replay index: pointers only; original algorithm evidence stays in place."""
 import json
 import os
+import sys
 from pathlib import Path
 
 SCHEMA = 'celluniverse_replay_catalog_v1'
@@ -8,8 +9,15 @@ DEFAULT_CATALOG = Path('/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Expe
 RECENT_KEY = 'diagnostics/recent_replays_v1'
 
 
-def catalog_path():
-    return Path(os.environ.get('CELL_UNIVERSE_REPLAY_CATALOG', str(DEFAULT_CATALOG))).expanduser()
+def catalog_location(settings=None):
+    configured = os.environ.get('CELL_UNIVERSE_REPLAY_CATALOG', '').strip()
+    if configured:
+        return Path(configured).expanduser(), False
+    if getattr(sys, 'frozen', False):
+        from ..runtime.output_storage import output_root
+        # A new installation has no recorded runs or user-maintained index yet.
+        return output_root(settings) / 'Algorithm_Replays' / 'catalog.json', True
+    return DEFAULT_CATALOG, False
 
 
 def entry_label(entry):
@@ -23,7 +31,7 @@ def entry_label(entry):
     return ' | '.join(parts)
 
 
-def read_catalog(path, recents=()):
+def read_catalog(path, recents=(), *, missing_ok=False):
     """Bounded file read, no directory walk and no event or TIFF reads."""
     path = Path(path)
     note, entries = '', []
@@ -33,14 +41,15 @@ def read_catalog(path, recents=()):
         if len(raw) > 2 * 1024 * 1024:
             raise ValueError('Replay catalog exceeds 2 MB')
         payload = json.loads(raw)
-        if payload.get('schema') != SCHEMA:
+        if not isinstance(payload, dict) or payload.get('schema') != SCHEMA:
             raise ValueError('Unsupported replay catalog format')
         rows = payload.get('entries', [])
         if not isinstance(rows, list):
             raise ValueError('Replay entries must be a list')
         entries = rows[:200]
     except (OSError, ValueError, TypeError) as error:
-        note = f'Catalog unavailable; showing recent replays. {error}'
+        if not (missing_ok and isinstance(error, FileNotFoundError)):
+            note = f'Catalog unavailable; showing recent replays. {error}'
     found = {}
     for row in [*entries, *list(recents)[:20]]:
         if not isinstance(row, dict) or not isinstance(row.get('manifest_path'), str):

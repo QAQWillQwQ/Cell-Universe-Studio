@@ -29,7 +29,7 @@ def _action_icon(widget, standard):
 class MonitorSwitch(LiquidDisplayToggle):
     """Use the same liquid glass ON/OFF switch as the 3D editor."""
     def __init__(self, parent=None):
-        super().__init__(checked=True, parent=parent)
+        super().__init__(checked=False, parent=parent)
         self.setAccessibleName('Review alerts')
 
 
@@ -93,7 +93,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.mode.hide()  # Public mode selector kept for saved sessions and API compatibility.
         self.monitor_switch = MonitorSwitch()
         self.monitor_switch.setToolTip('On: pause and alert for uncertain frames. Off: continue automatically.')
-        self.monitor_switch.setChecked(True)
+        self.mode.setCurrentIndex(self.mode.findData('automatic'))
         self.monitor_switch.toggled.connect(lambda on: self.mode.setCurrentIndex(0 if on else 1))
         self.mode.currentIndexChanged.connect(lambda index: self.monitor_switch.setChecked(index == 0))
         mode_row = QtWidgets.QHBoxLayout()

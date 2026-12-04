@@ -19,6 +19,7 @@ from pathlib import Path
 from PyQt5 import QtCore, QtWidgets, sip
 
 from .full_pipeline_engine import ENGINE_SCRIPT, ENGINE_PROFILE, resolve_engine_root, runtime_python, studio_source_root
+from .assisted_log import AssistedLogTail
 from .assisted_timing import AssistedTimingReader
 from .._locations import STUDIO_ROOT
 
@@ -86,11 +87,26 @@ def default_engine_yaml() -> str:
 
 
 def default_output_root() -> str:
-    # Never fall back to the laptop disk if the external volume is unavailable.
+    if getattr(sys, 'frozen', False):
+        from .output_storage import output_root
+        settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        return str(output_root(settings) / "Runs")
+    # The research installation uses its configured external volume.
     return str(EXPERIMENTS / "studio_assisted_runs")
 
 
 def _require_external(path: Path) -> None:
+    if getattr(sys, 'frozen', False):
+        resolved = path.resolve()
+        if resolved == Path(resolved.anchor) or any(part.endswith('.app') for part in resolved.parts):
+            raise ValueError("Choose a run folder outside the application bundle.")
+        parts = resolved.parts
+        if parts[:2] == ('/', 'Volumes'):
+            if len(parts) <= 3:
+                raise ValueError("Choose a run folder inside the volume.")
+            if not Path(*parts[:3]).is_mount():
+                raise OSError("The selected volume is not mounted.")
+        return
     if not Path("/Volumes/T9").is_mount():
         raise OSError("T9 is not mounted. Reconnect the external drive; no run will be saved on the system disk.")
     if not path.resolve().is_relative_to(EXPERIMENTS.resolve()):
@@ -128,10 +144,12 @@ class AssistedRunController(QtCore.QObject):
         self._python = sys.executable
         self._command: QtCore.QProcess | None = None
         self._worker: subprocess.Popen | None = None
+        self._unexpected_exit = None
         self._last_status = ""
         self._last_request = ""
         self._terminal = ""
-        self._log_offset = 0
+        self._log_tail = AssistedLogTail(self)
+        self._log_tail.text_ready.connect(self.log_line)
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self.poll)
@@ -174,7 +192,8 @@ class AssistedRunController(QtCore.QObject):
                 raise RuntimeError("This controller already has an active run.")
             if self.session_dir and (self.session_dir / "status.json").is_file():
                 active = _read_json(self.session_dir / "status.json")
-                if active.get("state", active.get("status")) in {"running", "preparing", "waiting"}:
+                if (active.get("state", active.get("status")) in {"running", "preparing", "waiting"}
+                        and (self.session_dir, active) != self._unexpected_exit):
                     raise RuntimeError("Pause the current session at a safe frame before starting another dataset.")
             config = dict(inputs, schema="cell_universe_assisted_v1")
             self._engine = discover_engine_root(str(config.get("engine_yaml", "")))
@@ -197,7 +216,7 @@ class AssistedRunController(QtCore.QObject):
             self.session_dir = output
             self.request = {}
             self._last_request = self._last_status = self._terminal = ""
-            self._log_offset = 0
+            self._log_tail.reset(output)
             config_path = output / "studio_session_input.json"
             _write_json(config_path, config)  # JSON is also valid YAML.
             self._publish({"state": "preparing", "stage": "freezing engine and inputs", "session_dir": str(output),
@@ -218,24 +237,32 @@ class AssistedRunController(QtCore.QObject):
         process = QtCore.QProcess(self)
         self._command = process
         process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
-        chunks: list[str] = []
+        from codecs import getincrementaldecoder
+        decode = getincrementaldecoder("utf-8")(errors="replace")
+        error_tail = ""
+        partial = ""
 
-        def read():
+        def read(final=False):
+            nonlocal partial, error_tail
             if sip.isdeleted(process) or sip.isdeleted(self):
                 return
-            chunk = bytes(process.readAllStandardOutput()).decode("utf-8", errors="replace")
-            chunks.append(chunk)
-            for line in chunk.splitlines():
-                self.log_line.emit(line[:4000])
+            chunk = decode.decode(bytes(process.readAllStandardOutput()), final=final)
+            error_tail = (error_tail + chunk)[-4000:]
+            complete, _, partial = (partial + chunk).rpartition("\n")
+            if final or len(partial) >= 24000:
+                complete += ("\n" if complete else "") + partial
+                partial = ""
+            if complete:
+                self.log_line.emit(complete)
 
         def done(code, exit_status):
             if sip.isdeleted(process) or sip.isdeleted(self):
                 return
-            read()
+            read(final=True)
             self._command = None
             process.deleteLater()
             if code != 0 or exit_status != QtCore.QProcess.NormalExit:
-                self._error("Engine command failed: " + "".join(chunks)[-4000:])
+                self._error("Engine command failed: " + error_tail)
             else:
                 try:
                     success()
@@ -253,6 +280,12 @@ class AssistedRunController(QtCore.QObject):
         process.readyReadStandardOutput.connect(read)
         process.finished.connect(done)
         process.errorOccurred.connect(failed)
+        environment = QtCore.QProcessEnvironment.systemEnvironment()
+        if getattr(sys, 'frozen', False):
+            environment.insert('CELLUNIVERSE_STUDIO_SESSION_DIR', str(self.session_dir.resolve()))
+        else:
+            environment.remove('CELLUNIVERSE_STUDIO_SESSION_DIR')
+        process.setProcessEnvironment(environment)
         process.setWorkingDirectory(str(self._engine))
         process.start(self._python, ["-B", str(self._engine / ENGINE_SCRIPT), *arguments])
 
@@ -269,12 +302,17 @@ class AssistedRunController(QtCore.QObject):
         # No shell; whitespace, apostrophes and Unicode paths stay single argv items.
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1",
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+        if getattr(sys, 'frozen', False):
+            env['CELLUNIVERSE_STUDIO_SESSION_DIR'] = str(self.session_dir.resolve())
+        else:
+            env.pop('CELLUNIVERSE_STUDIO_SESSION_DIR', None)
         with (self.session_dir / "studio_worker.log").open("ab", buffering=0) as log:
             self._worker = subprocess.Popen([self._python, "-B", str(self._engine / ENGINE_SCRIPT),
                 "run", "--session", str(self.session_dir)], stdin=subprocess.DEVNULL,
                 stdout=log, stderr=subprocess.STDOUT, cwd=str(self._engine), env=env,
                 start_new_session=True, close_fds=True)
         self._terminal = ""
+        self._unexpected_exit = None
         self._timer.start()
         self._publish(dict(self.status, state='running', stage='starting worker', session_dir=str(self.session_dir)))
 
@@ -285,14 +323,18 @@ class AssistedRunController(QtCore.QObject):
             session = Path(directory).expanduser().absolute()
             _require_external(session)
             binding = _read_json(session / "studio_engine_binding.json")
-            self._engine = Path(binding["cpp_root"])
-            self._python = binding["python"]
+            if getattr(sys, "frozen", False):
+                self._engine = resolve_engine_root()
+                self._python = runtime_python(self._engine, str(self._engine / ENGINE_PROFILE))
+            else:
+                self._engine = Path(binding["cpp_root"])
+                self._python = binding["python"]
             if not (self._engine / ENGINE_SCRIPT).is_file():
                 raise FileNotFoundError("This session's algorithm installation is unavailable.")
             self.session_dir = session
             self.request = {}
             self._last_status = self._last_request = self._terminal = ""
-            self._log_offset = max(0, (session / "studio_worker.log").stat().st_size - 24000) if (session / "studio_worker.log").exists() else 0
+            self._log_tail.reset(session, recent=True)
             self._timer.start()
             self.poll()
         except Exception as exc:
@@ -335,7 +377,20 @@ class AssistedRunController(QtCore.QObject):
         if self.session_dir is None:
             return
         try:
+            # Read the final status only after observing process exit. The worker
+            # writes it atomically before exiting, sometimes in the same timer tick.
+            worker_exit = self._worker.poll() if self._worker is not None else None
             status = _read_json(self.session_dir / "status.json")
+            if worker_exit is not None:
+                self._worker = None
+                if status.get('state', status.get('status')) not in {'completed', 'paused', 'needs_review', 'failed'}:
+                    self._unexpected_exit = (self.session_dir, status)
+                    self._log_tail.poll(dict(status, state="error"))
+                    self._timer.stop()
+                    self._error(f"Algorithm worker exited ({worker_exit}). Saved checkpoints remain in {self.session_dir}.", terminal=True)
+                    return
+            if self._unexpected_exit == (self.session_dir, status):
+                return
             status.setdefault("state", status.get("status", "unknown"))
             status.setdefault("session_dir", str(self.session_dir))
             terminal_encoded = json.dumps(status, sort_keys=True)
@@ -347,14 +402,7 @@ class AssistedRunController(QtCore.QObject):
             if encoded != self._last_status:
                 self._last_status = encoded
                 self._publish(status)
-            logfile = self.session_dir / "studio_worker.log"
-            if logfile.is_file():
-                with logfile.open("rb") as handle:
-                    handle.seek(self._log_offset)
-                    data = handle.read(24000)
-                    self._log_offset = handle.tell()
-                if data:
-                    self.log_line.emit(data.decode("utf-8", errors="replace"))
+            self._log_tail.poll(status)
             if status["state"] == "needs_review":
                 request = _read_json(self.session_dir / "request.json")
                 request.setdefault("session_dir", str(self.session_dir))
@@ -374,13 +422,11 @@ class AssistedRunController(QtCore.QObject):
                     self._alert(dict(status, kind='error', title='Algorithm stopped',
                                      message=str(status.get('error') or 'The run stopped. Saved frames are preserved.')),
                                 'failed:' + str(status.get('updated_unix', encoded)))
-            if self._worker and self._worker.poll() is not None:
-                code = self._worker.returncode
-                self._worker = None
-                if code not in {0, 42} and status["state"] not in {"failed", "needs_review"}:
-                    self._error(f"Algorithm worker exited ({code}). Saved checkpoints remain in {self.session_dir}.", terminal=True)
-                else:
-                    self._publish(status)
+            if worker_exit is not None and self._busy != self.is_busy():
+                self._busy = self.is_busy()
+                self.busy_changed.emit(self._busy)
+            if self._worker is None and status["state"] in {"completed", "failed"}:
+                self._timer.stop()
         except (OSError, ValueError, KeyError) as exc:
             # An unplugged volume or partial write is never interpreted as success.
             self.log_line.emit("Cannot read session status; retrying: " + str(exc))

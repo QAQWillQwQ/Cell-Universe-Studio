@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import json
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 
@@ -59,18 +58,27 @@ class _FlowStep(QtWidgets.QFrame):
             label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
             label.setMinimumWidth(0); label.setWordWrap(True)
             layout.addWidget(label)
-        self._state = 'unknown'
+        self.time.setStyleSheet('font-weight: 600;')
+        self._state = self._selected = None
         self.set_state('unknown', None)
 
     def set_state(self, status, seconds, selected=False, pulse=False):
-        self._state = status
-        color = {'running':'#66e5d5', 'completed':'#8edab4', 'failed':'#ff8b9f', 'pending':'#a5b4cb'}.get(status, '#a5b4cb')
-        text = {'running':'Running', 'completed':'Done', 'failed':'Needs attention', 'pending':'Waiting', 'unknown':'Not recorded', 'not_applicable':'Not applicable', 'stale':'Waiting for update'}.get(status, status)
-        self.state.setText(('◉ ' if pulse else '● ') + text)
-        self.state.setStyleSheet('color: ' + color + '; font-size: 11px;')
-        self.time.setText(format_duration(seconds) if seconds is not None else '—')
-        self.time.setStyleSheet('font-weight: 600;')
-        self.setStyleSheet('QFrame {background: rgba(40, 55, 76, 100); border: '+('2' if selected else '1')+'px solid '+(color if selected or status == 'running' else 'rgba(160, 184, 213, 65)')+'; border-radius: 9px;} QLabel {background: transparent; border: 0;}')
+        if (status, selected) != (self._state, self._selected):
+            color = {'running':'#66e5d5', 'completed':'#8edab4', 'failed':'#ff8b9f'}.get(status, '#a5b4cb')
+            if status != self._state:
+                self._state_text = {'running':'Running', 'completed':'Done', 'failed':'Needs attention', 'pending':'Waiting', 'unknown':'Not recorded', 'not_applicable':'Not applicable', 'stale':'Waiting for update'}.get(status, status)
+                self.state.setStyleSheet('color: ' + color + '; font-size: 11px;')
+            self.setStyleSheet('QFrame {background: rgba(40, 55, 76, 100); border: '+('2' if selected else '1')+'px solid '+(color if selected or status == 'running' else 'rgba(160, 184, 213, 65)')+'; border-radius: 9px;} QLabel {background: transparent; border: 0;}')
+            self._state, self._selected = status, selected
+        self.set_pulse(pulse)
+        value = format_duration(seconds) if seconds is not None else '—'
+        if value != self.time.text():
+            self.time.setText(value)
+
+    def set_pulse(self, pulse):
+        label = ('◉ ' if pulse else '● ') + self._state_text
+        if self.state.text() != label:
+            self.state.setText(label)
 
     def mousePressEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton:
@@ -208,11 +216,6 @@ class AlgorithmRuntimeView(QtWidgets.QWidget):
                 self.frame_picker.addItem(f'Frame {frame}', frame)
             index = self.frame_picker.findData(current)
             self.frame_picker.setCurrentIndex(max(0, index)); del blocker
-        busy = str(state.get('state') or state.get('status')) in {'running','starting','preparing','approving','waiting','pause_requested'}
-        if busy and self._timing and not self._timing.get('heartbeat_stale'):
-            self._timer.start()
-        else:
-            self._timer.stop()
         self._render_timing()
 
     def _selected_frame(self):
@@ -236,7 +239,25 @@ class AlgorithmRuntimeView(QtWidgets.QWidget):
 
     def _animate(self):
         self._pulse = not self._pulse
-        self._render_steps(self._components())
+        for step in self.steps.values():
+            if step._state == 'running':
+                step.set_pulse(self._pulse)
+
+    def _sync_pulse_timer(self):
+        busy = (self._state.get('state') or self._state.get('status')) in {'running','starting','preparing','approving','waiting','pause_requested'}
+        animate = self.isVisible() and busy and any(step._state == 'running' for step in self.steps.values())
+        if animate and not self._timer.isActive():
+            self._timer.start()
+        elif not animate and self._timer.isActive():
+            self._timer.stop()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_pulse_timer()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._timer.stop()
 
     def _render_steps(self, components):
         by_key = {row.get('key'): row for row in components}
@@ -265,6 +286,7 @@ class AlgorithmRuntimeView(QtWidgets.QWidget):
             if status == 'running' and self._timing.get('heartbeat_stale'):
                 status = 'stale'
             self.steps[key].set_state(status, seconds, self._selected_group == key, self._pulse and status == 'running')
+        self._sync_pulse_timer()
 
     def _render_timing(self, *_args):
         components = self._components(); self._render_steps(components)
@@ -276,43 +298,57 @@ class AlgorithmRuntimeView(QtWidgets.QWidget):
             scope += ' · completed'
         self.flow_caption.setText('Timing · ' + scope)
         self.measurement_note.setText('Own time excludes nested work; shares use recorded time.' if components else 'Timing not recorded.')
-        signature = json.dumps([components, self._selected_group, selected], sort_keys=True, default=str)
-        if signature == self._table_signature:
-            return
-        self._table_signature = signature
-        old_item = self.table.currentItem()
-        selected_component = (old_item.data(0, QtCore.Qt.UserRole) or {}).get('key') if old_item is not None else None
-        expanded = {self.table.topLevelItem(i).data(0, QtCore.Qt.UserRole + 1): self.table.topLevelItem(i).isExpanded() for i in range(self.table.topLevelItemCount())}
-        scroll = self.table.verticalScrollBar().value()
-        blocker = QtCore.QSignalBlocker(self.table)
-        self.table.clear(); selected_item = None
         by_key = {row.get('key'): row for row in components}
-        for key, title, keys in FLOW_GROUPS:
-            if self._selected_group and key != self._selected_group:
-                continue
-            group = QtWidgets.QTreeWidgetItem([title, '', '', ''])
-            group.setData(0, QtCore.Qt.UserRole + 1, key)
-            self.table.addTopLevelItem(group)
-            for component in keys:
-                row = by_key.get(component)
-                if row is None:
-                    continue
+        groups = [(key, title, tuple(k for k in keys if k in by_key))
+                  for key, title, keys in FLOW_GROUPS
+                  if self._selected_group is None or self._selected_group == key]
+        # A ticking frame clock and changing measurements do not change the
+        # tree structure. Keep the existing items, expansion and scroll offset.
+        structure_changed = groups != self._table_signature
+        if structure_changed:
+            self._table_signature = groups
+            self._build_table_rows(groups)
+        for index, (_, _, keys) in enumerate(groups):
+            group = self.table.topLevelItem(index)
+            for j, component in enumerate(keys):
+                row = by_key[component]
+                item = group.child(j)
                 own = _number(row.get('exclusive_seconds'))
                 share = f'{own / measured * 100:.1f}%' if own is not None and measured > 0 else '—'
-                name = str(row.get('label') or component.replace('_', ' ').title())
-                item = QtWidgets.QTreeWidgetItem([name, 'Not applicable' if row.get('status') == 'not_applicable' else format_duration(own), share, str(row.get('calls')) if row.get('calls') is not None else '—'])
-                item.setData(0, QtCore.Qt.UserRole, dict(row)); group.addChild(item)
-                if row.get('key') == selected_component:
-                    selected_item = item
-            if not group.childCount():
-                group.setText(1, 'Not recorded')
-            group.setExpanded(expanded.get(key, True))
-        if selected_item is not None:
-            self.table.setCurrentItem(selected_item)
+                columns = (str(row.get('label') or component.replace('_', ' ').title()),
+                           'Not applicable' if row.get('status') == 'not_applicable' else format_duration(own),
+                           share, str(row.get('calls')) if row.get('calls') is not None else '—')
+                for column, value in enumerate(columns):
+                    if item.text(column) != value:
+                        item.setText(column, value)
+                if row != item.data(0, QtCore.Qt.UserRole):
+                    item.setData(0, QtCore.Qt.UserRole, dict(row))
+        self._show_component(self.table.currentItem(), None)
+        if structure_changed:
+            self._resize_timing_table()
+
+    def _build_table_rows(self, groups):
+        role = QtCore.Qt.UserRole + 1
+        current = self.table.currentItem()
+        selected_key = current.data(0, role) if current is not None else None
+        expanded = {self.table.topLevelItem(i).data(0, role): self.table.topLevelItem(i).isExpanded()
+                    for i in range(self.table.topLevelItemCount())}
+        scroll = self.table.verticalScrollBar().value()
+        blocker = QtCore.QSignalBlocker(self.table)
+        self.table.clear()
+        for key, title, keys in groups:
+            group = QtWidgets.QTreeWidgetItem(self.table, [title, '' if keys else 'Not recorded', '', ''])
+            group.setData(0, role, ('group', key))
+            if selected_key == ('group', key):
+                self.table.setCurrentItem(group)
+            for component in keys:
+                item = QtWidgets.QTreeWidgetItem(group)
+                item.setData(0, role, ('component', component))
+                if selected_key == ('component', component):
+                    self.table.setCurrentItem(item)
+            group.setExpanded(expanded.get(('group', key), True))
         del blocker
         self.table.verticalScrollBar().setValue(scroll)
-        self._show_component(selected_item, None)
-        self._resize_timing_table()
 
     def _resize_timing_table(self):
         # The page owns normal scrolling. Only unusually long component lists

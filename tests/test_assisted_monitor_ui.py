@@ -47,10 +47,23 @@ class AssistedMonitorTests(unittest.TestCase):
         panel.input_dir.setText('/raw'); panel.dataset.setText('Pos3')
         panel.start_frame.setValue(91); panel.end_frame.setValue(95)
         panel._start()
-        self.assertEqual(results[0]['mode'], 'assisted')
+        self.assertFalse(panel.monitor_switch.isChecked())
+        self.assertEqual(results[0]['mode'], 'automatic')
         self.assertEqual((results[0]['start'], results[0]['end']), (91, 95))
-        panel.mode.setCurrentIndex(1); panel._start()
-        self.assertEqual(results[1]['mode'], 'automatic')
+        panel.monitor_switch.setChecked(True); panel._start()
+        self.assertEqual(results[1]['mode'], 'assisted')
+
+    def test_worker_alert_stays_modeless_and_one_ok_dismisses_it(self):
+        self.monitor._show_alert({'message': 'Worker exited'})
+        dialog = self.monitor._alert_box
+        self.monitor._show_alert({'message': 'Saved frame 60'})
+        self.assertIs(dialog, self.monitor._alert_box)
+        self.assertTrue(dialog.isVisible())
+        self.assertFalse(dialog.isModal())
+        self.assertIsNone(self.app.activeModalWidget())
+        button = dialog.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Ok)
+        button.click()
+        self.assertFalse(dialog.isVisible())
 
     def test_csv_drop_on_nested_sync_child_starts_once_with_preview(self):
         import hashlib

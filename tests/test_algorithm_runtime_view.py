@@ -1,6 +1,7 @@
 from __future__ import annotations
 import os
 import unittest
+from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5 import QtCore, QtWidgets
 from celluniverse_napari_app.diagnostics.algorithm_runtime_view import AlgorithmRuntimeView, FLOW_GROUPS
@@ -93,6 +94,33 @@ class RuntimeViewTests(unittest.TestCase):
         self.assertEqual(self.view.steps['perturbation']._state, 'stale')
         self.assertFalse(self.view._timer.isActive())
 
+    def test_clock_and_measurements_keep_rows_and_pulse_only_the_active_label(self):
+        state = self.fixture()
+        self.view.show()
+        self.view.update_timing(state)
+        self.assertTrue(self.view._timer.isActive())
+        group = self.view.table.topLevelItem(1)
+        current = group.child(0)
+        self.view.table.setCurrentItem(current)
+        step = self.view.steps['perturbation']
+        inactive = self.view.steps['segmentation']
+        with patch.object(self.view.table, 'clear', wraps=self.view.table.clear) as clear, \
+             patch.object(step, 'setStyleSheet', wraps=step.setStyleSheet) as style, \
+             patch.object(inactive, 'set_state', wraps=inactive.set_state) as set_inactive:
+            self.view._animate()
+            set_inactive.assert_not_called()
+            self.assertIn('◉', step.state.text())
+            state['timing']['frames'][1]['compute_seconds'] += 1
+            self.view.update_timing(state)
+            state['timing']['frames'][1]['components'][0]['exclusive_seconds'] += 1
+            self.view.update_timing(state)
+            clear.assert_not_called()
+            style.assert_not_called()
+        self.assertIs(self.view.table.currentItem(), current)
+        self.assertEqual(current.text(1), '3.00 s')
+        self.view.hide()
+        self.assertFalse(self.view._timer.isActive())
+
     def test_timing_warning_is_visible_without_interrupting_the_run(self):
         state = self.fixture(); state['timing']['warning'] = 'Timing snapshot is incomplete.'
         self.view.update_timing(state)
@@ -152,7 +180,7 @@ class RuntimeViewTests(unittest.TestCase):
             self.assertGreater(monitor.workspace_scroll.verticalScrollBar().maximum(), 0)
             self.assertEqual(monitor.workspace_scroll.horizontalScrollBar().maximum(), 0)
             self.assertGreaterEqual(monitor.top_split.height(), 620)
-            self.assertTrue(monitor.runtime_details.body.isHidden())
+            self.assertTrue(monitor.runtime_details.body.isVisible())
             monitor.workspace_scroll.verticalScrollBar().setValue(monitor.workspace_scroll.verticalScrollBar().maximum())
             self.app.processEvents()
             position = monitor.assisted_panel.runtime_widget.table.mapTo(monitor.workspace_scroll.viewport(), QtCore.QPoint())

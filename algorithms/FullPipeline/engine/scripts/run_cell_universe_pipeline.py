@@ -14,7 +14,7 @@ from full_pipeline_review import (validate_jobs, freeze_profile_chain, prepare_j
 from full_pipeline_quality import stage_quality_gate, pipeline_quality_report, scan_statuses
 SCHEMA='cell_universe_full_pipeline_v1'
 STAGES=('temporal','joint','texture','family','transient','supported','ownership','evidence')
-EXPERIMENTS=Path('/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬')
+EXPERIMENTS=Path(os.environ.get('CELLUNIVERSE_STUDIO_SESSION_DIR') or '/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬')
 CHILD=None
 
 def sha(path):
@@ -23,15 +23,24 @@ def sha(path):
         for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
     return h.hexdigest()
 
-def mounted():
+def mounted(destination=None):
+    # Check the actual volume before creating output directories. A detached
+    # external drive must never silently redirect writes to the system disk.
+    destination = destination or os.environ.get('CELLUNIVERSE_STUDIO_SESSION_DIR') or '/Volumes/T9'
+    parts = Path(destination).resolve().parts
+    if parts[:2] != ('/', 'Volumes'):
+        return
+    if len(parts) < 3:
+        raise ValueError('Choose a folder on a volume')
+    volume = Path(*parts[:3])
     for delay in (0,1,2,4,8):
         if delay:time.sleep(delay)
-        if Path('/Volumes/T9').is_mount():return
-    raise OSError('T9 unavailable; no system disk fallback')
+        if volume.is_mount():return
+    raise OSError(f'{volume.name} is unavailable. Reconnect the selected volume.')
 
 def write(path,value):
     path=Path(path)
-    if path.is_relative_to('/Volumes/T9'):mounted()
+    if path.is_relative_to('/Volumes'):mounted(path)
     path.parent.mkdir(parents=True,exist_ok=True)
     tmp=path.with_name(path.name+'.partial')
     tmp.write_text(json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
@@ -55,7 +64,7 @@ def read_config(path,cpp):
     for key in ('runner','baseline_runner','baseline_profile','final_profile'):resolve(config[key],cpp)
     if resolve(config['runner'],cpp).name!=Path(__file__).name:raise ValueError('YAML runner binding mismatch')
     output=Path(config['output_root'])
-    if not output.is_absolute() or EXPERIMENTS.resolve() not in output.resolve().parents:raise ValueError('Outputs must stay under external experiment storage')
+    if not output.is_absolute() or EXPERIMENTS.resolve() not in output.resolve().parents:raise ValueError('Outputs must stay under the selected run storage')
     if not re.fullmatch(r'[A-Za-z0-9_.]+',str(config['run_tag'])):raise ValueError('Unsafe run tag')
     names=[]
     for job in config['jobs']:
@@ -256,7 +265,7 @@ def prepare_baseline_resume(root,job,plan):
     """
     root=Path(root).resolve();loc=root/job['name'];base=loc/'baseline'
     if EXPERIMENTS.resolve() not in root.parents:
-        raise ValueError('Recovery output must stay under external experiment storage')
+        raise ValueError('Recovery output must stay under the selected run storage')
     mounted();verify_snapshot(root,job)
     previous=json.loads((loc/'run_state.json').read_text())
     if previous.get('status')!='failed':raise ValueError('Only a failed, stopped job can resume its baseline')

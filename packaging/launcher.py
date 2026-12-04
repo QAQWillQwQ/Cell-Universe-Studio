@@ -32,7 +32,7 @@ def configure_frozen_environment(root: Path) -> None:
     if not getattr(sys, "frozen", False):
         return
     for variable in (
-        "CELL_GENESIS_APP_CONTENTS", "CELL_GENESIS_LOCAL_LAUNCHER", "CELL_GENESIS_CELL_LUMEN_BINARY",
+        "CELL_GENESIS_APP_CONTENTS", "CELL_GENESIS_LOCAL_LAUNCHER", "CELL_GENESIS_PIPELINE_ROOT", "CELL_GENESIS_CELL_LUMEN_BINARY",
         "CELL_GENESIS_CELL_LUMEN_DEFAULT_CONFIG", "CELL_GENESIS_CELL_LUMEN_FALLBACK_CONFIG",
         "CELL_GENESIS_CELL_LUMEN_INITIAL_PRIOR", "CELLUNIVERSE_CPP_ROOT",
         "CELL_GENESIS_AUTO_CONFIG", "PYTHONHOME", "PYTHONPATH", "PYTHONOPTIMIZE",
@@ -79,6 +79,33 @@ def algorithm_root() -> Path:
     return base / "algorithms" / "CellLumen"
 
 
+def _monitor_script(script: Path) -> bool:
+    """Accept the shipped scripts and exact session copies used by the checkpoint protocol."""
+    for base in bundle_roots():
+        shipped = (base / "algorithms/FullPipeline/engine/scripts").resolve()
+        if script.is_relative_to(shipped):
+            return True
+        session = os.environ.get("CELLUNIVERSE_STUDIO_SESSION_DIR")
+        if not session or not shipped.is_dir():
+            continue
+        # Transition folders link to this single, immutable computation snapshot.
+        snapshot = (Path(session).resolve() / "engine/source_snapshot/C++/scripts").resolve()
+        if not script.is_relative_to(snapshot):
+            continue
+        expected = {item.relative_to(shipped): item for item in shipped.rglob("*.py")}
+        entries = list(snapshot.rglob("*"))
+        if any(item.is_symlink() for item in entries):
+            raise ValueError("Linked modules are not accepted in a standalone checkpoint.")
+        actual = {item.relative_to(snapshot): item for item in entries if item.is_file()
+                  and not item.name.startswith("._")}
+        if actual.keys() != expected.keys() or any(
+                path.read_bytes() != expected[name].read_bytes()
+                for name, path in actual.items()):
+            raise ValueError("The checkpoint scripts do not match this Studio release.")
+        return True
+    return False
+
+
 def run_worker(arguments: list[str], root: Path) -> int:
     args = list(arguments)
     if args and args[0] == "--studio-python":
@@ -91,9 +118,17 @@ def run_worker(arguments: list[str], root: Path) -> int:
         raise ValueError("A bundled algorithm script is required")
     script = Path(args.pop(0)).resolve(strict=True)
     from celluniverse_napari_app.runtime.paths import algorithm_resource_roots
-    if not any(script.is_relative_to(allowed) for allowed in algorithm_resource_roots(root)) or script.suffix != ".py":
+    monitored = False
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS") and script.suffix == ".py":
+        monitored = _monitor_script(script)
+    if monitored and sys.platform == "darwin":
+        # Only a Monitor subprocess needs the bundled /usr/bin/env python3 adapter.
+        folder = str(Path(sys.executable).parent)
+        search = os.environ.get("PATH", os.defpath).split(os.pathsep)
+        os.environ["PATH"] = os.pathsep.join([folder, *(p for p in search if p != folder)])
+    if not monitored and (not any(script.is_relative_to(allowed) for allowed in algorithm_resource_roots(root)) or script.suffix != ".py"):
         raise ValueError("Algorithm workers can only run bundled Python scripts")
-    if getattr(sys, "frozen", False):
+    if getattr(sys, "frozen", False) and not monitored:
         # Pinned ML runtimes install a strict data-read guard. Complete lazy
         # scientific imports and checkpoint loader initialization first, while
         # the frozen loader may still read its own executable archive.

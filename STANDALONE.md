@@ -55,9 +55,18 @@ Auto Detect run must still complete on the target machine.
 
 Both build modes use the same Studio source and features. **Local** stores a
 reference to your complete Python environment and this checkout's algorithm
-folder; keep both at those locations. **Standalone** copies its dependencies
-into the app for distribution. Neither mode includes your TIFF datasets. Select
-their location on a Dataset Gallery card after launching.
+folder; keep both at those locations. **Standalone** bundles the Python worker, scientific packages, native detectors
+and their libraries inside the app. The Monitor creates each run in the selected
+session folder. Select your own TIFF data after launching.
+
+A macOS standalone build runs its candidate from a second directory with spaces
+in the path. Its Monitor must process two synthetic TIFF frames, finish a temporal
+transition and export a CSV. The test denies network access and reads from the
+developer environment, then checks the actual dynamic libraries loaded by the
+worker and detector. The build records the result in `package_report.json`
+under `full_monitor_run`. A passing report covers the tested workflow on the
+build machine. Distribution also requires clean Mac acceptance for the supported
+hardware and OS, including the GUI, other algorithms and video export.
 
 On a new developer computer, explicitly choose an existing output folder and
 the Python environment you just installed. A complete standalone build needs
@@ -75,6 +84,12 @@ python scripts/build_studio_macos.py --mode local \
 python scripts/build_studio_macos.py --mode standalone \
   --python "$PWD/.venv/bin/python" --build-root "$HOME/StudioBuilds"
 ```
+
+On macOS a successful standalone build also creates `Cell-Universe-Studio-macOS.zip` in the
+candidate directory. Transfer that archive, expand it, and drag **Cell Universe Studio.app**
+into Applications. The TIFF inputs and saved annotations come from the user. The release
+report records the archive hash, supported macOS version and the relocated Monitor test.
+These candidates use ad hoc signing; public Developer ID distribution is a separate release step.
 
 The local installer refuses to replace a running app; save and quit it manually.
 To resume installing an already checked candidate, use the same `--build-root`

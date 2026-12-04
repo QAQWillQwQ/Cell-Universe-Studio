@@ -17,7 +17,7 @@ import time
 from types import SimpleNamespace, MethodType
 
 REPO = Path(__file__).resolve().parents[2]
-EXPERIMENTS = Path('/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬')
+EXPERIMENTS = Path(os.environ.get('CELLUNIVERSE_STUDIO_SESSION_DIR') or '/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬')
 INSTALLED_SOURCE = REPO / 'Cell_Universe_Studio/Dist/Cell Universe Studio.app/Contents/Resources/app/src'
 
 
@@ -68,7 +68,7 @@ def export(source, manifest_path, schema_csv, target, *, seal_path=None,
     if target.exists() or receipt_path.exists():
         raise FileExistsError('Use a new output name; existing CSV and review evidence will not be replaced')
     if EXPERIMENTS.resolve() not in target.resolve().parents:
-        raise ValueError('Prediction review outputs belong in the external experiment root')
+        raise ValueError('Prediction review output must be inside the run storage')
     schema_hash, manifest_hash = sha(schema_csv), sha(manifest_path)
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     os.environ.setdefault('CELL_GENESIS_USE_TMP_NAPARI_DIRS', '1')

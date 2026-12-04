@@ -68,6 +68,9 @@ hiddenimports = {"torch", "cv2", "yaml", "imageio_ffmpeg", "scipy.ndimage", "sci
                  "celluniverse_napari_app.algorithms.biophysics_script_adapter",
                  "PyQt5.QtWebEngineWidgets", "PyQt5.QtOpenGL"}
 hiddenimports.update(runtime_imports)
+# Monitor imports these from scripts retained as data, outside PyInstaller's analysis.
+hiddenimports.update({"scipy.signal", "scipy.stats", "scipy.sparse", "scipy.special",
+                      "skimage.morphology", "skimage.segmentation"})
 # Keep every Studio module, including CLI/plugin entry points not statically
 # imported by the main window. The final bytecode audit rejects omissions.
 hiddenimports.update(collect_submodules("celluniverse_napari_app"))
@@ -93,9 +96,9 @@ for path in sorted(ALGORITHMS.rglob("*")):
     (binaries if is_native(path) else datas).append((str(path), destination))
 
 
-# Keep pinned FullPipeline bytes as resources. A platform rewrite would break
-# its integrity bindings; package_studio verifies this payload after freezing.
-# Resource inclusion alone is not certification of standalone worker execution.
+# Package the monitored engine as data so it can freeze a session snapshot.
+# On Mac the build rebinds the pinned native entries to the app's relocated
+# C++ executables and verifies all resulting digest references.
 full_pipeline = ROOT / "algorithms/FullPipeline"
 if not (full_pipeline / "engine/scripts/assisted_pipeline.py").is_file():
     raise ValueError("Studio's full algorithm pipeline is missing")
@@ -104,11 +107,14 @@ for path in sorted(full_pipeline.rglob("*")):
     if (not path.is_file() or any(part == "__pycache__" or part.startswith("._") for part in relative.parts)
             or path.name == ".DS_Store" or path.suffix in {".pyc", ".pyo"}):
         continue
+    if sys.platform == "darwin" and is_native(path):
+        # package_studio binds the checked CellLumen executable already in this App.
+        continue
     datas.append((str(path), str(Path("algorithms/FullPipeline") / relative.parent)))
 
 
-# The complete pipeline runs in a real Python interpreter. Its CSV validation
-# imports Studio's exact source rather than trying to import the frozen PYZ.
+# The pipeline validates its Studio reader source before importing it.
+# Share the exact on-disk files with both the local and frozen workers.
 snapshot_spec = importlib.util.spec_from_file_location("pipeline_source_payload", ROOT / "packaging/source_snapshot.py")
 snapshot_module = importlib.util.module_from_spec(snapshot_spec)
 snapshot_spec.loader.exec_module(snapshot_module)

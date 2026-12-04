@@ -117,6 +117,18 @@ class AssistedControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "not mounted"):
                 module._require_external(self.root)
 
+    def test_standalone_session_uses_its_selected_volume(self):
+        session = self.root / 'runs with spaces' / 'session'
+        with patch.object(module.sys, 'frozen', True, create=True), \
+             patch.object(module.os, 'environ', {'CELL_GENESIS_OUTPUT_DIR': str(self.root)}):
+            self.assertEqual(Path(module.default_output_root()), self.root / 'Runs')
+            module._require_external(session)
+            with self.assertRaisesRegex(ValueError, 'application bundle'):
+                module._require_external(self.root / 'Studio.app/Contents/run')
+            with patch.object(module.Path, 'is_mount', return_value=False):
+                with self.assertRaisesRegex(OSError, 'not mounted'):
+                    module._require_external(Path('/Volumes/Disconnected/session'))
+
     def test_worker_death_never_emits_completed(self):
         self.write("status.json", dict(state="running", frame=9))
         self.controller._worker = Mock(returncode=137)
@@ -124,6 +136,24 @@ class AssistedControllerTests(unittest.TestCase):
         self.controller.poll()
         self.assertEqual(self.events[-1]["state"], "error")
         self.assertIn("137", self.events[-1]["message"])
+        self.controller.poll()
+        self.assertFalse(self.controller.is_busy())
+        self.assertFalse(self.controller._timer.isActive())
+        self.controller._notify.assert_called_once()
+
+    def test_worker_writes_final_error_while_previous_status_is_visible(self):
+        self.write("status.json", dict(state="running", frame=61))
+        def exited():
+            self.write("status.json", dict(state="failed", error="bad input", frame=61))
+            return 1
+        self.controller._worker = Mock()
+        self.controller._worker.poll.side_effect = exited
+        self.controller._timer.start()
+        self.controller.poll()
+        self.assertEqual(self.events[-1]["error"], "bad input")
+        self.assertFalse(self.controller.is_busy())
+        self.assertFalse(self.controller._timer.isActive())
+        self.controller._notify.assert_called_once()
 
     def test_cannot_switch_sessions_during_prepare_or_approval(self):
         self.controller._command = Mock()

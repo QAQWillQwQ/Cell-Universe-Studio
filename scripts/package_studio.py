@@ -332,6 +332,228 @@ def verify_packaged_payload(source_root: Path, bundled_root: Path, mapping: dict
     return checked
 
 
+def bind_monitor_backends(bundle: Path, cell_lumen: Path, provenance: dict) -> tuple[dict, dict]:
+    """Bind snapshotted Monitor detectors to the same relocated binaries as Auto Detect.
+
+    Relative dylib imports stop working if a Mach-O is copied out of the App.
+    A small pinned launcher survives that copy and verifies the native image
+    in the installed App. Propagate changed SHA256 literals through the release
+    dependency graph. Every other byte of the source profiles is retained.
+    """
+    import re
+
+    original = ROOT / "algorithms/FullPipeline/engine"
+    embedded = bundle / "Contents/Resources/algorithms/FullPipeline/engine"
+    prefix = "algorithms/FullPipeline/engine/"
+    release = dict(provenance["files"])
+    derived = {}
+    hashes = {}
+    native_dir = Path("runtime/cell_lumen_g2_expanded108_s300r300/native")
+    for name in ("celluniverse", "standalone_candidate_ledger_audit"):
+        relative = native_dir / name
+        source = original / relative
+        if sha256(ROOT / "algorithms/CellLumen" / relative) != sha256(source):
+            raise RuntimeError("Monitor detector source differs from packaged detector: " + name)
+        native = cell_lumen / relative
+        verify_native_relocation(source, native)
+        executable_hash = sha256(native)
+        script = (
+            '#!/bin/sh\nset -eu\n'
+            f'native="${{CELL_GENESIS_CPP_ROOT:?Missing Studio runtime}}/{relative.as_posix()}"\n'
+            'digest=$(/usr/bin/shasum -a 256 < "$native")\n'
+            f'if [ "${{digest%% *}}" != "{executable_hash}" ]; then\n'
+            '    echo "Bundled detector identity changed" >&2\n    exit 1\nfi\n'
+            'exec "$native" "$@"\n'
+        ).encode()
+        raw_hash = sha256(source)
+        hashes[raw_hash] = hashlib.sha256(script).hexdigest()
+        derived[relative] = script
+
+    # Follow only existing digest references. If two intermediate bindings
+    # change on different passes, always derive the new bytes from the source.
+    documents = {Path(name[len(prefix):]): (ROOT / name).read_bytes() for name in release
+                 if name.startswith(prefix) and Path(name).suffix in {".yaml", ".json", ".py"}}
+    digest_pattern = re.compile(rb"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
+    for _ in range(len(documents) + 1):
+        previous = hashes.copy()
+        for relative, raw in documents.items():
+            updated = digest_pattern.sub(lambda match: previous.get(
+                match[0].decode(), match[0].decode()).encode(), raw)
+            if updated != raw:
+                hashes[release[prefix + relative.as_posix()]] = hashlib.sha256(updated).hexdigest()
+                derived[relative] = updated
+        if hashes == previous:
+            break
+    else:
+        raise RuntimeError("Cyclic digest references in Monitor release")
+
+    bindings = {}
+    for relative, data in derived.items():
+        key = prefix + relative.as_posix()
+        before = release[key]
+        after = hashlib.sha256(data).hexdigest()
+        path = embedded / relative
+        if not path.resolve().is_relative_to(embedded.resolve()):
+            raise RuntimeError("Monitor data links outside its release: " + str(relative))
+        if path.exists() and sha256(path) not in {before, after}:
+            raise RuntimeError("Unexpected packaged Monitor resource: " + str(relative))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        if relative.parent == native_dir:
+            path.chmod(0o755)
+        release[key] = after
+        bindings[relative.as_posix()] = {"source_sha256": before, "packaged_sha256": after}
+
+    # The historical dispatch invokes executable Python adapters by shebang.
+    for name in ("hayes_native_brightness_retry.py", "cell_lumen_surface_detector.py", "cell_lumen_radial_center_detector.py"):
+        (embedded / "scripts" / name).chmod(0o755)
+    python = bundle / "Contents/MacOS/python3"
+    if not python.exists():
+        python.symlink_to("CellGenesisWorker")
+    if python.resolve(strict=True) != (python.parent / "CellGenesisWorker").resolve(strict=True):
+        raise RuntimeError("Monitor interpreter does not resolve to this App's worker")
+    return {"files": release}, bindings
+
+
+def archive_macos_candidate(bundle: Path, output: Path) -> dict:
+    """Keep executable permissions and framework links when the app is transferred."""
+    import tempfile
+    import zipfile
+
+    archive = output / "Cell-Universe-Studio-macOS.zip"
+    with tempfile.TemporaryDirectory(dir=output) as temporary:
+        partial = Path(temporary) / archive.name
+        subprocess.run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
+                        str(bundle), str(partial)], check=True)
+        with zipfile.ZipFile(partial) as saved:
+            saved.getinfo(f"{bundle.name}/Contents/Info.plist")
+            if corrupt := saved.testzip():
+                raise ValueError(f"Unreadable transfer archive member: {corrupt}")
+        digest = sha256(partial)
+        partial.replace(archive)
+    return {"path": str(archive), "bytes": archive.stat().st_size, "sha256": digest}
+
+
+def monitor_acceptance_sandbox(bundle: Path, evidence: Path) -> list[str]:
+    """Prevent a candidate on a developer Mac from silently borrowing its build environment."""
+    protected = {ROOT, ROOT.parent / "C++", Path("/opt/anaconda3"), Path("/opt/homebrew"),
+                 Path("/usr/local"), Path("/Volumes/T9"), Path(sys.prefix), Path(sys.base_prefix)}
+    # macOS itself supplies /usr/bin and /System/Library. Only protect developer prefixes.
+    protected.difference_update({Path("/"), Path("/usr"), Path("/System"), Path("/System/Library")})
+    terms = " ".join("(subpath " + json.dumps(str(path.resolve()), ensure_ascii=False) + ")"
+                     for path in sorted(protected))
+    allowed = [bundle.resolve(), evidence.resolve()]
+    # Package output and inputs may reside on T9 or inside the source repository.
+    exclusions = " ".join("(require-not (subpath " + json.dumps(str(path), ensure_ascii=False) + "))"
+                          for path in allowed)
+    profile = ("(version 1)(allow default)(deny network*)"
+               "(deny file-read-data file-map-executable (require-all (require-any " + terms +
+               ") " + exclusions + "))")
+    return ["/usr/bin/sandbox-exec", "-p", profile]
+
+
+def check_monitor_run(worker: Path, resources: Path, output: Path, environment: dict) -> dict:
+    """Exercise the native detector and a complete temporal transition with frozen workers."""
+    import tempfile
+    import numpy as np
+    import tifffile
+
+    directory = Path(tempfile.mkdtemp(prefix="monitor smoke ", dir=output))
+    images = directory / "TIFFs"
+    images.mkdir()
+    z, y, x = np.indices((19, 96, 96))
+    for frame in (1, 2):
+        image = np.full(z.shape, 140.0)
+        for cx, cy in ((30, 30), (64, 60)):
+            image += 9000 * np.exp(-0.5 * (((x - cx - frame + 1) / 6) ** 2
+                                            + ((y - cy) / 6) ** 2 + ((z - 9) / 2.8) ** 2))
+        tifffile.imwrite(images / f"smoke_t{frame:03d}.tif", image.astype("uint16"), photometric="minisblack")
+    engine = resources / "algorithms/FullPipeline/engine"
+    session = directory / "run"
+    parameters = directory / "renamed monitor parameters.yml"
+    parameters.write_bytes((engine / "config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml").read_bytes())
+    config = directory / "config.json"
+    config.write_text(json.dumps({"schema": "cell_universe_assisted_v1", "mode": "automatic", "engine_yaml": str(parameters),
+                                  "start": 1, "end": 2, "dataset": "Smoke", "input_dir": str(images),
+                                  "output_root": str(session), "studio_source": str(resources / "pipeline_studio_source")}))
+    # Match the environment of a Finder launch. In particular, do not inherit a
+    # developer DYLD/Tcl/Python path, conda activation or alternate science engine.
+    environment = {name: value for name, value in environment.items() if
+                   name in {"HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "NUMBA_CACHE_DIR", "MPLCONFIGDIR", "XDG_CACHE_HOME"}}
+    environment = {**environment, "CELLUNIVERSE_STUDIO_SESSION_DIR": str(session),
+                   "QT_QPA_PLATFORM": "offscreen", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+    # Disposable caches stay in the isolated evidence directory, including when
+    # the candidate itself resides on a protected external build drive.
+    for variable, name in (("TMPDIR", "temp"), ("NUMBA_CACHE_DIR", "numba"),
+                           ("MPLCONFIGDIR", "matplotlib"), ("XDG_CACHE_HOME", "cache")):
+        destination = directory / name
+        destination.mkdir()
+        environment[variable] = str(destination)
+    sandbox = monitor_acceptance_sandbox(resources.parent.parent, directory)
+    with (directory / "worker.log").open("wb") as log:
+        for args in (["prepare", "--config", str(config), "--cpp-root", str(engine)], ["run", "--session", str(session)]):
+            subprocess.run([*sandbox, str(worker), "-B", str(engine / "scripts/assisted_pipeline.py"), *args],
+                           env=environment, cwd=directory, check=True, timeout=600, stdout=log, stderr=subprocess.STDOUT)
+    status = json.loads((session / "status.json").read_text())
+    csv = session / "result.csv"
+    if (status.get("state") != "completed" or status.get("completed_transitions") != 1 or
+            not status.get("full_algorithm_stages_completed") or sha256(csv) != status.get("csv_sha256")):
+        raise RuntimeError("Packaged Monitor did not complete both frames and verify its CSV: " + str(directory))
+    runtime_report = directory / "runtime.json"
+    native = resources / "algorithms/CellLumen/runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse"
+    native_output = directory / "detector"
+    native_output.mkdir()
+    config = session / "transitions/f0001/Smoke/baseline/brightness_config.yaml"
+    probes = {"worker": [str(worker), "--studio-self-test", "--report", str(runtime_report)],
+              "detector": [str(native), "--cell-lumen", str(images / "smoke_t001.tif"), str(native_output),
+                           str(config), str(native_output / "cells.csv")]}
+    libraries = {}
+    bundle = resources.parent.parent.resolve()
+    for name, command in probes.items():
+        loader_log = directory / (name + "_libraries.log")
+        with loader_log.open("wb") as trace:
+            subprocess.run([*sandbox, "/usr/bin/env", "DYLD_PRINT_LIBRARIES=1", *command], cwd=directory, env=environment,
+                           stdout=subprocess.DEVNULL, stderr=trace, check=True, timeout=180)
+        libraries[name] = check_loaded_macos_images(loader_log, bundle)
+    runtime = json.loads(runtime_report.read_text())
+    if not runtime.get("frozen") or Path(runtime["executable"]).resolve() != worker.resolve():
+        raise RuntimeError("Monitor runtime probe did not run inside the relocated worker")
+    return {"frames": 2, "completed_transitions": 1, "csv_sha256": status["csv_sha256"],
+            "loaded_mach_images": libraries, "developer_paths_denied": True, "network_denied": True, "evidence": str(directory), "clean_machine_verified": False}
+
+
+def check_loaded_macos_images(log: Path, bundle: Path) -> int:
+    """Require actual dyld images for the executable, SDK libraries and App dependencies."""
+    import re
+    pattern = re.compile(r"^dyld\[\d+\]: <[0-9A-Fa-f-]+> (/.*)$")
+    images = {Path(match[1]).resolve() for line in log.read_text(errors="replace").splitlines()
+              if (match := pattern.match(line))}
+    if not any(path.is_relative_to(bundle) for path in images):
+        raise RuntimeError("No relocated App images were recorded in " + str(log))
+    system_roots = (Path("/System/Library"), Path("/usr/lib"), Path("/Library/Apple/System"),
+                    Path("/System/Volumes/Preboot/Cryptexes"), Path("/private/preboot/Cryptexes"))
+    external = [str(path) for path in images if not any(path.is_relative_to(root) for root in (bundle, *system_roots))]
+    if external:
+        raise RuntimeError("Monitor loaded native code outside this App or macOS: " + ", ".join(sorted(external)))
+    return len(images)
+
+
+def check_relocated_monitor(bundle: Path, output: Path, environment: dict) -> dict:
+    """Move the candidate, keeping the original install and user sessions untouched."""
+    import tempfile
+    directory = Path(tempfile.mkdtemp(prefix="Transfer to another Mac ", dir=output))
+    moved = directory / bundle.name
+    bundle.rename(moved)
+    try:
+        result = check_monitor_run(moved / "Contents/MacOS/CellGenesisWorker", moved / "Contents/Resources",
+                                   output, environment)
+        return dict(result, relocated=True)
+    finally:
+        moved.rename(bundle)
+        directory.rmdir()
+
+
 def seal_candidate(bundle: Path, source_root: Path, bundled_root: Path, mapping: dict, *,
                    platform_candidate: Path | None = None) -> int:
     if sys.platform == "darwin":
@@ -535,8 +757,11 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
                 link.symlink_to(os.path.relpath(receipt, link.parent))
     licenses = inventory_dependencies()
     metadata_root = bundle / ("Contents/Resources" if sys.platform == "darwin" else "_internal")
+    pipeline_inputs, bindings = (bind_monitor_backends(bundle, resources, provenance)
+                                 if sys.platform == "darwin" else (provenance, {}))
     full_pipeline_audit = _snapshot.verify_resource_copy(
-        provenance, 'algorithms/FullPipeline', metadata_root / 'algorithms/FullPipeline')
+        pipeline_inputs, 'algorithms/FullPipeline', metadata_root / 'algorithms/FullPipeline')
+    full_pipeline_audit.update(byte_identical=not bindings, verified_bindings=bindings)
     (metadata_root / 'full_pipeline_payload.json').write_text(
         json.dumps(full_pipeline_audit, indent=2) + '\n', encoding='utf-8')
     reader_inputs = {'files': {name: digest for name, digest in provenance['files'].items()
@@ -580,6 +805,7 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
     gui_environment = {**environment, "QT_QPA_PLATFORM": "offscreen"}
     subprocess.run([str(worker), "--studio-gui-self-test", "--report", str(gui_report_path)],
                    env=gui_environment, check=True, timeout=180)
+    monitor_report = check_relocated_monitor(bundle, output, environment) if sys.platform == "darwin" else None
     dataset_report = None
     if dataset_cases is not None:
         from celluniverse_napari_app.validation.dataset_acceptance import compare_dataset_reads
@@ -601,7 +827,7 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
               "relocated_artifacts": len(mapping["files"]),
               "reference_ground_truth": reference_report,
               "loading_animation": loader_report,
-              "dataset_reads": dataset_report,
+              "dataset_reads": dataset_report, "full_monitor_run": monitor_report,
               "codec_environment": environment_check["codecs"],
               "final_resource_hashes_verified": verified_resources,
               "self_test": json.loads(report_path.read_text(encoding="utf-8")),
@@ -610,6 +836,8 @@ def build(output: Path, *, prepare_only: bool = False, platform_candidate: Path 
                           "Distribution license approval including Qt and model rights",
                           "Real distribution signing and platform submission review",
                           "Mac App Store sandbox file access and child process validation"]}
+    if sys.platform == "darwin":
+        result["transfer_archive"] = archive_macos_candidate(bundle, output)
     (output / "package_report.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result
 

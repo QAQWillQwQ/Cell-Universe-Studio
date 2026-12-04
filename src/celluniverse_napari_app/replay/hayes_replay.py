@@ -784,7 +784,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         future.add_done_callback(completed)
 
     def refresh_catalog(self):
-        from .replay_catalog import catalog_path, read_catalog, RECENT_KEY
+        from .replay_catalog import catalog_location, read_catalog, RECENT_KEY
         settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
         try:
             recents = json.loads(str(settings.value(RECENT_KEY, "[]")))
@@ -792,9 +792,9 @@ class HayesReplayWindow(QtWidgets.QDialog):
                 recents = []
         except (ValueError, TypeError):
             recents = []
-        path = catalog_path()
+        path, missing_ok = catalog_location(settings)
         self.replay_picker.setToolTip(str(path))
-        self._submit("catalog", lambda: read_catalog(path, recents))
+        self._submit("catalog", lambda: read_catalog(path, recents, missing_ok=missing_ok))
 
     def _catalog_selected(self, index):
         path = self.replay_picker.itemData(index)
@@ -808,7 +808,9 @@ class HayesReplayWindow(QtWidgets.QDialog):
         selected = str(self.trace.path) if self.trace else None
         self.replay_picker.blockSignals(True)
         self.replay_picker.clear()
-        self.replay_picker.addItem("Choose dataset, frames and recording type…", None)
+        prompt = "Choose dataset, frames and recording type…" if rows else (
+            "Replay catalog unavailable" if note else "No saved replays yet")
+        self.replay_picker.addItem(prompt, None)
         for row in rows:
             self.replay_picker.addItem(entry_label(row), row['manifest_path'])
             self.replay_picker.setItemData(self.replay_picker.count() - 1, row['manifest_path'], QtCore.Qt.ToolTipRole)

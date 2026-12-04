@@ -2,19 +2,24 @@
 
 Open **Algorithm Monitor > Main algorithm > Run**. Choose the complete pipeline YAML,
 TIFF folder, dataset name and frame range. Each run has its own session folder
-on the external experiment drive. A reviewed CSV is optional: when supplied,
+on the research installation’s experiment drive. A standalone build uses the
+configured Studio output location or the run folder you choose. A reviewed CSV is optional: when supplied,
 only records through the chosen starting frame are used as initialization.
 Later CSV rows are not available to inference.
 
 **Review alerts ON** pauses when the engine reports an ambiguous decision, an
 unresolved image review, suspicious volume change or a missing identity.
-**Review alerts OFF** records warnings and continues; confirmed category conflicts
-still require attention. A warning means uncertainty, not proof of an error.
-These checks cannot guarantee detection of every algorithm mistake.
+**Review alerts OFF** is the default for new runs. The monitor skips these
+uncertainty checks and continues to the next frame. A link between identities
+with incompatible human-confirmed categories still requires review. A worker
+failure stops the run and leaves the saved checkpoints available.
 
 The workspace has four areas: collapsible tools on the left, the original
 lineage tree and two synchronized 3D views side by side, and live progress
-below. The right workspace scrolls vertically, so the views and timing
+below. Use **Lineage**, **3D sync** and **Live algorithm** above the workspace
+to collapse and restore each panel independently. In **Live run log**, choose
+**Full screen** to follow session and frame worker output. Press Esc to
+return. The disk logs retain the full transcript. The right workspace scrolls vertically, so the views and timing
 details do not have to fit into one screen. View controls use the existing editor and shared data. The canvas
 extends under the glass tools; expanding 3D hides the tree and progress area.
 Red outlines identify
@@ -92,9 +97,9 @@ Errors and incomplete reviews are not reported as successful deliveries.
 ## Engine and release scope
 
 Studio is a client of the independent CellUniverse engine. It does not contain
-a second implementation of tracking. The local installation discovers the
-complete pipeline in the configured `CELL_GENESIS_PIPELINE_ROOT` or the
-CellUniverse C++ tree selected by the YAML. Its existing bundled G2 single
+a second implementation of tracking. Studio uses its bundled complete pipeline by default. The research
+installation can also use an explicitly configured `CELL_GENESIS_PIPELINE_ROOT`
+or a YAML from a complete engine tree. Its existing bundled G2 single
 frame detector remains available separately; selecting it is not equivalent
 to running the complete sequence pipeline.
 
@@ -105,7 +110,9 @@ complete downstream chain per transition, with accepted history available to
 scene persistence. Offline refinement operates on that transition, so output
 is not promised to equal a single offline batch over the full sequence.
 
-All source snapshots and experiment logs stay on T9. Missing engine resources,
-an unavailable drive or a failed computation produce an explicit error.
+Each session keeps its source snapshot, checkpoints and logs together.
+A failed worker reports the error in Monitor. After dismissing the message,
+inspect the log and use the last accepted CSV to initialize a new session
+when an engine update is needed. Resuming an existing session uses its frozen code.
 This local application requires its configured engine and shared Python;
 it is not a self-contained distribution for another computer.

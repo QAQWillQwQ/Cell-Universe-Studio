@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 import sys
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -39,6 +40,27 @@ def macho(library, body=b"code"):
 
 
 class StandalonePackagingTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "macOS transfer archive")
+    def test_transfer_zip_preserves_worker_link_and_executable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder).resolve()
+            bundle = output / "Cell Universe Studio.app"
+            worker = bundle / "Contents/MacOS/CellGenesisWorker"
+            worker.parent.mkdir(parents=True)
+            worker.write_bytes(b"worker payload")
+            worker.chmod(0o755)
+            (worker.parent / "python3").symlink_to(worker.name)
+            (bundle / "Contents/Info.plist").write_text("test bundle")
+            report = package.archive_macos_candidate(bundle, output)
+            restored = output / "Another Mac"
+            subprocess.run(["/usr/bin/ditto", "-x", "-k", report["path"], str(restored)], check=True)
+            copy = restored / bundle.name / worker.relative_to(bundle)
+            self.assertEqual(copy.read_bytes(), worker.read_bytes())
+            self.assertTrue(os.access(copy, os.X_OK))
+            alias = copy.parent / "python3"
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(alias.resolve(), copy)
+
     def test_windows_requires_explicit_native_preset_selection_before_building(self):
         with patch.object(package.sys, "platform", "win32"), patch.object(package, "check_environment") as check:
             with self.assertRaisesRegex(RuntimeError, "explicit --platform-candidate"):
@@ -295,6 +317,42 @@ class StandalonePackagingTests(unittest.TestCase):
             (bundled / "ledger").write_bytes(b"\xcf\xfa\xed\xfechanged")
             with self.assertRaisesRegex(RuntimeError, "Truncated Mach-O"):
                 package.prepare_artifact(source, bundled)
+
+    def test_loader_evidence_rejects_developer_libraries_and_empty_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            log = base / "dyld.log"
+            bundle = base / "Moved Studio.app"
+            included = f"dyld[41]: <DEAD-BEEF> {bundle}/Contents/MacOS/CellGenesisWorker\n"
+            log.write_text(included + "dyld[41]: <CAFE-FEED> /usr/lib/libSystem.B.dylib\n")
+            self.assertEqual(package.check_loaded_macos_images(log, bundle), 2)
+            log.write_text(included + "dyld[41]: <CAFE-FEED> /opt/homebrew/lib/external.dylib\n")
+            with self.assertRaisesRegex(RuntimeError, "outside this App"):
+                package.check_loaded_macos_images(log, bundle)
+            log.write_text("")
+            with self.assertRaisesRegex(RuntimeError, "No relocated App"):
+                package.check_loaded_macos_images(log, bundle)
+
+    def test_monitor_checkpoint_runs_only_matching_packaged_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            shipped = base / "bundle/algorithms/FullPipeline/engine/scripts"
+            session = base / "session with spaces"
+            saved = session / "engine/source_snapshot/C++/scripts"
+            for folder in (shipped, saved):
+                folder.mkdir(parents=True)
+                (folder / "assisted_pipeline.py").write_text("pass")
+                (folder / "helper.py").write_text("pass")
+            with patch.object(launcher, "bundle_roots", return_value=(base / "bundle",)), \
+                 patch.dict(os.environ, {"CELLUNIVERSE_STUDIO_SESSION_DIR": str(session)}):
+                self.assertTrue(launcher._monitor_script((saved / "assisted_pipeline.py").resolve()))
+                (saved / "helper.py").write_text("modified")
+                with self.assertRaises(ValueError):
+                    launcher._monitor_script((saved / "assisted_pipeline.py").resolve())
+                (saved / "helper.py").write_text("pass")
+                (saved / "unshipped.py").touch()
+                with self.assertRaises(ValueError):
+                    launcher._monitor_script((saved / "assisted_pipeline.py").resolve())
 
     def test_worker_preserves_script_arguments_and_legacy_flags(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -8,7 +8,7 @@ from celluniverse_napari_app.runtime import full_pipeline_engine as engine
 class FullPipelineEngineTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.addCleanup(self.tmp.cleanup)
 
     def make_engine(self, root):
@@ -50,6 +50,26 @@ class FullPipelineEngineTests(unittest.TestCase):
         child.write_text('engine_yaml: celluniverse://wrapper.yaml\n')
         with self.assertRaises(ValueError):
             engine.runtime_python(root, str(wrapper))
+
+    def test_frozen_monitor_uses_its_worker_even_when_preset_names_the_build_machine(self):
+        frozen = self.root / 'Moved app/Contents/Frameworks'
+        root = self.make_engine(frozen / 'algorithms/FullPipeline/engine')
+        (root / engine.ENGINE_PROFILE).write_text('python: /machine/without/this/T9/python')
+        worker = frozen.parent / 'MacOS/CellGenesisWorker'
+        worker.parent.mkdir()
+        worker.touch(mode=0o755)
+        with patch.object(engine.sys, 'frozen', True, create=True), patch.object(engine.sys, '_MEIPASS', str(frozen), create=True), \
+             patch.object(engine.sys, 'executable', str(worker.with_name('Studio'))):
+            self.assertEqual(engine.runtime_python(root, str(root / engine.ENGINE_PROFILE)), str(worker))
+            selected = self.root / 'my parameters.yaml'
+            selected.write_text((root / engine.ENGINE_PROFILE).read_text())
+            self.assertEqual(engine.resolve_engine_root(str(selected)), root)
+            self.assertEqual(engine.runtime_python(root, str(selected)), str(worker))
+            with self.assertRaises(ValueError):
+                engine.resolve_engine_root(str(self.root / 'missing.yaml'))
+            worker.unlink()
+            with self.assertRaises(FileNotFoundError):
+                engine.runtime_python(root, str(root / engine.ENGINE_PROFILE))
 
     def test_frozen_gui_is_never_invoked_as_python(self):
         root = self.make_engine(self.root / 'engine')

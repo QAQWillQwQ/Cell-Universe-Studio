@@ -161,6 +161,37 @@ class MonitorWorkspaceTests(unittest.TestCase):
                 self.assertLessEqual(point.x() + widget.width(), width)
         self.assertEqual(m.workspace_layout.sizeConstraint(), QtWidgets.QLayout.SetNoConstraint)
 
+    def test_panes_restore_independently_after_hiding_all_or_focusing_sync(self):
+        m = self.monitor
+        m.resize(1200, 780)
+        m.show()
+        self.app.processEvents()
+        tree, sync, runtime = (m.panel_toggles[key] for key in ('lineage', 'sync', 'runtime'))
+        for button in (tree, sync, runtime):
+            button.click()
+        self.app.processEvents()
+        self.assertTrue(m.top_split.isHidden())
+        self.assertTrue(m.runtime_region.isHidden())
+        self.assertEqual(m.workspace_scroll.verticalScrollBar().maximum(), 0)
+        for button in (tree, sync, runtime):
+            self.assertTrue(button.isVisible())
+            self.assertTrue(button.accessibleName().startswith('Expand '))
+        sync.click()
+        m.fullscreen_button.click()
+        m.fullscreen_button.click()
+        self.assertFalse(m.sync_region.isHidden())
+        self.assertTrue(m.lineage_view.isHidden())
+        self.assertTrue(m.runtime_region.isHidden())
+        runtime.click()
+        self.app.processEvents()
+        scrollbar = m.workspace_scroll.verticalScrollBar()
+        y = runtime.mapTo(m, QtCore.QPoint()).y()
+        scrollbar.setValue(scrollbar.maximum())
+        self.assertEqual(runtime.mapTo(m, QtCore.QPoint()).y(), y)
+        tree.click()
+        self.assertFalse(m.lineage_view.isHidden())
+        self.assertIs(m.top_split.widget(0), m.live_views.lineage_widget)
+
     def test_required_configuration_prevents_run(self):
         panel = self.monitor.assisted_panel
         panel.engine_yaml.clear(); panel.input_dir.clear(); panel.output_root.clear()

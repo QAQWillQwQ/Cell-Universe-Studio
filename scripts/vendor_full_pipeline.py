@@ -268,7 +268,7 @@ def main():
                     note='Existing CellLumen source and build entry are retained. Platform adapted source is not asserted to reproduce the historical binary bit for bit.'),
         portability=dict(python_packages=['numpy','scipy','scikit-image','tifffile','PyYAML'],
                          native_libraries='Historical macOS executable uses Homebrew OpenCV libraries. Standalone packaging must collect and validate these dependencies.',
-                         storage='Current frame session engine still requires configured T9 experiment storage.',
+                         storage='Research sessions use T9. Standalone Monitor sessions use the selected run directory.',
                          no_gt_or_tiff_data_copied=True),
         policy='Scientific implementation and profile bytes are unchanged. Imported working tree changes are explicitly recorded; this is not a new GT accuracy certification.')
     destination.mkdir(parents=True, exist_ok=True)

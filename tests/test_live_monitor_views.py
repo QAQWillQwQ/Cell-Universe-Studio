@@ -124,6 +124,24 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertEqual(self.errors, [])
         self.assertTrue(predicate(), "Timed out waiting for original synchronized views")
 
+    def test_browsing_saved_csv_reuses_calibrated_views_and_limits_visible_frames(self):
+        loaded, stages = [], []
+        self.bridge.loaded.connect(loaded.append)
+        self.bridge.loading.connect(stages.append)
+        with patch("celluniverse_napari_app.runtime.assisted_run_controller.default_output_root",
+                   return_value=self.root), patch("celluniverse_napari_app.runtime.assisted_run_controller._require_external"):
+            self.bridge.set_snapshot(self.csv, self.input, 2)
+            self.wait_for(lambda: loaded == [2])
+        tree, sync = self.bridge.tree, self.bridge.sync
+        self.assertTrue(any("lineage" in message.lower() for message in stages))
+        self.assertTrue(any("3D renderer" in message for message in stages))
+        self.bridge.set_snapshot(self.csv, self.input, 1)
+        self.assertEqual(loaded, [2, 1])
+        self.assertIs(self.bridge.tree, tree)
+        self.assertIs(self.bridge.sync, sync)
+        self.assertEqual([pane.frame_index for pane in sync.panes], [0, None])
+        self.assertEqual(self.bridge.builder.current_volume_index, 0)
+
     def test_real_original_views_readonly_review_save_and_resume(self):
         loaded = []
         self.bridge.loaded.connect(loaded.append)

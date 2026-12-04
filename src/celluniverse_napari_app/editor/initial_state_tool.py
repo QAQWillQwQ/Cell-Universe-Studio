@@ -8916,7 +8916,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return False
 
     def _accepts_global_drop_for(self, watched: QtCore.QObject) -> bool:
-        if not self.isVisible():
+        # Monitor owns continuation drops, including drops on its embedded
+        # editors, whose application filters may have been installed later.
+        owner = getattr(self, "_review_session_owner", self)
+        if getattr(owner, "_algorithm_managed", False) or not self.isVisible():
             return False
         current: QtCore.QObject | None = watched
         while current is not None:
@@ -12931,6 +12934,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_auto_detection_overlay()
 
     def _update_auto_detect_config_status(self) -> None:
+        owner = getattr(self, "_review_session_owner", self)
+        if getattr(owner, "_algorithm_managed", False):
+            # Monitor runs its chosen workflow in a separate worker. Its read
+            # only detector controls do not need to resolve a second runtime.
+            self.auto_config_status.setText("Managed by Algorithm Monitor")
+            self.auto_runtime_status.setText("See Live algorithm for run status")
+            return
         config_path = Path(self.auto_config_path.text()).expanduser()
         try:
             platform_candidate = bool(_auto_detection_profile_document(config_path).get("platform_candidate"))

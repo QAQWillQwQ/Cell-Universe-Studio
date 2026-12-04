@@ -37,7 +37,7 @@ def _previous_folder(source, settings, history):
     return None
 
 
-def resolve_continuation(source, settings, engine_yaml, *, mode='assisted', folder=None, history=None):
+def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', folder=None, history=None):
     """Return selection, candidate matches and config (None when choice is needed).
 
     Dragging a CSV explicitly designates all its frames as the user's seed.

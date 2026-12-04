@@ -97,7 +97,7 @@ def _check_identities(evidence: set[str]) -> None:
             raise ValueError("Selected CSVs contain different dataset identities: " + ", ".join(sorted(values)))
 
 
-def _validate_row(row: Mapping[str, str], path: Path, row_index: int, *, require_shape: bool = True) -> None:
+def _validate_row(row: Mapping[str, str], path: Path, row_index: int, *, require_shape: bool = True) -> dict[str, str]:
     from ..editor.initial_state_tool import resolve_csv_columns
     columns = resolve_csv_columns(k for k, v in row.items() if str(v or "").strip())
     required = {"x", "y"}
@@ -130,6 +130,7 @@ def _validate_row(row: Mapping[str, str], path: Path, row_index: int, *, require
         for axis in "xyz":
             if float(row[columns[f"bbox_{axis}_max"]]) <= float(row[columns[f"bbox_{axis}_min"]]):
                 raise ValueError(f"Empty bounding box in {path.name}, row {row_index + 2}")
+    return columns
 
 
 def load_selection(
