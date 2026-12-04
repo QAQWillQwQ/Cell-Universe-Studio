@@ -93,10 +93,11 @@ class VisualStyleShellTests(unittest.TestCase):
     def test_backdrop_hidden_and_restored_without_losing_page_request(self):
         window = self.window()
         surface = window.workspace_surface
+        window.pages.widget(window.page_keys["home"])._apply_home_layout("classic")
         self.assertTrue(surface.backdrop._running_requested)
         apply_visual_style(self.app, "minimal")
         self.assertFalse(surface.backdrop.isVisible())
-        self.assertFalse(surface.glass.isVisible())
+        self.assertFalse(surface.wash.isVisible())
         self.assertTrue(surface.backdrop._running_requested)
         apply_visual_style(self.app, "fancy")
         self.assertTrue(surface.backdrop.isVisible())

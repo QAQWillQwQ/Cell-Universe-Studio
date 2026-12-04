@@ -378,12 +378,12 @@ class CostHistoryPlot(QtWidgets.QWidget):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.fillRect(self.rect(), self.palette().base())
         text_color = self.palette().text().color()
         if not self.records:
             painter.setPen(text_color)
             painter.drawText(self.rect(), QtCore.Qt.AlignCenter, "Recorded costs appear after opening a replay")
             return
+        painter.fillRect(self.rect(), self.palette().base())
         first, last = self.records[0].seq, self.records[-1].seq
         for lane, (field, title, color) in enumerate((("cost_after", "Decision score (lower preferred)", "#9ca3af"),
                                                      ("residual", "Pixel mismatch (MSE)", "#9ca3af"))):
@@ -454,6 +454,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         super().__init__(parent)
         self._embedded = bool(embedded)
         if embedded:
+            self.setObjectName("EmbeddedReplayPage")
             self.setWindowFlags(QtCore.Qt.Widget)
         self.setWindowTitle("Perturb & Residual Cost")
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose, not embedded)
@@ -593,6 +594,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.legend.setWordWrap(True)
         side_layout.addWidget(self.legend)
         tabs = QtWidgets.QTabWidget()
+        tabs.setObjectName("ReplayInspectorPanel")
         self.review_tab = QtWidgets.QWidget()
         review_layout = QtWidgets.QVBoxLayout(self.review_tab)
         compare = QtWidgets.QPushButton("Compare lineage GT CSV...")
@@ -617,7 +619,10 @@ class HayesReplayWindow(QtWidgets.QDialog):
         review_layout.addWidget(self.show_trial_overlay)
         self.error_list = QtWidgets.QListWidget()
         self.error_list.currentRowChanged.connect(self.select_finding)
-        review_layout.addWidget(self.error_list, 1)
+        self.findings_stack = QtWidgets.QStackedWidget()
+        self.findings_stack.addWidget(QtWidgets.QWidget())
+        self.findings_stack.addWidget(self.error_list)
+        review_layout.addWidget(self.findings_stack, 1)
         jumps = QtWidgets.QHBoxLayout()
         for label, callback in (("First mismatch", self.first_error), ("Related trials", self.jump_trial), ("Final decision", self.jump_decision)):
             button = QtWidgets.QPushButton(label)
@@ -642,6 +647,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self.cost_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.cost_table.setWordWrap(False)
         self.cost_table.setMaximumHeight(165)
+        self.cost_table.hide()
         cost_layout.addWidget(self.cost_table)
         residual_controls = QtWidgets.QHBoxLayout()
         self.residual_button = QtWidgets.QPushButton("Inspect pixel residual")
@@ -898,6 +904,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
 
     def _install_trace(self, trace):
         self.trace = trace
+        self.display.scene_stack.setCurrentWidget(self.viewer_widget)
         self._remember_replay(trace)
         limitation = trace.manifest.get("limitation", "")
         if trace.manifest.get("replay_scope") == "recorded_final_decisions_only":
@@ -912,6 +919,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
         self._reference_note = ""
         self._finish_loading_job("review")
         self.error_list.clear()
+        self.findings_stack.setCurrentIndex(0)
         self.review_status.setText("No GT loaded. No cell is marked correct or wrong.")
         self._generation["image"] += 1
         self._finish_loading_job("image")
@@ -985,6 +993,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
             item.setToolTip(finding.explanation + (f"\nGT: {finding.gt_cell}" if finding.gt_cell else ""))
             item.setForeground(QtGui.QColor(COLORS['lineage'] if 'link' in finding.title.lower() else COLORS['wrong']))
             self.error_list.addItem(item)
+        self.findings_stack.setCurrentIndex(int(bool(self.error_list.count())))
         self.error_list.blockSignals(False)
         self.render_event()
 
@@ -1309,6 +1318,7 @@ class HayesReplayWindow(QtWidgets.QDialog):
                 self.status.setText("Only one record in this selection. Choose All frames to see this cell's later perturbations.")
             terms = event.get("terms", {})
             values = [(key, value) for key, value in terms.items() if isinstance(value, (int, float, bool, str))]
+            self.cost_table.setVisible(bool(values))
             self.cost_table.setRowCount(len(values))
             for row, (key, value) in enumerate(values):
                 self.cost_table.setItem(row, 0, QtWidgets.QTableWidgetItem(term_info(key)[0]))

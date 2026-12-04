@@ -241,6 +241,7 @@ class LineageCreatorPage(QtWidgets.QWidget):
         self.setup_layout = QtWidgets.QVBoxLayout(self.setup_host)
         self.setup_layout.setContentsMargins(0, 0, 0, 0)
         scroll = QtWidgets.QScrollArea()
+        scroll.setObjectName("LineageSetupScroll")
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         scroll.setWidgetResizable(True)
         canvas = QtWidgets.QWidget()
@@ -445,8 +446,6 @@ class LineageCreatorPage(QtWidgets.QWidget):
     def _style_workflow(self, *_args):
         from ..ui.theme import current_theme
         theme = current_theme()
-        self.card.setStyleSheet(f"QFrame#LineageWorkflowCard {{ background:{theme.panel}; "
-            f"border:1px solid {theme.border}; border-radius:14px; }}")
         self.generate_button.setStyleSheet(f"QPushButton {{ background:#087f8c; color:white; "
             f"font-weight:600; padding:10px 24px; border-radius:7px; }} "
             f"QPushButton:disabled {{ background:{theme.button}; color:{theme.faint}; }} "

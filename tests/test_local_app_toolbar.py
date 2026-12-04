@@ -149,7 +149,7 @@ class LocalAppToolbarTests(unittest.TestCase):
             1,
         )
 
-    def test_backdrop_runs_on_classic_home_and_gallery(self) -> None:
+    def test_default_aurora_runs_across_workspaces(self) -> None:
         backdrop = self.window.workspace_surface.backdrop
         home = self.window.pages.widget(self.window.page_keys["home"])
         home._apply_home_layout("layered")
@@ -158,7 +158,8 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.assertTrue(backdrop._running_requested)
 
         self.window.open_page("initializer")
-        self.assertFalse(backdrop._running_requested)
+        self.assertEqual(backdrop.wallpaper, "aurora")
+        self.assertTrue(backdrop._running_requested)
 
         with patch(
             "celluniverse_napari_app.datasets.dataset_gallery.DatasetGalleryPage.start_missing_previews"

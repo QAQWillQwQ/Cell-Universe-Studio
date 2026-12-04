@@ -134,8 +134,6 @@ def stylesheet(theme: Theme) -> str:
         glass_panel_active = "rgba(235, 227, 252, 92)"
         glass_border = "rgba(72, 91, 123, 82)"
         glass_border_active = "rgba(255, 255, 255, 178)"
-        backdrop_tint = "rgba(246, 249, 255, 238)"
-        backdrop_tint_active = "rgba(246, 249, 255, 182)"
         native_control_bg = "rgba(250, 252, 255, 38)"
         native_control_hover = "rgba(255, 255, 255, 82)"
         native_control_border = "rgba(52, 68, 92, 105)"
@@ -169,8 +167,6 @@ def stylesheet(theme: Theme) -> str:
         glass_panel_active = "rgba(15, 20, 34, 38)"
         glass_border = "rgba(235, 242, 255, 78)"
         glass_border_active = "rgba(245, 249, 255, 118)"
-        backdrop_tint = "rgba(5, 9, 18, 92)"
-        backdrop_tint_active = "rgba(5, 9, 18, 28)"
         native_control_bg = "rgba(28, 35, 48, 30)"
         native_control_hover = "rgba(72, 88, 112, 65)"
         native_control_border = "rgba(244, 248, 255, 118)"
@@ -701,18 +697,9 @@ def stylesheet(theme: Theme) -> str:
         border-color: {glass_border_active};
     }}
 
-    QFrame#SharedBackdropGlass {{
-        background: {backdrop_tint};
-        border: 0;
-    }}
-
     QFrame#SharedBackdropWash {{
         background: {workspace_wash};
         border: 0;
-    }}
-
-    QFrame#SharedBackdropGlass[nativeGlassActive="true"] {{
-        background: {backdrop_tint_active};
     }}
 
     QScrollArea#RecentFilesScroll, QWidget#RecentFilesViewport,
@@ -913,6 +900,19 @@ def stylesheet(theme: Theme) -> str:
     QScrollArea#VoxelDisplayScroll > QWidget > QWidget {{
         background: transparent;
         border: none;
+    }}
+
+    QScrollArea#AlgorithmWorkspaceScroll, QScrollArea#LineageSetupScroll,
+    QScrollArea#AlgorithmWorkspaceScroll > QWidget, QScrollArea#LineageSetupScroll > QWidget,
+    QWidget#MonitorWorkspaceContents, QScrollArea#LineageSetupScroll > QWidget > QWidget,
+    QDialog#EmbeddedReplayPage, QTabWidget#MonitorSourceTabs::pane,
+    QTabWidget#ReplayInspectorPanel::pane, QTabWidget#MonitorSourceTabs QWidget#qt_tabwidget_stackedwidget,
+    QTabWidget#ReplayInspectorPanel QWidget#qt_tabwidget_stackedwidget,
+    QTabWidget#MonitorSourceTabs QStackedWidget > QWidget,
+    QTabWidget#ReplayInspectorPanel QStackedWidget > QWidget,
+    QStackedWidget#MainPageStack QFrame#ViewerHost {{
+        background: transparent;
+        border: 0;
     }}
 
     QStackedWidget#MainPageStack {{

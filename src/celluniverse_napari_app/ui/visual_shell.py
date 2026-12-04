@@ -34,14 +34,6 @@ def _uses_dark_theme(widget: QtWidgets.QWidget) -> bool:
     return widget.palette().color(QtGui.QPalette.Window).lightness() < 128
 
 
-def _backdrop_glass_tint(widget: QtWidgets.QWidget) -> tuple[float, float, float, float]:
-    if _uses_dark_theme(widget):
-        return (0.05, 0.07, 0.13, 0.32)
-    # A bright milky base prevents the animated media's black letterbox from
-    # leaking through Light mode while the native material still refracts it.
-    return (0.94, 0.97, 1.00, 0.72)
-
-
 def _page_glass_tint(widget: QtWidgets.QWidget) -> tuple[float, float, float, float]:
     if _uses_dark_theme(widget):
         return (0.13, 0.13, 0.24, 0.16)
@@ -66,7 +58,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         super().__init__(parent)
         self.setObjectName("AnimatedCellBackdrop")
         self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
-        self.wallpaper = "cell_gif"
+        self.wallpaper = "aurora"
         self._flow = QtCore.QTimer(self)
         self._flow.setInterval(33)
         self._flow.timeout.connect(self.update)
@@ -82,7 +74,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._fallback.setAlignment(QtCore.Qt.AlignCenter)
         self._fallback.setScaledContents(True)
         visual_style_controller().styleChanged.connect(self._style_changed)
-        self._start_media()
+        self._fallback.hide()
 
     def _style_changed(self, *_args):
         self._fallback.setVisible(self.wallpaper == "cell_gif")
@@ -176,6 +168,8 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
 
     def set_wallpaper(self, key):
         self.wallpaper = key
+        if key == "cell_gif" and self._movie is None:
+            self._start_media()
         self._fallback.setVisible(key == "cell_gif" and fancy_effects_enabled())
         self._synchronize_playback()
         self.update()
@@ -217,6 +211,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._synchronize_playback()
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
+        self._flow.stop()
         if self._player is not None:
             self._player.pause()
         elif self._movie is not None and self._movie.state() != QtGui.QMovie.NotRunning:
@@ -225,24 +220,19 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
 
 
 class SharedWorkspaceSurface(QtWidgets.QWidget):
-    """Background animation, one broad blur, then existing page stack."""
-
-    _ANIMATED_PAGE_TYPES = frozenset({"HomePage", "DatasetGalleryPage"})
+    """One shared wallpaper behind the navigation and page contents."""
 
     def __init__(self, pages: QtWidgets.QStackedWidget, parent=None, *, navigation=None) -> None:
         super().__init__(parent)
         self.setObjectName("SharedWorkspaceSurface")
         self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+        self.explicit_wallpaper = False
         self.backdrop = AnimatedCellBackdrop(self)
+        if os.environ.get("CELL_GENESIS_APP_CONTENTS"):
+            self.backdrop.setAttribute(QtCore.Qt.WA_NativeWindow, True)
         self.wash = QtWidgets.QFrame(self)
         self.wash.setObjectName("SharedBackdropWash")
         self.wash.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
-        self.glass = QtWidgets.QFrame(self)
-        self.glass.setObjectName("SharedBackdropGlass")
-        self.glass.setAttribute(QtCore.Qt.WA_NativeWindow, True)
-        if os.environ.get("CELL_GENESIS_APP_CONTENTS"):
-            self.glass.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
-        self.glass.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
         self.pages = pages
         self.pages.setParent(self)
         self.pages.setObjectName("MainPageStack")
@@ -262,32 +252,22 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
             backdrop_changed = getattr(page, "backdropChanged", None)
             if backdrop_changed is not None:
                 backdrop_changed.connect(lambda: self._synchronize_backdrop_playback(self.pages.currentIndex()))
-        self._glass_result = 0
         visual_style_controller().styleChanged.connect(self._style_changed)
         self._style_changed()
         self._synchronize_backdrop_playback(self.pages.currentIndex())
 
     def _style_changed(self, *_args):
-        fancy = fancy_effects_enabled()
-        self.refresh_glass_material()
         self._synchronize_backdrop_playback(self.pages.currentIndex())
         self.update()
 
     def _synchronize_backdrop_playback(self, index: int) -> None:
         page = self.pages.widget(index) if index >= 0 else None
-        explicit = page.property("animatedBackdropEnabled") if page is not None else None
-        enabled = (
-            bool(explicit)
-            if explicit is not None
-            else page is not None and type(page).__name__ in self._ANIMATED_PAGE_TYPES
-        )
-        selected = getattr(self, "explicit_wallpaper", False)
+        enabled = page is not None and page.property("animatedBackdropEnabled") is not False
         fancy = fancy_effects_enabled()
-        self.backdrop.setVisible(fancy or selected)
-        self.wash.setVisible(fancy and not selected)
-        self.glass.setVisible(fancy and not selected)
+        self.backdrop.setVisible(fancy or self.explicit_wallpaper)
+        self.wash.setVisible(fancy and not _uses_dark_theme(self) and enabled)
         self.backdrop.set_scroll_active(bool(getattr(page, "_scroll_active", False)))
-        self.backdrop.set_running(enabled or (selected and explicit is not False))
+        self.backdrop.set_running(enabled)
         self._layout_pages()
 
     def _layout_pages(self):
@@ -317,49 +297,7 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         rect = self.rect()
         self.backdrop.setGeometry(rect)
         self.wash.setGeometry(rect)
-        self.glass.setGeometry(rect)
         self._layout_pages()
-        if self._glass_result in (1, 2) and not synchronize_macos_vibrancy(self.glass):
-            self._glass_result = 0
-            set_native_glass_state(self.glass, 0)
-            QtCore.QTimer.singleShot(0, self._install_glass)
-
-    def showEvent(self, event: QtGui.QShowEvent) -> None:
-        super().showEvent(event)
-        QtCore.QTimer.singleShot(0, self._install_glass)
-
-    def _install_glass(self) -> None:
-        if (
-            not fancy_effects_enabled()
-            or self._glass_result in (1, 2)
-            or not self.isVisible()
-            or not os.environ.get("CELL_GENESIS_APP_CONTENTS")
-        ):
-            return
-        tint = _backdrop_glass_tint(self.glass)
-        self._glass_result = apply_macos_vibrancy(
-            self.glass,
-            corner_radius=0.0,
-            tint_red=tint[0],
-            tint_green=tint[1],
-            tint_blue=tint[2],
-            tint_alpha=tint[3],
-        )
-        set_native_glass_state(self.glass, self._glass_result)
-
-    def refresh_glass_material(self) -> None:
-        if self._glass_result in (1, 2):
-            remove_macos_vibrancy(self.glass)
-        self._glass_result = 0
-        set_native_glass_state(self.glass, 0)
-        self.glass.update()
-        QtCore.QTimer.singleShot(0, self._install_glass)
-
-    def closeEvent(self, event: QtGui.QCloseEvent) -> None:
-        if self._glass_result:
-            remove_macos_vibrancy(self.glass)
-            self._glass_result = 0
-        super().closeEvent(event)
 
 
 class PageGlassController(QtCore.QObject):
@@ -377,6 +315,9 @@ class PageGlassController(QtCore.QObject):
         "VideoExportOutputSurface",
         "ControlPanel",
         "LineageWorkflowCard",
+        "StandbyPanel",
+        "MonitorRuntimePanel",
+        "ReplayInspectorPanel",
     }
 
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
@@ -433,6 +374,10 @@ class PageGlassController(QtCore.QObject):
                         tint_alpha=tint[3],
                         dark_theme=_uses_dark_theme(widget),
                         clear_style=True,
+                        material_opacity=0.62 if widget.objectName() in {
+                            "StandbyPanel", "MonitorRuntimePanel", "LineageWorkflowCard",
+                            "ReplayInspectorPanel", "VideoExportOutputSurface", "VideoExportFormSurface",
+                        } else 1.0,
                         behind_window=(widget.objectName() == "ControlPanel"
                                        and not widget.property("overlaySidebar")),
                     )

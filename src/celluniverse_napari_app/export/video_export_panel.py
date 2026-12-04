@@ -157,12 +157,17 @@ class VideoExportPanel(QtWidgets.QWidget):
         self.export_loading = LoadingIndicator(self, compact=True)
         self.export_loading.hide(); main.addWidget(self.export_loading)
 
-        self.preview = QtWidgets.QLabel("ORIGINAL TIFF                         GT ELLIPSOIDS\n\n\nIMAGE + GT                              LINEAGE\n\nYour movie preview will appear here.")
-        self.preview.setObjectName("VideoExportOutputSurface")
+        self.preview_stack = QtWidgets.QStackedWidget()
+        standby = QtWidgets.QLabel("ORIGINAL TIFF                         GT ELLIPSOIDS\n\n\nIMAGE + GT                              LINEAGE\n\nYour movie preview will appear here.")
+        standby.setObjectName("VideoExportOutputSurface")
+        standby.setAlignment(QtCore.Qt.AlignCenter)
+        self.preview_stack.addWidget(standby)
+        self.preview = QtWidgets.QLabel()
+        self.preview.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
+        self.preview_stack.addWidget(self.preview)
         self.preview.setAlignment(QtCore.Qt.AlignCenter)
-        self.preview.setMinimumSize(480, 230)
-        self.preview.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
-        main.addWidget(self.preview, 1)
+        self.preview_stack.setMinimumSize(480, 230)
+        main.addWidget(self.preview_stack, 1)
         self.details = QtWidgets.QToolButton(); self.details.setText("Export details"); self.details.setCheckable(True)
         main.addWidget(self.details)
         self.log = QtWidgets.QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(500)
@@ -349,7 +354,8 @@ class VideoExportPanel(QtWidgets.QWidget):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self._output)))
 
     def _update_preview(self):
-        if hasattr(self, "_preview_pixmap"):
+        if hasattr(self, "_preview_pixmap") and not self._preview_pixmap.isNull():
+            self.preview_stack.setCurrentWidget(self.preview)
             self.preview.setPixmap(self._preview_pixmap.scaled(self.preview.size(), QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation))
 
     def resizeEvent(self, event):

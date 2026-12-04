@@ -45,6 +45,7 @@ def _slot(parent, text):
     layout = QtWidgets.QVBoxLayout(widget)
     layout.setContentsMargins(0, 0, 0, 0)
     label = QtWidgets.QLabel(text, widget)
+    label.setObjectName("StandbyPanel")
     label.setAlignment(QtCore.Qt.AlignCenter)
     label.setWordWrap(True)
     layout.addWidget(label)
@@ -233,6 +234,7 @@ class LiveMonitorViews(QtCore.QObject):
         while layout.count():
             old = layout.takeAt(0).widget()
             if old is not None and old is not widget:
+                old.hide()
                 old.setParent(None)
                 old.deleteLater()
         widget.setParent(slot)

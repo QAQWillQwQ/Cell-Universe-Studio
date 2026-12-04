@@ -1021,6 +1021,16 @@ int CGSInstallGlyphGlass(void *nativeView,
     }
 }
 
+// Fade only the material. Text and controls are painted by the host above it.
+__attribute__((visibility("default")))
+void CGSSetGlassOpacity(void *nativeView, double opacity) {
+    if (nativeView == NULL || ![NSThread isMainThread]) return;
+    NSView *host = (__bridge NSView *)nativeView;
+    CGSGlassAttachment *attachment = objc_getAssociatedObject(host, CGSGlassAttachmentKey);
+    attachment.materialAlpha = fmin(1.0, fmax(0.0, opacity));
+    [attachment synchronizeFrame];
+}
+
 __attribute__((visibility("default")))
 void CGSRemoveGlass(void *nativeView) {
     if (nativeView == NULL || ![NSThread isMainThread]) {

@@ -846,7 +846,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             def refresh(group=group, whole=whole):
                 self.settings.sync()
                 setting = "appearance/application_theme" if whole else self._page_theme_setting(self._theme_page)
-                selected = self.settings.value(setting, "" if whole else "inherit")
+                selected = self.settings.value(setting, "aurora" if whole else "inherit")
                 for action in group.actions():
                     action.setChecked(action.data() == selected)
             scope.aboutToShow.connect(refresh)
@@ -871,14 +871,13 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.settings.sync()
         global_key = self.settings.value("appearance/application_theme")
         key = self.settings.value(self._page_theme_setting(page), global_key)
-        explicit = key in HOME_THEMES
-        if not explicit:
-            key = "aurora" if page == "home" else "cell_gif"
+        surface = self.workspace_surface
+        surface.explicit_wallpaper = key in HOME_THEMES
+        if not surface.explicit_wallpaper:
+            key = "aurora"
         home = self.pages.widget(self.page_keys["home"])
         if page == "home":
             home.set_home_palette(key)
-        surface = self.workspace_surface
-        surface.explicit_wallpaper = explicit
         surface.backdrop.set_wallpaper(key)
         surface._synchronize_backdrop_playback(self.pages.currentIndex())
 
@@ -1344,9 +1343,6 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             return
         self._remove_top_navigation_glass()
         self._page_glass.remove_all()
-        workspace_surface = getattr(self, "workspace_surface", None)
-        if workspace_surface is not None:
-            workspace_surface.refresh_glass_material()
         current_page = self.pages.currentWidget()
         if current_page is not None:
             self._page_glass.prepare_page(current_page)
@@ -1746,6 +1742,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         # Reapplying QSS here synchronously repolishes every hidden editor control.
         if app.property("cellGenesisTheme") != theme_name:
             apply_theme(app, theme_name)
+        if hasattr(self, "workspace_surface"):
+            self.workspace_surface._synchronize_backdrop_playback(self.pages.currentIndex())
         QtCore.QTimer.singleShot(0, self._refresh_all_glass_materials)
 
 

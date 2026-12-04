@@ -435,6 +435,7 @@ def apply_macos_vibrancy(
     dark_theme: bool | None = None,
     clear_style: bool = False,
     behind_window: bool = False,
+    material_opacity: float = 1.0,
 ) -> int:
     """Install Cocoa glass and return 2=glass, 1=blur, or 0=failure.
 
@@ -477,6 +478,11 @@ def apply_macos_vibrancy(
             )
         )
         if result in (1, 2):
+            if material_opacity != 1.0 and hasattr(bridge, "CGSSetGlassOpacity"):
+                setter = bridge.CGSSetGlassOpacity
+                setter.argtypes = [ctypes.c_void_p, ctypes.c_double]
+                setter.restype = None
+                setter(native_view, material_opacity)
             _track_native_host(widget, bridge, native_view)
         if result == 2:
             _report(widget, "result=2 NSGlassEffectView active")
