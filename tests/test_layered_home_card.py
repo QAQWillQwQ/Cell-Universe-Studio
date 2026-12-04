@@ -70,6 +70,68 @@ def test_keyboard_targets_use_page_names_and_route_once(card):
     assert len(opened) == len(PAGES)
 
 
+def test_hover_only_tints_the_exposed_surface_of_its_own_plate(card):
+    widget, _ = card
+    widget.set_home_palette("original")  # Compare against a stationary background.
+    widget._advance(2000)
+    bounds = widget.card_rect()
+    points = [QtCore.QPointF(bounds.width() * .15, bounds.height() * (1 - f + .09)).toPoint()
+              for f in (.83, .72, .61, .50, .39, .28)]
+    assert [widget.page_at(QtCore.QPointF(p)) for p in points] == [key for key, _ in PAGES]
+
+    def samples():
+        image = widget.grab().toImage()
+        return [image.pixelColor(p * image.devicePixelRatioF()).rgba() for p in points]
+
+    idle = samples()
+    for i in range(len(points)):
+        widget._tint(i, 1.)
+        highlighted = samples()
+        assert [j for j, rgba in enumerate(highlighted) if rgba != idle[j]] == [i]
+        widget._tint(i, 0.)
+
+
+def test_theme_menu_preserves_explicit_choices_across_reopens(tmp_path, card):
+    from celluniverse_napari_app.app.local_app import HomePage
+
+    path = str(tmp_path / "preferences.ini")
+    keys = ["aurora", "violet", "original", "cell_gif"]
+    page = HomePage(lambda _: None, QtCore.QSettings(path, QtCore.QSettings.IniFormat))
+    menu = QtWidgets.QMenu()
+    page.install_layout_menu(menu)
+    submenu = next(action.menu() for action in menu.actions() if action.text() == "Home theme")
+    choices = {action.data(): action for action in submenu.actions()}
+    assert list(choices) == keys
+    assert choices["aurora"].isChecked() and page.layered_card.home_palette == "aurora"
+    for key in keys[1:] + keys[:1]:
+        choices[key].trigger()
+        assert page.layered_card.home_palette == key
+        reopened = HomePage(lambda _: None, QtCore.QSettings(path, QtCore.QSettings.IniFormat))
+        assert reopened.layered_card.home_palette == key
+        reopened.deleteLater()
+    page.deleteLater()
+
+
+@pytest.mark.parametrize("size", [(1680, 945), (590, 980)])
+def test_floating_navigation_keeps_full_background_and_clickable_slices(card, size):
+    widget, _ = card
+    widget.resize(*size)
+    widget._advance(2000)
+    for inset in (60, 0, 45):
+        widget.set_navigation_inset(inset)
+        bounds = widget.card_rect()
+        assert bounds.top() == inset
+        assert bounds.bottom() == widget.height()
+        assert widget.page_at(QtCore.QPointF(bounds.center().x(), 3)) is None
+        for button, (key, _), fraction in zip(widget.buttons, PAGES, (.83, .72, .61, .50, .39, .28)):
+            assert widget.page_at(QtCore.QPointF(button.geometry().center())) == key
+            assert widget.page_at(QtCore.QPointF(point_on_slice(bounds, fraction))) == key
+        image = widget.grab().toImage()
+        for x in (0, image.width() // 2, image.width() - 1):
+            pixel = image.pixelColor(x, 0)
+            assert pixel.alpha() == 255 and pixel.saturation() > 30
+
+
 def test_keyboard_focus_and_pointer_activation_remain_distinct(card):
     widget, opened = card
     gallery = widget.buttons[1]

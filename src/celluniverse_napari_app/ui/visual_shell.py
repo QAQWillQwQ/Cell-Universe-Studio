@@ -199,7 +199,7 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
 
     _ANIMATED_PAGE_TYPES = frozenset({"HomePage", "DatasetGalleryPage"})
 
-    def __init__(self, pages: QtWidgets.QStackedWidget, parent=None) -> None:
+    def __init__(self, pages: QtWidgets.QStackedWidget, parent=None, *, navigation=None) -> None:
         super().__init__(parent)
         self.setObjectName("SharedWorkspaceSurface")
         self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
@@ -218,6 +218,11 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         self.pages.setObjectName("MainPageStack")
         self.pages.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         self.pages.setAutoFillBackground(False)
+        self.navigation = navigation
+        if navigation is not None:
+            navigation.setParent(self)
+            navigation.installEventFilter(self)
+            navigation.show()
         self.pages.currentChanged.connect(self._synchronize_backdrop_playback)
         for index in range(self.pages.count()):
             page = self.pages.widget(index)
@@ -251,6 +256,29 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         )
         self.backdrop.set_scroll_active(bool(getattr(page, "_scroll_active", False)))
         self.backdrop.set_running(enabled)
+        self._layout_pages()
+
+    def _layout_pages(self):
+        rect = self.rect()
+        inset = 0
+        if self.navigation is not None and not self.navigation.isHidden():
+            margin = min(14, rect.width() // 80)
+            width = min(1680, rect.width() - 2 * margin)
+            self.navigation.setGeometry((rect.width() - width) // 2, 7, width, self.navigation.height())
+            inset = min(rect.height(), self.navigation.geometry().bottom() + 8)
+        page = self.pages.currentWidget()
+        overlay = getattr(page, "navigation_overlay_content", None)
+        self.pages.setGeometry(rect if overlay is not None else rect.adjusted(0, inset, 0, 0))
+        reserve_navigation = getattr(overlay, "set_navigation_inset", None)
+        if reserve_navigation is not None:
+            reserve_navigation(inset)
+
+    def eventFilter(self, watched, event):
+        if watched is self.navigation and event.type() in (
+            QtCore.QEvent.ShowToParent, QtCore.QEvent.HideToParent, QtCore.QEvent.Resize,
+        ):
+            self._layout_pages()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -258,11 +286,7 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         self.backdrop.setGeometry(rect)
         self.wash.setGeometry(rect)
         self.glass.setGeometry(rect)
-        self.pages.setGeometry(rect)
-        self.backdrop.lower()
-        self.wash.raise_()
-        self.glass.raise_()
-        self.pages.raise_()
+        self._layout_pages()
         if self._glass_result in (1, 2) and not synchronize_macos_vibrancy(self.glass):
             self._glass_result = 0
             set_native_glass_state(self.glass, 0)

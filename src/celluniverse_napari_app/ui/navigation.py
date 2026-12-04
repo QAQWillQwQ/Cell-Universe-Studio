@@ -15,6 +15,28 @@ PAGE_APPEARANCE = {
 }
 
 
+class FloatingNavigationBar(QtWidgets.QToolBar):
+    widthChanged = QtCore.pyqtSignal(int)
+
+    def set_content_widget(self, widget):
+        # A QWidgetAction can be moved into QToolBar's overflow popup before
+        # the row has a chance to replace text labels with icons on resize.
+        self._content = widget
+        widget.setParent(self)
+        widget.setGeometry(self.rect().adjusted(9, 4, -9, -4))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        outline = QtGui.QPainterPath()
+        outline.addRoundedRect(QtCore.QRectF(self.rect()), 18, 18)
+        self.setMask(QtGui.QRegion(outline.toFillPolygon().toPolygon()))
+        if event.size().width() != event.oldSize().width():
+            self.widthChanged.emit(event.size().width())
+        if hasattr(self, "_content"):
+            self._content.setGeometry(self.rect().adjusted(9, 4, -9, -4))
+            self._content.layout().activate()
+
+
 class GlassNavButton(QtWidgets.QPushButton):
     def __init__(self, text, parent=None, *, page_key='home'):
         super().__init__(text, parent)
@@ -22,6 +44,7 @@ class GlassNavButton(QtWidgets.QPushButton):
         self.symbol, color = PAGE_APPEARANCE[page_key]
         self.accent = QtGui.QColor(color)
         self._compact = False
+        self._show_selected_label = True
         self._material = NativeGlassRegion(self, role='navigation')
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setAttribute(QtCore.Qt.WA_Hover, True)
@@ -37,9 +60,10 @@ class GlassNavButton(QtWidgets.QPushButton):
         self.updateGeometry()
         self.update()
 
-    def set_compact(self, compact):
-        if self._compact != bool(compact):
+    def set_compact(self, compact, *, show_selected=True):
+        if (self._compact, self._show_selected_label) != (compact, show_selected):
             self._compact = bool(compact)
+            self._show_selected_label = bool(show_selected)
             self.setFixedWidth(self.sizeHint().width())
             self.updateGeometry()
             self.update()
@@ -51,15 +75,17 @@ class GlassNavButton(QtWidgets.QPushButton):
         return font
 
     def _visible_label(self):
-        return self.text() if not self._compact or self.isChecked() else ''
+        return self.text() if not self._compact or (self.isChecked() and self._show_selected_label) else ''
 
-    def sizeHint(self):
-        label = self._visible_label()
+    def width_for_label(self, label):
         # AppKit uses point sized SF text, not Qt's pixel sized font metrics.
         # Reserve a conservative native text budget, including NSTextField's
         # cell insets, instead of clipping the native label to Qt's estimate.
         width = QtGui.QFontMetrics(self._label_font()).horizontalAdvance(label)
-        return QtCore.QSize(int(width * 1.35) + (64 if label else 38), 30)
+        return int(width * 1.35) + (64 if label else 38)
+
+    def sizeHint(self):
+        return QtCore.QSize(self.width_for_label(self._visible_label()), 30)
 
     def minimumSizeHint(self):
         return self.sizeHint()

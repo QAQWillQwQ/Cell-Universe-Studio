@@ -304,11 +304,16 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QToolBar#AppearanceBar {{
-        background: transparent;
-        border: 0;
-        border-bottom: 1px solid {theme.border};
+        background: {glass_panel};
+        border: 1px solid {glass_border};
+        border-radius: 18px;
         spacing: 0;
         padding: 4px 8px;
+    }}
+
+    QToolBar#AppearanceBar[nativeGlassActive="true"] {{
+        background: transparent;
+        border-color: {glass_border_active};
     }}
 
     QToolBar#AppearanceBar QComboBox {{
@@ -617,6 +622,13 @@ def stylesheet(theme: Theme) -> str:
     QLabel#MutedLabel, QLabel#WorkflowLabel {{
         color: {theme.muted};
         font-weight: 600;
+    }}
+
+    QWidget#NavigationBarContents, QWidget#NavigationArea, QWidget#NavigationButtons,
+    QWidget#AppearanceControls, QPushButton#NavButton, QPushButton#NavButton:checked,
+    QPushButton#NavButton:hover, QPushButton#NavButton:pressed {{
+        background: transparent;
+        border: none;
     }}
 
     QPushButton#NavButton {{
@@ -1331,6 +1343,8 @@ def minimal_stylesheet(theme: Theme) -> str:
     QWidget {{ color: {theme.text}; font-size: 13px; }}
     QMainWindow, QDialog, QMenu, QToolBar, QDockWidget,
     QWidget#SharedWorkspaceSurface, QFrame#SharedBackdropWash {{ background: {theme.window}; }}
+    QToolBar#AppearanceBar {{ background: {theme.panel}; border: 1px solid {theme.border};
+        border-radius: 12px; padding: 4px 8px; }}
     QLabel {{ background: transparent; border: 0; }}
     QLabel#AppTitle {{ font-size: 16px; font-weight: 600; }}
     QLabel#HomeTitle, QLabel#DatasetGalleryTitle {{ font-size: 24px; font-weight: 600; }}

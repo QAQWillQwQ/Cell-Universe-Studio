@@ -9,8 +9,10 @@ from PyQt5 import QtCore, QtGui, QtSvg, QtWidgets, sip
 
 from .._locations import RESOURCE_ROOT
 from . import native_home_glass
+from .home_aurora import paint_aurora
 from .navigation import PAGE_APPEARANCE, paint_page_icon
 from .native_glass import _has_cocoa_window, glass_effects_enabled
+from .visual_shell import BACKGROUND_GIF
 from .visual_style import fancy_effects_enabled, visual_style_controller
 
 PAGES = (
@@ -122,16 +124,20 @@ class _PageButton(QtWidgets.QAbstractButton):
 class LayeredHomeCard(QtWidgets.QWidget):
     def __init__(self, open_page, parent=None):
         super().__init__(parent)
-        self.violet = True
+        self.home_palette = "aurora"
+        self._movie = None
+        self._phase_epoch = time.monotonic()
         self._flow = QtCore.QTimer(self)
         self._flow.setInterval(33)
         self._flow.timeout.connect(self.update)
+        QtWidgets.QApplication.instance().applicationStateChanged.connect(self._sync_wallpaper)
         self.open_page = open_page
         self.setObjectName("LayeredHomeCard")
         self.setAccessibleName("Cell Universe Studio")
         self.setMouseTracking(True)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
         self._native = False
+        self._navigation_inset = 0
         self._retry_native = QtCore.QTimer(self)
         self._retry_native.setSingleShot(True)
         self._retry_native.timeout.connect(self._sync_renderer)
@@ -160,7 +166,17 @@ class LayeredHomeCard(QtWidgets.QWidget):
         return QtCore.QSize(260, 260)
 
     def card_rect(self):
-        return Rect(self.rect())
+        inset = min(self._navigation_inset, max(0, self.height() - 1))
+        return Rect(self.rect()).adjusted(0, inset, 0, 0)
+
+    def set_navigation_inset(self, height):
+        height = max(0, int(height))
+        if self._navigation_inset == height:
+            return
+        self._navigation_inset = height
+        native_home_glass.set_navigation_inset(self, height)
+        self._layout_buttons()
+        self.update()
 
     def _board_point(self, position):
         rect = self.card_rect()
@@ -189,21 +205,51 @@ class LayeredHomeCard(QtWidgets.QWidget):
                 self._native = False
             elif not self._native and glass_effects_enabled():
                 self._native = native_home_glass.install(self, PAGES, self.open_page)
-        self.set_home_palette(self.violet)
+                if self._native:
+                    native_home_glass.set_navigation_inset(self, self._navigation_inset)
+        self.set_home_palette(self.home_palette)
         self.setFocusPolicy(QtCore.Qt.TabFocus if self._native else QtCore.Qt.NoFocus)
         for button in self.buttons:
             button.setVisible(not self._native)
         self.update()
 
-    def set_home_palette(self, violet):
-        self.violet = violet
+    def set_home_palette(self, key):
+        if isinstance(key, bool):
+            key = "violet" if key else "original"
+        if key not in native_home_glass.PALETTE_CODES:
+            key = "aurora"
+        if self.home_palette != key:
+            self._phase_epoch = time.monotonic()
+        self.home_palette = key
         if self._native:
-            native_home_glass.set_palette(self, violet)
-        if violet and not self._native and self.isVisible() and fancy_effects_enabled():
+            native_home_glass.set_palette(self, key)
+        self._sync_wallpaper()
+        self.update()
+
+    def _sync_wallpaper(self, *_):
+        visible = self.isVisible() and not self._native and not self.window().isMinimized()
+        animate = (visible and fancy_effects_enabled() and
+                   QtWidgets.QApplication.applicationState() == QtCore.Qt.ApplicationActive)
+        if self.home_palette in ("aurora", "violet") and animate:
             self._flow.start()
         else:
             self._flow.stop()
-        self.update()
+        if self.home_palette == "cell_gif" and visible and self._movie is None:
+            self._movie = QtGui.QMovie(str(BACKGROUND_GIF), b"gif", self)
+            self._movie.frameChanged.connect(lambda _: self.update())
+            self._movie.jumpToFrame(0)
+        if self._movie is not None:
+            if self.home_palette != "cell_gif" or self._native:
+                self._movie.stop()
+                self._movie.deleteLater()
+                self._movie = None
+            elif animate:
+                if self._movie.state() == QtGui.QMovie.NotRunning:
+                    self._movie.start()
+                else:
+                    self._movie.setPaused(False)
+            elif self._movie.state() != QtGui.QMovie.NotRunning:
+                self._movie.setPaused(True)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -248,6 +294,8 @@ class LayeredHomeCard(QtWidgets.QWidget):
 
     def hideEvent(self, event):
         self._flow.stop()
+        if self._movie is not None and self._movie.state() == QtGui.QMovie.Running:
+            self._movie.setPaused(True)
         self._retry_native.stop()
         if self._native:
             native_home_glass.remove(self)
@@ -263,11 +311,14 @@ class LayeredHomeCard(QtWidgets.QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._layout_buttons()
+
+    def _layout_buttons(self):
         # Reserve distinct accessibility frames along the six exposed top edges.
         rect = self.card_rect()
         for button, fraction in zip(self.buttons, _FRACTIONS):
             width = fraction * rect.width()
-            band = Rect(rect.left() + width * .07, rect.bottom() - width,
+            band = Rect(rect.left() + width * .07, rect.bottom() - fraction * rect.height(),
                         width * .9, rect.height() * .104)
             button.setGeometry(band.toAlignedRect())
 
@@ -364,12 +415,40 @@ class LayeredHomeCard(QtWidgets.QWidget):
             return
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
+        self._paint_wallpaper(p)
         rect = self.card_rect()
         p.translate(rect.topLeft())
         p.scale(rect.width() / _BOARD, rect.height() / _BOARD)
-        p.setClipPath(self._border)
-        if self.violet:
-            phase = time.monotonic() * math.tau / 24 if self._flow.isActive() else 0
+        p.setClipRect(Rect(0, 0, _BOARD, _BOARD))
+        for i, offset, clip in self._visible_bands(self._amount):
+            p.save()
+            p.translate(offset)
+            p.setClipPath(clip, QtCore.Qt.IntersectClip)
+            self._paint_plate(p, i, _FRACTIONS[i] * _BOARD)
+            p.restore()
+        self._paint_title(p)
+        p.end()
+
+    def _paint_wallpaper(self, p):
+        rect = Rect(self.rect())
+        seconds = time.monotonic() - self._phase_epoch if self._flow.isActive() else 0
+        if self.home_palette == "aurora":
+            paint_aurora(p, rect, seconds)
+            return
+        if self.home_palette == "cell_gif":
+            p.fillRect(rect, QtGui.QColor("#0a0520"))
+            frame = self._movie.currentPixmap() if self._movie is not None else QtGui.QPixmap()
+            if not frame.isNull():
+                crop = rect.size().scaled(QtCore.QSizeF(frame.size()), QtCore.Qt.KeepAspectRatio)
+                source = Rect(Point(), crop)
+                source.moveCenter(Rect(frame.rect()).center())
+                p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+                p.drawPixmap(rect, frame, source)
+            return
+        p.save()
+        p.scale(self.width() / _BOARD, self.height() / _BOARD)
+        if self.home_palette == "violet":
+            phase = seconds * math.tau / 24
             field = QtGui.QRadialGradient(600*(.76+.19*math.cos(phase)), 600*(.57+.29*math.sin(phase)), 630)
             stops = enumerate(("#7de052", "#1f9452", "#264f42", "#401766", "#1f0a3b"))
             stops = [(i/4, color) for i, color in stops]
@@ -378,59 +457,72 @@ class LayeredHomeCard(QtWidgets.QWidget):
             stops = [(0., "#ff89cc"), (.30, "#9cb8ec"), (.60, "#00ffee"), (1., "#62c2fe")]
         for stop, color in stops:
             field.setColorAt(stop, QtGui.QColor(color))
-        p.fillPath(self._border, field)
-        for i, fraction in enumerate(_FRACTIONS):
-            offset = self._offset(i)
-            if offset.y() >= _BOARD:
-                continue
-            p.save()
-            p.translate(offset)
-            self._paint_plate(p, i, fraction * _BOARD)
-            p.restore()
-        self._paint_title(p)
-        p.end()
+        p.fillRect(Rect(0, 0, _BOARD, _BOARD), field)
+        p.restore()
+
+    def _visible_bands(self, amount):
+        # Use the current staggered positions. Otherwise the outer highlight
+        # would shine through every transparent plate in front of it.
+        if getattr(self, "_band_amount", None) != amount:
+            covered = QtGui.QPainterPath()
+            bands = []
+            for index in reversed(range(len(PAGES))):
+                offset = self._offset(index)
+                if offset.y() < _BOARD:
+                    path = self._paths[index].translated(offset)
+                    band = path.subtracted(covered) if not covered.isEmpty() else path
+                    bands.append((index, offset, band.translated(-offset)))
+                    covered = covered.united(path)
+            self._band_amount = amount
+            self._bands = tuple(reversed(bands))
+        return self._bands
 
     def _paint_plate(self, p, index, side):
         key, name = PAGES[index]
         path = self._paths[index]
         pressed = self._pressed == key and self._hot == index
-        p.fillPath(path.translated(-2, 4), QtGui.QColor(23, 60, 85, 30))
-        p.fillPath(path, QtGui.QColor(241, 255, 255, 112))
+        color = QtGui.QColor(PAGE_APPEARANCE[key][1])
         tint = self._tints[index]
         if tint:
-            color = QtGui.QColor(PAGE_APPEARANCE[key][1])
             sheen = QtGui.QRadialGradient(.30 * side, 1.07 * side, 1.25 * side)
-            sheen.setColorAt(0., color.lighter(157))
+            sheen.setColorAt(0., color.lighter(110))
             sheen.setColorAt(.60, color)
             sheen.setColorAt(1., color.darker(135))
-            p.setOpacity(tint)
+            p.setOpacity(tint * .24)
             p.fillPath(path, sheen)
             p.setOpacity(1.)
-        p.strokePath(path, QtGui.QPen(QtGui.QColor(255, 255, 255, 235), 3. if pressed else 1.8))
+        p.strokePath(path, QtGui.QPen(QtGui.QColor(222, 246, 255, 86), 2.3 if pressed else 1.6))
         if pressed:
             p.fillPath(path, QtGui.QColor(10, 39, 53, 40))
         if self._keyboard == index:
             p.strokePath(path, QtGui.QPen(QtGui.QColor("#204860"), 2., QtCore.Qt.DashLine))
+        p.setClipPath(path, QtCore.Qt.IntersectClip)
         sx, sy = p.transform().m11(), p.transform().m22()
         unit = min(sx, sy)
         p.scale(unit/sx, unit/sy)
         side *= sx/unit
         font = QtGui.QFont(self.font())
-        font.setPixelSize(17)
+        font.setPixelSize(23)
         font.setWeight(QtGui.QFont.DemiBold)
-        p.setFont(font)
-        ink = QtGui.QColor("#17354d")
-        p.setPen(ink)
-        icon = 21
-        edge = min(30, side * .08)
-        label = Rect(edge, 5, side - edge * 2 - icon - 8, 42)
-        p.drawText(label, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, name)
+        icon = 30
+        edge = min(side * .10, 16)
+        available = max(1., side - 2 * edge - icon - 8)
+        metrics = QtGui.QFontMetricsF(font)
+        if metrics.horizontalAdvance(name) > available:
+            font.setPixelSize(max(8, int(font.pixelSize() * available / metrics.horizontalAdvance(name))))
+            metrics = QtGui.QFontMetricsF(font)
+        label = QtGui.QPainterPath()
+        label.addText(edge, 26 + (metrics.ascent() - metrics.descent()) / 2, font, name)
+        surround = QtGui.QColor(8, 16, 28, 210)
+        p.strokePath(label, QtGui.QPen(surround, 2.5, join=QtCore.Qt.RoundJoin))
+        p.fillPath(label, color)
         p.save()
         p.translate(side - edge - icon, 26 - icon / 2)
         p.scale(icon / 18, icon / 18)
-        p.setPen(QtGui.QPen(ink, 1.8, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
         p.setBrush(QtCore.Qt.NoBrush)
-        paint_page_icon(p, key)
+        for ink, width in ((surround, 3.4), (color, 1.8)):
+            p.setPen(QtGui.QPen(ink, width, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
+            paint_page_icon(p, key)
         p.restore()
 
     def _paint_title(self, p):

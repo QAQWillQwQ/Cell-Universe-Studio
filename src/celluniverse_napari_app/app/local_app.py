@@ -9,14 +9,13 @@ from pathlib import Path
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..runtime.file_dialog_history import choose_directory, choose_open_file, choose_save_file
-from ..ui.navigation import GlassNavButton
+from ..ui.navigation import FloatingNavigationBar, GlassNavButton
 from ..ui.loading_indicators import LoadingIndicator, OrbProgressDialog
 from ..ui.appearance_combo import AppearanceComboBox
 from ..ui.native_glass import (
     apply_macos_vibrancy,
     remove_macos_vibrancy,
     set_native_glass_state,
-    synchronize_macos_vibrancy,
     system_uses_dark_appearance,
 )
 from ..runtime.output_storage import (
@@ -46,6 +45,13 @@ from ..ui.visual_shell import PageGlassController, SharedWorkspaceSurface
 PROJECT_ROOT = paths.project_root()
 NEXT_WORKSPACE_NUMBER_KEY = "multi_window/next_workspace_number"
 HOME_LAYOUT_SETTING = "appearance/home_layout"
+HOME_PALETTE_SETTING = "appearance/home_palette"
+HOME_THEMES = {
+    "aurora": "Aurora",
+    "violet": "Deep purple & green",
+    "original": "Original aqua",
+    "cell_gif": "Cell data (GIF)",
+}
 # Keep the experimental implementation, but neither navigation nor old page
 # callbacks may initialize Chromium in the scientific editor process.
 ARCHIVED_PAGE_KEYS = frozenset({"webgl_tracks"})
@@ -92,7 +98,8 @@ class HomePage(QtWidgets.QWidget):
         self._views = QtWidgets.QStackedLayout(self)
         self._views.setContentsMargins(0, 0, 0, 0)
         self.layered_card = None
-        self.home_palette = self.settings.value("appearance/home_palette", "violet")
+        saved_theme = self.settings.value(HOME_PALETTE_SETTING, "aurora", type=str)
+        self.home_palette = saved_theme if saved_theme in HOME_THEMES else "aurora"
         scroll = QtWidgets.QScrollArea()
         scroll.setObjectName("HomeScrollArea")
         scroll.setWidgetResizable(True)
@@ -116,6 +123,12 @@ class HomePage(QtWidgets.QWidget):
     def _update_backdrop(self):
         self.setProperty("animatedBackdropEnabled", self._views.currentWidget() is self._storage_scroll)
         self.backdropChanged.emit()
+
+    @property
+    def navigation_overlay_content(self):
+        if self._views.currentWidget() is self.layered_card:
+            return self.layered_card
+        return None
 
     def _build_classic_header(self) -> QtWidgets.QWidget:
         header = QtWidgets.QWidget()
@@ -180,7 +193,7 @@ class HomePage(QtWidgets.QWidget):
             from ..ui.layered_home import LayeredHomeCard
 
             self.layered_card = LayeredHomeCard(self._open_page)
-            self.layered_card.set_home_palette(self.home_palette != "original")
+            self.layered_card.set_home_palette(self.home_palette)
             self._views.addWidget(self.layered_card)
         self._views.setCurrentWidget(self.layered_card)
 
@@ -213,9 +226,9 @@ class HomePage(QtWidgets.QWidget):
             action.setChecked(choice == self.home_layout)
         group.triggered.connect(lambda action: self.set_home_layout(action.data()))
 
-        colors = settings_menu.addMenu("Home colors")
+        colors = settings_menu.addMenu("Home theme")
         palettes = QtWidgets.QActionGroup(colors)
-        for key, name in (("violet", "Deep purple & green"), ("original", "Original aqua")):
+        for key, name in HOME_THEMES.items():
             action = colors.addAction(name.replace("&", "&&"))
             action.setCheckable(True)
             action.setData(key)
@@ -225,10 +238,10 @@ class HomePage(QtWidgets.QWidget):
 
     def set_home_palette(self, key):
         self.home_palette = key
-        self.settings.setValue("appearance/home_palette", key)
+        self.settings.setValue(HOME_PALETTE_SETTING, key)
         self.settings.sync()
         if self.layered_card is not None:
-            self.layered_card.set_home_palette(key == "violet")
+            self.layered_card.set_home_palette(key)
 
     def _storage_panel(self) -> QtWidgets.QWidget:
         panel = QtWidgets.QFrame()
@@ -779,7 +792,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         # pays the full widget construction cost.
         self._add_page("initializer", self._build_initializer_panel())
         progress(85, "Applying your appearance")
-        self.workspace_surface = SharedWorkspaceSurface(self.pages)
+        self.workspace_surface = SharedWorkspaceSurface(self.pages, navigation=self.appearance_toolbar)
         self.setCentralWidget(self.workspace_surface)
         self._appearance_poll_timer = QtCore.QTimer(self)
         self._appearance_poll_timer.setInterval(750)
@@ -1030,6 +1043,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             page.refresh_storage(force=False)
         for button_key, button in getattr(self, "nav_buttons", {}).items():
             button.setChecked(button_key == key)
+        self._fit_top_navigation(self.appearance_toolbar.width())
         return page
 
     def _synchronize_page_glass_after_show(self, page: QtWidgets.QWidget) -> None:
@@ -1252,19 +1266,19 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             return
         theme_is_dark = self._effective_theme_name != "light"
         if theme_is_dark:
-            tint = (0.12, 0.10, 0.18, 0.14)
+            tint = (0.12, 0.10, 0.18, 0.10)
         else:
-            tint = (0.94, 0.97, 1.00, 0.54)
+            tint = (0.94, 0.97, 1.00, 0.16)
         self._top_native_glass_result = apply_macos_vibrancy(
             toolbar,
-            corner_radius=0.0,
+            corner_radius=18.0,
             tint_red=tint[0],
             tint_green=tint[1],
             tint_blue=tint[2],
             tint_alpha=tint[3],
             dark_theme=theme_is_dark,
             clear_style=True,
-            behind_window=True,
+            behind_window=False,
         )
         set_native_glass_state(toolbar, self._top_native_glass_result)
 
@@ -1501,16 +1515,15 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             dialog.deleteLater()
 
     def _build_appearance_bar(self) -> None:
-        toolbar = QtWidgets.QToolBar("Appearance")
+        toolbar = FloatingNavigationBar("Appearance", self)
         toolbar.setObjectName("AppearanceBar")
         toolbar.setMovable(False)
         toolbar.setFloatable(False)
         toolbar.setAttribute(QtCore.Qt.WA_NativeWindow, True)
+        toolbar.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         toolbar.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
         toolbar.setAutoFillBackground(False)
-        # 38 was six pixels under what the bar actually needs, so the tab row
-        # sat right on the bottom border and read as clipped by the page below.
-        toolbar.setFixedHeight(max(46, toolbar.sizeHint().height() + 4))
+        toolbar.setFixedHeight(46)
         self.appearance_toolbar = toolbar
 
         title = GlassTitleLabel("Cell Universe Studio")
@@ -1544,19 +1557,19 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
         navigation_area = QtWidgets.QWidget()
         navigation_area.setObjectName("NavigationArea")
+        self._navigation_area = navigation_area
         navigation_layout = QtWidgets.QHBoxLayout(navigation_area)
         navigation_layout.setContentsMargins(0, 0, 0, 0)
         navigation_layout.setSpacing(16)
         navigation_layout.addWidget(title)
         navigation_layout.addWidget(nav_buttons)
 
-        spacer = QtWidgets.QWidget()
-        spacer.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
-
         appearance_label = QtWidgets.QLabel("Appearance")
         appearance_label.setObjectName("MutedLabel")
+        self._appearance_label = appearance_label
 
         self.theme_combo = AppearanceComboBox()
+        self.theme_combo.setAccessibleName("Appearance")
         self.theme_combo.setMinimumWidth(82)
         self.theme_combo.setMaximumWidth(90)
         self.theme_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
@@ -1593,37 +1606,44 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         appearance_layout.addWidget(appearance_label)
         appearance_layout.addWidget(self.theme_combo)
 
-        # Keep one toolbar action: otherwise QToolBar caches the full label
-        # width and moves Appearance into its overflow menu after a resize.
         bar_contents = QtWidgets.QWidget()
         bar_contents.setObjectName("NavigationBarContents")
-        bar_contents.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         bar_layout = QtWidgets.QHBoxLayout(bar_contents)
         bar_layout.setContentsMargins(0, 0, 0, 0)
         bar_layout.setSpacing(0)
         bar_layout.addWidget(navigation_area)
-        bar_layout.addWidget(spacer, 1)
+        bar_layout.addStretch(1)
         bar_layout.addWidget(appearance_area)
-        toolbar.addWidget(bar_contents)
-        self.addToolBar(QtCore.Qt.TopToolBarArea, toolbar)
+        self._navigation_row = bar_layout
+        toolbar.set_content_widget(bar_contents)
+        toolbar.widthChanged.connect(self._fit_top_navigation)
 
-    def resizeEvent(self, event):
-        # Preserve all six page buttons and theme controls on laptop screens.
-        # Only the redundant app title disappears; features stay available.
-        if hasattr(self, "_navigation_title"):
-            self._navigation_title.setVisible(self.width() >= 1480)
-        for button in getattr(self, "nav_buttons", {}).values():
-            button.set_compact(self.width() < 1340)
-        toolbar = getattr(self, "appearance_toolbar", None)
-        if toolbar is not None:
-            toolbar.layout().invalidate()
-            toolbar.layout().activate()
-        super().resizeEvent(event)
-        if getattr(self, "_top_native_glass_result", 0) in (1, 2):
-            if not synchronize_macos_vibrancy(self.appearance_toolbar):
-                self._top_native_glass_result = 0
-                set_native_glass_state(self.appearance_toolbar, 0)
-                self._schedule_top_navigation_glass()
+    def _fit_top_navigation(self, width):
+        buttons = self.nav_buttons.values()
+        button_gaps = (len(buttons) - 1) * 8
+        full = button_gaps + sum(button.width_for_label(button.text()) for button in buttons)
+        icons = button_gaps + sum(button.width_for_label("") for button in buttons)
+        selected = icons + sum(button.width_for_label(button.text()) - button.width_for_label("")
+                               for button in buttons if button.isChecked())
+        # Leave room for the toolbar frame, end padding, and the gap between groups.
+        available = width - 32
+        selectors = self.theme_combo.sizeHint().expandedTo(self.theme_combo.minimumSize()).width()
+        selectors += self.visual_style_combo.sizeHint().expandedTo(self.visual_style_combo.minimumSize()).width() + 6
+        with_caption = selectors + self._appearance_label.sizeHint().width() + 6
+        stacked = icons + selectors > available
+        caption = stacked or selected + with_caption <= available
+        nav_width = available if stacked else available - (with_caption if caption else selectors)
+        self._appearance_label.setVisible(caption)
+        title_width = self._navigation_title.sizeHint().width() + 16
+        show_title = full + title_width <= nav_width
+        self._navigation_title.setVisible(show_title)
+        for button in buttons:
+            button.set_compact(full > nav_width, show_selected=selected <= nav_width)
+        self._navigation_area.setFixedWidth(button_gaps + sum(button.width() for button in buttons)
+                                            + (title_width if show_title else 0))
+        direction = QtWidgets.QBoxLayout.TopToBottom if stacked else QtWidgets.QBoxLayout.LeftToRight
+        self._navigation_row.setDirection(direction)
+        self.appearance_toolbar.setFixedHeight(80 if stacked else 46)
 
     def _visual_style_changed(self, *_args) -> None:
         style = normalize_visual_style(self.visual_style_combo.currentData())

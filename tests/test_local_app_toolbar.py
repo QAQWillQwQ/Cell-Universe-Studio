@@ -356,14 +356,14 @@ class ToolbarHeightTests(unittest.TestCase):
         try:
             toolbar = window.appearance_toolbar
             button = window.nav_buttons["initializer"]
-            top = button.mapTo(window, QtCore.QPoint(0, 0)).y()
+            top = button.mapTo(toolbar, QtCore.QPoint(0, 0)).y()
             self.assertGreaterEqual(
                 toolbar.height(),
                 46,
                 "the tab row needs the taller bar to clear the bottom border",
             )
             self.assertGreaterEqual(
-                toolbar.geometry().bottom() - (top + button.height()),
+                toolbar.rect().bottom() - (top + button.height()),
                 4,
                 "tabs are sitting on the bottom border again",
             )
@@ -371,7 +371,7 @@ class ToolbarHeightTests(unittest.TestCase):
             window.close()
             window.deleteLater()
 
-    def test_toolbar_and_page_area_do_not_overlap(self) -> None:
+    def test_navigation_floats_over_layered_home_and_clears_classic_controls(self) -> None:
         from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
 
         window = CellUniverseLocalApp()
@@ -379,9 +379,43 @@ class ToolbarHeightTests(unittest.TestCase):
         window.show()
         self.app.processEvents()
         try:
-            toolbar = window.appearance_toolbar.geometry()
-            central = window.centralWidget().geometry()
-            self.assertLess(toolbar.bottom(), central.top())
+            toolbar = window.appearance_toolbar
+            surface = window.centralWidget()
+            home = window.open_page("home")
+            home._apply_home_layout("layered")
+            self.assertIs(toolbar.parentWidget(), surface)
+            self.assertEqual(window.pages.geometry(), surface.rect())
+            self.assertGreater(toolbar.y(), 0)
+            self.assertGreater(toolbar.x(), 0)
+            self.assertGreater(home.layered_card._navigation_inset, toolbar.geometry().bottom())
+            for width in (1680, 1024, 590, 406):
+                window.resize(width, 750)
+                self.app.processEvents()
+                controls = [*window.nav_buttons.values(), window.theme_combo, window.visual_style_combo]
+                for control in controls:
+                    center = control.mapTo(surface, control.rect().center())
+                    self.assertTrue(toolbar.geometry().contains(center), (width, control.objectName()))
+                    self.assertIs(surface.childAt(center), control)
+            home._apply_home_layout("classic")
+            self.assertGreater(window.pages.y(), toolbar.geometry().bottom())
+            toolbar.hide()
+            self.assertEqual(window.pages.geometry(), surface.rect())
+            toolbar.show()
+            self.assertGreater(window.pages.y(), toolbar.geometry().bottom())
+
+            window.resize(1200, 800)
+            editor = window.open_page("initializer")
+            self.app.processEvents()
+            self.assertEqual(window.pages.geometry(), surface.rect())
+            self.assertLess(editor.viewer_host.mapTo(surface, QtCore.QPoint()).y(), toolbar.geometry().bottom())
+            for widget in (editor.control_panel, editor.control_panel_toggle_button):
+                self.assertGreater(widget.mapTo(surface, QtCore.QPoint()).y(), toolbar.geometry().bottom())
+            editor.set_workspace_fullscreen(True)
+            self.assertTrue(toolbar.isHidden())
+            self.assertEqual(editor._navigation_inset, 0)
+            editor.set_workspace_fullscreen(False)
+            self.assertFalse(toolbar.isHidden())
+            self.assertGreater(editor._navigation_inset, toolbar.geometry().bottom())
         finally:
             window.close()
             window.deleteLater()

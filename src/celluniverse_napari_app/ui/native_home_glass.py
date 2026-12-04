@@ -15,6 +15,7 @@ from .navigation import PAGE_APPEARANCE
 
 _OPEN_PAGE = ctypes.CFUNCTYPE(None, ctypes.c_int32)
 _GLYPHS = RESOURCE_ROOT / "startup_floating" / "glyphs.js"
+PALETTE_CODES = {"original": 0, "violet": 1, "aurora": 2, "cell_gif": 3}
 
 
 def _library_path():
@@ -32,6 +33,8 @@ def _library(path):
     lib.CGSInstallHomeGlass.restype = ctypes.c_int32
     lib.CGSHomePalette.argtypes = [ctypes.c_void_p, ctypes.c_int32]
     lib.CGSHomePalette.restype = None
+    lib.CGSHomeSetNavigationInset.argtypes = [ctypes.c_void_p, ctypes.c_double]
+    lib.CGSHomeSetNavigationInset.restype = None
     lib.CGSHomeFocus.argtypes = [ctypes.c_void_p, ctypes.c_int32]
     lib.CGSHomeFocus.restype = None
     lib.CGSHomeFocusIndex.argtypes = [ctypes.c_void_p]
@@ -79,6 +82,12 @@ def set_focus_index(widget, index):
         binding[0].CGSHomeFocus(binding[1], int(index))
 
 
+def set_navigation_inset(widget, height):
+    binding = getattr(widget, "_home_glass", None)
+    if binding is not None:
+        binding[0].CGSHomeSetNavigationInset(binding[1], height)
+
+
 def focus_index(widget):
     """Read the same focus ring that is currently drawn by the native view."""
     binding = getattr(widget, "_home_glass", None)
@@ -95,7 +104,7 @@ def remove(widget):
         binding[0].CGSRemoveHomeGlass(binding[1])
         widget._home_glass = None
 
-def set_palette(widget, violet):
+def set_palette(widget, key):
     binding = getattr(widget, "_home_glass", None)
     if binding is not None:
-        binding[0].CGSHomePalette(binding[1], int(violet))
+        binding[0].CGSHomePalette(binding[1], PALETTE_CODES[key])

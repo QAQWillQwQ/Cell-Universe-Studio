@@ -3038,6 +3038,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
     def test_viewer_action_buttons_are_embedded_in_the_viewer_corner(self) -> None:
         self.editor.resize(1200, 700)
+        self.editor.set_navigation_inset(60)
         self.editor.show()
         self.app.processEvents()
 
@@ -3057,13 +3058,13 @@ class InitializerLayoutControlTests(unittest.TestCase):
             self.assertTrue(button.icon().isNull())
             self.assertTrue(button.isVisible())
             self.assertGreaterEqual(button.x(), 0)
-            self.assertGreaterEqual(button.y(), 0)
+            self.assertGreaterEqual(button.y(), 60)
             self.assertLessEqual(button.geometry().right(), host.width())
             self.assertLessEqual(button.geometry().bottom(), host.height())
 
         self.assertFalse(camera_button.isChecked())
-        self.assertEqual(camera_button.toolTip(), "Force 3D rotate mode")
-        self.assertEqual(camera_button.accessibleName(), "Force 3D rotate mode")
+        self.assertEqual(camera_button.toolTip(), "Rotate view (drag empty space); click a cell or axis tip to edit")
+        self.assertEqual(camera_button.accessibleName(), camera_button.toolTip())
         self.assertFalse(tools_button.isChecked())
         self.assertEqual(tools_button.toolTip(), "Show napari tools")
         self.assertEqual(tools_button.accessibleName(), "Show napari tools")

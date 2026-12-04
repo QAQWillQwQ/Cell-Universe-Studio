@@ -4800,6 +4800,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._auto_completion_detail = ""
         self._auto_process_description = "Cell Lumen"
         self._control_panel_visible = False
+        self._navigation_inset = 0
         self._workspace_fullscreen = False
         self._control_panel_visible_before_fullscreen = True
         self._window_was_fullscreen = False
@@ -6777,12 +6778,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
             section.set_expanded(expand)
         self._sync_sections_toggle_button()
 
+    @property
+    def navigation_overlay_content(self):
+        return self
+
+    def set_navigation_inset(self, height: int) -> None:
+        """Let the 3D scene fill the page beneath the floating page switcher."""
+        height = max(0, int(height))
+        if self._navigation_inset == height:
+            return
+        self._navigation_inset = height
+        self.viewer_host.set_top_overlay_inset(height)
+        self.workspace_empty_page.layout().setContentsMargins(28, 28 + height, 28, 28)
+        self._position_control_panel_toggle()
+
     def _position_control_panel_toggle(self) -> None:
         if not hasattr(self, "control_panel_toggle_button"):
             return
         if self.control_panel.parent() is self:
             panel_width = min(540, max(460, round(self.width() * .30)))
-            self.control_panel.setGeometry(0, 0, panel_width, self.height())
+            self.control_panel.setGeometry(0, self._navigation_inset, panel_width,
+                                           max(0, self.height() - self._navigation_inset))
             if self._control_panel_visible:
                 self.control_panel.raise_()
             if hasattr(self, "viewer_host"):
@@ -6791,12 +6807,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         margin = 6
         if self._control_panel_visible:
             x = max(margin, self.control_panel.geometry().right() - button.width() - margin + 1)
-            y = margin
+            y = self._navigation_inset + margin
         else:
             x = margin
             if hasattr(self, "viewer_host"):
                 viewer_top = self.viewer_host.mapTo(self, QtCore.QPoint(0, 0)).y()
-                y = max(margin, viewer_top + 10)
+                y = max(margin, viewer_top + 10) + self._navigation_inset
             else:
                 y = margin
         button.move(x, y)
