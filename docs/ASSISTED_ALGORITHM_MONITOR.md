@@ -14,14 +14,16 @@ uncertainty checks and continues to the next frame. A link between identities
 with incompatible human-confirmed categories still requires review. A worker
 failure stops the run and leaves the saved checkpoints available.
 
-The workspace has four areas: collapsible tools on the left, the original
-lineage tree and two synchronized 3D views side by side, and live progress
-below. Use **Lineage**, **3D sync** and **Live algorithm** above the workspace
+The workspace has collapsible tools on the left, a lineage tree and a CSV drop
+area side by side, and live progress below. Drop a saved lineage CSV onto
+**3D sync** to see the file, loading step and elapsed time in a separate window.
+Choose **Open 3D views in full screen** to load the two synchronized editors.
+Use **Lineage**, **3D sync** and **Live algorithm** above the workspace
 to collapse and restore each panel independently. In **Live run log**, choose
 **Full screen** to follow session and frame worker output. Press Esc to
 return. The disk logs retain the full transcript. The right workspace scrolls vertically, so the views and timing
-details do not have to fit into one screen. View controls use the existing editor and shared data. The canvas
-extends under the glass tools; expanding 3D hides the tree and progress area.
+details do not have to fit into one screen. The full screen view uses the
+existing editor controls and shared data.
 Red outlines identify
 objects associated with the review. A missing object's last known location is
 shown as a red cross, explicitly distinguished from a current detection. The

@@ -85,10 +85,13 @@ def test_question_labels_pending_picks_then_link_and_undo_keep_order(review):
 
     press(window.link_button, QtCore.Qt.Key_L)
     assert window.selected_objects() == []
-    mother_id = window.review_cells[0][0].source_node_id
-    assert {cell.source_parent_id for cell in window.review_cells[1]} == {mother_id}
-    press(window.panes[0].viewer_widget, QtCore.Qt.Key_Z, QtCore.Qt.ControlModifier)
+    # Abnormal objects link observations across frames in their own graph.
+    source_id = window.review_cells[0][0].abnormal_observation_id
+    assert source_id
+    assert all(cell.abnormal_sources == (source_id,) for cell in window.review_cells[1])
     assert all(not cell.source_parent_id for cell in window.review_cells[1])
+    press(window.panes[0].viewer_widget, QtCore.Qt.Key_Z, QtCore.Qt.ControlModifier)
+    assert all(not cell.abnormal_sources for cell in window.review_cells[1])
     assert all("Abnormal Spheroid" in window.review_cells[f][i].cell_labels for f, i in picks)
     press(window.link_button, QtCore.Qt.Key_Z, QtCore.Qt.MetaModifier)
     assert all("Abnormal Spheroid" not in window.review_cells[f][i].cell_labels for f, i in picks)

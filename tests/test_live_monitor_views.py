@@ -140,23 +140,137 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         with patch("celluniverse_napari_app.runtime.assisted_run_controller.default_output_root",
                    return_value=self.root), patch("celluniverse_napari_app.runtime.assisted_run_controller._require_external"), \
              patch.object(editor, 'prepare_gallery_result_csv', side_effect=record_parser):
-            self.bridge.set_snapshot(self.csv, self.input, 2)
-            self.wait_for(lambda: loaded == [2])
-        self.assertEqual(len(parser_threads), 1)
+            with patch("celluniverse_napari_app.core.io.load_tif") as read_volume:
+                self.bridge.set_snapshot(self.csv, self.input, 2)
+                self.wait_for(lambda: loaded == [2])
+                self.assertIsInstance(self.bridge.tree, LineageTreeWindow)
+                self.assertIsNone(self.bridge.builder)
+                self.assertIsNone(self.bridge.sync)
+                read_volume.assert_not_called()
+            self.bridge.open_sync()
+            self.wait_for(lambda: self.bridge.sync is not None)
+        self.assertEqual(len(parser_threads), 2)
         self.assertNotEqual(parser_threads[0], threading.get_ident())
         tree, sync = self.bridge.tree, self.bridge.sync
         self.assertTrue(any("lineage" in message.lower() for message in stages))
         self.assertTrue(any("3D renderer" in message for message in stages))
         self.bridge.set_snapshot(self.csv, self.input, 1)
-        self.assertEqual(loaded, [2, 1])
+        self.assertEqual(loaded, [2, 2, 1])
         self.assertIs(self.bridge.tree, tree)
         self.assertIs(self.bridge.sync, sync)
         self.assertEqual([pane.frame_index for pane in sync.panes], [0, None])
         self.assertEqual(self.bridge.builder.current_volume_index, 0)
 
+    def test_close_during_volume_read_keeps_only_lineage_and_does_not_reopen(self):
+        from celluniverse_napari_app.core import io
+        entered, release = threading.Event(), threading.Event()
+        original = io.load_tif
+
+        def load_volume(path):
+            entered.set()
+            release.wait(5)
+            return original(path)
+
+        self.bridge.set_snapshot(self.csv, self.input, 2)
+        self.wait_for(lambda: self.bridge.tree is not None)
+        with patch.object(io, "load_tif", side_effect=load_volume):
+            self.bridge.open_sync()
+            self.wait_for(entered.is_set)
+            self.bridge.close_sync()
+            release.set()
+            self.wait_for(lambda: not self.bridge._tasks)
+        self.assertFalse(self.bridge.sync_is_open())
+        self.assertIsNone(self.bridge.builder)
+        self.assertIsNone(self.bridge.sync)
+        self.assertIsInstance(self.bridge.tree, LineageTreeWindow)
+
+    def test_live_accepted_frames_refresh_both_existing_editors_and_latest_data(self):
+        from celluniverse_napari_app.core import io
+        for frame in (1, 2, 3):
+            tifffile.imwrite(self.input / f"t{frame:03}.tif", np.full((8, 12, 14), frame, dtype=np.uint8))
+        self.bridge.open_sync()
+        self.bridge.set_snapshot(self.csv, self.input, 2)
+        self.wait_for(lambda: self.bridge.sync and all(p.image is not None for p in self.bridge.sync.panes))
+        previous = self.bridge.sync
+        editors = [p.editor for p in previous.panes]
+        next_csv = self.root / "next.csv"
+        next_csv.write_text(self.csv.read_text().replace("t002.tif,A,6", "t002.tif,A,7")
+                            + "t003.tif,C,10,4,2,2,2,1,C,A\n")
+        with patch.object(io, "load_tif", side_effect=AssertionError("Reread the first TIFF")), \
+             patch.object(previous, "close", wraps=previous.close) as close:
+            self.bridge.set_snapshot(next_csv, self.input, 3)
+            self.wait_for(lambda: self.bridge._frame == 3)
+            close.assert_not_called()
+        self.assertIs(previous, self.bridge.sync)
+        self.assertEqual(editors, [pane.editor for pane in previous.panes])
+        self.assertEqual([pane.frame_index for pane in previous.panes], [1, 2])
+        self.assertEqual([int(pane.image.data[0, 0, 0]) for pane in previous.panes], [2, 3])
+        self.assertEqual(previous.panes[0].editor.cells[0].x, 7)
+        self.assertEqual([cell.name for cell in previous.panes[1].editor.cells], ["C"])
+        self.assertEqual(previous.frame_numbers, [1, 2, 3])
+        self.assertEqual(previous.timeline.range_text(), "2–3")
+        self.assertEqual(len(self.bridge.tree.cards), 5)
+        self.assertIsNone(self.bridge._draft)
+
+    def test_unreadable_new_frame_keeps_previous_range_and_does_not_report_ready(self):
+        ready = []
+        self.bridge.loaded.connect(ready.append)
+        self.bridge.open_sync()
+        self.bridge.set_snapshot(self.csv, self.input, 2)
+        self.wait_for(lambda: ready == [2])
+        before = self.bridge.sync
+        bad = self.input / "t003.tif"
+        tifffile.imwrite(bad, np.ones((3, 4, 5), dtype=np.uint8))
+        self.bridge.set_snapshot(self.csv, self.input, 3)
+        deadline = time.monotonic() + 5
+        while not self.errors and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(.001)
+        self.assertIn("same shape", self.errors.pop())
+        self.assertEqual(ready, [2])
+        self.assertEqual(before.frame_numbers, [1, 2])
+        self.assertEqual(len(before.store.paths), 2)
+        tifffile.imwrite(bad, np.full((8, 12, 14), 3, dtype=np.uint8))
+        self.bridge.set_snapshot(self.csv, self.input, 3)
+        self.wait_for(lambda: ready == [2, 3])
+        self.assertIs(before, self.bridge.sync)
+        self.assertEqual(int(before.panes[1].image.data[0, 0, 0]), 3)
+
+    def test_tree_record_opens_fullscreen_and_focuses_after_loading(self):
+        self.bridge.set_snapshot(self.csv, self.input, 2, self.request)
+        self.wait_for(lambda: self.bridge.tree is not None)
+        self.assertIsNone(self.bridge.sync)
+        with patch.object(SynchronizedReviewWindow, "show_lineage_record", autospec=True) as focus:
+            self.bridge.lineage_source.show_lineage_record(1, 0)
+            self.wait_for(lambda: focus.called)
+            focus.assert_called_once_with(self.bridge.sync, 1, 0)
+        self.assertTrue(self.bridge.sync_is_open())
+
+    def test_collapsed_tree_defers_scene_until_expanded(self):
+        loaded = []
+        self.bridge.loaded.connect(loaded.append)
+        self.bridge.set_tree_visible(False)
+        self.bridge.set_snapshot(self.csv, self.input, 1)
+        self.wait_for(lambda: loaded == [1])
+        self.assertIsNone(self.bridge.tree)
+        self.bridge.set_snapshot(self.csv, self.input, 2)
+        self.wait_for(lambda: loaded == [1, 2])
+        self.assertIsNone(self.bridge.tree)
+        self.bridge.set_tree_visible(True)
+        tree = self.bridge.tree
+        self.assertEqual(len(tree.cards), 4)
+        with patch.object(tree, "refresh_from_model", wraps=tree.refresh_from_model) as refresh:
+            self.bridge.set_tree_visible(False)
+            self.bridge.set_snapshot(self.csv, self.input, 2, self.request)
+            self.wait_for(lambda: len(loaded) == 3)
+            refresh.assert_not_called()
+            self.bridge.set_tree_visible(True)
+            refresh.assert_called_once()
+
     def test_real_original_views_readonly_review_save_and_resume(self):
         loaded = []
         self.bridge.loaded.connect(loaded.append)
+        self.bridge.open_sync()
         self.bridge.set_snapshot(self.csv, self.input, 2, self.request)
         self.wait_for(lambda: loaded == [2])
         self.assertIsInstance(self.bridge.tree, LineageTreeWindow)
@@ -185,7 +299,7 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertEqual(builder._sequence_editable_cells_by_index[0][0].x, before)
         pane._select_existing_cell(1)
         self.assertIs(self.bridge._bound_editor, pane)
-        self.assertIs(pane.control_panel.parent(), self.bridge.controls_widget)
+        self.assertIs(pane.control_panel.parent(), self.bridge._detail_controls)
         pane.x_spin.setValue(10)
         self.assertEqual(pane.cells[1].x, 10)
         self.assertEqual(pane.cells[0].x, before)
@@ -213,14 +327,10 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
             self.assertTrue(self.bridge.prepare_for_snapshot_change())
         self.assertEqual(pane.cells[1].x, 10)
         self.assertFalse(self.bridge.has_unsaved_correction())
-        # Fullscreen keeps the same real editor and restores it on close.
         original_sync = self.bridge.sync
         self.bridge.open_sync()
-        self.assertIn(original_sync, self.bridge._fullscreen)
-        original_sync.close()
-        self.assertNotIn(original_sync, self.bridge._fullscreen)
         self.assertIs(self.bridge.sync, original_sync)
-        self.assertFalse(original_sync._closed)
+        self.assertTrue(self.bridge._window.isFullScreen())
         # Original shared actions remain reachable inside a narrow embedded
         # workspace; compact icons wrap and the timeline gets its own row.
         original_sync.resize(500, 650)
@@ -242,6 +352,22 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertEqual(self.csv.read_bytes(), self.original)
         self.assertTrue(self.bridge.prepare_for_application_close())
         self.assertIsNotNone(self.bridge.builder, "Exit preparation must not destroy a live workspace")
+        self.bridge.set_running_locked(False)
+        pane.x_spin.setValue(12)
+        with patch.object(self.bridge, "_choose_snapshot_action", return_value="cancel"):
+            self.bridge.close_sync()
+        self.assertTrue(self.bridge.sync_is_open())
+        with patch.object(self.bridge, "_choose_snapshot_action", return_value="save"):
+            self.bridge.close_sync()
+        self.assertFalse(self.bridge.sync_is_open())
+        self.assertIsNone(self.bridge.builder)
+        self.assertIsNone(self.bridge.sync)
+        self.assertFalse(self.bridge._overlay_timer.isActive())
+        self.wait_for(lambda: self.bridge._signature is not None)
+        self.bridge.begin_review(self.request)
+        self.wait_for(lambda: self.bridge.sync is not None)
+        self.assertEqual(self.bridge.sync.panes[1].editor.cells[1].x, 12)
+        self.assertEqual(self.csv.read_bytes(), self.original)
 
 
 if __name__ == "__main__":

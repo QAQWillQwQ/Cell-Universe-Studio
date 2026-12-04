@@ -95,6 +95,7 @@ def component_review_colors(tracks, roots, late_roots):
     remaining = {color: lab(color) for color in candidates
                  if color not in colors.values() and lab(color)[0] >= .65}
     used = [lab(color) for color in colors.values()]
+    nearest = {}
     for root in sorted(late_roots):
         if not remaining:
             # Very large datasets still get unique colors, never a cyclic palette.
@@ -102,10 +103,16 @@ def component_review_colors(tracks, roots, late_roots):
                          for h in range(360) for s in (90, 170, 250)
                          if QtGui.QColor.fromHsv(h, s, 235).name() not in colors.values()
                          and lab(QtGui.QColor.fromHsv(h, s, 235))[0] >= .65}
-        color = max(remaining, key=lambda c: min(
-            (sum((a-b)**2 for a, b in zip(remaining[c], previous)) for previous in used), default=1.))
+        if not nearest:
+            nearest = {color: min((math.dist(value, previous) for previous in used), default=math.inf)
+                       for color, value in remaining.items()}
+        color = max(remaining, key=nearest.__getitem__)
         colors[root] = color
-        used.append(remaining.pop(color))
+        chosen = remaining.pop(color)
+        used.append(chosen)
+        del nearest[color]
+        for candidate, value in remaining.items():
+            nearest[candidate] = min(nearest[candidate], math.dist(value, chosen))
     return colors
 
 
@@ -251,6 +258,12 @@ class TreeView(QtWidgets.QGraphicsView):
         self.setCursor(QtCore.Qt.OpenHandCursor)
         if self.scene() is not None:
             self.scene().selectionChanged.connect(self.viewport().update)
+            self.scene().changed.connect(self._scene_changed)
+
+    def _scene_changed(self, _regions):
+        # Moving or updating a record or frame guide changes its projection.
+        # A repaint from the animated window behind the scene does not.
+        self._screen_cache = None
 
     def set_frame_records(self, cards, guides=()):
         self._records = dict(cards)
@@ -267,7 +280,8 @@ class TreeView(QtWidgets.QGraphicsView):
         transform = self.viewportTransform()
         bounds = QtCore.QRectF(self.viewport().rect()).adjusted(6, 6, -6, -6)
         signature = (transform.m11(), transform.m12(), transform.m21(), transform.m22(),
-                     transform.dx(), transform.dy(), bounds.width(), bounds.height())
+                     transform.dx(), transform.dy(), bounds.width(), bounds.height(),
+                     self.viewport().devicePixelRatioF(), self.font().key())
         if self._screen_cache is not None and self._screen_cache[0] == signature:
             return self._screen_cache[1]
         points = {key: transform.map(card.pos()) for key, card in self._records.items()}
@@ -330,12 +344,19 @@ class TreeView(QtWidgets.QGraphicsView):
                 nearest, distance = key, squared
         return nearest
 
-    def screen_callouts(self, layout=None):
-        from .lineage_label_layout import place_screen_labels
-        layout = self.screen_layout() if layout is None else layout
-        active = [key for key in layout['points'] if self._records[key].isSelected()]
+    def _active_records(self, layout):
+        active = [item.data(0) for item in self.scene().selectedItems() if isinstance(item, FrameRecordItem)]
+        active = [key for key in active if key in layout['points']]
         if self._hover_record in layout['points'] and self._hover_record not in active:
             active.append(self._hover_record)
+        return active
+
+    def screen_callouts(self, layout=None, active=None):
+        from .lineage_label_layout import place_screen_labels
+        layout = self.screen_layout() if layout is None else layout
+        active = self._active_records(layout) if active is None else active
+        if not active:
+            return []
         metrics = QtGui.QFontMetricsF(layout['font'])
         candidates = [dict(key=key, point=layout['points'][key], text=self._records[key].label,
                            width=metrics.horizontalAdvance(self._records[key].label) + 16,
@@ -362,31 +383,50 @@ class TreeView(QtWidgets.QGraphicsView):
         painter.setPen(QtGui.QColor('#f5f8fc'))
         painter.drawText(rect, QtCore.Qt.AlignCenter, label['text'])
 
+    def _render_record_labels(self, layout):
+        viewport = self.viewport()
+        ratio = viewport.devicePixelRatioF()
+        image = QtGui.QPixmap(math.ceil(viewport.width()*ratio), math.ceil(viewport.height()*ratio))
+        image.setDevicePixelRatio(ratio)
+        image.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(image)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setFont(layout['font'])
+        painter.setPen(QtCore.Qt.NoPen)
+        for key, point in layout['points'].items():
+            painter.setBrush(self._records[key].color)
+            painter.drawEllipse(point, 1.8, 1.8)
+        for label in layout['labels']:
+            self._paint_screen_label(painter, label)
+        painter.end()
+        return image
+
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
         if not self._records:
             return
         layout = self.screen_layout()
+        if 'record_image' not in layout:
+            layout['record_image'] = self._render_record_labels(layout)
         painter.save()
         painter.resetTransform()
         painter.setClipRect(self.viewport().rect())
+        painter.drawPixmap(0, 0, layout['record_image'])
+        active = self._active_records(layout)
+        if not active:
+            painter.restore()
+            return
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.setFont(layout['font'])
-        for key, point in layout['points'].items():
-            card = self._records[key]
-            painter.setPen(QtCore.Qt.NoPen); painter.setBrush(card.color)
-            painter.drawEllipse(point, 1.8, 1.8)
         for label in layout['labels']:
-            self._paint_screen_label(painter, label, active=self._records[label['key']].isSelected())
-        active = [key for key in layout['points'] if self._records[key].isSelected()]
-        if self._hover_record in layout['points'] and self._hover_record not in active:
-            active.append(self._hover_record)
+            if label['key'] in active and self._records[label['key']].isSelected():
+                self._paint_screen_label(painter, label, active=True)
         for key in active:
             point = layout['points'][key]
             painter.setPen(QtGui.QPen(QtGui.QColor('#ffffff'), 1.5))
             painter.setBrush(self._records[key].color)
             painter.drawEllipse(point, 4., 4.)
-        for label in self.screen_callouts(layout):
+        for label in self.screen_callouts(layout, active):
             self._paint_screen_label(painter, label, active=True)
         painter.restore()
 
@@ -500,11 +540,12 @@ class FrameRecordItem(QtWidgets.QGraphicsItem):
         super().__init__()
         self.label, self.color, self.font = label, QtGui.QColor(color), QtGui.QFont(font)
         metrics = QtGui.QFontMetricsF(self.font)
-        self.card_rect = QtCore.QRectF(-(metrics.horizontalAdvance(label) + 16) / 2, -17,
-                                      metrics.horizontalAdvance(label) + 16, 34)
+        width = metrics.horizontalAdvance(label) + 16
+        self.card_rect = QtCore.QRectF(-width / 2, -17, width, 34)
         self.unconnected = unconnected
         self.setData(0, key)
         self.setFlag(self.ItemIsSelectable)
+        self.setFlag(self.ItemHasNoContents)
         self.setZValue(2)
 
     def boundingRect(self):
@@ -1024,6 +1065,9 @@ class LineageTreeWindow(QtWidgets.QDialog):
 
     def show_connection(self, mother, successors, key, kind):
         from .initial_state_tool import _frame_number_from_path
+        if hasattr(self.owner, 'show_monitor_connection'):
+            self.owner.show_monitor_connection(mother, successors)
+            return
         self.owner.open_synced_review(2)
         review = self.owner._synced_review_window
         if review is not None:

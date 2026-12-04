@@ -100,6 +100,63 @@ class AssistedMonitorTests(unittest.TestCase):
             self.monitor._start_assisted(config)
         self.assertEqual(events, ['preview', 'start'])
 
+    def test_csv_popup_tracks_preview_stages_without_blocking_pause(self):
+        self.monitor.show()
+        self.app.processEvents()
+        with patch.object(QtCore.QThreadPool.globalInstance(), 'start'):
+            self.monitor._drop_continuation(str(self.root / 'seed.csv'))
+        popup = self.monitor._csv_import_progress
+        self.assertTrue(popup.isWindow() and popup.isVisible())
+        self.assertFalse(popup.isModal())
+        self.assertIsNone(self.app.activeModalWidget())
+        self.assertIn('seed.csv', popup.labelText())
+        self.assertIn('Elapsed 0:00', popup.labelText())
+        self.assertLess((popup.frameGeometry().center() - self.monitor.frameGeometry().center()).manhattanLength(), 50)
+        self.monitor._continuation_task.signals.progress.emit('Matching 30 saved frames…')
+        self.assertIn('30 saved frames', popup.labelText())
+        self.monitor._finish_continuation_lookup()
+        popup.preview_requested = True
+        self.monitor._preview_loading('Building lineage tree…')
+        self.assertIn('Building lineage tree', popup.labelText())
+        self.assertFalse(any(bar.accessibleName() == "Loading" for bar in
+                             self.monitor.panel_bar.parentWidget().findChildren(QtWidgets.QProgressBar)))
+        self.monitor._assisted_status_changed({'status': 'pause_requested'})
+        self.assertIsNone(self.monitor._csv_import_progress)
+        self.assertFalse(popup.isVisible())
+
+    def test_csv_popup_follows_fullscreen_and_survives_its_close(self):
+        self.monitor.show()
+        self.monitor.live_views.open_sync()
+        detail = self.monitor.live_views._window
+        self.app.processEvents()
+        with patch.object(QtCore.QThreadPool.globalInstance(), 'start'):
+            self.monitor._drop_continuation(str(self.root / 'seed.csv'))
+        popup = self.monitor._csv_import_progress
+        self.assertEqual(popup.windowHandle().transientParent(), detail.windowHandle())
+        self.assertIs(self.monitor._csv_dialog_owner(), detail)
+        self.monitor.live_views.close_sync()
+        self.app.processEvents()
+        self.assertIs(self.monitor._csv_dialog_owner(), self.monitor.window())
+        self.assertTrue(popup.isVisible())
+        self.assertEqual(popup.windowHandle().transientParent(), self.monitor.windowHandle())
+
+    def test_hidden_csv_popup_stays_hidden_until_preview_finishes(self):
+        self.monitor.show()
+        self.app.processEvents()
+        with patch.object(QtCore.QThreadPool.globalInstance(), 'start'):
+            self.monitor._drop_continuation(str(self.root / 'seed.csv'))
+        popup = self.monitor._csv_import_progress
+        popup.findChild(QtWidgets.QPushButton).click()
+        self.assertTrue(popup.dismissed)
+        self.monitor._finish_continuation_lookup()
+        popup.preview_requested = True
+        self.monitor._preview_loading('Opening the first frame…')
+        self.monitor.hide()
+        self.monitor.show()
+        self.assertFalse(popup.isVisible())
+        self.monitor._live_views_loaded(1)
+        self.assertIsNone(self.monitor._csv_import_progress)
+
     def test_drop_during_run_does_not_replace_inputs(self):
         with patch.object(self.monitor, 'is_algorithm_busy', return_value=True), \
              patch.object(self.monitor, '_show_alert') as alert:
@@ -209,10 +266,66 @@ class AssistedMonitorTests(unittest.TestCase):
         self.assertEqual(panel._state,'complete')
         self.assertEqual(panel.progress.value(),9)
 
+    def test_background_preview_stat_retries_missing_csv_and_detects_replacement(self):
+        import json
+        import threading
+        from PyQt5 import QtTest
+        from celluniverse_napari_app.core.io import CellSequenceReader
+
+        controller = self.monitor.assisted_controller
+        controller.session_dir = self.root
+        source = self.root / 'accepted.csv'
+        (self.root / 'status.json').write_text(json.dumps(dict(
+            state='running', frame=3, accepted_frame=2, accepted_csv=str(source))))
+        started, release = threading.Event(), threading.Event()
+        main = threading.get_ident()
+        checks = []
+        signature = CellSequenceReader.signature
+        def disk_signature(path):
+            checks.append(threading.get_ident())
+            started.set()
+            release.wait(2)
+            return signature(path)
+
+        def finish_poll():
+            clock = QtCore.QElapsedTimer()
+            clock.start()
+            while controller._poll_task is not None and clock.elapsed() < 3000:
+                QtTest.QTest.qWait(2)
+            self.assertIsNone(controller._poll_task)
+
+        with patch.object(CellSequenceReader, 'signature', side_effect=disk_signature):
+            try:
+                controller.poll()
+                self.assertTrue(started.wait(1))
+                self.monitor._assisted_status_changed(dict(
+                    state='pause_requested', frame=3, accepted_frame=2, accepted_csv=str(source)))
+                ui_turns = []
+                QtCore.QTimer.singleShot(0, lambda: ui_turns.append(True))
+                QtTest.QTest.qWait(10)
+                self.assertEqual(ui_turns, [True])
+            finally:
+                release.set()
+            finish_poll()
+            self.assertIsNone(self.monitor._pending_preview)
+            source.write_text('new')
+            controller.poll(); finish_poll()
+            self.assertEqual(self.monitor._pending_preview, (str(source), 2))
+            old_key = self.monitor._preview_key
+            controller.poll(); finish_poll()
+            self.assertEqual(self.monitor._preview_key, old_key)
+            replacement = self.root / 'updated.csv'
+            replacement.write_text('two')
+            replacement.replace(source)
+            controller.poll(); finish_poll()
+            self.assertNotEqual(self.monitor._preview_key, old_key)
+        self.assertEqual(len(checks), 4)
+        self.assertNotIn(main, checks)
+
     def test_current_computation_displays_accepted_geometry_not_old_draft(self):
         with patch.object(self.monitor, '_queue_assisted_preview') as preview:
-            self.monitor._assisted_status_changed({'state':'running', 'frame':9, 'accepted_frame':8, 'accepted_csv':'/corrected.csv', 'preview_csv':'/old_draft.csv'})
-            preview.assert_called_once_with('/corrected.csv',8)
+            self.monitor._assisted_status_changed({'state':'running', 'frame':9, 'accepted_frame':8, 'accepted_csv':'/corrected.csv', 'preview_csv':'/old_draft.csv', 'checked_preview':('/corrected.csv', (1,2,3,4))})
+            preview.assert_called_once_with('/corrected.csv',8,stamp=(1,2,3,4))
 
     def test_saved_ready_session_offers_resume(self):
         panel = self.monitor.assisted_panel
@@ -224,11 +337,11 @@ class AssistedMonitorTests(unittest.TestCase):
 
     def test_return_to_run_tab_restores_completed_csv_not_stale_request(self):
         self.monitor.assisted_controller.request = {'request_id':'old','frame':8}
-        self.monitor.assisted_panel.set_status({'state':'completed','end':10,'accepted_frame':10,'accepted_csv':'/accepted.csv'})
+        self.monitor.assisted_panel.set_status({'state':'completed','end':10,'accepted_frame':10,'accepted_csv':'/accepted.csv','checked_preview':('/accepted.csv',(1,2,3,4))})
         self.monitor._source_tab_changed(1)
         with patch.object(self.monitor, '_queue_assisted_preview') as preview, patch.object(self.monitor, '_assisted_review_required') as review:
             self.monitor._source_tab_changed(0)
-            preview.assert_called_once_with('/accepted.csv',10)
+            preview.assert_called_once_with('/accepted.csv',10,stamp=(1,2,3,4))
             review.assert_not_called()
 
     def test_return_to_run_tab_restores_actual_pending_review(self):

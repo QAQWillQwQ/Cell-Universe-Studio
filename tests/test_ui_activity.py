@@ -142,6 +142,7 @@ class BackdropActivityTests(unittest.TestCase):
         self.movie = Mock()
         self.movie.state.return_value = QtGui.QMovie.Running
         self.backdrop._movie = self.movie
+        self.backdrop.set_wallpaper("cell_gif")
 
     def tearDown(self):
         self.backdrop.close()

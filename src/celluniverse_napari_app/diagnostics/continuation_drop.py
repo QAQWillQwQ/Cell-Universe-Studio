@@ -1,6 +1,69 @@
 """CSV drops reach Sync View even when an embedded canvas handles file drops."""
 from pathlib import Path
 from PyQt5 import QtCore, QtWidgets
+from ..ui.loading_indicators import OrbProgressDialog
+
+
+class CsvImportProgress(OrbProgressDialog):
+    """One modeless progress window from a deliberate drop to the first preview."""
+    def __init__(self, source, owner):
+        super().__init__("", "Hide", 0, 0, owner)
+        self.setWindowTitle("Opening saved CSV")
+        self.setWindowModality(QtCore.Qt.NonModal)
+        self.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
+        self.setAutoReset(False)
+        self.setAutoClose(False)
+        self.source_name = Path(source).name
+        self.stage = ""
+        self.dismissed = False
+        self.preview_requested = False
+        self.elapsed = QtCore.QElapsedTimer()
+        self.elapsed.start()
+        self.clock = QtCore.QTimer(self)
+        self.clock.setInterval(1000)
+        self.clock.timeout.connect(self._refresh_text)
+        self.canceled.connect(self._dismiss)
+
+    def _dismiss(self):
+        self.dismissed = True
+        self.clock.stop()
+
+    def _refresh_text(self):
+        minutes, seconds = divmod(max(0, self.elapsed.elapsed()) // 1000, 60)
+        self.setLabelText(f"{self.source_name}\n{self.stage}\nElapsed {minutes}:{seconds:02d}")
+
+    def set_stage(self, message):
+        self.stage = str(message)
+        self._refresh_text()
+        if self.isVisible():
+            self.repaint()
+
+    def present(self, owner):
+        if self.dismissed:
+            return
+        # Link native windows so macOS presents progress in the same desktop
+        # Space. The monitor still owns the dialog when full screen closes.
+        self.winId()
+        handle = self.windowHandle()
+        if self.isVisible() and handle.transientParent() == owner.windowHandle():
+            return
+        handle.setTransientParent(owner.windowHandle())
+        self._refresh_text()
+        self.adjustSize()
+        center = owner.frameGeometry().center()
+        screen = owner.screen().availableGeometry()
+        x = max(screen.left(), min(center.x() - self.width() // 2, screen.right() - self.width() + 1))
+        y = max(screen.top(), min(center.y() - self.height() // 2, screen.bottom() - self.height() + 1))
+        self.move(x, y)
+        self.show()
+        handle.setTransientParent(owner.windowHandle())
+        self.raise_()
+        self.clock.start()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if hasattr(self, 'clock'):
+            self.clock.stop()
 
 
 class ContinuationDrop(QtCore.QObject):

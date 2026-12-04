@@ -61,7 +61,9 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self.wallpaper = "aurora"
         self._flow = QtCore.QTimer(self)
         self._flow.setInterval(33)
-        self._flow.timeout.connect(self.update)
+        self._flow.timeout.connect(self._advance_wallpaper)
+        self._aurora_frame = QtGui.QPixmap()
+        self._frame_due = True
         self._player = None
         self._video = None
         self._movie: QtGui.QMovie | None = None
@@ -77,6 +79,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._fallback.hide()
 
     def _style_changed(self, *_args):
+        self._frame_due = True
         self._fallback.setVisible(self.wallpaper == "cell_gif")
         self._synchronize_playback()
 
@@ -167,11 +170,16 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
             self._movie.setPaused(True)
 
     def set_wallpaper(self, key):
+        self._frame_due = True
         self.wallpaper = key
         if key == "cell_gif" and self._movie is None:
             self._start_media()
         self._fallback.setVisible(key == "cell_gif" and fancy_effects_enabled())
         self._synchronize_playback()
+        self.update()
+
+    def _advance_wallpaper(self):
+        self._frame_due = True
         self.update()
 
     def paintEvent(self, event):
@@ -181,7 +189,17 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
             rect = QtCore.QRectF(self.rect())
             seconds = time.monotonic() if fancy_effects_enabled() else 0
             if self.wallpaper == "aurora":
-                paint_aurora(painter, rect, seconds)
+                # Transparent controls can expose the same wallpaper several
+                # times per tick. Reuse its pixels until the next animation frame.
+                if self._aurora_frame.size() != self.size():
+                    self._aurora_frame = QtGui.QPixmap(self.size())
+                    self._frame_due = True
+                if self._frame_due:
+                    frame = QtGui.QPainter(self._aurora_frame)
+                    paint_aurora(frame, rect, seconds)
+                    frame.end()
+                    self._frame_due = False
+                painter.drawPixmap(0, 0, self._aurora_frame)
             else:
                 paint_gradient(painter, rect, self.wallpaper, seconds)
             painter.end()
@@ -262,6 +280,9 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
 
     def _synchronize_backdrop_playback(self, index: int) -> None:
         page = self.pages.widget(index) if index >= 0 else None
+        interval = page.property("backdropFrameInterval") if page is not None else None
+        if self.backdrop._flow.interval() != (interval or 33):
+            self.backdrop._flow.setInterval(interval or 33)
         enabled = page is not None and page.property("animatedBackdropEnabled") is not False
         fancy = fancy_effects_enabled()
         self.backdrop.setVisible(fancy or self.explicit_wallpaper)

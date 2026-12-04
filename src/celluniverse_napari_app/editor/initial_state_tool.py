@@ -3996,6 +3996,16 @@ class TiffSequenceStore:
         self._put_locked(0, first_volume)
         self.remember_preview(0, first_volume)
 
+    def extend_paths(self, paths, prepared):
+        """Keep decoded frames and in-flight readers when a live run appends TIFFs."""
+        paths = tuple(paths)
+        with self._lock:
+            if paths[:len(self.paths)] != self.paths:
+                raise ValueError("The existing TIFF sequence changed during the live run.")
+            self.paths = paths
+            for index, volume in prepared.items():
+                self._put_locked(index, volume)
+
     @staticmethod
     def _safe_gallery_cache_budget() -> int:
         """Use spare RAM for playback without deliberately pushing macOS into swap."""
@@ -8577,6 +8587,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if render_probe is not None and watched is render_probe._native:
             render_probe.observe_input(event)
         axis_drag.observe_event(watched, event)
+        # This filter sees every widget in Studio. Repainting the wallpaper or
+        # a progress bar never needs shortcut, camera or drop handling.
+        if event.type() in (QtCore.QEvent.Paint, QtCore.QEvent.UpdateRequest,
+                            QtCore.QEvent.LayoutRequest, QtCore.QEvent.Timer,
+                            QtCore.QEvent.MetaCall, QtCore.QEvent.UpdateLater):
+            return False
         review = getattr(self, "_synced_review_window", None)
         if review is not None and isinstance(watched, QtWidgets.QWidget) and watched.window() is review:
             # The separate review workspace owns its camera/selection keys.

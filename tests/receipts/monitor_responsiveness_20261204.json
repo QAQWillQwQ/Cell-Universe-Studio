@@ -1,0 +1,302 @@
+{
+  "date": "2026-12-04",
+  "platform": "macOS 26.5, arm64, offscreen Qt",
+  "scope": "Real Pos1 frames, GUI event delivery, software rendering and actual worker output. Full screen tests used napari viewer models. No physical display timing or second Mac.",
+  "drop_to_compact_lineage_ms": {
+    "baseline": {
+      "mode": "baseline",
+      "csv": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~41✅Pos1_Lineage_20261025.1807.csv",
+      "images": "/Volumes/T9/🦠Cell Universe/💿Data/PAVAK_2026/Pos1/SPIMA",
+      "qt_platform": "offscreen",
+      "frames": 41,
+      "records_drawn": 774,
+      "detailed_editors": 2,
+      "ready_ms": 1902.91,
+      "longest_heartbeat_ms": 1413.59,
+      "timer_interval_ms": 5,
+      "errors": []
+    },
+    "compact": {
+      "mode": "compact",
+      "csv": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~41✅Pos1_Lineage_20261025.1807.csv",
+      "images": "/Volumes/T9/🦠Cell Universe/💿Data/PAVAK_2026/Pos1/SPIMA",
+      "qt_platform": "offscreen",
+      "frames": 41,
+      "records_drawn": 774,
+      "detailed_editors": 0,
+      "ready_ms": 174.65,
+      "longest_heartbeat_ms": 67.89,
+      "timer_interval_ms": 5,
+      "errors": []
+    },
+    "collapsed": {
+      "mode": "collapsed",
+      "csv": "/Users/wangyiding/CellUniverse/C++/config/Cell_Datasets_Ground_Truth/Dr.Pavac's Datasets/Pos1/Human_Annotation/🎞️f1~41✅Pos1_Lineage_20261025.1807.csv",
+      "images": "/Volumes/T9/🦠Cell Universe/💿Data/PAVAK_2026/Pos1/SPIMA",
+      "qt_platform": "offscreen",
+      "frames": 41,
+      "records_drawn": 0,
+      "detailed_editors": 0,
+      "ready_ms": 119.66,
+      "longest_heartbeat_ms": 56.12,
+      "timer_interval_ms": 5,
+      "errors": []
+    }
+  },
+  "real_fullscreen_tiffs_and_layers": {
+    "baseline": {
+      "mode": "baseline",
+      "elapsed_ms": 1724.0,
+      "max_ui_gap_ms": 1069.9,
+      "records": 774,
+      "pane_frame_numbers": [
+        40,
+        41
+      ],
+      "displayed_cells": [
+        29,
+        29
+      ],
+      "same_sync": false,
+      "same_panes": false
+    },
+    "incremental": {
+      "mode": "incremental",
+      "elapsed_ms": 365.5,
+      "max_ui_gap_ms": 92.3,
+      "records": 774,
+      "pane_frame_numbers": [
+        40,
+        41
+      ],
+      "displayed_cells": [
+        29,
+        29
+      ],
+      "same_sync": true,
+      "same_panes": true
+    }
+  },
+  "unchanged_tree_repaints": {
+    "baseline": {
+      "mode": "baseline",
+      "records": 774,
+      "renders": 428,
+      "wall_ms": 7708.42,
+      "foreground_ms": 4659.42,
+      "draw_ellipse_calls": 331272
+    },
+    "cached": {
+      "mode": "cached",
+      "records": 774,
+      "renders": 428,
+      "wall_ms": 1376.76,
+      "foreground_ms": 95.11,
+      "draw_ellipse_calls": 0
+    }
+  },
+  "session_reads_with_injected_delay": {
+    "before": {
+      "source": "installed",
+      "injected_file_delay_ms": 250,
+      "poll_timing_ms": [
+        254.5,
+        258.11,
+        256.68,
+        256.53
+      ],
+      "heartbeat_max_ms": 531.74,
+      "heartbeat_p95_ms": 11.37,
+      "button_dispatch_late_ms": 242.58,
+      "button_slot_ms": 5.83,
+      "pause_file_from_click_ms": 531.8,
+      "phase": "running",
+      "paused_file_exists": true
+    },
+    "after": {
+      "source": "updated",
+      "injected_file_delay_ms": 250,
+      "poll_timing_ms": [
+        259.07,
+        251.53
+      ],
+      "heartbeat_max_ms": 18.27,
+      "heartbeat_p95_ms": 11.38,
+      "button_dispatch_late_ms": 1.11,
+      "button_slot_ms": 1.13,
+      "pause_file_from_click_ms": 15.08,
+      "phase": "pause_requested",
+      "paused_file_exists": true
+    }
+  },
+  "slow_preview_file": {
+    "before": {
+      "source": "installed",
+      "injected_file_delay_ms": 250,
+      "poll_timing_ms": [
+        2.08,
+        0.67,
+        0.57,
+        0.48
+      ],
+      "heartbeat_max_ms": 778.82,
+      "heartbeat_p95_ms": 263.61,
+      "button_dispatch_late_ms": 243.94,
+      "button_slot_ms": 261.42,
+      "pause_file_from_click_ms": 777.04,
+      "phase": "running",
+      "paused_file_exists": true
+    },
+    "after": {
+      "source": "updated",
+      "injected_file_delay_ms": 250,
+      "poll_timing_ms": [
+        2.45,
+        0.2
+      ],
+      "heartbeat_max_ms": 13.28,
+      "heartbeat_p95_ms": 11.06,
+      "button_dispatch_late_ms": 0.8,
+      "button_slot_ms": 0.85,
+      "pause_file_from_click_ms": 15.4,
+      "phase": "pause_requested",
+      "paused_file_exists": true
+    }
+  },
+  "real_run": {
+    "status": "completed",
+    "gui": "offscreen",
+    "window_width": 1680,
+    "aurora": true,
+    "default_sync_editors_created": false,
+    "input_history_through": 41,
+    "computed_frames": [
+      42,
+      43
+    ],
+    "pause_click": {
+      "state": "pause_requested",
+      "dispatch_ms": 34.63,
+      "handler_ms": 9.28,
+      "label": "Pausing…"
+    },
+    "duration_s": 427.775,
+    "pause_confirmed_after_s": 252.104,
+    "result_csv_sha256": "33b304671fd290475788743656a530b5973c154a4ea524572ec59424a7b0bc39",
+    "frames_in_csv": 43,
+    "frame_records_in_csv": 833,
+    "gui_intervals_while_computing": {
+      "events": 9719,
+      "p95_ms": 88.03,
+      "p99_ms": 132.09,
+      "max_ms": 388.92,
+      "over_100ms": 314
+    },
+    "concurrent_work": "Local compilation, standalone dependency collection and editor regression suites"
+  },
+  "raw_evidence_relative_to_experiment_root": [
+    "monitor_pos1_41_20261204",
+    "monitor_responsiveness_1796412636079",
+    "monitor_pos1_live_1796413359972_final",
+    "monitor_pos1_dist_responsiveness_1796414559",
+    "monitor_pos1_dist_spikes_1796414929"
+  ],
+  "installed_local_run": {
+    "elapsed_s": 238.18956258400067,
+    "running": {
+      "events": 17193,
+      "p95_ms": 26.9,
+      "p99_ms": 47.29,
+      "max_ms": 855.42,
+      "over_100ms": 27
+    },
+    "platform": "offscreen",
+    "status": "completed",
+    "aurora_timer_active": true,
+    "concurrent_work": "Final standalone bundle assembly and verification",
+    "pause_click": {
+      "state": "pause_requested",
+      "dispatch_ms": 4.16,
+      "handler_ms": 3.85,
+      "label": "Pausing…"
+    },
+    "background_thread": {
+      "events": 14846,
+      "p95_ms": 20.92,
+      "p99_ms": 23.44,
+      "max_ms": 324.43,
+      "over_100ms": 6
+    },
+    "result_csv_sha256": "b9e224415784934fc0be4331420ff48640049f8b1f1e3bda222afa701d2adc44"
+  },
+  "tests": {
+    "monitor_and_related_cases": 212,
+    "initial_passed": 210,
+    "initial_seconds": 302.95,
+    "fixture_corrections": "Select the GIF wallpaper before checking playback and check the abnormal observation graph after linking labelled spheroids.",
+    "focused_rerun_passed": 3,
+    "focused_rerun_seconds": 22.29,
+    "packaging_cases_passed": 22,
+    "packaging_seconds": 0.16,
+    "additional_editor_suite": "Separate 202-case run ended in a native Qt crash before completion. Seven prior failures also reproduced on 4d8f90e; one passed alone on both versions."
+  },
+  "installed_local_run_with_sampler": {
+    "elapsed_s": 197.29533758300022,
+    "status": "completed",
+    "running": {
+      "events": 16755,
+      "p95_ms": 20.35,
+      "p99_ms": 36.75,
+      "max_ms": 215.49,
+      "over_100ms": 9
+    },
+    "background_running": {
+      "events": 13015,
+      "p95_ms": 19.23,
+      "p99_ms": 21.19,
+      "max_ms": 124.19,
+      "over_100ms": 2
+    },
+    "aurora_timer_active": true,
+    "running_border_observed": true,
+    "window_size": [
+      1680,
+      1040
+    ],
+    "created_3d_editors": false,
+    "result_rows": 833,
+    "result_sha256": "88303bad862f20436c395f07e9c366d0adbf8e33f631b80d8295508fe4882fc1",
+    "csv_sha_matches": true,
+    "last_frame_rows": {
+      "SPIMA_t042.tif": 29,
+      "SPIMA_t043.tif": 30
+    },
+    "pause_click": {
+      "state": "pause_requested",
+      "dispatch_ms": 0.36,
+      "handler_ms": 2.92,
+      "label": "Pausing…"
+    },
+    "first_run_peak_reproduced": false,
+    "longest_interval_note": "215.49 ms after resume, 31.72 ms charged to GUI thread. Qt did not dispatch another timer until the interval elapsed. The preceding run reached 855.42 ms during frame 43 baseline; that phase stayed below 30 ms on this run. Cause of that outlier remains unproven."
+  },
+  "formal_package": {
+    "archive_bytes": 803684149,
+    "archive_sha256": "7759450b9339574c62f241cd3a1f2e27b1cdd481ae7c6c0731ce431b3b855d4d",
+    "isolated_monitor": {
+      "frames": 2,
+      "completed_transitions": 1,
+      "csv_sha256": "ab16c8ab716025d0500cdceaee3fa0d4d71c0d9e3a48cef59153dfdb9e1bfc7c",
+      "loaded_mach_images": {
+        "worker": 921,
+        "detector": 884
+      },
+      "developer_paths_denied": true,
+      "network_denied": true,
+      "clean_machine_verified": false,
+      "relocated": true
+    },
+    "minimum_macos": "26.0",
+    "architecture": "arm64"
+  }
+}

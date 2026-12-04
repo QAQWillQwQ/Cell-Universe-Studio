@@ -1,6 +1,7 @@
 """Readable live workflow and measured execution time, without invented progress."""
 from __future__ import annotations
 
+from copy import deepcopy
 import math
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -298,6 +299,11 @@ class AlgorithmRuntimeView(QtWidgets.QWidget):
             scope += ' · completed'
         self.flow_caption.setText('Timing · ' + scope)
         self.measurement_note.setText('Own time excludes nested work; shares use recorded time.' if components else 'Timing not recorded.')
+        # The elapsed clock can tick without changing any table measurement.
+        table_values = (self._selected_group, components)
+        if table_values == getattr(self, '_table_values', None):
+            return
+        self._table_values = deepcopy(table_values)
         by_key = {row.get('key'): row for row in components}
         groups = [(key, title, tuple(k for k in keys if k in by_key))
                   for key, title, keys in FLOW_GROUPS

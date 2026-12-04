@@ -6,6 +6,7 @@ can be edited; saving emits a correction path and never resumes the worker.
 from __future__ import annotations
 
 from pathlib import Path
+from dataclasses import dataclass
 import uuid
 
 from PyQt5 import QtCore, QtWidgets
@@ -16,22 +17,59 @@ class _SnapshotSignals(QtCore.QObject):
     failed = QtCore.pyqtSignal(int, str)
 
 
+@dataclass
+class _AcceptedFrames:
+    paths: list
+    index: int
+    images: dict
+    table: tuple
+
+
 class _SnapshotTask(QtCore.QRunnable):
-    def __init__(self, generation, csv_path, input_dir, frame, request):
+    def __init__(self, generation, csv_path, input_dir, frame, request, *, detailed=True, revision=None,
+                 live_store=None, z_scale=1., visible_images=None):
         super().__init__()
         self.generation = generation
         self.csv_path, self.input_dir = Path(csv_path), Path(input_dir)
         self.frame, self.request = int(frame), request
+        self.detailed, self.revision = detailed, revision
+        self.live_store, self.z_scale = live_store, z_scale
+        self.visible_images = visible_images or {}
         self.signals = _SnapshotSignals()
 
     def run(self):
         try:
             from ..editor.algorithm_review import review_tiff_paths, prepare_review_draft
             from ..core.io import load_tif
+            paths, index = review_tiff_paths(self.input_dir, self.frame)
+            if not self.detailed:
+                from ..editor.initial_state_tool import prepare_gallery_result_csv
+                cells, _, _ = prepare_gallery_result_csv(self.csv_path, paths, 1., allow_empty=True)
+                grouped = {}
+                for frame_index, cell in cells:
+                    grouped.setdefault(frame_index, []).append(cell)
+                self.signals.ready.emit(self.generation, (paths, index, grouped))
+                return
+            store = self.live_store
+            if store is not None and tuple(paths[:len(store.paths)]) == store.paths:
+                from ..editor.initial_state_tool import prepare_gallery_result_csv, _read_compatible_sequence_frame
+                from ..editor.synced_review import canonical_review_indices
+                indices = canonical_review_indices(paths)
+                position = indices.index(index)
+                images = {}
+                for i in indices[max(0, position - 1):position + 1]:
+                    if i in self.visible_images:
+                        images[i] = self.visible_images[i]
+                    elif i < len(store.paths):
+                        images[i] = store.load(i)
+                    else:
+                        images[i] = _read_compatible_sequence_frame(paths[i], store.shape, store.dtype.name)
+                table = prepare_gallery_result_csv(self.csv_path, paths, self.z_scale, allow_empty=True)
+                self.signals.ready.emit(self.generation, _AcceptedFrames(paths, index, images, (self.csv_path, *table)))
+                return
             # A paused candidate is always copied before it becomes editable.
             draft = prepare_review_draft(self.request) if self.request else None
-            source = draft.draft if draft else self.csv_path
-            paths, index = review_tiff_paths(self.input_dir, self.frame)
+            source = self.revision or (draft.draft if draft else self.csv_path)
             volume = load_tif(paths[0])
             self.signals.ready.emit(self.generation, (source, paths, index, volume, draft))
         except Exception as exc:
@@ -69,7 +107,30 @@ def _slot(parent, text):
     return widget
 
 
+class _LineageSource(QtWidgets.QWidget):
+    """Read-only tree data. TIFFs and editing controls belong to the fullscreen view."""
+
+    def __init__(self, bridge):
+        super().__init__(bridge.lineage_widget)
+        self.hide()
+        self.bridge = bridge
+        self._sequence_store = object()
+        self.volume_paths = []
+        self._sequence_editable_cells_by_index = {}
+        self._gallery_csv_sources = []
+
+    def _store_sequence_editable_cells(self):
+        pass
+
+    def show_lineage_record(self, frame, index):
+        self.bridge._open_navigation("record", frame, index)
+
+    def show_monitor_connection(self, mother, successors):
+        self.bridge._open_navigation("event", mother, successors)
+
+
 class LiveMonitorViews(QtCore.QObject):
+    fullscreen_changed = QtCore.pyqtSignal(bool)
     correction_saved = QtCore.pyqtSignal(str)
     correction_saved_for_request = QtCore.pyqtSignal(str, str, str)
     failed = QtCore.pyqtSignal(str)
@@ -79,11 +140,24 @@ class LiveMonitorViews(QtCore.QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.lineage_widget = _slot(parent, "Lineage appears after a frame finishes")
-        self.sync_widget = _slot(parent, "Drop a saved lineage CSV here to continue automatically.\nYour saved frames appear before new frames are computed.")
-        self.controls_widget = _slot(parent, "Frame tools appear with the result")
+        self.sync_widget = _slot(parent, "Drop a saved lineage CSV here to continue automatically.")
         self.builder = self.tree = self.sync = None
+        self.lineage_source = _LineageSource(self)
+        self._tree_visible = True
+        self._pending_tree_owner = None
+        sync_layout = self.sync_widget.layout()
+        open_button = QtWidgets.QPushButton("Open 3D views in full screen", self.sync_widget)
+        open_button.clicked.connect(self.open_sync)
+        sync_layout.insertStretch(0, 1)
+        sync_layout.addWidget(open_button, alignment=QtCore.Qt.AlignHCenter)
+        sync_layout.addStretch(1)
+        self._window = None
+        self._latest = None
+        self._revision = None
+        self._navigation = None
         self._generation = 0
         self._signature = None
+        self._detail_signature = None
         self._pending_signature = None
         self._locked = True
         self._request = None
@@ -103,6 +177,7 @@ class LiveMonitorViews(QtCore.QObject):
     def set_snapshot(self, csv_path, input_dir, frame, request=None):
         if self._closed or not csv_path or not input_dir:
             return
+        frame = int(frame)
         request = dict(request) if request else None
         token = str(request.get("request_id", "")) if request else ""
         source = Path(csv_path).expanduser()
@@ -113,12 +188,16 @@ class LiveMonitorViews(QtCore.QObject):
             self.failed.emit(str(exc))
             return
         signature = (str(source), str(input_dir), int(frame), stamp, token)
+        latest = (csv_path, input_dir, int(frame), request)
+        if self._latest and (self._latest[0] != csv_path or self._latest[3] != request):
+            self._navigation = None
         if signature == self._pending_signature:
             return
         if signature == self._signature:
             if self._pending_signature is not None:
                 self._generation += 1
                 self._pending_signature = None
+            self._latest = latest
             self.loaded.emit(int(frame))
             return
         # A polling refresh must not discard a human's unsaved correction.
@@ -126,6 +205,26 @@ class LiveMonitorViews(QtCore.QObject):
                 and self._draft is not None):
             return
         if not self.prepare_for_snapshot_change():
+            return
+        self._latest = latest
+        revision = None
+        if request and self._revision and self._revision[:2] == (request.get("session_dir"), token):
+            revision = self._revision[2]
+        if self._window is None:
+            self._generation += 1
+            self._pending_signature = signature
+            if (self._signature and self._signature[:2] == signature[:2]
+                    and self._signature[3:] == signature[3:] and int(frame) <= self._signature[2]
+                    and self.lineage_source.volume_paths):
+                self._pending_signature = None
+                self.loaded.emit(int(frame))
+                return
+            self.loading.emit("Reading lineage CSV…")
+            task = _SnapshotTask(self._generation, revision or source, input_dir, frame, request, detailed=False)
+            self._tasks[self._generation] = (task, request, signature)
+            task.signals.ready.connect(self._lineage_ready)
+            task.signals.failed.connect(self._snapshot_failed)
+            QtCore.QThreadPool.globalInstance().start(task)
             return
         # Keep both renderers and the full lineage model when browsing an
         # immutable snapshot already loaded through a later frame.
@@ -146,11 +245,56 @@ class LiveMonitorViews(QtCore.QObject):
         self._generation += 1
         self.loading.emit(f"Reading TIFF data for frame {frame}…")
         self._pending_signature = signature
-        task = _SnapshotTask(self._generation, source, input_dir, frame, request)
+        reuse = (not request and not self._request and self.sync is not None and self._detail_signature is not None
+                 and signature[1] == self._detail_signature[1] and frame > self._detail_signature[2])
+        live_inputs = {}
+        if reuse:
+            visible = {p._image_frame_index: p.image.data for p in self.sync.panes if p.image is not None}
+            live_inputs = dict(live_store=self.sync.store, z_scale=self.builder.z_display_scale(), visible_images=visible)
+        task = _SnapshotTask(self._generation, source, input_dir, frame, request, revision=revision, **live_inputs)
         self._tasks[self._generation] = (task, request, signature)
         task.signals.ready.connect(self._snapshot_ready)
         task.signals.failed.connect(self._snapshot_failed)
         QtCore.QThreadPool.globalInstance().start(task)
+
+    def _lineage_ready(self, generation, data):
+        info = self._tasks.pop(generation, None)
+        if not info or self._closed or generation != self._generation:
+            return
+        _, request, signature = info
+        try:
+            paths, index, grouped = data
+            owner = self.lineage_source
+            owner.volume_paths, owner._sequence_editable_cells_by_index = paths, grouped
+            owner._gallery_csv_sources = [Path(signature[0])]
+            self._update_tree(owner)
+            self._frame, self._index = signature[2], index
+            self._signature, self._pending_signature = signature, None
+            self._request = request
+            self.loaded.emit(self._frame)
+        except Exception as exc:
+            self._snapshot_failed(generation, str(exc))
+
+    def set_tree_visible(self, visible):
+        self._tree_visible = bool(visible)
+        if visible and self._pending_tree_owner is not None:
+            self._update_tree(self._pending_tree_owner)
+
+    def _update_tree(self, owner, *, force=False):
+        if not force and not self._tree_visible and self.tree not in self._fullscreen:
+            self._pending_tree_owner = owner
+            return
+        from ..editor.lineage_tree import LineageTreeWindow
+        if self.tree is None:
+            self.tree = LineageTreeWindow(owner, embedded=True)
+            self.tree.installEventFilter(self)
+            self._replace(self.lineage_widget, self.tree)
+        else:
+            self.tree.owner = owner
+            self.tree.refresh_from_model()
+        self._pending_tree_owner = None
+        if owner is self.builder:
+            owner._lineage_tree_window = self.tree
 
     def _snapshot_failed(self, generation, message):
         self._tasks.pop(generation, None)
@@ -170,6 +314,14 @@ class LiveMonitorViews(QtCore.QObject):
             def open_napari_adjuster(self):
                 return None
 
+            def _build_sequence_volume(self, store, first_volume):
+                # The owner has no canvas. Each visible pane uses one decoded 3D frame.
+                return None
+
+            def _queue_annotation_views_refresh(self, source=None):
+                if not getattr(self, "_algorithm_internal_load", False):
+                    super()._queue_annotation_views_refresh(source)
+
             def _configure_annotation_source_for_dataset(self, _path):
                 return None
 
@@ -188,7 +340,7 @@ class LiveMonitorViews(QtCore.QObject):
         builder._algorithm_review_frame = None
         builder._algorithm_save_callback = self.save_correction
         builder._algorithm_selection_callback = self._bind_controls
-        builder._algorithm_expand_callback = lambda: self._open_fullscreen(self.sync, self.sync_widget)
+        builder._algorithm_expand_callback = self.open_sync
         builder.open_lineage_tree = lambda: self._open_original_tree()
         builder.open_synced_review = lambda _count=2: self.open_sync()
         builder.resume_synced_review = self.open_sync
@@ -203,7 +355,8 @@ class LiveMonitorViews(QtCore.QObject):
             editor.apply_algorithm_access()
             return
         previous = self._bound_editor
-        layout = self.controls_widget.layout()
+        host = self._detail_controls
+        layout = host.layout()
         while layout.count():
             old = layout.takeAt(0).widget()
             if old is None:
@@ -217,12 +370,12 @@ class LiveMonitorViews(QtCore.QObject):
                 old.deleteLater()
         self._bound_editor = editor
         panel = editor.control_panel
-        panel.setParent(self.controls_widget)
+        panel.setParent(host)
         panel.setMinimumWidth(460)
         panel.setMaximumWidth(16777215)
         panel.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
-        self.controls_widget.setMinimumWidth(480)
-        self.controls_widget.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
+        host.setMinimumWidth(300)
+        host.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
         # One outer Monitor scroller owns the original sections.
         if not getattr(editor, "_algorithm_controls_unwrapped", False):
             contents = editor.controls_scroll.takeWidget()
@@ -242,7 +395,7 @@ class LiveMonitorViews(QtCore.QObject):
     has_unsaved_review = has_unsaved_correction
 
     def _choose_snapshot_action(self):
-        dialog = QtWidgets.QMessageBox(self.controls_widget)
+        dialog = QtWidgets.QMessageBox(self._window or self.sync_widget)
         dialog.setWindowTitle("Unsaved correction")
         dialog.setText("Save this correction before changing views?")
         save = dialog.addButton("Save correction", QtWidgets.QMessageBox.AcceptRole)
@@ -287,24 +440,26 @@ class LiveMonitorViews(QtCore.QObject):
         layout.addWidget(widget)
         widget.show()
 
-    def _close_views(self):
+    def _close_views(self, *, keep_tree=False):
         self._disposing_views = True
+        self._detail_signature = None
         self._overlay_timer.stop()
         if self._bound_editor is not None and self._bound_editor is not self.builder:
             panel = self._bound_editor.control_panel
-            self.controls_widget.layout().removeWidget(panel)
+            panel.parentWidget().layout().removeWidget(panel)
             panel.setParent(self._bound_editor)
             panel.hide()
             self._bound_editor = None
         for widget in tuple(self._fullscreen):
-            self._restore_fullscreen(widget)
+            if not (keep_tree and widget is self.tree):
+                self._restore_fullscreen(widget)
         if self.sync is not None:
             self.sync.removeEventFilter(self)
             self.sync.close()
             self.sync = None
             if self.builder is not None:
                 self.builder._synced_review_window = None
-        if self.tree is not None:
+        if self.tree is not None and not keep_tree:
             self.tree.removeEventFilter(self)
             self.tree.close()
             self.tree = None
@@ -317,6 +472,9 @@ class LiveMonitorViews(QtCore.QObject):
         if self._closed or generation != self._generation or task_info is None:
             return
         _task, request, signature = task_info
+        if isinstance(payload, _AcceptedFrames):
+            self._install_accepted_frames(generation, signature, payload)
+            return
         source, paths, index, volume, draft = payload
         try:
             if self.has_unsaved_correction():
@@ -335,7 +493,7 @@ class LiveMonitorViews(QtCore.QObject):
                 self.builder = self._create_builder(settings_root / "monitor_view.ini")
             self.loading.emit("Preparing calibrated annotations…")
             self._signature = None
-            self._close_views()
+            self._close_views(keep_tree=True)
             builder = self.builder
             builder._algorithm_internal_load = True
             try:
@@ -360,6 +518,49 @@ class LiveMonitorViews(QtCore.QObject):
         except Exception as exc:
             self._snapshot_failed(generation, str(exc))
 
+    def _install_accepted_frames(self, generation, signature, update):
+        builder = self.builder
+        try:
+            self._signature = None
+            builder._algorithm_internal_load = True
+            self.sync.store.extend_paths(update.paths, update.images)
+            builder.volume_paths = update.paths
+            builder._configure_sequence_controls()
+            builder._install_gallery_result_tables([update.table], restoring=True)
+            builder.set_sequence_index(update.index)
+            self._detail_signature = signature
+        except Exception as exc:
+            self._signature = None
+            self._snapshot_failed(generation, str(exc))
+            return
+        finally:
+            builder._algorithm_internal_load = False
+
+        def displayed(error):
+            if generation != self._generation or self._closed:
+                return
+            if error:
+                self._signature = None
+                self._snapshot_failed(generation, error)
+                return
+            self._index, self._frame = update.index, signature[2]
+            self._overlay_signature = None
+            self._sync_suspects()
+            self._signature, self._pending_signature = signature, None
+            self.loaded.emit(self._frame)
+            self._apply_navigation()
+
+        def show_views():
+            if generation != self._generation or self._closed:
+                return
+            try:
+                self._update_tree(builder)
+                self.sync.show_accepted_frames(update.index, update.images, displayed)
+            except Exception as exc:
+                displayed(str(exc))
+
+        QtCore.QTimer.singleShot(8, show_views)
+
     def _annotations_ready(self, generation, table):
         task_info = self._tasks.pop(generation, None)
         if self._closed or generation != self._generation or task_info is None:
@@ -369,7 +570,6 @@ class LiveMonitorViews(QtCore.QObject):
         builder = self.builder
         try:
             from ..editor.synced_review import SynchronizedReviewWindow
-            from ..editor.lineage_tree import LineageTreeWindow
             builder._algorithm_internal_load = True
             try:
                 builder._install_gallery_result_tables([table])
@@ -379,13 +579,10 @@ class LiveMonitorViews(QtCore.QObject):
                 self._request, self._draft = request, draft
                 self._frame, self._index = int(signature[2]), index
                 self.loading.emit("Building lineage tree…")
-                self.tree = LineageTreeWindow(builder, embedded=True)
-                builder._lineage_tree_window = self.tree
-                self._replace(self.lineage_widget, self.tree)
+                self._update_tree(builder)
                 self.sync = SynchronizedReviewWindow(builder, 2, embedded=True, progress=self.loading.emit)
                 builder._synced_review_window = self.sync
-                self._replace(self.sync_widget, self.sync)
-                self.tree.installEventFilter(self)
+                self._replace(self._detail_slot, self.sync)
                 self.sync.installEventFilter(self)
             finally:
                 builder._algorithm_internal_load = False
@@ -393,11 +590,13 @@ class LiveMonitorViews(QtCore.QObject):
             self.sync.apply_algorithm_access()
             target_pane = next((p for p in self.sync.panes if p.frame_index == index), self.sync.panes[-1])
             self._bind_controls(target_pane.editor)
+            self._detail_signature = signature
             self._signature, self._pending_signature = signature, None
             self._overlay_signature = None
             self._overlay_timer.start()
             self._sync_suspects()
             self.loaded.emit(self._frame)
+            self._apply_navigation()
         except Exception as exc:
             self._pending_signature = None
             self.failed.emit("Could not open original review views: " + str(exc))
@@ -444,13 +643,15 @@ class LiveMonitorViews(QtCore.QObject):
 
     def focus_issue(self, issue):
         if self.sync is None or self._index is None:
+            self._open_navigation("issue", issue)
             return
         self.sync.show_range(max(0, self._index - 1))
         self._sync_suspects()
         ids = set(map(str, issue.get("cell_ids", [])))
         for index, cell in enumerate(self.builder._review_cells_by_index().get(self._index, [])):
             if {str(cell.name), str(cell.source_node_id)} & ids:
-                self.tree.focus_record(self._index, index)
+                if self.tree is not None and self._pending_tree_owner is None:
+                    self.tree.focus_record(self._index, index)
                 for pane in self.sync.panes:
                     if pane.frame_index == self._index:
                         pane.editor._select_existing_cell(index)
@@ -468,6 +669,7 @@ class LiveMonitorViews(QtCore.QObject):
                     editor._store_sequence_editable_cells()
             target = self._draft.folder / ("correction_" + uuid.uuid4().hex + ".csv")
             saved = self.builder.export_merged_lineage_csv(target, adopt=True)
+            self._revision = (self._request.get("session_dir"), self._draft.request_id, Path(saved))
             self.correction_saved_for_request.emit(str(saved), self._draft.request_id, str(self._draft.session))
             self.correction_saved.emit(str(saved))
             return True
@@ -510,32 +712,136 @@ class LiveMonitorViews(QtCore.QObject):
     def begin_review(self, request):
         if not request or self._locked:
             return
-        if self._request and self._request.get("request_id") == request.get("request_id"):
-            self.focus_issue(next(iter(request.get("issues", [])), {}))
-            if self.sync is not None:
-                for pane in self.sync.panes:
-                    if pane.frame_index == self._index:
-                        pane.editor.set_control_panel_visible(True)
+        self.set_snapshot(request["draft_csv"], request["input_dir"], request["frame"], request)
+        self._open_navigation("issue", next(iter(request.get("issues", [])), {}))
+
+    def _open_navigation(self, action, *args):
+        self._navigation = (action, args)
+        self.open_sync()
+        self._apply_navigation()
+
+    def _apply_navigation(self):
+        if self.sync is None or self._pending_signature is not None or not self._navigation:
             return
-        self.set_snapshot(request.get("draft_csv"), request.get("input_dir"), request["frame"], request)
+        action, args = self._navigation
+        self._navigation = None
+        if action == "record":
+            self.sync.show_lineage_record(*args)
+        elif action == "event":
+            self.sync.show_lineage_event(*args)
+        else:
+            self.focus_issue(*args)
 
     def _open_original_tree(self):
         self.open_lineage()
         return self.tree
 
     def open_lineage(self):
+        if self._pending_tree_owner is not None:
+            self._update_tree(self._pending_tree_owner, force=True)
         if self.tree is not None and self.builder is not None and self._index is not None:
             cells = self.builder._review_cells_by_index().get(self._index, [])
             if cells:
                 self.tree.focus_record(self._index, 0)
         self._open_fullscreen(self.tree, self.lineage_widget)
 
+    def sync_is_open(self):
+        return self._window is not None
+
+    def close_sync(self):
+        if self._window is not None:
+            self._window.close()
+
     def open_sync(self):
-        if self.sync is not None and self._index is not None:
-            self.sync.show_range(max(0, self._index - 1))
-        self._open_fullscreen(self.sync, self.sync_widget)
+        if self._window is not None:
+            if not self._window.isFullScreen():
+                self._window.showFullScreen()
+            self._window.raise_()
+            self._window.activateWindow()
+            return
+        window = QtWidgets.QDialog(self.sync_widget.window(), QtCore.Qt.Window)
+        window.setWindowTitle("Synchronized 3D views")
+        window.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        self._window = window
+        drop_target = getattr(self.parent(), "continuation_drop", None)
+        if drop_target is not None:
+            from .continuation_drop import ContinuationDrop
+            window._csv_drop = ContinuationDrop(window, window)
+            window._csv_drop.dropped.connect(drop_target.dropped)
+            window._csv_drop.rejected.connect(drop_target.rejected)
+        layout = QtWidgets.QVBoxLayout(window)
+        header = QtWidgets.QHBoxLayout()
+        header.addStretch(1)
+        close = QtWidgets.QPushButton("Exit full screen", window)
+        close.clicked.connect(window.close)
+        header.addWidget(close)
+        layout.addLayout(header)
+        split = QtWidgets.QSplitter(QtCore.Qt.Horizontal, window)
+        scroll = QtWidgets.QScrollArea(split)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        scroll.setMinimumWidth(480)
+        self._detail_controls = _slot(scroll, "Frame tools appear with the result")
+        scroll.setWidget(self._detail_controls)
+        self._detail_slot = _slot(split, "Waiting for a frame")
+        status = self._detail_slot.findChild(QtWidgets.QLabel)
+        status.setTextFormat(QtCore.Qt.PlainText)
+        self.loading.connect(status.setText)
+        self.failed.connect(status.setText)
+        split.addWidget(scroll)
+        split.addWidget(self._detail_slot)
+        split.setStretchFactor(1, 1)
+        split.setSizes([500, max(300, self.sync_widget.screen().availableGeometry().width() - 500)])
+        layout.addWidget(split, 1)
+        window.installEventFilter(self)
+        window.showFullScreen()
+        self.fullscreen_changed.emit(True)
+        if self._latest:
+            self._generation += 1
+            self._signature = self._pending_signature = None
+            self.set_snapshot(*self._latest)
+
+    def _leave_detail(self, *, shutting_down=False):
+        if not shutting_down and not self.prepare_for_snapshot_change():
+            return False
+        self._generation += 1
+        self._pending_signature = self._signature = None
+        if self.builder is not None and self.builder.volume_paths:
+            owner = self.lineage_source
+            owner.volume_paths = list(self.builder.volume_paths)
+            owner._gallery_csv_sources = list(self.builder._gallery_csv_sources)
+            owner._sequence_editable_cells_by_index = dict(self.builder._sequence_editable_cells_by_index)
+            if self.tree is not None:
+                self.tree.owner = owner
+            if not shutting_down:
+                self._update_tree(owner)
+        self._close_views(keep_tree=True)
+        if self.builder is not None:
+            self.builder._lineage_tree_window = None
+            self.builder._close_approved = True
+            self.builder.close()
+            self.builder.deleteLater()
+            self.builder = None
+        self._bound_editor = None
+        self._draft = None
+        self._navigation = None
+        self._window = None
+        self._detail_slot = self._detail_controls = None
+        self.fullscreen_changed.emit(False)
+        if self._latest and not shutting_down:
+            self.set_snapshot(*self._latest)
+        return True
 
     def eventFilter(self, watched, event):
+        if self._window is not None and watched is self._window:
+            if event.type() == QtCore.QEvent.Close:
+                if not self._leave_detail():
+                    event.ignore()
+                    return True
+            elif event.type() == QtCore.QEvent.KeyPress and event.key() == QtCore.Qt.Key_Escape:
+                watched.close()
+                return True
         if (event.type() == QtCore.QEvent.Close and not self._disposing_views
                 and watched in (self.tree, self.sync) and watched not in self._fullscreen):
             event.ignore()
@@ -555,6 +861,10 @@ class LiveMonitorViews(QtCore.QObject):
 
     def shutdown(self):
         self._closed = True
+        if self._window is not None:
+            window = self._window
+            self._leave_detail(shutting_down=True)
+            window.close()
         self._generation += 1
         self._overlay_timer.stop()
         self._close_views()

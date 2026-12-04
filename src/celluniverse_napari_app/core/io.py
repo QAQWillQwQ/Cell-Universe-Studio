@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import re
 from pathlib import Path
+from stat import S_ISREG
 
 import numpy as np
 import tifffile
@@ -85,6 +86,8 @@ class CellSequenceReader:
     @staticmethod
     def signature(path):
         stat = path.stat()
+        if not S_ISREG(stat.st_mode):
+            raise OSError(f"Expected a CSV file: {path}")
         return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
     def read(self, cells_csv: Path):

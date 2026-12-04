@@ -43,9 +43,11 @@ class RunBorder(QtWidgets.QWidget):
         self._clock = QtCore.QElapsedTimer()
         self._track = QtGui.QPainterPath()
         self._rotation = 0.0
+        self._painted_rotation = None
+        self._surface = QtGui.QImage()
         self._rim = QtGui.QRegion()
         self._timer = QtCore.QTimer(self)
-        self._timer.setInterval(33)
+        self._timer.setInterval(40)
         self._timer.timeout.connect(self._advance)
         self.hide()
         panel.installEventFilter(self)
@@ -59,7 +61,7 @@ class RunBorder(QtWidgets.QWidget):
     def _sync_style(self):
         self.setVisible(self._running and fancy_effects_enabled())
         if self.isVisible():
-            self.raise_()
+            self.lower()
 
     def eventFilter(self, watched, event):
         if event.type() in (QtCore.QEvent.Show, QtCore.QEvent.Resize):
@@ -84,6 +86,10 @@ class RunBorder(QtWidgets.QWidget):
             self._track.addRoundedRect(edge, 12, 12)
         # Keep the running log and the rest of the panel out of repaint requests.
         self._rim = QtGui.QRegion(self.rect()) - QtGui.QRegion(self.rect().adjusted(36, 36, -36, -36))
+        # The glow is soft. Paint it once at logical resolution even on Retina
+        # displays; Qt still paints the adjacent text and controls at full resolution.
+        self._surface = QtGui.QImage(self.size(), QtGui.QImage.Format_ARGB32_Premultiplied)
+        self._painted_rotation = None
         super().resizeEvent(event)
 
     def _advance(self):
@@ -92,7 +98,20 @@ class RunBorder(QtWidgets.QWidget):
         self.update(self._rim)
 
     def paintEvent(self, event):
+        if self._surface.isNull():
+            return
+        if self._rotation != self._painted_rotation:
+            self._draw_rim()
+            self._painted_rotation = self._rotation
         painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+        painter.setClipRegion(self._rim)
+        painter.drawImage(0, 0, self._surface)
+
+    def _draw_rim(self):
+        self._surface.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(self._surface)
+        painter.setClipRegion(self._rim)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.setBrush(QtCore.Qt.NoBrush)
         center = QtCore.QRectF(self.rect()).center()

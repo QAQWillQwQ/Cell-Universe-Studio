@@ -58,6 +58,20 @@ def test_fullscreen_keeps_one_live_bounded_editor_and_reading_position():
     app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
+def test_log_burst_yields_between_document_updates():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    log = LiveRunLog()
+    entries = ['row %04d ' % i + 'x' * 256 for i in range(210)]
+    log.append('\n'.join(entries))
+    log._flush()
+    assert log._pending and entries[-1] not in log.editor.toPlainText()
+    while log._pending:
+        log._flush()
+    assert log.editor.toPlainText().splitlines() == entries
+    log.deleteLater()
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
 def test_controller_poll_streams_frame_and_supervisor_without_another_status_tick(tmp_path, monkeypatch):
     from PyQt5 import QtTest
     from celluniverse_napari_app.runtime.assisted_run_controller import AssistedRunController

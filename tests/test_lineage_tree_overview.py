@@ -105,6 +105,39 @@ def test_overview_keeps_every_point_and_clickable_readable_track_labels(overview
     assert all(card.isVisible() for card in cards.values())
 
 
+def test_animated_backdrop_reuses_record_paint_until_tree_or_view_changes(overview):
+    app, scene, view, cards, _navigate = overview
+    key = ('track_a', 30, 0)
+    def render():
+        image = QtGui.QImage(view.viewport().size(), QtGui.QImage.Format_ARGB32_Premultiplied)
+        image.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(image)
+        view.drawForeground(painter, scene.sceneRect())
+        painter.end()
+        return image
+
+    original = render()
+    with patch.object(view, "_render_record_labels", wraps=view._render_record_labels) as draw:
+        assert render() == original
+        assert render() == original
+        draw.assert_not_called()
+        cards[key].setSelected(True)
+        assert render() != original
+        cards[key].setSelected(False)
+        old_point = view.screen_layout()['points'][key]
+        cards[key].setPos(cards[key].pos() + QtCore.QPointF(400, 0))
+        app.processEvents()
+        assert view.screen_layout()['points'][key] != old_point
+        moved = render()
+        cards[key].color = QtGui.QColor('#ffee11')
+        view.set_frame_records(cards)
+        assert render() != moved
+        before = draw.call_count
+        view.scale(1.5, 1.5)
+        render()
+        assert draw.call_count == before + 1
+
+
 def test_small_offset_click_selects_nearest_frame_and_empty_space_does_not(overview):
     app, scene, view, cards, navigate = overview
     a, b, pa, pb = exposed_pair(view)

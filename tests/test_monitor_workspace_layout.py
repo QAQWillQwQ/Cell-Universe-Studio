@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('CELL_GENESIS_USE_TMP_NAPARI_DIRS', '1')
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 from celluniverse_napari_app.diagnostics.algorithm_monitor import AlgorithmMonitor
 from celluniverse_napari_app.ui.value_controls import LiquidDisplayToggle
 
@@ -42,6 +42,10 @@ class MonitorWorkspaceTests(unittest.TestCase):
                 self.assertGreater(m.top_split.widget(1).width(), 200)
                 self.assertGreater(m.live_views.lineage_widget.width(), 200)
                 self.assertGreater(m.runtime_region.mapTo(m, QtCore.QPoint()).y(), m.top_split.mapTo(m, QtCore.QPoint()).y())
+                heading = m.runtime_heading.geometry()
+                self.assertGreaterEqual(heading.top(), 10)
+                self.assertGreaterEqual(heading.height(), m.runtime_heading.fontMetrics().height())
+                self.assertLess(heading.bottom(), m.runtime_details.y())
                 self.assertEqual(m.controls_scroll.horizontalScrollBar().maximum(), 0)
                 for button in (m.lineage_button, m.sync_button, m.fullscreen_button):
                     pos = button.mapTo(m, QtCore.QPoint())
@@ -54,42 +58,25 @@ class MonitorWorkspaceTests(unittest.TestCase):
                     self.assertLessEqual(pos.x() + field.width(), viewport.width(), name)
         self.assertIsInstance(m.assisted_panel.monitor_switch, LiquidDisplayToggle)
 
-    def test_original_editor_controls_fit_loaded_drawer(self):
+    def test_fullscreen_editor_controls_fit_separate_scroll_area(self):
         m = self.monitor
+        m.live_views.open_sync()
         with tempfile.TemporaryDirectory() as directory:
-            m.live_views.builder = m.live_views._create_builder(Path(directory) / 'settings.ini')
-            builder = m.live_views.builder
+            builder = m.live_views._create_builder(Path(directory) / 'settings.ini')
+            m.live_views.builder = builder
+            window = m.live_views._window
+            window.showNormal()
             for width in (1000, 1680):
-                with self.subTest(width=width):
-                    m.resize(width, 1000); m.show(); self.app.processEvents()
-                    m._live_controls_ready = False
-                    m._live_views_loaded(8); self.app.processEvents()
-                    self.assertEqual(m.sidebar_host._sidebar_width, 520)
-                    if width == 1000:
-                        self.assertFalse(m.sidebar_host.is_expanded())
-                    m.sidebar_host.set_expanded(True); self.app.processEvents()
-                    viewport = m.controls_scroll.viewport()
-                    panel_pos = builder.control_panel.mapTo(viewport, QtCore.QPoint())
-                    self.assertGreaterEqual(panel_pos.x(), 0)
-                    self.assertLessEqual(panel_pos.x() + builder.control_panel.width(), viewport.width())
-                    self.assertEqual(m.controls_scroll.horizontalScrollBar().maximum(), 0)
-                    for button in (m.lineage_button, m.sync_button, m.fullscreen_button):
-                        pos = button.mapTo(m, QtCore.QPoint())
-                        self.assertLessEqual(pos.x() + button.width(), m.width())
-                    # Each original action must fit its containing row. Vertical
-                    # scrolling is intended; horizontal clipping is not.
-                    for field in builder.control_panel.findChildren(QtWidgets.QPushButton):
-                        if not field.isVisibleTo(builder.control_panel):
-                            continue
+                window.resize(width, 850)
+                self.app.processEvents()
+                viewport = window.findChild(QtWidgets.QScrollArea).viewport()
+                self.assertIs(builder.control_panel.parentWidget(), m.live_views._detail_controls)
+                self.assertFalse(m.controls_scroll.isAncestorOf(builder.control_panel))
+                for field in builder.control_panel.findChildren(QtWidgets.QPushButton):
+                    if field.isVisibleTo(builder.control_panel):
                         point = field.mapTo(viewport, QtCore.QPoint())
                         self.assertGreaterEqual(point.x(), 0, field.text())
                         self.assertLessEqual(point.x() + field.width(), viewport.width(), field.text())
-                    capture = os.environ.get('MONITOR_UI_CAPTURE_DIR')
-                    if capture:
-                        Path(capture).mkdir(parents=True, exist_ok=True)
-                        m.grab().save(str(Path(capture) / f'monitor_controls_{width}.png'))
-            # Detach no renderer exists: this fixture checks actual controls,
-            # while live GPU frame rendering has separate platform coverage.
 
     def test_frame_navigation_stays_visible_and_skips_missing_results(self):
         m = self.monitor
@@ -125,6 +112,14 @@ class MonitorWorkspaceTests(unittest.TestCase):
         self.assertEqual(m.workspace_layout.contentsMargins().left(), 8)
         m.sidebar_host.set_expanded(True)
         m.fullscreen_button.click(); self.app.processEvents()
+        self.assertTrue(m.live_views.sync_is_open())
+        self.assertFalse(m.lineage_view.isHidden())
+        self.assertFalse(m.runtime_region.isHidden())
+        m.fullscreen_button.click()
+        m.source_tabs.setCurrentIndex(1)
+        m.fullscreen_button.click(); self.app.processEvents()
+        self.assertIs(m.sync_stack.currentWidget(), m.viewer_host)
+        self.assertFalse(m.live_views.sync_is_open())
         self.assertTrue(m.lineage_view.isHidden())
         self.assertTrue(m.runtime_region.isHidden())
         self.assertEqual(m.workspace_layout.contentsMargins().left(), 8)
@@ -132,25 +127,22 @@ class MonitorWorkspaceTests(unittest.TestCase):
         self.assertFalse(m.lineage_view.isHidden())
         self.assertFalse(m.runtime_region.isHidden())
 
-    def test_loaded_workspace_resizes_without_squeezing_two_editors(self):
+    def test_loaded_workspace_keeps_run_controls_visible_at_both_widths(self):
         m = self.monitor
         m.resize(1680, 1000); m.show(); self.app.processEvents()
-        m._live_views_loaded(8)
-        m.assisted_panel.set_status({'state': 'completed', 'frame': 8, 'start': 1, 'end': 8, 'progress': {'accepted_frames': 8, 'completed_frames': 8, 'total_frames': 8}})
-        self.app.processEvents()
-        self.assertTrue(m.sidebar_host.is_expanded())
-        m.resize(1000, 1000); self.app.processEvents()
+        m.assisted_panel.set_status({'state': 'running', 'frame': 8})
+        for width in (1680, 1000):
+            m.resize(width, 1000)
+            m._live_views_loaded(8)
+            self.app.processEvents()
+            self.assertTrue(m.sidebar_host.is_expanded())
+            self.assertEqual(m.workspace_layout.contentsMargins().left(), 348)
+            self.assertTrue(m.assisted_panel.pause_button.isVisible())
+            self.assertTrue(m.assisted_panel.pause_button.isEnabled())
+        m.sidebar_host.set_expanded(False)
+        m._live_views_loaded(9)
         self.assertFalse(m.sidebar_host.is_expanded())
-        self.assertEqual(m.workspace_layout.contentsMargins().left(), 8)
-        self.assertGreater(m.top_split.widget(1).width(), 400)
-        m.sidebar_host.set_expanded(True); self.app.processEvents()
-        self.assertEqual(m.workspace_layout.contentsMargins().left(), 8)
-        self.assertGreater(m.top_split.widget(1).width(), 400)
-        for button in (m.lineage_button, m.sync_button, m.fullscreen_button):
-            point = button.mapTo(m, QtCore.QPoint())
-            self.assertLessEqual(point.x() + button.width(), m.width())
-        m.resize(1680, 1000); self.app.processEvents()
-        self.assertEqual(m.workspace_layout.contentsMargins().left(), 528)
+        m.sidebar_host.set_expanded(True)
         for width in (1000, 1680, 1000):
             m.resize(width, 1000); self.app.processEvents()
             self.assertEqual(m.sidebar_host.content.width(), width)
@@ -192,6 +184,29 @@ class MonitorWorkspaceTests(unittest.TestCase):
         self.assertFalse(m.lineage_view.isHidden())
         self.assertIs(m.top_split.widget(0), m.live_views.lineage_widget)
 
+    def test_drop_over_detached_editor_control_uses_monitor_run_guard(self):
+        m = self.monitor
+        shell = QtWidgets.QWidget()
+        m.setParent(shell)
+        m.live_views.open_sync()
+        child = QtWidgets.QLineEdit(m.live_views._window)
+        child.setAcceptDrops(True)
+        mime = QtCore.QMimeData()
+        mime.setUrls([QtCore.QUrl.fromLocalFile('/saved.csv')])
+        with patch.object(m, 'is_algorithm_busy', return_value=True), patch.object(m, '_show_alert') as alert:
+            enter = QtGui.QDragEnterEvent(QtCore.QPoint(1,1), QtCore.Qt.CopyAction, mime,
+                                          QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+            self.app.sendEvent(child, enter)
+            self.assertTrue(enter.isAccepted())
+            drop = QtGui.QDropEvent(QtCore.QPointF(1,1), QtCore.Qt.CopyAction, mime,
+                                    QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+            self.app.sendEvent(child, drop)
+            alert.assert_called_once()
+            self.assertIn('Pause', alert.call_args.args[0]['message'])
+            self.assertEqual(child.text(), '')
+        m.live_views.close_sync()
+        m.setParent(None)
+
     def test_required_configuration_prevents_run(self):
         panel = self.monitor.assisted_panel
         panel.engine_yaml.clear(); panel.input_dir.clear(); panel.output_root.clear()
@@ -231,9 +246,10 @@ class MonitorWorkspaceTests(unittest.TestCase):
         calls = []; m.busy_changed.connect(calls.append)
         with patch.object(m.live_views, 'set_running_locked') as lock:
             m.assisted_controller._publish({'state': 'running'})
+            m.assisted_controller._publish({'state': 'running', 'frame': 2})
             self.assertTrue(m.is_algorithm_busy())
             self.assertFalse(m.source_tabs.isTabEnabled(1))
-            self.assertIn(True, calls); lock.assert_called_with(True)
+            self.assertEqual(calls, [True]); lock.assert_called_once_with(True)
         event = type('CloseEvent', (), {'ignore': lambda self: setattr(self, 'ignored', True)})()
         with patch.object(m, '_show_alert'):
             m.closeEvent(event)

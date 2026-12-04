@@ -485,7 +485,9 @@ def check_monitor_run(worker: Path, resources: Path, output: Path, environment: 
                    "PYTHONDONTWRITEBYTECODE": "1"}
     # Disposable caches stay in the isolated evidence directory, including when
     # the candidate itself resides on a protected external build drive.
-    for variable, name in (("TMPDIR", "temp"), ("NUMBA_CACHE_DIR", "numba"),
+    # The worker takes its session lock in the user's Application Support.
+    # Test a fresh account without touching any real run's lock or settings.
+    for variable, name in (("HOME", "home"), ("TMPDIR", "temp"), ("NUMBA_CACHE_DIR", "numba"),
                            ("MPLCONFIGDIR", "matplotlib"), ("XDG_CACHE_HOME", "cache")):
         destination = directory / name
         destination.mkdir()

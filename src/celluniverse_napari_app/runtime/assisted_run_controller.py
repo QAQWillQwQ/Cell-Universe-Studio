@@ -22,6 +22,7 @@ from .full_pipeline_engine import ENGINE_SCRIPT, ENGINE_PROFILE, resolve_engine_
 from .assisted_log import AssistedLogTail
 from .assisted_timing import AssistedTimingReader
 from .._locations import STUDIO_ROOT
+from ..core.io import CellSequenceReader
 
 EXPERIMENTS = Path("/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬")
 BUSY_STATES = frozenset({'running', 'preparing', 'starting', 'approving', 'pause_requested', 'waiting'})
@@ -113,10 +114,18 @@ def _require_external(path: Path) -> None:
         raise ValueError("Choose a session folder inside " + str(EXPERIMENTS))
 
 
-def _write_json(path: Path, value: dict) -> None:
+def _write_json(path: Path, value: dict, *, durable=False) -> None:
     temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".partial")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    try:
+        with temporary.open("x", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write("\n")
+            if durable:
+                stream.flush()
+                os.fsync(stream.fileno())
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _read_json(path: Path) -> dict:
@@ -124,6 +133,73 @@ def _read_json(path: Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError("Expected an object in " + str(path))
     return value
+
+
+class _PollResult(QtCore.QObject):
+    ready = QtCore.pyqtSignal(object)
+
+
+class _PauseWrite(QtCore.QRunnable):
+    def __init__(self, session):
+        super().__init__()
+        self.session = session
+        self.error = None
+        self.result = _PollResult()
+
+    def run(self):
+        try:
+            if self.session.is_relative_to("/Volumes"):
+                _require_external(self.session)
+            # This is the same durable marker consumed by assisted_pipeline
+            # at its safe frame boundary. No new interpreter is needed.
+            _write_json(self.session / "pause_requested.json", dict(requested_unix=time.time()), durable=True)
+        except (OSError, ValueError) as exc:
+            self.error = str(exc)
+        self.result.ready.emit(self)
+
+
+class _SessionPoll(QtCore.QRunnable):
+    """Read one consistent session update without blocking the GUI on its volume."""
+
+    def __init__(self, session, reader, worker, exit_code, check_pause):
+        super().__init__()
+        self.result = _PollResult()
+        self.session, self.reader = session, reader
+        self.worker, self.exit_code = worker, exit_code
+        self.status = self.timing = self.request = self.preview = None
+        self.error = self.request_error = None
+        self.check_pause = check_pause
+        self.pause_missing = False
+
+    def run(self):
+        try:
+            self.status = _read_json(self.session / "status.json")
+            state = self.status.get('state', self.status.get('status'))
+            if self.check_pause and state in {'running', 'waiting'}:
+                self.pause_missing = not (self.session / 'pause_requested.json').is_file()
+            try:
+                self.timing = self.reader.collect(self.session, self.status)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self.timing = dict(available=False, error='Timing unavailable: ' + str(exc))
+            if state == "needs_review":
+                try:
+                    self.request = _read_json(self.session / "request.json")
+                except (OSError, ValueError) as exc:
+                    self.request_error = str(exc)
+            if state == "needs_review":
+                request = self.request or {}
+                path = request.get('preview_csv') or request.get('draft_csv')
+            else:
+                path = self.status.get('delivered_csv') or self.status.get('delivery_csv') or self.status.get('accepted_csv')
+            if path:
+                try:
+                    stamp = CellSequenceReader.signature(Path(path))
+                except OSError:
+                    stamp = None
+                self.preview = (str(path), stamp)
+        except Exception as exc:
+            self.error = str(exc)
+        self.result.ready.emit(self)
 
 
 class AssistedRunController(QtCore.QObject):
@@ -145,7 +221,6 @@ class AssistedRunController(QtCore.QObject):
         self._command: QtCore.QProcess | None = None
         self._worker: subprocess.Popen | None = None
         self._unexpected_exit = None
-        self._last_status = ""
         self._last_request = ""
         self._terminal = ""
         self._log_tail = AssistedLogTail(self)
@@ -156,6 +231,9 @@ class AssistedRunController(QtCore.QObject):
         self._notifications: list[QtCore.QProcess] = []
         self._last_alert = ''
         self._timing_reader = AssistedTimingReader()
+        self._poll_task = self._pause_task = None
+        self._poll_again = False
+        self._pause_session = None
 
     def is_busy(self) -> bool:
         return bool(self._command is not None or
@@ -173,7 +251,7 @@ class AssistedRunController(QtCore.QObject):
     def _error(self, exc, *, terminal=False) -> None:
         message = str(exc)
         self.log_line.emit(message)
-        if self.session_dir is not None:
+        if self.session_dir is not None and not terminal:
             try:
                 saved = _read_json(self.session_dir / "status.json")
                 saved_state = saved.get("state", saved.get("status"))
@@ -221,7 +299,8 @@ class AssistedRunController(QtCore.QObject):
                 config.pop("reviewed_csv", None)
             self.session_dir = output
             self.request = {}
-            self._last_request = self._last_status = self._terminal = ""
+            self._last_request = self._terminal = ""
+            self._pause_session = None
             self._log_tail.reset(output)
             config_path = output / "studio_session_input.json"
             _write_json(config_path, config)  # JSON is also valid YAML.
@@ -339,7 +418,8 @@ class AssistedRunController(QtCore.QObject):
                 raise FileNotFoundError("This session's algorithm installation is unavailable.")
             self.session_dir = session
             self.request = {}
-            self._last_status = self._last_request = self._terminal = ""
+            self._last_request = self._terminal = ""
+            self._pause_session = None
             self._log_tail.reset(session, recent=True)
             self._timer.start()
             self.poll()
@@ -371,31 +451,70 @@ class AssistedRunController(QtCore.QObject):
             self._error(exc)
 
     def pause(self):
-        try:
-            if self.session_dir is None:
-                raise RuntimeError("There is no active session.")
-            self._publish(dict(self.status, state='pause_requested', stage='finishing current frame'))
-            self._short_command(["pause", "--session", str(self.session_dir)], self.poll)
-        except Exception as exc:
-            self._error(exc)
+        if self.session_dir is None:
+            self._error("There is no active session.")
+            return
+        if self._pause_session == self.session_dir:
+            return
+        self._pause_session = self.session_dir
+        self._status_before_pause = self.status
+        self._write_pause()
+        self._publish(dict(self.status, state='pause_requested', stage='finishing current frame'))
+
+    def _write_pause(self):
+        task = _PauseWrite(self.session_dir)
+        self._pause_task = task
+        task.result.ready.connect(self._pause_written, QtCore.Qt.QueuedConnection)
+        QtCore.QThreadPool.globalInstance().start(task, 1)
+
+    def _pause_written(self, task):
+        if task is not self._pause_task:
+            return
+        self._pause_task = None
+        if self.session_dir != task.session or self._pause_session != task.session:
+            return
+        if task.error:
+            self._pause_session = None
+            message = 'Could not request a safe pause: ' + task.error
+            self.log_line.emit(message)
+            self._publish(dict(self._status_before_pause, message=message, error=message))
+            self._alert(dict(kind='error', title='Pause failed', message=message), 'pause:' + message)
+        self.poll()
 
     def poll(self):
         if self.session_dir is None:
             return
+        if self._poll_task is not None:
+            self._poll_again = True
+            return
+        # Observe exit before reading the final on-disk state. A worker can
+        # commit its last checkpoint between two visible progress updates.
+        worker_exit = self._worker.poll() if self._worker is not None else None
+        task = _SessionPoll(self.session_dir, self._timing_reader, self._worker, worker_exit,
+                            self._pause_session == self.session_dir and self._pause_task is None)
+        self._poll_task = task
+        task.result.ready.connect(self._receive_poll, QtCore.Qt.QueuedConnection)
+        QtCore.QThreadPool.globalInstance().start(task)
+
+    def _receive_poll(self, result):
+        self._poll_task = None
+        again, self._poll_again = self._poll_again, False
+        if result.session != self.session_dir or result.worker is not self._worker:
+            if self._timer.isActive():
+                self.poll()
+            return
         try:
-            # Read the final status only after observing process exit. The worker
-            # writes it atomically before exiting, sometimes in the same timer tick.
-            worker_exit = self._worker.poll() if self._worker is not None else None
-            try:
-                status = _read_json(self.session_dir / "status.json")
-            except (OSError, ValueError) as exc:
+            worker_exit = result.exit_code
+            status = result.status
+            if result.error:
                 if worker_exit is None:
-                    raise
+                    self.log_line.emit("Cannot read session status; retrying: " + result.error)
+                    return
                 self._worker = None
                 self._unexpected_exit = (self.session_dir, None)
                 self._timer.stop()
                 self._log_tail.poll(dict(self.status, state="error"))
-                self._error(f"Algorithm worker exited ({worker_exit}). Its final status could not be read: {exc}", terminal=True)
+                self._error(f"Algorithm worker exited ({worker_exit}). Its final status could not be read: {result.error}", terminal=True)
                 return
             if worker_exit is not None:
                 self._worker = None
@@ -407,20 +526,32 @@ class AssistedRunController(QtCore.QObject):
                     return
             if self._unexpected_exit == (self.session_dir, status):
                 return
+            terminal_state = dict(status)
             status.setdefault("state", status.get("status", "unknown"))
             status.setdefault("session_dir", str(self.session_dir))
-            terminal_encoded = json.dumps(status, sort_keys=True)
-            try:
-                status['timing'] = self._timing_reader.collect(self.session_dir, status)
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                status['timing'] = dict(available=False, error='Timing unavailable: ' + str(exc))
-            encoded = json.dumps(status, sort_keys=True)
-            if encoded != self._last_status:
-                self._last_status = encoded
-                self._publish(status)
+            status['timing'] = result.timing
+            status['checked_preview'] = result.preview
+            if result.request is not None:
+                result.request['checked_preview'] = result.preview
+                status['preview_request_id'] = result.request.get('request_id')
+            if self._pause_session == self.session_dir:
+                if status["state"] in {"running", "waiting", "starting", "prepared"}:
+                    # An older runner clears a previous pause marker when it
+                    # acquires its lock. Reassert this user's pending request.
+                    if result.pause_missing and self._pause_task is None:
+                        self._write_pause()
+                    status.update(state='pause_requested', stage='finishing current frame')
+                else:
+                    self._pause_session = None
+            # Live clocks advance once per read. Terminal events have a
+            # separate identity which excludes interpolated timing values.
+            self._publish(status)
             self._log_tail.poll(status)
             if status["state"] == "needs_review":
-                request = _read_json(self.session_dir / "request.json")
+                if result.request_error:
+                    self.log_line.emit("Cannot read review request; retrying: " + result.request_error)
+                    return
+                request = result.request
                 request.setdefault("session_dir", str(self.session_dir))
                 if request.get("request_id") != self._last_request:
                     self.request = request
@@ -431,21 +562,25 @@ class AssistedRunController(QtCore.QObject):
                         'review:' + str(request['request_id']))
             else:
                 self.request = {}
-            if status["state"] in {"completed", "failed", "paused"} and terminal_encoded != self._terminal:
-                self._terminal = terminal_encoded
+            if status["state"] in {"completed", "failed", "paused"} and terminal_state != self._terminal:
+                self._terminal = terminal_state
                 self.finished.emit(status)
                 if status['state'] == 'failed':
                     self._alert(dict(status, kind='error', title='Algorithm stopped',
                                      message=str(status.get('error') or 'The run stopped. Saved frames are preserved.')),
-                                'failed:' + str(status.get('updated_unix', encoded)))
+                                'failed:' + str(status.get('updated_unix', terminal_state)))
             if worker_exit is not None and self._busy != self.is_busy():
                 self._busy = self.is_busy()
                 self.busy_changed.emit(self._busy)
-            if self._worker is None and status["state"] in {"completed", "failed"}:
+            waiting_for_csv = status["state"] == "completed" and result.preview and result.preview[1] is None
+            if self._worker is None and status["state"] in {"completed", "failed"} and not waiting_for_csv:
                 self._timer.stop()
         except (OSError, ValueError, KeyError) as exc:
             # An unplugged volume or partial write is never interpreted as success.
             self.log_line.emit("Cannot read session status; retrying: " + str(exc))
+        finally:
+            if again and self._timer.isActive():
+                self.poll()
 
     def _alert(self, alert: dict, key: str) -> None:
         if key == self._last_alert:

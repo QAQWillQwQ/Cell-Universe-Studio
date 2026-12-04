@@ -315,10 +315,8 @@ class FrameRangeSlider(QtWidgets.QSlider):
 
     def __init__(self, frame_numbers: list[int], pane_count: int, parent=None) -> None:
         super().__init__(QtCore.Qt.Horizontal, parent)
-        self.frame_numbers = frame_numbers
         self.pane_count = pane_count
-        self._maximum_frame_digits = max((len(str(n)) for n in frame_numbers), default=1)
-        self.setRange(0, max(0, len(frame_numbers) - pane_count))
+        self.set_frames(frame_numbers)
         self.setMinimumHeight(48)
         self.setMinimumWidth(220)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
@@ -327,6 +325,11 @@ class FrameRangeSlider(QtWidgets.QSlider):
         self.setAccessibleName("Shared frame range")
         self._material = NativeTimelineMaterial(self)
         self.setMouseTracking(True)
+
+    def set_frames(self, numbers):
+        self.frame_numbers = numbers
+        self._maximum_frame_digits = max((len(str(n)) for n in numbers), default=1)
+        self.setRange(0, max(0, len(numbers) - self.pane_count))
 
     def range_text(self) -> str:
         if not self.frame_numbers:
@@ -1304,21 +1307,16 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             raise ValueError("Choose two or four synchronized panes.")
         super().__init__(parent, QtCore.Qt.Widget if embedded else QtCore.Qt.Window)
         self._monitor_embedded = bool(embedded)
-        from .initial_state_tool import infer_tiff_frame_number, InitialStateBuilder
+        from .initial_state_tool import InitialStateBuilder
 
         self.editor = editor
         self._annotation_source = self._uses_annotations()
         self._labelled_selection = ()
         self.pane_count = pane_count
-        self.paths = tuple(editor.volume_paths)
         self.store = editor._sequence_store
-        if not self.paths or self.store is None:
+        if not editor.volume_paths or self.store is None:
             raise ValueError("Open a TIFF sequence before starting synchronized review.")
-        parsed_frames = [infer_tiff_frame_number(Path(path)) for path in self.paths]
-        self._frame_numbers_by_index = [number if number is not None else index + 1
-                                        for index, number in enumerate(parsed_frames)]
-        self.sequence_indices = canonical_review_indices(self.paths)
-        self.frame_numbers = [self._frame_numbers_by_index[index] for index in self.sequence_indices]
+        self._index_paths(editor.volume_paths)
         self._generation = 0
         self._closed = False
         self._review_color_palette = None
@@ -1890,6 +1888,27 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         with trace_operation(self, "review_window.activate"):
             self.activateWindow()
 
+    def _index_paths(self, paths):
+        from .initial_state_tool import infer_tiff_frame_number
+        self.paths = tuple(paths)
+        numbers = (infer_tiff_frame_number(path) for path in self.paths)
+        self._frame_numbers_by_index = [number if number is not None else index + 1
+                                        for index, number in enumerate(numbers)]
+        self.sequence_indices = canonical_review_indices(self.paths)
+        self.frame_numbers = [self._frame_numbers_by_index[index] for index in self.sequence_indices]
+
+    def show_accepted_frames(self, index, images, finished):
+        """Move both existing canvases to the newly accepted data in one update."""
+        self._index_paths(self.editor.volume_paths)
+        with QtCore.QSignalBlocker(self.timeline):
+            self.timeline.set_frames(self.frame_numbers)
+        self.frame_input.set_frames(self.frame_numbers)
+        self._review_color_palette = None
+        position = self.sequence_indices.index(index)
+        start = max(0, position + 1 - self.pane_count)
+        visible = self.sequence_indices[start:position + 1]
+        self.show_range(start, frame_indices=visible, prepared=images, finished=finished)
+
     def _editor_matches(self) -> bool:
         valid = self.store is self.editor._sequence_store and tuple(self.editor.volume_paths) == self.paths
         if not valid:
@@ -2009,8 +2028,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             pane.viewer.camera.center = tuple(center)
         self.status.setText("Recorded continuation" if len(daughters) == 1 else "Recorded division")
 
-    def show_range(self, start: int, *, frame_indices=None) -> None:
+    def show_range(self, start: int, *, frame_indices=None, prepared=None, finished=None) -> None:
         if self._closed or not self._editor_matches():
+            if finished:
+                finished("The dataset changed before the new TIFFs could be displayed.")
             return
         self._seek_timer.stop()
         for pane in self.panes:
@@ -2022,6 +2043,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                     if first in self.sequence_indices:
                         self.timeline.setValue(self.sequence_indices.index(first))
                         self.frame_input.set_current_index(self.timeline.value())
+                if finished:
+                    finished(self.status.text())
                 return
             if isinstance(pane, EditorReviewPane) and not pane.editor._resolve_pending_auto_result("opening another synchronized frame"):
                 with QtCore.QSignalBlocker(self.timeline):
@@ -2029,6 +2052,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                     if first in self.sequence_indices:
                         self.timeline.setValue(self.sequence_indices.index(first))
                         self.frame_input.set_current_index(self.timeline.value())
+                if finished:
+                    finished("Frame navigation is paused for the current edit.")
                 return
         start = min(max(0, start), self.timeline.maximum())
         record_event("sync_review_range", start=start,
@@ -2045,7 +2070,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._jobs.clear()
         visible_indices = list(frame_indices) if frame_indices is not None else self.sequence_indices[start:start + len(self.panes)]
         existing = {pane._image_frame_index: pane.image.data for pane in self.panes if pane.image is not None}
+        if prepared:
+            existing.update(prepared)
         self.clear_selection(refresh=False)
+        pending = []
         with self.camera_sync.paused():
             for offset, pane in enumerate(self.panes):
                 position = start + offset
@@ -2059,10 +2087,13 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 if cached is None:
                     cached = self.store.peek(index)
                 pane.prepare_frame(index, f"Frame {self._frame_numbers_by_index[index]} · Loading…",
-                                   ready=cached is not None)
+                                   ready=cached is not None and finished is None)
                 self.camera_sync.restore(pane.viewer, camera)
                 if cached is not None:
-                    self._loaded(generation, index, cached, "")
+                    if finished:
+                        pending.append((index, cached))
+                    else:
+                        self._loaded(generation, index, cached, "")
                     continue
                 pane.set_loading(True)
                 job = self._executor.submit(self.store.load, index)
@@ -2082,7 +2113,28 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
                 job.add_done_callback(completed)
                 self._jobs.append(job)
-        self._prefetch_range(start)
+        if not getattr(self.editor, "_algorithm_managed", False):
+            self._prefetch_range(start)
+        if finished:
+            # Each canvas publishes its layers in its own turn of the UI loop.
+            # The other pane remains labelled Loading until its TIFF is visible.
+            def display_next():
+                if self._closed:
+                    return
+                if generation != self._generation:
+                    finished("The displayed frame range changed.")
+                    return
+                index, volume = pending.pop(0)
+                if not self._loaded(generation, index, volume, ""):
+                    finished(f"Could not display the accepted TIFF {self.paths[index].name}.")
+                elif pending:
+                    QtCore.QTimer.singleShot(8, display_next)
+                else:
+                    finished("")
+            if len(pending) != len(visible_indices):
+                finished("Missing decoded TIFF for the accepted range.")
+            else:
+                QtCore.QTimer.singleShot(8, display_next)
 
     def _prefetch_range(self, start):
         """Decode once for every pane; keep full sequences only when RAM fits."""
@@ -2117,18 +2169,18 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
 
     @QtCore.Slot(int, int, object, str)
     @timed_stage
-    def _loaded(self, generation: int, index: int, data, error: str) -> None:
+    def _loaded(self, generation: int, index: int, data, error: str) -> bool:
         if self._closed or generation != self._generation or not self._editor_matches():
-            return
+            return False
         pane = next((pane for pane in self.panes if pane.frame_index == index), None)
         if pane is None:
-            return
+            return False
         if error:
             pane.set_loading(False)
             pane.label.setText(f"Frame {self._frame_numbers_by_index[index]} · Could not load TIFF")
             self.status.setText(f"Frame {self._frame_numbers_by_index[index]} · TIFF load failed")
             self.status.setToolTip(f"{self.paths[index].name}: {error}")
-            return
+            return False
         camera = self.camera_sync.state(pane.viewer)
         try:
             with self.camera_sync.paused():
@@ -2154,6 +2206,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             log_error = getattr(self.editor, "_log_napari_error", None)
             if callable(log_error):
                 log_error("synced_review_display", traceback.format_exc())
+            return False
+        return True
 
     def _refresh_pane(self, pane) -> None:
         if pane.frame_index is None or pane.image is None or not pane.image.visible:

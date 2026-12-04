@@ -45,6 +45,8 @@ class BusyRunButton(QtWidgets.QPushButton):
         self._spinner_timer.timeout.connect(self._advance)
 
     def set_busy(self, busy):
+        if self._busy == bool(busy):
+            return
         self._busy = bool(busy)
         self.setText('Running' if busy else 'Run')
         if busy:
@@ -259,6 +261,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.start_button.set_busy(busy)
         self.attach_button.setEnabled(not busy)
         self.pause_button.setEnabled(status in {'running', 'waiting'})
+        self.pause_button.setText('Pausing…' if status == 'pause_requested' else 'Pause')
         self.review_group.setVisible(status in {'needs_review', 'paused', 'ready', 'prepared'})
         if status not in {'needs_review', 'paused'}:
             self.request = None
@@ -270,7 +273,9 @@ class AssistedRunPanel(QtWidgets.QWidget):
         labels = {'idle': 'Ready', 'running': 'Algorithm running', 'preparing': 'Preparing session', 'needs_review': 'Paused - inspection needed', 'paused': 'Paused safely', 'ready': 'Ready to resume', 'prepared': 'Ready to resume', 'waiting': 'Waiting for another session', 'complete': 'Complete - CSV ready', 'failed': 'Stopped - error needs attention'}
         self.state_label.setText(labels.get(status, status.replace('_', ' ').capitalize()))
         color = '#ff7385' if status in {'needs_review', 'failed'} else '#59d7ca'
-        self.state_label.setStyleSheet(f'font-weight: 600; padding: 6px; color: {color};')
+        state_style = f'font-weight: 600; padding: 6px; color: {color};'
+        if self.state_label.styleSheet() != state_style:
+            self.state_label.setStyleSheet(state_style)
         frame = state.get('frame', state.get('current_frame'))
         detail = state.get('progress') if isinstance(state.get('progress'), dict) else {}
         stage = str(state.get('stage_label') or detail.get('stage_label') or state.get('stage') or state.get('message') or '').replace('_', ' ')

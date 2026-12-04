@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch, Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtTest, QtWidgets
 from celluniverse_napari_app.runtime import assisted_run_controller as module
 
 
@@ -32,6 +32,14 @@ class AssistedControllerTests(unittest.TestCase):
         self.controller.deleteLater()
         self.notify_patch.stop()
         self.tmp.cleanup()
+
+    def poll(self):
+        self.controller.poll()
+        clock = QtCore.QElapsedTimer()
+        clock.start()
+        while self.controller._poll_task is not None and clock.elapsed() < 3000:
+            QtTest.QTest.qWait(2)
+        self.assertIsNone(self.controller._poll_task)
 
     def write(self, name, data):
         (self.root / name).write_text(json.dumps(data))
@@ -67,8 +75,8 @@ class AssistedControllerTests(unittest.TestCase):
         self.write("status.json", dict(state="needs_review", frame=7))
         self.write("request.json", request)
         with patch.object(self.controller, "_notify") as notify:
-            self.controller.poll()
-            self.controller.poll()
+            self.poll()
+            self.poll()
         notify.assert_called_once()
         self.assertEqual(self.controller.request["source_sha256"], "abc")
 
@@ -134,10 +142,10 @@ class AssistedControllerTests(unittest.TestCase):
         self.write("status.json", dict(state="running", frame=9))
         self.controller._worker = Mock(returncode=137)
         self.controller._worker.poll.return_value = 137
-        self.controller.poll()
+        self.poll()
         self.assertEqual(self.events[-1]["state"], "error")
         self.assertIn("137", self.events[-1]["message"])
-        self.controller.poll()
+        self.poll()
         self.assertFalse(self.controller.is_busy())
         self.assertFalse(self.controller._timer.isActive())
         self.controller._notify.assert_called_once()
@@ -148,7 +156,7 @@ class AssistedControllerTests(unittest.TestCase):
         (self.root / "status.json").write_bytes(b"\x00\xff")
         self.controller._worker = Mock()
         self.controller._worker.poll.return_value = 1
-        self.controller.poll()
+        self.poll()
         self.assertFalse(self.controller.is_busy())
         self.assertFalse(self.controller._timer.isActive())
         self.assertIn("final status could not be read", self.events[-1]["error"])
@@ -162,6 +170,58 @@ class AssistedControllerTests(unittest.TestCase):
         self.assertEqual(config['mode'], 'assisted')
         self.assertEqual((self.root / "status.json").read_bytes(), b"\x00\xff")
 
+    def test_one_background_read_and_pause_survives_older_heartbeat(self):
+        from threading import Event
+        began, release = Event(), Event()
+        self.write("status.json", dict(state="running", frame=2))
+        actual_collect = self.controller._timing_reader.collect
+
+        def slow_read(*args):
+            began.set()
+            if not release.wait(2):
+                raise RuntimeError("Test did not release the status read")
+            return actual_collect(*args)
+
+        ui_turns = []
+        with patch.object(self.controller._timing_reader, "collect", side_effect=slow_read) as collect, \
+             patch.object(self.controller, "_write_pause", wraps=self.controller._write_pause) as command:
+            try:
+                self.controller.poll()
+                self.assertTrue(began.wait(1))
+                self.controller.poll()
+                self.controller.poll()
+                QtCore.QTimer.singleShot(0, lambda: ui_turns.append(True))
+                QtTest.QTest.qWait(10)
+                self.controller.pause()
+                self.controller.pause()
+                command.assert_called_once()
+                self.assertEqual(ui_turns, [True])
+                self.assertEqual(collect.call_count, 1)
+            finally:
+                release.set()
+            self.poll()
+        self.assertEqual(self.controller.status["state"], "pause_requested")
+        self.assertIn("requested_unix", json.loads((self.root/"pause_requested.json").read_text()))
+        self.write("status.json", dict(state="paused", frame=2))
+        self.poll()
+        self.assertEqual(self.controller.status["state"], "paused")
+
+    def test_unwritable_pause_remains_retryable_and_reports_the_error(self):
+        self.write("status.json", dict(state="running", frame=2))
+        self.poll()
+        errors = []
+        self.controller.alert_requested.connect(errors.append)
+        with patch.object(module, "_write_json", side_effect=OSError("disk offline")):
+            self.controller.pause()
+            clock = QtCore.QElapsedTimer()
+            clock.start()
+            while self.controller._pause_task is not None and clock.elapsed() < 3000:
+                QtTest.QTest.qWait(2)
+        self.assertIn("disk offline", errors[-1]["message"])
+        self.assertIsNone(self.controller._pause_session)
+        self.assertEqual(self.controller.status["state"], "running")
+        self.poll()
+
     def test_worker_writes_final_error_while_previous_status_is_visible(self):
         self.write("status.json", dict(state="running", frame=61))
         def exited():
@@ -170,7 +230,7 @@ class AssistedControllerTests(unittest.TestCase):
         self.controller._worker = Mock()
         self.controller._worker.poll.side_effect = exited
         self.controller._timer.start()
-        self.controller.poll()
+        self.poll()
         self.assertEqual(self.events[-1]["error"], "bad input")
         self.assertFalse(self.controller.is_busy())
         self.assertFalse(self.controller._timer.isActive())
@@ -192,7 +252,7 @@ class AssistedControllerTests(unittest.TestCase):
     def test_old_review_is_cleared_after_acceptance(self):
         self.controller.request = dict(request_id="old", source_sha256="abc")
         self.write("status.json", dict(state="running", frame=8))
-        self.controller.poll()
+        self.poll()
         self.assertEqual(self.controller.request, {})
 
     def test_frame_progress_separates_calculated_draft_from_accepted_result(self):
@@ -221,7 +281,7 @@ class AssistedControllerTests(unittest.TestCase):
 
     def test_attached_active_run_cannot_switch_or_unlock_on_rejected_command(self):
         self.write('status.json', dict(state='running', frame=9))
-        self.controller.poll()
+        self.poll()
         self.assertTrue(self.controller.is_busy())
         self.controller.load_run(self.root/'other')
         self.assertEqual(self.controller.session_dir, self.root)
@@ -241,7 +301,7 @@ class AssistedControllerTests(unittest.TestCase):
         self.controller.alert_requested.connect(alerts.append)
         self.write('status.json', dict(state='needs_review', frame=7))
         self.write('request.json', dict(request_id='r2', frame=7, dataset='Pos8'))
-        self.controller.poll(); self.controller.poll()
+        self.poll(); self.poll()
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]['kind'], 'review')
         self.controller._notify.assert_called_once()
@@ -250,10 +310,10 @@ class AssistedControllerTests(unittest.TestCase):
         alerts = []
         self.controller.alert_requested.connect(alerts.append)
         self.write('status.json', dict(state='failed', error='Incomplete scene review', updated_unix=123))
-        self.controller.poll(); self.controller.poll()
+        self.poll(); self.poll()
         self.assertEqual(len(alerts), 1)
         self.write('status.json', dict(state='completed'))
-        self.controller.poll()
+        self.poll()
         self.assertEqual(len(alerts), 1)
 
     def test_macos_notification_uses_argument_safe_audio_and_notification_processes(self):

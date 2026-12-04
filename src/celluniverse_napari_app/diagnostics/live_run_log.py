@@ -52,14 +52,37 @@ class LiveRunLog(CollapsibleSection):
         # Wrap pathological single-line JSON into bounded document blocks.
         # Short, normal lines remain selectable and copyable as written.
         lines = ['[Earlier output exceeded the display buffer]'] if self._skipped else []
-        for text in self._pending:
+        # Bound layout work per event-loop turn, even when a child emits a
+        # burst of long JSON records. The on-disk logs retain every byte.
+        remaining = 16 * 1024
+        while self._pending and remaining > 0:
+            text = self._pending.popleft()
+            split = len(text) > remaining
+            if split:
+                cut = text.rfind('\n', 0, remaining)
+                if cut <= 0:
+                    if remaining < 16 * 1024:
+                        self._pending.appendleft(text)
+                        break
+                    cut = remaining
+                rest = text[cut:]
+                if rest.startswith('\n'):
+                    rest = rest[1:]
+                self._pending.appendleft(rest)
+                self._length -= len(text) - len(rest)
+                text = text[:cut]
+            else:
+                self._length -= len(text) + 1
+            remaining = 0 if split else remaining - len(text) - 1
             for line in text.splitlines():
                 lines.extend(line[i:i + 4096] for i in range(0, max(1, len(line)), 4096))
-        self._pending.clear()
-        self._length = 0
         self._skipped = False
+        if self._pending:
+            self._timer.start()
+        else:
+            self._length = 0
         if lines:
-            self.editor.appendPlainText('\n'.join(lines))
+            self.editor.appendPlainText('\n'.join(lines[-self.editor.maximumBlockCount():]))
 
     def open_fullscreen(self):
         if self.dialog is not None:

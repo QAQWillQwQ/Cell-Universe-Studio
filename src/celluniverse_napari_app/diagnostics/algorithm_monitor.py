@@ -212,6 +212,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setProperty("backdropFrameInterval", 50)
         self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
         self.napari_viewer = None
         self._embedded_napari_widget: QtWidgets.QWidget | None = None
@@ -272,11 +273,15 @@ class AlgorithmMonitor(QtWidgets.QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._sync_monitor_activity()
+        if getattr(self, '_csv_import_progress', None) is not None:
+            self._csv_import_progress.present(self._csv_dialog_owner())
         if self._pending_preview is not None:
             QtCore.QTimer.singleShot(0, self._render_pending_preview)
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
+        if getattr(self, '_csv_import_progress', None) is not None:
+            self._csv_import_progress.hide()
         self._sync_monitor_activity()
 
     def _build_ui(self) -> None:
@@ -367,9 +372,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.live_views.failed.connect(self._live_view_failed)
         self.live_views.loading.connect(self._preview_loading)
         self.live_views.loaded.connect(self._live_views_loaded)
-        self._live_controls_ready = False
         self.live_views.correction_saved_for_request.connect(self._live_correction_saved)
-        controls.addWidget(self.live_views.controls_widget)
         controls.addStretch(1)
         workspace = QtWidgets.QWidget()
         workspace.setObjectName('MonitorWorkspaceContents')
@@ -392,6 +395,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.viewer_host.resized.connect(self._position_loading)
         self.lineage_view = self.live_views.lineage_widget
         self.sync_stack = QtWidgets.QStackedWidget()
+        self._watch_expanded = False
         self.sync_stack.setMinimumWidth(0)
         self.sync_stack.addWidget(self.live_views.sync_widget); self.sync_stack.addWidget(self.viewer_host)
         self.sync_region = sync_region = QtWidgets.QWidget()
@@ -401,6 +405,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.continuation_drop.dropped.connect(self._drop_continuation)
         self.continuation_drop.rejected.connect(lambda message: self._show_alert({'message': message}))
         self._continuation_task = None
+        self._csv_import_progress = None
         sync_region.setMinimumWidth(0)
         sync_region.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Expanding)
         sync_layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
@@ -409,9 +414,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.lineage_button = self._icon_button('Tree', QtWidgets.QStyle.SP_FileDialogDetailedView, 'Open full lineage tree')
         self.lineage_button.clicked.connect(self.live_views.open_lineage)
         self.sync_button = self._icon_button('Sync', QtWidgets.QStyle.SP_DesktopIcon, 'Open synchronized views')
-        self.sync_button.clicked.connect(self.live_views.open_sync)
+        self.sync_button.clicked.connect(lambda: self._toggle_sync_window(True))
         self.fullscreen_button = self._icon_button('Expand', QtWidgets.QStyle.SP_TitleBarMaxButton, 'Expand synchronized views')
-        self.fullscreen_button.setCheckable(True); self.fullscreen_button.clicked.connect(self._set_sync_expanded)
+        self.fullscreen_button.setCheckable(True)
+        self.fullscreen_button.clicked.connect(self._toggle_sync_window)
+        self.live_views.fullscreen_changed.connect(self._set_sync_expanded)
         for button in (self.lineage_button, self.sync_button, self.fullscreen_button):
             button.setAccessibleName(button.toolTip())
             button.setText(''); button.setFixedSize(30, 28)
@@ -423,22 +430,28 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.top_split.setStretchFactor(0, 1); self.top_split.setStretchFactor(1, 1)
         self.top_split.setSizes([500, 560])
         self.top_split.setMinimumHeight(620)
-        self.runtime_region = QtWidgets.QGroupBox('Live algorithm')
+        self.runtime_region = QtWidgets.QFrame()
         self.runtime_region.setObjectName('MonitorRuntimePanel')
+        self.runtime_region.setAccessibleName('Live algorithm')
         self.runtime_region.setMinimumWidth(0)
         self.runtime_region.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        runtime_layout = QtWidgets.QVBoxLayout(self.runtime_region); runtime_layout.setContentsMargins(8, 5, 8, 6)
+        runtime_layout = QtWidgets.QVBoxLayout(self.runtime_region)
+        runtime_layout.setContentsMargins(14, 12, 14, 10)
         runtime_layout.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
+        self.runtime_heading = QtWidgets.QLabel('Live algorithm')
+        self.runtime_heading.setObjectName('SectionTitle')
+        self.runtime_heading.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
+        runtime_layout.addWidget(self.runtime_heading)
+        from .live_run_log import LiveRunLog
+        self.runtime_details = LiveRunLog()
+        self.log = self.runtime_details.editor
+        self.runtime_details.expandedChanged.connect(lambda _expanded: self._update_workspace_height())
+        runtime_layout.addWidget(self.runtime_details)
         self.assisted_panel.layout().removeWidget(self.assisted_panel.runtime_widget)
         runtime_layout.addWidget(self.assisted_panel.runtime_widget)
         self.assisted_panel.runtime_widget.height_changed.connect(self._update_workspace_height)
         self.monitor_status = QtWidgets.QLabel('Ready'); self.monitor_status.setWordWrap(True); self.monitor_status.setObjectName('MutedLabel')
         runtime_layout.addWidget(self.monitor_status)
-        from .live_run_log import LiveRunLog
-        self.runtime_details = LiveRunLog()
-        self.log = self.runtime_details.editor
-        self.runtime_details.expandedChanged.connect(lambda _expanded: self._update_workspace_height())
-        runtime_layout.insertWidget(0, self.runtime_details)
         from .run_border import RunBorder
         self.run_border = RunBorder(self.runtime_region)
         self.vertical_split = QtWidgets.QSplitter(QtCore.Qt.Vertical); self.vertical_split.setChildrenCollapsible(False)
@@ -474,21 +487,6 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             panel_layout.addWidget(button)
         panel_layout.addStretch(1)
         host_layout.addWidget(self.panel_bar)
-        self.preview_feedback = QtWidgets.QWidget(workspace_host)
-        feedback_layout = QtWidgets.QHBoxLayout(self.preview_feedback)
-        feedback_layout.setContentsMargins(8, 3, 8, 3)
-        spinner = QtWidgets.QProgressBar(self.preview_feedback)
-        spinner.setRange(0, 0)
-        spinner.setTextVisible(False)
-        spinner.setFixedSize(72, 8)
-        spinner.setAccessibleName("Loading")
-        self.preview_message = QtWidgets.QLabel(self.preview_feedback)
-        self.preview_message.setWordWrap(True)
-        self.preview_message.setAccessibleName("Monitor loading progress")
-        feedback_layout.addWidget(spinner)
-        feedback_layout.addWidget(self.preview_message, 1)
-        self.preview_feedback.hide()
-        host_layout.addWidget(self.preview_feedback)
         host_layout.addWidget(self.workspace_scroll, 1)
         self.sidebar_host = OverlaySidebarHost(workspace_host, controls_scroll, self, sidebar_width=340)
         self.sidebar_host.sidebarWidthChanged.connect(self._sidebar_width_changed)
@@ -554,11 +552,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         return button
 
     def _sidebar_width_changed(self, width):
-        expanded = getattr(self, 'fullscreen_button', None) and self.fullscreen_button.isChecked()
-        # At a narrow width the drawer overlays the full workspace. Shrinking
-        # two complete editors beside a 520px drawer would clip their controls.
-        overlay = getattr(self, '_live_controls_ready', False) and self.width() < 1280
-        self.workspace_layout.setContentsMargins(8 if expanded or overlay else width + 8, 8, 8, 8)
+        expanded = getattr(self, '_watch_expanded', False)
+        self.workspace_layout.setContentsMargins(8 if expanded else width + 8, 8, 8, 8)
         self.panel_bar.layout().setContentsMargins(width + 8 if width else 40, 4, 8, 0)
         self._reserve_tree_toggle_space(width)
 
@@ -575,16 +570,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         super().resizeEvent(event)
         if not hasattr(self, 'sidebar_host'):
             return
-        if (getattr(self, '_live_controls_ready', False)
-                and event.size().width() < 1280 <= event.oldSize().width()):
-            self.sidebar_host.set_expanded(False)
         self._sidebar_width_changed(self.sidebar_host.visible_sidebar_width)
         self._update_workspace_height()
 
     def _update_workspace_height(self):
         if not hasattr(self, 'workspace_scroll'):
             return
-        expanded = self.fullscreen_button.isChecked()
+        expanded = self._watch_expanded
         top_height = 620 if not expanded and not self.top_split.isHidden() else 0
         self.top_split.setMinimumHeight(top_height)
         self.runtime_region.setMinimumHeight(0)
@@ -596,9 +588,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.workspace_scroll.widget().setMinimumHeight(self.vertical_split.minimumHeight() + margins.top() + margins.bottom())
 
     def _apply_panel_visibility(self):
-        focused = self.fullscreen_button.isChecked()
+        focused = self._watch_expanded
         self.panel_bar.setVisible(not focused)
-        self.lineage_view.setVisible(not focused and self.panel_toggles['lineage'].isChecked())
+        lineage_visible = not focused and self.panel_toggles['lineage'].isChecked()
+        self.lineage_view.setVisible(lineage_visible)
+        self.live_views.set_tree_visible(lineage_visible)
         self.sync_region.setVisible(focused or self.panel_toggles['sync'].isChecked())
         self.runtime_region.setVisible(not focused and self.panel_toggles['runtime'].isChecked())
         self.top_split.setVisible(not (self.lineage_view.isHidden() and self.sync_region.isHidden()))
@@ -610,7 +604,21 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             button.setToolTip(button.accessibleName())
         self._update_workspace_height()
 
+    def _toggle_sync_window(self, expanded):
+        if self.sync_stack.currentWidget() is self.viewer_host:
+            self._watch_expanded = expanded
+            self._set_sync_expanded(expanded)
+            return
+        if expanded:
+            self.live_views.open_sync()
+        else:
+            self.live_views.close_sync()
+        self._set_sync_expanded(self.live_views.sync_is_open())
+
     def _set_sync_expanded(self, expanded):
+        self.fullscreen_button.setChecked(expanded)
+        if self._csv_import_progress is not None and self._csv_import_progress.isVisible():
+            self._csv_import_progress.present(self._csv_dialog_owner())
         self.fullscreen_button.setToolTip('Restore layout' if expanded else 'Expand synchronized views')
         self.fullscreen_button._glass_symbol = 'arrow.down.right.and.arrow.up.left' if expanded else 'arrow.up.left.and.arrow.down.right'
         self.fullscreen_button.update()
@@ -618,14 +626,28 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._apply_panel_visibility()
 
     def _preview_loading(self, message):
-        self.preview_message.setText(message)
-        self.preview_feedback.show()
-        self.preview_feedback.repaint()
+        if self._csv_import_progress is not None:
+            if self._csv_import_progress.preview_requested:
+                self._csv_import_progress.set_stage(message)
+            return
+        self.monitor_status.setText(message)
+
+    def _end_csv_import(self):
+        dialog = self._csv_import_progress
+        self._csv_import_progress = None
+        if dialog is not None:
+            dialog.hide()
+            dialog.deleteLater()
+
+    def _csv_dialog_owner(self):
+        detail = self.live_views._window
+        return detail if detail is not None and detail.isVisible() else self.window()
 
     def _live_views_loaded(self, frame):
-        self.preview_feedback.hide()
-        builder = self.live_views.builder
-        if self._assisted_csv is not None and builder and self.live_views._signature:
+        if self._csv_import_progress is not None and self._csv_import_progress.preview_requested:
+            self._end_csv_import()
+        builder = self.live_views.builder or self.live_views.lineage_source
+        if self._assisted_csv is not None and self.live_views._signature:
             # The original editor has already parsed the calibrated CSV. Use
             # its own frame map instead of parsing it a second time on the UI.
             from ..editor.initial_state_tool import infer_tiff_frame_number
@@ -639,17 +661,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.frame_input.set_current_index(bisect_left(self._frames, frame))
         self.monitor_status.setText(f'Viewing frame {frame}')
         self._reserve_tree_toggle_space(self.sidebar_host.visible_sidebar_width)
-        if not self._live_controls_ready:
-            self._live_controls_ready = True
-            self.sidebar_host.set_sidebar_width(520)
-            # Original editing controls need their full width. On a smaller
-            # window show the views first; the glass tool drawer stays one click away.
-            if self.width() < 1280:
-                self.sidebar_host.set_expanded(False)
 
     def _live_view_failed(self, message):
+        if self._csv_import_progress is not None and self._csv_import_progress.preview_requested:
+            self._end_csv_import()
         self._preview_key = None
-        self.preview_feedback.hide()
         self.monitor_status.setText(str(message)); self._append_log(str(message))
 
     def _live_correction_saved(self, path, request_id, session_dir):
@@ -708,6 +724,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.assisted_controller.status_changed.connect(self._assisted_status_changed)
         self.assisted_controller.review_required.connect(self._assisted_review_required)
         self.assisted_controller.log_line.connect(self._append_log)
+        self.live_views.set_running_locked(self.assisted_controller.is_busy())
         self.assisted_controller.busy_changed.connect(self._algorithm_busy_changed)
         self.assisted_controller.alert_requested.connect(self._show_alert)
 
@@ -733,9 +750,12 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def _start_assisted(self, config):
         if self.is_algorithm_busy() or not self.live_views.prepare_for_snapshot_change():
+            self._end_csv_import()
             return
         self._seed_preview_timer.stop()
         if config.get('reviewed_csv'):
+            if self._csv_import_progress is not None:
+                self._csv_import_progress.preview_requested = True
             self._preview_loading("Opening the saved CSV and launching the algorithm…")
             self.real_tif_dir.setText(config['input_dir'])
             self._review_request = None
@@ -744,12 +764,22 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def _drop_continuation(self, source, folder=None, selection=None):
         if self.is_algorithm_busy() or self._continuation_task is not None:
+            if selection is not None:
+                self._end_csv_import()
             self._show_alert({'message': 'A run or CSV lookup is active. Pause the run before dropping another CSV.'})
             return
         if not self.live_views.prepare_for_snapshot_change():
+            if selection is not None:
+                self._end_csv_import()
             return
-        self._preview_loading("Reading the saved CSV…" if selection is None else "Checking the selected TIFF folder…")
-        from .continuation_drop import ContinuationTask
+        from .continuation_drop import ContinuationTask, CsvImportProgress
+        if selection is None or self._csv_import_progress is None:
+            self._end_csv_import()
+            self._csv_import_progress = CsvImportProgress(source, self)
+        dialog = self._csv_import_progress
+        dialog.set_stage("Reading the saved CSV…" if selection is None else "Checking the selected TIFF folder…")
+        if self.isVisible():
+            dialog.present(self._csv_dialog_owner())
         from ..datasets.dataset_gallery import DATASET_SETTINGS_KEY
         from ..editor.csv_open import RECENT_CSV_SETTINGS_KEY
         from ..runtime.assisted_csv_start import SettingsSnapshot
@@ -762,36 +792,41 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._continuation_task = task
         panel.setup.setEnabled(False); panel.start_button.setEnabled(False); panel.attach_button.setEnabled(False)
         self.monitor_status.setText('Matching CSV and TIFF frames...')
-        task.signals.progress.connect(self._preview_loading)
+        task.signals.progress.connect(dialog.set_stage)
         task.signals.ready.connect(self._continuation_ready)
         task.signals.failed.connect(self._continuation_failed)
         QtCore.QThreadPool.globalInstance().start(task)
 
     def _finish_continuation_lookup(self):
-        self.preview_feedback.hide()
         self._continuation_task = None
         self.assisted_panel.set_status(self.assisted_panel._last_status)
 
     def _continuation_failed(self, message):
         self._finish_continuation_lookup()
+        self._end_csv_import()
         self._live_view_failed(message)
         self._show_alert({'title': 'Cannot continue this CSV', 'message': message})
 
     def _continuation_ready(self, result):
         self._finish_continuation_lookup()
         if self.is_algorithm_busy():
+            self._end_csv_import()
             return
         selection, matches, config = result
         if config is None:
+            if self._csv_import_progress is not None:
+                self._csv_import_progress.hide()
             if matches:
                 labels = [str(match.source_path) for match in matches]
-                folder, ok = QtWidgets.QInputDialog.getItem(self, 'Choose TIFF source once',
+                folder, ok = QtWidgets.QInputDialog.getItem(self._csv_dialog_owner(), 'Choose TIFF source once',
                     'More than one acquisition matches this CSV. Which should be continued?', labels, 0, False)
                 if not ok:
+                    self._end_csv_import()
                     return
             else:
-                folder = choose_directory(self, 'Locate TIFF source once', 'assisted_csv_tiffs', selection.paths[0].parent)
+                folder = choose_directory(self._csv_dialog_owner(), 'Locate TIFF source once', 'assisted_csv_tiffs', selection.paths[0].parent)
                 if not folder:
+                    self._end_csv_import()
                     return
             self._drop_continuation(str(selection.paths[0]), str(folder), selection)
             return
@@ -810,7 +845,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.source_tabs.setTabEnabled(1, not busy)
         if busy:
             self.source_tabs.setCurrentIndex(0)
-            self.stop_monitoring()
+            if self._monitoring_requested:
+                self.stop_monitoring()
         self.passive_source_group.setEnabled(not busy)
         self.live_views.set_running_locked(bool(busy))
         self.busy_changed.emit(bool(busy))
@@ -831,7 +867,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             callback(*args)
         except Exception as exc:
             self._append_log(str(exc))
-            QtWidgets.QMessageBox.warning(self, 'Algorithm session', str(exc))
+            if self._csv_import_progress is not None:
+                self._end_csv_import()
+                self._show_alert({'title': 'Algorithm session', 'message': str(exc)})
+            else:
+                QtWidgets.QMessageBox.warning(self, 'Algorithm session', str(exc))
 
     def _source_tab_changed(self, index):
         if index == 1 and hasattr(self, 'live_views') and not self.live_views.prepare_for_snapshot_change():
@@ -841,7 +881,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             return
         self._update_frame_slider([])
         if hasattr(self, 'sync_stack'):
+            if index == 1:
+                self.live_views.close_sync()
             self.sync_stack.setCurrentIndex(1 if index == 1 else 0)
+            self._watch_expanded = False
+            self._set_sync_expanded(False)
             self.view_section.setVisible(index == 1)
         if index == 1:
             self._assisted_csv = None
@@ -858,10 +902,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
     def _assisted_status_changed(self, state):
         state = dict(state)
         state['status'] = {'completed': 'complete', 'error': 'failed'}.get(state.get('status', state.get('state')), state.get('status', state.get('state', 'idle')))
+        if state['status'] in {'failed', 'paused', 'pause_requested', 'needs_review', 'stopped'}:
+            self._end_csv_import()
+        previous_phase = self.assisted_panel._state
         self.assisted_panel.set_status(state)
         self.run_border.set_running(self.assisted_panel._state in {'running', 'pause_requested'})
-        self._update_workspace_height()
-        self._algorithm_busy_changed(self.is_algorithm_busy())
+        if self.assisted_panel._state != previous_phase:
+            self._update_workspace_height()
         if state.get('input_dir'):
             self.real_tif_dir.setText(str(state['input_dir']))
         if state.get('session_dir'):
@@ -872,8 +919,19 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         frame = state.get('accepted_frame', state.get('completed_frame'))
         if state.get('status') == 'complete':
             frame = state.get('end', state.get('frame', frame))
-        if preview and frame is not None and state.get('status') != 'needs_review':
-            self._queue_assisted_preview(str(preview), int(frame))
+        checked = state.get('checked_preview')
+        if state.get('status') == 'needs_review':
+            request = self._review_request or {}
+            if (checked and checked != request.get('checked_preview')
+                    and request.get('request_id') == state.get('preview_request_id') and request.get('frame') is not None):
+                request['checked_preview'] = checked
+                self._queue_assisted_preview(checked[0], int(request['frame']), stamp=checked[1])
+        elif preview and frame is not None:
+            if checked and checked[0] == str(preview):
+                self._queue_assisted_preview(str(preview), int(frame), stamp=checked[1])
+            elif self.assisted_controller.session_dir is not None:
+                # Pause can publish before the first disk check has returned.
+                self.assisted_controller.poll()
         if state.get('status') not in {'needs_review', 'paused'}:
             self._review_request = None
             self._suspect_ids.clear()
@@ -886,16 +944,23 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.real_tif_dir.setText(str(request['input_dir']))
         if request.get('session_dir'):
             self.output_dir.setText(str(request['session_dir']))
-        self._queue_assisted_preview(str(request.get('preview_csv') or request.get('draft_csv') or ''), int(request['frame']))
+        preview = str(request.get('preview_csv') or request.get('draft_csv') or '')
+        checked = request.get('checked_preview')
+        if checked and checked[0] == preview:
+            self._queue_assisted_preview(preview, int(request['frame']), stamp=checked[1])
+        elif preview and self.assisted_controller.session_dir is not None:
+            self.assisted_controller.poll()
 
-    def _queue_assisted_preview(self, csv_path, frame):
-        if not csv_path or not Path(csv_path).is_file():
+    def _queue_assisted_preview(self, csv_path, frame, *, stamp=...):
+        if not csv_path or stamp is None:
             return
         source = Path(csv_path)
-        try:
-            stamp = CellSequenceReader.signature(source)
-        except OSError:
-            return
+        if stamp is ...:
+            # Explicit file choices may arrive outside the controller's poll.
+            try:
+                stamp = CellSequenceReader.signature(source)
+            except OSError:
+                return
         key = (source, stamp, self._real_dir(), int(frame),
                (self._review_request or {}).get('request_id'))
         if key == self._preview_key and self._assisted_csv == source and (
@@ -1752,6 +1817,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         if not self.prepare_for_application_close():
             event.ignore()
             return
+        self._end_csv_import()
         self.live_views.shutdown()
         self.cell_view_tools.close()
         self.stop_monitoring()

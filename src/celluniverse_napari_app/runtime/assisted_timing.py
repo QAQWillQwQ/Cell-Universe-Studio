@@ -43,7 +43,7 @@ class AssistedTimingReader:
         state = status.get('state', status.get('status'))
         # Only compact index/current files change during work. Completed frame
         # entries stay cached; no per-frame directory stat or JSONL tail scan.
-        frames = {row['frame']: deepcopy(row) for row in (index or {}).get('frames', [])}
+        frames = {row['frame']: row for row in (index or {}).get('frames', [])}
         current = deepcopy(current) if current else None
         stale = False
         if current:
