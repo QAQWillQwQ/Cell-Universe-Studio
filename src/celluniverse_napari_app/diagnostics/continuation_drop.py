@@ -74,7 +74,7 @@ class ContinuationDrop(QtCore.QObject):
         super().__init__(parent)
         self.region = region
         region.setAcceptDrops(True)
-        region.setToolTip('Drop one saved lineage CSV here to preview and continue automatically.')
+        region.setToolTip('Drop one saved lineage CSV here to review its settings, then click Run.')
         QtWidgets.QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):

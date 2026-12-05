@@ -65,7 +65,7 @@ class AssistedMonitorTests(unittest.TestCase):
         button.click()
         self.assertFalse(dialog.isVisible())
 
-    def test_csv_drop_on_nested_sync_child_starts_once_with_preview(self):
+    def test_csv_drop_on_nested_sync_child_waits_for_run_and_uses_edited_settings(self):
         import hashlib
         from types import SimpleNamespace
         source = self.root/'seed.csv'; source.write_text('saved prefix')
@@ -87,10 +87,18 @@ class AssistedMonitorTests(unittest.TestCase):
             while self.monitor._continuation_task is not None and timer.elapsed() < 5000:
                 self.app.processEvents(); QtCore.QThread.msleep(5)
             self.assertIsNone(self.monitor._continuation_task)
-            self.monitor.assisted_controller.start.assert_called_once_with(config)
+            self.monitor.assisted_controller.start.assert_not_called()
+            preview.assert_not_called()
+            self.assertIn('click Run', self.monitor.monitor_status.text())
+            self.monitor.assisted_panel.end_frame.setValue(120)
+            self.monitor.assisted_panel.start_button.click()
+            self.monitor.assisted_controller.start.assert_called_once()
+            sent = self.monitor.assisted_controller.start.call_args.args[0]
+            self.assertEqual(sent['end'], 120)
+            self.assertEqual(sent['reviewed_csv_sha256'], selection.source_hashes[source])
             preview.assert_called_once_with(str(source), 30)
             self.assertEqual(self.monitor.assisted_panel.dataset.text(), 'Pos0')
-            self.assertEqual(self.monitor.assisted_panel.end_frame.value(), 149)
+            self.assertEqual(self.monitor.assisted_panel.end_frame.value(), 120)
 
     def test_start_previews_csv_even_before_engine_result(self):
         config = dict(reviewed_csv='/seed.csv', input_dir='/images', start=30)

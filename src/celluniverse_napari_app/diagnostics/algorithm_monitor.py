@@ -752,6 +752,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         if self.is_algorithm_busy() or not self.live_views.prepare_for_snapshot_change():
             self._end_csv_import()
             return
+        staged = getattr(self, '_staged_csv', None)
+        if staged and staged[0] == config.get('reviewed_csv') and staged[1]:
+            config = dict(config, reviewed_csv_sha256=staged[1])
         self._seed_preview_timer.stop()
         if config.get('reviewed_csv'):
             if self._csv_import_progress is not None:
@@ -839,7 +842,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         panel.start_frame.setValue(config['start']); panel.end_frame.setValue(config['end'])
         self.source_tabs.setCurrentIndex(0)
         self._append_log(f"{config['dataset']}: keep CSV through frame {config['start']}; compute frames {config['start'] + 1}-{config['end']}. TIFF: {config['input_dir']}")
-        self._start_assisted(config)
+        self._staged_csv = (config['reviewed_csv'], selection.source_hashes[selection.paths[0]])
+        self._seed_preview_timer.stop()
+        self._end_csv_import()
+        self.monitor_status.setText(
+            f"{config['dataset']} · CSV through frame {config['start']} · "
+            f"Run will compute frames {config['start'] + 1}–{config['end']}. "
+            "Review the settings, then click Run.")
         if config.get('input_notice'):
             self._append_log(config['input_notice'])
             self._show_alert({'title': 'TIFF sequence ends early', 'message': config['input_notice']})

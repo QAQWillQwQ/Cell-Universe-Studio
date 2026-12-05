@@ -140,7 +140,7 @@ class LiveMonitorViews(QtCore.QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.lineage_widget = _slot(parent, "Lineage appears after a frame finishes")
-        self.sync_widget = _slot(parent, "Drop a saved lineage CSV here to continue automatically.")
+        self.sync_widget = _slot(parent, "Drop a saved lineage CSV here to review its settings, then click Run.")
         self.builder = self.tree = self.sync = None
         self.lineage_source = _LineageSource(self)
         self._tree_visible = True
