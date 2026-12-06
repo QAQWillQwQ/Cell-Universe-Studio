@@ -6641,14 +6641,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.dataset_display_toggle_button,
         )
         if not hasattr(self, "_review_window"):
-            from ..ui.sync_review_chrome import ReviewGlassPanel
+            from ..ui.sync_review_chrome import FrameInfoLabel, ReviewGlassPanel
             self.frame_info_panel = ReviewGlassPanel(self.viewer_host)
             self.frame_info_panel.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
             info_layout = QtWidgets.QHBoxLayout(self.frame_info_panel)
             info_layout.setContentsMargins(12, 5, 12, 5)
-            self.frame_info_label = QtWidgets.QLabel(self.frame_info_panel)
-            self.frame_info_label.setTextFormat(QtCore.Qt.PlainText)
-            self.frame_info_label.setWordWrap(True)
+            self.frame_info_label = FrameInfoLabel(parent=self.frame_info_panel)
             info_layout.addWidget(self.frame_info_label)
             self.frame_info_panel.hide()
             self.viewer_host.frame_info_panel = self.frame_info_panel

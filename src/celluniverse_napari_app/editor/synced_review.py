@@ -29,7 +29,7 @@ from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY
 from ..ui.native_timeline import NativeTimelineMaterial
 from ..ui.sequence_controls import SequencePlayButton, SequenceStepButton
 from .frame_information import frame_dataset_name, frame_information
-from ..ui.sync_review_chrome import (ReviewStatusLabel, ReviewToolbar, ReviewGlassPanel, ReviewGlassButton, ReviewGlassLabel,
+from ..ui.sync_review_chrome import (FrameInfoLabel, ReviewStatusLabel, ReviewToolbar, ReviewGlassPanel, ReviewGlassButton, ReviewGlassLabel,
     ReviewGlassContourSlider, ReviewGlassFrameInput, ReviewPaneHeader)
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import NativeGlassRegion, prepare_canvas_overlay
@@ -468,9 +468,8 @@ class ReviewPane(QtWidgets.QWidget):
         self.header_widget.setObjectName("syncPaneHeader")
         header = QtWidgets.QHBoxLayout(self.header_widget)
         header.setContentsMargins(10, 4, 8, 4)
-        self.label = QtWidgets.QLabel("Loading…")
+        self.label = FrameInfoLabel("Loading…")
         self.label.setTextFormat(QtCore.Qt.PlainText)
-        self.label.setWordWrap(True)
         self.label.setMinimumWidth(0)
         header.addWidget(self.label, 1)
         display = ReviewGlassButton("Display", "slider.horizontal.3")
@@ -911,8 +910,7 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.header_widget.setObjectName("syncPaneHeader")
         header = QtWidgets.QHBoxLayout(self.header_widget)
         header.setContentsMargins(10, 4, 8, 4)
-        self.label = QtWidgets.QLabel("Loading…", self.header_widget)
-        self.label.setWordWrap(True)
+        self.label = FrameInfoLabel("Loading…", self.header_widget)
         self.label.setMinimumWidth(0)
         self.label.setTextFormat(QtCore.Qt.PlainText)
         header.addWidget(self.label, 1)

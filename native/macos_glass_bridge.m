@@ -1317,10 +1317,11 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     region.label.font = [NSFont systemFontOfSize:fontSize weight:NSFontWeightSemibold];
                 }
                 region.label.alignment = memoryDetails ? NSTextAlignmentLeft : NSTextAlignmentCenter;
-                region.label.maximumNumberOfLines = tooltip ? 0 : 1;
-                region.label.cell.wraps = tooltip;
-                region.label.usesSingleLineMode = !tooltip;
-                region.label.lineBreakMode = tooltip ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
+                BOOL wrapText = tooltip || (syncLabel && [config[@"wrap"] boolValue]);
+                region.label.maximumNumberOfLines = wrapText ? 0 : 1;
+                region.label.cell.wraps = wrapText;
+                region.label.usesSingleLineMode = !wrapText;
+                region.label.lineBreakMode = wrapText ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
                 BOOL labeledSymbol = image != nil && text.length > 0;
                 CGFloat iconSize = syncButton || viewerButton ? fmin(20., fmin(width-8., height-8.))
                     : navigation || labeledSymbol ? 18. : fmin(23.,height-10.);
@@ -1474,7 +1475,9 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     NSString *alignment = config[@"alignment"] ?: @"left";
                     region.label.alignment = [alignment isEqualToString:@"right"] ? NSTextAlignmentRight
                         : [alignment isEqualToString:@"center"] ? NSTextAlignmentCenter : NSTextAlignmentLeft;
-                    CGFloat textHeight = fmin(height, fmax(18., region.label.font.pointSize+6.));
+                    CGFloat textHeight = wrapText ? ceil([region.label.cell cellSizeForBounds:NSMakeRect(0., 0., width, CGFLOAT_MAX)].height)
+                        : fmax(18., region.label.font.pointSize+6.);
+                    textHeight = fmin(height, textHeight);
                     region.label.frame = NSMakeRect(image ? 29. : 0., (height-textHeight)/2.,
                         fmax(0., width-(image ? 29. : 0.)), textHeight);
                 }

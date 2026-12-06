@@ -207,13 +207,24 @@ class ReviewGlassLabel(QtWidgets.QLabel):
 
     def paintEvent(self, event):
         if self._material.update(self.rect(), text=self.text(),
-                                 details={"fontSize": 12, "alignment": "left"}):
+                                 details={"fontSize": 12, "alignment": "left", "wrap": self.wordWrap()}):
             return
+        if self.wordWrap():
+            return super().paintEvent(event)
         painter = QtGui.QPainter(self)
         painter.setFont(self.font())
         painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
         text = self.fontMetrics().elidedText(self.text(), QtCore.Qt.ElideRight, self.width())
         painter.drawText(self.rect(), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, text)
+
+
+class FrameInfoLabel(ReviewGlassLabel):
+    """Keep the caption on the same AppKit decoration plane as its frosted panel."""
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
+        self.setWordWrap(True)
 
 
 class ReviewStatusLabel(ReviewGlassLabel):

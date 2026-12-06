@@ -151,3 +151,41 @@ def test_glass_splitter_keeps_resize_input_and_native_visibility(orientation):
         splitter.close()
         splitter.deleteLater()
         app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
+def test_frame_captions_paint_glyphs_and_send_native_foreground_text(review_case):
+    case = review_case
+    owner = case.owner
+    owner._lineage_dataset_name = "Pos3"
+    owner.show()
+    owner._reload_list(refresh=False)
+    window = open_review(case, 2)
+    labels = [owner.frame_info_label, *(pane.label for pane in window.panes)]
+    bridge = fake_regions()
+    for label in labels:
+        # Paint the isolated label onto transparency, just as Qt paints it
+        # over its parent. A stored string alone cannot satisfy this check.
+        image = QtGui.QImage(label.size(), QtGui.QImage.Format_ARGB32)
+        image.fill(QtCore.Qt.transparent)
+        label.render(image, flags=QtWidgets.QWidget.DrawChildren)
+        pixels = [image.pixelColor(x, y).alpha() for y in range(image.height()) for x in range(image.width())]
+        assert sum(alpha > 128 for alpha in pixels) > 20
+        assert sum(alpha == 0 for alpha in pixels) > 20
+
+    with patch.object(native_glass, "_has_cocoa_window", return_value=True), \
+         patch.object(native_glass, "glass_effects_enabled", return_value=True), \
+         patch.object(native_glass, "_load_bridge", return_value=bridge):
+        for label in labels:
+            label.grab()
+            parent = label.parentWidget()
+            parent.grab()
+            assert parent._material.role == "sync_toolbar"
+            payload = json.loads(label._material._last_payload[-1])
+            assert payload["role"] == "sync_label" and payload["wrap"]
+            assert payload["visible"] and min(payload["clip"][2:]) > 0
+            assert payload["text"] == label.text() and "Pos3" in payload["text"]
+        owner.cells.clear()
+        owner._reload_list(refresh=False)
+        owner.frame_info_label.grab()
+        updated = json.loads(owner.frame_info_label._material._last_payload[-1])
+        assert updated["text"] == "Pos3 · Frame 1 · 0 cells"
