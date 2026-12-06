@@ -251,6 +251,7 @@ class TreeView(QtWidgets.QGraphicsView):
         self.minimum_zoom = .05
         self._records = {}
         self._label_guides = ()
+        self.labels_visible = True
         self._screen_cache = None
         self._hover_record = None
         self.setMouseTracking(True)
@@ -274,9 +275,42 @@ class TreeView(QtWidgets.QGraphicsView):
         self._dragging = False
         self.viewport().update()
 
+    def set_labels_visible(self, visible):
+        self.labels_visible = bool(visible)
+        self._screen_cache = None
+        self._pressed_record = self._hover_record = None
+        QtWidgets.QToolTip.hideText()
+        self.viewport().update()
+
+    def _place_record_labels(self, points, bounds, metrics, guides, overview):
+        from .lineage_label_layout import place_screen_labels
+
+        groups = defaultdict(list)
+        for key in points:
+            groups[key[0]].append(key)
+        tracks = [sorted(keys, key=lambda key: (key[1], key[2])) for keys in groups.values()]
+        midpoints = [keys[len(keys) // 2] for keys in tracks]
+        # Try one real observation per visible identity first. If its midpoint
+        # is crowded, its visible endpoints can still identify the branch.
+        if overview:
+            order = dict.fromkeys(midpoints + [keys[0] for keys in tracks] + [keys[-1] for keys in tracks])
+        else:
+            order = dict.fromkeys([*midpoints, *points])
+        height = max(23., metrics.height() + 6)
+        candidates = []
+        for key in order:
+            text = self._records[key].label
+            if overview:
+                text = text.split(' · ')[0]
+            candidates.append(dict(key=key, point=points[key], text=text,
+                                   width=metrics.horizontalAdvance(text) + 12, height=height))
+        # A caption may sit near a record but must never cover another dot.
+        obstacles = list(guides)
+        obstacles.extend(QtCore.QRectF(p.x() - 2, p.y() - 2, 4, 4) for p in points.values())
+        return place_screen_labels(candidates, bounds, obstacles, nearby=True, overview=overview)
+
     def screen_layout(self):
         """One shared logical-pixel layout for painting, hover and clicks."""
-        from .lineage_label_layout import place_screen_labels
         transform = self.viewportTransform()
         bounds = QtCore.QRectF(self.viewport().rect()).adjusted(6, 6, -6, -6)
         signature = (transform.m11(), transform.m12(), transform.m21(), transform.m22(),
@@ -286,47 +320,21 @@ class TreeView(QtWidgets.QGraphicsView):
             return self._screen_cache[1]
         points = {key: transform.map(card.pos()) for key, card in self._records.items()}
         points = {key: point for key, point in points.items() if bounds.contains(point)}
-        groups = defaultdict(list)
-        for key in points:
-            groups[key[0]].append(key)
-        representatives = [sorted(keys, key=lambda key: (key[1], key[2]))[len(keys) // 2]
-                           for keys in groups.values()]
         overview = self.transform().m11() < .22
-        order = representatives
-        if not overview:
-            primary = set(representatives)
-            order = representatives + [key for key in points if key not in primary]
-        font = QtGui.QFont(self.font()); font.setPixelSize(12)
-        metrics = QtGui.QFontMetricsF(font)
-        guide_rects = [guide.deviceTransform(transform).mapRect(guide.boundingRect())
-                       for guide in self._label_guides]
-        candidates = []
-        for key in order:
-            card = self._records[key]
-            text = card.label.split(' · ')[0] if overview else card.label
-            candidates.append(dict(key=key, point=points[key], text=text,
-                                   width=metrics.horizontalAdvance(text) + 12,
-                                   height=max(23., metrics.height() + 6)))
-        labels = place_screen_labels(candidates, bounds, occupied=guide_rects)
-        if overview:
-            placed_tracks = {label['key'][0] for label in labels}
-            # A crowded midpoint need not hide an entire identity: try another
-            # real observation of that same cell, keeping the exact click key.
-            for track, keys in groups.items():
-                if track in placed_tracks:
-                    continue
-                for key in reversed(keys):
-                    text = self._records[key].label.split(' · ')[0]
-                    alternative = dict(key=key, point=points[key], text=text,
-                                       width=metrics.horizontalAdvance(text) + 12,
-                                       height=max(23., metrics.height() + 6))
-                    found = place_screen_labels([alternative], bounds,
-                                                occupied=guide_rects + [label['rect'] for label in labels])
-                    if found:
-                        labels.extend(found)
-                        break
-        layout = dict(points=points, labels=labels,
-                      overview=overview, font=font, bounds=bounds, guide_rects=guide_rects)
+        font = QtGui.QFont(self.font())
+        font.setPixelSize(12)
+        guides, guide_rects, labels = [], [], []
+        if self.labels_visible:
+            metrics = QtGui.QFontMetricsF(font)
+            for text, position in self._label_guides:
+                rect = QtCore.QRectF(transform.map(position),
+                                     QtCore.QSizeF(metrics.horizontalAdvance(text) + 2, metrics.height()))
+                if bounds.contains(rect) and not any(rect.adjusted(0, -3, 0, 3).intersects(r) for r in guide_rects):
+                    guides.append((text, rect))
+                    guide_rects.append(rect)
+            labels = self._place_record_labels(points, bounds, metrics, guide_rects, overview)
+        layout = dict(points=points, labels=labels, guides=guides, guide_rects=guide_rects,
+                      overview=overview, font=font, bounds=bounds)
         self._screen_cache = signature, layout
         return layout
 
@@ -353,6 +361,8 @@ class TreeView(QtWidgets.QGraphicsView):
 
     def screen_callouts(self, layout=None, active=None):
         from .lineage_label_layout import place_screen_labels
+        if not self.labels_visible:
+            return []
         layout = self.screen_layout() if layout is None else layout
         active = self._active_records(layout) if active is None else active
         if not active:
@@ -392,6 +402,9 @@ class TreeView(QtWidgets.QGraphicsView):
         painter = QtGui.QPainter(image)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.setFont(layout['font'])
+        painter.setPen(QtGui.QColor('#a8b9c8'))
+        for text, rect in layout['guides']:
+            painter.drawText(rect, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, text)
         painter.setPen(QtCore.Qt.NoPen)
         for key, point in layout['points'].items():
             painter.setBrush(self._records[key].color)
@@ -474,7 +487,7 @@ class TreeView(QtWidgets.QGraphicsView):
         if self._native_zoom(event):
             return True
         if event.type() == QtCore.QEvent.ToolTip and self._records:
-            key = self.record_at(event.pos())
+            key = self.record_at(event.pos()) if self.labels_visible else None
             if key is not None:
                 QtWidgets.QToolTip.showText(event.globalPos(), self._records[key].toolTip(), self.viewport())
             else:
@@ -577,6 +590,11 @@ class LineageTreeWindow(QtWidgets.QDialog):
         title.setStyleSheet('font-size: 22px; font-weight: 700; background: transparent;')
         font = title.font(); font.setPointSize(22); font.setBold(True); title.setFont(font)
         toolbar.addWidget(title, 1)
+        self.show_labels = QtWidgets.QCheckBox("Labels")
+        self.show_labels.setToolTip("Show node IDs and frame numbers where space permits. Zoom in for more detail.")
+        self.show_labels.setAccessibleName("Show lineage labels")
+        self.show_labels.setChecked(not embedded)
+        toolbar.addWidget(self.show_labels)
         self.show_abnormal = QtWidgets.QCheckBox("Show ? branches")
         self.show_abnormal.setToolTip("Show tracks marked with an abnormal spheroid question mark")
         self.show_abnormal.setChecked(True)
@@ -601,6 +619,8 @@ class LineageTreeWindow(QtWidgets.QDialog):
         layout.addWidget(self.caption)
         self.scene = QtWidgets.QGraphicsScene(self)
         self.view = TreeView(self.scene)
+        self.view.set_labels_visible(self.show_labels.isChecked())
+        self.show_labels.toggled.connect(self.view.set_labels_visible)
         self.view.setRenderHint(QtGui.QPainter.Antialiasing)
         self.view.setDragMode(QtWidgets.QGraphicsView.NoDrag)
         self.view.setStyleSheet('QGraphicsView {background: transparent; border: 0;}')
@@ -930,12 +950,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
             ring = self.scene.addEllipse(-radius, -radius, radius * 2, radius * 2, pen)
             ring.setZValue(-3)
             if frame in (first_frame, last_frame) or frame % 10 == 0:
-                label = self.scene.addSimpleText(f'f{frame}')
-                label.setBrush(QtGui.QColor('#a8b9c8'))
-                label.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
-                label.setPos(0, -radius); label.setZValue(0)
-                label.setAcceptedMouseButtons(QtCore.Qt.NoButton)
-                frame_labels.append(label)
+                frame_labels.append((f'f{frame}', QtCore.QPointF(0, -radius)))
         self.relationship_items = []
         for edge in self.frame_graph['edges']:
             source, target = edge['source'], edge['target']

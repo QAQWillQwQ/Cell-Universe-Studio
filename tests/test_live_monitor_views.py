@@ -259,6 +259,10 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.bridge.set_tree_visible(True)
         tree = self.bridge.tree
         self.assertEqual(len(tree.cards), 4)
+        self.assertFalse(tree.show_labels.isChecked())
+        self.assertFalse(tree.view.labels_visible)
+        tree.show_labels.click()
+        self.assertTrue(tree.view.labels_visible)
         with patch.object(tree, "refresh_from_model", wraps=tree.refresh_from_model) as refresh:
             self.bridge.set_tree_visible(False)
             self.bridge.set_snapshot(self.csv, self.input, 2, self.request)
@@ -266,6 +270,7 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
             refresh.assert_not_called()
             self.bridge.set_tree_visible(True)
             refresh.assert_called_once()
+            self.assertTrue(tree.view.labels_visible)
 
     def test_real_original_views_readonly_review_save_and_resume(self):
         loaded = []

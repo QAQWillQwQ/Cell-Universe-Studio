@@ -105,6 +105,49 @@ def test_overview_keeps_every_point_and_clickable_readable_track_labels(overview
     assert all(card.isVisible() for card in cards.values())
 
 
+def test_hiding_labels_keeps_points_clickable_and_restores_same_view(overview):
+    app, scene, view, cards, navigate = overview
+    view.set_frame_records(cards, [('f1', QtCore.QPointF(0, 0))])
+    original = view.screen_layout()
+    assert original['labels'] and original['guides']
+    view.set_labels_visible(False)
+    hidden = view.screen_layout()
+    assert hidden['points'] == original['points']
+    assert not hidden['labels'] and not hidden['guides']
+    key = ('track_a', 31, 0)
+    point = hidden['points'][key]
+    mouse(app, view, QtCore.QEvent.MouseMove, point)
+    click(app, view, point)
+    navigate.assert_called_once_with(key)
+    assert not view.screen_callouts()
+    view.set_labels_visible(True)
+    assert view.screen_layout()['labels'] == original['labels']
+    assert scene.selectedItems() == [cards[key]]
+
+
+def test_dense_overview_keeps_captions_close_and_dots_exposed(overview):
+    _, scene, view, _, _ = overview
+    cards = {}
+    for index in range(100):
+        key = (f'cell{index}', 0, index)
+        card = FrameRecordItem(key, f'C{index} · f1', '#40d9d0', view.font())
+        card.setPos((index % 10 - 5) * 180, (index // 10 - 5) * 180)
+        cards[key] = card
+        scene.addItem(card)
+    view.set_frame_records(cards)
+    layout = view.screen_layout()
+    assert layout['overview'] and len(layout['points']) == 100
+    assert 0 < len(layout['labels']) < 100
+    for i, label in enumerate(layout['labels']):
+        rect, point = label['rect'], label['point']
+        assert rect.adjusted(-6, -6, 6, 6).contains(point)
+        assert not any(rect.contains(p) for p in layout['points'].values())
+        assert not any(rect.intersects(other['rect'].adjusted(-12, -12, 12, 12))
+                       for other in layout['labels'][:i])
+    view.zoom_at(8, view.viewport().rect().center())
+    assert len(view.screen_layout()['labels']) > len(layout['labels'])
+
+
 def test_animated_backdrop_reuses_record_paint_until_tree_or_view_changes(overview):
     app, scene, view, cards, _navigate = overview
     key = ('track_a', 30, 0)
