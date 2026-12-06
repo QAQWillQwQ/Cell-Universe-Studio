@@ -396,6 +396,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._bottom_overlay_toggle: QtWidgets.QWidget | None = None
         self._above_timeline_widget: QtWidgets.QWidget | None = None
         self._top_left_x_offset = 0
+        self._voxel_column_x: int | None = None
         self._top_overlay_inset = 0
         self._frame_info_height = 0
         self._corner_bottom = 0
@@ -498,13 +499,14 @@ class ViewerHostFrame(QtWidgets.QFrame):
         panel.setParent(self)
         self.position_top_left_widgets()
 
-    def set_top_left_x_offset(self, offset: int) -> None:
+    def set_top_left_x_offset(self, offset: int, *, voxel_column_x: int | None = None) -> None:
         """Move canvas controls aside when another overlay occupies the corner."""
 
         offset = max(0, int(offset))
-        if offset == self._top_left_x_offset:
+        if (offset, voxel_column_x) == (self._top_left_x_offset, self._voxel_column_x):
             return
         self._top_left_x_offset = offset
+        self._voxel_column_x = voxel_column_x
         self.position_top_left_widgets()
 
     def position_top_left_widgets(self) -> None:
@@ -517,22 +519,30 @@ class ViewerHostFrame(QtWidgets.QFrame):
         y = margin + self._top_overlay_inset
         info = getattr(self, "frame_info_panel", None)
         self._frame_info_height = 0
-        if info is not None and not info.isHidden():
-            label = info.layout().itemAt(0).widget()
-            width = min(label.fontMetrics().horizontalAdvance(label.text()) + 28, max(1, self.width() - x - margin))
-            height = max(30, info.layout().heightForWidth(width))
-            info.setGeometry(x, y, width, height)
-            info.raise_()
-            self._frame_info_height = height + 6
-            y += self._frame_info_height
-        button.move(x, y)
         mode_button = self._top_left_mode_widget
-        if mode_button is not None:
+        if info is not None and mode_button is not None:
+            mode_button.move(x, y)
+            info_x = x + mode_button.width() + 6
+            row_height = mode_button.height()
+            if not info.isHidden():
+                label = info.layout().itemAt(0).widget()
+                available = max(1, self.width() - info_x - margin)
+                width = min(label.fontMetrics().horizontalAdvance(label.text()) + 28, available)
+                height = max(30, info.layout().heightForWidth(width))
+                info.setGeometry(info_x, y, width, height)
+                info.raise_()
+                row_height = max(row_height, height)
+            self._frame_info_height = row_height + 6
+            y += self._frame_info_height
+            if self._voxel_column_x is not None:
+                x = self._voxel_column_x
+        elif mode_button is not None:
             mode_button.move(x + button.width() + 6, y)
+        if mode_button is not None:
             mode_button.raise_()
+        button.move(x, y)
         if not panel.property("userResizablePanel"):
             panel.adjustSize()
-        panel.move(x, y + button.height() + 10)
         button.raise_()
         panel.raise_()
         self.position_corner_widget()

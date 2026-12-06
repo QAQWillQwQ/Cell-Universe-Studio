@@ -313,3 +313,35 @@ def test_initializer_and_sync_report_the_visible_frame(review_case):
     owner.cells.clear()
     owner._reload_list(refresh=False)
     assert owner.frame_info_label.text() == "Pos3 · Frame 1 · 0 cells"
+
+
+def test_initializer_corner_control_rows(review_case):
+    case = review_case
+    editor = case.owner
+    editor.set_navigation_inset(56)
+    editor.show()
+    editor._reload_list(refresh=False)
+    mode = editor.dimension_mode_button
+    voxel = editor.voxel_display_toggle_button
+    sidebar = editor.control_panel_toggle_button
+    editor.toggle_voxel_display_panel(False)
+    for width in (1400, 800):
+        editor.resize(width, 720)
+        case.app.processEvents()
+        side_rect = bounds_in(sidebar, editor)
+        mode_rect = bounds_in(mode, editor)
+        info_rect = bounds_in(editor.frame_info_panel, editor)
+        voxel_rect = bounds_in(voxel, editor)
+        assert side_rect.right() < mode_rect.left() < mode_rect.right() < info_rect.left()
+        assert abs(side_rect.center().y() - mode_rect.center().y()) <= 1
+        assert mode_rect.top() == info_rect.top()
+        assert voxel_rect.left() == side_rect.left()
+        assert voxel_rect.top() > info_rect.bottom()
+        assert voxel.arrowType() == QtCore.Qt.DownArrow
+    editor.toggle_voxel_display_panel(True)
+    assert voxel.arrowType() == QtCore.Qt.UpArrow
+    assert editor.voxel_display_panel.y() > voxel.geometry().bottom()
+    editor.set_control_panel_visible(True)
+    case.app.processEvents()
+    assert bounds_in(voxel, editor).left() > editor.control_panel.geometry().right()
+    assert bounds_in(mode, editor).left() > editor.control_panel.geometry().right()

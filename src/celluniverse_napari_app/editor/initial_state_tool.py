@@ -6832,8 +6832,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
                                            max(0, self.height() - self._navigation_inset))
             if self._control_panel_visible:
                 self.control_panel.raise_()
-            if hasattr(self, "viewer_host"):
-                self.viewer_host.set_top_left_x_offset(panel_width + 10 if self._control_panel_visible else 36)
         button = self.control_panel_toggle_button
         margin = 6
         if self._control_panel_visible:
@@ -6846,6 +6844,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 y = max(margin, viewer_top + 10) + self._navigation_inset
             else:
                 y = margin
+        if self.control_panel.parent() is self and hasattr(self, "viewer_host"):
+            if hasattr(self, "frame_info_panel"):
+                host_left = self.viewer_host.mapTo(self, QtCore.QPoint()).x()
+                sidebar_left = x - host_left
+                mode_left = sidebar_left + button.width() + margin
+                if self._control_panel_visible:
+                    mode_left = self.control_panel.geometry().right() + 1 - host_left + margin
+                self.viewer_host.set_top_left_x_offset(
+                    mode_left - 10, voxel_column_x=mode_left if self._control_panel_visible else sidebar_left,
+                )
+            else:
+                self.viewer_host.set_top_left_x_offset(panel_width + 10 if self._control_panel_visible else 36)
         button.move(x, y)
         button.raise_()
 
@@ -18661,9 +18671,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _refresh_voxel_display_toggle(self) -> None:
         visible = (self._voxel_reveal.target_visible if self._voxel_reveal.running
                    else not self.voxel_display_panel.isHidden())
-        self.voxel_display_toggle_button.setArrowType(
-            QtCore.Qt.DownArrow if visible else QtCore.Qt.RightArrow
-        )
+        if hasattr(self, "frame_info_panel"):
+            arrow = QtCore.Qt.UpArrow if visible else QtCore.Qt.DownArrow
+        else:
+            arrow = QtCore.Qt.DownArrow if visible else QtCore.Qt.RightArrow
+        self.voxel_display_toggle_button.setArrowType(arrow)
         action = "Hide voxel and display controls" if visible else "Show voxel and display controls"
         self.voxel_display_toggle_button.setToolTip(action)
         self.voxel_display_toggle_button.setAccessibleName(action)
