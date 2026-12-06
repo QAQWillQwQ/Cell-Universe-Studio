@@ -394,7 +394,7 @@ class PageGlassController(QtCore.QObject):
                         tint_blue=tint[2],
                         tint_alpha=tint[3],
                         dark_theme=_uses_dark_theme(widget),
-                        clear_style=True,
+                        clear_style=not widget.property("overlaySidebar"),
                         material_opacity=0.62 if widget.objectName() in {
                             "StandbyPanel", "MonitorRuntimePanel", "LineageWorkflowCard",
                             "ReplayInspectorPanel", "VideoExportOutputSurface", "VideoExportFormSurface",

@@ -18152,7 +18152,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             tint_blue=tint[2],
             tint_alpha=tint[3],
             dark_theme=self._uses_dark_theme(),
-            clear_style=True,
+            clear_style=False,
         )
         set_native_glass_state(panel, self._voxel_native_glass_result)
         if (

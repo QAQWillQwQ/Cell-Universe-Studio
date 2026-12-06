@@ -37,7 +37,7 @@ class DialogGlassTests(unittest.TestCase):
                     dialog.show()
                     self.assertEqual(material.call_count, 1)
                     self.assertEqual(material.call_args.kwargs["dark_theme"], name == "dark")
-                    self.assertEqual(material.call_args.kwargs["clear_style"], name == "light")
+                    self.assertFalse(material.call_args.kwargs["clear_style"])
                     self.assertEqual(window.call_args.args[1].name, name)
             finally:
                 dialog.close()

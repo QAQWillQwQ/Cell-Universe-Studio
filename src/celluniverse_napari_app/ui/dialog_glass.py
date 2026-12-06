@@ -165,7 +165,7 @@ class DialogGlassManager(QtCore.QObject):
             tint_blue=.16 if dark else 1.,
             tint_alpha=.38 if dark_loader else (.14 if dark else .18),
             dark_theme=dark,
-            clear_style=not dark_loader,
+            clear_style=popup.inherits("QTipLabel"),
             behind_window=True,
         )
         native_glass.set_native_glass_state(popup, result)

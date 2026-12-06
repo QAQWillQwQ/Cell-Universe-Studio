@@ -119,6 +119,12 @@ def _palette(theme: Theme) -> QtGui.QPalette:
     return palette
 
 
+def _foreground_glass(theme: Theme) -> str:
+    # The native sampler can miss other Qt layers over the 3D canvas. Keep a
+    # face above it so even black and white lettering behind it loses contrast.
+    return "rgba(239, 240, 250, 239)" if theme.name == "light" else "rgba(29, 28, 44, 239)"
+
+
 def stylesheet(theme: Theme) -> str:
     from .visual_style import fancy_effects_enabled
     if not fancy_effects_enabled():
@@ -138,10 +144,6 @@ def stylesheet(theme: Theme) -> str:
         native_control_hover = "rgba(255, 255, 255, 82)"
         native_control_border = "rgba(52, 68, 92, 105)"
         native_control_hover_border = "rgba(31, 53, 86, 165)"
-        voxel_panel = "rgba(224, 211, 248, 218)"
-        voxel_panel_active = "rgba(220, 204, 248, 92)"
-        dataset_panel = "rgba(209, 229, 251, 218)"
-        dataset_panel_active = "rgba(199, 222, 250, 86)"
         sequence_panel = "rgba(224, 216, 247, 150)"
         sequence_panel_active = "rgba(218, 207, 246, 40)"
         overlay_border = "rgba(77, 91, 121, 112)"
@@ -171,10 +173,6 @@ def stylesheet(theme: Theme) -> str:
         native_control_hover = "rgba(72, 88, 112, 65)"
         native_control_border = "rgba(244, 248, 255, 118)"
         native_control_hover_border = "rgba(255, 255, 255, 170)"
-        voxel_panel = "rgba(31, 24, 48, 196)"
-        voxel_panel_active = "rgba(20, 24, 34, 28)"
-        dataset_panel = "rgba(25, 31, 52, 196)"
-        dataset_panel_active = "rgba(20, 25, 39, 26)"
         sequence_panel = "rgba(24, 25, 48, 120)"
         sequence_panel_active = "rgba(17, 22, 35, 12)"
         overlay_border = "rgba(232, 239, 248, 108)"
@@ -227,6 +225,10 @@ def stylesheet(theme: Theme) -> str:
     QFrame#ControlPanel[nativeGlassActive="true"] {{
         background: {glass_panel_active};
         border-right-color: {glass_border_active};
+    }}
+
+    QFrame#ControlPanel[overlaySidebar="true"] {{
+        background: {_foreground_glass(theme)};
     }}
 
     QWidget#ControlPanelContents {{
@@ -793,24 +795,22 @@ def stylesheet(theme: Theme) -> str:
     }}
 
     QFrame#VoxelDisplayPanel {{
-        background: {voxel_panel};
+        background: {_foreground_glass(theme)};
         border: 1px solid {overlay_border};
         border-radius: 12px;
     }}
 
     QFrame#VoxelDisplayPanel[nativeGlassActive="true"] {{
-        background: transparent;
         border-color: {overlay_border_active};
     }}
 
     QFrame#DatasetDisplayPanel {{
-        background: {dataset_panel};
+        background: {_foreground_glass(theme)};
         border: 1px solid {overlay_border};
         border-radius: 11px;
     }}
 
     QFrame#DatasetDisplayPanel[nativeGlassActive="true"] {{
-        background: {dataset_panel_active};
         border-color: {overlay_border_active};
     }}
 
@@ -1274,7 +1274,6 @@ def stylesheet(theme: Theme) -> str:
 
 def popup_stylesheet(theme: Theme) -> str:
     """Opaque fallback; only a verified native material reveals the backdrop."""
-    native_wash = "rgba(14, 20, 32, 28)" if theme.name == "dark" else "rgba(250, 252, 255, 45)"
     native_border = "rgba(244, 249, 255, 104)" if theme.name == "dark" else "rgba(255, 255, 255, 196)"
     return f"""
     QDialog, QMessageBox, QProgressDialog, QInputDialog {{
@@ -1299,7 +1298,7 @@ def popup_stylesheet(theme: Theme) -> str:
     QMenu[appLiquidGlass="true"][nativeGlassActive="true"],
     QComboBoxPrivateContainer[appLiquidGlass="true"][nativeGlassActive="true"],
     QLabel[appLiquidGlass="true"][nativeGlassActive="true"] {{
-        background-color: {native_wash}; color: {theme.text};
+        background-color: {_foreground_glass(theme)}; color: {theme.text};
         border: 1px solid {native_border}; border-radius: 12px;
     }}
     QDialog[nativeGlassActive="true"] QScrollArea,
@@ -1350,6 +1349,7 @@ def minimal_stylesheet(theme: Theme) -> str:
     QLabel#HomeTitle, QLabel#DatasetGalleryTitle {{ font-size: 24px; font-weight: 600; }}
     QLabel#MutedLabel, QLabel#DatasetGallerySetupHint, QLabel#CreateDatasetHint {{ color: {theme.muted}; }}
     QFrame#HomeCard, QFrame#CreateDatasetCard, QFrame#StorageManagerCard,
+    QFrame#VoxelDisplayPanel, QFrame#DatasetDisplayPanel, QFrame#ControlPanel[overlaySidebar="true"],
     QWidget[pageGlassSurface="true"], QWidget[qtCanvasOverlay="true"] {{
         background: {theme.panel}; border: 1px solid {theme.border}; border-radius: 5px;
     }}
