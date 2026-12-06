@@ -5086,7 +5086,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.control_panel_toggle_button.setArrowType(QtCore.Qt.LeftArrow)
         self.control_panel_toggle_button.setToolTip("Hide controls")
         self.control_panel_toggle_button.setAccessibleName("Hide controls")
-        self.control_panel_toggle_button.setFixedSize(28, 28)
+        self.control_panel_toggle_button.setFixedSize(30, 30)
         self.control_panel_toggle_button.setAutoRaise(True)
         self.control_panel_toggle_button.setSizePolicy(
             QtWidgets.QSizePolicy.Fixed,
@@ -6082,6 +6082,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.workspace_status.setAlignment(QtCore.Qt.AlignCenter)
         self.workspace_status.setObjectName("RecentTiffTitle")
         self.viewer_host = ViewerHostFrame()
+        self.viewer_host.outer_right = getattr(getattr(self, "_review_pane", None), "outer_right", False)
         self.viewer_host.setObjectName("ViewerHost")
         self.viewer_host.setAcceptDrops(True)
         self.viewer_host.setFrameShape(QtWidgets.QFrame.NoFrame)
@@ -6826,37 +6827,30 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _position_control_panel_toggle(self) -> None:
         if not hasattr(self, "control_panel_toggle_button"):
             return
+        host = getattr(self, "viewer_host", None)
+        outer_right = host is not None and host.outer_right
+        margin = 6
+        button = self.control_panel_toggle_button
         if self.control_panel.parent() is self:
             panel_width = min(540, max(460, round(self.width() * .30)))
-            self.control_panel.setGeometry(0, self._navigation_inset, panel_width,
+            panel_left = self.width() - panel_width if outer_right else 0
+            self.control_panel.setGeometry(panel_left, self._navigation_inset, panel_width,
                                            max(0, self.height() - self._navigation_inset))
             if self._control_panel_visible:
                 self.control_panel.raise_()
-        button = self.control_panel_toggle_button
-        margin = 6
+        x = margin
+        y = self._navigation_inset + margin
         if self._control_panel_visible:
-            x = max(margin, self.control_panel.geometry().right() - button.width() - margin + 1)
-            y = self._navigation_inset + margin
-        else:
-            x = margin
-            if hasattr(self, "viewer_host"):
-                viewer_top = self.viewer_host.mapTo(self, QtCore.QPoint(0, 0)).y()
-                y = max(margin, viewer_top + 10) + self._navigation_inset
-            else:
-                y = margin
-        if self.control_panel.parent() is self and hasattr(self, "viewer_host"):
-            if hasattr(self, "frame_info_panel"):
-                host_left = self.viewer_host.mapTo(self, QtCore.QPoint()).x()
-                sidebar_left = x - host_left
-                mode_left = sidebar_left + button.width() + margin
-                if self._control_panel_visible:
-                    mode_left = self.control_panel.geometry().right() + 1 - host_left + margin
-                self.viewer_host.set_top_left_x_offset(
-                    mode_left - 10, voxel_column_x=mode_left if self._control_panel_visible else sidebar_left,
-                )
-            else:
-                self.viewer_host.set_top_left_x_offset(panel_width + 10 if self._control_panel_visible else 36)
-        button.move(x, y)
+            x = max(margin, self.control_panel.width() - button.width() - margin)
+        elif host is not None:
+            y = host.mapTo(self, QtCore.QPoint()).y() + host._top_overlay_inset + 10
+        if self.control_panel.parent() is self and host is not None:
+            origin = host.mapTo(self, QtCore.QPoint())
+            outer_margin = self.width() - origin.x() - host.width() if outer_right else origin.x()
+            mode = (panel_width if self._control_panel_visible else x + button.width()) + margin - outer_margin
+            voxel = mode if self._control_panel_visible else x - outer_margin
+            host.set_top_left_x_offset(mode - 10, voxel_column_x=voxel)
+        button.move(self.width() - x - button.width() if outer_right else x, y)
         button.raise_()
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
@@ -6985,11 +6979,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         animate = (self.sender() is self.control_panel_toggle_button
                    and self.control_panel.parentWidget() is self and fancy_effects_enabled())
         self._controls_reveal.set_visible(visible, animate)
+        outer_right = self.viewer_host.outer_right
         if self._control_panel_visible:
-            self.control_panel_toggle_button.setArrowType(QtCore.Qt.LeftArrow)
+            self.control_panel_toggle_button.setArrowType(QtCore.Qt.RightArrow if outer_right else QtCore.Qt.LeftArrow)
             action = "Hide controls"
         else:
-            self.control_panel_toggle_button.setArrowType(QtCore.Qt.RightArrow)
+            self.control_panel_toggle_button.setArrowType(QtCore.Qt.LeftArrow if outer_right else QtCore.Qt.RightArrow)
             action = "Show controls"
         self.control_panel_toggle_button.setToolTip(action)
         self.control_panel_toggle_button.setAccessibleName(action)
@@ -18683,11 +18678,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _refresh_voxel_display_toggle(self) -> None:
         visible = (self._voxel_reveal.target_visible if self._voxel_reveal.running
                    else not self.voxel_display_panel.isHidden())
-        if hasattr(self, "frame_info_panel"):
-            arrow = QtCore.Qt.UpArrow if visible else QtCore.Qt.DownArrow
-        else:
-            arrow = QtCore.Qt.DownArrow if visible else QtCore.Qt.RightArrow
-        self.voxel_display_toggle_button.setArrowType(arrow)
+        self.voxel_display_toggle_button.setArrowType(QtCore.Qt.UpArrow if visible else QtCore.Qt.DownArrow)
         action = "Hide voxel and display controls" if visible else "Show voxel and display controls"
         self.voxel_display_toggle_button.setToolTip(action)
         self.voxel_display_toggle_button.setAccessibleName(action)

@@ -74,15 +74,19 @@ class ReviewPaneHeader(ReviewGlassPanel):
             self.parentWidget()._position_header()
         return result
 
-    def place(self, pane, review, height, canvas=None):
+    def preferred_rect(self, pane, review, height, canvas=None):
         canvas = canvas or pane
         area = QtCore.QRect(canvas.mapTo(pane, QtCore.QPoint()), canvas.size())
+        outer_right = getattr(pane, "outer_right", False)
         editor = getattr(pane, "editor", None)
         drawer = getattr(editor, "control_panel", None)
         if drawer is not None and drawer.parent() is editor and not drawer.isHidden():
             covered = QtCore.QRect(drawer.mapTo(pane, QtCore.QPoint()), drawer.size())
             if area.intersects(covered):
-                area.setLeft(max(area.left(), covered.right() + 1))
+                if outer_right:
+                    area.setRight(min(area.right(), covered.left() - 1))
+                else:
+                    area.setLeft(max(area.left(), covered.right() + 1))
         layout = self.layout()
         margins = layout.contentsMargins()
         widths = []
@@ -98,7 +102,7 @@ class ReviewPaneHeader(ReviewGlassPanel):
                 widths.append(item.sizeHint().width())
         width = margins.left() + margins.right() + sum(widths) + max(0, len(widths)-1) * layout.spacing()
         width = min(width, max(1, area.width() - 20))
-        x = area.left() + 10
+        x = area.right() - width - 9 if outer_right else area.left() + 10
         height = max(height, layout.heightForWidth(width))
         origin = pane.mapTo(review, QtCore.QPoint())
         rect = QtCore.QRect(x, area.top() + 10, width, height)
@@ -112,8 +116,11 @@ class ReviewPaneHeader(ReviewGlassPanel):
                 bottom = max(obstacle.bottom() for obstacle in obstacles
                              if rect.translated(origin).intersects(obstacle))
                 rect.moveTop(bottom - origin.y() + 1)
-        self.setGeometry(rect)
-        layout.activate()
+        return rect
+
+    def place(self, pane, review, height, canvas=None):
+        self.setGeometry(self.preferred_rect(pane, review, height, canvas))
+        self.layout().activate()
         self.raise_()
 
 

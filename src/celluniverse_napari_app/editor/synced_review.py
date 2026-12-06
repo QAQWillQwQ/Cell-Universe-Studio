@@ -894,8 +894,9 @@ class EditorReviewPane(QtWidgets.QWidget):
     expandRequested = QtCore.Signal(object)
     editRequested = QtCore.Signal(int, int)
 
-    def __init__(self, owner, review, parent=None, progress=None):
+    def __init__(self, owner, review, parent=None, progress=None, *, outer_right=False):
         super().__init__(parent)
+        self.outer_right = outer_right
         from .synced_workspace import SynchronizedWorkspaceEditor
         import napari
         self.frame_index = None
@@ -966,11 +967,26 @@ class EditorReviewPane(QtWidgets.QWidget):
         if not hasattr(self, "editor"):
             return
         review = self.editor._review_window
-        host = self.editor.viewer_host
-        self.header_widget.place(self, review, 44, host)
-        host_top = host.mapTo(self, QtCore.QPoint()).y()
-        host.set_top_overlay_inset(max(0, self.header_widget.geometry().bottom() - host_top + 4))
-        self.editor._position_control_panel_toggle()
+        row = self.parentWidget()
+        siblings = [pane for pane in getattr(review, "panes", ())
+                    if pane.parentWidget() is row and not pane.isHidden() and pane is not self]
+        panes = [self, *siblings]
+        rects = [pane.header_widget.preferred_rect(pane, review, 44, pane.editor.viewer_host)
+                 for pane in panes]
+        top = max(rect.top() for rect in rects)
+        controls_top = top + max(rect.height() for rect in rects) + 4
+        toolbar = getattr(review, "toolbar_widget", None)
+        if toolbar is not None:
+            row_top = self.mapTo(review, QtCore.QPoint()).y()
+            controls_top = max(controls_top, toolbar.geometry().bottom() - row_top + 1)
+        for pane, rect in zip(panes, rects):
+            rect.moveTop(top)
+            pane.header_widget.setGeometry(rect)
+            pane.header_widget.layout().activate()
+            pane.header_widget.raise_()
+            host = pane.editor.viewer_host
+            host.set_top_overlay_inset(max(0, controls_top - host.mapTo(pane, QtCore.QPoint()).y()))
+            pane.editor._position_control_panel_toggle()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1477,14 +1493,15 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             row.setHandleWidth(12)
             self.rows.append(row)
             row.splitterMoved.connect(lambda position, index, source=row: self._align_columns(source))
-            for _ in range(2):
+            for column in range(2):
                 number = len(self.panes) + 1
                 def pane_progress(message, number=number):
                     if progress is not None:
                         progress(f"View {number} of {pane_count} · {message}")
                 pane_progress("Building editing controls…")
-                pane = (EditorReviewPane(editor, self, row, progress=pane_progress)
+                pane = (EditorReviewPane(editor, self, row, progress=pane_progress, outer_right=bool(column))
                         if isinstance(editor, InitialStateBuilder) else ReviewPane(row))
+                pane.outer_right = bool(column)
                 pane.geometry_cache = geometry_cache
                 width_getter = getattr(editor, "_ellipsoid_line_width_value", None)
                 width_setter = getattr(editor, "set_ellipsoid_line_width", None)

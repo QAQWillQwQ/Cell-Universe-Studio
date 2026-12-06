@@ -112,14 +112,6 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             # Coalesce with the drawer's own Qt layout update.
             review.toolbar_widget._layout_timer.start(0)
 
-    def _position_control_panel_toggle(self):
-        super()._position_control_panel_toggle()
-        host = getattr(self, "viewer_host", None)
-        button = getattr(self, "control_panel_toggle_button", None)
-        if host is not None and button is not None and not self._control_panel_visible:
-            button.move(button.x(), host.mapTo(self, QtCore.QPoint()).y()
-                        + getattr(host, "_top_overlay_inset", 0) + 10)
-
     def _refresh_recent_tiff_panel(self):
         # Review panes never show recent-file history; the owner already owns it.
         # Avoid repeating path existence checks (including external volumes).

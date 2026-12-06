@@ -398,7 +398,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._top_left_x_offset = 0
         self._voxel_column_x: int | None = None
         self._top_overlay_inset = 0
-        self._frame_info_height = 0
+        self.outer_right = False
         self._corner_bottom = 0
 
     def set_top_overlay_inset(self, height: int) -> None:
@@ -428,33 +428,48 @@ class ViewerHostFrame(QtWidgets.QFrame):
         margin = 10
         spacing = 6
         visible = [widget for widget in self._corner_widgets if not widget.isHidden()]
-        left = margin
-        for widget in (self._top_left_button_widget, self._top_left_mode_widget):
-            if widget is not None and not widget.isHidden():
-                left = max(left, widget.geometry().right() + spacing)
-        # A small synchronized pane still exposes every action. Reserve the
-        # left controls on the first row, then wrap instead of clipping icons.
-        y = margin + self._top_overlay_inset + self._frame_info_height
-        row = []
-        row_width = 0
-
-        def place_row():
-            x = max(left, self.width() - margin - row_width)
+        y = margin + self._top_overlay_inset
+        obstacles = (self._top_left_button_widget, self._top_left_mode_widget,
+                     getattr(self, "frame_info_panel", None))
+        # Reserve only controls intersecting this row. A wrapped label may
+        # occupy several rows, while the voxel toggle occupies the second.
+        remaining = list(visible)
+        self._corner_bottom = y
+        while remaining:
+            height = max(widget.height() for widget in remaining)
+            reserved = margin
+            next_y = y
+            for widget in obstacles:
+                if widget is None or widget.isHidden():
+                    continue
+                rect = widget.geometry()
+                if rect.top() < y + height and rect.bottom() >= y:
+                    edge = self.width() - rect.left() if self.outer_right else rect.right() + 1
+                    reserved = max(reserved, edge + spacing)
+                    next_y = max(next_y, rect.bottom() + 1 + spacing)
+            space = self.width() - margin - reserved
+            row = []
+            width = 0
+            while remaining:
+                item = remaining[0]
+                needed = item.width() + (spacing if row else 0)
+                if width + needed > space:
+                    break
+                row.append(remaining.pop(0))
+                width += needed
+            if not row:
+                if next_y > y:
+                    y = next_y
+                    continue
+                row.append(remaining.pop(0))
+                width = row[0].width()
+            x = margin if self.outer_right else max(margin, self.width() - margin - width)
             for item in row:
                 item.move(x, y)
                 item.raise_()
                 x += item.width() + spacing
-
-        for widget in visible:
-            needed = widget.width() + (spacing if row else 0)
-            if row_width + needed > max(0, self.width() - margin - left):
-                place_row()
-                y += (max((item.height() for item in row), default=30) + spacing)
-                left, row, row_width = margin, [], 0
-            row.append(widget)
-            row_width += widget.width() + (spacing if len(row) > 1 else 0)
-        place_row()
-        self._corner_bottom = y + max((item.height() for item in row), default=0)
+            self._corner_bottom = y + max(item.height() for item in row)
+            y = self._corner_bottom + spacing
 
     def set_center_overlay_widget(self, widget: QtWidgets.QWidget) -> None:
         self._center_overlay_widget = widget
@@ -480,7 +495,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
             return
         widget.adjustSize()
         margin = 10
-        widget.move(max(margin, self.width() - widget.width() - margin),
+        widget.move(margin if self.outer_right else max(margin, self.width() - widget.width() - margin),
                     max(50 + self._top_overlay_inset, self._corner_bottom + 8))
         widget.raise_()
 
@@ -518,13 +533,13 @@ class ViewerHostFrame(QtWidgets.QFrame):
         x = margin + self._top_left_x_offset
         y = margin + self._top_overlay_inset
         info = getattr(self, "frame_info_panel", None)
-        self._frame_info_height = 0
         mode_button = self._top_left_mode_widget
-        if info is not None and mode_button is not None:
-            mode_button.move(x, y)
+        if self._voxel_column_x is not None and mode_button is not None:
+            mode_x = self.width() - x - mode_button.width() if self.outer_right else x
+            mode_button.move(mode_x, y)
             info_x = x + mode_button.width() + 6
             row_height = mode_button.height()
-            if not info.isHidden():
+            if info is not None and not info.isHidden():
                 label = info.layout().itemAt(0).widget()
                 available = max(1, self.width() - info_x - margin)
                 width = min(label.fontMetrics().horizontalAdvance(label.text()) + 28, available)
@@ -532,21 +547,20 @@ class ViewerHostFrame(QtWidgets.QFrame):
                 info.setGeometry(info_x, y, width, height)
                 info.raise_()
                 row_height = max(row_height, height)
-            self._frame_info_height = row_height + 6
-            y += self._frame_info_height
-            if self._voxel_column_x is not None:
-                x = self._voxel_column_x
+            y += row_height + 6
+            x = self._voxel_column_x
         elif mode_button is not None:
             mode_button.move(x + button.width() + 6, y)
         if mode_button is not None:
             mode_button.raise_()
-        button.move(x, y)
+        button.move(self.width() - x - button.width() if self.outer_right else x, y)
         if not panel.property("userResizablePanel"):
             panel.adjustSize()
         button.raise_()
         panel.raise_()
         self.position_corner_widget()
-        panel.move(x, max(y + button.height() + 10, self._corner_bottom + 8))
+        panel_x = max(0, self.width() - x - panel.width()) if self.outer_right else x
+        panel.move(panel_x, max(y + button.height() + 10, self._corner_bottom + 8))
         self.position_top_right_panel_widget()
 
     def set_bottom_overlay_widgets(
@@ -595,7 +609,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         widget.adjustSize()
         panel = self._bottom_overlay_widget
         bottom = panel.y() - 7 if panel is not None and not panel.isHidden() else self.height() - margin
-        widget.move(max(margin, self.width() - widget.width() - margin),
+        widget.move(margin if self.outer_right else max(margin, self.width() - widget.width() - margin),
                     max(margin, bottom - widget.height()))
         widget.raise_()
 

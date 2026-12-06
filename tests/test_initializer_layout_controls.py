@@ -3003,7 +3003,7 @@ class InitializerLayoutControlTests(unittest.TestCase):
 
         button = self.editor.control_panel_toggle_button
         self.assertIs(button.parentWidget(), self.editor)
-        self.assertEqual(button.size(), QtCore.QSize(28, 28))
+        self.assertEqual(button.size(), QtCore.QSize(30, 30))
         self.assertEqual(button.sizePolicy().horizontalPolicy(), QtWidgets.QSizePolicy.Fixed)
         self.assertEqual(button.sizePolicy().verticalPolicy(), QtWidgets.QSizePolicy.Fixed)
         self.assertEqual(self.editor.layout().indexOf(button), -1)

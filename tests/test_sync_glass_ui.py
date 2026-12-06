@@ -146,7 +146,27 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
             canvas_area = bounds_in(pane.editor.viewer_host, pane)
             assert pane.rect().contains(chip)
             assert chip.width() < 300
-            assert chip.left() - canvas_area.left() == 10
+            if index % 2:
+                assert canvas_area.right() - chip.right() == 10
+            else:
+                assert chip.left() - canvas_area.left() == 10
+            editor = pane.editor
+            mode = bounds_in(editor.dimension_mode_button, pane)
+            voxel = bounds_in(editor.voxel_display_toggle_button, pane)
+            side = bounds_in(editor.control_panel_toggle_button, pane)
+            assert mode.top() == side.top() and voxel.top() > side.bottom()
+            assert (voxel.right() == side.right() and mode.right() < side.left() if index % 2
+                    else voxel.left() == side.left() and mode.left() > side.right())
+            if index % 2:
+                left = window.panes[index - 1]
+                assert pane.header_widget.y() == left.header_widget.y()
+                right_icons = [bounds_in(w, pane) for w in editor.viewer_host._corner_widgets if w.isVisible()]
+                left_icons = [bounds_in(w, left) for w in left.editor.viewer_host._corner_widgets if w.isVisible()]
+                assert [box.top() for box in right_icons] == [box.top() for box in left_icons]
+                assert right_icons[0].top() == mode.top()
+                assert right_icons[0].left() - canvas_area.left() == 10
+                assert bounds_in(left.editor.viewer_host, left).right() - max(r.right() for r in left_icons) == 10
+                assert all(not box.intersects(control) for box in right_icons for control in (mode, voxel, side, chip))
             assert all(not bounds_in(pane.header_widget, window).intersects(bounds_in(group, window))
                        for group in window.toolbar_groups)
             canvas = bounds_in(pane.viewer_widget, pane)
@@ -170,7 +190,7 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
         window.toggle_pane(pane)
         case.app.processEvents()
         assert (window._expanded is pane) == expanded
-        assert pane.header_widget.x() - bounds_in(pane.editor.viewer_host, pane).x() == 10
+        assert bounds_in(pane.editor.viewer_host, pane).right() - pane.header_widget.geometry().right() == 10
         assert pane.header_widget.rect().contains(bounds_in(pane.expand, pane.header_widget))
         assert all(not bounds_in(pane.header_widget, window).intersects(bounds_in(group, window))
                    for group in window.toolbar_groups)
@@ -193,7 +213,11 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
                 toggle = bounds_in(pane.editor.control_panel_toggle_button, window)
                 assert sidebar.contains(toggle)
             left = max(canvas.left(), bounds_in(pane.editor.control_panel, pane).right() + 1) if visible else canvas.left()
-            assert header.left() - left == 10
+            if pane.outer_right:
+                right = bounds_in(pane.editor.control_panel, pane).left() - 1 if visible else canvas.right()
+                assert right - header.right() == 10
+            else:
+                assert header.left() - left == 10
             assert all(not bounds_in(pane.header_widget, window).intersects(bounds_in(group, window))
                        for group in window.toolbar_groups)
     for pane in window.panes[:2]:
@@ -335,6 +359,9 @@ def test_initializer_corner_control_rows(review_case):
         assert side_rect.right() < mode_rect.left() < mode_rect.right() < info_rect.left()
         assert abs(side_rect.center().y() - mode_rect.center().y()) <= 1
         assert mode_rect.top() == info_rect.top()
+        icons = [bounds_in(w, editor) for w in editor.viewer_host._corner_widgets if w.isVisible()]
+        assert icons and all(icon.top() == mode_rect.top() for icon in icons)
+        assert all(icon.size() == mode_rect.size() and not icon.intersects(info_rect) for icon in icons)
         assert voxel_rect.left() == side_rect.left()
         assert voxel_rect.top() > info_rect.bottom()
         assert voxel.arrowType() == QtCore.Qt.DownArrow
