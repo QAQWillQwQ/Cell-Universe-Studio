@@ -6640,6 +6640,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.workspace_new_viewer_button,
             self.dataset_display_toggle_button,
         )
+        if not hasattr(self, "_review_window"):
+            from ..ui.sync_review_chrome import ReviewGlassPanel
+            self.frame_info_panel = ReviewGlassPanel(self.viewer_host)
+            self.frame_info_panel.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+            info_layout = QtWidgets.QHBoxLayout(self.frame_info_panel)
+            info_layout.setContentsMargins(12, 5, 12, 5)
+            self.frame_info_label = QtWidgets.QLabel(self.frame_info_panel)
+            self.frame_info_label.setTextFormat(QtCore.Qt.PlainText)
+            self.frame_info_label.setWordWrap(True)
+            info_layout.addWidget(self.frame_info_label)
+            self.frame_info_panel.hide()
+            self.viewer_host.frame_info_panel = self.frame_info_panel
         self.viewer_host.set_top_right_panel_widget(self.dataset_display_panel)
         self.viewer_host.set_top_left_widgets(
             self.voxel_display_toggle_button,
@@ -16456,7 +16468,27 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.select_cell(-1)
 
 
+    def _update_frame_information(self):
+        panel = getattr(self, "frame_info_panel", None)
+        if panel is None:
+            return
+        index = self.current_volume_index
+        path = self.volume_paths[index] if 0 <= index < len(self.volume_paths) else self.volume_path
+        if path is None:
+            panel.hide()
+            self.viewer_host.position_top_left_widgets()
+            return
+        from .frame_information import frame_dataset_name, frame_information
+        grouped = self._sequence_editable_cells_by_index if self._editing_annotations() else self._working_cells_by_index
+        text = frame_information(frame_dataset_name(self, path), _frame_number_from_path(path, index + 1),
+                                 self.cells, grouped.get(index - 1, []))
+        if self.frame_info_label.text() != text or panel.isHidden():
+            self.frame_info_label.setText(text)
+            panel.show()
+            self.viewer_host.position_top_left_widgets()
+
     def _reload_list(self, select: int = -1, *, refresh: bool = True) -> None:
+        self._update_frame_information()
         self.cell_list.blockSignals(True)
         self.cell_list.setUpdatesEnabled(False)
         try:

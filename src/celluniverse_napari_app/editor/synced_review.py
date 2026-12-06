@@ -28,7 +28,8 @@ from ..annotations.annotation_metadata import (annotation_color, OBJECT_CATEGORY
     populate_cell_label_menu, cell_labels_json, sync_abnormal_markers, is_abnormal_spheroid)
 from ..ui.native_timeline import NativeTimelineMaterial
 from ..ui.sequence_controls import SequencePlayButton, SequenceStepButton
-from ..ui.sync_review_chrome import (ReviewToolbar, ReviewGlassPanel, ReviewGlassButton, ReviewGlassLabel,
+from .frame_information import frame_dataset_name, frame_information
+from ..ui.sync_review_chrome import (ReviewStatusLabel, ReviewToolbar, ReviewGlassPanel, ReviewGlassButton, ReviewGlassLabel,
     ReviewGlassContourSlider, ReviewGlassFrameInput, ReviewPaneHeader)
 from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import NativeGlassRegion, prepare_canvas_overlay
@@ -467,8 +468,9 @@ class ReviewPane(QtWidgets.QWidget):
         self.header_widget.setObjectName("syncPaneHeader")
         header = QtWidgets.QHBoxLayout(self.header_widget)
         header.setContentsMargins(10, 4, 8, 4)
-        self.label = ReviewGlassLabel("Loading…")
+        self.label = QtWidgets.QLabel("Loading…")
         self.label.setTextFormat(QtCore.Qt.PlainText)
+        self.label.setWordWrap(True)
         self.label.setMinimumWidth(0)
         header.addWidget(self.label, 1)
         display = ReviewGlassButton("Display", "slider.horizontal.3")
@@ -909,7 +911,8 @@ class EditorReviewPane(QtWidgets.QWidget):
         self.header_widget.setObjectName("syncPaneHeader")
         header = QtWidgets.QHBoxLayout(self.header_widget)
         header.setContentsMargins(10, 4, 8, 4)
-        self.label = ReviewGlassLabel("Loading…", self.header_widget)
+        self.label = QtWidgets.QLabel("Loading…", self.header_widget)
+        self.label.setWordWrap(True)
         self.label.setMinimumWidth(0)
         self.label.setTextFormat(QtCore.Qt.PlainText)
         header.addWidget(self.label, 1)
@@ -1463,7 +1466,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         file_actions.addWidget(self.guide_button)
         self.link_guide = LinkGuide(self)
         self.guide_button.clicked.connect(self.link_guide.toggle)
-        self.status = ReviewGlassLabel("No selection")
+        self.status = ReviewStatusLabel("No selection")
         self.grid = _ReviewSplitter(QtCore.Qt.Vertical, self)
         self.grid.setChildrenCollapsible(False)
         self.grid.setHandleWidth(12)
@@ -1528,7 +1531,6 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.frame_input.frameIndexRequested.connect(self._seek_to_frame)
         for column, control in enumerate((self.previous_button, self.play_button, self.next_button, self.frame_input)):
             navigation.addWidget(control, 0, column) if embedded else navigation.addWidget(control)
-        self.status.setFixedWidth(260)
         self.status.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Preferred)
         if embedded:
             navigation.addWidget(self.status, 0, 4)
@@ -1605,7 +1607,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.status.setVisible(width >= 330)
         size = self.toolbar_widget.arrange(width)
         self.toolbar_widget.setGeometry(max(margin, (self.width() - size.width()) // 2), margin, size.width(), size.height())
-        self.status.setFixedWidth((100 if self._monitor_embedded else 150) if self.width() < 1100 else 260)
+        self.status.setMaximumWidth((100 if self._monitor_embedded else 150) if self.width() < 1100 else 260)
         height = max(50, self.navigation_widget.sizeHint().height())
         self.navigation_widget.setGeometry(margin, self.height() - height - margin, width, height)
         drawers_open = any(not pane.isHidden() and hasattr(pane, "editor")
@@ -1900,6 +1902,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._frame_numbers_by_index = [number if number is not None else index + 1
                                         for index, number in enumerate(numbers)]
         self.sequence_indices = canonical_review_indices(self.paths)
+        self._previous_frame_index = dict(zip(self.sequence_indices[1:], self.sequence_indices))
         self.frame_numbers = [self._frame_numbers_by_index[index] for index in self.sequence_indices]
 
     def show_accepted_frames(self, index, images, finished):
@@ -2228,13 +2231,17 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                        else pane.editor._working_cells_by_index)
             cells = grouped.get(pane.frame_index, [])
         else:
-            cells = self.review_cells.get(pane.frame_index, [])
+            grouped = self.review_cells
+            cells = grouped.get(pane.frame_index, [])
         selected = [cell for frame, cell in self.selected_objects()
                     if frame == pane.frame_index]
         pane.set_cells(cells, self.editor._layer_scale(), selected)
         linked = sum(bool(getattr(cell, "manual_lineage_linked", False)) for cell in cells)
         categorized = sum(bool(getattr(cell, "object_category", "")) for cell in cells)
-        pane.label.setText(f"Frame {self._frame_numbers_by_index[pane.frame_index]} · {len(cells)} cells")
+        index = pane.frame_index
+        dataset = frame_dataset_name(self.editor, self.paths[index])
+        previous = grouped.get(self._previous_frame_index.get(index), [])
+        pane.label.setText(frame_information(dataset, self._frame_numbers_by_index[index], cells, previous))
         pane.label.setToolTip(f"{linked} reviewed · {categorized} categorized\n{self.paths[pane.frame_index]}")
 
     @timed_stage

@@ -77,6 +77,12 @@ class ReviewPaneHeader(ReviewGlassPanel):
     def place(self, pane, review, height, canvas=None):
         canvas = canvas or pane
         area = QtCore.QRect(canvas.mapTo(pane, QtCore.QPoint()), canvas.size())
+        editor = getattr(pane, "editor", None)
+        drawer = getattr(editor, "control_panel", None)
+        if drawer is not None and drawer.parent() is editor and not drawer.isHidden():
+            covered = QtCore.QRect(drawer.mapTo(pane, QtCore.QPoint()), drawer.size())
+            if area.intersects(covered):
+                area.setLeft(max(area.left(), covered.right() + 1))
         layout = self.layout()
         margins = layout.contentsMargins()
         widths = []
@@ -86,20 +92,14 @@ class ReviewPaneHeader(ReviewGlassPanel):
             if widget is None or widget.isHidden():
                 continue
             if index == 0:
-                # Labels paint at 12 pt in AppKit; their Qt size policy is
-                # Ignored so a layout sizeHint alone would discard the title.
-                native = measure_native_button_width(widget, widget.text(), "", 12.)
-                font = QtGui.QFont(widget.font())
-                font.setPointSizeF(12)
-                fallback = QtGui.QFontMetricsF(font).horizontalAdvance(widget.text()) + 16
-                widths.append(math.ceil(max(fallback, native or 0)))
+                # Wrap longer dataset names and event counts within the chip.
+                widths.append(min(216, widget.fontMetrics().horizontalAdvance(widget.text()) + 12))
             else:
                 widths.append(item.sizeHint().width())
         width = margins.left() + margins.right() + sum(widths) + max(0, len(widths)-1) * layout.spacing()
         width = min(width, max(1, area.width() - 20))
-        panes = getattr(review, "panes", [])
-        right = pane in panes and panes.index(pane) % 2 == 1
-        x = area.right() - width - 9 if right else area.left() + 10
+        x = area.left() + 10
+        height = max(height, layout.heightForWidth(width))
         origin = pane.mapTo(review, QtCore.QPoint())
         rect = QtCore.QRect(x, area.top() + 10, width, height)
         toolbar = getattr(review, "toolbar_widget", None)
@@ -214,6 +214,13 @@ class ReviewGlassLabel(QtWidgets.QLabel):
         painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
         text = self.fontMetrics().elidedText(self.text(), QtCore.Qt.ElideRight, self.width())
         painter.drawText(self.rect(), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, text)
+
+
+class ReviewStatusLabel(ReviewGlassLabel):
+    def sizeHint(self):
+        width = self.fontMetrics().horizontalAdvance(self.text())
+        native = measure_native_button_width(self, self.text(), "", 12.)
+        return QtCore.QSize(math.ceil(max(width, native or 0)) + 6, super().sizeHint().height())
 
 
 class ReviewGlassContourSlider(MeasuredIntegerSlider):

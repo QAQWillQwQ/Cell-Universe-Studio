@@ -397,6 +397,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._above_timeline_widget: QtWidgets.QWidget | None = None
         self._top_left_x_offset = 0
         self._top_overlay_inset = 0
+        self._frame_info_height = 0
         self._corner_bottom = 0
 
     def set_top_overlay_inset(self, height: int) -> None:
@@ -432,7 +433,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
                 left = max(left, widget.geometry().right() + spacing)
         # A small synchronized pane still exposes every action. Reserve the
         # left controls on the first row, then wrap instead of clipping icons.
-        y = margin + self._top_overlay_inset
+        y = margin + self._top_overlay_inset + self._frame_info_height
         row = []
         row_width = 0
 
@@ -514,6 +515,16 @@ class ViewerHostFrame(QtWidgets.QFrame):
         margin = 10
         x = margin + self._top_left_x_offset
         y = margin + self._top_overlay_inset
+        info = getattr(self, "frame_info_panel", None)
+        self._frame_info_height = 0
+        if info is not None and not info.isHidden():
+            label = info.layout().itemAt(0).widget()
+            width = min(label.fontMetrics().horizontalAdvance(label.text()) + 28, max(1, self.width() - x - margin))
+            height = max(30, info.layout().heightForWidth(width))
+            info.setGeometry(x, y, width, height)
+            info.raise_()
+            self._frame_info_height = height + 6
+            y += self._frame_info_height
         button.move(x, y)
         mode_button = self._top_left_mode_widget
         if mode_button is not None:

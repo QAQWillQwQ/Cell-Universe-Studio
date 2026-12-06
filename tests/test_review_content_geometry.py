@@ -74,6 +74,8 @@ def test_real_review_layout_reserves_status_and_native_timeline_space(review_cas
                     layout = window.navigation_widget.layout()
                     slot = layout.itemAt(layout.indexOf(window.status)).geometry()
                     assert slot.width() == window.status.width()
+                    assert status.width() <= 125
+                    assert timeline.left() - status.right() <= 10
                     assert slot == status
                     assert status.right() < timeline.left()
                     assert not native_rect(window.status._material).intersects(

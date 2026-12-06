@@ -146,12 +146,7 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
             canvas_area = bounds_in(pane.editor.viewer_host, pane)
             assert pane.rect().contains(chip)
             assert chip.width() < 300
-            if index % 2:
-                assert canvas_area.right() - chip.right() == 10
-            else:
-                assert chip.left() - canvas_area.left() == 10
-            if size[0] == 2600:
-                assert chip.top() - canvas_area.top() == 10
+            assert chip.left() - canvas_area.left() == 10
             assert all(not bounds_in(pane.header_widget, window).intersects(bounds_in(group, window))
                        for group in window.toolbar_groups)
             canvas = bounds_in(pane.viewer_widget, pane)
@@ -175,7 +170,7 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
         window.toggle_pane(pane)
         case.app.processEvents()
         assert (window._expanded is pane) == expanded
-        assert bounds_in(pane.editor.viewer_host, pane).right() - pane.header_widget.geometry().right() == 10
+        assert pane.header_widget.x() - bounds_in(pane.editor.viewer_host, pane).x() == 10
         assert pane.header_widget.rect().contains(bounds_in(pane.expand, pane.header_widget))
         assert all(not bounds_in(pane.header_widget, window).intersects(bounds_in(group, window))
                    for group in window.toolbar_groups)
@@ -197,10 +192,8 @@ def test_review_chrome_overlays_full_canvas_and_stays_compact(review_case, count
                 assert sidebar.bottom() < window.navigation_widget.geometry().top()
                 toggle = bounds_in(pane.editor.control_panel_toggle_button, window)
                 assert sidebar.contains(toggle)
-            if window.panes.index(pane) % 2:
-                assert canvas.right() - header.right() == 10
-            else:
-                assert header.left() - canvas.left() == 10
+            left = max(canvas.left(), bounds_in(pane.editor.control_panel, pane).right() + 1) if visible else canvas.left()
+            assert header.left() - left == 10
             assert all(not bounds_in(pane.header_widget, window).intersects(bounds_in(group, window))
                        for group in window.toolbar_groups)
     for pane in window.panes[:2]:
@@ -305,3 +298,18 @@ def test_glass_toolbar_keeps_division_picks_and_frame_arrows(review_case):
             individual_step.assert_not_called()
     finally:
         native_child.destroy()
+
+
+def test_initializer_and_sync_report_the_visible_frame(review_case):
+    case = review_case
+    owner = case.owner
+    owner._lineage_dataset_name = "Pos3"
+    owner._reload_list(refresh=False)
+    assert owner.frame_info_label.text() == "Pos3 · Frame 1 · 1 cell"
+    assert not owner.frame_info_panel.isHidden()
+    window = open_review(case, 2)
+    for index, pane in enumerate(window.panes):
+        assert pane.label.text() == f"Pos3 · Frame {index + 1} · 1 cell"
+    owner.cells.clear()
+    owner._reload_list(refresh=False)
+    assert owner.frame_info_label.text() == "Pos3 · Frame 1 · 0 cells"
