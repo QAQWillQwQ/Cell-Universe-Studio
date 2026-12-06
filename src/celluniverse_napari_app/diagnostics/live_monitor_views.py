@@ -146,7 +146,7 @@ class LiveMonitorViews(QtCore.QObject):
         self._tree_visible = True
         self._pending_tree_owner = None
         sync_layout = self.sync_widget.layout()
-        open_button = QtWidgets.QPushButton("Open 3D views in full screen", self.sync_widget)
+        open_button = QtWidgets.QPushButton("Open synchronized 3D views", self.sync_widget)
         open_button.clicked.connect(self.open_sync)
         sync_layout.insertStretch(0, 1)
         sync_layout.addWidget(open_button, alignment=QtCore.Qt.AlignHCenter)
@@ -754,8 +754,8 @@ class LiveMonitorViews(QtCore.QObject):
 
     def open_sync(self):
         if self._window is not None:
-            if not self._window.isFullScreen():
-                self._window.showFullScreen()
+            if self._window.isMinimized():
+                self._window.showMaximized()
             self._window.raise_()
             self._window.activateWindow()
             return
@@ -772,7 +772,7 @@ class LiveMonitorViews(QtCore.QObject):
         layout = QtWidgets.QVBoxLayout(window)
         header = QtWidgets.QHBoxLayout()
         header.addStretch(1)
-        close = QtWidgets.QPushButton("Exit full screen", window)
+        close = QtWidgets.QPushButton("Close synchronized views", window)
         close.clicked.connect(window.close)
         header.addWidget(close)
         layout.addLayout(header)
@@ -795,7 +795,8 @@ class LiveMonitorViews(QtCore.QObject):
         split.setSizes([500, max(300, self.sync_widget.screen().availableGeometry().width() - 500)])
         layout.addWidget(split, 1)
         window.installEventFilter(self)
-        window.showFullScreen()
+        window.setGeometry(self.sync_widget.screen().availableGeometry())
+        window.showMaximized()
         self.fullscreen_changed.emit(True)
         if self._latest:
             self._generation += 1

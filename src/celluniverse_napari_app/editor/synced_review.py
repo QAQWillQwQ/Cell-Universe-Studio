@@ -1880,14 +1880,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return True
         return super().eventFilter(watched, event)
 
-    def open_fullscreen(self) -> None:
-        # Position before asking macOS for full screen so it uses the editor's
+    def open_maximized(self) -> None:
+        # Position before maximizing so it uses the editor's
         # display, not whichever monitor last owned a new top-level window.
         screen = self.editor.screen() if hasattr(self.editor, "screen") else self.screen()
         if screen is not None:
             self.setGeometry(screen.availableGeometry())
-        with trace_operation(self, "review_window.showFullScreen"):
-            self.showFullScreen()
+        with trace_operation(self, "review_window.showMaximized"):
+            self.showMaximized()
         with trace_operation(self, "review_window.raise"):
             self.raise_()
         with trace_operation(self, "review_window.activate"):

@@ -330,7 +330,8 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         original_sync = self.bridge.sync
         self.bridge.open_sync()
         self.assertIs(self.bridge.sync, original_sync)
-        self.assertTrue(self.bridge._window.isFullScreen())
+        self.assertTrue(self.bridge._window.isMaximized())
+        self.assertFalse(self.bridge._window.isFullScreen())
         # Original shared actions remain reachable inside a narrow embedded
         # workspace; compact icons wrap and the timeline gets its own row.
         original_sync.resize(500, 650)

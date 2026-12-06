@@ -27,7 +27,7 @@ class SyncLoadingTests(unittest.TestCase):
         self.assertTrue(any('View 2 of 2' in text for text in stages))
         self.assertIn('Loading first frames', stages[-1])
         self.owner._synced_review_window = self.window
-        with patch.object(self.window, 'open_fullscreen') as opened, patch(
+        with patch.object(self.window, 'open_maximized') as opened, patch(
                 'celluniverse_napari_app.editor.synced_review.SynchronizedReviewWindow',
                 side_effect=AssertionError('Must reuse existing renderers')):
             InitialStateBuilder.open_synced_review(self.owner, 2)

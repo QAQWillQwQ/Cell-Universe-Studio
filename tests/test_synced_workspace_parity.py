@@ -351,13 +351,13 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 np.testing.assert_allclose(surface.vertex_colors[:, :3],
                     np.tile(mother.lineage_color_rgb, (len(surface.vertex_colors), 1)))
 
-    def test_timeline_release_after_seek_keeps_fullscreen_and_loads_once(self):
+    def test_timeline_release_after_seek_keeps_maximized_and_loads_once(self):
         from qtpy import QtTest
         from celluniverse_napari_app.ui.loading_indicators import OrbProgressDialog
 
         self.owner.show()
         self.window = SynchronizedReviewWindow(self.owner, 2)
-        self.window.open_fullscreen()
+        self.window.open_maximized()
         self.app.processEvents()
         timeline = self.window.timeline
         target = QtCore.QPoint(timeline.width() - 2, timeline.height() // 2)
@@ -375,7 +375,8 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
             self.assertEqual(render.call_count, 1)
         self.assertFalse(self.window.findChildren(OrbProgressDialog))
         self.assertIs(self.app.activeWindow(), self.window)
-        self.assertTrue(self.window.isFullScreen())
+        self.assertTrue(self.window.isMaximized())
+        self.assertFalse(self.window.isFullScreen())
         QtTest.QTest.keyClick(timeline, QtCore.Qt.Key_Left)
         self.assertEqual(timeline.value(), 2)
         self.assertEqual(self.owner.current_volume_index, 0)

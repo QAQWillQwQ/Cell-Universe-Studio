@@ -9667,10 +9667,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._synced_review_window = window
             window.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
             window.destroyed.connect(lambda: setattr(self, "_synced_review_window", None) if self._synced_review_window is window else None)
-            # End the initializer modal session before macOS activates the new Space.
+            # End the initializer modal session before activating the review window.
             dialog.hide()
-            with trace_operation(self, "review_window.open_fullscreen"):
-                window.open_fullscreen()
+            with trace_operation(self, "review_window.open_maximized"):
+                window.open_maximized()
         except Exception as exc:
             dialog.hide()
             QtWidgets.QMessageBox.warning(self, "Cannot open synchronized views", str(exc))
@@ -9985,7 +9985,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         review.clear_selection()
         if self.napari_viewer is not None:
             review.camera_sync.copy_from(self.napari_viewer)
-        review.open_fullscreen()
+        review.open_maximized()
 
     def load_tiff_paths(
         self,
