@@ -534,7 +534,7 @@ class ReviewPane(QtWidgets.QWidget):
         display_scroll.hide()
         display.toggled.connect(display_scroll.setVisible)
         layout.addWidget(self.viewer_widget, 1)
-        self.loading_indicator = LoadingIndicator(self.viewer_widget, compact=True)
+        self.loading_indicator = LoadingIndicator(self.viewer_widget, compact=True, show_wait_dialog=False)
         prepare_canvas_overlay(self.loading_indicator)
         self.loading_indicator.setFixedSize(150, 116)
         self.loading_indicator.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
@@ -1553,7 +1553,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._seek_timer.setInterval(80)
         self._seek_timer.timeout.connect(lambda: self.show_range(self.timeline.value()))
         self.timeline.valueChanged.connect(self.request_range)
-        self.timeline.sliderReleased.connect(lambda: self.show_range(self.timeline.value()))
+        self.timeline.sliderReleased.connect(self.finish_timeline_seek)
         self._escape = QtWidgets.QShortcut(QtGui.QKeySequence("Escape"), self)
         self._escape.activated.connect(self.escape)
         # Qt resolves QAction shortcuts before napari sees its model keymap.
@@ -1836,6 +1836,11 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         return True
 
     def eventFilter(self, watched, event) -> bool:
+        if (event.type() == QtCore.QEvent.WindowActivate and isinstance(watched, QtWidgets.QWidget)
+                and watched.isWindow() and self.isVisible()):
+            record_event("sync_foreground_window", window=type(watched).__name__,
+                         review_active=watched is self.window(), fullscreen=self.window().isFullScreen(),
+                         start=self.timeline.value())
         if (watched is getattr(self, "frame_input", None)
                 and event.type() == QtCore.QEvent.ShortcutOverride
                 and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape)):
@@ -1984,6 +1989,12 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._generation += 1
         self.frame_input.set_current_index(start)
         self._seek_timer.start()
+
+    def finish_timeline_seek(self):
+        # A slow drag can outlast the seek timer. Release only flushes work
+        # that has not started, including when the TIFF read is still in flight.
+        if self._seek_timer.isActive():
+            self.show_range(self.timeline.value())
 
     def show_lineage_record(self, frame, index):
         cells = self.review_cells.get(frame, ())

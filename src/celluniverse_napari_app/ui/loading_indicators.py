@@ -322,7 +322,11 @@ class _WindowLoadingTasks(QtCore.QObject):
         # A dedicated operation dialog already provides foreground feedback.
         covered = any(other is not self.dialog and other.isVisible()
                       for other in window.findChildren(OrbProgressDialog))
-        if not visible or covered:
+        # A background page can finish a TIFF read while the user is in a
+        # different fullscreen Space. Only present a wait in its active window.
+        active = QtWidgets.QApplication.activeWindow()
+        other_window_active = active is not None and active not in (window, self.dialog)
+        if not visible or covered or other_window_active:
             if self.dialog is not None:
                 self.dialog.hide()
             if not visible:
@@ -354,9 +358,9 @@ class _WindowLoadingTasks(QtCore.QObject):
 
 
 class LoadingIndicator(QtWidgets.QWidget):
-    def __init__(self, parent=None, compact=False, *, orb_size=None):
+    def __init__(self, parent=None, compact=False, *, orb_size=None, show_wait_dialog=True):
         super().__init__(parent)
-        self._popup_for_wait = compact
+        self._popup_for_wait = compact and show_wait_dialog
         self.setObjectName("StudioLoadingIndicator")
         self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         layout = QtWidgets.QVBoxLayout(self)

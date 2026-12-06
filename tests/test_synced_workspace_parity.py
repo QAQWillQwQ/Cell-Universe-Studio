@@ -351,6 +351,35 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 np.testing.assert_allclose(surface.vertex_colors[:, :3],
                     np.tile(mother.lineage_color_rgb, (len(surface.vertex_colors), 1)))
 
+    def test_timeline_release_after_seek_keeps_fullscreen_and_loads_once(self):
+        from qtpy import QtTest
+        from celluniverse_napari_app.ui.loading_indicators import OrbProgressDialog
+
+        self.owner.show()
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        self.window.open_fullscreen()
+        self.app.processEvents()
+        timeline = self.window.timeline
+        target = QtCore.QPoint(timeline.width() - 2, timeline.height() // 2)
+        store = self.owner._sequence_store
+        with patch.object(store, "peek", return_value=None), patch.object(
+            self.window, "show_range", wraps=self.window.show_range
+        ) as render:
+            QtTest.QTest.mousePress(timeline, QtCore.Qt.LeftButton, pos=target)
+            QtTest.QTest.qWait(200)
+            QtTest.QTest.mouseRelease(timeline, QtCore.Qt.LeftButton, pos=target)
+            deadline = QtCore.QDeadlineTimer(5000)
+            while [p.editor._loaded_volume_index for p in self.window.panes] != [3, 4]:
+                self.assertFalse(deadline.hasExpired(), "Both requested TIFFs must finish loading")
+                QtTest.QTest.qWait(10)
+            self.assertEqual(render.call_count, 1)
+        self.assertFalse(self.window.findChildren(OrbProgressDialog))
+        self.assertIs(self.app.activeWindow(), self.window)
+        self.assertTrue(self.window.isFullScreen())
+        QtTest.QTest.keyClick(timeline, QtCore.Qt.Key_Left)
+        self.assertEqual(timeline.value(), 2)
+        self.assertEqual(self.owner.current_volume_index, 0)
+
     def test_arrow_lock_routes_full_editors_to_one_shared_timeline(self):
         from qtpy import QtTest
         for count in (2, 4):

@@ -74,6 +74,25 @@ class LoadingIndicatorTests(unittest.TestCase):
         self.assertFalse(dialog.isVisible())
         self.assertFalse(manager.timer.isActive())
 
+    def test_background_loader_waits_for_its_own_window_to_be_active(self):
+        initializer = self.keep(QtWidgets.QWidget())
+        wait = loading.LoadingIndicator(initializer, compact=True)
+        review = self.keep(QtWidgets.QWidget())
+        initializer.show()
+        review.showFullScreen()
+        review.activateWindow()
+        self.app.processEvents()
+        wait.setBusy(True)
+        manager = initializer._studio_loading_tasks
+        manager.refresh()
+        self.assertIsNone(manager.dialog)
+        self.assertIs(self.app.activeWindow(), review)
+
+        initializer.activateWindow()
+        self.app.processEvents()
+        manager.refresh()
+        self.assertTrue(manager.dialog.isVisible())
+
     def test_constructor_preserves_real_and_unknown_ranges(self):
         for bounds in ((0, 0), (0, 17), (5, 10), (-10, 30)):
             dialog = self.keep(loading.OrbProgressDialog("Reading", "Cancel", *bounds))

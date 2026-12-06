@@ -546,7 +546,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         return super()._on_sequence_slider_changed(index)
 
     def _on_sequence_slider_released(self):
-        self._review_window.show_range(self._review_window.timeline.value())
+        self._review_window.finish_timeline_seek()
 
     def set_sequence_index(self, index, **kwargs):
         if self.__dict__.get("_review_session_attached", False):

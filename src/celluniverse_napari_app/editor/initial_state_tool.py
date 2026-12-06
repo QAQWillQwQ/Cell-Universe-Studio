@@ -6746,7 +6746,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_overlay_toggle,
         )
         # An overlay does not resize the scientific canvas on every frame.
-        self.sequence_loading_indicator = LoadingIndicator(self.viewer_host, compact=True)
+        self.sequence_loading_indicator = LoadingIndicator(
+            self.viewer_host, compact=True, show_wait_dialog=getattr(self, "_review_window", None) is None,
+        )
         prepare_canvas_overlay(self.sequence_loading_indicator)
         self.sequence_loading_indicator.setFixedSize(240, 145)
         self._sequence_loading_key = None
@@ -9665,6 +9667,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._synced_review_window = window
             window.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
             window.destroyed.connect(lambda: setattr(self, "_synced_review_window", None) if self._synced_review_window is window else None)
+            # End the initializer modal session before macOS activates the new Space.
+            dialog.hide()
             with trace_operation(self, "review_window.open_fullscreen"):
                 window.open_fullscreen()
         except Exception as exc:
