@@ -11,12 +11,9 @@ import uuid
 
 from ..tracking.lineage_selection import inspect_csv_selection, resolve_tiffs, assert_selection_unchanged
 from ..editor.csv_open import recent_csv_entries, _manual_tiff_match as explicit_tiff_match
+from .dataset_settings import SettingsSnapshot
 from .assisted_run_controller import default_output_root, discover_engine_root, _require_external
 
-
-class SettingsSnapshot(dict):
-    def value(self, key, default=None):
-        return self.get(key, default)
 
 
 def _previous_folder(source, settings, history):

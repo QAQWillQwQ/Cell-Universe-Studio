@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 import re
 
+from ..runtime.dataset_settings import RECENT_TIFF_SETTINGS_KEY
 from .auto_lineage_io import _check_identities, _identity_evidence, _key, _sha256, _validate_row
 
 
@@ -237,19 +238,25 @@ def _compatible(left, right):
     return True
 
 
-def resolve_tiffs(selection: CsvSelection, settings, known_editors=()) -> tuple[TiffMatch, ...]:
+def resolve_tiffs(selection: CsvSelection, settings, known_editors=(), *, check_cancelled=None, report=None) -> tuple[TiffMatch, ...]:
     """Return all strongest matches; callers must ask when more than one remains.
 
     No image pixels are read. Search stays within existing gallery roots, recent
     folders, explicit source image paths and currently open workspaces.
     """
+    if report is not None:
+        report("Preparing the dataset catalog")
     from ..datasets.dataset_gallery import DATASET_SETTINGS_KEY, DatasetRecord, default_dataset_records, dataset_sequence_records
     from ..datasets.dataset_ground_truth import direct_tiff_files
-    from ..editor.initial_state_tool import infer_tiff_frame_number, natural_tiff_sort_key
+    from ..editor.initial_state_tool import natural_tiff_sort_key
     candidates = {}
 
     def add(folder, title="", volumes=None, associated=False):
+        if check_cancelled is not None:
+            check_cancelled()
         source = Path(folder).expanduser()
+        if report is not None:
+            report("Listing TIFF frames in the image folder", source)
         if source.is_file():
             source = source.parent
         source = source.resolve()
@@ -262,7 +269,15 @@ def resolve_tiffs(selection: CsvSelection, settings, known_editors=()) -> tuple[
         candidates[key] = (source, title or source.name, associated or bool(previous and previous[2]))
 
     # Existing absolute image references have the strongest identity evidence.
-    for folder in {image.parent for image in selection.image_paths if image.is_file()}:
+    folders = set()
+    for image in selection.image_paths:
+        if check_cancelled is not None:
+            check_cancelled()
+        if report is not None:
+            report("Checking image paths recorded in the CSV", image)
+        if image.is_file():
+            folders.add(image.parent)
+    for folder in sorted(folders):
         add(folder, associated=True)
     for editor in known_editors:
         if editor is None:
@@ -272,6 +287,13 @@ def resolve_tiffs(selection: CsvSelection, settings, known_editors=()) -> tuple[
         if volumes:
             associated = bool(set(selection.paths).intersection(Path(p).resolve() for p in getattr(editor, "_gallery_csv_sources", ())))
             add(source or volumes[0].parent, volumes=volumes, associated=associated)
+    # Associations (CSV image paths, saved workspace) outweigh every catalog
+    # score. Check all of them for ties before touching unrelated drives.
+    explicit = {files: entry for files, entry in candidates.items() if entry[2]}
+    if explicit:
+        matches = _rank_tiff_matches(selection, explicit)
+        if matches:
+            return matches
     raw = str(settings.value(DATASET_SETTINGS_KEY, "") or "") if settings is not None else ""
     records = {record.dataset_id: record for record in default_dataset_records()}
     try:
@@ -281,18 +303,27 @@ def resolve_tiffs(selection: CsvSelection, settings, known_editors=()) -> tuple[
     except (TypeError, ValueError):
         pass
     for record in records.values():
+        if check_cancelled is not None:
+            check_cancelled()
+        if report is not None:
+            report("Searching a saved dataset for matching TIFF frames", record.source_root or record.tiff_path)
         try:
             for sequence in dataset_sequence_records(record):
                 add(sequence.tiff_path, sequence.title)
         except (OSError, ValueError):
             continue
-    recent = str(settings.value("initial_state/recent_tiff_sources", "") or "") if settings is not None else ""
+    recent = str(settings.value(RECENT_TIFF_SETTINGS_KEY, "") or "") if settings is not None else ""
     try:
         for entry in json.loads(recent or "[]"):
             if entry.get("path"):
                 add(entry["path"])
     except (TypeError, ValueError):
         pass
+    return _rank_tiff_matches(selection, candidates)
+
+
+def _rank_tiff_matches(selection, candidates):
+    from ..editor.initial_state_tool import infer_tiff_frame_number
     selection_evidence = set(selection.identity_evidence)
     from ..annotations.ground_truth_library import REFERENCE_DATASETS
     for reference in REFERENCE_DATASETS:

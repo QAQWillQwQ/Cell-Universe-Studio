@@ -32,6 +32,7 @@ from pathlib import Path
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from ..runtime.dataset_settings import RECENT_TIFF_SETTINGS_KEY
 from ..runtime import paths
 from ..ui.auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
 from ..ui.sculpted_buttons import SculptedActionButton, SculptedMenuButton
@@ -322,7 +323,6 @@ INITIALIZER_RECOVERY_VERSION = 2
 INITIALIZER_RECOVERY_DEBOUNCE_MS = 2000
 AUTO_CONFIG_SETTINGS_KEY = "initial_state/last_auto_config"
 AUTO_CONFIG_HISTORY_SETTINGS_KEY = "initial_state/recent_auto_configs"
-RECENT_TIFF_SETTINGS_KEY = "initial_state/recent_tiff_sources"
 RECENT_TIFF_LIMIT = 8
 DROSOPHILA_ANNOTATION_SETTINGS_KEY = "initial_state/drosophila_annotation_source"
 DROSOPHILA_DEFAULT_ANNOTATION_SOURCE = (
@@ -10016,6 +10016,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         prepared_first_volume: np.ndarray | None = None,
         paths_prevalidated: bool = False,
         background_io: bool = False,
+        load_progress=None,
         dataset_reference_hint: str = "",
     ) -> bool:
         if not self._algorithm_source_allowed():
@@ -10044,6 +10045,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._fine_topology_spec = None
         self._fine_topology_output_dir = None
         self._auto_detect_input_path = None
+        status = None
+        if load_progress is not None:
+            from .csv_open import _LoadStatus
+            status = _LoadStatus(load_progress, "Reading the first TIFF volume", files[0])
+
         def prepare_sequence(paths):
             first_volume = (
                 np.asarray(prepared_first_volume)
@@ -10053,6 +10059,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             if first_volume.ndim != 3:
                 raise ValueError(f"A frame must load as a 3D TIFF stack, but {paths[0].name} has shape {first_volume.shape}.")
             if not paths_prevalidated:
+                if status is not None:
+                    status.stage("Checking TIFF dimensions and data types", paths[0].parent)
                 paths = _compatible_tiff_sequence_paths(
                     paths,
                     tuple(first_volume.shape),
@@ -10060,12 +10068,14 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 )
             if not paths:
                 raise ValueError("No compatible TIFF frames were found in this dataset.")
+            if status is not None:
+                status.stage("Preparing the image sequence for the viewer")
             store = TiffSequenceStore(paths, first_volume)
             return paths, first_volume, store, self._build_sequence_volume(store, first_volume)
 
         if background_io:
             from .csv_open import _prepare_while_visible
-            files, first_volume, sequence_store, sequence_volume = _prepare_while_visible(lambda: prepare_sequence(files))
+            files, first_volume, sequence_store, sequence_volume = _prepare_while_visible(lambda: prepare_sequence(files), status)
         else:
             files, first_volume, sequence_store, sequence_volume = prepare_sequence(files)
         resolved_source = (
@@ -10163,6 +10173,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._remove_napari_volume_layer()
         self._sequence_dataset_loading = True
         try:
+            if load_progress is not None:
+                load_progress("Initializing the image viewer and preparing the first display…")
             self.open_napari_adjuster()
             # Napari may initialize a new time axis at its midpoint. Restore
             # our dataset-specific frame only after the viewer axis exists.

@@ -6,7 +6,6 @@ from pathlib import Path
 from stat import S_ISREG
 
 import numpy as np
-import tifffile
 
 from .models import CellRecord, GtRecord
 
@@ -145,10 +144,12 @@ def resolve_frame_tif(run_dir: Path, frame: int, kind: str) -> Path | None:
 
 
 def load_tif(path: Path) -> np.ndarray:
+    import tifffile
     return np.asarray(tifffile.imread(path))
 
 
 def write_tif(path: Path, stack: np.ndarray) -> None:
+    import tifffile
     path.parent.mkdir(parents=True, exist_ok=True)
     if stack.ndim == 4 and stack.shape[-1] in (3, 4):
         tifffile.imwrite(path, stack, photometric="rgb")

@@ -13,6 +13,7 @@ import uuid
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from ..runtime.dataset_settings import DATASET_SETTINGS_KEY
 from ..runtime import paths
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -31,7 +32,6 @@ from ..ui.gallery_card_surface import GradientCardSurface
 from ..ui.visual_style import fancy_effects_enabled, visual_style_controller
 
 
-DATASET_SETTINGS_KEY = "dataset_gallery/items_v1"
 LAST_LOCAL_DATASET_KEY = "dataset_gallery/last_local_dataset_directory"
 PREVIEW_CACHE_VERSION = 3
 SMOOTH_PREVIEW_ROOT = RESOURCE_ROOT / 'cell_background/gallery'

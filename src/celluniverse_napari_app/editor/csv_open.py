@@ -5,12 +5,126 @@ acquisitions with the same frame names require a concrete user choice.
 """
 from __future__ import annotations
 
+from concurrent.futures import CancelledError, Future
 import json
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
-RECENT_CSV_SETTINGS_KEY = "initial_state/recent_gt_csv_sources"
+from ..runtime.dataset_settings import RECENT_CSV_SETTINGS_KEY, csv_source_settings
+
 RECENT_CSV_LIMIT = 12
+
+
+# A stalled filesystem call may return after the user leaves. Limit such
+# readers, and give them only snapshots so late results cannot edit the UI.
+_LOOKUP_SECONDS = 8
+_lookup_slots = threading.BoundedSemaphore(2)
+
+
+class _LookupExpired(TimeoutError):
+    pass
+
+
+class _LoadStatus:
+    """Workers publish one immutable stage; only the GUI timer updates the dialog."""
+
+    def __init__(self, progress, stage, path=None):
+        self.progress = progress
+        self.started = time.monotonic()
+        self.last_refresh = -1.0
+        self.last_stage = None
+        self.stage(stage, path)
+
+    def stage(self, action, path=None):
+        self.current = (action, Path(path) if path is not None else None)
+
+    def message(self):
+        action, path = self.current
+        lines = [action]
+        if path is not None:
+            location = "/".join(path.parts[-2:])
+            if path.parts[:2] == ("/", "Volumes") and len(path.parts) > 2:
+                location = f"Volume {path.parts[2]} · {location}"
+            lines.append(location)
+        lines.append(f"Elapsed: {int(time.monotonic() - self.started)} s")
+        return "\n".join(lines)
+
+    def refresh(self):
+        now = time.monotonic()
+        interval = 1 if self.current == self.last_stage else .25
+        if now - self.last_refresh >= interval:
+            self.last_refresh = now
+            self.last_stage = self.current
+            self.progress(self.message())
+
+
+def _bounded_lookup(read, dialog, status=None):
+    from PyQt5 import QtCore
+
+    if not _lookup_slots.acquire(blocking=False):
+        raise OSError("Previous disk reads are still pending. Check that the dataset drive is responding.")
+    result = Future()
+    stopped = threading.Event()
+
+    def check():
+        if stopped.is_set():
+            raise CancelledError()
+
+    def run():
+        try:
+            result.set_result(read(check))
+        except BaseException as exc:
+            result.set_exception(exc)
+        finally:
+            _lookup_slots.release()
+
+    loop = QtCore.QEventLoop()
+    poll = QtCore.QTimer()
+    poll.timeout.connect(lambda: loop.quit() if result.done() else None)
+    if status is not None:
+        poll.timeout.connect(status.refresh)
+        status.refresh()
+    deadline = QtCore.QTimer()
+    deadline.setSingleShot(True)
+    deadline.timeout.connect(loop.quit)
+    cancelled = False
+
+    def cancel():
+        nonlocal cancelled
+        cancelled = True
+        loop.quit()
+
+    if dialog is not None:
+        dialog.setCancelButtonText("Cancel")
+        dialog.canceled.connect(cancel)
+    try:
+        worker = threading.Thread(target=run, name="csv-tiff-discovery", daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:
+            _lookup_slots.release()
+            raise
+        poll.start(20)
+        deadline.start(int(_LOOKUP_SECONDS * 1000))
+        if not result.done():
+            loop.exec_()
+        if cancelled:
+            raise CancelledError()
+        if not result.done():
+            detail = status.message() if status is not None else "Checking the dataset location"
+            raise _LookupExpired(f"This step exceeded the {_LOOKUP_SECONDS:g} s limit.\n{detail}")
+        return result.result()
+    finally:
+        stopped.set()
+        poll.stop()
+        deadline.stop()
+        if status is not None:
+            status.progress = None  # A late disk read must not retain the dialog.
+        if dialog is not None:
+            dialog.canceled.disconnect(cancel)
+            dialog.setCancelButton(None)
 
 
 def csv_inputs_from_mime(mime, *, check_files=True):
@@ -85,10 +199,18 @@ def _manual_tiff_match(selection, folder):
     return TiffMatch(files, folder, folder.name, "Explicitly selected TIFF sequence")
 
 
-def resolve_csv_dataset(editor, source):
+def resolve_csv_dataset(editor, source, *, inspected=None, check_cancelled=None, report=None):
     """Return inspected CSV and all strongest TIFF matches without GUI mutation."""
     from ..tracking.lineage_selection import inspect_csv_selection, resolve_tiffs
+    if report is not None:
+        report("Reading frame numbers and image references from the CSV", source)
     selection = inspect_csv_selection([source], for_generation=False)
+    if inspected is not None:
+        inspected.set_result(selection)
+    if check_cancelled is not None:
+        check_cancelled()
+    if report is not None:
+        report("Preparing TIFF lookup and checking saved locations")
     known = [editor]
     # A successful previous open is explicit evidence for generic or moved CSV
     # names. It is still rejected by the resolver if dataset identities conflict.
@@ -96,29 +218,38 @@ def resolve_csv_dataset(editor, source):
                      if entry["path"] == str(selection.paths[0])), None)
     if previous and previous["tiff_source"]:
         candidate = Path(previous["tiff_source"])
+        if report is not None:
+            report("Checking the saved TIFF folder", candidate)
         if candidate.exists():
             from ..datasets.dataset_ground_truth import direct_tiff_files
             files = direct_tiff_files(candidate if candidate.is_dir() else candidate.parent)
             known.append(SimpleNamespace(volume_paths=files, volume_source_path=candidate,
                                          _gallery_csv_sources=(selection.paths[0],)))
-    return selection, resolve_tiffs(selection, editor.settings, known_editors=known)
+    return selection, resolve_tiffs(selection, editor.settings, known_editors=known, check_cancelled=check_cancelled, report=report)
 
 
-def _choose_match(editor, selection, matches):
+def _choose_match(editor, selection, matches, *, dialog=None, slow=False, background=False, progress=None):
     from PyQt5 import QtWidgets
+    parent = dialog if dialog is not None else editor
     if len(matches) == 1:
         return matches[0]
     if matches:
         labels = [f"{match.title} — {match.source_path}" for match in matches]
-        label, accepted = QtWidgets.QInputDialog.getItem(editor, "Choose dataset for GT CSV",
+        label, accepted = QtWidgets.QInputDialog.getItem(parent, "Choose dataset for GT CSV",
             "Several TIFF acquisitions match. Choose the acquisition to visualize:", labels, 0, False)
         return matches[labels.index(label)] if accepted and label in labels else None
     from ..runtime.file_dialog_history import choose_directory
-    folder = choose_directory(editor, "Locate TIFF sequence for GT CSV", "csv_tiff_sequence", selection.paths[0].parent)
-    return _manual_tiff_match(selection, folder) if folder else None
+    title = "TIFF search timed out — choose a folder or cancel" if slow else "Locate TIFF sequence for GT CSV"
+    folder = choose_directory(parent, title, "csv_tiff_sequence", selection.paths[0].parent)
+    if not folder:
+        return None
+    if background:
+        status = _LoadStatus(progress, "Checking frame numbers in the selected TIFF folder", folder)
+        return _bounded_lookup(lambda check: _manual_tiff_match(selection, folder), dialog, status)
+    return _manual_tiff_match(selection, folder)
 
 
-def _prepare_while_visible(function):
+def _prepare_while_visible(function, status=None):
     """Keep Qt painting the modal loader while storage work runs off thread."""
     from concurrent.futures import ThreadPoolExecutor
     from PyQt5 import QtCore
@@ -128,6 +259,9 @@ def _prepare_while_visible(function):
         loop = QtCore.QEventLoop()
         timer = QtCore.QTimer()
         timer.timeout.connect(lambda: loop.quit() if future.done() else None)
+        if status is not None:
+            timer.timeout.connect(status.refresh)
+            status.refresh()
         timer.start(20)
         if not future.done():
             loop.exec_()
@@ -143,24 +277,51 @@ def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda me
     """
     from ..tracking.lineage_selection import assert_selection_unchanged
     from .initial_state_tool import result_cells_from_csv_for_sequence, infer_tiff_frame_number
-    path = Path(source).expanduser().resolve()
+    path = Path(source).expanduser().absolute()
     if path in getattr(editor, "_gallery_csv_sources", {}) and getattr(editor, "volume_paths", ()):
         # Reopening this source must not discard in-memory edits of that source.
         remember_csv_annotation(editor, path)
         return True
-    progress("Finding the TIFF sequence for this CSV…")
+    progress("Preparing CSV and TIFF lookup…")
     if background:
-        from ..runtime.assisted_csv_start import SettingsSnapshot
         snapshot = SimpleNamespace(
-            settings=SettingsSnapshot({key: editor.settings.value(key) for key in editor.settings.allKeys()}),
+            settings=csv_source_settings(editor.settings),
             volume_paths=tuple(editor.volume_paths or ()),
             volume_source_path=editor.volume_source_path,
             _gallery_csv_sources=tuple(editor._gallery_csv_sources),
         )
-        selection, matches = _prepare_while_visible(lambda: resolve_csv_dataset(snapshot, path))
+        from PyQt5 import QtWidgets
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        if not isinstance(dialog, QtWidgets.QProgressDialog):
+            dialog = None
+        inspected = Future()
+        slow = False
+        status = _LoadStatus(progress, "Preparing CSV lookup", path)
+        try:
+            selection, matches = _bounded_lookup(
+                lambda check: resolve_csv_dataset(snapshot, path, inspected=inspected, check_cancelled=check,
+                                                  report=status.stage), dialog, status
+            )
+        except _LookupExpired as exc:
+            if not inspected.done():
+                raise _LookupExpired(f"{exc}\nReopen the CSV when its location is accessible.") from exc
+            selection, matches = inspected.result(), ()
+            slow = True
+            progress(f"{exc}\nChoose the TIFF folder or cancel.")
+        except CancelledError:
+            return False
     else:
+        dialog, slow = None, False
         selection, matches = resolve_csv_dataset(editor, path)
-    match = (choose_match or _choose_match)(editor, selection, matches)
+    path = selection.paths[0]
+    if path in getattr(editor, "_gallery_csv_sources", {}) and getattr(editor, "volume_paths", ()):
+        remember_csv_annotation(editor, path)
+        return True
+    try:
+        match = (choose_match(editor, selection, matches) if choose_match else
+                 _choose_match(editor, selection, matches, dialog=dialog, slow=slow, background=background, progress=progress))
+    except CancelledError:
+        return False
     if match is None:
         return False
     # This parse validates the schema and frame mapping only. Its cells are
@@ -171,13 +332,14 @@ def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda me
         result_cells_from_csv_for_sequence(path, list(match.volume_paths), 1.0)
         assert_selection_unchanged(selection)
     if background:
-        _prepare_while_visible(validate)
+        _prepare_while_visible(validate, _LoadStatus(progress, "Validating CSV annotations against TIFF frames", path))
     else:
         validate()
     previous = next((entry for entry in recent_csv_entries(editor.settings) if entry["path"] == str(path)), None)
     progress("Loading TIFF data…")
     if not editor.load_tiff_paths(list(match.volume_paths), source_path=match.source_path,
-                                  reset_voxel_calibration=True, background_io=background):
+                                  reset_voxel_calibration=True, background_io=background,
+                                  load_progress=progress if background else None):
         return False
     progress("Building cell ellipsoids and lineage display…")
     added_count = editor.load_gallery_result_cells_csv(path)
@@ -192,9 +354,13 @@ def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda me
     return True
 
 
-def open_csv_with_error_dialog(editor, source, *, progress=lambda message: None):
+def open_csv_with_error_dialog(editor, source, *, progress=None):
     from PyQt5 import QtWidgets
     try:
+        if progress is None:
+            from ..ui.loading_indicators import page_loading
+            with page_loading(editor, "Opening GT CSV…") as dialog:
+                return open_csv_annotation(editor, source, progress=dialog.setLabelText, background=True)
         return open_csv_annotation(editor, source, progress=progress, background=True)
     except (ValueError, OSError, RuntimeError) as exc:
         QtWidgets.QMessageBox.warning(editor, "Could not open GT CSV", str(exc))

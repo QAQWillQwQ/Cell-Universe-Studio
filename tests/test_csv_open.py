@@ -50,7 +50,7 @@ class Editor:
     def z_display_scale(self):
         return self.scale
 
-    def load_tiff_paths(self, paths, *, source_path, reset_voxel_calibration, background_io=False):
+    def load_tiff_paths(self, paths, *, source_path, reset_voxel_calibration, background_io=False, load_progress=None):
         self.calls.append(("images", reset_voxel_calibration))
         if not self.allow_replace:
             return False
@@ -216,6 +216,101 @@ class CsvOpenTests(unittest.TestCase):
             dict(path=str(source), frame=3), dict(path=str(source), frame=2)]))
         self.assertEqual(len(recent_csv_entries(editor.settings)), 1)
         self.assertEqual(recent_csv_entries(editor.settings)[0]["frame"], 3)
+
+    def test_csv_discovery_keeps_gui_responsive_without_loading_the_algorithm_controller(self):
+        import builtins
+        import threading
+        from PyQt5 import QtCore, QtWidgets
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        source = self.source(image_folder=self.images("Acquisition"))
+        editor = Editor()
+        started, gui_ticked = threading.Event(), threading.Event()
+        timer = QtCore.QTimer(app)
+        timer.timeout.connect(lambda: gui_ticked.set() if started.is_set() else None)
+        timer.start(10)
+        original_import = builtins.__import__
+
+        def guard(name, *args, **kwargs):
+            if threading.current_thread() is threading.main_thread():
+                self.assertNotIn(name.split(".")[-1], {"assisted_csv_start", "assisted_run_controller", "tifffile"})
+            return original_import(name, *args, **kwargs)
+
+        def resolve(snapshot, path, **kwargs):
+            self.assertIsNot(threading.current_thread(), threading.main_thread())
+            started.set()
+            self.assertTrue(gui_ticked.wait(2), "GUI stopped processing events during discovery")
+            return resolve_csv_dataset(snapshot, path, **kwargs)
+
+        try:
+            with patch("builtins.__import__", side_effect=guard), patch(
+                "celluniverse_napari_app.editor.csv_open.resolve_csv_dataset", side_effect=resolve
+            ):
+                self.assertFalse(open_csv_annotation(editor, source, background=True, choose_match=lambda *_: None))
+            self.assertTrue(gui_ticked.is_set())
+            self.assertFalse(editor.calls)
+        finally:
+            timer.stop()
+            timer.deleteLater()
+
+    def test_known_acquisition_opens_without_scanning_catalog(self):
+        first = self.images("Acquisition")
+        source = self.source(image_folder=first)
+        with patch("celluniverse_napari_app.datasets.dataset_gallery.default_dataset_records",
+                   side_effect=AssertionError("unexpected gallery scan")):
+            matches = resolve_csv_dataset(Editor(), source)[1]
+        self.assertEqual([match.source_path for match in matches], [first])
+
+    def test_slow_search_can_be_replaced_by_manual_choice(self):
+        import threading
+        from PyQt5 import QtWidgets
+        from celluniverse_napari_app.editor import csv_open
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        folder = self.images("Acquisition")
+        source = self.source(image_folder=folder)
+        release, finished = threading.Event(), threading.Event()
+        editor = Editor()
+        stages = []
+        def slow(*args, check_cancelled, report, **kwargs):
+            report("Checking the saved TIFF folder", Path("/Volumes/T9/Pos3/SPIMA"))
+            try:
+                release.wait(5)
+                check_cancelled()
+                self.fail("A search that timed out kept going")
+            finally:
+                finished.set()
+
+        try:
+            with patch.object(csv_open, "_LOOKUP_SECONDS", .25), patch(
+                "celluniverse_napari_app.tracking.lineage_selection.resolve_tiffs", side_effect=slow
+            ), patch("celluniverse_napari_app.runtime.file_dialog_history.choose_directory",
+                     return_value=str(folder)) as choose:
+                self.assertTrue(open_csv_annotation(editor, source, background=True, progress=stages.append))
+                self.assertTrue(any("Checking the saved TIFF folder" in text and "Elapsed:" in text
+                                    and "Volume T9 · Pos3/SPIMA" in text for text in stages))
+                self.assertIn("timed out", choose.call_args.args[1])
+                self.assertFalse(finished.is_set())
+        finally:
+            release.set()
+        self.assertTrue(finished.wait(2))
+        self.assertEqual(editor.volume_source_path, folder)
+
+    def test_cancel_pending_read_returns_before_drive_responds(self):
+        import threading
+        from concurrent.futures import CancelledError
+        from PyQt5 import QtCore, QtWidgets
+        from celluniverse_napari_app.editor.csv_open import _bounded_lookup
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        dialog = QtWidgets.QProgressDialog()
+        release = threading.Event()
+        try:
+            QtCore.QTimer.singleShot(50, dialog.canceled.emit)
+            with self.assertRaises(CancelledError):
+                _bounded_lookup(lambda check: release.wait(3), dialog)
+        finally:
+            release.set()
+            dialog.deleteLater()
 
     def test_actual_editor_loads_tiff_pixels_and_visible_gt_from_csv(self):
         import numpy as np

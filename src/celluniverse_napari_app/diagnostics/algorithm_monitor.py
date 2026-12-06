@@ -783,12 +783,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         dialog.set_stage("Reading the saved CSV…" if selection is None else "Checking the selected TIFF folder…")
         if self.isVisible():
             dialog.present(self._csv_dialog_owner())
-        from ..datasets.dataset_gallery import DATASET_SETTINGS_KEY
-        from ..editor.csv_open import RECENT_CSV_SETTINGS_KEY
-        from ..runtime.assisted_csv_start import SettingsSnapshot
+        from ..runtime.dataset_settings import csv_source_settings
         from ..runtime.assisted_run_controller import default_engine_yaml
-        keys = (DATASET_SETTINGS_KEY, RECENT_CSV_SETTINGS_KEY, 'initial_state/recent_tiff_sources')
-        settings = SettingsSnapshot({key: self.settings.value(key) for key in keys})
+        settings = csv_source_settings(self.settings)
         panel = self.assisted_panel
         task = ContinuationTask(source, settings, panel.engine_yaml.text().strip() or default_engine_yaml(),
                                 panel.mode.currentData(), folder, selection)

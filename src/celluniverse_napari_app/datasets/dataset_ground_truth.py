@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
-import tifffile
 
 
 TIFF_SUFFIXES = {".tif", ".tiff"}
@@ -335,6 +334,7 @@ def read_label_ground_truth(
         raise FileNotFoundError(
             f"No TRA or SEG ground truth label TIFF sequence was found in {selected}."
         )
+    import tifffile
     files = direct_tiff_files(sequence)
     all_points: list[np.ndarray] = []
     all_ids: list[np.ndarray] = []
