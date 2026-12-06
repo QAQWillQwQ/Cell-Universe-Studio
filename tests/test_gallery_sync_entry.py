@@ -151,8 +151,10 @@ class GallerySyncRequestTests(unittest.TestCase):
             _pending_gallery_record=None,
             _pending_gallery_pane_count=None,
             _close_dataset_progress_dialog=Mock(),
+            _refresh_initializer_tabs=Mock(),
             _queue_initializer_display_refresh=Mock(),
             open_page=Mock(return_value=self.initializer),
+            _open_initializer_source=lambda _path, load, **_: self.initializer if load(self.initializer) else None,
         )
         for name in (
             "_open_gallery_dataset", "_open_synchronized_gallery_dataset", "_queue_gallery_dataset_request",

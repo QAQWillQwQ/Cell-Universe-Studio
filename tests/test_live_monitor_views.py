@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -53,14 +54,11 @@ class AlgorithmAccessTests(unittest.TestCase):
 
     def test_wide_panel_does_not_collapse_an_already_expanded_pane(self):
         pane = object()
-        expand = Mock()
         review = SimpleNamespace(_expanded=pane, width=lambda: 400, toggle_pane=Mock())
         editor = SimpleNamespace(viewer_host=SimpleNamespace(width=lambda: 380),
-            _review_window=review, _review_pane=pane,
-            _review_session_owner=SimpleNamespace(_algorithm_expand_callback=expand))
+            _review_window=review, _review_pane=pane)
         SynchronizedWorkspaceEditor._ensure_review_panel_width(editor, 520)
         review.toggle_pane.assert_not_called()
-        expand.assert_called_once_with()
 
     def test_save_routes_to_correction_instead_of_accepted_source(self):
         callback = Mock()
@@ -176,6 +174,7 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         with patch.object(io, "load_tif", side_effect=load_volume):
             self.bridge.open_sync()
             self.wait_for(entered.is_set)
+            self.bridge.set_snapshot(self.csv, self.input, 3)
             self.bridge.close_sync()
             release.set()
             self.wait_for(lambda: not self.bridge._tasks)
@@ -183,6 +182,92 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertIsNone(self.bridge.builder)
         self.assertIsNone(self.bridge.sync)
         self.assertIsInstance(self.bridge.tree, LineageTreeWindow)
+        self.assertEqual(self.bridge._frame, 3)
+
+    def test_new_results_cannot_starve_the_first_tiff_read(self):
+        from celluniverse_napari_app.core import io
+        entered, release = threading.Event(), threading.Event()
+        original = io.load_tif
+        def load_volume(path):
+            entered.set()
+            release.wait(8)
+            return original(path)
+
+        ready = []
+        self.bridge.loaded.connect(ready.append)
+        self.bridge.open_sync()
+        with patch.object(io, "load_tif", side_effect=load_volume) as read:
+            self.bridge.set_snapshot(self.csv, self.input, 1)
+            try:
+                self.wait_for(entered.is_set)
+                self.bridge.set_snapshot(self.csv, self.input, 2)
+                self.bridge.set_snapshot(self.csv, self.input, 3)
+                read.assert_called_once()
+                self.assertEqual(len(self.bridge._tasks), 1)
+            finally:
+                release.set()
+            self.wait_for(lambda: ready == [1, 3])
+            read.assert_called_once()
+        self.assertEqual(self.bridge.sync.timeline.range_text(), "2–3")
+
+    def test_switching_dataset_invalidates_initial_read_and_its_queue(self):
+        from celluniverse_napari_app.core import io
+        entered, release = threading.Event(), threading.Event()
+        original = io.load_tif
+        def load_volume(path):
+            if Path(path).parent == self.input:
+                entered.set()
+                release.wait(8)
+            return original(path)
+
+        other = self.root / "second"
+        other.mkdir()
+        for frame in (1, 2):
+            tifffile.imwrite(other / f"t{frame:03}.tif", np.full((8, 12, 14), 9, dtype=np.uint8))
+        ready = []
+        self.bridge.loaded.connect(ready.append)
+        self.bridge.open_sync()
+        with patch.object(io, "load_tif", side_effect=load_volume):
+            self.bridge.set_snapshot(self.csv, self.input, 1)
+            try:
+                self.wait_for(entered.is_set)
+                self.bridge.set_snapshot(self.csv, self.input, 3)
+                self.bridge.set_snapshot(self.csv, other, 2)
+            finally:
+                release.set()
+            self.wait_for(lambda: not self.bridge._tasks and ready)
+        self.wait_for(lambda: all(p.image is not None for p in self.bridge.sync.panes))
+        self.assertEqual(ready, [2])
+        self.assertEqual(self.bridge.sync.frame_numbers, [1, 2])
+        self.assertEqual([int(p.image.data.flat[0]) for p in self.bridge.sync.panes], [9, 9])
+
+    def test_queued_snapshot_continues_after_transient_initial_read_failure(self):
+        from celluniverse_napari_app.core import io
+        entered, release = threading.Event(), threading.Event()
+        original = io.load_tif
+        def load_volume(path):
+            if not entered.is_set():
+                entered.set()
+                release.wait(8)
+                raise OSError("temporary read failure")
+            return original(path)
+
+        ready, failures = [], []
+        self.bridge.failed.disconnect(self.errors.append)
+        self.bridge.failed.connect(failures.append)
+        self.bridge.loaded.connect(ready.append)
+        self.bridge.open_sync()
+        with patch.object(io, "load_tif", side_effect=load_volume):
+            self.bridge.set_snapshot(self.csv, self.input, 1)
+            try:
+                self.wait_for(entered.is_set)
+                self.bridge.set_snapshot(self.csv, self.input, 3)
+            finally:
+                release.set()
+            self.wait_for(lambda: ready == [3])
+        self.assertEqual(len(failures), 1)
+        self.assertIn("temporary read failure", failures[0])
+        self.assertEqual(self.bridge.sync.timeline.range_text(), "2–3")
 
     def test_live_accepted_frames_refresh_both_existing_editors_and_latest_data(self):
         from celluniverse_napari_app.core import io
@@ -236,6 +321,59 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertIs(before, self.bridge.sync)
         self.assertEqual(int(before.panes[1].image.data[0, 0, 0]), 3)
 
+    def test_history_survives_navigation_during_read_and_burst_of_new_results(self):
+        from celluniverse_napari_app.editor import initial_state_tool as tool
+        for frame in range(1, 7):
+            tifffile.imwrite(self.input / f"t{frame:03}.tif", np.full((8, 12, 14), frame, dtype=np.uint8))
+        self.csv.write_text(self.csv.read_text() + "".join(
+            f"t{frame:03}.tif,C{frame},6,5,3,2,2,1,C{frame},A\n" for frame in range(3, 7)))
+        ready = []
+        self.bridge.loaded.connect(ready.append)
+        self.bridge.open_sync()
+        self.bridge.set_snapshot(self.csv, self.input, 3)
+        self.wait_for(lambda: ready == [3] and all(p.image is not None for p in self.bridge.sync.panes))
+        sync = self.bridge.sync
+        entered, release = threading.Event(), threading.Event()
+        read = tool._read_compatible_sequence_frame
+        def slow_read(path, *args):
+            if path.name == "t004.tif":
+                entered.set()
+                release.wait(8)
+            return read(path, *args)
+
+        with patch.object(tool, "_read_compatible_sequence_frame", side_effect=slow_read):
+            self.bridge.set_snapshot(self.csv, self.input, 4)
+            try:
+                self.wait_for(entered.is_set)
+                sync.show_range(0)
+                self.wait_for(lambda: [p._image_frame_index for p in sync.panes] == [0, 1])
+                sync.select_cell(0, 1)
+                picks = sync.selected_objects()
+                self.assertTrue(picks)
+                sync.panes[0].viewer.camera.zoom = 2.3
+                self.bridge.set_snapshot(self.csv, self.input, 5)
+                self.bridge.set_snapshot(self.csv, self.input, 6)
+                self.assertEqual(sync.frame_numbers, [1, 2, 3])
+                self.assertEqual(ready, [3])
+            finally:
+                release.set()
+            self.wait_for(lambda: ready == [3, 4, 6])
+        self.assertEqual(sync.timeline.range_text(), "1–2")
+        self.assertEqual(sync.timeline.maximum(), 4)
+        self.assertEqual(sync.frame_numbers, list(range(1, 7)))
+        self.assertEqual(sync.selected_objects(), picks)
+        self.assertEqual(sync.panes[0].viewer.camera.zoom, 2.3)
+        self.assertEqual([int(p.image.data.flat[0]) for p in sync.panes], [1, 2])
+        self.assertTrue(sync._frame_notice.isVisible())
+        self.assertIn("Frame 6 is ready", sync._frame_notice.text())
+        self.assertIsNone(self.app.activeModalWidget())
+        self.assertTrue(sync.panes[1].editor._gallery_ring_cache_by_index[5][2][0])
+        self.assertEqual(int(sync.store.peek(5).flat[0]), 6)
+        sync.timeline.setValue(sync.timeline.maximum())
+        sync.finish_timeline_seek()
+        self.wait_for(lambda: [p._image_frame_index for p in sync.panes] == [4, 5])
+        self.assertEqual([p.editor.cells[0].name for p in sync.panes], ["C5", "C6"])
+
     def test_tree_record_opens_fullscreen_and_focuses_after_loading(self):
         self.bridge.set_snapshot(self.csv, self.input, 2, self.request)
         self.wait_for(lambda: self.bridge.tree is not None)
@@ -275,6 +413,11 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
     def test_real_original_views_readonly_review_save_and_resume(self):
         loaded = []
         self.bridge.loaded.connect(loaded.append)
+        self.host.settings = QtCore.QSettings(str(self.root / "initializer.ini"), QtCore.QSettings.IniFormat)
+        dataset_key = hashlib.sha256(str(self.input.resolve()).encode()).hexdigest()[:24]
+        self.host.settings.setValue("dataset_display/" + dataset_key, json.dumps({
+            "raw_display_version": 2, "contrast_low": 0., "contrast_high": 2044.,
+            "gamma": .4264258555, "colormap": "viridis"}))
         self.bridge.open_sync()
         self.bridge.set_snapshot(self.csv, self.input, 2, self.request)
         self.wait_for(lambda: loaded == [2])
@@ -282,11 +425,18 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertIsInstance(self.bridge.sync, SynchronizedReviewWindow)
         self.assertTrue(all(isinstance(pane, EditorReviewPane) for pane in self.bridge.sync.panes))
         self.assertTrue(self.bridge.tree._monitor_embedded)
-        self.assertTrue(self.bridge.sync._monitor_embedded)
         self.wait_for(lambda: all(pane.image is not None for pane in self.bridge.sync.panes))
         builder = self.bridge.builder
         self.assertEqual([path.name for path in builder.volume_paths], ["t001.tif", "t002.tif"])
         self.assertIsNone(builder.napari_viewer, "The hidden owner should not allocate a third renderer")
+        for item in self.bridge.sync.panes:
+            self.assertAlmostEqual(item.image.gamma, .4264258555)
+            self.assertEqual(tuple(item.image.contrast_limits), (0., 2044.))
+            self.assertTrue(item.editor.control_panel.isHidden())
+            self.assertIs(item.editor.control_panel.parent(), item.editor)
+            self.assertTrue(item.editor.control_panel_toggle_button.isVisibleTo(item.editor))
+        self.assertTrue(self.bridge.sync.return_button.isEnabled())
+        self.assertTrue(self.bridge.sync.guide_button.isEnabled())
         before = builder._sequence_editable_cells_by_index[1][0].x
         pane = self.bridge.sync.panes[1].editor
         pane._select_existing_cell(0)
@@ -303,8 +453,11 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.bridge.sync.panes[0].editor.nudge_selected(dx=2)
         self.assertEqual(builder._sequence_editable_cells_by_index[0][0].x, before)
         pane._select_existing_cell(1)
-        self.assertIs(self.bridge._bound_editor, pane)
-        self.assertIs(pane.control_panel.parent(), self.bridge._detail_controls)
+        pane.control_panel_toggle_button.click()
+        self.assertTrue(pane._control_panel_visible)
+        self.assertTrue(self.bridge.sync.panes[0].editor.control_panel.isHidden())
+        pane.control_panel_toggle_button.click()
+        self.assertFalse(pane._control_panel_visible)
         pane.x_spin.setValue(10)
         self.assertEqual(pane.cells[1].x, 10)
         self.assertEqual(pane.cells[0].x, before)
@@ -337,19 +490,10 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertIs(self.bridge.sync, original_sync)
         self.assertTrue(self.bridge._window.isMaximized())
         self.assertFalse(self.bridge._window.isFullScreen())
-        # Original shared actions remain reachable inside a narrow embedded
-        # workspace; compact icons wrap and the timeline gets its own row.
-        original_sync.resize(500, 650)
-        original_sync._position_review_chrome()
-        for group in original_sync.toolbar_groups:
-            origin = group.mapTo(original_sync, QtCore.QPoint())
-            self.assertGreaterEqual(origin.x(), 0)
-            self.assertLessEqual(origin.x() + group.width(), original_sync.width())
-        self.assertLessEqual(original_sync.navigation_widget.geometry().right(), original_sync.width())
-        for button in original_sync.actions_group.findChildren(QtWidgets.QAbstractButton):
-            if not button.isHidden():
-                self.assertTrue(button.property("compactNativeIcon"))
-                self.assertTrue(button.toolTip())
+        self.assertIsInstance(original_sync.navigation_widget.layout(), QtWidgets.QHBoxLayout)
+        self.assertIsInstance(original_sync.actions_group.layout(), QtWidgets.QHBoxLayout)
+        self.assertEqual(original_sync.link_button.text(), "Link")
+        self.assertEqual(original_sync.outline_title.text(), "Outline")
         self.bridge.set_running_locked(True)
         pane.nudge_selected(dx=2)
         self.assertEqual(pane.cells[1].x, 10)
@@ -361,7 +505,7 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.bridge.set_running_locked(False)
         pane.x_spin.setValue(12)
         with patch.object(self.bridge, "_choose_snapshot_action", return_value="cancel"):
-            self.bridge.close_sync()
+            self.bridge.sync.return_button.click()
         self.assertTrue(self.bridge.sync_is_open())
         with patch.object(self.bridge, "_choose_snapshot_action", return_value="save"):
             self.bridge.close_sync()

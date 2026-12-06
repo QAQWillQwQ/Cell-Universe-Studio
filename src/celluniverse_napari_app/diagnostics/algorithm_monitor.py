@@ -249,6 +249,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             app.applicationStateChanged.connect(self._sync_monitor_activity)
 
     def _monitor_can_refresh(self) -> bool:
+        if self.live_views.sync_is_open():
+            return True
         app = QtWidgets.QApplication.instance()
         return bool(
             self.isVisible()
@@ -419,6 +421,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.fullscreen_button.setCheckable(True)
         self.fullscreen_button.clicked.connect(self._toggle_sync_window)
         self.live_views.fullscreen_changed.connect(self._set_sync_expanded)
+        self.live_views.fullscreen_changed.connect(self._sync_monitor_activity)
         for button in (self.lineage_button, self.sync_button, self.fullscreen_button):
             button.setAccessibleName(button.toolTip())
             button.setText(''); button.setFixedSize(30, 28)
@@ -980,11 +983,12 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._pending_preview = (csv_path, frame)
         # Notification and engine polling continue in the controller when this
         # page is hidden. Do not allocate a 3D renderer until the user opens it.
-        if self.isVisible():
+        if self.isVisible() or self.live_views.sync_is_open():
             QtCore.QTimer.singleShot(0, self._render_pending_preview)
 
     def _render_pending_preview(self):
-        if not self.isVisible() or self._pending_preview is None or self._rendering:
+        if (self._pending_preview is None or self._rendering
+                or not (self.isVisible() or self.live_views.sync_is_open())):
             return
         csv_path, frame = self._pending_preview
         self._pending_preview = None
@@ -1191,6 +1195,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.monitor_status.setText(
                 f"Latest output is frame {latest_output}, but cells.csv is ready only through frame {latest}. Waiting for prediction cells."
             )
+        if self.live_views.sync_is_open() and not self.isVisible():
+            # Only the detached canvases need updating while another page is
+            # active. The legacy Monitor renderer can catch up on return.
+            source = run_dir / "cells.csv"
+            if source.is_file() and latest != self.live_views._frame:
+                self.live_views.set_snapshot(str(source), str(self._real_dir()), latest)
+            return
         if self._current_frame != latest:
             self.render_frame(latest, reason="latest output")
             return
@@ -1304,7 +1315,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             cells = (self._assisted_frames if self._assisted_csv else self._cell_sequence.read(self._displayed_cells_csv)).get(frame, ())
             self._cell_view_colors = {cell.name: tuple(color) for cell, color in
                                       zip(cells, data.pred_center_colors)}
-            if self._assisted_csv is None:
+            if self._assisted_csv is None and reason != "cached backlog":
                 self.sidebar_host.set_sidebar_width(520)
                 self.live_views.set_snapshot(str(self._displayed_cells_csv), str(self._real_dir()), frame)
             self.cell_view_tools.refresh(self.napari_viewer)

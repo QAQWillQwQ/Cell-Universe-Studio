@@ -356,12 +356,15 @@ def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda me
 
 def open_csv_with_error_dialog(editor, source, *, progress=None):
     from PyQt5 import QtWidgets
-    try:
+    def load(target):
         if progress is None:
             from ..ui.loading_indicators import page_loading
-            with page_loading(editor, "Opening GT CSV…") as dialog:
-                return open_csv_annotation(editor, source, progress=dialog.setLabelText, background=True)
-        return open_csv_annotation(editor, source, progress=progress, background=True)
+            with page_loading(target, "Opening GT CSV…") as dialog:
+                return open_csv_annotation(target, source, progress=dialog.setLabelText, background=True)
+        return open_csv_annotation(target, source, progress=progress, background=True)
+
+    try:
+        return editor._open_dataset_source(source, load, annotation=True)
     except (ValueError, OSError, RuntimeError) as exc:
         QtWidgets.QMessageBox.warning(editor, "Could not open GT CSV", str(exc))
         return False

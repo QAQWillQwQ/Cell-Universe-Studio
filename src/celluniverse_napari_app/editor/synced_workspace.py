@@ -82,6 +82,13 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             source.valueChanged.connect(target.setValue)
             target.valueChanged.connect(source.setValue)
             self._calibration_connections.append((source, target))
+        self._dataset_display_native_range = owner._dataset_display_native_range
+        self._volume_contrast_limits = owner._volume_contrast_limits
+        self._volume_gamma = owner._volume_gamma
+        self._update_dataset_display_controls()
+        self.dataset_display_name.setText(owner.dataset_display_name.text())
+        self.dataset_display_name.setToolTip(owner.dataset_display_name.toolTip())
+        self.dataset_display_status.setText(owner.dataset_display_status.text())
         self.colormap_combo.setCurrentText(owner.colormap_combo.currentText())
         self.ellipsoid_opacity.setValue(owner.ellipsoid_opacity.value())
         self.center_point_size.setValue(owner.center_point_size.value())
@@ -96,6 +103,9 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         self._refresh_voxel_display_toggle()
         self._refresh_dataset_display_toggle()
         self._review_refreshing = False
+
+    def _dataset_display_settings(self):
+        return self._review_session_owner._dataset_display_settings()
 
     def set_control_panel_visible(self, visible):
         review = getattr(self, "_review_window", None)
@@ -332,9 +342,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             self._editing_source = "annotations" if self._frame_has_gt_annotations(index) else "working"
             self.frame_spin.setValue(_frame_number_from_path(self.volume_path, index))
             self.tif_path.setText(str(self.volume_path))
-            self._volume_contrast_limits = self._volume_contrast_limits or self._review_session_owner._volume_contrast_limits
             if changed:
-                self._volume_gamma = self._review_session_owner._volume_gamma
                 self._load_sequence_editable_cells(index)
                 super().select_cell(-1)
                 self.set_interaction_mode("view")
@@ -437,9 +445,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             else:
                 self._review_window.status.setText("Editing working cells. Switch to imported GT to select lineage connections for this frame.")
         self._refresh_review_selection()
-        callback = getattr(self._review_session_owner, "_algorithm_selection_callback", None)
-        if (callable(callback) and self._review_session_attached and not self._review_refreshing):
-            callback(self)
+        self.apply_algorithm_access()
 
     def focus_review_cell_for_edit(self, index):
         self._review_focus_index = index
@@ -564,10 +570,6 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             return
         if review._expanded is not pane:
             review.toggle_pane(pane)
-        if review.width() < required:
-            expand = getattr(self._review_session_owner, "_algorithm_expand_callback", None)
-            if callable(expand):
-                expand()
 
     def toggle_control_panel(self):
         if not self._control_panel_visible and self.control_panel.parent() is self:

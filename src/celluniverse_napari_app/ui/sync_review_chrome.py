@@ -147,8 +147,6 @@ class ReviewGlassButton(QtWidgets.QPushButton):
         self.toggled.connect(self.update)
 
     def sizeHint(self):
-        if self.property("compactNativeIcon"):
-            return QtCore.QSize(36, 36)
         native_width = measure_native_button_width(self, self.text(), self.symbol, 13.)
         if native_width is not None:
             width = math.ceil(native_width) + 2  # One point paint inset per side.
@@ -191,8 +189,8 @@ class ReviewGlassButton(QtWidgets.QPushButton):
         painter.drawRoundedRect(bounds, radius, radius)
         painter.setFont(self.font())
         painter.setPen(self.palette().color(QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled, QtGui.QPalette.ButtonText))
-        if self.text() or self.property("compactGlyph"):
-            painter.drawText(self.rect(), QtCore.Qt.AlignCenter, self.text() or self.property("compactGlyph"))
+        if self.text():
+            painter.drawText(self.rect(), QtCore.Qt.AlignCenter, self.text())
         else:
             # A plain, recognizable expand glyph for Minimal/non-macOS mode.
             painter.setPen(QtGui.QPen(painter.pen().color(), 1.7))

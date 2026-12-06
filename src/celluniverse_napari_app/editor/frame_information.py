@@ -20,6 +20,23 @@ def frame_dataset_name(editor, tiff):
     return directory.name or Path(tiff).stem
 
 
+def initializer_tab_title(editor, image, source):
+    source = Path(source)
+    image = Path(image)
+    gallery = getattr(editor, "_tab_gallery_title", "")
+    dataset = frame_dataset_name(editor, image)
+    if image.parent.name.isdecimal():
+        # CTC directories 01 and 02 identify sequences within a dataset.
+        sequence = image.parent.name
+        name = gallery if gallery and not gallery.isdecimal() else image.parent.parent.name
+        return f"{name} · {sequence}"
+    if gallery:
+        return gallery
+    if source == image and dataset == image.parent.name and not re.fullmatch(r"pos[ _-]?\d+", dataset, re.I):
+        return source.stem
+    return dataset
+
+
 def frame_information(dataset, frame, cells, previous):
     normal = [cell for cell in cells if not is_abnormal_spheroid(cell)]
     abnormal = len(cells) - len(normal)

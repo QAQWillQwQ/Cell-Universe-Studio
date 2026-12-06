@@ -23,17 +23,20 @@ class _AcceptedFrames:
     index: int
     images: dict
     table: tuple
+    rings: dict
+    draft: object
 
 
 class _SnapshotTask(QtCore.QRunnable):
     def __init__(self, generation, csv_path, input_dir, frame, request, *, detailed=True, revision=None,
-                 live_store=None, z_scale=1., visible_images=None):
+                 live_store=None, z_scale=1., layer_scale=None, visible_images=None):
         super().__init__()
         self.generation = generation
         self.csv_path, self.input_dir = Path(csv_path), Path(input_dir)
         self.frame, self.request = int(frame), request
         self.detailed, self.revision = detailed, revision
         self.live_store, self.z_scale = live_store, z_scale
+        self.layer_scale = layer_scale
         self.visible_images = visible_images or {}
         self.signals = _SnapshotSignals()
 
@@ -50,9 +53,12 @@ class _SnapshotTask(QtCore.QRunnable):
                     grouped.setdefault(frame_index, []).append(cell)
                 self.signals.ready.emit(self.generation, (paths, index, grouped))
                 return
+            # A paused candidate is always copied before it becomes editable.
+            draft = prepare_review_draft(self.request) if self.request else None
+            source = self.revision or (draft.draft if draft else self.csv_path)
             store = self.live_store
             if store is not None and tuple(paths[:len(store.paths)]) == store.paths:
-                from ..editor.initial_state_tool import prepare_gallery_result_csv, _read_compatible_sequence_frame
+                from ..editor.initial_state_tool import InitialStateBuilder, prepare_gallery_result_csv, _read_compatible_sequence_frame
                 from ..editor.synced_review import canonical_review_indices
                 indices = canonical_review_indices(paths)
                 position = indices.index(index)
@@ -64,12 +70,17 @@ class _SnapshotTask(QtCore.QRunnable):
                         images[i] = store.load(i)
                     else:
                         images[i] = _read_compatible_sequence_frame(paths[i], store.shape, store.dtype.name)
-                table = prepare_gallery_result_csv(self.csv_path, paths, self.z_scale, allow_empty=True)
-                self.signals.ready.emit(self.generation, _AcceptedFrames(paths, index, images, (self.csv_path, *table)))
+                table = prepare_gallery_result_csv(source, paths, self.z_scale, allow_empty=True)
+                grouped = {i: [] for i in images}
+                for i, cell in table[0]:
+                    if i in grouped:
+                        grouped[i].append(cell)
+                rings = {i: (self.layer_scale,
+                             tuple(InitialStateBuilder._gallery_ring_fingerprint(cell) for cell in cells),
+                             InitialStateBuilder._build_gallery_rings(cells, self.layer_scale))
+                         for i, cells in grouped.items()}
+                self.signals.ready.emit(self.generation, _AcceptedFrames(paths, index, images, (source, *table), rings, draft))
                 return
-            # A paused candidate is always copied before it becomes editable.
-            draft = prepare_review_draft(self.request) if self.request else None
-            source = self.revision or (draft.draft if draft else self.csv_path)
             volume = load_tif(paths[0])
             self.signals.ready.emit(self.generation, (source, paths, index, volume, draft))
         except Exception as exc:
@@ -159,6 +170,7 @@ class LiveMonitorViews(QtCore.QObject):
         self._signature = None
         self._detail_signature = None
         self._pending_signature = None
+        self._queued_snapshot = None
         self._locked = True
         self._request = None
         self._draft = None
@@ -168,7 +180,6 @@ class LiveMonitorViews(QtCore.QObject):
         self._tasks = {}
         self._fullscreen = {}
         self._disposing_views = False
-        self._bound_editor = None
         self._overlay_timer = QtCore.QTimer(self)
         self._overlay_timer.setInterval(300)
         self._overlay_timer.timeout.connect(self._sync_suspects)
@@ -193,6 +204,15 @@ class LiveMonitorViews(QtCore.QObject):
             self._navigation = None
         if signature == self._pending_signature:
             return
+        pending = self._pending_signature
+        if (pending and not token and not pending[4] and signature[1] == pending[1]
+                and (frame > pending[2] or frame == pending[2] and signature[0] == pending[0])):
+            # Finish even the first read during a burst. Otherwise repeatedly
+            # invalidating a slow first TIFF can prevent the window from opening.
+            if self._queued_snapshot is None or frame >= self._queued_snapshot[2]:
+                self._latest = self._queued_snapshot = latest
+            return
+        self._queued_snapshot = None
         if signature == self._signature:
             if self._pending_signature is not None:
                 self._generation += 1
@@ -245,12 +265,13 @@ class LiveMonitorViews(QtCore.QObject):
         self._generation += 1
         self.loading.emit(f"Reading TIFF data for frame {frame}…")
         self._pending_signature = signature
-        reuse = (not request and not self._request and self.sync is not None and self._detail_signature is not None
-                 and signature[1] == self._detail_signature[1] and frame > self._detail_signature[2])
+        reuse = (self.sync is not None and self._detail_signature is not None
+                 and signature[1] == self._detail_signature[1] and frame >= self._detail_signature[2])
         live_inputs = {}
         if reuse:
             visible = {p._image_frame_index: p.image.data for p in self.sync.panes if p.image is not None}
-            live_inputs = dict(live_store=self.sync.store, z_scale=self.builder.z_display_scale(), visible_images=visible)
+            live_inputs = dict(live_store=self.sync.store, z_scale=self.builder.z_display_scale(),
+                               layer_scale=tuple(self.builder._layer_scale()), visible_images=visible)
         task = _SnapshotTask(self._generation, source, input_dir, frame, request, revision=revision, **live_inputs)
         self._tasks[self._generation] = (task, request, signature)
         task.signals.ready.connect(self._snapshot_ready)
@@ -272,6 +293,7 @@ class LiveMonitorViews(QtCore.QObject):
             self._signature, self._pending_signature = signature, None
             self._request = request
             self.loaded.emit(self._frame)
+            self._start_queued_snapshot()
         except Exception as exc:
             self._snapshot_failed(generation, str(exc))
 
@@ -301,16 +323,32 @@ class LiveMonitorViews(QtCore.QObject):
         if self._closed or generation != self._generation:
             return
         self._pending_signature = None
-        self.failed.emit("Could not load completed frame: " + message)
+        message = "Could not load completed frame: " + message
+        if self.sync is not None:
+            self.sync.show_frame_notice(message)
+        self.failed.emit(message)
+        self._start_queued_snapshot()
+
+    def _start_queued_snapshot(self):
+        latest, self._queued_snapshot = self._queued_snapshot, None
+        if latest and not self._closed:
+            self.set_snapshot(*latest)
 
     def _create_builder(self, settings_file):
         from ..editor.initial_state_tool import InitialStateBuilder
+
+        display_settings = getattr(self.parent(), "settings", None)
+        if display_settings is None:
+            display_settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
 
         class MonitorEditor(InitialStateBuilder):
             _algorithm_managed = True
 
             # The two original synchronized editors own the GPU canvases. The
             # data owner must not create a third hidden renderer or read GT.
+            def _dataset_display_settings(self):
+                return display_settings
+
             def open_napari_adjuster(self):
                 return None
 
@@ -339,54 +377,12 @@ class LiveMonitorViews(QtCore.QObject):
         builder._algorithm_running_locked = True
         builder._algorithm_review_frame = None
         builder._algorithm_save_callback = self.save_correction
-        builder._algorithm_selection_callback = self._bind_controls
-        builder._algorithm_expand_callback = self.open_sync
         builder.open_lineage_tree = lambda: self._open_original_tree()
         builder.open_synced_review = lambda _count=2: self.open_sync()
         builder.resume_synced_review = self.open_sync
         builder._recovery_prompt_handled = True
         builder.hide()
-        self._bind_controls(builder)
         return builder
-
-    def _bind_controls(self, editor):
-        """Show the selected pane's real controls, never a stale hidden owner."""
-        if self._bound_editor is editor:
-            editor.apply_algorithm_access()
-            return
-        previous = self._bound_editor
-        host = self._detail_controls
-        layout = host.layout()
-        while layout.count():
-            old = layout.takeAt(0).widget()
-            if old is None:
-                continue
-            if previous is not None and old is previous.control_panel:
-                old.setParent(previous)
-                old.hide()
-            else:
-                old.hide()
-                old.setParent(None)
-                old.deleteLater()
-        self._bound_editor = editor
-        panel = editor.control_panel
-        panel.setParent(host)
-        panel.setMinimumWidth(460)
-        panel.setMaximumWidth(16777215)
-        panel.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
-        host.setMinimumWidth(300)
-        host.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
-        # One outer Monitor scroller owns the original sections.
-        if not getattr(editor, "_algorithm_controls_unwrapped", False):
-            contents = editor.controls_scroll.takeWidget()
-            editor.controls_scroll.hide()
-            panel.layout().addWidget(contents)
-            contents.show()
-            editor._algorithm_controls_unwrapped = True
-        layout.addWidget(panel)
-        panel.show()
-        editor.control_panel_toggle_button.hide()
-        editor.apply_algorithm_access()
 
     def has_unsaved_correction(self):
         return bool(self._draft is not None and self.builder is not None
@@ -433,8 +429,8 @@ class LiveMonitorViews(QtCore.QObject):
                 old.hide()
                 old.setParent(None)
                 old.deleteLater()
-        widget.setParent(slot)
-        widget.setWindowFlags(QtCore.Qt.Widget)
+        if widget.parentWidget() is not slot or widget.isWindow():
+            widget.setParent(slot, QtCore.Qt.Widget)
         widget.setMinimumSize(0, 0)
         widget.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
         layout.addWidget(widget)
@@ -444,12 +440,6 @@ class LiveMonitorViews(QtCore.QObject):
         self._disposing_views = True
         self._detail_signature = None
         self._overlay_timer.stop()
-        if self._bound_editor is not None and self._bound_editor is not self.builder:
-            panel = self._bound_editor.control_panel
-            panel.parentWidget().layout().removeWidget(panel)
-            panel.setParent(self._bound_editor)
-            panel.hide()
-            self._bound_editor = None
         for widget in tuple(self._fullscreen):
             if not (keep_tree and widget is self.tree):
                 self._restore_fullscreen(widget)
@@ -473,7 +463,7 @@ class LiveMonitorViews(QtCore.QObject):
             return
         _task, request, signature = task_info
         if isinstance(payload, _AcceptedFrames):
-            self._install_accepted_frames(generation, signature, payload)
+            self._install_accepted_frames(generation, signature, payload, request)
             return
         source, paths, index, volume, draft = payload
         try:
@@ -518,19 +508,28 @@ class LiveMonitorViews(QtCore.QObject):
         except Exception as exc:
             self._snapshot_failed(generation, str(exc))
 
-    def _install_accepted_frames(self, generation, signature, update):
+    def _install_accepted_frames(self, generation, signature, update, request):
         builder = self.builder
         try:
-            self._signature = None
+            if self.has_unsaved_correction():
+                raise ValueError("Save the current correction before loading a new frame.")
             builder._algorithm_internal_load = True
+            builder._validate_annotation_node_sources([update.table], retain=False)
             self.sync.store.extend_paths(update.paths, update.images)
             builder.volume_paths = update.paths
             builder._configure_sequence_controls()
             builder._install_gallery_result_tables([update.table], restoring=True)
+            for pane in self.sync.panes:
+                cache = pane.editor._gallery_ring_cache_by_index
+                cache.clear()
+                cache.update(update.rings)
+            self._request, self._draft = request, update.draft
+            builder._algorithm_review_frame = update.index if request else None
+            builder.apply_algorithm_access()
+            self.sync.apply_algorithm_access()
             builder.set_sequence_index(update.index)
             self._detail_signature = signature
         except Exception as exc:
-            self._signature = None
             self._snapshot_failed(generation, str(exc))
             return
         finally:
@@ -549,17 +548,13 @@ class LiveMonitorViews(QtCore.QObject):
             self._signature, self._pending_signature = signature, None
             self.loaded.emit(self._frame)
             self._apply_navigation()
+            self._start_queued_snapshot()
 
-        def show_views():
-            if generation != self._generation or self._closed:
-                return
-            try:
-                self._update_tree(builder)
-                self.sync.show_accepted_frames(update.index, update.images, displayed)
-            except Exception as exc:
-                displayed(str(exc))
-
-        QtCore.QTimer.singleShot(8, show_views)
+        try:
+            self._update_tree(builder)
+            self.sync.show_accepted_frames(update.index, update.images, displayed)
+        except Exception as exc:
+            displayed(str(exc))
 
     def _annotations_ready(self, generation, table):
         task_info = self._tasks.pop(generation, None)
@@ -580,7 +575,8 @@ class LiveMonitorViews(QtCore.QObject):
                 self._frame, self._index = int(signature[2]), index
                 self.loading.emit("Building lineage tree…")
                 self._update_tree(builder)
-                self.sync = SynchronizedReviewWindow(builder, 2, embedded=True, progress=self.loading.emit)
+                self.sync = SynchronizedReviewWindow(builder, 2, parent=self._detail_slot, embedded=True,
+                                                     progress=self.loading.emit)
                 builder._synced_review_window = self.sync
                 self._replace(self._detail_slot, self.sync)
                 self.sync.installEventFilter(self)
@@ -588,8 +584,6 @@ class LiveMonitorViews(QtCore.QObject):
                 builder._algorithm_internal_load = False
             builder.apply_algorithm_access()
             self.sync.apply_algorithm_access()
-            target_pane = next((p for p in self.sync.panes if p.frame_index == index), self.sync.panes[-1])
-            self._bind_controls(target_pane.editor)
             self._detail_signature = signature
             self._signature, self._pending_signature = signature, None
             self._overlay_signature = None
@@ -597,9 +591,9 @@ class LiveMonitorViews(QtCore.QObject):
             self._sync_suspects()
             self.loaded.emit(self._frame)
             self._apply_navigation()
+            self._start_queued_snapshot()
         except Exception as exc:
-            self._pending_signature = None
-            self.failed.emit("Could not open original review views: " + str(exc))
+            self._snapshot_failed(generation, str(exc))
 
     def set_running_locked(self, locked):
         self._locked = bool(locked)
@@ -760,7 +754,8 @@ class LiveMonitorViews(QtCore.QObject):
             self._window.activateWindow()
             return
         window = QtWidgets.QDialog(self.sync_widget.window(), QtCore.Qt.Window)
-        window.setWindowTitle("Synchronized 3D views")
+        window.setWindowTitle("Cell Universe Studio · Synchronized lineage review")
+        window.setMinimumSize(760, 520)
         window.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self._window = window
         drop_target = getattr(self.parent(), "continuation_drop", None)
@@ -770,30 +765,16 @@ class LiveMonitorViews(QtCore.QObject):
             window._csv_drop.dropped.connect(drop_target.dropped)
             window._csv_drop.rejected.connect(drop_target.rejected)
         layout = QtWidgets.QVBoxLayout(window)
-        header = QtWidgets.QHBoxLayout()
-        header.addStretch(1)
-        close = QtWidgets.QPushButton("Close synchronized views", window)
-        close.clicked.connect(window.close)
-        header.addWidget(close)
-        layout.addLayout(header)
-        split = QtWidgets.QSplitter(QtCore.Qt.Horizontal, window)
-        scroll = QtWidgets.QScrollArea(split)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        scroll.setMinimumWidth(480)
-        self._detail_controls = _slot(scroll, "Frame tools appear with the result")
-        scroll.setWidget(self._detail_controls)
-        self._detail_slot = _slot(split, "Waiting for a frame")
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self._detail_slot = _slot(window, "Waiting for a frame")
         status = self._detail_slot.findChild(QtWidgets.QLabel)
         status.setTextFormat(QtCore.Qt.PlainText)
         self.loading.connect(status.setText)
         self.failed.connect(status.setText)
-        split.addWidget(scroll)
-        split.addWidget(self._detail_slot)
-        split.setStretchFactor(1, 1)
-        split.setSizes([500, max(300, self.sync_widget.screen().availableGeometry().width() - 500)])
-        layout.addWidget(split, 1)
+        layout.addWidget(self._detail_slot)
+        from ..ui.window_dock import WindowDock
+        window._window_dock = WindowDock(window, "Synchronized Views", "rectangle.split.2x1")
         window.installEventFilter(self)
         window.setGeometry(self.sync_widget.screen().availableGeometry())
         window.showMaximized()
@@ -801,6 +782,7 @@ class LiveMonitorViews(QtCore.QObject):
         if self._latest:
             self._generation += 1
             self._signature = self._pending_signature = None
+            self._queued_snapshot = None
             self.set_snapshot(*self._latest)
 
     def _leave_detail(self, *, shutting_down=False):
@@ -808,6 +790,7 @@ class LiveMonitorViews(QtCore.QObject):
             return False
         self._generation += 1
         self._pending_signature = self._signature = None
+        self._queued_snapshot = None
         if self.builder is not None and self.builder.volume_paths:
             owner = self.lineage_source
             owner.volume_paths = list(self.builder.volume_paths)
@@ -824,11 +807,10 @@ class LiveMonitorViews(QtCore.QObject):
             self.builder.close()
             self.builder.deleteLater()
             self.builder = None
-        self._bound_editor = None
         self._draft = None
         self._navigation = None
         self._window = None
-        self._detail_slot = self._detail_controls = None
+        self._detail_slot = None
         self.fullscreen_changed.emit(False)
         if self._latest and not shutting_down:
             self.set_snapshot(*self._latest)

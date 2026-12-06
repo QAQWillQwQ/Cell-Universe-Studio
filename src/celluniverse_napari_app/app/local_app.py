@@ -5,11 +5,12 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from uuid import uuid4
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..runtime.file_dialog_history import choose_directory, choose_open_file, choose_save_file
-from ..ui.navigation import FloatingNavigationBar, GlassNavButton
+from ..ui.navigation import FloatingNavigationBar, GlassNavButton, InitializerTabStrip
 from ..ui.loading_indicators import LoadingIndicator, OrbProgressDialog
 from ..ui.appearance_combo import AppearanceComboBox
 from ..ui.native_glass import (
@@ -746,6 +747,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             apply_visual_style(app, style)
         self.settings.setValue(NEXT_WORKSPACE_NUMBER_KEY, 2)
         self.settings.sync()
+        self._active_initializer_id = self._workspace_id
+        self._initializer_editors = {}
         self._initializer_windows: set[InitializerWindow] = set()
         self._dataset_preparation_task = None
         self._dataset_preparation_request_serial = 0
@@ -762,6 +765,11 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         progress(36, "Preparing navigation")
         self._build_appearance_bar()
         self.pages = QtWidgets.QStackedWidget()
+        self._page_shown_timer = QtCore.QTimer(self)
+        self._page_shown_timer.setSingleShot(True)
+        self._page_shown_timer.timeout.connect(
+            lambda: self._synchronize_page_glass_after_show(self.pages.currentWidget())
+        )
         self.page_keys: dict[str, int] = {}
         self.page_factories = {
             "gallery": self._build_dataset_gallery_panel,
@@ -778,7 +786,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         # covering the window. The Initializer itself stays hidden and Napari is
         # still created only after data is opened, but page navigation no longer
         # pays the full widget construction cost.
-        self._add_page("initializer", self._build_initializer_panel())
+        first_editor = self._build_initializer_panel()
+        self._add_page("initializer", first_editor)
+        self._initializer_editors[self._active_initializer_id] = first_editor
         progress(85, "Applying your appearance")
         self.workspace_surface = SharedWorkspaceSurface(self.pages, navigation=self.appearance_toolbar)
         self.setCentralWidget(self.workspace_surface)
@@ -811,6 +821,9 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             names.get(key, key): self.pages.widget(index)
             for key, index in self.page_keys.items()
         }
+        for number, (key, editor) in enumerate(self._initializer_editors.items(), 1):
+            if key != self._active_initializer_id:
+                pages[f"Cell Initializer tab {number}"] = editor
         for number, window in enumerate(self._initializer_windows, 1):
             pages[f"Extra workspace {number}"] = window.builder
         return pages
@@ -926,12 +939,17 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def _add_page(self, key: str, widget: QtWidgets.QWidget) -> None:
         self.page_keys[key] = self.pages.addWidget(widget)
 
-    def _build_initializer_panel(self) -> QtWidgets.QWidget:
+    def _build_initializer_panel(self, workspace_id=None) -> QtWidgets.QWidget:
         from ..editor.initial_state_tool import InitialStateBuilder
 
         builder = InitialStateBuilder(
             settings=self.settings,
-            workspace_id=self._workspace_id,
+            workspace_id=workspace_id or self._workspace_id,
+        )
+        builder.dataset_open_router = self._open_initializer_source
+        builder.datasetChanged.connect(self._refresh_initializer_tabs)
+        builder.tabActivationRequested.connect(
+            lambda key=builder._workspace_id: self._select_initializer_tab(key)
         )
         builder.newViewerRequested.connect(self._open_new_initializer_window)
         builder.lineageCreatorRequested.connect(self._open_lineage_creator_from_initializer)
@@ -1079,10 +1097,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             page.prepare_native_glass_before_show()
         self.pages.setCurrentIndex(index)
         self._apply_page_wallpaper(key)
-        QtCore.QTimer.singleShot(
-            0,
-            lambda current=page: self._synchronize_page_glass_after_show(current),
-        )
+        self._page_shown_timer.start(0)
         if key == "home" and hasattr(page, "refresh_storage"):
             page.refresh_storage(force=False)
         for button_key, button in getattr(self, "nav_buttons", {}).items():
@@ -1163,6 +1178,120 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             refresh()
         page.update()
 
+    def _refresh_initializer_tabs(self):
+        from ..editor.frame_information import initializer_tab_title
+
+        entries = []
+        has_dataset = False
+        for key, editor in self._initializer_editors.items():
+            images = getattr(editor, "volume_paths", ())
+            source = getattr(editor, "volume_source_path", None)
+            if images and source:
+                has_dataset = True
+                title = initializer_tab_title(editor, images[0], source)
+                tooltip = str(getattr(editor, "_gallery_result_source", None) or source)
+            elif getattr(editor, "cells", ()):
+                has_dataset = True
+                title, tooltip = "Recovered cells", "Cells recovered without their source TIFF files"
+            else:
+                title, tooltip = "New dataset", "Open a TIFF sequence or GT CSV"
+            entries.append((key, title, tooltip))
+        self.set_initializer_tabs(entries if has_dataset else [], self._active_initializer_id)
+
+    def _select_initializer_tab(self, key):
+        editor = self._initializer_editors.get(key)
+        if editor is None:
+            return None
+        self._active_initializer_id = key
+        self.page_keys["initializer"] = self.pages.indexOf(editor)
+        self._refresh_initializer_tabs()
+        return self.open_page("initializer")
+
+    def _new_initializer_tab(self):
+        for key, editor in self._initializer_editors.items():
+            if not (getattr(editor, "volume_paths", ()) or getattr(editor, "cells", ())
+                    or getattr(editor, "_tab_loading", False)):
+                return self._select_initializer_tab(key)
+        key = f"{self._workspace_id}_{uuid4().hex}"
+        editor = self._build_initializer_panel(key)
+        self.pages.addWidget(editor)
+        self._initializer_editors[key] = editor
+        return self._select_initializer_tab(key)
+
+    def _close_initializer_tab(self, key):
+        editor = self._initializer_editors.get(key)
+        if editor is None or getattr(editor, "_tab_loading", False):
+            return False
+        current_page = self.pages.currentWidget()
+        if not editor.close():
+            return False
+        viewer = getattr(editor, "napari_viewer", None)
+        if viewer is not None:
+            viewer.close()
+            editor.napari_viewer = None
+        remaining_pages = {name: self.pages.widget(index) for name, index in self.page_keys.items()
+                           if name != "initializer"}
+        keys = list(self._initializer_editors)
+        position = keys.index(key)
+        del self._initializer_editors[key]
+        self.pages.removeWidget(editor)
+        editor.deleteLater()
+        for name, widget in remaining_pages.items():
+            self.page_keys[name] = self.pages.indexOf(widget)
+        if not self._initializer_editors:
+            # A kept draft still belongs to the tab that the user just closed.
+            self._active_initializer_id = f"{self._workspace_id}_{uuid4().hex}"
+            replacement = self._build_initializer_panel(self._active_initializer_id)
+            self._initializer_editors[self._active_initializer_id] = replacement
+            self.pages.addWidget(replacement)
+        elif key == self._active_initializer_id:
+            remaining = list(self._initializer_editors)
+            self._active_initializer_id = remaining[min(position, len(remaining) - 1)]
+        active = self._initializer_editors[self._active_initializer_id]
+        self.page_keys["initializer"] = self.pages.indexOf(active)
+        if current_page is editor:
+            self.open_page("initializer")
+        self._refresh_initializer_tabs()
+        return True
+
+    def _open_initializer_source(self, source, load, *, annotation=False, paths=(), gallery_id=None):
+        """Route the entire import (images AND annotations) into one editor."""
+        source = Path(source).expanduser().absolute()
+        selected_files = tuple(Path(p).expanduser().absolute() for p in paths)
+        identity = ("gallery", source, gallery_id) if gallery_id else ("tiff", source, selected_files)
+        for key, editor in self._initializer_editors.items():
+            images = getattr(editor, "volume_paths", ())
+            if not images:
+                continue
+            if annotation:
+                matches = (getattr(editor, "_tab_source", None) == ("csv", source)
+                           or source in getattr(editor, "_gallery_csv_sources", {}))
+            else:
+                tab_source = getattr(editor, "_tab_source", None)
+                matches = (tab_source == identity if tab_source else
+                           not gallery_id and source == editor.volume_source_path and not selected_files)
+            if matches:
+                return self._select_initializer_tab(key)
+        previous = self._active_initializer_id
+        original_keys = set(self._initializer_editors)
+        editor = self._new_initializer_tab()
+        target_key = self._active_initializer_id
+        editor._tab_loading = True
+        loaded = False
+        try:
+            loaded = bool(load(editor))
+            if loaded:
+                editor._tab_source = ("csv", source) if annotation else identity
+                return editor
+        finally:
+            editor._tab_loading = False
+            if not loaded and target_key not in original_keys:
+                self._close_initializer_tab(target_key)
+                if previous in self._initializer_editors:
+                    self._select_initializer_tab(previous)
+            self._refresh_initializer_tabs()
+        return None
+
     def _existing_initializer(self):
         """Return the already-open Initializer without creating a new page."""
         index = self.page_keys.get("initializer")
@@ -1221,25 +1350,27 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if video_index is not None and not self.pages.widget(video_index).prepare_for_application_close():
             event.ignore()
             return
-        initializer = self._existing_initializer()
-        if initializer is not None and not initializer.prepare_for_application_close():
-            event.ignore()
-            return
+        editors = [editor for editor in self._initializer_editors.values()
+                   if hasattr(editor, "prepare_for_application_close")]
         lineage_index = self.page_keys.get("lineage_creator")
         if lineage_index is not None and not self.pages.widget(lineage_index).prepare_for_application_close():
             self.pages.setCurrentIndex(lineage_index)
-            if initializer is not None:
-                initializer._close_approved = False
             event.ignore()
             return
-        for window in list(self._initializer_windows):
-            if not window.builder.prepare_for_application_close():
+        approved = []
+        for editor in [*editors, *(window.builder for window in self._initializer_windows)]:
+            if not editor.prepare_for_application_close():
+                for prior in approved:
+                    prior._close_approved = False
                 event.ignore()
                 return
-        if initializer is not None and not initializer.close():
-            initializer._close_approved = False
-            event.ignore()
-            return
+            approved.append(editor)
+        for editor in editors:
+            if not editor.close():
+                for prior in approved:
+                    prior._close_approved = False
+                event.ignore()
+                return
         if lineage_index is not None:
             self.pages.widget(lineage_index).close_editor()
         # Review windows own frame loaders and recovery hooks. Close their
@@ -1279,11 +1410,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         super().showEvent(event)
         self._synchronize_appearance_polling()
         self._schedule_top_navigation_glass()
-        current_page = self.pages.currentWidget()
-        if current_page is not None:
-            QtCore.QTimer.singleShot(
-                0, lambda page=current_page: self._page_glass.prepare_page(page)
-            )
+        self._page_shown_timer.start(0)
 
     def hideEvent(self, event) -> None:
         self._appearance_poll_timer.stop()
@@ -1499,23 +1626,28 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             # its worker, or load an older dataset using the newer serial.
             return
         record = prepared.record
-        loaded = initializer.open_gallery_dataset(
-            Path(record.tiff_path),
-            geff_path=record.geff,
-            ground_truth_points_tzyx=prepared.ground_truth_points_tzyx,
-            ground_truth_node_ids=prepared.ground_truth_node_ids,
-            ground_truth_source=prepared.ground_truth_source,
-            prepared_paths=list(prepared.tiff_paths),
-            prepared_first_volume=prepared.first_volume,
-            autoplay=False,
-            dataset_reference_hint=f"{record.dataset_id} {record.title}",
-        )
+        def load(editor):
+            return editor.open_gallery_dataset(
+                Path(record.tiff_path),
+                geff_path=record.geff,
+                ground_truth_points_tzyx=prepared.ground_truth_points_tzyx,
+                ground_truth_node_ids=prepared.ground_truth_node_ids,
+                ground_truth_source=prepared.ground_truth_source,
+                prepared_paths=list(prepared.tiff_paths),
+                prepared_first_volume=prepared.first_volume,
+                autoplay=False,
+                dataset_reference_hint=f"{record.dataset_id} {record.title}",
+            )
+
+        initializer = self._open_initializer_source(record.tiff_path, load, gallery_id=record.dataset_id)
         if serial != self._gallery_request_serial:
             return
         self._pending_gallery_record = None
         self._pending_gallery_pane_count = None
         self._close_dataset_progress_dialog()
-        if loaded:
+        if initializer is not None:
+            initializer._tab_gallery_title = " ".join(record.title.split())
+            self._refresh_initializer_tabs()
             # A same-sized Qt update does not always rebuild Vispy's FBO after
             # replacing a dataset. Queue a new refresh batch after the visible
             # page has had time to present the replacement layers. The serial
@@ -1583,11 +1715,18 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             ("diagnostics", "Diagnostics"),
             ("video", "Video Export"),
         ]
+        self.initializer_tabs = InitializerTabStrip()
+        self.initializer_tabs.selectRequested.connect(self._select_initializer_tab)
+        self.initializer_tabs.newRequested.connect(self._new_initializer_tab)
+        self.initializer_tabs.closeRequested.connect(self._close_initializer_tab)
         for key, label in nav_specs:
             button = GlassNavButton(label, page_key=key)
             button.setObjectName("NavButton")
             button.setCheckable(True)
-            button.clicked.connect(lambda checked=False, page_key=key: self.open_page(page_key))
+            if key == "initializer":
+                button.clicked.connect(self._click_initializer_group)
+            else:
+                button.clicked.connect(lambda checked=False, page_key=key: self.open_page(page_key))
             self.nav_buttons[key] = button
 
         nav_buttons = QtWidgets.QWidget()
@@ -1595,8 +1734,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         nav_layout = QtWidgets.QHBoxLayout(nav_buttons)
         nav_layout.setContentsMargins(0, 0, 0, 0)
         nav_layout.setSpacing(8)
-        for button in self.nav_buttons.values():
+        for key, button in self.nav_buttons.items():
             nav_layout.addWidget(button)
+            if key == "initializer":
+                nav_layout.addWidget(self.initializer_tabs)
 
         navigation_area = QtWidgets.QWidget()
         navigation_area.setObjectName("NavigationArea")
@@ -1642,6 +1783,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
         appearance_area = QtWidgets.QWidget()
         appearance_area.setObjectName("AppearanceControls")
+        self._appearance_controls = appearance_area
         appearance_layout = QtWidgets.QHBoxLayout(appearance_area)
         appearance_layout.setContentsMargins(0, 0, 0, 0)
         appearance_layout.setSpacing(6)
@@ -1661,6 +1803,31 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         toolbar.set_content_widget(bar_contents)
         toolbar.widthChanged.connect(self._fit_top_navigation)
 
+    def set_initializer_tabs(self, entries, active_id):
+        self.initializer_tabs.set_sessions(entries, active_id)
+        self._update_initializer_group()
+
+    def _click_initializer_group(self):
+        strip = self.initializer_tabs
+        if strip.entries:
+            strip.expanded = not strip.expanded
+            self._update_initializer_group()
+        self.open_page("initializer")
+
+    def _update_initializer_group(self):
+        strip = self.initializer_tabs
+        button = self.nav_buttons["initializer"]
+        label, tip = "Cell Initializer", "Cell Initializer"
+        if strip.entries:
+            label += "  ▾" if strip.expanded else "  ▸"
+            verb = "Collapse" if strip.expanded else "Expand"
+            tip = f"{verb} dataset tabs ({len(strip.entries)})"
+        button.setText(label)
+        button.setToolTip(tip)
+        button.setAccessibleDescription(tip)
+        button.setFixedWidth(button.sizeHint().width())
+        self._fit_top_navigation(self.appearance_toolbar.width())
+
     def _fit_top_navigation(self, width):
         buttons = self.nav_buttons.values()
         button_gaps = (len(buttons) - 1) * 8
@@ -1673,17 +1840,42 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         selectors = self.theme_combo.sizeHint().expandedTo(self.theme_combo.minimumSize()).width()
         selectors += self.visual_style_combo.sizeHint().expandedTo(self.visual_style_combo.minimumSize()).width() + 6
         with_caption = selectors + self._appearance_label.sizeHint().width() + 6
-        stacked = icons + selectors > available
-        caption = stacked or selected + with_caption <= available
+        tab_width = self.initializer_tabs.preferred_width()
+        tab_gap = 8 if tab_width else 0
+        minimum_tabs = min(30, tab_width) + tab_gap
+        stacked = icons + minimum_tabs + selectors > available
+        caption = stacked or selected + minimum_tabs + with_caption <= available
         nav_width = available if stacked else available - (with_caption if caption else selectors)
         self._appearance_label.setVisible(caption)
+        self._appearance_controls.setFixedWidth(with_caption if caption else selectors)
         title_width = self._navigation_title.sizeHint().width() + 16
-        show_title = full + title_width <= nav_width
+        # Prefer room for a few dataset names before expanding page captions.
+        tab_space = min(tab_width, 420, max(0, nav_width - icons - tab_gap))
+        group = self.nav_buttons["initializer"]
+        space_with_group_name = nav_width - icons - tab_gap - (group.width_for_label(group.text()) - group.width_for_label(""))
+        if space_with_group_name >= 122:
+            tab_space = min(tab_space, space_with_group_name)
+        button_space = nav_width - tab_space - tab_gap
+        show_title = full + title_width <= button_space
         self._navigation_title.setVisible(show_title)
-        for button in buttons:
-            button.set_compact(full > nav_width, show_selected=selected <= nav_width)
-        self._navigation_area.setFixedWidth(button_gaps + sum(button.width() for button in buttons)
-                                            + (title_width if show_title else 0))
+        if self.initializer_tabs.entries and full > button_space:
+            # Keep the group identified while its datasets share the bar.
+            # Use remaining width for the current page and other page names.
+            extra = button_space - icons
+            priority = sorted(buttons, key=lambda b: (b.page_key != "initializer", not b.isChecked()))
+            for button in priority:
+                cost = button.width_for_label(button.text()) - button.width_for_label("")
+                show = cost <= extra
+                button.set_compact(not show, show_selected=False)
+                if show:
+                    extra -= cost
+        else:
+            for button in buttons:
+                button.set_compact(full > button_space, show_selected=selected <= button_space)
+        used = button_gaps + sum(button.width() for button in buttons) + (title_width if show_title else 0)
+        strip_width = min(tab_width, max(0, nav_width - used - tab_gap))
+        self.initializer_tabs.fit_width(strip_width)
+        self._navigation_area.setFixedWidth(used + (strip_width + tab_gap if strip_width else 0))
         direction = QtWidgets.QBoxLayout.TopToBottom if stacked else QtWidgets.QBoxLayout.LeftToRight
         self._navigation_row.setDirection(direction)
         self.appearance_toolbar.setFixedHeight(80 if stacked else 46)

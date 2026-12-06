@@ -28,6 +28,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -4575,6 +4576,8 @@ class _CanvasPaintProbe(QtCore.QObject):
 
 class InitialStateBuilder(QtWidgets.QWidget):
     newViewerRequested = QtCore.pyqtSignal()
+    datasetChanged = QtCore.pyqtSignal()
+    tabActivationRequested = QtCore.pyqtSignal()
     lineageCreatorRequested = QtCore.pyqtSignal()
 
     def __init__(
@@ -4587,6 +4590,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         super().__init__(parent)
         self._editor_event_filters_active = False
         self._workspace_id = self.normalized_workspace_id(workspace_id)
+        self._recovery_workspace_id = self._workspace_id
         self.settings = (
             settings
             if settings is not None
@@ -7170,7 +7174,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _initializer_recovery_path(self) -> Path:
         """Return the small, durable recovery file used for unsaved edits."""
-        return self.recovery_path_for_workspace(self._workspace_id)
+        return self.recovery_path_for_workspace(self._recovery_workspace_id)
 
     @staticmethod
     def normalized_workspace_id(workspace_id):
@@ -7627,6 +7631,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         path = self._initializer_recovery_path()
         if not path.is_file():
+            # A draft created later belongs to this live tab, not a previous run.
+            self._recovery_prompt_handled = True
             return
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -7672,6 +7678,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 self._restore_initializer_recovery(payload)
             elif dialog.clickedButton() is discard_button:
                 self._remove_initializer_recovery_draft()
+            else:
+                # "Not now" leaves the old draft available for a later launch.
+                self._recovery_workspace_id = f"{self._workspace_id}_{uuid4().hex}"
         finally:
             self._recovery_prompt_visible = False
 
@@ -7965,6 +7974,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def prepare_for_application_close(self) -> bool:
         """Give normal close paths a save choice while preserving a crash draft."""
+        if not self._resolve_pending_auto_result("closing the workspace"):
+            return False
         review = getattr(self, "_synced_review_window", None)
         if review is not None and hasattr(review, "prepare_for_close") and not review.prepare_for_close():
             return False
@@ -8166,6 +8177,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._remove_input_event_filters()
         self.cell_view_tools.close()
         self._flush_initializer_recovery_draft(force=True)
+        tree = getattr(self, "_lineage_tree_window", None)
+        if tree is not None:
+            tree.close()
         comparison = getattr(self, '_gt_comparison_window', None)
         if comparison is not None:
             comparison.close()
@@ -8499,6 +8513,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._recent_tiff_panel_signature = None
             self._refresh_recent_tiff_panel()
             return
+        return self._open_dataset_source(
+            path, lambda editor: editor._load_recent_tiff_entry(path, entry)
+        )
+
+    def _load_recent_tiff_entry(self, path, entry):
         self._opening_recent_tiff = True
         try:
             loaded = (
@@ -8519,6 +8538,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._opening_recent_tiff = False
         if loaded:
             self._remember_recent_tiff_source()
+        return loaded
+
+    def _open_dataset_source(self, source, load, **options):
+        router = getattr(self, "dataset_open_router", None)
+        if router is not None:
+            return router(source, load, **options) is not None
+        return load(self)
 
     def choose_tif(self) -> None:
         if not self._algorithm_source_allowed():
@@ -8555,10 +8581,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _load_tiff_with_error_dialog(self, path: Path) -> bool:
         try:
             if path.is_dir():
-                self.load_tiff_folder(path)
-            else:
-                self.load_tif(path)
-            return True
+                return self._open_dataset_source(path, lambda editor: editor.load_tiff_folder(path))
+            return self._open_dataset_source(path, lambda editor: editor.load_tif(path))
         except Exception as exc:
             self._show_tiff_load_error(path, exc)
             return False
@@ -8692,11 +8716,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             # one cell, even if Napari rebuilds its clipboard menu action.
             event.accept()
             return True
-        if event.type() == QtCore.QEvent.KeyPress:
+        if (event.type() == QtCore.QEvent.KeyPress and self.isVisible()
+                and self._belongs_to_initializer(watched)):
             key = event.key()
             ctrl_like = event.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
             if (key == QtCore.Qt.Key_Escape and self.selected_cell is not None
-                    and self.isVisible() and self._belongs_to_initializer(watched)
                     and QtWidgets.QApplication.activeModalWidget() is None
                     and QtWidgets.QApplication.activePopupWidget() is None):
                 self.clear_cell_selection()
@@ -9180,14 +9204,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return False
         first = inputs[0]
         try:
-            if first.is_dir():
-                return self.load_tiff_folder(first)
-            else:
-                files = [path for path in inputs if path.is_file()]
-                if len(files) > 1:
-                    return self.load_tiff_paths(files, source_path=files[0].parent)
-                else:
-                    return self.load_tif(first)
+            if first.is_dir() or len(inputs) == 1:
+                return self._load_tiff_with_error_dialog(first)
+            files = [path for path in inputs if path.is_file()]
+            if len(files) <= 1:
+                return self._load_tiff_with_error_dialog(first)
+            return self._open_dataset_source(
+                first.parent, lambda editor: editor.load_tiff_paths(files, source_path=first.parent),
+                paths=files,
+            )
         except Exception as exc:
             self._show_tiff_load_error(first, exc)
             return False
@@ -9581,6 +9606,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             review.raise_()
             review.activateWindow()
         else:
+            self.tabActivationRequested.emit()
             self.window().raise_()
             self.window().activateWindow()
 
@@ -9982,6 +10008,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if 0 <= index < len(self.cells):
             self._select_existing_cell(index)
         self.set_interaction_mode("edit")
+        self.tabActivationRequested.emit()
         self.window().show()
         self.window().raise_()
         self.window().activateWindow()
@@ -10187,6 +10214,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._mark_initializer_saved(clear_recovery_draft=False)
         if not self._opening_recent_tiff:
             self._remember_recent_tiff_source()
+        self._tab_source = None
+        self._tab_gallery_title = ""
+        self.datasetChanged.emit()
         return True
 
     def _clear_gallery_ground_truth(self, *, clear_editable: bool = True) -> None:
@@ -11133,18 +11163,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._gallery_ring_cache_by_index.pop(int(index), None)
             self._gallery_ring_cache_by_index[int(index)] = cached
             return cached[2]
-        rings_by_cell = tuple(
-            tuple(
-                make_cell_rings(
-                    cell,
-                    segments=BACKGROUND_RING_SEGMENTS,
-                    rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
-                    radius_scale=1.0,
-                    layer_scale_zyx=normalized_scale,
-                )
-            )
-            for cell in frame_cells
-        )
+        rings_by_cell = self._build_gallery_rings(frame_cells, normalized_scale)
         self._gallery_ring_cache_by_index[int(index)] = (
             normalized_scale,
             fingerprints,
@@ -11154,6 +11173,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             oldest_index = next(iter(self._gallery_ring_cache_by_index))
             self._gallery_ring_cache_by_index.pop(oldest_index, None)
         return rings_by_cell
+
+    @staticmethod
+    def _build_gallery_rings(frame_cells, scale):
+        return tuple(
+            tuple(
+                make_cell_rings(
+                    cell,
+                    segments=BACKGROUND_RING_SEGMENTS,
+                    rings_per_axis=BACKGROUND_RINGS_PER_AXIS,
+                    radius_scale=1.0,
+                    layer_scale_zyx=scale,
+                )
+            )
+            for cell in frame_cells
+        )
 
     def _prepare_gallery_ring_cache(self) -> None:
         """Drop stale geometry; individual frames are built only when shown."""
@@ -16654,6 +16688,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_recent_tiff_native_glass()
 
         self.refresh_views()
+        self._tab_source = None
+        self._tab_gallery_title = ""
+        self.datasetChanged.emit()
 
     def _clear_auto_log(self) -> None:
         self._auto_detect_log_lines.clear()
@@ -18727,6 +18764,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         digest, _name = self._dataset_display_identity()
         return f"dataset_display/{digest}" if digest else ""
 
+    def _dataset_display_settings(self):
+        return self.settings
+
     def _load_dataset_display_profile(self, volume: np.ndarray) -> None:
         key = self._dataset_display_settings_key()
         native_low, native_high = native_contrast_limits(volume)
@@ -18736,7 +18776,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         colormap = "viridis"
         saved = False
         if key:
-            raw = str(self.settings.value(key, "")).strip()
+            raw = str(self._dataset_display_settings().value(key, "")).strip()
             if raw:
                 try:
                     profile = json.loads(raw)
@@ -18819,8 +18859,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "colormap": self.colormap_combo.currentText(),
             "source": str(self.volume_source_path or self.volume_path or ""),
         }
-        self.settings.setValue(key, json.dumps(profile, ensure_ascii=False))
-        self.settings.sync()
+        self._dataset_display_settings().setValue(key, json.dumps(profile, ensure_ascii=False))
+        self._dataset_display_settings().sync()
         if not quiet:
             self.dataset_display_status.setText("Saved for this dataset and every frame")
 

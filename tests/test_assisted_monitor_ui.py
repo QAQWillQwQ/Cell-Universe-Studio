@@ -233,6 +233,17 @@ class AssistedMonitorTests(unittest.TestCase):
             viewer.assert_not_called()
         self.assertEqual(self.monitor._pending_preview,(str(saved),8))
 
+    def test_detached_sync_receives_updates_while_monitor_page_is_hidden(self):
+        saved = self.root / 'accepted.csv'
+        saved.write_text('file,name,x,y,z\n')
+        self.assertFalse(self.monitor.isVisible())
+        with patch.object(self.monitor.live_views, 'sync_is_open', return_value=True), \
+             patch.object(self.monitor.live_views, 'set_snapshot') as snapshot:
+            self.monitor._queue_assisted_preview(str(saved), 8)
+            self.app.processEvents()
+            snapshot.assert_called_once_with(str(saved), str(self.monitor._real_dir()), 8, None)
+        self.assertIsNone(self.monitor._pending_preview)
+
     def test_calibrated_csv_uses_raw_slice_center_and_red_suspect(self):
         (self.root / 't008.tif').touch()
         source = self.root / 'cells.csv'

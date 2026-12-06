@@ -58,25 +58,17 @@ class MonitorWorkspaceTests(unittest.TestCase):
                     self.assertLessEqual(pos.x() + field.width(), viewport.width(), name)
         self.assertIsInstance(m.assisted_panel.monitor_switch, LiquidDisplayToggle)
 
-    def test_fullscreen_editor_controls_fit_separate_scroll_area(self):
-        m = self.monitor
-        m.live_views.open_sync()
-        with tempfile.TemporaryDirectory() as directory:
-            builder = m.live_views._create_builder(Path(directory) / 'settings.ini')
-            m.live_views.builder = builder
-            window = m.live_views._window
-            window.showNormal()
-            for width in (1000, 1680):
-                window.resize(width, 850)
-                self.app.processEvents()
-                viewport = window.findChild(QtWidgets.QScrollArea).viewport()
-                self.assertIs(builder.control_panel.parentWidget(), m.live_views._detail_controls)
-                self.assertFalse(m.controls_scroll.isAncestorOf(builder.control_panel))
-                for field in builder.control_panel.findChildren(QtWidgets.QPushButton):
-                    if field.isVisibleTo(builder.control_panel):
-                        point = field.mapTo(viewport, QtCore.QPoint())
-                        self.assertGreaterEqual(point.x(), 0, field.text())
-                        self.assertLessEqual(point.x() + field.width(), viewport.width(), field.text())
+    def test_sync_window_uses_full_content_area_while_waiting(self):
+        views = self.monitor.live_views
+        views.open_sync()
+        window = views._window
+        window.showNormal()
+        for width in (1000, 1680):
+            window.resize(width, 850)
+            self.app.processEvents()
+            self.assertEqual(views._detail_slot.geometry(), window.rect())
+            self.assertIsNone(window.findChild(QtWidgets.QScrollArea))
+            self.assertIsNone(window.findChild(QtWidgets.QPushButton))
 
     def test_frame_navigation_stays_visible_and_skips_missing_results(self):
         m = self.monitor

@@ -78,6 +78,11 @@ class Editor:
 
 
 class CsvOpenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PyQt5 import QtWidgets
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=os.environ.get("CELL_GENESIS_TEST_ROOT"))
         self.addCleanup(self.temp.cleanup)
@@ -311,6 +316,143 @@ class CsvOpenTests(unittest.TestCase):
         finally:
             release.set()
             dialog.deleteLater()
+
+    def test_studio_keeps_distinct_dataset_tabs_and_restores_the_same_viewer(self):
+        import numpy as np
+        import tifffile
+        from PyQt5 import QtCore, QtWidgets
+        from test_synced_workspace_parity import ModelViewer
+        from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
+        from celluniverse_napari_app.editor.csv_open import open_csv_with_error_dialog
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        folders = [self.images(f"Pos{pos}/SPIMA", frames=(1, 2, 3)) for pos in (1, 2)]
+        for value, folder in enumerate(folders, start=1):
+            for image in folder.glob("*.tif"):
+                tifffile.imwrite(image, np.full((8, 12, 14), value, np.uint16), photometric="minisblack")
+        annotation = self.source(image_folder=folders[1], z="4")
+        with patch.dict(os.environ, {"CELL_GENESIS_RECOVERY_DIR": str(self.root / "recovery")}), \
+                patch("napari.Viewer", ModelViewer):
+            window = CellUniverseLocalApp()
+            try:
+                one = window.open_page("initializer")
+                self.assertFalse(window.initializer_tabs.entries)
+                with patch("celluniverse_napari_app.editor.initial_state_tool.choose_directory",
+                           return_value=str(folders[0])):
+                    one.choose_tiff_folder()
+                self.assertEqual(one.volume_source_path, folders[0])
+                one.set_sequence_index(2)
+                first_key = window._active_initializer_id
+                first_viewer = one.napari_viewer
+                first_viewer.camera.zoom = 2.5
+                self.assertTrue(open_csv_with_error_dialog(one, annotation, progress=lambda _: None))
+                two = window._existing_initializer()
+                self.assertIsNot(one, two)
+                self.assertNotEqual(one._workspace_id, two._workspace_id)
+                self.assertIsNot(first_viewer, two.napari_viewer)
+                self.assertEqual(two._gallery_result_source, annotation)
+                self.assertEqual([cell.name for cell in two.cells], ["cell2"])
+                self.assertEqual([title for _, title, _ in window.initializer_tabs.entries], ["Pos1", "Pos2"])
+                second_key = window._active_initializer_id
+                two.cells[0].name = "unsaved edit"
+                two._mark_initializer_dirty()
+                self.assertTrue(two._open_recent_tiff_loaded({"kind": "folder", "path": str(folders[0]), "index": 0}))
+                self.assertIs(window.pages.currentWidget(), one)
+                self.assertIs(one.napari_viewer, first_viewer)
+                self.assertEqual(one.current_volume_index, 2)
+                self.assertEqual(first_viewer.camera.zoom, 2.5)
+                blank = window._new_initializer_tab()
+                blank._open_recent_tiff_loaded({"kind": "csv", "path": str(annotation)}, progress=lambda _: None)
+                self.assertEqual(window._active_initializer_id, second_key)
+                self.assertEqual(two.cells[0].name, "unsaved edit")
+                self.assertTrue(two._has_unsaved_initializer_changes())
+                self.assertIs(window._new_initializer_tab(), blank)
+                self.assertTrue(window._close_initializer_tab(window._active_initializer_id))
+                two.edit_synced_review_frame(two.current_volume_index)
+                self.assertEqual(window._active_initializer_id, second_key)
+                tree = two.open_lineage_tree()
+                self.assertTrue(tree.isVisible())
+                with patch.object(two, "prepare_for_application_close", return_value=False):
+                    self.assertFalse(window._close_initializer_tab(second_key))
+                    self.assertFalse(window.close())
+                    self.assertFalse(one._close_approved)
+                two._close_approved = True
+                self.assertTrue(window._close_initializer_tab(second_key))
+                self.assertFalse(tree.isVisible())
+                self.assertIsNone(two.napari_viewer)
+                self.assertIs(one.napari_viewer, first_viewer)
+                self.assertEqual(window._active_initializer_id, first_key)
+                self.assertTrue(window._close_initializer_tab(first_key))
+                self.assertFalse(window.initializer_tabs.entries)
+                self.assertFalse(window._existing_initializer().volume_paths)
+                self.assertNotIn(window._active_initializer_id, (first_key, second_key))
+            finally:
+                for editor in window._initializer_editors.values():
+                    editor._close_approved = True
+                window.close()
+                window.deleteLater()
+                app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+    def test_kept_tab_draft_survives_new_edits_and_deferred_recovery_after_restart(self):
+        import numpy as np
+        import tifffile
+        from PyQt5 import QtCore, QtWidgets
+        from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
+        from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, ManualCell
+
+        image = self.root / "t001.tif"
+        tifffile.imwrite(image, np.ones((8, 12, 14), np.uint8), photometric="minisblack")
+
+        def write_edit(editor, name):
+            self.assertTrue(editor._load_tiff_with_error_dialog(image))
+            editor.cells = [ManualCell(name, 1, "mature", 4, 5, 3)]
+            editor._mark_initializer_dirty(immediate=True)
+            draft = editor._initializer_recovery_path()
+            self.assertEqual(json.loads(draft.read_text())["cells"][0]["name"], name)
+            return draft
+
+        def click(text):
+            def choose(box):
+                next(button for button in box.buttons() if button.text() == text).click()
+            return patch.object(QtWidgets.QMessageBox, "exec_", choose)
+
+        with patch.dict(os.environ, {"CELL_GENESIS_RECOVERY_DIR": str(self.root / "drafts")}), \
+                patch.object(InitialStateBuilder, "open_napari_adjuster"):
+            window = CellUniverseLocalApp()
+            window.show()
+            first = window.open_page("initializer")
+            self.app.processEvents()
+            old = write_edit(first, "before closing tab")
+            with patch.object(QtWidgets.QMessageBox, "exec_") as prompt:
+                first._offer_initializer_recovery()
+                prompt.assert_not_called()
+            with click("Quit and Keep Recovery Copy"):
+                self.assertTrue(window._close_initializer_tab(window._active_initializer_id))
+            kept = old.read_bytes()
+            second = write_edit(window._existing_initializer(), "after closing tab")
+            self.assertNotEqual(old, second)
+            self.assertEqual(old.read_bytes(), kept)
+            with click("Quit and Keep Recovery Copy"):
+                self.assertTrue(window.close())
+            window.deleteLater()
+            self.app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+            second_kept = second.read_bytes()
+
+            restarted = CellUniverseLocalApp()
+            try:
+                restarted.show()
+                editor = restarted.open_page("initializer")
+                self.assertEqual(editor._initializer_recovery_path(), old)
+                with click("Not now"):
+                    editor._offer_initializer_recovery()
+                third = write_edit(editor, "after restarting")
+                self.assertNotIn(third, (old, second))
+                self.assertEqual(old.read_bytes(), kept)
+                self.assertEqual(second.read_bytes(), second_kept)
+            finally:
+                restarted._existing_initializer()._close_approved = True
+                restarted.close()
+                restarted.deleteLater()
+                self.app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
     def test_actual_editor_loads_tiff_pixels_and_visible_gt_from_csv(self):
         import numpy as np

@@ -95,6 +95,31 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.assertLessEqual(combo.height(), 30)
         self.assertEqual(combo.sizePolicy().horizontalPolicy(), QtWidgets.QSizePolicy.Fixed)
 
+    def test_initializer_group_stays_reachable_at_each_toolbar_width(self) -> None:
+        window = self.window
+        entries = [(str(i), f"Pos{i}", f"/datasets/Pos{i}") for i in range(12)]
+        window.set_initializer_tabs(entries, "3")
+        strip = window.initializer_tabs
+        for width in (1680, 1024, 590, 406):
+            window.resize(width, 700)
+            self.app.processEvents()
+            self.assertTrue(strip.isVisible(), width)
+            controls = [*window.nav_buttons.values(), window.theme_combo, window.visual_style_combo]
+            controls.append(strip.overflow if strip.overflow.isVisible() else strip.add_button)
+            for control in controls:
+                center = control.mapTo(self.toolbar, control.rect().center())
+                self.assertIs(self.toolbar.childAt(center), control, (width, control.objectName()))
+        window.nav_buttons["initializer"].click()
+        self.assertTrue(strip.isHidden())
+        self.assertEqual(window.pages.currentIndex(), window.page_keys["initializer"])
+        window.nav_buttons["home"].click()
+        window.nav_buttons["initializer"].click()
+        self.assertTrue(strip.isVisible())
+        self.assertEqual(window.pages.currentIndex(), window.page_keys["initializer"])
+        window.set_initializer_tabs([], None)
+        window.nav_buttons["initializer"].click()
+        self.assertTrue(strip.isHidden())
+
     def test_toolbar_groups_do_not_overlap_at_1024_pixels(self) -> None:
         navigation_right = self.navigation_area.mapTo(
             self.toolbar, self.navigation_area.rect().topRight()
