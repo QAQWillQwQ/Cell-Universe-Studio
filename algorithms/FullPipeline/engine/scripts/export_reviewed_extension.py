@@ -16,6 +16,38 @@ def reviewed_family_color(ancestor, generated):
         raise ValueError('Invalid reviewed family color: ' + repr(color))
     return color
 
+def export_tiff_folder(manifest, dataset):
+    manifest_name = manifest.get('datasetName') or manifest.get('dataset')
+    if manifest_name and manifest_name != dataset:
+        raise ValueError(f'Manifest dataset {manifest_name!r} differs from export dataset {dataset!r}')
+    folders = set()
+    for item in manifest['frames']:
+        image = item.get('image_path')
+        if not image:
+            raise ValueError(f'Missing TIFF path for frame {item.get("frame")}')
+        folders.add(Path(image).parent.resolve())
+    if len(folders) != 1:
+        raise ValueError('The prediction manifest must identify one TIFF folder for all frames')
+    folder, = folders
+    if manifest.get('input_directory') and Path(manifest['input_directory']).resolve() != folder:
+        raise ValueError('The manifest input directory differs from its frame TIFF paths')
+    return folder
+
+
+def bind_export_rows(rows, dataset, folder):
+    for row in rows:
+        name = row.get('datasetName')
+        if name and name != dataset:
+            raise ValueError(f'CSV dataset {name!r} differs from export dataset {dataset!r}')
+        location = row.get('datasetTiffFolder')
+        if location and Path(location).expanduser().resolve() != folder:
+            raise ValueError(f'CSV TIFF folder {location!r} differs from manifest folder {str(folder)!r}')
+        if not name:
+            row['datasetName'] = dataset
+        if not location:
+            row['datasetTiffFolder'] = str(folder)
+
+
 def export_reviewed_extension(source,manifest,boundary,gt,target,*,dataset,studio_source=INSTALLED_SOURCE,volume_audit=None):
     source,manifest,boundary,gt,target=map(Path,(source,manifest,boundary,gt,target))
     studio_source=Path(studio_source)
@@ -27,16 +59,23 @@ def export_reviewed_extension(source,manifest,boundary,gt,target,*,dataset,studi
     end=frames[-1]
     tmp=target.parent/(target.stem+'_prediction_only.csv')
     if seed['source_csv_sha256']!=sha(gt):raise ValueError('Reviewed prefix changed since initialization')
+    raw = export_tiff_folder(read_json(manifest), dataset)
+    with gt.open(encoding='utf-8-sig',newline='') as f:
+        r=csv.DictReader(f);fields=list(r.fieldnames);prefix=[row for row in r if frame_of(row)<=anchor]
+    bind_export_rows(prefix, dataset, raw)
     if not tmp.exists():export(source,manifest,gt,tmp,dataset=dataset,studio_source=studio_source,volume_audit=volume_audit)
-    elif read_json(tmp.with_suffix('.review.json'))['source_sha256']!=sha(source):raise ValueError('Old export mismatch')
+    else:
+        receipt = read_json(tmp.with_suffix('.review.json'))
+        if (receipt.get('source_sha256') != sha(source) or receipt.get('manifest_sha256') != sha(manifest)
+                or receipt.get('csv_sha256') != sha(tmp)):
+            raise ValueError('Existing prediction CSV does not match its source, TIFF manifest or checksum')
     from final_volume_review import load_volume_review_links
     _, volume_summary = load_volume_review_links(volume_audit, source, manifest)
     if read_json(tmp.with_suffix('.review.json')).get('final_volume_audit') != volume_summary:
         raise ValueError('Existing prediction export has a different final volume audit')
-    with gt.open(encoding='utf-8-sig',newline='') as f:
-        r=csv.DictReader(f);fields=list(r.fieldnames);prefix=[row for row in r if frame_of(row)<=anchor]
     with tmp.open(encoding='utf-8-sig',newline='') as f:
         r=csv.DictReader(f);fields+= [k for k in r.fieldnames if k not in fields];pred=list(r)
+    bind_export_rows(pred, dataset, raw)
     pre=dataset.lower()+'_prediction_';name_map={pre+cid:entry['row'].get('nodeId') or entry['identity'] for cid,entry in identities.items()}
     original={name_map[pre+cid]:entry['row'] for cid,entry in identities.items()}
     occupied={r.get('nodeId') or r['name'] for r in prefix}
@@ -78,6 +117,7 @@ def export_reviewed_extension(source,manifest,boundary,gt,target,*,dataset,studi
         ev=json.loads(row['autoLineageEvidence']);ev.update(reviewed_boundary=anchor,csv_identity=row['nodeId'])
         row['autoLineageEvidence']=json.dumps(ev,separators=(',',':'))
         future.append(row)
+    fields = list(dict.fromkeys([*fields, 'datasetName', 'datasetTiffFolder']))
     target.parent.mkdir(parents=True,exist_ok=True)
     if target.exists():raise FileExistsError(target)
     with target.open('x',encoding='utf-8-sig',newline='') as f:
@@ -89,7 +129,6 @@ def export_reviewed_extension(source,manifest,boundary,gt,target,*,dataset,studi
     from celluniverse_napari_app.tracking.auto_lineage_io import load_selection
     from celluniverse_napari_app.annotations.annotation_metadata import annotation_color
     from evaluate_hayes_demo import read_gt
-    image_records=read_json(manifest)['frames'];raw=Path(image_records[0]['image_path']).parent
     volumes=[raw/f'SPIMA_t{f:03d}.tif' for f in range(1,end+1)]
     voxel=[float(prefix[0]['voxel_size_'+a]) for a in 'xyz'];scale=voxel[2]/voxel[0]
     loaded=load_selection([target],volumes,scale,tuple(voxel[::-1]),dataset_name=dataset)

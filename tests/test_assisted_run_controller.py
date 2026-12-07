@@ -20,6 +20,7 @@ class AssistedControllerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.controller = module.AssistedRunController()
+        self.controller.settings = QtCore.QSettings(str(self.root / "settings.ini"), QtCore.QSettings.IniFormat)
         self.controller.session_dir = self.root
         self.controller._engine = self.root
         self.events = []
@@ -142,13 +143,14 @@ class AssistedControllerTests(unittest.TestCase):
     def test_missing_volume_cannot_create_a_system_disk_run(self):
         with patch.object(module.Path, "is_mount", return_value=False):
             with self.assertRaisesRegex(OSError, "not mounted"):
-                module._require_external(self.root)
+                module._require_external(Path('/Volumes/Unplugged/custom/session'))
+            module._require_external(self.root / "my custom run folder")
 
     def test_standalone_session_uses_its_selected_volume(self):
         session = self.root / 'runs with spaces' / 'session'
         with patch.object(module.sys, 'frozen', True, create=True), \
              patch.object(module.os, 'environ', {'CELL_GENESIS_OUTPUT_DIR': str(self.root)}):
-            self.assertEqual(Path(module.default_output_root()), self.root / 'Runs')
+            self.assertEqual(Path(module.default_output_root(self.controller.settings)), self.root / 'Runs')
             module._require_external(session)
             with self.assertRaisesRegex(ValueError, 'application bundle'):
                 module._require_external(self.root / 'Studio.app/Contents/run')

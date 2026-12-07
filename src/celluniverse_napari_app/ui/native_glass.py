@@ -277,7 +277,8 @@ class _NativeGlassLifetime(QtCore.QObject):
         kind = event.type()
         surface_destroyed = (
             kind == QtCore.QEvent.PlatformSurface
-            and event.surfaceEventType() == QtGui.QPlatformSurfaceEvent.SurfaceAboutToBeDestroyed
+            and (not isinstance(event, QtGui.QPlatformSurfaceEvent)
+                 or event.surfaceEventType() == QtGui.QPlatformSurfaceEvent.SurfaceAboutToBeDestroyed)
         )
         if kind == QtCore.QEvent.ParentAboutToChange or surface_destroyed:
             self.detach()

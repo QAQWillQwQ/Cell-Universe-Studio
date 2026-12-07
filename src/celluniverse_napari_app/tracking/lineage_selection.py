@@ -36,6 +36,8 @@ class CsvSelection:
     acquisition_hints: tuple[str, ...] = ()
     anchor_confirmation_required: bool = False
     trusted_prefix_confirmed: bool = False
+    tiff_folder: Path | None = None
+    review_source_csv: str | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,7 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
     frame_sources, by_source, evidence, images, names = {}, {}, set(), set(), set()
     protected, calibration, hints, declared_names = set(), [], set(), set()
     hashes, lineage_spans, unreviewed_all = {}, [], set()
+    dataset_folders, review_sources = set(), set()
     for source in selected:
         if source.suffix.casefold() != ".csv" or not source.is_file():
             raise ValueError(f"GT selection must be an existing CSV: {source}")
@@ -77,7 +80,17 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
         headers = reader.fieldnames or ()
         if not headers or len(set(headers)) != len(headers):
             raise ValueError(f"Empty CSV or duplicate headers: {source.name}")
-        evidence.update(_evidence(source))
+        from ..algorithms.detection_csv import verified_detection_csv
+        detector = verified_detection_csv(source, headers, csv_digest=hashes[source])
+        if detector:
+            from ..editor.frame_information import frame_dataset_name
+            raw = detector.raw
+            label = frame_dataset_name(None, raw)
+            declared_names.add(raw.parent.parent.name if label.isdecimal() else label)
+            dataset_folders.add(raw.parent)
+            evidence.update(_evidence(raw))
+            images.add(raw)
+        source_declared = set()
         source_frames, linked_frames, unreviewed_frames, track_metadata = set(), set(), set(), {}
         has_relationship_metadata = False
         image_frames = {}
@@ -105,6 +118,12 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
                 frame = int(number)
                 if frame_from_image is not None and frame_from_image != frame:
                     raise ValueError(f"File and frame disagree in {source.name}, row {index + 2}")
+            if detector:
+                raw_frame = infer_tiff_frame_number(detector.raw)
+                if ((image and Path(image).name != detector.raw.name) or
+                        (frame is not None and raw_frame is not None and frame != raw_frame)):
+                    raise ValueError(f"Detector row {index + 2} disagrees with the TIFF recorded by its receipt.")
+                frame = raw_frame if frame is None else frame
             if frame is None:
                 # A leading frame token is unambiguous; dates and cell counts
                 # elsewhere in a filename must never become frame numbers.
@@ -113,7 +132,13 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
             if frame is None:
                 raise ValueError(f"No frame number in {source.name}, row {index + 2}; add a frame or TIFF filename column")
             source_frames.add(frame)
-            for key in ("dataset", "datasetname", "datasetid", "acquisitionid"):
+            review_sources.add(values.get("reviewsourcecsv", ""))
+            if values.get("datasettifffolder"):
+                dataset_folders.add(Path(values["datasettifffolder"]))
+            dataset_keys = ("datasetname",) if values.get("datasetname") else ("dataset", "datasetid", "acquisitionid")
+            for key in dataset_keys:
+                if values.get(key):
+                    source_declared.add(values[key])
                 if values.get(key) and values[key] not in declared_names:
                     declared_names.add(values[key])
                     evidence.add("declared:" + _key(values[key]))
@@ -146,6 +171,21 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
                 pass
         if not source_frames:
             raise ValueError(f"Empty CSV or duplicate headers: {source.name}")
+        if not source_declared and detector is None:
+            from ..runtime.csv_dataset import run_dataset_binding
+            binding = run_dataset_binding(source)
+            if binding:
+                dataset, folder = binding
+                declared_names.add(dataset)
+                evidence.update(_evidence(dataset))
+                evidence.add("declared:" + _key(dataset))
+                dataset_folders.add(folder)
+            else:
+                evidence.update(_evidence(source))
+        if len({value.casefold() for value in declared_names}) > 1:
+            raise ValueError("The selected cell records declare different dataset identities.")
+        if len(dataset_folders) > 1:
+            raise ValueError("Selected CSVs reference more than one TIFF acquisition.")
         _check_identities(evidence)
         overlap = source_frames.intersection(frame_sources)
         if overlap:
@@ -201,10 +241,10 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
     elif later_links and not gaps and for_generation:
         raise ValueError("Existing lineage appears after unlinked frames. Select a continuous trusted prefix, followed by unlinked GT frames.")
     position = next((item.split(":")[1] for item in evidence if item.startswith("position:")), "")
-    if position:
-        label = "Pos" + position
-    elif declared_names:
+    if declared_names:
         label = sorted(declared_names)[0]
+    elif position:
+        label = "Pos" + position
     else:
         reference = next((item.split(":", 1)[1] for item in sorted(evidence) if item.startswith("reference:")), "")
         provider = next((item.split(":", 1)[1] for item in sorted(evidence) if item.startswith("provider:")), "")
@@ -219,7 +259,8 @@ def inspect_csv_selection(paths, *, trusted_through_frame: int | None = None,
     ordered = tuple(sorted(selected, key=lambda path: (by_source[path][0], path.name)))
     return CsvSelection(ordered, frames, gaps, anchor, label, by_source, tuple(sorted(evidence)),
                         tuple(sorted(names)), tuple(sorted(images)), hashes, scale, tuple(warnings), tuple(sorted(hints)),
-                        confirm_anchor, confirmed)
+                        confirm_anchor, confirmed, next(iter(dataset_folders), None),
+                        (review_sources.pop() or None) if len(review_sources) == 1 else None)
 
 
 def assert_selection_unchanged(selection: CsvSelection) -> None:
@@ -267,6 +308,19 @@ def resolve_tiffs(selection: CsvSelection, settings, known_editors=(), *, check_
         key = tuple(files)
         previous = candidates.get(key)
         candidates[key] = (source, title or source.name, associated or bool(previous and previous[2]))
+
+    # A Studio CSV records its acquisition directory. Older checkpoints carry
+    # the same binding in their enclosing run's original launch manifest.
+    bound = selection.tiff_folder
+    if bound is not None:
+        if bound.is_absolute() and bound.is_dir():
+            add(bound, selection.dataset_name, associated=True)
+            direct = _rank_tiff_matches(selection, candidates)
+            if direct:
+                return direct
+        # An unavailable or inconsistent explicit binding requires choosing
+        # the relocated folder. Same-named images on another drive can differ.
+        return ()
 
     # Existing absolute image references have the strongest identity evidence.
     folders = set()

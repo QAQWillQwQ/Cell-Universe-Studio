@@ -58,3 +58,19 @@ def test_surface_destruction_cancels_queued_native_work():
         bridge.CGSSynchronizeGlass.assert_not_called()
     finally:
         host.deleteLater()
+
+
+def test_surface_teardown_with_untyped_event_cancels_native_work():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    host = QtWidgets.QWidget()
+    bridge = SimpleNamespace(CGSRemoveGlass=Mock(), CGSSynchronizeGlass=Mock(return_value=1))
+    _track_native_host(host, bridge, 4096)
+    try:
+        tracker = host._native_glass_lifetime
+        tracker.eventFilter(host, QtCore.QEvent(QtCore.QEvent.Resize))
+        tracker.eventFilter(host, QtCore.QEvent(QtCore.QEvent.PlatformSurface))
+        app.processEvents()
+        bridge.CGSRemoveGlass.assert_called_once()
+        bridge.CGSSynchronizeGlass.assert_not_called()
+    finally:
+        host.deleteLater()

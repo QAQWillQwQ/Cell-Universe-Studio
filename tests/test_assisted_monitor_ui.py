@@ -53,6 +53,37 @@ class AssistedMonitorTests(unittest.TestCase):
         panel.monitor_switch.setChecked(True); panel._start()
         self.assertEqual(results[1]['mode'], 'assisted')
 
+    def test_output_folder_is_independent_for_each_run_and_defaults_can_change(self):
+        from celluniverse_napari_app.runtime.assisted_run_controller import default_output_root
+        settings_file = str(self.root / 'prefs.ini')
+        panel = self.monitor.assisted_panel
+        panel.settings = QtCore.QSettings(settings_file, QtCore.QSettings.IniFormat)
+        default = self.root / "default results"
+        panel.output_root.setText(str(default))
+        panel.default_output_button.click()
+        self.assertEqual(default_output_root(QtCore.QSettings(settings_file, QtCore.QSettings.IniFormat)), str(default))
+        one_off = self.root / 'Pos4 review 🧪'
+        panel.output_root.setText(str(one_off))
+        panel.dataset.setText('Pos4')
+        panel.input_dir.setText(str(self.root))
+        result = []
+        panel.start_requested.connect(result.append)
+        panel._start()
+        panel._start()
+        first, second = (Path(config['output_root']) for config in result)
+        self.assertEqual(first.parent, one_off)
+        self.assertEqual(second.parent, one_off)
+        self.assertNotEqual(first, second)
+        self.assertIn('Pos4', first.name)
+        panel.set_status(dict(state='preparing', session_dir=str(first)))
+        self.assertEqual(panel.next_output_folder(), str(default))
+        self.assertTrue(panel.default_output_button.isEnabled())
+        replacement = self.root / 'another default'
+        panel.output_root.setText(str(replacement))
+        panel.default_output_button.click()
+        self.assertEqual(default_output_root(QtCore.QSettings(settings_file, QtCore.QSettings.IniFormat)), str(replacement))
+        self.assertEqual(panel.next_output_folder(), str(replacement))
+
     def test_worker_alert_stays_modeless_and_one_ok_dismisses_it(self):
         self.monitor._show_alert({'message': 'Worker exited'})
         dialog = self.monitor._alert_box
@@ -66,10 +97,17 @@ class AssistedMonitorTests(unittest.TestCase):
         self.assertFalse(dialog.isVisible())
 
     def test_csv_drop_on_nested_sync_child_waits_for_run_and_uses_edited_settings(self):
-        import hashlib
-        from types import SimpleNamespace
-        source = self.root/'seed.csv'; source.write_text('saved prefix')
-        selection = SimpleNamespace(paths=(source,), source_hashes={source: hashlib.sha256(source.read_bytes()).hexdigest()})
+        import json
+        from celluniverse_napari_app.tracking.lineage_selection import inspect_csv_selection
+        previous = (self.root / 'previous').resolve()
+        previous.mkdir()
+        (previous / 'Run setup.json').write_text(json.dumps({'schema': 'cell_universe_assisted_v1'}))
+        checkpoint = previous / 'Accepted cell CSVs' / 'cells through frame 30.csv'
+        checkpoint.parent.mkdir()
+        checkpoint.write_text('file,x,y,z\nt030.tif,1,2,3\n')
+        source = (self.root / 'seed.csv').resolve()
+        source.write_text(f'file,x,y,z,reviewSourceCsv\nt030.tif,1,2,4,{checkpoint}\n')
+        selection = inspect_csv_selection([source], for_generation=False)
         config = dict(dataset='Pos0', start=30, end=149, input_dir=str(self.root),
                       output_root=str(self.root/'new'), reviewed_csv=str(source),
                       engine_yaml='/engine.yaml', mode='assisted')
@@ -96,6 +134,7 @@ class AssistedMonitorTests(unittest.TestCase):
             sent = self.monitor.assisted_controller.start.call_args.args[0]
             self.assertEqual(sent['end'], 120)
             self.assertEqual(sent['reviewed_csv_sha256'], selection.source_hashes[source])
+            self.assertEqual(sent['studio_start_origin'], dict(kind='manual_correction', parent_run=str(previous)))
             preview.assert_called_once_with(str(source), 30)
             self.assertEqual(self.monitor.assisted_panel.dataset.text(), 'Pos0')
             self.assertEqual(self.monitor.assisted_panel.end_frame.value(), 120)
@@ -252,7 +291,7 @@ class AssistedMonitorTests(unittest.TestCase):
             writer = csv.DictWriter(handle,fieldnames=fields); writer.writeheader()
             writer.writerow(dict(file='t008.tif',name='A',nodeId='identityA',manualLineageLinked='1',lineageRoot='identityA',x=11,y=12,z=16,displayZ=4,aRadius=5,bRadius=4,cRadius=8,displayCRadius=2,voxel_size_x=1,voxel_size_y=1,voxel_size_z=4,theta_x=0,theta_y=0,theta_z=0))
         self.monitor._assisted_csv = source
-        self.monitor.real_tif_dir.setText(str(self.root))
+        self.monitor.assisted_panel.input_dir.setText(str(self.root))
         self.monitor.z_scale_spin.setValue(4)
         self.monitor._suspect_ids = {'identityA'}
         data = self.monitor._assisted_visual_data(8)
@@ -284,6 +323,19 @@ class AssistedMonitorTests(unittest.TestCase):
         panel.set_status({'state':'completed','end':9})
         self.assertEqual(panel._state,'complete')
         self.assertEqual(panel.progress.value(),9)
+
+    def test_refreshing_review_issues_does_not_open_or_raise_sync(self):
+        panel = self.monitor.assisted_panel
+        issue = {'cell_ids': ['A'], 'reason': 'near tie'}
+        request = {'frame': 8, 'request_id': 'one', 'session_dir': str(self.root), 'issues': [issue]}
+        self.monitor._assisted_csv = self.root / 'accepted.csv'
+        with patch.object(self.monitor.live_views, 'focus_issue') as focus:
+            panel.set_request(request)
+            panel.set_request(dict(request, frame=9))
+            focus.assert_not_called()
+            self.assertFalse(self.monitor.live_views.sync_is_open())
+            panel.issues.itemClicked.emit(panel.issues.item(0))
+            focus.assert_called_once_with(issue)
 
     def test_background_preview_stat_retries_missing_csv_and_detects_replacement(self):
         import json
@@ -354,22 +406,26 @@ class AssistedMonitorTests(unittest.TestCase):
         results=[]; panel.resume_requested.connect(results.append); panel._resume()
         self.assertEqual(results,[''])
 
-    def test_return_to_run_tab_restores_completed_csv_not_stale_request(self):
+    def test_closing_watch_restores_completed_csv_not_stale_request(self):
         self.monitor.assisted_controller.request = {'request_id':'old','frame':8}
         self.monitor.assisted_panel.set_status({'state':'completed','end':10,'accepted_frame':10,'accepted_csv':'/accepted.csv','checked_preview':('/accepted.csv',(1,2,3,4))})
-        self.monitor._source_tab_changed(1)
+        self.monitor.output_dir.setText(str(self.root))
+        with patch.object(self.monitor, '_store_settings'):
+            self.assertTrue(self.monitor._open_watch())
         with patch.object(self.monitor, '_queue_assisted_preview') as preview, patch.object(self.monitor, '_assisted_review_required') as review:
-            self.monitor._source_tab_changed(0)
+            self.monitor.stop_monitoring()
             preview.assert_called_once_with('/accepted.csv',10,stamp=(1,2,3,4))
             review.assert_not_called()
 
-    def test_return_to_run_tab_restores_actual_pending_review(self):
+    def test_closing_watch_restores_actual_pending_review(self):
         request={'request_id':'current','frame':8}
         self.monitor.assisted_controller.request=request
         self.monitor.assisted_panel.set_status({'state':'needs_review','frame':8})
-        self.monitor._source_tab_changed(1)
+        self.monitor.output_dir.setText(str(self.root))
+        with patch.object(self.monitor, '_store_settings'):
+            self.assertTrue(self.monitor._open_watch())
         with patch.object(self.monitor, '_assisted_review_required') as review:
-            self.monitor._source_tab_changed(0)
+            self.monitor.stop_monitoring()
             review.assert_called_once_with(request)
 
     def test_disappeared_identity_remains_available_for_last_position_marker(self):

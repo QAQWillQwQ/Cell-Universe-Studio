@@ -240,6 +240,8 @@ def connection_selection(tracks, key, kids):
 
 class TreeView(QtWidgets.QGraphicsView):
     """Smooth wheel/pinch zoom; dragging never activates a lineage node."""
+    record_clicked = QtCore.pyqtSignal()
+
     def __init__(self, *args):
         super().__init__(*args)
         self.setTransformationAnchor(self.NoAnchor)
@@ -538,6 +540,7 @@ class TreeView(QtWidgets.QGraphicsView):
                 self.scene().clearSelection()
                 if item is not None and item.flags() & QtWidgets.QGraphicsItem.ItemIsSelectable:
                     item.setSelected(True)
+                    self.record_clicked.emit()
             self._press_pos = self._drag_pos = None
             self._pressed_record = None
             self._dragging = False
@@ -590,6 +593,11 @@ class LineageTreeWindow(QtWidgets.QDialog):
         title.setStyleSheet('font-size: 22px; font-weight: 700; background: transparent;')
         font = title.font(); font.setPointSize(22); font.setBold(True); title.setFont(font)
         toolbar.addWidget(title, 1)
+        if embedded:
+            self.monitor_button = QtWidgets.QPushButton("Monitor")
+            self.monitor_button.setToolTip("Return to Algorithm Monitor")
+            self.monitor_button.hide()
+            toolbar.addWidget(self.monitor_button)
         self.show_labels = QtWidgets.QCheckBox("Labels")
         self.show_labels.setToolTip("Show node IDs and frame numbers where space permits. Zoom in for more detail.")
         self.show_labels.setAccessibleName("Show lineage labels")
@@ -653,7 +661,13 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self._view_reset_timer.setSingleShot(True)
         self._view_reset_timer.timeout.connect(
             lambda: self.actual_size() if self.selected_record is not None else self.fit())
-        self.scene.selectionChanged.connect(self.activate_selected)
+        if embedded:
+            # Selection also changes as a live scene is rebuilt. Only a user's
+            # navigation gesture may open or raise the synchronized workspace.
+            self.scene.selectionChanged.connect(self.highlight_selection)
+            self.view.record_clicked.connect(self.activate_selected)
+        else:
+            self.scene.selectionChanged.connect(self.activate_selected)
         self.rebuild()
         from ..ui.window_dock import WindowDock
         self._window_dock = None if embedded else WindowDock(self, "GT Lineage Tree", "point.3.connected.trianglepath.dotted")
@@ -685,6 +699,8 @@ class LineageTreeWindow(QtWidgets.QDialog):
         if key in self.cards:
             self.scene.clearSelection()
             self.cards[key].setSelected(True)
+            if self._monitor_embedded:
+                self.activate_selected()
             self.view.centerOn(self.positions[key])
 
     def actual_size(self):
@@ -1025,6 +1041,10 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.actual_size()
         self.view.viewport().update()
         return True
+
+    @QtCore.pyqtSlot()
+    def highlight_selection(self):
+        self.activate_selected(navigate=False, store_owner=False)
 
     def activate_selected(self, navigate=True, *, store_owner=True):
         items = self.scene.selectedItems()

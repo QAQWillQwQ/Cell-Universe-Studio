@@ -1,4 +1,5 @@
 """Read compact engine telemetry; never scan TIFFs or perturbation logs."""
+from .run_layout import run_path
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -33,10 +34,10 @@ class AssistedTimingReader:
         root = Path(root)
         if root != self._root:
             self._root, self._cache = root, {}
-        index = self._read(root/'timing/index.json')
-        current = self._read(root/'timing/current.json')
-        warning = self._read(root/'timing/warning.json')
-        session = self._read(root/'session.json') or {}
+        index = self._read(run_path(root, 'timing') / 'index.json')
+        current = self._read(run_path(root, 'timing') / 'current.json')
+        warning = self._read(run_path(root, 'timing') / 'warning.json')
+        session = self._read(run_path(root, 'session.json')) or {}
         config = session.get('config', {})
         zero = bool(config.get('initial_accepted_csv')) and config.get('start') == config.get('end')
         available = index is not None or current is not None or zero

@@ -182,6 +182,7 @@ def load_selection(
     source_frames: dict[Path, tuple[int, ...]] = {}
     fields: list[str] = []
     evidence: set[str] = set()
+    declared_names: set[str] = set()
     for volume in volumes:
         evidence.update(_identity_evidence(volume))
     for source in selected:
@@ -206,12 +207,19 @@ def load_selection(
                    for group in folded_groups.values() if len(group) > 1):
                 raise ValueError(f"Conflicting equivalent CSV headers in {source.name}")
         fields.extend(f for f in source_fields if f not in fields)
-        evidence.update(_identity_evidence(source))
+        if not any(str(row.get("datasetName") or "").strip() for row in rows):
+            evidence.update(_identity_evidence(source))
         for index, row in enumerate(rows):
             _validate_row(row, source, index)
-            evidence.update("declared:" + _key(value) for key, value in row.items()
-                            if _key(key) in {"dataset", "datasetname", "datasetid", "acquisitionid"}
-                            and str(value or "").strip())
+            declared = str(row.get("datasetName") or "").strip()
+            if declared:
+                declared_names.add(declared)
+                evidence.add("declared:" + _key(declared))
+                evidence.update(_identity_evidence(Path(declared)))
+            else:
+                evidence.update("declared:" + _key(value) for key, value in row.items()
+                                if _key(key) in {"dataset", "datasetname", "datasetid", "acquisitionid"}
+                                and str(value or "").strip())
             file_columns = resolve_csv_columns(k for k, v in row.items() if str(v or "").strip())
             if "file" in file_columns:
                 evidence.update(_identity_evidence(Path(row[file_columns["file"]].replace("\\", "/"))))
@@ -251,7 +259,7 @@ def load_selection(
         source_frames[source] = tuple(sorted(imported_frames))
     frames = tuple(sorted(cells_by_frame))
     missing = tuple(frame for frame in range(frames[0], frames[-1] + 1) if frame not in cells_by_frame)
-    label = dataset_name.strip() or next((v.split(":", 1)[1] for v in sorted(evidence) if v.startswith("reference:")), "")
+    label = dataset_name.strip() or next(iter(sorted(declared_names)), "") or next((v.split(":", 1)[1] for v in sorted(evidence) if v.startswith("reference:")), "")
     if not label:
         label = volumes[0].parent.name or "Dataset"
     prepared = PreparedLineageInput(cells_by_frame, rows_by_frame, frame_indices, tuple(fields), frames, missing,
@@ -412,7 +420,7 @@ def export_proposal(prepared: PreparedLineageInput, proposal: Any, destination: 
             raise ValueError("Object annotation must refer to an explicitly marked source object")
         annotation_changes[frame, index] = change
     rows: list[dict[str, str]] = []
-    fields = list(dict.fromkeys((*prepared.fieldnames, *_LINEAGE_FIELDS, *_PROPOSAL_FIELDS, "cellLabels",
+    fields = list(dict.fromkeys((*prepared.fieldnames, *_LINEAGE_FIELDS, *_PROPOSAL_FIELDS, "cellLabels", "datasetName", "datasetTiffFolder",
                                 *(_OBJECT_LABEL_FIELDS if annotation_changes else ()))))
     for frame in prepared.frames:
         if len(cells[frame]) != len(prepared.cells_by_frame[frame]):
@@ -420,7 +428,8 @@ def export_proposal(prepared: PreparedLineageInput, proposal: Any, destination: 
         for index, (cell, original, source_row) in enumerate(zip(cells[frame], prepared.cells_by_frame[frame], prepared.rows_by_frame[frame])):
             if any(getattr(cell, key) != getattr(original, key) for key in _GEOMETRY_ATTRS):
                 raise ValueError(f"Proposal changed original geometry in frame {frame}, cell {index + 1}")
-            row = dict(source_row.values)
+            row = dict(source_row.values, datasetName=prepared.dataset_name,
+                       datasetTiffFolder=str(prepared.volume_paths[0].parent.resolve()))
             annotation = annotation_changes.get((frame, index))
             if annotation is not None:
                 before_labels = set(original.cell_labels)

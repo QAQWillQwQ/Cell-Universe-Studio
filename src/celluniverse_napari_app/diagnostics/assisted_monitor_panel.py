@@ -105,8 +105,6 @@ class AssistedRunPanel(QtWidgets.QWidget):
         form.addRow(mode_row)
         self.engine_yaml = self.path_field(form, 'Algorithm YAML', 'YAML files (*.yaml *.yml);;All files (*)')
         self.input_dir = self.path_field(form, 'TIFF folder', folder=True)
-        self.output_root = self.path_field(form, 'Run folder', folder=True)
-        self.output_root.setToolTip('Results, logs and restart records for this run.')
         self.dataset = QtWidgets.QLineEdit()
         self.dataset.setMinimumWidth(0)
         self.dataset.setPlaceholderText('Dataset name, e.g. Pos3')
@@ -123,6 +121,21 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.delivery_csv = self.path_field(form, 'Final CSV', 'CSV files (*.csv);;All files (*)', save=True)
         self.delivery_csv.setPlaceholderText('Optional: saved in run folder')
         layout.addWidget(self.setup)
+        destination_form = QtWidgets.QFormLayout()
+        destination_form.setContentsMargins(0, 0, 0, 0)
+        destination_form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapAllRows)
+        destination_form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
+        from ..runtime.assisted_run_controller import default_output_root
+        self.settings = getattr(parent, 'settings', None) or QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        self.default_output_button = QtWidgets.QPushButton('Set as default')
+        self.default_output_button.setToolTip('Use this output folder for future runs')
+        self.default_output_button.clicked.connect(self._save_default_output)
+        self.output_root = self.path_field(destination_form, 'Output folder for new runs', folder=True,
+                                           action=self.default_output_button)
+        self.output_root.setText(default_output_root(self.settings))
+        self.output_root.setPlaceholderText('Choose where to create each run folder')
+        layout.addLayout(destination_form)
+        self._used_output_folder = None
         row = QtWidgets.QHBoxLayout()
         self.start_button = BusyRunButton('Run')
         self.pause_button = self._button('Pause', QtWidgets.QStyle.SP_MediaPause, 'Pause safely after the current frame')
@@ -146,7 +159,9 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.review_notice.setWordWrap(True); review_layout.addWidget(self.review_notice)
         self.issues = QtWidgets.QListWidget(); self.issues.setWordWrap(True); self.issues.setMinimumHeight(95); self.issues.setMaximumHeight(190)
         self.issues.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.issues.currentItemChanged.connect(self._select_issue); review_layout.addWidget(self.issues)
+        self.issues.itemClicked.connect(self._select_issue)
+        self.issues.itemActivated.connect(self._select_issue)
+        review_layout.addWidget(self.issues)
         self.edit_button = self._button('Edit in 3D', QtWidgets.QStyle.SP_FileDialogDetailedView, 'Inspect and correct geometry and lineage')
         self.edit_button.clicked.connect(self.edit_requested); review_layout.addWidget(self.edit_button)
         correction_form = QtWidgets.QFormLayout()
@@ -165,7 +180,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
         button.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         return button
 
-    def path_field(self, form, title, file_filter='', *, folder=False, save=False):
+    def path_field(self, form, title, file_filter='', *, folder=False, save=False, action=None):
         widget = QtWidgets.QWidget(); widget.setMinimumWidth(0)
         row = QtWidgets.QHBoxLayout(widget); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(4)
         line = QtWidgets.QLineEdit(); line.setMinimumWidth(0)
@@ -182,14 +197,44 @@ class AssistedRunPanel(QtWidgets.QWidget):
                 selected = choose_open_file(self, title, 'assisted_monitor_file', line.text(), file_filter)
             if selected:
                 line.setText(str(selected))
-        button.clicked.connect(select); row.addWidget(line, 1); row.addWidget(button); form.addRow(title, widget)
+        button.clicked.connect(select)
+        row.addWidget(line, 1)
+        row.addWidget(button)
+        if action is not None:
+            row.addWidget(action)
+        form.addRow(title, widget)
         return line
+
+    def _save_default_output(self):
+        from ..runtime.assisted_run_controller import RUN_OUTPUT_SETTING, _require_external
+        parent = Path(self.output_root.text().strip()).expanduser()
+        try:
+            _require_external(parent / 'session')
+            if parent.exists() and not parent.is_dir():
+                raise ValueError('Choose a folder for run outputs.')
+            self.settings.setValue(RUN_OUTPUT_SETTING, str(parent))
+            self.settings.sync()
+            if self.settings.status() != QtCore.QSettings.NoError:
+                raise OSError('The output preference could not be saved.')
+        except (OSError, ValueError) as exc:
+            QtWidgets.QMessageBox.warning(self, 'Output folder', str(exc))
+            return
+        self.output_root.setText(str(parent))
+        QtWidgets.QToolTip.showText(self.default_output_button.mapToGlobal(
+            self.default_output_button.rect().bottomLeft()), 'Default output folder saved', self.default_output_button)
+
+    def next_output_folder(self):
+        from ..runtime.assisted_run_controller import default_output_root
+        current = self.output_root.text().strip()
+        if current == self._used_output_folder:
+            return default_output_root(self.settings)
+        return current
 
     def _start(self):
         if self.end_frame.value() < self.start_frame.value():
             QtWidgets.QMessageBox.warning(self, 'Invalid frame range', 'The last frame must be at least the starting frame.')
             return
-        required = [('Algorithm YAML', self.engine_yaml), ('TIFF folder', self.input_dir), ('Run folder', self.output_root), ('Dataset name (e.g. Pos0)', self.dataset)]
+        required = [('Algorithm YAML', self.engine_yaml), ('TIFF folder', self.input_dir), ('Output folder', self.output_root), ('Dataset name (e.g. Pos0)', self.dataset)]
         missing = [title for title, field in required if not field.text().strip()]
         if missing:
             QtWidgets.QMessageBox.warning(self, 'Finish setup', 'Choose: ' + ', '.join(missing) + '.')
@@ -200,6 +245,8 @@ class AssistedRunPanel(QtWidgets.QWidget):
             value = getattr(self, key).text().strip()
             if value:
                 config[key] = value
+        from ..runtime.assisted_run_controller import session_path
+        config['output_root'] = str(session_path(config['output_root'], config['dataset']))
         self.start_requested.emit(config)
 
     def _attach(self):
@@ -224,7 +271,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
             return
         self.resume_requested.emit(path)
 
-    def _select_issue(self, current, previous):
+    def _select_issue(self, current):
         if current is not None:
             self.issue_selected.emit(current.data(QtCore.Qt.UserRole) or {})
 
@@ -312,7 +359,12 @@ class AssistedRunPanel(QtWidgets.QWidget):
         if state.get('session_dir'):
             path = str(state['session_dir'])
             if self._state == 'preparing':
-                self.output_root.setText(path)
+                parent = Path(path).parent
+                choice = self.output_root.text().strip()
+                self._used_output_folder = choice if Path(choice).expanduser().resolve() == parent.resolve() else str(parent)
+            if phase == 'complete' and self.output_root.text().strip() == self._used_output_folder:
+                self.output_root.setText(self.next_output_folder())
+                self._used_output_folder = None
             self.session_label.setText('Run folder: ' + Path(path).name)
             self.session_label.setToolTip(path)
 

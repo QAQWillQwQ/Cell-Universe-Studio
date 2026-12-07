@@ -96,11 +96,18 @@ def record_reconciled_calibration(source_csv: Path, output_csv: Path,
 
 
 def verified_reconciled_scale(output_csv: Path, source_csv: Path,
-                              source_scale: float, raw: Path) -> float:
+                              source_scale: float, raw: Path, *, relocated: bool = False) -> float:
     output = Path(output_csv).resolve()
     sidecar = output.parent / SIDECAR_NAME
     recorded = json.loads(sidecar.read_text(encoding="utf-8"))
     expected = _evidence(source_csv, output, source_scale, raw, output.parent / "summary.csv")
+    if relocated:
+        # Studio moves the complete run from temporary storage to Algorithm Outputs.
+        # All four file digests and the verified source-row subset still have to match.
+        for key in ("output_csv", "source_csv", "summary"):
+            if Path(recorded[key]).name != Path(expected[key]).name:
+                raise ValueError("FineShape evidence refers to different files")
+            recorded[key] = expected[key]
     if recorded != expected:
         raise ValueError("Reconciled CSV no longer matches its calibration receipt")
     return expected["output_z_scale"]

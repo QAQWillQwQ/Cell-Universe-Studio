@@ -121,6 +121,35 @@ class CsvOpenTests(unittest.TestCase):
         mime.setText(f'"{source}"\n{self.root / "absent.csv"}\n{self.root / "image.tif"}')
         self.assertEqual(csv_inputs_from_mime(mime), [source])
 
+    def test_embedded_dataset_survives_rename_and_selects_the_exact_acquisition(self):
+        folder = self.images("PAVAK_2026/Pos4/SPIMA")
+        other = self.images("PAVAK_2026/Pos4/Processed")
+        editor = Editor(Settings([DatasetRecord("other", "Pos4", str(other))]))
+        source = self.source("Pos3/moved.csv", datasetName="Pos4", datasetTiffFolder=str(folder),
+                             reviewSourceCsv="/runs/checkpoint.csv")
+        selection, matches = resolve_csv_dataset(editor, source)
+        self.assertEqual(selection.dataset_name, "Pos4")
+        self.assertEqual(selection.review_source_csv, "/runs/checkpoint.csv")
+        self.assertEqual([m.source_path for m in matches], [folder])
+        from celluniverse_napari_app.editor.initial_state_tool import result_cells_from_csv_for_sequence
+        with self.assertRaisesRegex(ValueError, "belongs to the TIFF acquisition"):
+            result_cells_from_csv_for_sequence(source, sorted(other.glob("*.tif")), 1)
+        folder.rename(folder.with_name("unplugged"))
+        self.assertEqual(resolve_csv_dataset(editor, source)[1], ())
+
+    def test_legacy_checkpoint_uses_run_setup_and_opens_latest_frame(self):
+        from celluniverse_napari_app.runtime.csv_dataset import managed_csv
+        folder = self.images("PAVAK_2026/Pos4/SPIMA")
+        source = self.source("session/accepted/f0003_0018_xyz.csv")
+        marker = source.parent.parent / "studio_session_input.json"
+        marker.write_text(json.dumps(dict(schema="cell_universe_assisted_v1", dataset="Pos4",
+                                          input_dir=str(folder))))
+        editor = Editor()
+        self.assertTrue(managed_csv(source))
+        self.assertTrue(open_csv_annotation(editor, source))
+        self.assertEqual(editor.volume_source_path, folder)
+        self.assertEqual(editor.current_volume_index, 2)
+
     def test_explicit_images_open_gt_and_first_annotated_frame(self):
         folder = self.images("Acquisition")
         source = self.source(image_folder=folder)
@@ -150,7 +179,8 @@ class CsvOpenTests(unittest.TestCase):
         self.assertEqual(recent_csv_entries(cancelled.settings), [])
         failed = Editor()
         failed.import_count = 0
-        self.assertFalse(open_csv_annotation(failed, source))
+        with self.assertRaisesRegex(ValueError, "could not display any annotation"):
+            open_csv_annotation(failed, source)
         self.assertEqual(recent_csv_entries(failed.settings), [])
 
     def test_ambiguous_acquisitions_require_a_choice_before_replacement(self):

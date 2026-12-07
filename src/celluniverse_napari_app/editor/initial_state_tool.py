@@ -3559,6 +3559,7 @@ def result_cells_from_csv_for_sequence(
 
 def prepare_gallery_result_csv(
     source: Path | str, volume_paths: list[Path], z_display_scale: float, *, allow_empty: bool = False,
+    _detector=None,
 ) -> tuple[list[tuple[int, ManualCell]], list[str], list[dict[str, str]]]:
     """Parse geometry and retain the exact source rows for editing in a single read."""
     path = Path(source).expanduser()
@@ -3593,7 +3594,11 @@ def prepare_gallery_result_csv(
                 "z_scaled_for_celluniverse are all understood.\n\nColumns "
                 f"found: {found}"
             )
-        if "file" not in columns and "frame" not in columns:
+        from ..algorithms.detection_csv import verified_detection_csv
+        detector = _detector or verified_detection_csv(path, fields)
+        if detector and detector.raw not in {Path(image).resolve() for image in volume_paths}:
+            raise ValueError(f"This detector CSV belongs to another TIFF: {detector.raw}")
+        if detector is None and "file" not in columns and "frame" not in columns:
             raise ValueError(
                 "This file needs either a file column naming each TIFF or a "
                 f"frame column numbering them.\n\nColumns found: {found}"
@@ -3605,6 +3610,8 @@ def prepare_gallery_result_csv(
         has_bbox = {"bbox_x_min", "bbox_x_max"} <= columns.keys()
 
         rows = list(reader)
+        from ..runtime.csv_dataset import check_loaded_acquisition
+        check_loaded_acquisition(path, rows, volume_paths)
         source_scales = tuple({value for item in rows if (value := _csv_saved_z_scale(item)) is not None})
         lineage_metadata = lineage_metadata_for_csv_rows(rows)
         for source_row, (row, lineage_data) in enumerate(zip(rows, lineage_metadata)):
@@ -3630,6 +3637,14 @@ def prepare_gallery_result_csv(
                 str(row.get(row_columns["file"], "")).strip() if "file" in row_columns else ""
             )
             file_value = file_value.replace("\\", "/")
+            if detector:
+                if file_value and Path(file_value).name != detector.raw.name:
+                    raise ValueError(f"Row {row_number} refers to a different TIFF than the detector receipt.")
+                if "frame" in row_columns:
+                    raw_frame = infer_tiff_frame_number(detector.raw)
+                    if raw_frame is not None and float(row[row_columns["frame"]]) != raw_frame:
+                        raise ValueError(f"Row {row_number} refers to a different frame than the detector receipt.")
+                file_value = detector.raw.name
             time_index = name_to_index.get(Path(file_value).name.casefold())
             if time_index is None and file_value:
                 frame_number = infer_tiff_frame_number(Path(file_value))
@@ -3709,8 +3724,12 @@ def prepare_gallery_result_csv(
                 and normalize_csv_field(minor_key) == "minorradius"
                 and row.get(minor_key) not in (None, "")
             )
-            row_scale = _csv_row_z_scale(row, scale, source_scales)
-            if "z_raw" in row_columns:
+            row_scale = detector.output_z_scale if detector else _csv_row_z_scale(row, scale, source_scales)
+            if detector and "z" in row_columns:
+                # Native detector centers are raw TIFF slices. Only its axes
+                # and angles use the final physical Z basis.
+                z = number("z")
+            elif "z_raw" in row_columns:
                 # displayZ is a raw slice index in our review CSV, even when
                 # z appears first in the header and contains the scaled value.
                 z = number("z_raw")
@@ -10950,7 +10969,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             try:
                 if hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode("utf-8")).hexdigest() != fingerprints[str(path)]:
                     return True
-                if self._csv_rows_as_written(saved_fields, saved_rows) != rows:
+                saved_bytes = self._serialize_csv_rows(saved_fields, saved_rows)
+                normalized_rows = list(csv.DictReader(io.StringIO(saved_bytes.decode("utf-8"), newline="")))
+                if normalized_rows != rows:
                     return True
             except (TypeError, ValueError):
                 return True
@@ -11006,7 +11027,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 # temporary copy is materialized; never recreate a renamed GT.
                 with tempfile.TemporaryDirectory(prefix="studio-gt-recovery-") as folder:
                     snapshot_path = Path(folder) / path.name
-                    self._atomic_write_csv_rows(snapshot_path, fields, rows)
+                    self._atomic_write_bytes(snapshot_path, self._serialize_csv_rows(fields, rows))
                     parsed = result_cells_from_csv_for_sequence(snapshot_path, self.volume_paths, self.z_display_scale(), allow_empty=allow_empty)
             else:
                 parsed, fields, rows = prepare_gallery_result_csv(
@@ -14287,6 +14308,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_busy_stage(3, import_message)
             self._last_auto_import_csv_path = csv_path
             imported = self._import_auto_detect_csv(csv_path)
+            from ..algorithms.detection_csv import write_editable_detection
+            try:
+                export_path = write_editable_detection(self, csv_path)
+                if export_path:
+                    self._append_auto_log(f"Editable detection CSV: {export_path}")
+                    completion_detail += f"\n\nEditable cells: {export_path.name}"
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self._append_auto_log(f"Could not save the separate editable detection CSV: {exc}")
+                completion_detail += f"\n\nCould not save the separate editable detection CSV: {exc}"
             self._update_busy_dialog(f"Prepared {imported} editable cells. Opening the 3D viewer...")
             if imported > 0:
                 render_started = time.perf_counter()
@@ -14398,61 +14428,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return verified_reconciled_scale(
                 path, Path(source_csv), source_scale, self._auto_detect_input_path,
             )
-        receipt = self._auto_ml_receipt or {}
-        expected_csv = receipt.get("output_csv")
-        if expected_csv and Path(expected_csv).resolve() == path.resolve():
-            expected_hash = receipt.get("output_csv_sha256")
-            if expected_hash and hashlib.sha256(path.read_bytes()).hexdigest() != expected_hash:
-                raise ValueError("Cell Lumen CSV no longer matches its run receipt")
-        if receipt.get("status") == "applied" and receipt.get("evidence_valid") and expected_csv and Path(expected_csv).resolve() == path.resolve():
-            expected_hash = receipt.get("output_csv_sha256")
-            if not expected_hash or hashlib.sha256(path.read_bytes()).hexdigest() != expected_hash:
-                raise ValueError("Cell Lumen CSV no longer matches its run receipt")
-            evidence = receipt.get("evidence_dir")
-            if evidence:
-                request = json.loads((Path(evidence) / "native_request.json").read_text())
-                if receipt.get("raw") and Path(request["raw"]).resolve() != Path(receipt["raw"]).resolve():
-                    raise ValueError("Cell Lumen calibration evidence belongs to another TIFF")
-                if request.get("checkpoint_sha256") != receipt.get("checkpoint_sha256"):
-                    raise ValueError("Cell Lumen calibration evidence belongs to another model")
-                scale = float(request["physical_z_scale"])
-                if math.isfinite(scale) and scale > 0:
-                    return scale
-                raise ValueError("Cell Lumen output calibration is invalid")
-        run_csv = self._auto_detect_csv
-        output = self._auto_process_output_text
-        if run_csv is not None and Path(run_csv).resolve() == path.resolve():
-            # These are emitted by the actual standalone run, after runtime
-            # profile resolution. A neural request on its own does not prove
-            # what a failed/abstained run ultimately wrote.
-            declared_outputs = re.findall(r"^CSV output: (.+)$", output, re.MULTILINE)
-            datasets = list(re.finditer(
-                r"^\[CellLumen Dataset\].*?\beffective_z_scaling=([0-9.eE+\-]+)",
-                output, re.MULTILINE,
-            ))
-            if declared_outputs and Path(declared_outputs[-1].strip()).resolve() == path.resolve() and datasets:
-                last_dataset = datasets[-1]
-                final_output = output[last_dataset.end():]
-                refined = re.findall(
-                    r"^\[CellLumen FinalImageShapeRefine\].*?\boutput_z_scale=([0-9.eE+\-]+)",
-                    final_output, re.MULTILINE,
-                )
-                if refined:
-                    scale = float(refined[-1])
-                    if math.isfinite(scale) and scale > 0:
-                        return scale
-                # No shape stage: the resolved config and actual detector
-                # dataset record together establish the baseline units. This
-                # covers unmodified brightness profiles without any ML.
-                enabled = re.findall(r"^finalImageShapeRefineEnabled:\s*([01])\s*$", output[:last_dataset.start()], re.MULTILINE)
-                if enabled and enabled[-1] == "0":
-                    scale = float(last_dataset.group(1))
-                    if math.isfinite(scale) and scale > 0:
-                        return scale
-        raise ValueError(
-            "Cell Lumen CSV has no verified output calibration. Keep its run receipt "
-            "or complete current-run log; the viewer calibration cannot determine inference units."
-        )
+        from ..algorithms.detection_csv import native_output_z_scale
+        output = self._auto_process_output_text if source_csv is not None and Path(source_csv).resolve() == path.resolve() else ""
+        return native_output_z_scale(path, self._auto_ml_receipt or {}, output)
 
     def _import_auto_detect_csv(self, path: Path) -> int:
         frame = self.frame_spin.value()
@@ -22712,8 +22690,43 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _format_gallery_csv_number(value: float) -> str:
         return f"{float(value):.9g}"
 
+    def _csv_dataset_metadata(self):
+        from .frame_information import frame_dataset_name
+        from ..runtime.csv_dataset import managed_csv
+
+        images = getattr(self, "volume_paths", ())
+        if not images:
+            return {}
+        image = Path(images[0])
+        name = frame_dataset_name(self, image)
+        if name == image.parent.name and name.isdecimal():
+            name = image.parent.parent.name
+        sources = getattr(self, "_gallery_csv_sources", {})
+        declared = {rows[0]["datasetName"] for _, rows in sources.values()
+                    if rows and rows[0].get("datasetName")}
+        if len(declared) == 1:
+            name = next(iter(declared))
+        metadata = {"datasetName": name, "datasetTiffFolder": str(image.parent.resolve())}
+        if len(sources) == 1:
+            source, (_fields, rows) = next(iter(sources.items()))
+            if managed_csv(source):
+                if not declared and not (rows and rows[0].get("datasetName")):
+                    from ..runtime.csv_dataset import run_dataset_binding
+                    binding = run_dataset_binding(source)
+                    if binding:
+                        metadata["datasetName"] = binding[0]
+                metadata["reviewSourceCsv"] = str(source.resolve())
+            elif rows and rows[0].get("reviewSourceCsv"):
+                metadata["reviewSourceCsv"] = rows[0]["reviewSourceCsv"]
+        return metadata
+
+    def _encode_csv_rows(self, fieldnames, rows):
+        metadata = self._csv_dataset_metadata()
+        fieldnames.extend(key for key in metadata if key not in fieldnames)
+        return self._serialize_csv_rows(fieldnames, (dict(row, **metadata) for row in rows))
+
     @staticmethod
-    def _encode_csv_rows(
+    def _serialize_csv_rows(
         fieldnames: list[str],
         rows: list[dict[str, str]],
     ) -> bytes:
@@ -22728,9 +22741,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         writer.writerows(rows)
         return buffer.getvalue().encode("utf-8")
 
-    @staticmethod
     def _csv_rows_as_written(
-        fieldnames: list[str], rows: list[dict[str, str]],
+        self, fieldnames: list[str], rows: list[dict[str, str]],
     ) -> list[dict[str, str]]:
         """Keep save baselines identical to a subsequent CSV read.
 
@@ -22738,22 +22750,24 @@ class InitialStateBuilder(QtWidgets.QWidget):
         has no such key. The writer also ignores extra keys and converts
         values to text. A sparse planned dict is not the saved CSV snapshot.
         """
-        encoded = InitialStateBuilder._encode_csv_rows(fieldnames, rows)
+        encoded = InitialStateBuilder._encode_csv_rows(self, fieldnames, rows)
         return list(csv.DictReader(io.StringIO(encoded.decode("utf-8"), newline="")))
 
-    @staticmethod
     def _atomic_write_csv_rows(
-        path: Path,
+        self, path: Path,
         fieldnames: list[str],
         rows: list[dict[str, str]],
     ) -> None:
         InitialStateBuilder._atomic_write_bytes(
-            path, InitialStateBuilder._encode_csv_rows(fieldnames, rows)
+            path, self._encode_csv_rows(fieldnames, rows)
         )
 
     @staticmethod
     def _atomic_write_bytes(path: Path, encoded: bytes) -> None:
         from ..annotations.ground_truth_library import is_reference_path
+        from ..runtime.csv_dataset import managed_csv
+        if managed_csv(path):
+            raise ValueError("This algorithm output is read only. Use Save New to keep your edits.")
         if is_reference_path(path) or any(part.casefold().endswith(".app") for part in Path(path).parts):
             raise ValueError("Built-in GT references cannot be overwritten. Use Save New and choose a writable folder outside the application. Your edits remain open.")
         save_file = QtCore.QSaveFile(str(path))
@@ -22794,8 +22808,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                                    relative_subdirectory=relative or None)
 
     def _gt_path_read_only(self, path):
+        from ..runtime.csv_dataset import managed_csv
         from ..annotations.ground_truth_library import is_reference_path
-        if any(part.casefold().endswith(".app") for part in Path(path).parts):
+        if managed_csv(path) or any(part.casefold().endswith(".app") for part in Path(path).parts):
             return True
         return is_reference_path(path) and not self._gt_library_writable()
 
@@ -22915,12 +22930,13 @@ class InitialStateBuilder(QtWidgets.QWidget):
         flags = getattr(self, '_gt_reference_flags', None)
         if flags is None:
             flags = self._gt_reference_flags = {}
+        from ..runtime.csv_dataset import managed_csv
         for path in candidates:
             if path not in flags:
-                flags[path] = is_reference_path(path) or any(part.casefold().endswith(".app") for part in path.parts)
+                immutable = managed_csv(path) or any(part.casefold().endswith(".app") for part in path.parts)
+                flags[path] = (immutable, is_reference_path(path))
         allowed = self._gt_library_writable()
-        return tuple(path for path in candidates if flags[path] and
-                     (not allowed or any(part.casefold().endswith(".app") for part in path.parts)))
+        return tuple(path for path in candidates if flags[path][0] or (flags[path][1] and not allowed))
 
     def _read_current_gallery_source(self) -> tuple[list[str], list[dict[str, str]]]:
         if len(self._gallery_csv_sources) > 1:
@@ -23234,7 +23250,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         indices, primary, merged = details
         from ..annotations.ground_truth_library import is_reference_path
         if self._gt_path_read_only(primary):
-            raise ValueError("Built-in GT references cannot be overwritten. Use Save New to save this connected group outside the application.")
+            raise ValueError("This source is read only. Use Save New to save this connected group.")
         owner_rows = {row for row, index in self._gallery_source_row_frame_index.items() if index in indices}
         owners = {self._gallery_row_sources[row][0] for row in owner_rows if row in self._gallery_row_sources}
         owners.update(source for source, index in getattr(self, "_empty_gt_source_frames", {}).items() if index in indices)
@@ -23359,7 +23375,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         from ..annotations.ground_truth_library import is_reference_path
         if any(self._gt_path_read_only(path) and (fields, [row for row, _cell in records]) != self._gallery_csv_sources[path]
                for path, (fields, records) in plans.items()):
-            raise ValueError("Built-in GT references cannot be overwritten. Use Save New. No source files were changed.")
+            raise ValueError("This source is read only. Use Save New.")
         if self._gt_sync_roots():
             writes = {path: self._encode_csv_rows(fields, [row for row, _cell in records])
                       for path, (fields, records) in plans.items()}
@@ -24119,12 +24135,12 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if protected:
             alternate.setEnabled(False)
             dialog.setInformativeText(
-                "This group includes a built-in reference GT CSV. The reference library is read only.\n\n"
-                "Save New writes your edited result to your selected writable folder and keeps the built-in reference unchanged.\n\n"
+                "This group includes a read only reference or algorithm output.\n\n"
+                "Use Save New to write your edits to a separate CSV.\n\n"
                 f"Suggested new file:\n{default}"
             )
         primary.setToolTip("Save a new CSV without changing the imported files")
-        alternate.setToolTip("Built-in references are read only; choose Save New" if protected else "Choose a folder and filename" if location else "Replace saved data in the imported CSV file(s)")
+        alternate.setToolTip("This source is read only. Choose Save New" if protected else "Choose a folder and filename" if location else "Replace saved data in the imported CSV file(s)")
         cancel.setToolTip("Keep editing without saving")
         for button, base, hover in ((primary, "#1765ba", "#247bda"),
                                     (alternate, "#7256a8" if location else "#a84816", "#8669bf" if location else "#c25c25"),
@@ -24181,7 +24197,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             frame_label = "_".join(map(str, numbers)) if len(numbers) <= 6 else f"{len(numbers)}_selected_frames"
             default = source.parent / f"f{frame_label}_{dataset}.csv"
         from ..annotations.ground_truth_library import is_reference_path
-        if is_reference_path(default):
+        if self._gt_path_read_only(source) or is_reference_path(default):
             default = Path(self.output_dir.text()).expanduser() / default.name
         stem, suffix = default.stem, 2
         while default.exists():
@@ -24378,6 +24394,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "finalized",
             "notes",
         ]
+        metadata = self._csv_dataset_metadata()
+        fieldnames.extend(metadata)
         writes_lineage = any(cell.manual_lineage_linked or cell.source_parent_id or cell.lineage_color_mode == "family" for cell in cells)
         if writes_lineage:
             fieldnames.extend(["nodeId", "parentId", "lineageRoot", "lineageRootId",
@@ -24388,7 +24406,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for cell in cells:
             writer.writerow(
                 {
-                    "file": next((p.name for i, p in enumerate(self.volume_paths) if _frame_number_from_path(p, i) == cell.frame), f"t{cell.frame:03d}.tif") if all_frames else f"t{frame:03d}.tif",
+                    **metadata,
+                    "file": next((p.name for i, p in enumerate(self.volume_paths) if _frame_number_from_path(p, i) == cell.frame), f"t{cell.frame:03d}.tif"),
                     "name": cell.name,
                     "cellType": cell.cell_type,
                     "z": f"{cell.z * z_scale:.6f}",
@@ -24449,6 +24468,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     @staticmethod
     def _commit_working_csv_bytes(initial_output, encoded):
+        from ..runtime.csv_dataset import managed_csv
+        if managed_csv(initial_output):
+            raise ValueError("This algorithm output is read only. Use Save New.")
         save_file = QtCore.QSaveFile(str(initial_output))
         try:
             if not save_file.open(QtCore.QIODevice.WriteOnly):

@@ -392,6 +392,14 @@ def finish_auto_detection_receipt(start: dict, output_csv: Path | None,
             result.update(status="failure", reason="Native process did not provide its output CSV")
         else:
             _verify_run(start, result, Path(output_csv), process_output)
+            if result.get("evidence_valid"):
+                from .detection_csv import native_output_z_scale
+                try:
+                    result["output_z_scale"] = native_output_z_scale(Path(output_csv), result, process_output)
+                except (ValueError, OSError, KeyError, TypeError):
+                    # Older backends do not always report the physical axes' units.
+                    # Their execution receipt stays valid without claiming a scale.
+                    pass
     except (OSError, ValueError, KeyError, TypeError) as exc:
         result.update(status="unverified", ml_used=False, evidence_valid=False, reason=str(exc))
         result["errors"].append(str(exc))

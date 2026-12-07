@@ -1,4 +1,5 @@
 """Bounded wall-time telemetry. Never reads perturbation JSONL or scores."""
+from assisted_run_layout import run_path
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -143,9 +144,9 @@ def frame_timing(location,dataset,frame,*,live=False,now=None):
 
 def update(root,location,dataset,frame,*,live=False):
     root=Path(root);value=frame_timing(location,dataset,frame,live=live)
-    write(root/'timing/current.json',dict(value,flow_groups=FLOW_GROUPS))
+    write(run_path(root, 'timing') / 'current.json',dict(value,flow_groups=FLOW_GROUPS))
     if value['completed']:
-        index=read(root/'timing/index.json') or dict(schema='assisted_timing_index_v1',frames=[],review_wait_seconds=0.)
+        index=read(run_path(root, 'timing') / 'index.json') or dict(schema='assisted_timing_index_v1',frames=[],review_wait_seconds=0.)
         # Historic entries omit repeated paths, prose and labels. At 150 frames
         # this remains around 100 KB, not an ever growing log copied to stdout.
         compact={k:value[k] for k in ('frame','completed','status','compute_seconds','timing_complete')}
@@ -153,14 +154,14 @@ def update(root,location,dataset,frame,*,live=False):
         index['frames']=[r for r in index['frames'] if r['frame']!=int(frame)]+[compact]
         index['frames'].sort(key=lambda r:r['frame'])
         index['flow_groups']=FLOW_GROUPS
-        write(root/'timing/index.json',index)
+        write(run_path(root, 'timing') / 'index.json',index)
     return value
 
 
 def safe_update(root,location,dataset,frame,*,live=False):
     try:
         result=update(root,location,dataset,frame,live=live)
-        problem=Path(root)/'timing/warning.json'
+        problem=run_path(root, 'timing') / 'warning.json'
         if problem.exists():problem.unlink()
         return result
     except (OSError,ValueError,TypeError,KeyError) as exc:
@@ -172,7 +173,7 @@ def safe_update(root,location,dataset,frame,*,live=False):
 
 def warn(root,exc):
     value=dict(message='Timing display unavailable: '+str(exc),updated_unix=time.time())
-    try:write(Path(root)/'timing/warning.json',value)
+    try:write(run_path(root, 'timing') / 'warning.json',value)
     except OSError:pass
 
 
@@ -183,9 +184,9 @@ def record_review(root,request,revision):
 
 def _record_review(root,request,revision):
     if revision.get('method')!='human':return
-    root=Path(root);index=read(root/'timing/index.json') or dict(schema='assisted_timing_index_v1',frames=[],review_wait_seconds=0.)
+    root=Path(root);index=read(run_path(root, 'timing') / 'index.json') or dict(schema='assisted_timing_index_v1',frames=[],review_wait_seconds=0.)
     ids=index.setdefault('review_request_ids',[])
     if request['request_id'] in ids:return
     ids.append(request['request_id'])
     index['review_wait_seconds']+=max(0.,float(revision['accepted_unix'])-float(request['created_unix'])) if request.get('created_unix') is not None else 0.
-    write(root/'timing/index.json',index)
+    write(run_path(root, 'timing') / 'index.json',index)

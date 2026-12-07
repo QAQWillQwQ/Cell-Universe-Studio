@@ -375,14 +375,90 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertEqual([p.editor.cells[0].name for p in sync.panes], ["C5", "C6"])
 
     def test_tree_record_opens_fullscreen_and_focuses_after_loading(self):
+        from PyQt5 import QtTest
         self.bridge.set_snapshot(self.csv, self.input, 2, self.request)
         self.wait_for(lambda: self.bridge.tree is not None)
+        self.bridge.open_lineage()
+        self.app.processEvents()
+        tree = self.bridge.tree
+        record = next(key for key in tree.cards if key[1:] == (1, 0))
+        tree.cards[record].setSelected(True)
         self.assertIsNone(self.bridge.sync)
+        self.assertFalse(self.bridge.sync_is_open())
+        tree.actual_size()
+        position = tree.view.mapFromScene(tree.positions[record])
         with patch.object(SynchronizedReviewWindow, "show_lineage_record", autospec=True) as focus:
-            self.bridge.lineage_source.show_lineage_record(1, 0)
+            QtTest.QTest.mouseClick(tree.view.viewport(), QtCore.Qt.LeftButton, pos=position)
             self.wait_for(lambda: focus.called)
             focus.assert_called_once_with(self.bridge.sync, 1, 0)
         self.assertTrue(self.bridge.sync_is_open())
+
+    def test_return_to_monitor_with_detached_lineage_and_new_frames(self):
+        self.host.open_page = Mock()
+        self.bridge.set_snapshot(self.csv, self.input, 2, self.request)
+        self.wait_for(lambda: self.bridge.tree is not None)
+        self.bridge.open_lineage()
+        self.bridge.open_sync()
+        self.wait_for(lambda: self.bridge.sync is not None)
+        tree = self.bridge.tree
+        self.assertTrue(tree.isVisible())
+        self.assertTrue(tree.monitor_button.isVisible())
+        self.assertFalse(tree.isFullScreen())
+        self.assertFalse(self.host.isVisible())
+        with patch.object(self.bridge, "has_unsaved_correction", return_value=True), \
+             patch.object(self.bridge, "_choose_snapshot_action", return_value="cancel"):
+            self.bridge.sync.return_button.click()
+            self.app.processEvents()
+        self.assertTrue(self.bridge.sync_is_open())
+        self.host.open_page.assert_not_called()
+        self.bridge.sync.return_button.click()
+        self.wait_for(lambda: self.host.isActiveWindow())
+        self.host.open_page.assert_called_once_with("monitor")
+        self.assertTrue(self.host.isVisible())
+        self.assertFalse(self.bridge.sync_is_open())
+        self.bridge.set_snapshot(self.csv, self.input, 3)
+        self.wait_for(lambda: self.bridge._frame == 3 and not self.bridge._tasks)
+        self.assertTrue(tree.isVisible())
+        self.assertIs(self.bridge.tree, tree)
+        self.assertIsNone(self.bridge.sync)
+        self.assertIsNone(self.bridge.builder)
+        self.assertFalse(self.bridge.sync_is_open())
+        self.assertTrue(self.host.isActiveWindow())
+        self.host.showMinimized()
+        tree.monitor_button.click()
+        self.wait_for(lambda: self.host.isActiveWindow() and not self.host.isMinimized())
+        self.assertTrue(tree.isVisible())
+
+    def test_clearing_session_during_tiff_read_ignores_result_and_allows_next_run(self):
+        from celluniverse_napari_app.core import io
+        entered, release = threading.Event(), threading.Event()
+        original = io.load_tif
+
+        def load_slowly(path):
+            entered.set()
+            release.wait(8)
+            return original(path)
+
+        self.bridge.set_snapshot(self.csv, self.input, 2)
+        self.wait_for(lambda: self.bridge.tree is not None)
+        self.bridge.open_lineage()
+        with patch.object(io, "load_tif", side_effect=load_slowly):
+            self.bridge.open_sync()
+            try:
+                self.wait_for(entered.is_set)
+                self.bridge.clear_session()
+                self.assertIsNone(self.bridge._latest)
+                self.assertIsNone(self.bridge.tree)
+                self.assertFalse(self.bridge._fullscreen)
+                self.assertFalse(self.bridge.sync_is_open())
+                self.assertFalse(self.bridge.lineage_source.volume_paths)
+                self.bridge.set_snapshot(self.csv, self.input, 1)
+            finally:
+                release.set()
+            self.wait_for(lambda: self.bridge._frame == 1 and not self.bridge._tasks)
+        self.assertIsInstance(self.bridge.tree, LineageTreeWindow)
+        self.assertIsNone(self.bridge.builder)
+        self.assertIsNone(self.bridge.sync)
 
     def test_collapsed_tree_defers_scene_until_expanded(self):
         loaded = []

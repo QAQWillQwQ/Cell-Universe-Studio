@@ -215,11 +215,21 @@ def run_streamed(command: list[str], label: str, cwd: Path) -> None:
         raise RuntimeError(f"{label} exited with code {return_code}")
 
 
-def convert_summary(summary: Path, output_csv: Path, frame: int, z_scale: float) -> int:
+def dataset_columns(input_tiff: Path | None) -> dict[str, str]:
+    if input_tiff is None:
+        return {}
+    folder = input_tiff.resolve().parent
+    name = folder.parent.name if folder.name.isdecimal() else folder.name
+    return {"datasetName": name, "datasetTiffFolder": str(folder)}
+
+
+def convert_summary(summary: Path, output_csv: Path, frame: int, z_scale: float,
+                    *, input_tiff: Path | None = None) -> int:
     if z_scale <= 0:
         raise ValueError("Z scale must be greater than zero.")
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     count = 0
+    metadata = dataset_columns(input_tiff)
     with summary.open(newline="", encoding="utf-8-sig") as source, output_csv.open(
         "w", newline="", encoding="utf-8"
     ) as target:
@@ -246,13 +256,15 @@ def convert_summary(summary: Path, output_csv: Path, frame: int, z_scale: float)
                 "majorRadius",
                 "bRadius",
                 "minorRadius",
+                *metadata,
             ),
         )
         writer.writeheader()
         for row in reader:
             writer.writerow(
                 {
-                    "file": f"t{frame:03d}.tif",
+                    **metadata,
+                    "file": input_tiff.name if input_tiff is not None else f"t{frame:03d}.tif",
                     "name": row["cell_name"],
                     "x": row["center_x"],
                     "y": row["center_y"],
@@ -273,6 +285,7 @@ def convert_initial_prior(
     output_csv: Path,
     frame: int,
     z_scale: float,
+    *, input_tiff: Path | None = None,
 ) -> int:
     """Convert the four cell t000 initialization prior into Studio CSV form."""
 
@@ -280,6 +293,7 @@ def convert_initial_prior(
         raise ValueError("Z scale must be greater than zero.")
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     count = 0
+    metadata = dataset_columns(input_tiff)
     with initial_prior.open(newline="", encoding="utf-8-sig") as source, output_csv.open(
         "w", newline="", encoding="utf-8"
     ) as target:
@@ -298,13 +312,15 @@ def convert_initial_prior(
                 "majorRadius",
                 "bRadius",
                 "minorRadius",
+                *metadata,
             ),
         )
         writer.writeheader()
         for row_index, row in enumerate(reader, start=1):
             writer.writerow(
                 {
-                    "file": f"t{frame:03d}.tif",
+                    **metadata,
+                    "file": input_tiff.name if input_tiff is not None else f"t{frame:03d}.tif",
                     "name": (row.get("name") or row.get("cellName") or f"initial_{row_index:03d}").strip(),
                     "x": row["x"],
                     "y": row["y"],
@@ -363,6 +379,7 @@ def main() -> int:
             args.output_csv,
             frame,
             args.z_scale,
+            input_tiff=args.input_tiff,
         )
         print(
             f"[FINAL] frame=0 final_centers={count} ground_truth_accessed=0 "
@@ -481,7 +498,7 @@ def main() -> int:
     )
     if not selected_summary.is_file():
         raise FileNotFoundError(f"Final biophysical output is missing: {selected_summary}")
-    count = convert_summary(selected_summary, args.output_csv, frame, args.z_scale)
+    count = convert_summary(selected_summary, args.output_csv, frame, args.z_scale, input_tiff=args.input_tiff)
     shutil.copy2(selected_summary, args.output_dir / f"t{frame:03d}_biophysical_summary.csv")
     print(
         f"[FINAL] frame={frame} final_centers={count} ground_truth_accessed=0 "

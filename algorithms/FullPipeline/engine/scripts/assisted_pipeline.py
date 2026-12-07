@@ -7,6 +7,7 @@ a review request. A pending result can never initialize another frame.
 """
 from __future__ import annotations
 
+from assisted_run_layout import dataset_file_tag, readable_layout, run_path
 import argparse
 from collections import defaultdict
 from contextlib import contextmanager, nullcontext
@@ -85,7 +86,7 @@ def check_storage(path):
 @contextmanager
 def session_lock(root):
     # The OS releases flock after a crash; a leftover filename is not a lock.
-    with (Path(root) / 'session.lock').open('a+') as handle:
+    with run_path(root, 'session.lock').open('a+') as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -97,9 +98,9 @@ def session_lock(root):
 
 
 def status(root, state, **values):
-    prior = read(Path(root) / 'status.json') if (Path(root) / 'status.json').exists() else {}
+    prior = read(run_path(root, 'status.json')) if run_path(root, 'status.json').exists() else {}
     prior.update(schema=PROTOCOL, session_dir=str(root), state=state, updated_unix=time.time(), **values)
-    write(Path(root) / 'status.json', prior)
+    write(run_path(root, 'status.json'), prior)
     print(json.dumps(prior, ensure_ascii=False), flush=True)
     return prior
 
@@ -141,32 +142,32 @@ def watch_studio_command():
 def check_pause(root):
     if studio_exited():
         raise FramePaused('studio_exited')
-    if (root / 'pause_requested.json').exists():
+    if run_path(root, 'pause_requested.json').exists():
         raise FramePaused()
 
 
 def publish_pause(root, reason):
-    ledger = read(root / 'ledger.json')
-    marker_path = root / 'pause_requested.json'
+    ledger = read(run_path(root, 'ledger.json'))
+    marker_path = run_path(root, 'pause_requested.json')
     marker = read(marker_path) if marker_path.exists() else {}
     if reason == 'studio_exited':
         marker.update(requested_unix=time.time(), reason=reason)
         write(marker_path, marker)
     frame = ledger['accepted_frame']
-    next_dir = root / 'transitions' / f'f{frame + 1:04d}'
+    next_dir = run_path(root, 'transitions') / f'f{frame + 1:04d}'
     if next_dir.exists():
         # Never reuse incomplete files on Continue. Keep the interrupted log
         # and its diagnostics away from all active transition and CSV readers.
-        discarded = root / 'interrupted'
+        discarded = run_path(root, 'interrupted')
         discarded.mkdir(exist_ok=True)
         next_dir.rename(discarded / (next_dir.name + '_' + uuid.uuid4().hex[:12]))
-    request_path = root / 'request.json'
+    request_path = run_path(root, 'request.json')
     if request_path.exists() and read(request_path)['frame'] > frame:
         request_path.unlink()
-    timing = root / 'timing/current.json'
+    timing = run_path(root, 'timing') / 'current.json'
     if timing.exists() and read(timing)['frame'] > frame:
         timing.unlink()
-    index_path = root / 'timing/index.json'
+    index_path = run_path(root, 'timing') / 'index.json'
     if index_path.exists():
         index = read(index_path)
         index['frames'] = [row for row in index.get('frames', []) if row['frame'] <= frame]
@@ -186,9 +187,9 @@ def serial_worker(function):
         # Own the session before publishing any waiting status. A second
         # window must not overwrite the first worker's live review request.
         with session_lock(root) as session_guard:
-            marker = root / 'pause_requested.json'
+            marker = run_path(root, 'pause_requested.json')
             if marker.exists():
-                previous = read(root / 'status.json')
+                previous = read(run_path(root, 'status.json'))
                 request = read(marker)
                 if previous.get('state') == 'paused' and (
                         request == previous.get('pause_request') or
@@ -202,7 +203,7 @@ def serial_worker(function):
                 return 0
     def invoke_owned(root,session_fd):
         lock_dir = EXPERIMENTS
-        if os.environ.get('CELLUNIVERSE_STUDIO_SESSION_DIR'):
+        if os.environ.get('CELLUNIVERSE_STUDIO_SESSION_DIR') and (getattr(sys, 'frozen', False) or not EXPERIMENTS.is_dir()):
             lock_dir = Path.home() / 'Library/Application Support/Cell Universe Studio'
             lock_dir.mkdir(parents=True, exist_ok=True)
         with (lock_dir / '.studio_assisted_engine.lock').open('a+') as guard:
@@ -256,7 +257,11 @@ def active(row):
     return str(row.get('isTrash', '0')).casefold() not in ('1', 'true', 'yes')
 
 
-def save_csv(path, fields, rows):
+def save_csv(path, fields, rows, *, dataset=None, input_dir=None):
+    if dataset and input_dir:
+        fields = list(dict.fromkeys([*fields, 'datasetName', 'datasetTiffFolder']))
+        folder = str(Path(input_dir).resolve())
+        rows = (dict(row, datasetName=dataset, datasetTiffFolder=folder) for row in rows)
     path = Path(path)
     if path.is_relative_to('/Volumes'):
         from run_cell_universe_pipeline import mounted
@@ -334,13 +339,13 @@ def validate_edit(original, edited, frame, prefix=None, confirmed_categories=Non
     return fields, rows
 
 
-def stitch(prefix, edited, target, frame):
+def stitch(prefix, edited, target, frame, *, dataset=None, input_dir=None):
     fields, rows = csv_rows(edited)
     if prefix:
         oldfields, prior = csv_rows(prefix)
         fields = oldfields + [f for f in fields if f not in oldfields]
         rows = [r for r in prior if frame_of(r) < frame] + [r for r in rows if frame_of(r) == frame]
-    save_csv(target, fields, rows)
+    save_csv(target, fields, rows, dataset=dataset, input_dir=input_dir)
 
 
 def load_engine_profile(value,cpp):
@@ -378,6 +383,14 @@ def load_engine_profile(value,cpp):
         value=data.get('engine_yaml')
 
 
+def job_key(dataset):
+    # The frozen engine requires an ASCII job directory. The display name
+    # and the dataset identity in every exported annotation remain verbatim.
+    if re.fullmatch(r'[A-Za-z0-9_]+', dataset):
+        return dataset
+    return re.sub(r'[^A-Za-z0-9_]+', '_', dataset).strip('_')[:80] or 'Dataset'
+
+
 def prepare(config_path, cpp):
     import run_cell_universe_pipeline as full
     config_path, cpp = Path(config_path), Path(cpp).resolve()
@@ -386,7 +399,7 @@ def prepare(config_path, cpp):
     cfg = json.loads(text) if text.lstrip().startswith('{') else yaml.safe_load(text)
     if cfg.get('schema') != SCHEMA:
         raise ValueError('Unsupported assisted pipeline YAML')
-    cfg.setdefault('delivery_csv', str(Path(cfg['output_root']) / 'result.csv'))
+    cfg.setdefault('delivery_csv', str(run_path(Path(cfg['output_root']), 'result.csv')))
     for key in ('input_dir', 'output_root', 'delivery_csv'):
         if not Path(cfg[key]).is_absolute():
             raise ValueError(key + ' must be an absolute path')
@@ -398,8 +411,6 @@ def prepare(config_path, cpp):
     if not isinstance(dataset, str) or not dataset.strip():
         raise ValueError('Dataset name is required. Drop a continuation CSV into Sync View for automatic setup, or enter a name such as Pos0 in the Dataset field.')
     cfg['dataset'] = dataset.strip()
-    if not re.fullmatch(r'[A-Za-z0-9_]+', cfg['dataset']):
-        raise ValueError('Dataset name must contain letters, digits or underscores')
     root = Path(cfg['output_root']).resolve()
     check_storage(root)
     if root.exists() and any(p.resolve() != config_path.resolve()
@@ -412,18 +423,18 @@ def prepare(config_path, cpp):
     engine,defaults=load_engine_profile(cfg.get('engine_yaml', DEFAULT_ENGINE),cpp)
     for key,value in defaults.items():
         cfg.setdefault(key,value)
-    engine.update(output_root=str(root / 'engine'), python=sys.executable, run_tag='assisted_' + uuid.uuid4().hex[:12])
+    engine.update(output_root=str(run_path(root, 'engine')), python=sys.executable, run_tag='assisted_' + uuid.uuid4().hex[:12])
     engine['baseline_runner'] = 'celluniverse://scripts/assisted_pipeline_scene.py'
     engine['export']['schema_csv'] = str(cpp / 'config/native_pipeline/StudioSchema.csv')
     if cfg.get('studio_source'):
         engine['export']['studio_source'] = cfg['studio_source']
-    engine['jobs'] = [dict(name=cfg['dataset'], dataset=cfg['dataset'], input_dir=cfg['input_dir'],
-                           start=cfg['start'], end=cfg['end'], delivery_dir=str(root / 'engine_unused_delivery'))]
+    engine['jobs'] = [dict(name=job_key(cfg['dataset']), dataset=cfg['dataset'], input_dir=cfg['input_dir'],
+                           start=cfg['start'], end=cfg['end'], delivery_dir=str(run_path(root, 'engine_unused_delivery')))]
     engine['execution'].update(max_parallel=1, trace_level='decisions')
     engine['temporal_reference_policy'] = 'incremental'
     checkpoint = None
     if cfg.get('resume_from_session'):
-        checkpoint = read(Path(cfg['resume_from_session']) / 'ledger.json')
+        checkpoint = read(run_path(Path(cfg['resume_from_session']), 'ledger.json'))
         if (checkpoint['accepted_csv'] != cfg.get('reviewed_csv') or
                 checkpoint['accepted_sha256'] != cfg.get('reviewed_csv_sha256') or
                 (checkpoint['accepted_csv'] and checkpoint['accepted_frame'] != cfg['start'])):
@@ -435,11 +446,19 @@ def prepare(config_path, cpp):
         fields, rows = csv_rows(cfg['reviewed_csv'])
         if expected and sha(cfg['reviewed_csv']) != expected:
             raise ValueError('Start CSV changed while reading. Drop or select it again.')
+        declared = {r['datasetName'] for r in rows if r.get('datasetName')}
+        folders = {Path(r['datasetTiffFolder']).resolve() for r in rows if r.get('datasetTiffFolder')}
+        if declared and declared != {cfg['dataset']}:
+            raise ValueError('The starting CSV declares a different dataset. Drop it again.')
+        if len(folders) > 1 or any(f.is_dir() and f != Path(cfg['input_dir']).resolve() for f in folders):
+            raise ValueError('The starting CSV belongs to a different TIFF acquisition.')
         rows = [r for r in rows if frame_of(r) <= cfg['start']]
         if not any(frame_of(r) == cfg['start'] and active(r) for r in rows):
             raise ValueError('Reviewed CSV has no cells at start frame')
-        prefix = root / 'accepted' / f'f{cfg["start"]:04d}_initial.csv'
-        save_csv(prefix, fields, rows)
+        prefix_name = (f'{dataset_file_tag(dataset)} starting cells through frame {cfg["start"]:04d}.csv' if readable_layout(root)
+                       else f'f{cfg["start"]:04d}_initial.csv')
+        prefix = run_path(root, 'accepted') / prefix_name
+        save_csv(prefix, fields, rows, dataset=cfg["dataset"], input_dir=cfg["input_dir"])
         # Parsing geometry validates the exact initialization without opening future annotations again.
         geometry_rows(prefix)
         cfg['initial_accepted_csv'] = str(prefix)
@@ -447,16 +466,16 @@ def prepare(config_path, cpp):
         # Bind historical images as well as future ones. They are only read by
         # the persistence callback, never substituted for future predictions.
         engine['jobs'][0]['start'] = min(frame_of(r) for r in rows)
-    engine_cfg = root / 'engine_dispatch.yaml'
+    engine_cfg = run_path(root, 'engine_dispatch.yaml')
     engine_cfg.write_text(yaml.safe_dump(engine, sort_keys=False))
     full.prepare(engine_cfg, cpp)
     session = dict(schema=PROTOCOL, studio_supervised_frames=True, run_id=uuid.uuid4().hex, config=cfg,
-                   source_cpp=str(cpp), engine_root=str(root / 'engine'), created_unix=time.time(),
-                   engine_source_sha256=sha(root / 'engine/source_receipt.json'),
+                   source_cpp=str(cpp), engine_root=str(run_path(root, 'engine')), created_unix=time.time(),
+                   engine_source_sha256=sha(run_path(root, 'engine') / 'source_receipt.json'),
                    algorithm_variant='incremental_full_mixed', legacy_batch_equivalent=False,
                    stage_policy='Every transition completes all eight existing downstream stages. Accepted history is available to scene persistence; offline refinements operate on the transition only.',
                    future_gt_reads=0)
-    write(root / 'session.json', session)
+    write(run_path(root, 'session.json'), session)
     accepted = cfg.get('initial_accepted_csv')
     categories = ({identity(r): abnormal(r) for r in csv_rows(accepted)[1] if frame_of(r)==cfg['start'] and active(r)}
                   if accepted else {})
@@ -467,7 +486,7 @@ def prepare(config_path, cpp):
         categories = checkpoint.get('confirmed_categories', {})
         initial_source = (checkpoint['revisions'][-1]['method'] if checkpoint['revisions']
                           else checkpoint['initial_source'])
-    write(root / 'ledger.json', dict(accepted_csv=accepted, accepted_sha256=sha(accepted) if accepted else None,
+    write(run_path(root, 'ledger.json'), dict(accepted_csv=accepted, accepted_sha256=sha(accepted) if accepted else None,
                                     accepted_frame=cfg['start'] if accepted else cfg['start'] - 1,
                                     revisions=[], confirmed_categories=categories, initial_source=initial_source))
     return status(root, 'ready', stage='prepared', frame=cfg['start'], end=cfg['end'], run_id=session['run_id'],
@@ -516,7 +535,7 @@ def prepare_transition(root, session, ledger, frame):
     if sha(engine_root / 'source_receipt.json') != session['engine_source_sha256']:
         raise ValueError('Engine source receipt changed')
     full.verify_snapshot(engine_root)
-    loc = root / 'transitions' / f'f{frame:04d}'
+    loc = run_path(root, 'transitions') / f'f{frame:04d}'
     if (loc / 'source_receipt.json').exists() and (loc / 'transition_binding.json').exists():
         bound = read(loc / 'transition_binding.json')
         if bound != dict(accepted_sha256=ledger['accepted_sha256'], frame=frame):
@@ -533,8 +552,8 @@ def prepare_transition(root, session, ledger, frame):
     if (engine_root / 'inputs/volume_review_calibration.json').exists():
         shutil.copyfile(engine_root / 'inputs/volume_review_calibration.json', loc / 'inputs/volume_review_calibration.json')
     write(loc / 'evaluation_plan.json', {})
-    cfg = session['config']; name = cfg['dataset']
-    job = dict(name=name, dataset=name, input_dir=cfg['input_dir'], end=frame,
+    cfg = session['config']; name = job_key(cfg['dataset'])
+    job = dict(name=name, dataset=cfg['dataset'], input_dir=cfg['input_dir'], end=frame,
                start=frame - 1 if ledger['accepted_csv'] else frame,
                delivery_dir=str(loc / 'delivered'), initialization='automatic')
     auxiliary = {'evaluation_plan.json': sha(loc / 'evaluation_plan.json')}
@@ -718,15 +737,23 @@ def accept(root, session, ledger, request, csv_path, method):
         raise ValueError('Accepted prefix was modified outside the review protocol')
     edit_digest=sha(csv_path)
     attempt=uuid.uuid4().hex[:12]
-    target = root / 'accepted' / f'f{frame:04d}_{len(ledger["revisions"])+1:04d}_{attempt}.csv'
-    stitch(ledger['accepted_csv'], csv_path, target, frame)
+    revision_number = len(ledger["revisions"]) + 1
+    if readable_layout(root):
+        target_name = f'{dataset_file_tag(session["config"]["dataset"])} cells through frame {frame:04d} - revision {revision_number:04d} - {attempt}.csv'
+    else:
+        target_name = f'f{frame:04d}_{revision_number:04d}_{attempt}.csv'
+    target = run_path(root, 'accepted') / target_name
+    stitch(ledger['accepted_csv'], csv_path, target, frame, dataset=session['config'].get('dataset'),
+           input_dir=session['config'].get('input_dir'))
     if sha(csv_path)!=edit_digest or (ledger['accepted_csv'] and sha(ledger['accepted_csv'])!=ledger['accepted_sha256']):
         raise ValueError('Correction or accepted prefix changed during acceptance')
-    intent=root/'reviews'/(request['request_id']+'.'+attempt+'.intent.json')
+    intent=run_path(root, 'reviews')/(request['request_id']+'.'+attempt+'.intent.json')
     revision = dict(frame=frame, method=method, request_id=request['request_id'],
                     source_sha256=request['source_sha256'], csv=str(target), csv_sha256=sha(target),
                     edited_csv_sha256=edit_digest,accepted_unix=time.time(),intent_path=str(intent),
                     full_algorithm_stages_completed=request.get('full_algorithm_stages_completed',False))
+    if method == 'human':
+        revision['edited_csv'] = str(Path(csv_path).resolve())
     write(intent,dict(request=request,acceptance=revision,previous_accepted_sha256=ledger['accepted_sha256']))
     ledger['revisions'].append(revision)
     _, accepted_rows = csv_rows(target)
@@ -746,8 +773,8 @@ def accept(root, session, ledger, request, csv_path, method):
             target.unlink()
             intent.unlink()
             raise
-    write(root / 'ledger.json', ledger)
-    write(root / 'reviews' / (request['request_id'] + '.json'), dict(request=request, acceptance=revision))
+    write(run_path(root, 'ledger.json'), ledger)
+    write(run_path(root, 'reviews') / (request['request_id'] + '.json'), dict(request=request, acceptance=revision))
     from assisted_pipeline_timing import record_review
     record_review(root, request, revision)
     # Automatic acceptance is still inside a live worker. Publishing "ready"
@@ -758,9 +785,9 @@ def accept(root, session, ledger, request, csv_path, method):
 
 def recover_acceptance(root,ledger):
     """Atomic ledger replacement is the commit point; finish receipts after a crash."""
-    if not ledger['revisions'] or not (root/'request.json').exists():
+    if not ledger['revisions'] or not run_path(root, 'request.json').exists():
         return False
-    request=read(root/'request.json');revision=ledger['revisions'][-1]
+    request=read(run_path(root, 'request.json'));revision=ledger['revisions'][-1]
     if revision['request_id']!=request['request_id']:
         return False
     if sha(request['draft_csv'])!=request['source_sha256']:
@@ -771,10 +798,10 @@ def recover_acceptance(root,ledger):
         intent=read(revision['intent_path'])
         if intent['request']!=request or intent['acceptance']!=revision:
             raise ValueError('Acceptance recovery intent changed')
-    write(root/'reviews'/(request['request_id']+'.json'),dict(request=request,acceptance=revision))
+    write(run_path(root, 'reviews')/(request['request_id']+'.json'),dict(request=request,acceptance=revision))
     from assisted_pipeline_timing import record_review
     record_review(root,request,revision)
-    if read(root/'status.json').get('state')!='completed':
+    if read(run_path(root, 'status.json')).get('state')!='completed':
         status(root,'ready',stage='accepted',frame=revision['frame'],accepted_frame=revision['frame'],
                accepted_csv=ledger['accepted_csv'],request=None)
     return True
@@ -838,11 +865,11 @@ def _initialize(root):
 
 def compute_frame(root, frame):
     """Prepare and execute one frame inside its supervisor-owned process group."""
-    session, ledger = read(root / 'session.json'), read(root / 'ledger.json')
+    session, ledger = read(run_path(root, 'session.json')), read(run_path(root, 'ledger.json'))
     if frame != ledger['accepted_frame'] + 1 or frame > session['config']['end']:
         raise ValueError('Frame does not follow the accepted checkpoint')
     loc = prepare_transition(root, session, ledger, frame)
-    name = session['config']['dataset']
+    name = job_key(session['config']['dataset'])
     job_state = loc / name / 'run_state.json'
     if job_state.exists():
         state = read(job_state).get('status')
@@ -864,8 +891,8 @@ def compute_frame(root, frame):
 
 def run_frame(root, session, frame, guard_fds):
     from assisted_pipeline_timing import safe_update
-    name = session['config']['dataset']
-    loc = root / 'transitions' / f'f{frame:04d}'
+    name = job_key(session['config']['dataset'])
+    loc = run_path(root, 'transitions') / f'f{frame:04d}'
     job_state = loc / name / 'run_state.json'
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', OPENBLAS_NUM_THREADS='1',
                OMP_NUM_THREADS='1', MKL_NUM_THREADS='1', QT_QPA_PLATFORM='offscreen')
@@ -909,14 +936,14 @@ def approve(root, request_id, source_sha256, csv_path):
     root = Path(root).resolve()
     check_storage(root)
     with session_lock(root):
-        session, ledger = read(root / 'session.json'), read(root / 'ledger.json')
-        current = read(root / 'status.json')
-        request = read(root / 'request.json')
+        session, ledger = read(run_path(root, 'session.json')), read(run_path(root, 'ledger.json'))
+        current = read(run_path(root, 'status.json'))
+        request = read(run_path(root, 'request.json'))
         if ledger['accepted_csv'] and sha(ledger['accepted_csv'])!=ledger['accepted_sha256']:
             raise ValueError('Accepted prefix was modified outside the review protocol')
         if (request['request_id']==request_id and request['source_sha256']==source_sha256
                 and recover_acceptance(root,ledger)):
-            return read(root/'status.json')
+            return read(run_path(root, 'status.json'))
         if (current['state'] != 'needs_review' or request['request_id'] != request_id
                 or request['source_sha256'] != source_sha256 or request['run_id'] != session['run_id']
                 or sha(request['draft_csv']) != source_sha256
@@ -928,7 +955,7 @@ def approve(root, request_id, source_sha256, csv_path):
                 (ledger['accepted_csv'] and sha(ledger['accepted_csv'])!=ledger['accepted_sha256'])):
             raise ValueError('Correction changed during validation')
         accept(root, session, ledger, request, csv_path, 'human')
-        return read(root / 'status.json')
+        return read(run_path(root, 'status.json'))
 
 
 @serial_worker
@@ -936,12 +963,13 @@ def run(root,_locked=False,_guard_fds=()):
     root = Path(root).resolve()
     check_storage(root)
     with (nullcontext() if _locked else session_lock(root)):
-        session, ledger = read(root / 'session.json'), read(root / 'ledger.json')
+        session, ledger = read(run_path(root, 'session.json')), read(run_path(root, 'ledger.json'))
         cfg = session['config']
+        name = job_key(cfg['dataset'])
         if ledger['accepted_csv'] and sha(ledger['accepted_csv'])!=ledger['accepted_sha256']:
             raise ValueError('Accepted prefix was modified outside the review protocol')
         recovered=recover_acceptance(root,ledger)
-        if read(root / 'status.json')['state'] == 'needs_review' and not recovered:
+        if read(run_path(root, 'status.json'))['state'] == 'needs_review' and not recovered:
             return 42
         try:
             check_pause(root)
@@ -951,10 +979,10 @@ def run(root,_locked=False,_guard_fds=()):
                 status(root, 'running', stage='preparing_transition', frame=frame, request=None)
                 loc = run_frame(root, session, frame, _guard_fds)
                 check_pause(root)
-                job_state = loc / cfg['dataset'] / 'run_state.json'
+                job_state = loc / name / 'run_state.json'
                 result = read(job_state)
                 from assisted_pipeline_timing import safe_update as update_timing
-                update_timing(root,loc,cfg['dataset'],frame)
+                update_timing(root,loc,name,frame)
                 initialization_complete = (not ledger['accepted_csv'] and result.get('initialization_only') is True
                          and result.get('all_applicable_stages_completed') is True
                          and result.get('not_applicable_stages')==list(STAGES))
@@ -967,10 +995,10 @@ def run(root,_locked=False,_guard_fds=()):
                 evidence = []
                 log_mapping = {}
                 if review_uncertainty:
-                    evidence = list((loc / cfg['dataset'] / 'baseline/scene_reviews').glob('*.json'))
-                    evidence += list((loc / cfg['dataset'] / 'final_volume_review').glob('**/f*.json'))
-                    evidence += [loc / cfg['dataset'] / 'pipeline_quality_gate.json']
-                    identity_path=loc/cfg['dataset']/'boundary/export_identity_mapping.json'
+                    evidence = list((loc / name / 'baseline/scene_reviews').glob('*.json'))
+                    evidence += list((loc / name / 'final_volume_review').glob('**/f*.json'))
+                    evidence += [loc / name / 'pipeline_quality_gate.json']
+                    identity_path=loc/name/'boundary/export_identity_mapping.json'
                     log_mapping={cid:v['identity'] for cid,v in read(identity_path).items()} if identity_path.exists() else {}
                 issues = collect_issues(draft, frame, ledger['accepted_csv'], evidence, cfg.get('ambiguity'),
                                         ledger.get('confirmed_categories', {}), log_mapping,
@@ -983,7 +1011,7 @@ def run(root,_locked=False,_guard_fds=()):
                                not_applicable_stages=list(STAGES) if initialization_complete else [],algorithm_variant=session['algorithm_variant'],
                                created_unix=time.time())
                 check_pause(root)
-                write(root / 'request.json', request)
+                write(run_path(root, 'request.json'), request)
                 if (any(i.get('blocking') for i in issues) or
                         (review_uncertainty and (issues or cfg.get('review_every_frame', False)))):
                     status(root, 'needs_review', stage='awaiting_human', frame=frame, request=request,
@@ -1033,7 +1061,7 @@ def main():
     p = sub.add_parser('initialize');p.add_argument('--root',required=True,type=Path)
     args = parser.parse_args()
     if args.command in ('run','approve'):
-        session=read(args.session/'session.json')
+        session=read(run_path(args.session, 'session.json'))
         engine=Path(session['engine_root'])
         receipt=read(engine/'source_receipt.json')
         if sha(engine/'source_receipt.json')!=session['engine_source_sha256']:
@@ -1046,7 +1074,12 @@ def main():
             # session's version even when the developer checkout is updated.
             os.execv(sys.executable,[sys.executable,'-B',str(frozen),*sys.argv[1:]])
     if args.command == 'prepare':
-        with watch_studio_command():
+        with watch_studio_command(), args.config.open('rb') as manifest:
+            if os.environ.get('CELLUNIVERSE_STUDIO_SESSION_DIR'):
+                # History takes the exclusive side before deleting a run.
+                fcntl.flock(manifest, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                if not os.path.samestat(os.fstat(manifest.fileno()), args.config.stat()):
+                    raise RuntimeError('The run folder changed before preparation started')
             prepare(args.config, args.cpp_root)
     elif args.command == 'run':
         def interrupted(signum, frame):
@@ -1062,9 +1095,9 @@ def main():
     elif args.command == 'initialize':
         initialize(args.root)
     elif args.command == 'pause':
-        write(args.session / 'pause_requested.json', dict(requested_unix=time.time()))
+        write(run_path(args.session, 'pause_requested.json'), dict(requested_unix=time.time()))
     else:
-        print(json.dumps(read(args.session / 'status.json'), ensure_ascii=False))
+        print(json.dumps(read(run_path(args.session, 'status.json')), ensure_ascii=False))
     return 0
 
 

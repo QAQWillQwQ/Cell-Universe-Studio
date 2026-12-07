@@ -1,18 +1,17 @@
 """Resolve a continuation CSV using known acquisitions, without loading pixels."""
 from __future__ import annotations
 
-from datetime import datetime
 import importlib.util
 import json
 from pathlib import Path
 import re
 from types import SimpleNamespace
-import uuid
 
 from ..tracking.lineage_selection import inspect_csv_selection, resolve_tiffs, assert_selection_unchanged
 from ..editor.csv_open import recent_csv_entries, _manual_tiff_match as explicit_tiff_match
+from .run_layout import LEGACY_SETUP, SETUP_NAME
 from .dataset_settings import SettingsSnapshot
-from .assisted_run_controller import default_output_root, discover_engine_root, _require_external
+from .assisted_run_controller import default_output_root, discover_engine_root, session_path
 
 
 def marked_review_end(source):
@@ -45,7 +44,7 @@ def _previous_folder(source, settings, history):
     for entry in recent_csv_entries(settings):
         if entry['path'] == str(source) and entry['tiff_source']:
             return Path(entry['tiff_source'])
-    entries = sorted(Path(history).glob('*/studio_session_input.json'),
+    entries = sorted((p for name in (LEGACY_SETUP, SETUP_NAME) for p in Path(history).glob('*/' + name)),
                      key=lambda p: p.stat().st_mtime, reverse=True)[:100]
     for path in entries:
         try:
@@ -94,7 +93,7 @@ def _continuous_stack_end(frames, start, end):
     return end, None
 
 
-def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', folder=None, history=None,
+def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', folder=None, history=None, output_parent=None,
                          selection=None, progress=None):
     """Return selection, candidate matches and config (None when choice is needed).
 
@@ -113,6 +112,8 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
         progress(f'Matching TIFFs for {len(selection.frames)} saved frames…')
     if folder:
         matches = (explicit_tiff_match(selection, Path(folder)),)
+    elif selection.tiff_folder is not None:
+        matches = resolve_tiffs(selection, settings)
     else:
         known = []
         previous = _previous_folder(selection.paths[0], settings, history)
@@ -148,13 +149,14 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
     if missing:
         raise ValueError('TIFF frames are missing: ' + ', '.join(map(str, sorted(missing))))
     end, input_notice = _continuous_stack_end(frames, start, end)
-    dataset = re.sub(r'[^A-Za-z0-9_]+', '_', selection.dataset_name).strip('_') or 'Dataset'
-    output = history / f'session_{datetime.now():%Y%m%d_%H%M%S}_{dataset}_{uuid.uuid4().hex[:8]}'
-    _require_external(output)
+    dataset = selection.dataset_name
+    output = session_path(output_parent or history, dataset)
     assert_selection_unchanged(selection)
     config = dict(mode=mode, dataset=dataset, input_dir=str(match.source_path),
                   engine_yaml=engine_yaml, output_root=str(output), start=start, end=end,
                   reviewed_csv=str(selection.paths[0]), reviewed_csv_sha256=selection.source_hashes[selection.paths[0]])
+    if selection.review_source_csv:
+        config["review_source_csv"] = selection.review_source_csv
     if input_notice:
         config['input_notice'] = input_notice
     return selection, matches, config

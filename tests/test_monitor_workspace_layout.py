@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('CELL_GENESIS_USE_TMP_NAPARI_DIRS', '1')
 from PyQt5 import QtCore, QtGui, QtWidgets
 from celluniverse_napari_app.diagnostics.algorithm_monitor import AlgorithmMonitor
+from celluniverse_napari_app.runtime.run_layout import LEGACY_SETUP, SETUP_NAME, run_path
 from celluniverse_napari_app.ui.value_controls import LiquidDisplayToggle
 
 
@@ -57,6 +59,55 @@ class MonitorWorkspaceTests(unittest.TestCase):
                     self.assertGreaterEqual(pos.x(), 0, name)
                     self.assertLessEqual(pos.x() + field.width(), viewport.width(), name)
         self.assertIsInstance(m.assisted_panel.monitor_switch, LiquidDisplayToggle)
+
+    def test_sidebar_sections_expand_independently_without_changing_the_preview(self):
+        m = self.monitor
+        m.show()
+        self.assertTrue(m.algorithm_section.is_expanded())
+        self.assertFalse(m.watch_section.is_expanded())
+        m.watch_section.toggle_button.click()
+        self.assertTrue(m.algorithm_section.is_expanded())
+        self.assertTrue(m.watch_section.is_expanded())
+        m.algorithm_section.toggle_button.click()
+        self.assertTrue(m.watch_section.is_expanded())
+        self.assertIsNone(m._watch_root)
+        self.assertIs(m.sync_stack.currentWidget(), m.live_views.sync_widget)
+
+    def test_watch_studio_run_follows_accepted_frames_in_the_chosen_copy(self):
+        m = self.monitor
+        m.show()
+        for marker in (LEGACY_SETUP, SETUP_NAME):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(m, '_store_settings'), patch.object(m.live_views, 'set_snapshot') as display, \
+                    patch.object(m, '_monitor_can_refresh', return_value=True):
+                original = Path(folder) / 'original'
+                run = Path(folder) / 'copy'
+                images = Path(folder) / 'Pos4' / 'SPIMA'
+                original.mkdir()
+                run.mkdir()
+                images.mkdir(parents=True)
+                (run / marker).write_text(json.dumps(dict(schema='cell_universe_assisted_v1', input_dir=str(images))))
+                accepted = run_path(run, 'accepted')
+                accepted.mkdir()
+                m.output_dir.setText(str(run))
+                m.real_tif_dir.setText(str(original))
+                for frame in (38, 39):
+                    name = f'frame {frame}.csv'
+                    # Both copies exist and the ledger contains the old absolute path.
+                    (original / name).touch()
+                    (accepted / name).touch()
+                    run_path(run, 'ledger.json').write_text(json.dumps(dict(accepted_csv=str(original / name),
+                                                                             accepted_frame=frame)))
+                    if frame == 38:
+                        m.start_monitoring()
+                    else:
+                        m.scan_once()
+                    self.app.processEvents()
+                    display.assert_called_with(str(accepted / name), str(images), frame, None)
+                    self.assertFalse(m.real_tif_dir.isVisible())
+                m.stop_monitoring()
+                self.assertIsNone(m._watch_root)
+                self.assertEqual(m.real_tif_dir.text(), str(original))
 
     def test_sync_window_uses_full_content_area_while_waiting(self):
         views = self.monitor.live_views
@@ -108,7 +159,9 @@ class MonitorWorkspaceTests(unittest.TestCase):
         self.assertFalse(m.lineage_view.isHidden())
         self.assertFalse(m.runtime_region.isHidden())
         m.fullscreen_button.click()
-        m.source_tabs.setCurrentIndex(1)
+        with tempfile.TemporaryDirectory() as folder, patch.object(m, '_store_settings'):
+            m.output_dir.setText(folder)
+            self.assertTrue(m._open_watch())
         m.fullscreen_button.click(); self.app.processEvents()
         self.assertIs(m.sync_stack.currentWidget(), m.viewer_host)
         self.assertFalse(m.live_views.sync_is_open())
@@ -240,7 +293,7 @@ class MonitorWorkspaceTests(unittest.TestCase):
             m.assisted_controller._publish({'state': 'running'})
             m.assisted_controller._publish({'state': 'running', 'frame': 2})
             self.assertTrue(m.is_algorithm_busy())
-            self.assertFalse(m.source_tabs.isTabEnabled(1))
+            self.assertFalse(m.passive_source_group.isEnabled())
             self.assertEqual(calls, [True]); lock.assert_called_once_with(True)
         event = type('CloseEvent', (), {'ignore': lambda self: setattr(self, 'ignored', True)})()
         with patch.object(m, '_show_alert'):
@@ -248,14 +301,16 @@ class MonitorWorkspaceTests(unittest.TestCase):
         self.assertTrue(event.ignored)
         m.assisted_controller._publish({'state': 'paused'})
         self.assertFalse(m.is_algorithm_busy())
-        self.assertTrue(m.source_tabs.isTabEnabled(1))
+        self.assertTrue(m.passive_source_group.isEnabled())
 
     def test_unsaved_review_cannot_switch_source_or_run_or_resume_stale_csv(self):
         m = self.monitor; request = {'request_id': 'pending', 'frame': 8}
         m._review_request = request
         with patch.object(m.live_views, 'prepare_for_snapshot_change', return_value=False):
-            m.source_tabs.setCurrentIndex(1)
-            self.assertEqual(m.source_tabs.currentIndex(), 0)
+            with tempfile.TemporaryDirectory() as folder:
+                m.output_dir.setText(folder)
+                m.start_monitoring()
+            self.assertIsNone(m._watch_root)
             self.assertIs(m._review_request, request)
             with patch.object(m.assisted_controller, 'load_run') as load:
                 m._controller_action_with_review_guard(m.assisted_controller.load_run, '/other')
@@ -273,7 +328,9 @@ class MonitorWorkspaceTests(unittest.TestCase):
         with patch.object(m.live_views, 'set_snapshot') as load, patch.object(m, '_ensure_viewer') as old:
             m.render_frame(8, reason='review')
             load.assert_called_once(); old.assert_not_called()
-        m._source_tab_changed(1)
+        with tempfile.TemporaryDirectory() as folder, patch.object(m, '_store_settings'):
+            m.output_dir.setText(folder)
+            self.assertTrue(m._open_watch())
         self.assertEqual(m.sync_stack.currentWidget(), m.viewer_host)
         self.assertIsNone(m._assisted_csv)
 

@@ -327,7 +327,9 @@ class CsvSaveConfirmationTests(unittest.TestCase):
             dialog.save_button.click()
         self.assertIsNone(e._save_confirmation_dialog)
         self.assertEqual(list((self.root / "saved").glob("*.csv")), [target])
-        self.assertEqual(self.read(target)[1][0]["file"], "t003.tif")
+        row = self.read(target)[1][0]
+        self.assertEqual(row["file"], "SPIMA_t003.tif")
+        self.assertEqual(row["datasetTiffFolder"], str(e.volume_paths[e.current_volume_index].parent.resolve()))
 
     def check_changed_context(self, change):
         e = self.working()

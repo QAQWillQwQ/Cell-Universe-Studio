@@ -221,6 +221,9 @@ def main():
     if args.check:
         manifest = json.loads(manifest_path.read_text())
         verify_inventory(engine, manifest['files'])
+        ui_layout = STUDIO / 'src/celluniverse_napari_app/runtime/run_layout.py'
+        if digest(ui_layout) != digest(engine / 'scripts/assisted_run_layout.py'):
+            raise ValueError('Studio and the algorithm disagree on run file names')
         checks = validate(engine)
         print(json.dumps(dict(status='passed', files=len(manifest['files']), checks=checks)))
         return
@@ -252,6 +255,9 @@ def main():
             raise ValueError('Written source differs from verified import: ' + relative)
         records[relative] = dict(sha256=before, bytes=target.stat().st_size,
                                  source_path=relative, purpose=purpose(relative, source))
+    if destination == STUDIO / 'algorithms/FullPipeline':
+        ui_layout = STUDIO / 'src/celluniverse_napari_app/runtime/run_layout.py'
+        ui_layout.write_bytes(contents['scripts/assisted_run_layout.py'])
     verify_inventory(engine, records)
     native = 'runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse'
     manifest = dict(schema='studio_full_pipeline_source_import_v1',
@@ -268,7 +274,7 @@ def main():
                     note='Existing CellLumen source and build entry are retained. Platform adapted source is not asserted to reproduce the historical binary bit for bit.'),
         portability=dict(python_packages=['numpy','scipy','scikit-image','tifffile','PyYAML'],
                          native_libraries='Historical macOS executable uses Homebrew OpenCV libraries. Standalone packaging must collect and validate these dependencies.',
-                         storage='Research sessions use T9. Standalone Monitor sessions use the selected run directory.',
+                         storage='Monitor sessions use the selected run folder. Research CLI experiments use T9.',
                          no_gt_or_tiff_data_copied=True),
         policy='Scientific implementation and profile bytes are unchanged. Imported working tree changes are explicitly recorded; this is not a new GT accuracy certification.')
     destination.mkdir(parents=True, exist_ok=True)

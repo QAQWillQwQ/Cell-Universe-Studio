@@ -27,7 +27,6 @@ class ContinuationInputTests(unittest.TestCase):
         self.settings = module.SettingsSnapshot({'initial_state/recent_tiff_sources': json.dumps([
             {'path':str(self.clean)}, {'path':str(self.original)}])})
         self.history = self.root/'sessions'; self.history.mkdir()
-        patcher = patch.object(module, '_require_external'); patcher.start(); self.addCleanup(patcher.stop)
         patcher = patch('celluniverse_napari_app.datasets.dataset_gallery.default_dataset_records', return_value=[])
         patcher.start(); self.addCleanup(patcher.stop)
 
@@ -56,6 +55,25 @@ class ContinuationInputTests(unittest.TestCase):
         self.assertEqual(config['reviewed_csv_sha256'], selection.source_hashes[self.source])
         self.assertNotEqual(config['output_root'], self.resolve()[2]['output_root'])
         self.assertFalse(Path(config['output_root']).exists())
+
+    def test_embedded_binding_precedes_history_and_preserves_the_full_dataset_name(self):
+        title = "细胞 / Culture A"
+        with self.source.open(newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        with self.source.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=[*rows[0], "datasetName", "datasetTiffFolder"])
+            writer.writeheader()
+            writer.writerows(dict(row, datasetName=title, datasetTiffFolder=str(self.clean)) for row in rows)
+        old = self.history / "previous"
+        old.mkdir()
+        (old / "studio_session_input.json").write_text(json.dumps(dict(reviewed_csv=str(self.source),
+                                                                        input_dir=str(self.original))))
+        selection, _, config = self.resolve()
+        self.assertEqual((selection.dataset_name, config["dataset"], config["input_dir"]),
+                         (title, title, str(self.clean)))
+        self.assertEqual(Path(config["output_root"]).parent, self.history)
+        with self.assertRaisesRegex(ValueError, "different TIFF acquisition"):
+            self.resolve(folder=self.original)
 
     def test_other_csv_history_cannot_select_acquisition(self):
         old = self.history/'previous'; old.mkdir()

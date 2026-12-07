@@ -12,7 +12,9 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
 import numpy as np
 from qtpy import QtCore, QtWidgets
-from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.editor.initial_state_tool import (
+    InitialStateBuilder, MANUAL_CENTER_LAYER_NAME, result_cells_from_csv_for_sequence,
+)
 from celluniverse_napari_app.runtime.file_dialog_history import choose_open_files
 
 
@@ -84,7 +86,7 @@ class MultipleGTTests(unittest.TestCase):
         for index, expected_x in ((0, 4), (2, 8), (0, 4)):
             self.editor._load_sequence_editable_cells(index)
             self.editor._sync_napari_cells()
-            layer = self.editor.napari_viewer.layers["selected 3D center and XYZ handles"]
+            layer = self.editor.napari_viewer.layers[MANUAL_CENTER_LAYER_NAME]
             np.testing.assert_allclose(layer.data[0], [4, 5, expected_x])
         self.assertEqual(len(self.editor._gallery_result_cells), 2)
 

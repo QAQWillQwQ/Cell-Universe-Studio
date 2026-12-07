@@ -189,6 +189,9 @@ def _manual_tiff_match(selection, folder):
     from ..tracking.lineage_selection import TiffMatch, _evidence, _compatible
     from .initial_state_tool import infer_tiff_frame_number, natural_tiff_sort_key
     folder = Path(folder).expanduser().resolve()
+    bound = selection.tiff_folder
+    if bound is not None and bound.is_dir() and bound.resolve() != folder:
+        raise ValueError(f"This CSV belongs to a different TIFF acquisition: {bound}")
     files = tuple(sorted(direct_tiff_files(folder), key=natural_tiff_sort_key))
     if not files:
         raise ValueError("The chosen folder contains no TIFF frames.")
@@ -240,6 +243,8 @@ def _choose_match(editor, selection, matches, *, dialog=None, slow=False, backgr
         return matches[labels.index(label)] if accepted and label in labels else None
     from ..runtime.file_dialog_history import choose_directory
     title = "TIFF search timed out — choose a folder or cancel" if slow else "Locate TIFF sequence for GT CSV"
+    if selection.tiff_folder is not None:
+        title = f"Locate the matching TIFF folder for {selection.dataset_name}"
     folder = choose_directory(parent, title, "csv_tiff_sequence", selection.paths[0].parent)
     if not folder:
         return None
@@ -344,9 +349,12 @@ def open_csv_annotation(editor, source, *, choose_match=None, progress=lambda me
     progress("Building cell ellipsoids and lineage display…")
     added_count = editor.load_gallery_result_cells_csv(path)
     if not added_count:
-        return False
+        raise ValueError(f"Studio could not display any annotation records from {path.name} "
+                         f"on the TIFF frames in {match.source_path}.")
     targets = {infer_tiff_frame_number(image): index for index, image in enumerate(editor.volume_paths)}
-    frame = previous["frame"] if previous and previous["frame"] in selection.frames else selection.frames[0]
+    from ..runtime.csv_dataset import managed_csv
+    default_frame = selection.frames[-1] if managed_csv(path) else selection.frames[0]
+    frame = previous["frame"] if previous and previous["frame"] in selection.frames else default_frame
     target = targets.get(frame)
     if target is not None and target != editor.current_volume_index:
         editor.set_sequence_index(target)

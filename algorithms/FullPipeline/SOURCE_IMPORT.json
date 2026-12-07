@@ -139,8 +139,8 @@
       "purpose": "Pinned resource referenced by the unchanged scientific configuration"
     },
     "scripts/assisted_pipeline.py": {
-      "sha256": "e11dd84828a9d59283cf2baf6a0c294119dae7316dfa0ce73152acc5cf38255b",
-      "bytes": 58219,
+      "sha256": "03035ce120384d3fb713fbe64af204227d0d64ce32356b3af13614e4190c5136",
+      "bytes": 60989,
       "source_path": "scripts/assisted_pipeline.py",
       "purpose": "Frame barriers, human review, acceptance and resumable sessions"
     },
@@ -151,10 +151,16 @@
       "purpose": "Connect accepted past frames to scene inference"
     },
     "scripts/assisted_pipeline_timing.py": {
-      "sha256": "2c1db69d91978ded50904b686576b0edb1de418d87c68edfa9f8f09424e42487",
-      "bytes": 11159,
+      "sha256": "c765d1d4892f8037cf858cd324152fca3942509a730c788e9e0e838286aa3092",
+      "bytes": 11293,
       "source_path": "scripts/assisted_pipeline_timing.py",
       "purpose": "Collect per frame and per stage runtime measurements"
+    },
+    "scripts/assisted_run_layout.py": {
+      "sha256": "499021462dd548fb7079912bedeefe7b6e3c0ab236c607342cfae77c4fc143b3",
+      "bytes": 1855,
+      "source_path": "scripts/assisted_run_layout.py",
+      "purpose": "Paths for supervised run outputs and older sessions"
     },
     "scripts/cell_lumen_radial_center_detector.py": {
       "sha256": "ab35655b74b46ef611ed71f9adaad163d704ae18b59e8d27aab7df6e04a2e59f",
@@ -181,14 +187,14 @@
       "purpose": "Score a completed lineage JSON against a Studio GT CSV after inference."
     },
     "scripts/export_hayes_studio_review.py": {
-      "sha256": "fdb4053f632438b8090963616cf716be91459ec20660a17fb4c7c83cd79e3add",
-      "bytes": 17992,
+      "sha256": "94a15b51af4925be4699aec9857967c81d4694a3649d4951ae91bf326caf2b9a",
+      "bytes": 18092,
       "source_path": "scripts/export_hayes_studio_review.py",
       "purpose": "Export geometry, lineage and warnings to Studio CSV"
     },
     "scripts/export_reviewed_extension.py": {
-      "sha256": "180fc4c29e4e597b4779e2efcd2f89732dd1dda04bb283d43b0a8e2a00365318",
-      "bytes": 8730,
+      "sha256": "9ca5ea0fe6ee35f9ebb98ee554d865c999e36200d083b0fb599811d6f2789ff4",
+      "bytes": 10559,
       "source_path": "scripts/export_reviewed_extension.py",
       "purpose": "Append predictions while preserving the accepted CSV prefix"
     },
@@ -633,7 +639,7 @@
       "PyYAML"
     ],
     "native_libraries": "Historical macOS executable uses Homebrew OpenCV libraries. Standalone packaging must collect and validate these dependencies.",
-    "storage": "Research sessions use T9. Standalone Monitor sessions use the selected run directory.",
+    "storage": "Monitor sessions use the selected run folder. Research CLI experiments use T9.",
     "no_gt_or_tiff_data_copied": true
   },
   "policy": "Scientific implementation and profile bytes are unchanged. Imported working tree changes are explicitly recorded; this is not a new GT accuracy certification.",
@@ -642,11 +648,23 @@
     "files": {
       "scripts/assisted_pipeline.py": {
         "previous_sha256": "9a5757ed1c47ccb52e946310dcbe5ab96059198f84c1208b7b3fbbee0eba1042",
-        "packaged_sha256": "e11dd84828a9d59283cf2baf6a0c294119dae7316dfa0ce73152acc5cf38255b"
+        "packaged_sha256": "03035ce120384d3fb713fbe64af204227d0d64ce32356b3af13614e4190c5136"
+      },
+      "scripts/assisted_pipeline_timing.py": {
+        "previous_sha256": "2c1db69d91978ded50904b686576b0edb1de418d87c68edfa9f8f09424e42487",
+        "packaged_sha256": "c765d1d4892f8037cf858cd324152fca3942509a730c788e9e0e838286aa3092"
+      },
+      "scripts/assisted_run_layout.py": {
+        "previous_sha256": null,
+        "packaged_sha256": "499021462dd548fb7079912bedeefe7b6e3c0ab236c607342cfae77c4fc143b3"
       },
       "scripts/export_hayes_studio_review.py": {
         "previous_sha256": "2fd5119fcda88fcf95f80871867e73d2eaf0af28a7f0defab76e3ef4f9709ee0",
-        "packaged_sha256": "fdb4053f632438b8090963616cf716be91459ec20660a17fb4c7c83cd79e3add"
+        "packaged_sha256": "94a15b51af4925be4699aec9857967c81d4694a3649d4951ae91bf326caf2b9a"
+      },
+      "scripts/export_reviewed_extension.py": {
+        "previous_sha256": "180fc4c29e4e597b4779e2efcd2f89732dd1dda04bb283d43b0a8e2a00365318",
+        "packaged_sha256": "9ca5ea0fe6ee35f9ebb98ee554d865c999e36200d083b0fb599811d6f2789ff4"
       },
       "scripts/run_cell_universe_pipeline.py": {
         "previous_sha256": "a9e4ce0da7a2f2dd70b47c1d480795ee15ed9874cf44651e8594ae9d8f325cec",

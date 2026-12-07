@@ -145,7 +145,8 @@ def export(source, manifest_path, schema_csv, target, *, seal_path=None,
         if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
             raise ValueError(f'Expected a list of predicted labels for frame {f}, cell {cid}')
         row = dict.fromkeys(fields, '')
-        row.update(file=volume_by_frame[f].name, name=name(cid), cellType='Mature cell',
+        row.update(file=volume_by_frame[f].name, datasetName=dataset,
+                   datasetTiffFolder=str(volume_by_frame[f].parent.resolve()), name=name(cid), cellType='Mature cell',
                    x=x, y=y, z=z*scale, displayZ=z, aRadius=a, bRadius=b,
                    cRadius=c*scale, displayCRadius=c, theta_x=angles[0], theta_y=angles[1],
                    theta_z=angles[2], finalized='0', isTrash='0', cellAge=f-starts[cid]+1,

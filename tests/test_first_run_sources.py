@@ -26,20 +26,26 @@ class FirstRunSourceTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.settings = QtCore.QSettings(str(self.root / "settings.ini"), QtCore.QSettings.IniFormat)
 
-    def test_monitor_missing_demo_inputs_start_empty(self):
-        missing = self.root / "missing"
-        self.assertIsNone(algorithm_monitor._preferred_input(self.settings, "tiff", missing, folder=True))
-        self.assertIsNone(algorithm_monitor._preferred_input(self.settings, "gt", missing))
-
-    def test_monitor_keeps_existing_defaults_and_offline_user_choices(self):
-        gt = self.root / "GT.csv"
-        gt.touch()
-        self.assertEqual(algorithm_monitor._preferred_input(self.settings, "gt", gt), gt)
-        offline = str(self.root / "offline" / "custom.csv")
-        self.settings.setValue("gt", offline)
-        self.assertEqual(algorithm_monitor._preferred_input(self.settings, "gt", gt), Path(offline))
-        self.settings.setValue("gt", "")
-        self.assertIsNone(algorithm_monitor._preferred_input(self.settings, "gt", gt))
+    def test_external_watch_uses_only_deliberate_watch_paths(self):
+        self.settings.setValue("algorithm_monitor/output_dir", str(self.root / "old OpenLab session"))
+        self.settings.setValue("algorithm_monitor/gt_csv", str(self.root / "embryo_FixedGroundTruth.csv"))
+        with patch.object(algorithm_monitor.QtCore, "QSettings", return_value=self.settings):
+            monitor = algorithm_monitor.AlgorithmMonitor()
+        self.addCleanup(monitor.deleteLater)
+        self.addCleanup(monitor.close)
+        self.assertFalse(monitor.output_dir.text())
+        self.assertFalse(monitor.real_tif_dir.text())
+        self.assertFalse(monitor.gt_csv.text())
+        monitor.output_dir.setText(str(self.root / "external results"))
+        monitor._store_settings()
+        with patch.object(algorithm_monitor.QtCore, "QSettings", return_value=self.settings):
+            reopened = algorithm_monitor.AlgorithmMonitor()
+        self.addCleanup(reopened.deleteLater)
+        self.addCleanup(reopened.close)
+        reopened._assisted_status_changed({"state": "running", "session_dir": str(self.root / "other run"),
+                                         "input_dir": str(self.root / "other TIFFs")})
+        self.assertEqual(reopened.output_dir.text(), str(self.root / "external results"))
+        self.assertFalse(reopened.real_tif_dir.text())
 
     def test_monitor_blank_output_does_not_watch_the_working_directory(self):
         with patch.object(algorithm_monitor.QtCore, "QSettings", return_value=self.settings):

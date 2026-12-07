@@ -1000,6 +1000,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         from ..diagnostics.algorithm_monitor import AlgorithmMonitor
 
         page = AlgorithmMonitor()
+        page.initializer_csv_requested.connect(self.open_initializer_csv)
         page.review_edit_requested.connect(self._open_algorithm_review)
         page.assisted_controller.review_required.connect(self._show_algorithm_review_alert)
         return page
@@ -1059,19 +1060,22 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         if len(paths) != 1:
             return super().dropEvent(event)
         event.acceptProposedAction()
+        QtCore.QTimer.singleShot(0, lambda: self.open_initializer_csv(str(paths[0])))
+
+    @QtCore.pyqtSlot(str)
+    def open_initializer_csv(self, path):
         from ..ui.loading_indicators import page_loading
         from ..editor.csv_open import open_csv_with_error_dialog
-
-        def open_dropped_csv():
-            try:
-                with page_loading(self, "Opening GT CSV in Cell Initializer…") as dialog:
-                    page = self._open_page("initializer")
-                    if page is not None and page._algorithm_source_allowed():
-                        open_csv_with_error_dialog(page, paths[0], progress=dialog.setLabelText)
-            except Exception as exc:
-                QtWidgets.QMessageBox.warning(self, "Could not open GT CSV", str(exc))
-
-        QtCore.QTimer.singleShot(0, open_dropped_csv)
+        try:
+            self.raise_()
+            self.activateWindow()
+            with page_loading(self, "Opening CSV in Cell Initializer…") as dialog:
+                page = self._open_page("initializer")
+                if page is None or not page._algorithm_source_allowed():
+                    raise ValueError("The current editor cannot open a dataset while a review is active.")
+                open_csv_with_error_dialog(page, Path(path), progress=dialog.setLabelText)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Could not open CSV", str(exc))
 
     def open_page(self, key: str) -> QtWidgets.QWidget | None:
         if key in ARCHIVED_PAGE_KEYS:

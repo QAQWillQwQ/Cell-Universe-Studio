@@ -1,6 +1,7 @@
 """Read small increments of session and frame logs away from the Qt event loop."""
 from __future__ import annotations
 
+from .run_layout import run_path
 import codecs
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,14 +23,14 @@ class RunLogReader:
     def __init__(self, session: Path, *, recent: bool):
         self.session = session
         self.recent = recent
-        self.supervisor = session / 'studio_worker.log'
+        self.supervisor = run_path(session, 'studio_worker.log')
         self.cursors = {self.supervisor: _Cursor()}
 
     def read(self, worker: Path | None, terminal: bool):
         # A new frame can start before the final bytes of the previous frame
         # have been delivered. Retire its cursor only once it reaches EOF.
         if worker is not None:
-            if worker.parent.parent != self.session / 'transitions' or worker.name != 'worker.log':
+            if worker.parent.parent != run_path(self.session, 'transitions') or worker.name != 'worker.log':
                 worker = None
             else:
                 self.cursors.setdefault(worker, _Cursor())
@@ -110,7 +111,7 @@ class AssistedLogTail(QtCore.QObject):
 
     def reset(self, session, *, recent=False):
         self.timer.stop()
-        self.reader = RunLogReader(session, recent=recent)
+        self.reader = RunLogReader(session, recent=recent) if session is not None else None
         self.worker = None
         self.terminal = self.pending = False
 

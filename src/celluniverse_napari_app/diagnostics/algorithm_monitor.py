@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..runtime.run_layout import run_path
 import csv
 import json
 import math
@@ -13,7 +14,6 @@ from pathlib import Path
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ..runtime import paths
 from ..core.colors import ERROR_COLOR, GT_COLOR, frame_color_plan
 from ..runtime.file_dialog_history import choose_directory, choose_open_file
 from ..core.geometry import cell_center_zyx, make_all_rings
@@ -26,23 +26,6 @@ from ..ui.frame_number_input import FrameNumberInput
 from ..ui.sequence_controls import SequenceStepButton, SequenceTimelineSlider
 
 
-PROJECT_ROOT = paths.project_root()
-DEFAULT_REAL_TIF_DIR = paths.data_root()
-DEFAULT_GT_CSV = (
-    paths.cpp_root()
-    / "config/C.elegans developing embryo/C.elegans_initial/ground_truth/embryo_FixedGroundTruth.csv"
-)
-
-
-def _preferred_input(settings: QtCore.QSettings, key: str, default: Path | None, *, folder: bool = False) -> Path | None:
-    """Keep chosen paths; do not prefill missing developer demo resources."""
-    if settings.contains(key):
-        saved = str(settings.value(key, "") or "").strip()
-        return Path(saved).expanduser() if saved else None
-    if default is not None and (default.is_dir() if folder else default.is_file()):
-        return default
-    return None
-
 CACHE_VERSION = 3
 MONITOR_LAYER_PREFIX = "Algorithm Monitor"
 REAL_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} real frame"
@@ -50,6 +33,7 @@ SYNTH_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} synth frame"
 PRED_RING_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} prediction outlines"
 PRED_CENTER_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} prediction centers"
 GT_CENTER_LAYER_NAME = f"{MONITOR_LAYER_PREFIX} GT centers"
+WATCH_HELP = 'Follow completed frames from a Studio run folder or an external results folder containing cells.csv.'
 
 # Discovery runs twice per poll (all output vs. non-trash predictions). Keep only
 # frame numbers, not CSV rows, and share a bounded cache across both callers.
@@ -209,6 +193,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
     """Realtime run, review and display workspace; the engine owns decisions."""
 
     review_edit_requested = QtCore.pyqtSignal(dict)
+    initializer_csv_requested = QtCore.pyqtSignal(str)
     busy_changed = QtCore.pyqtSignal(bool)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
@@ -222,6 +207,10 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._current_frame: int | None = None
         self._rendering = False
         self._monitoring_requested = False
+        self._watch_root = None
+        self._watched_tiffs = None
+        self._previous_run_preview = None
+        self._run_tiffs = None
         self._updating_slider = False
         self._cell_sequence = CellSequenceReader()
         self._cell_view_colors = {}
@@ -306,26 +295,36 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         controls_scroll.setMinimumWidth(0)
         controls_scroll.setWidget(controls_container)
         self.controls_scroll = controls_scroll
-        self.algorithm_section = CollapsibleSection('Main algorithm')
+        self.algorithm_section = CollapsibleSection('Run algorithm')
         algorithm_layout = QtWidgets.QVBoxLayout(self.algorithm_section.body)
         algorithm_layout.setContentsMargins(0, 0, 0, 0)
-        source_group = QtWidgets.QWidget()
+        self.watch_section = CollapsibleSection('Watch output')
+        source_group = self.watch_section.body
         source_form = QtWidgets.QFormLayout(source_group)
         source_form.setContentsMargins(8, 8, 8, 8)
         source_form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapAllRows)
         source_form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
-        self.output_dir = self._path_line(_preferred_input(self.settings, 'algorithm_monitor/output_dir', None, folder=True))
-        self.real_tif_dir = self._path_line(_preferred_input(self.settings, 'algorithm_monitor/real_tif_dir', DEFAULT_REAL_TIF_DIR, folder=True))
-        self.gt_csv = self._path_line(_preferred_input(self.settings, 'algorithm_monitor/gt_csv', DEFAULT_GT_CSV))
-        self.output_dir.setPlaceholderText('Existing result folder')
-        self.real_tif_dir.setPlaceholderText('Matching TIFF folder')
-        self.gt_csv.setPlaceholderText('Optional reference CSV')
-        source_form.addRow('Results', self._path_picker(self.output_dir, 'Choose algorithm output folder', folder=True))
-        source_form.addRow('TIFF folder', self._path_picker(self.real_tif_dir, 'Choose real TIFF folder', folder=True))
-        source_form.addRow('Reference CSV', self._path_picker(self.gt_csv, 'Choose GT CSV'))
+        self.watch_help = QtWidgets.QLabel(WATCH_HELP)
+        self.watch_help.setWordWrap(True)
+        source_form.addRow(self.watch_help)
+        self.output_dir = self._path_line(self.settings.value('algorithm_monitor/watch/results', ''))
+        self.real_tif_dir = self._path_line(self.settings.value('algorithm_monitor/watch/tiffs', ''))
+        self.gt_csv = self._path_line(self.settings.value('algorithm_monitor/watch/reference', ''))
+        self.output_dir.setPlaceholderText('Choose an existing results folder')
+        self.real_tif_dir.setPlaceholderText('Read from Studio runs automatically')
+        self.gt_csv.setPlaceholderText('Optional for external results')
+        self._watch_pickers = []
+        for title, line, caption, key, folder in (
+            ('Results', self.output_dir, 'Choose results to watch', 'watch_results', True),
+            ('TIFF folder', self.real_tif_dir, 'Choose matching TIFF folder', 'watch_tiffs', True),
+            ('Reference CSV', self.gt_csv, 'Choose reference CSV', 'watch_reference', False),
+        ):
+            picker = self._path_picker(line, caption, key, folder=folder)
+            source_form.addRow(title, picker)
+            self._watch_pickers.append(picker)
         button_row = QtWidgets.QHBoxLayout()
         self.start_button = self._tool_button('Watch', QtWidgets.QStyle.SP_MediaPlay, 'Watch existing algorithm output')
-        self.stop_button = self._tool_button('Stop', QtWidgets.QStyle.SP_MediaStop, 'Stop watching output')
+        self.stop_button = self._tool_button('Stop', QtWidgets.QStyle.SP_MediaStop, 'Close this preview and return to the current run')
         self.render_latest_button = self._tool_button('Latest', QtWidgets.QStyle.SP_MediaSkipForward, 'Show latest completed frame')
         self.stop_button.setEnabled(False)
         self.start_button.clicked.connect(self.start_monitoring)
@@ -335,15 +334,10 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         source_form.addRow(button_row)
         from .assisted_monitor_panel import AssistedRunPanel
         self.assisted_panel = AssistedRunPanel(self)
-        source_tabs = QtWidgets.QTabWidget()
-        source_tabs.setObjectName("MonitorSourceTabs")
-        source_tabs.setMinimumWidth(0)
-        source_tabs.addTab(self.assisted_panel, 'Run')
-        source_tabs.addTab(source_group, 'Watch output')
-        source_tabs.currentChanged.connect(self._source_tab_changed)
-        algorithm_layout.addWidget(source_tabs)
+        algorithm_layout.addWidget(self.assisted_panel)
         controls.addWidget(self.algorithm_section)
-        self.source_tabs = source_tabs
+        controls.addWidget(self.watch_section)
+        self.watch_section.set_expanded(False)
         self.passive_source_group = source_group
         self.view_section = CollapsibleSection('View')
         view_form = QtWidgets.QFormLayout(self.view_section.body)
@@ -492,6 +486,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.panel_toggles[key] = button
             panel_layout.addWidget(button)
         panel_layout.addStretch(1)
+        self.history_button = QtWidgets.QToolButton()
+        self.history_button.setText('Run history')
+        self.history_button.setToolTip('Browse main algorithm runs and their CSV files')
+        self.history_button.clicked.connect(self._open_run_history)
+        panel_layout.addWidget(self.history_button)
         host_layout.addWidget(self.panel_bar)
         host_layout.addWidget(self.workspace_scroll, 1)
         self.sidebar_host = OverlaySidebarHost(workspace_host, controls_scroll, self, sidebar_width=340)
@@ -556,6 +555,70 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         button.setIcon(self.style().standardIcon(icon)); button.setToolTip(tooltip)
         button.setMinimumWidth(0); button.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         return button
+
+    def _open_run_history(self):
+        from .run_history_dialog import RunHistoryDialog
+        from ..runtime.run_history import RunHistory
+        dialog = getattr(self, '_history_dialog', None)
+        if dialog is None:
+            dialog = RunHistoryDialog(RunHistory(self.settings), self._protected_history_runs, self)
+            dialog.removed.connect(self._run_removed)
+            dialog.edit_csv_requested.connect(self.initializer_csv_requested)
+            self.busy_changed.connect(dialog.update_actions)
+            self.live_views.loaded.connect(dialog.update_actions)
+            self.live_views.failed.connect(dialog.update_actions)
+            self._history_dialog = dialog
+        dialog.refresh()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    @staticmethod
+    def _protected_history_runs():
+        protected = set()
+        for widget in QtWidgets.QApplication.allWidgets():
+            if not isinstance(widget, AlgorithmMonitor) or not hasattr(widget, 'assisted_controller'):
+                continue
+            directory = widget.assisted_controller.session_dir
+            if directory and (widget.is_algorithm_busy() or widget.live_views.has_unsaved_correction()):
+                protected.add(directory)
+            protected.update(widget.live_views.preparing_draft_folders())
+        return tuple(protected)
+
+    def _run_removed(self, directory):
+        for monitor in QtWidgets.QApplication.allWidgets():
+            if isinstance(monitor, AlgorithmMonitor):
+                monitor._release_removed_run(directory)
+
+    def _release_removed_run(self, directory):
+        panel = self.assisted_panel
+        if self._watch_root and Path(self._watch_root).resolve() == directory.resolve():
+            self.stop_monitoring()
+            self.output_dir.clear()
+        # A saved correction can also be staged for a new run in another window.
+        for field in (panel.reviewed_csv, panel.correction_csv, panel.delivery_csv):
+            path = field.text().strip()
+            if path and Path(path).is_relative_to(directory):
+                field.clear()
+        if self.assisted_controller.session_dir != directory:
+            return
+        self._seed_preview_timer.stop()
+        self._end_csv_import()
+        self._pending_preview = self._preview_key = self._staged_csv = None
+        self._review_request = self._assisted_csv = self._assisted_signature = None
+        self._current_frame = self._displayed_cells_csv = None
+        self._assisted_frames.clear()
+        self._assisted_image_paths.clear()
+        self._suspect_ids.clear()
+        self.live_views.clear_session()
+        self._update_frame_slider([])
+        self.log.clear()
+        self._run_tiffs = None
+        panel._last_status.clear()
+        panel.session_label.clear()
+        panel.session_label.setToolTip('')
+        self.assisted_controller.release_deleted_run(directory)
+        self.monitor_status.setText('Run deleted.')
 
     def _sidebar_width_changed(self, width):
         expanded = getattr(self, '_watch_expanded', False)
@@ -687,7 +750,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         # Open Run can attach to an existing session whose original fields
         # have never been populated in this Monitor instance.
         try:
-            config = json.loads((Path(session_dir) / "session.json").read_text())["config"]
+            config = json.loads((run_path(session_dir, 'session.json')).read_text())["config"]
             panel.engine_yaml.setText(config["engine_yaml"])
             panel.end_frame.setValue(int(config["end"]))
         except (OSError, ValueError, KeyError) as exc:
@@ -695,12 +758,12 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             return
         panel.dataset.setText(request["dataset"])
         panel.input_dir.setText(request["input_dir"])
-        panel.output_root.setText(session_dir)
         panel.delivery_csv.clear()
         panel.reviewed_csv.setText(path)
         panel.start_frame.setValue(frame)
         self._seed_preview_timer.stop()
         self._staged_csv = (path, digest)
+        self._staged_origin = (path, digest, str(session_dir))
         panel.stage_restart()
         self.monitor_status.setText(f"Saved through frame {frame}. Run will continue from this CSV.")
         self._append_log(f"Reviewed starting frame {frame}: {path}")
@@ -737,12 +800,10 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         box.raise_()
 
     def _connect_assisted_controller(self):
-        from ..runtime.assisted_run_controller import AssistedRunController, default_engine_yaml, default_output_root
+        from ..runtime.assisted_run_controller import AssistedRunController, default_engine_yaml
         self.assisted_controller = AssistedRunController(self)
         panel = self.assisted_panel
         panel.engine_yaml.setText(default_engine_yaml())
-        from datetime import datetime
-        panel.output_root.setText(str(Path(default_output_root()) / datetime.now().strftime("session_%Y%m%d_%H%M%S")))
         panel.start_requested.connect(self._start_assisted)
         self._seed_preview_timer = QtCore.QTimer(self)
         self._seed_preview_timer.setSingleShot(True)
@@ -778,7 +839,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             selection = inspect_csv_selection([source], for_generation=False)
             start = continuation_start(selection)
             _manual_tiff_match(selection, Path(folder))
-            self.real_tif_dir.setText(folder)
+            self._stage_csv_selection(selection)
+            self._close_watch(restore=False)
+            self._run_tiffs = Path(folder)
             self._review_request = None
             if marked_review_end(source) is not None:
                 panel.start_frame.setValue(start)
@@ -803,18 +866,32 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         staged = getattr(self, '_staged_csv', None)
         if staged and staged[0] == config.get('reviewed_csv') and staged[1]:
             config = dict(config, reviewed_csv_sha256=staged[1])
+            origin = getattr(self, '_staged_origin', None)
+            if origin and origin[:2] == staged:
+                config['studio_start_origin'] = dict(kind='manual_correction', parent_run=origin[2])
+        self._close_watch(restore=False)
         self._seed_preview_timer.stop()
         if config.get('reviewed_csv'):
             if self._csv_import_progress is not None:
                 self._csv_import_progress.preview_requested = True
             self._preview_loading("Opening the saved CSV and launching the algorithm…")
-            self.real_tif_dir.setText(config['input_dir'])
+            self._run_tiffs = Path(config['input_dir'])
             self._review_request = None
             # A marked source can include unreviewed rows. The worker publishes
             # the exact accepted prefix after preparation for both Sync and Tree.
             if marked is None:
                 self._queue_assisted_preview(config['reviewed_csv'], config['start'])
         self._controller_action(self.assisted_controller.start, config)
+
+    def _stage_csv_selection(self, selection):
+        path = selection.paths[0]
+        self._staged_csv = (str(path), selection.source_hashes[path])
+        reviewed_source = getattr(selection, 'review_source_csv', None)
+        if reviewed_source:
+            from ..runtime.csv_dataset import managed_csv, run_manifest
+            previous = run_manifest(reviewed_source)
+            if previous and not managed_csv(path):
+                self._staged_origin = (*self._staged_csv, str(previous[0]))
 
     def _drop_continuation(self, source, folder=None, selection=None):
         if self.is_algorithm_busy() or self._continuation_task is not None:
@@ -839,7 +916,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         settings = csv_source_settings(self.settings)
         panel = self.assisted_panel
         task = ContinuationTask(source, settings, panel.engine_yaml.text().strip() or default_engine_yaml(),
-                                panel.mode.currentData(), folder, selection)
+                                panel.mode.currentData(), folder, selection, output_parent=panel.next_output_folder())
         self._continuation_task = task
         panel.setup.setEnabled(False); panel.start_button.setEnabled(False); panel.attach_button.setEnabled(False)
         self.monitor_status.setText('Matching CSV and TIFF frames...')
@@ -884,13 +961,15 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         # The lookup worker checked the selected bytes. The algorithm checks
         # that same digest again around its own read of the starting CSV.
         panel = self.assisted_panel
-        for key in ('engine_yaml', 'input_dir', 'output_root', 'dataset', 'reviewed_csv'):
+        panel.output_root.setText(panel.next_output_folder())
+        for key in ('engine_yaml', 'input_dir', 'dataset', 'reviewed_csv'):
             getattr(panel, key).setText(config[key])
         panel.delivery_csv.clear()
         panel.start_frame.setValue(config['start']); panel.end_frame.setValue(config['end'])
-        self.source_tabs.setCurrentIndex(0)
+        self._close_watch(restore=False)
+        self.algorithm_section.set_expanded(True)
         self._append_log(f"{config['dataset']}: keep CSV through frame {config['start']}; compute frames {config['start'] + 1}-{config['end']}. TIFF: {config['input_dir']}")
-        self._staged_csv = (config['reviewed_csv'], selection.source_hashes[selection.paths[0]])
+        self._stage_csv_selection(selection)
         panel.stage_restart()
         self._seed_preview_timer.stop()
         self._end_csv_import()
@@ -903,11 +982,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._show_alert({'title': 'TIFF sequence ends early', 'message': config['input_notice']})
 
     def _algorithm_busy_changed(self, busy):
-        self.source_tabs.setTabEnabled(1, not busy)
         if busy:
-            self.source_tabs.setCurrentIndex(0)
-            if self._monitoring_requested:
-                self.stop_monitoring()
+            self._close_watch(restore=False)
         self.passive_source_group.setEnabled(not busy)
         self.live_views.set_running_locked(bool(busy))
         self.busy_changed.emit(bool(busy))
@@ -917,10 +993,12 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, 'Save latest changes',
                 'The review has unsaved edits. Save the correction before continuing.')
             return
+        self._close_watch(restore=False)
         self._controller_action(self.assisted_controller.resume, csv)
 
     def _controller_action_with_review_guard(self, callback, *args):
         if self.live_views.prepare_for_snapshot_change():
+            self._close_watch(restore=False)
             self._controller_action(callback, *args)
 
     def _controller_action(self, callback, *args):
@@ -934,32 +1012,6 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             else:
                 QtWidgets.QMessageBox.warning(self, 'Algorithm session', str(exc))
 
-    def _source_tab_changed(self, index):
-        if index == 1 and hasattr(self, 'live_views') and not self.live_views.prepare_for_snapshot_change():
-            blocker = QtCore.QSignalBlocker(self.source_tabs)
-            self.source_tabs.setCurrentIndex(0)
-            del blocker
-            return
-        self._update_frame_slider([])
-        if hasattr(self, 'sync_stack'):
-            if index == 1:
-                self.live_views.close_sync()
-            self.sync_stack.setCurrentIndex(1 if index == 1 else 0)
-            self._watch_expanded = False
-            self._set_sync_expanded(False)
-            self.view_section.setVisible(index == 1)
-        if index == 1:
-            self._assisted_csv = None
-            self._review_request = None
-            self._suspect_ids.clear()
-        elif getattr(self, 'assisted_controller', None) is not None:
-            latest = dict(self.assisted_panel._last_status)
-            self._assisted_status_changed(latest)
-            request = getattr(self.assisted_controller, 'request', None)
-            phase = latest.get('state', latest.get('status'))
-            if phase == 'needs_review' and request:
-                self._assisted_review_required(request)
-
     def _assisted_status_changed(self, state):
         state = dict(state)
         state['status'] = {'completed': 'complete', 'error': 'failed'}.get(state.get('status', state.get('state')), state.get('status', state.get('state', 'idle')))
@@ -971,9 +1023,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         if self.assisted_panel._state != previous_phase:
             self._update_workspace_height()
         if state.get('input_dir'):
-            self.real_tif_dir.setText(str(state['input_dir']))
-        if state.get('session_dir'):
-            self.output_dir.setText(str(state['session_dir']))
+            self._run_tiffs = Path(state['input_dir'])
+        if self._watch_root is not None:
+            return
         # While a new frame computes, display the last accepted result, never
         # a retained draft path from the previous review request.
         preview = state.get('delivered_csv') or state.get('delivery_csv') or state.get('accepted_csv')
@@ -1003,13 +1055,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._suspect_ids.clear()
 
     def _assisted_review_required(self, request):
-        self._review_request = dict(request)
-        self._suspect_ids = {str(identity) for issue in request.get('issues', []) for key in ('cell_ids', 'previous_cell_ids') for identity in issue.get(key, [])}
         self.assisted_panel.set_request(request)
         if request.get('input_dir'):
-            self.real_tif_dir.setText(str(request['input_dir']))
-        if request.get('session_dir'):
-            self.output_dir.setText(str(request['session_dir']))
+            self._run_tiffs = Path(request['input_dir'])
+        if self._watch_root is not None:
+            return
+        self._review_request = dict(request)
+        self._suspect_ids = {str(identity) for issue in request.get('issues', []) for key in ('cell_ids', 'previous_cell_ids') for identity in issue.get(key, [])}
         preview = str(request.get('preview_csv') or request.get('draft_csv') or '')
         checked = request.get('checked_preview')
         if checked and checked[0] == preview:
@@ -1053,6 +1105,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._live_view_failed('Preview unavailable: ' + str(exc))
 
     def _edit_review(self):
+        self._close_watch(restore=True)
         if self._review_request:
             self.live_views.begin_review(dict(self._review_request))
 
@@ -1069,6 +1122,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
     set_review_correction = set_review_csv
 
     def _focus_issue(self, issue):
+        self._close_watch(restore=True)
         if self._assisted_csv is not None and hasattr(self.live_views, 'focus_issue'):
             self.live_views.focus_issue(issue)
             return
@@ -1138,13 +1192,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         )
         self.loading_indicator.raise_()
 
-    def _path_line(self, path: Path | None) -> QtWidgets.QLineEdit:
+    def _path_line(self, path: str | None) -> QtWidgets.QLineEdit:
         line = QtWidgets.QLineEdit(str(path) if path is not None else "")
         line.setMinimumWidth(0)
         line.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         return line
 
-    def _path_picker(self, line: QtWidgets.QLineEdit, title: str, *, folder: bool = False) -> QtWidgets.QWidget:
+    def _path_picker(self, line: QtWidgets.QLineEdit, title: str, category: str, *, folder: bool = False) -> QtWidgets.QWidget:
         box = QtWidgets.QWidget()
         layout = QtWidgets.QHBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1155,12 +1209,15 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         def choose() -> None:
             current = line.text().strip()
             if folder:
-                selected = choose_directory(self, title, "algorithm_monitor_folder", current)
+                fallback = current
+                if not fallback and line is self.output_dir:
+                    fallback = self.assisted_controller.session_dir or self.assisted_panel.next_output_folder()
+                selected = choose_directory(self, title, category, fallback)
             else:
                 selected = choose_open_file(
                     self,
                     title,
-                    "algorithm_monitor_csv",
+                    category,
                     current,
                     "CSV files (*.csv);;All files (*)",
                 )
@@ -1183,18 +1240,20 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         return spin
 
     def _store_settings(self) -> None:
-        self.settings.setValue("algorithm_monitor/output_dir", self.output_dir.text().strip())
-        self.settings.setValue("algorithm_monitor/real_tif_dir", self.real_tif_dir.text().strip())
-        self.settings.setValue("algorithm_monitor/gt_csv", self.gt_csv.text().strip())
+        self.settings.setValue("algorithm_monitor/watch/results", self.output_dir.text().strip())
+        self.settings.setValue("algorithm_monitor/watch/tiffs", self.real_tif_dir.text().strip())
+        self.settings.setValue("algorithm_monitor/watch/reference", self.gt_csv.text().strip())
 
     def _append_log(self, message: str) -> None:
         self.runtime_details.append(message)
 
     def _run_dir(self) -> Path:
-        return Path(self.output_dir.text().strip()).expanduser()
+        return self._watch_root or Path(self.output_dir.text().strip()).expanduser()
 
     def _real_dir(self) -> Path:
-        return Path(self.real_tif_dir.text().strip()).expanduser()
+        if self._watch_root is None:
+            return self._run_tiffs or Path(self.assisted_panel.input_dir.text().strip()).expanduser()
+        return self._watched_tiffs or Path(self.real_tif_dir.text().strip()).expanduser()
 
     def _gt_path(self) -> Path | None:
         text = self.gt_csv.text().strip()
@@ -1203,30 +1262,131 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         path = Path(text).expanduser()
         return path if path.is_file() else None
 
-    def start_monitoring(self) -> None:
-        run_dir = self._run_dir()
-        if not self.output_dir.text().strip() or not run_dir.is_dir():
+    def _open_watch(self):
+        if self._watch_root is not None:
+            return True
+        root = self._run_dir()
+        if self.is_algorithm_busy() or self._continuation_task is not None:
+            return False
+        if not self.output_dir.text().strip() or not root.is_dir():
             QtWidgets.QMessageBox.warning(self, "Missing output folder", "Choose a valid algorithm output folder first.")
-            return
-        self._assisted_csv = None
-        self._store_settings()
-        self._rendered_frames.clear()
-        self.start_button.setEnabled(False)
+            return False
+
+        manifest = run_path(root, 'studio_session_input.json')
+        prepared = run_path(root, 'session.json')
+        tiffs = None
+        if manifest.is_file() or (prepared.is_file() and run_path(root, 'studio_engine_binding.json').is_file()):
+            try:
+                if manifest.is_file():
+                    config = json.loads(manifest.read_text(encoding='utf-8'))
+                else:
+                    config = json.loads(prepared.read_text(encoding='utf-8'))['config']
+                if (not isinstance(config, dict) or config.get('schema') != 'cell_universe_assisted_v1'
+                        or not config.get('input_dir')):
+                    raise ValueError('The Studio run is missing its TIFF source.')
+                tiffs = Path(config['input_dir']).expanduser()
+                if not tiffs.is_dir():
+                    raise ValueError(f'The recorded TIFF source is unavailable. Reconnect it to view this run.\n{tiffs}')
+            except (OSError, KeyError, ValueError, TypeError) as exc:
+                QtWidgets.QMessageBox.warning(self, "Cannot watch this run", str(exc))
+                return False
+        if not self.live_views.prepare_for_snapshot_change():
+            return False
+        self._seed_preview_timer.stop()
+        self._previous_run_preview = self._pending_preview or (self._assisted_csv, self._current_frame)
+        self.live_views.clear_session()
+        self._reset_preview()
+        self._watch_root = root
+        self._watched_tiffs = tiffs
+        self.sync_stack.setCurrentWidget(self.live_views.sync_widget if tiffs else self.viewer_host)
+        self.view_section.setVisible(tiffs is None)
+        if tiffs is not None:
+            self.watch_help.setText(f'Following saved cell CSVs. TIFF folder\n{tiffs}')
+            form = self.passive_source_group.layout()
+            for picker in self._watch_pickers[1:]:
+                form.labelForField(picker).hide()
+                picker.hide()
+        for picker in self._watch_pickers:
+            picker.setEnabled(False)
         self.stop_button.setEnabled(True)
+        self._store_settings()
+        return True
+
+    def _reset_preview(self):
+        self._pending_preview = self._preview_key = self._assisted_csv = None
+        self._current_frame = self._displayed_cells_csv = self._review_request = None
+        self._rendered_frames.clear()
+        self._suspect_ids.clear()
+        self._update_frame_slider([])
+        self._watch_expanded = False
+        self._set_sync_expanded(False)
+
+    def _close_watch(self, *, restore):
+        if self._watch_root is None:
+            return
+        self._monitoring_requested = False
+        self.scan_timer.stop()
+        self.slider_debounce_timer.stop()
+        self.live_views.clear_session()
+        self._reset_preview()
+        self._watch_root = self._watched_tiffs = None
+        self.sync_stack.setCurrentWidget(self.live_views.sync_widget)
+        self.view_section.hide()
+        self.start_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
+        self.watch_help.setText(WATCH_HELP)
+        for picker in self._watch_pickers:
+            picker.setEnabled(True)
+            picker.show()
+            self.passive_source_group.layout().labelForField(picker).show()
+        previous, self._previous_run_preview = self._previous_run_preview, None
+        if restore:
+            state = dict(self.assisted_panel._last_status)
+            self._assisted_status_changed(state)
+            if state.get('status') == 'needs_review' and self.assisted_controller.request:
+                self._assisted_review_required(self.assisted_controller.request)
+            elif not self._assisted_csv and previous and previous[0] and previous[1] is not None:
+                self._queue_assisted_preview(str(previous[0]), previous[1])
+
+    def start_monitoring(self) -> None:
+        if not self._open_watch():
+            return
+        self.start_button.setEnabled(False)
         self._monitoring_requested = True
-        self._append_log(f"[Monitor] Watching output folder: {run_dir}")
+        self.monitor_status.setText(f'Watching {self._watch_root.name}')
+        self._append_log(f"[Monitor] Watching output folder: {self._watch_root}")
         self._sync_monitor_activity()
 
     def stop_monitoring(self) -> None:
-        self._monitoring_requested = False
-        self.scan_timer.stop()
-        self.start_button.setEnabled(True)
-        self.stop_button.setEnabled(False)
-        self.monitor_status.setText("Monitoring stopped.")
-        self._append_log("[Monitor] Stopped.")
+        if self._watch_root is not None:
+            self._close_watch(restore=True)
+            self.monitor_status.setText("Output watch stopped.")
+            self._append_log("[Monitor] Stopped watching output.")
+
+    def _show_watched_checkpoint(self):
+        """Follow the committed ledger, including a corrected CSV at the same frame."""
+        try:
+            ledger = json.loads(run_path(self._watch_root, 'ledger.json').read_text(encoding='utf-8'))
+            accepted_csv = ledger['accepted_csv']
+            if not accepted_csv:
+                self.monitor_status.setText('Waiting for the first completed frame.')
+                return
+            frame = int(ledger['accepted_frame'])
+            # A copied run keeps the original absolute paths in its ledger.
+            source = run_path(self._watch_root, 'accepted') / Path(accepted_csv).name
+            if not source.is_file():
+                self.monitor_status.setText(f'Waiting for the saved CSV for frame {frame}.')
+                return
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            self.monitor_status.setText(f'Waiting for the run ledger. {exc}')
+            return
+        self._queue_assisted_preview(str(source), frame)
 
     def scan_once(self) -> None:
-        if self._rendering or not self._monitor_can_refresh():
+        if self._watch_root is None or self._rendering or not self._monitor_can_refresh():
+            return
+        if self._watched_tiffs is not None:
+            self._show_watched_checkpoint()
             return
         if self._assisted_csv is not None:
             return
@@ -1253,7 +1413,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             # Only the detached canvases need updating while another page is
             # active. The legacy Monitor renderer can catch up on return.
             source = run_dir / "cells.csv"
-            if source.is_file() and latest != self.live_views._frame:
+            if self.real_tif_dir.text().strip() and source.is_file() and latest != self.live_views._frame:
                 self.live_views.set_snapshot(str(source), str(self._real_dir()), latest)
             return
         if self._current_frame != latest:
@@ -1265,11 +1425,10 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self.render_frame(missing[0], reason="cached backlog")
 
     def render_latest_frame(self) -> None:
-        if self._assisted_csv is not None:
-            self._load_assisted_frames()
-            frames = sorted(self._assisted_frames)
-            if frames:
-                self.render_frame(frames[-1], reason='manual latest')
+        if not self._open_watch():
+            return
+        if self._watched_tiffs is not None:
+            self._show_watched_checkpoint()
             return
         frames = discover_prediction_frames(self._run_dir()) or discover_output_frames(self._run_dir())
         if not frames:
@@ -1347,9 +1506,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._ensure_viewer()
             if self._assisted_csv is not None:
                 self._load_assisted_frames()
-            real_tif = self._assisted_image_paths.get(frame) if self._assisted_csv is not None else resolve_real_frame_tif(self._real_dir(), frame)
+            real_tif = None
+            if self._assisted_csv is not None:
+                real_tif = self._assisted_image_paths.get(frame)
+            elif self.real_tif_dir.text().strip():
+                real_tif = resolve_real_frame_tif(self._real_dir(), frame)
             synth_tif = resolve_frame_tif(self._run_dir(), frame, "synth")
-            if real_tif is None:
+            if real_tif is None and self.real_tif_dir.text().strip():
                 self._append_log(f"Frame {frame}: real TIFF not found in {self._real_dir()}.")
             self.loading_indicator.setLabelText(f"Reading geometry for frame {frame}…")
             data = self._load_or_build_visual_data(frame)
@@ -1371,7 +1534,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
                                       zip(cells, data.pred_center_colors)}
             if self._assisted_csv is None and reason != "cached backlog":
                 self.sidebar_host.set_sidebar_width(520)
-                self.live_views.set_snapshot(str(self._displayed_cells_csv), str(self._real_dir()), frame)
+                if real_tif is not None:
+                    self.live_views.set_snapshot(str(self._displayed_cells_csv), str(self._real_dir()), frame)
             self.cell_view_tools.refresh(self.napari_viewer)
             self._rendered_frames.add(frame)
             self._updating_slider = True
@@ -1892,9 +2056,9 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             event.ignore()
             return
         self._end_csv_import()
+        self._close_watch(restore=False)
         self.live_views.shutdown()
         self.cell_view_tools.close()
-        self.stop_monitoring()
         super().closeEvent(event)
 
     def _remove_monitor_layers(self) -> None:

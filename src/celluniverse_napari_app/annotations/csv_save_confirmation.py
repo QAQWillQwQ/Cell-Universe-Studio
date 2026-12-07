@@ -161,7 +161,7 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
             self.mode.addItem("Overwrite source and update filename" if self.single_source else "Overwrite source CSV", "overwrite")
             if self.read_only:
                 self.mode.model().item(1).setEnabled(False)
-                self.mode.setToolTip("Built-in GT is read only. Save a new CSV outside the application.")
+                self.mode.setToolTip("This source is read only. Use Save New to save your edits.")
         # Operation state only. Two explicit action buttons replace the picker.
         self.mode.setParent(self)
         self.mode.hide()
@@ -320,12 +320,12 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
                 continue
             try:
                 if overwrite and self.read_only:
-                    raise ValueError("Built-in GT cannot be overwritten. Use Save New.")
+                    raise ValueError("This source is read only. Use Save New.")
                 target = self._target(overwrite=overwrite)
                 with self._location_scope():
                     targets = self.editor._gt_output_targets(target)
                     if any(self.editor._gt_path_read_only(path) for path in targets):
-                        raise ValueError("Built-in GT is read only. Choose a folder outside the application.")
+                        raise ValueError("This output is read only. Choose a different location.")
                 saved_empty = self.editor._working_saved_fingerprints.get(self.editor.current_volume_index, "[]") != "[]"
                 if not self.annotations and not self.cells and not saved_empty:
                     raise ValueError("No cells to save on this frame.")
@@ -377,7 +377,7 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
             target = self._target()
             overwrite = self.mode.currentData() == "overwrite"
             if e._gt_path_read_only(target) or (overwrite and self.read_only):
-                raise ValueError("Built-in GT is read only. Save a new CSV outside the application.")
+                raise ValueError("This source is read only. Use Save New to save your edits.")
             targets = e._gt_output_targets(target)
             existing = [path for path in targets if path.exists()]
             approved = {path: path.read_bytes() if path.is_file() else None for path in targets}

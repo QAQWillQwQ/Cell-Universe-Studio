@@ -7,6 +7,7 @@ decisions are duplicated here.
 """
 from __future__ import annotations
 
+from .run_layout import RUN_NAMES, SETUP_NAME, run_path
 import json
 import os
 import subprocess
@@ -88,31 +89,42 @@ def default_engine_yaml() -> str:
         return ""
 
 
-def default_output_root() -> str:
+RUN_OUTPUT_SETTING = "algorithm_monitor/default_output_folder"
+
+
+def built_in_output_root(settings=None) -> str:
     if getattr(sys, 'frozen', False):
         from .output_storage import output_root
-        settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+        settings = settings or QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
         return str(output_root(settings) / "Runs")
-    # The research installation uses its configured external volume.
     return str(EXPERIMENTS / "studio_assisted_runs")
 
 
+def default_output_root(settings=None) -> str:
+    settings = settings or QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
+    return str(settings.value(RUN_OUTPUT_SETTING) or built_in_output_root(settings))
+
+
 def _require_external(path: Path) -> None:
-    if getattr(sys, 'frozen', False):
-        resolved = path.resolve()
-        if resolved == Path(resolved.anchor) or any(part.endswith('.app') for part in resolved.parts):
-            raise ValueError("Choose a run folder outside the application bundle.")
-        parts = resolved.parts
-        if parts[:2] == ('/', 'Volumes'):
-            if len(parts) <= 3:
-                raise ValueError("Choose a run folder inside the volume.")
-            if not Path(*parts[:3]).is_mount():
-                raise OSError("The selected volume is not mounted.")
-        return
-    if not Path("/Volumes/T9").is_mount():
-        raise OSError("T9 is not mounted. Reconnect the external drive; no run will be saved on the system disk.")
-    if not path.resolve().is_relative_to(EXPERIMENTS.resolve()):
-        raise ValueError("Choose a session folder inside " + str(EXPERIMENTS))
+    """Check the chosen destination's volume before creating any directories."""
+    if not path.is_absolute():
+        raise ValueError("Choose an absolute output folder.")
+    resolved = path.resolve()
+    if resolved == Path(resolved.anchor) or any(part.lower().endswith('.app') for part in resolved.parts):
+        raise ValueError("Choose a run folder outside the application bundle and filesystem root.")
+    parts = resolved.parts
+    if parts[:2] == ('/', 'Volumes'):
+        if len(parts) <= 3:
+            raise ValueError("Choose a run folder inside the volume.")
+        if not Path(*parts[:3]).is_mount():
+            raise OSError("The selected volume is not mounted. Reconnect it or choose another output folder.")
+
+
+def session_path(parent, dataset):
+    from .run_layout import dataset_file_tag
+    from datetime import datetime
+    tag = dataset_file_tag(dataset)
+    return Path(parent).expanduser() / f'session_{datetime.now():%Y%m%d_%H%M%S}_{tag}_{uuid.uuid4().hex[:8]}'
 
 
 def _write_json(path: Path, value: dict, *, durable=False) -> None:
@@ -153,7 +165,7 @@ class _PauseWrite(QtCore.QRunnable):
                 _require_external(self.session)
             # The active frame supervisor watches this marker, including when
             # Studio attached to an already running session.
-            _write_json(self.session / "pause_requested.json", dict(requested_unix=time.time()), durable=True)
+            _write_json(run_path(self.session, 'pause_requested.json'), dict(requested_unix=time.time()), durable=True)
         except (OSError, ValueError) as exc:
             self.error = str(exc)
         self.result.ready.emit(self)
@@ -174,17 +186,17 @@ class _SessionPoll(QtCore.QRunnable):
 
     def run(self):
         try:
-            self.status = _read_json(self.session / "status.json")
+            self.status = _read_json(run_path(self.session, 'status.json'))
             state = self.status.get('state', self.status.get('status'))
             if self.check_pause and state in {'running', 'waiting'}:
-                self.pause_missing = not (self.session / 'pause_requested.json').is_file()
+                self.pause_missing = not run_path(self.session, 'pause_requested.json').is_file()
             try:
                 self.timing = self.reader.collect(self.session, self.status)
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 self.timing = dict(available=False, error='Timing unavailable: ' + str(exc))
             if state == "needs_review":
                 try:
-                    self.request = _read_json(self.session / "request.json")
+                    self.request = _read_json(run_path(self.session, 'request.json'))
                 except (OSError, ValueError) as exc:
                     self.request_error = str(exc)
             if state == "needs_review":
@@ -213,6 +225,7 @@ class AssistedRunController(QtCore.QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.settings = getattr(parent, "settings", None)
         self.session_dir: Path | None = None
         self.request: dict = {}
         self.status: dict = {'state': 'ready', 'stage': 'prepared'}
@@ -254,7 +267,7 @@ class AssistedRunController(QtCore.QObject):
         self.log_line.emit(message)
         if self.session_dir is not None and not terminal:
             try:
-                saved = _read_json(self.session_dir / "status.json")
+                saved = _read_json(run_path(self.session_dir, 'status.json'))
                 saved_state = saved.get("state", saved.get("status"))
                 if saved_state == "needs_review" or (not terminal and saved_state in BUSY_STATES):
                     self._publish(dict(saved, message=message, error=message))
@@ -269,9 +282,9 @@ class AssistedRunController(QtCore.QObject):
         try:
             if self._command is not None or (self._worker and self._worker.poll() is None):
                 raise RuntimeError("This controller already has an active run.")
-            if self.session_dir and (self.session_dir / "status.json").is_file():
+            if self.session_dir and run_path(self.session_dir, 'status.json').is_file():
                 try:
-                    active = _read_json(self.session_dir / "status.json")
+                    active = _read_json(run_path(self.session_dir, 'status.json'))
                 except (OSError, ValueError):
                     if self._unexpected_exit != (self.session_dir, None):
                         raise
@@ -284,8 +297,9 @@ class AssistedRunController(QtCore.QObject):
             self._engine = discover_engine_root(str(config.get("engine_yaml", "")))
             if not config.get("engine_yaml"):
                 config["engine_yaml"] = str(self._engine / ENGINE_PROFILE)
-            output = Path(config["output_root"]).expanduser().absolute()
+            output = Path(config["output_root"]).expanduser()
             _require_external(output)
+            output = output.resolve()
             if output.is_dir() and any(output.iterdir()):
                 # Run starts a new experiment. Open run is the explicit resume
                 # action. Preserve partial preparations and existing results.
@@ -294,7 +308,10 @@ class AssistedRunController(QtCore.QObject):
                 self.log_line.emit('Existing run preserved: ' + str(previous) + '\nNew run folder: ' + str(output))
             config['output_root'] = str(output)
             output.mkdir(parents=True, exist_ok=True)
-            config.setdefault("delivery_csv", str(output / "result.csv"))
+            modern = (self._engine / "scripts/assisted_run_layout.py").is_file()
+            setup_name = SETUP_NAME if modern else "studio_session_input.json"
+            final_name = RUN_NAMES["result.csv"] if modern else "result.csv"
+            config.setdefault("delivery_csv", str(output / final_name))
             config.setdefault("studio_source", str(studio_source_root()))
             if not config.get("reviewed_csv"):
                 config.pop("reviewed_csv", None)
@@ -302,9 +319,14 @@ class AssistedRunController(QtCore.QObject):
             self.request = {}
             self._last_request = self._terminal = ""
             self._pause_session = None
+            config_path = output / setup_name
+            # Create exclusively so concurrent launches cannot replace an input manifest.
+            with config_path.open('x', encoding='utf-8') as stream:
+                json.dump(config, stream, ensure_ascii=False, indent=2, allow_nan=False)
+                stream.write('\n')
+            from .run_history import RunHistory
             self._log_tail.reset(output)
-            config_path = output / "studio_session_input.json"
-            _write_json(config_path, config)  # JSON is also valid YAML.
+            RunHistory(self.settings).remember(output)
             self._publish({"state": "preparing", "stage": "freezing engine and inputs", "session_dir": str(output),
                 "start": config.get('start', 1), "end": config.get('end', 1),
                 "first_prediction_frame": int(config.get('start', 1)) + bool(config.get('reviewed_csv'))})
@@ -368,17 +390,14 @@ class AssistedRunController(QtCore.QObject):
         process.errorOccurred.connect(failed)
         environment = QtCore.QProcessEnvironment.systemEnvironment()
         environment.insert('CELLUNIVERSE_STUDIO_OWNER_PID', str(os.getpid()))
-        if getattr(sys, 'frozen', False):
-            environment.insert('CELLUNIVERSE_STUDIO_SESSION_DIR', str(self.session_dir.resolve()))
-        else:
-            environment.remove('CELLUNIVERSE_STUDIO_SESSION_DIR')
+        environment.insert('CELLUNIVERSE_STUDIO_SESSION_DIR', str(self.session_dir.resolve()))
         process.setProcessEnvironment(environment)
         process.setWorkingDirectory(str(self._engine))
         process.start(self._python, ["-B", str(self._engine / ENGINE_SCRIPT), *arguments])
 
     def _prepared(self):
         assert self.session_dir is not None and self._engine is not None
-        _write_json(self.session_dir / "studio_engine_binding.json", {
+        _write_json(run_path(self.session_dir, 'studio_engine_binding.json'), {
             "cpp_root": str(self._engine), "python": self._python,
             "created_unix": time.time(), "engine_kind": "incremental_full_mixed"})
         self._launch_worker()
@@ -390,11 +409,8 @@ class AssistedRunController(QtCore.QObject):
         env = dict(os.environ, CELLUNIVERSE_STUDIO_OWNER_PID=str(os.getpid()),
                    PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1",
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
-        if getattr(sys, 'frozen', False):
-            env['CELLUNIVERSE_STUDIO_SESSION_DIR'] = str(self.session_dir.resolve())
-        else:
-            env.pop('CELLUNIVERSE_STUDIO_SESSION_DIR', None)
-        with (self.session_dir / "studio_worker.log").open("ab", buffering=0) as log:
+        env['CELLUNIVERSE_STUDIO_SESSION_DIR'] = str(self.session_dir.resolve())
+        with run_path(self.session_dir, 'studio_worker.log').open("ab", buffering=0) as log:
             self._worker = subprocess.Popen([self._python, "-B", str(self._engine / ENGINE_SCRIPT),
                 "run", "--session", str(self.session_dir)], stdin=subprocess.DEVNULL,
                 stdout=log, stderr=subprocess.STDOUT, cwd=str(self._engine), env=env,
@@ -404,13 +420,27 @@ class AssistedRunController(QtCore.QObject):
         self._timer.start()
         self._publish(dict(self.status, state='running', stage='starting worker', session_dir=str(self.session_dir)))
 
+    def release_deleted_run(self, directory):
+        if self.session_dir != directory:
+            return
+        self._timer.stop()
+        self._log_tail.reset(None)
+        self.session_dir = None
+        self._worker = None
+        self._pause_session = None
+        self._unexpected_exit = None
+        self._poll_again = False
+        self.request = {}
+        self._last_request = self._terminal = ""
+        self._publish({"state": "idle", "stage": "idle"})
+
     def load_run(self, directory):
         try:
             if self.is_busy():
                 raise RuntimeError("Wait for the current command or safe pause before opening another session.")
-            session = Path(directory).expanduser().absolute()
+            session = Path(directory).expanduser().resolve()
             _require_external(session)
-            binding = _read_json(session / "studio_engine_binding.json")
+            binding = _read_json(run_path(session, 'studio_engine_binding.json'))
             if getattr(sys, "frozen", False):
                 self._engine = resolve_engine_root()
                 self._python = runtime_python(self._engine, str(self._engine / ENGINE_PROFILE))
@@ -419,6 +449,8 @@ class AssistedRunController(QtCore.QObject):
                 self._python = binding["python"]
             if not (self._engine / ENGINE_SCRIPT).is_file():
                 raise FileNotFoundError("This session's algorithm installation is unavailable.")
+            from .run_history import RunHistory
+            RunHistory(self.settings).remember(session)
             self.session_dir = session
             self.request = {}
             self._last_request = self._terminal = ""
@@ -430,13 +462,13 @@ class AssistedRunController(QtCore.QObject):
             self._error(exc)
 
     def _continue_checkpoint(self):
-        session = _read_json(self.session_dir / 'session.json')
+        session = _read_json(run_path(self.session_dir, 'session.json'))
         if session.get('studio_supervised_frames'):
             self._launch_worker()
             return
         # Older sessions pin their supervisor along with their scientific code.
         # Keep the original run intact and freeze a new run from its ledger.
-        ledger = _read_json(self.session_dir / 'ledger.json')
+        ledger = _read_json(run_path(self.session_dir, 'ledger.json'))
         inputs = dict(session['config'])
         previous_engine = Path(session['source_cpp'])
         profile = str(inputs.get('engine_yaml') or ENGINE_PROFILE)
@@ -447,7 +479,7 @@ class AssistedRunController(QtCore.QObject):
         if inputs.get('delivery_csv') and Path(inputs['delivery_csv']).parent == self.session_dir:
             inputs.pop('delivery_csv')
         for key in ('output_root', 'studio_source', 'initial_accepted_csv', 'initial_accepted_sha256',
-                    'reviewed_csv', 'reviewed_csv_sha256'):
+                    'reviewed_csv', 'reviewed_csv_sha256', 'studio_start_origin'):
             inputs.pop(key, None)
         if ledger['accepted_csv']:
             inputs.update(reviewed_csv=ledger['accepted_csv'], reviewed_csv_sha256=ledger['accepted_sha256'],
@@ -462,10 +494,10 @@ class AssistedRunController(QtCore.QObject):
         try:
             if self.session_dir is None:
                 raise RuntimeError("Choose a saved session first.")
-            status = _read_json(self.session_dir / "status.json")
+            status = _read_json(run_path(self.session_dir, 'status.json'))
             state = status.get("state", status.get("status"))
             if state == "needs_review":
-                request = _read_json(self.session_dir / "request.json")
+                request = _read_json(run_path(self.session_dir, 'request.json'))
                 if not self.request or any(request.get(key) != self.request.get(key) for key in ("request_id", "source_sha256")):
                     raise ValueError("The pending review changed. Reload it before submitting this correction.")
                 path = Path(corrected_csv).expanduser()

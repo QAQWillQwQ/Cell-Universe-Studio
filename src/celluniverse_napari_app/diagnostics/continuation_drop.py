@@ -74,7 +74,7 @@ class ContinuationDrop(QtCore.QObject):
         super().__init__(parent)
         self.region = region
         region.setAcceptDrops(True)
-        region.setToolTip('Drop one saved lineage CSV here to review its settings, then click Run.')
+        region.setAccessibleDescription('Drop one saved lineage CSV here to review its settings, then click Run.')
         QtWidgets.QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):
@@ -105,11 +105,12 @@ class _Signals(QtCore.QObject):
 
 
 class ContinuationTask(QtCore.QRunnable):
-    def __init__(self, source, settings, engine_yaml, mode, folder=None, selection=None):
+    def __init__(self, source, settings, engine_yaml, mode, folder=None, selection=None, *, output_parent=None):
         super().__init__()
         self.args = source, settings, engine_yaml
         self.signals = _Signals()
-        self.kwargs = dict(mode=mode, folder=folder, selection=selection, progress=self.signals.progress.emit)
+        self.kwargs = dict(mode=mode, folder=folder, selection=selection, output_parent=output_parent,
+                           progress=self.signals.progress.emit)
 
     def run(self):
         try:

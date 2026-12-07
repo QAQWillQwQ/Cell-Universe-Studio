@@ -5,6 +5,7 @@ copy and returns a new CSV; acceptance and continuation stay with the engine.
 """
 from __future__ import annotations
 
+from ..runtime.run_layout import run_path
 from dataclasses import dataclass
 import hashlib
 import json
@@ -50,7 +51,7 @@ def prepare_review_draft(request: dict) -> ReviewDraft:
         raise ValueError("The pending CSV changed. Reload the review request before editing.")
     # Each opening is independent. Reopening a request cannot overwrite a
     # saved correction or the recovery data of an earlier editing window.
-    folder = session / "editor_drafts" / token / uuid.uuid4().hex
+    folder = run_path(session, 'editor_drafts') / token / uuid.uuid4().hex
     folder.mkdir(parents=True, exist_ok=False)
     draft = folder / "candidate_copy.csv"
     draft.write_bytes(raw)
