@@ -64,8 +64,8 @@ class LocalAppToolbarTests(unittest.TestCase):
 
     def test_toolbar_groups_use_compact_explicit_spacing(self) -> None:
         self.assertIsNotNone(self.toolbar)
-        self.assertEqual(self.navigation_area.layout().spacing(), 16)
-        self.assertEqual(self.navigation_buttons.layout().spacing(), 8)
+        self.assertEqual(self.navigation_area.layout().spacing(), 12)
+        self.assertEqual(self.navigation_buttons.layout().spacing(), 6)
         self.assertEqual(self.appearance_controls.layout().spacing(), 6)
 
         title = self.navigation_area.findChild(QtWidgets.QLabel, "AppTitle")
@@ -75,13 +75,14 @@ class LocalAppToolbarTests(unittest.TestCase):
             appearance_label.x() + appearance_label.width()
         )
         if title.isVisible():
-            self.assertEqual(title_gap, 16)
+            self.assertEqual(title_gap, 12)
         self.assertEqual(appearance_gap, 6)
 
         buttons = list(self.window.nav_buttons.values())
         for previous, following in zip(buttons, buttons[1:]):
-            gap = following.x() - (previous.x() + previous.width())
-            self.assertEqual(gap, 8)
+            left = previous.mapTo(self.toolbar, previous.rect().topRight()).x()
+            right = following.mapTo(self.toolbar, following.rect().topLeft()).x()
+            self.assertEqual(right - left - 1, 6)
         self.assertTrue(all(button.height() <= 30 for button in buttons))
         # 38 was the old cap and it is what squeezed the tabs onto the bottom
         # border. Keep the bar compact, but never tighter than its own hint.
@@ -105,7 +106,9 @@ class LocalAppToolbarTests(unittest.TestCase):
             self.app.processEvents()
             self.assertTrue(strip.isVisible(), width)
             controls = [*window.nav_buttons.values(), window.theme_combo, window.visual_style_combo]
-            controls.append(strip.overflow if strip.overflow.isVisible() else strip.add_button)
+            controls.append(strip.add_button)
+            if strip.overflow.isVisible():
+                controls.append(strip.overflow)
             for control in controls:
                 center = control.mapTo(self.toolbar, control.rect().center())
                 self.assertIs(self.toolbar.childAt(center), control, (width, control.objectName()))
@@ -119,6 +122,47 @@ class LocalAppToolbarTests(unittest.TestCase):
         window.set_initializer_tabs([], None)
         window.nav_buttons["initializer"].click()
         self.assertTrue(strip.isHidden())
+
+    def test_dataset_growth_reclaims_space_from_page_titles(self) -> None:
+        window = self.window
+        window.resize(1280, 700)
+        window.open_page("initializer")
+        strip = window.initializer_tabs
+        chip = window.nav_buttons["initializer"]
+        other_pages = [button for key, button in window.nav_buttons.items() if key != "initializer"]
+        entries = [(str(i), f"Pos{i}", f"/datasets/Pos{i}") for i in range(1, 13)]
+
+        widths, labels = [], []
+        for count in (2, 4, 8, 12):
+            window.set_initializer_tabs(entries[:count], "2")
+            self.app.processEvents()
+            self.assertEqual(strip.tabs.count(), count)
+            labels.append(sum(bool(button._visible_label()) for button in other_pages))
+            widths.append(strip.width())
+            self.assertTrue(all(button.isVisible() and button.accessibleName() for button in other_pages))
+            self.assertTrue(strip.add_button.isVisible())
+            chip_right = chip.mapTo(self.toolbar, chip.rect().topRight()).x()
+            tabs_left = strip.mapTo(self.toolbar, strip.rect().topLeft()).x()
+            self.assertEqual(chip_right + 1, tabs_left)
+            if count == 4:
+                self.assertTrue(all(strip.tabs.rect().contains(strip.tabs.tabRect(i)) for i in range(count)))
+        self.assertGreater(widths[-1], widths[1])
+        self.assertLess(labels[-1], labels[0])
+        chip.click()
+        self.app.processEvents()
+        self.assertFalse(strip.isVisible())
+        self.assertEqual(chip.text(), "Cell Initializer")
+        self.assertGreater(sum(bool(button._visible_label()) for button in other_pages), labels[-1])
+        chip.click()
+        self.app.processEvents()
+        self.assertTrue(strip.isVisible())
+        self.assertEqual(strip.tabs.count(), len(entries))
+        self.assertEqual(strip.tabs.tabData(strip.tabs.currentIndex()), "2")
+        window.resize(2400, 900)
+        window.set_initializer_tabs([(str(i), f"Position {i} replicate A", "") for i in range(24)], "2")
+        self.app.processEvents()
+        self.assertGreater(self.toolbar.width(), 1680)
+        self.assertGreater(strip.width(), widths[-1])
 
     def test_toolbar_groups_do_not_overlap_at_1024_pixels(self) -> None:
         navigation_right = self.navigation_area.mapTo(

@@ -365,8 +365,9 @@ class CsvOpenTests(unittest.TestCase):
                 self.assertEqual(window._active_initializer_id, second_key)
                 self.assertEqual(two.cells[0].name, "unsaved edit")
                 self.assertTrue(two._has_unsaved_initializer_changes())
-                self.assertIs(window._new_initializer_tab(), blank)
+                self.assertIsNot(window._new_initializer_tab(), blank)
                 self.assertTrue(window._close_initializer_tab(window._active_initializer_id))
+                self.assertTrue(window._close_initializer_tab(blank._workspace_id))
                 two.edit_synced_review_frame(two.current_volume_index)
                 self.assertEqual(window._active_initializer_id, second_key)
                 tree = two.open_lineage_tree()
@@ -391,6 +392,59 @@ class CsvOpenTests(unittest.TestCase):
                 window.close()
                 window.deleteLater()
                 app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+    def test_plus_creates_multiple_empty_tabs_and_loads_the_selected_one(self):
+        import numpy as np
+        import tifffile
+        from PyQt5 import QtCore
+        from tests.test_synced_workspace_parity import ModelViewer
+        from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
+
+        images = []
+        for number in range(1, 6):
+            folder = self.root / f"Pos{number}"
+            folder.mkdir()
+            image = folder / "t001.tif"
+            tifffile.imwrite(image, np.full((8, 12, 14), number, np.uint8), photometric="minisblack")
+            images.append(image)
+        with patch.dict(os.environ, {"CELL_GENESIS_RECOVERY_DIR": str(self.root / "recovery")}), \
+                patch("napari.Viewer", ModelViewer):
+            window = CellUniverseLocalApp()
+            try:
+                first = window.open_page("initializer")
+                self.assertTrue(first._load_tiff_with_error_dialog(images[0]))
+                blanks = []
+                for _ in range(4):
+                    window.initializer_tabs.add_button.click()
+                    blanks.append(window._existing_initializer())
+                self.assertEqual(len(set(blanks)), 4)
+                self.assertEqual(len(window.initializer_tabs.entries), 5)
+
+                # Fill an earlier blank while other empty pages still exist.
+                for slot in (2, 0, 3, 1):
+                    editor = blanks[slot]
+                    window._select_initializer_tab(editor._workspace_id)
+                    self.assertTrue(editor._load_tiff_with_error_dialog(images[slot + 1]))
+                    self.assertIs(window.pages.currentWidget(), editor)
+                    self.assertEqual(int(editor.volume[0, 0, 0]), slot + 2)
+                self.assertEqual([name for _, name, _ in window.initializer_tabs.entries],
+                                 [f"Pos{i}" for i in range(1, 6)])
+                self.assertEqual(len({id(e.napari_viewer) for e in [first, *blanks]}), 5)
+                self.assertTrue(blanks[1]._load_tiff_with_error_dialog(images[0]))
+                self.assertIs(window.pages.currentWidget(), first)
+                self.assertEqual(len(window.initializer_tabs.entries), 5)
+                for _ in range(2):
+                    window.initializer_tabs.add_button.click()
+                for editor in [first, *blanks]:
+                    self.assertTrue(window._close_initializer_tab(editor._workspace_id))
+                self.assertEqual([name for _, name, _ in window.initializer_tabs.entries],
+                                 ["New dataset", "New dataset"])
+            finally:
+                for editor in window._initializer_editors.values():
+                    editor._close_approved = True
+                window.close()
+                window.deleteLater()
+                self.app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
     def test_kept_tab_draft_survives_new_edits_and_deferred_recovery_after_restart(self):
         import numpy as np

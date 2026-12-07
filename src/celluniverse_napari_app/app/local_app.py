@@ -1134,16 +1134,19 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._initializer_display_refresh_serial += 1
         serial = self._initializer_display_refresh_serial
         for delay in delays:
-            timer = QtCore.QTimer(self)
+            timer = QtCore.QTimer(page)
             timer.setSingleShot(True)
-            timer.timeout.connect(
-                lambda current=page, token=serial: self._deliver_initializer_display_refresh(
-                    current,
-                    token,
-                )
-            )
+            timer.setProperty("refreshSerial", serial)
+            timer.timeout.connect(self._on_initializer_refresh_timeout)
             timer.timeout.connect(timer.deleteLater)
             timer.start(max(0, int(delay)))
+
+    @QtCore.pyqtSlot()
+    def _on_initializer_refresh_timeout(self):
+        # Qt disconnects this slot with the window and destroys the timer
+        # with its page, even if the tab is closed during the redraw delay.
+        timer = self.sender()
+        self._deliver_initializer_display_refresh(timer.parent(), timer.property("refreshSerial"))
 
     @staticmethod
     def _trace_refresh(message: str) -> None:
@@ -1196,7 +1199,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             else:
                 title, tooltip = "New dataset", "Open a TIFF sequence or GT CSV"
             entries.append((key, title, tooltip))
-        self.set_initializer_tabs(entries if has_dataset else [], self._active_initializer_id)
+        show_tabs = has_dataset or len(entries) > 1
+        self.set_initializer_tabs(entries if show_tabs else [], self._active_initializer_id)
 
     def _select_initializer_tab(self, key):
         editor = self._initializer_editors.get(key)
@@ -1208,10 +1212,6 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         return self.open_page("initializer")
 
     def _new_initializer_tab(self):
-        for key, editor in self._initializer_editors.items():
-            if not (getattr(editor, "volume_paths", ()) or getattr(editor, "cells", ())
-                    or getattr(editor, "_tab_loading", False)):
-                return self._select_initializer_tab(key)
         key = f"{self._workspace_id}_{uuid4().hex}"
         editor = self._build_initializer_panel(key)
         self.pages.addWidget(editor)
@@ -1273,8 +1273,10 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             if matches:
                 return self._select_initializer_tab(key)
         previous = self._active_initializer_id
-        original_keys = set(self._initializer_editors)
-        editor = self._new_initializer_tab()
+        active = self._initializer_editors[previous]
+        create_tab = bool(getattr(active, "volume_paths", ()) or getattr(active, "cells", ())
+                          or getattr(active, "_tab_loading", False))
+        editor = self._new_initializer_tab() if create_tab else self._select_initializer_tab(previous)
         target_key = self._active_initializer_id
         editor._tab_loading = True
         loaded = False
@@ -1285,7 +1287,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
                 return editor
         finally:
             editor._tab_loading = False
-            if not loaded and target_key not in original_keys:
+            if not loaded and create_tab:
                 self._close_initializer_tab(target_key)
                 if previous in self._initializer_editors:
                     self._select_initializer_tab(previous)
@@ -1733,18 +1735,25 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         nav_buttons.setObjectName("NavigationButtons")
         nav_layout = QtWidgets.QHBoxLayout(nav_buttons)
         nav_layout.setContentsMargins(0, 0, 0, 0)
-        nav_layout.setSpacing(8)
+        nav_layout.setSpacing(6)
+        self._page_button_layout = nav_layout
         for key, button in self.nav_buttons.items():
-            nav_layout.addWidget(button)
             if key == "initializer":
-                nav_layout.addWidget(self.initializer_tabs)
+                group_layout = QtWidgets.QHBoxLayout()
+                group_layout.setContentsMargins(0, 0, 0, 0)
+                group_layout.setSpacing(0)
+                group_layout.addWidget(button)
+                group_layout.addWidget(self.initializer_tabs)
+                nav_layout.addLayout(group_layout)
+            else:
+                nav_layout.addWidget(button)
 
         navigation_area = QtWidgets.QWidget()
         navigation_area.setObjectName("NavigationArea")
         self._navigation_area = navigation_area
         navigation_layout = QtWidgets.QHBoxLayout(navigation_area)
         navigation_layout.setContentsMargins(0, 0, 0, 0)
-        navigation_layout.setSpacing(16)
+        navigation_layout.setSpacing(12)
         navigation_layout.addWidget(title)
         navigation_layout.addWidget(nav_buttons)
 
@@ -1817,68 +1826,78 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def _update_initializer_group(self):
         strip = self.initializer_tabs
         button = self.nav_buttons["initializer"]
-        label, tip = "Cell Initializer", "Cell Initializer"
+        tip = "Cell Initializer"
         if strip.entries:
-            label += "  ▾" if strip.expanded else "  ▸"
             verb = "Collapse" if strip.expanded else "Expand"
             tip = f"{verb} dataset tabs ({len(strip.entries)})"
-        button.setText(label)
+        button.set_group_chip(bool(strip.entries), strip.expanded)
         button.setToolTip(tip)
         button.setAccessibleDescription(tip)
-        button.setFixedWidth(button.sizeHint().width())
         self._fit_top_navigation(self.appearance_toolbar.width())
 
     def _fit_top_navigation(self, width):
-        buttons = self.nav_buttons.values()
-        button_gaps = (len(buttons) - 1) * 8
-        full = button_gaps + sum(button.width_for_label(button.text()) for button in buttons)
-        icons = button_gaps + sum(button.width_for_label("") for button in buttons)
-        selected = icons + sum(button.width_for_label(button.text()) - button.width_for_label("")
-                               for button in buttons if button.isChecked())
-        # Leave room for the toolbar frame, end padding, and the gap between groups.
-        available = width - 32
-        selectors = self.theme_combo.sizeHint().expandedTo(self.theme_combo.minimumSize()).width()
-        selectors += self.visual_style_combo.sizeHint().expandedTo(self.visual_style_combo.minimumSize()).width() + 6
-        with_caption = selectors + self._appearance_label.sizeHint().width() + 6
-        tab_width = self.initializer_tabs.preferred_width()
-        tab_gap = 8 if tab_width else 0
-        minimum_tabs = min(30, tab_width) + tab_gap
-        stacked = icons + minimum_tabs + selectors > available
-        caption = stacked or selected + minimum_tabs + with_caption <= available
-        nav_width = available if stacked else available - (with_caption if caption else selectors)
-        self._appearance_label.setVisible(caption)
-        self._appearance_controls.setFixedWidth(with_caption if caption else selectors)
-        title_width = self._navigation_title.sizeHint().width() + 16
-        # Prefer room for a few dataset names before expanding page captions.
-        tab_space = min(tab_width, 420, max(0, nav_width - icons - tab_gap))
+        buttons = list(self.nav_buttons.values())
         group = self.nav_buttons["initializer"]
-        space_with_group_name = nav_width - icons - tab_gap - (group.width_for_label(group.text()) - group.width_for_label(""))
-        if space_with_group_name >= 122:
-            tab_space = min(tab_space, space_with_group_name)
-        button_space = nav_width - tab_space - tab_gap
-        show_title = full + title_width <= button_space
+        strip = self.initializer_tabs
+        strip.set_page_active(group.isChecked())
+        gaps = (len(buttons) - 1) * self._page_button_layout.spacing()
+        full = gaps + sum(button.width_for_label(button.text()) for button in buttons)
+        icons = gaps + sum(button.width_for_label("") for button in buttons)
+        title_width = self._navigation_title.sizeHint().width() + self._navigation_area.layout().spacing()
+        desired_tabs = strip.preferred_width()
+        minimum_tabs = strip.minimum_width() if desired_tabs else 0
+        appearance_gap = self._appearance_controls.layout().spacing()
+        selectors = sum(combo.sizeHint().expandedTo(combo.minimumSize()).width()
+                        for combo in (self.visual_style_combo, self.theme_combo)) + appearance_gap
+        caption_width = self._appearance_label.sizeHint().width() + appearance_gap
+        # Nine pixels of toolbar inset on each side, plus a gap before Appearance.
+        available = width - 18
+        stacked = icons + minimum_tabs + 8 + selectors > available
+        row_budget = available if stacked else available - selectors - 8
+        group_label = group.width_for_label(group.text()) - group.width_for_label("")
+        # At normal widths, lend the space for the Appearance caption to dataset
+        # tabs as well. Both selectors remain usable at every width.
+        caption = stacked or icons + group_label + desired_tabs + caption_width <= row_budget
+        self._appearance_label.setVisible(caption)
+        self._appearance_controls.setFixedWidth(selectors + (caption_width if caption else 0))
+        budget = row_budget - (caption_width if caption and not stacked else 0)
+
+        show_title = full + desired_tabs + title_width <= budget
         self._navigation_title.setVisible(show_title)
-        if self.initializer_tabs.entries and full > button_space:
-            # Keep the group identified while its datasets share the bar.
-            # Use remaining width for the current page and other page names.
-            extra = button_space - icons
-            priority = sorted(buttons, key=lambda b: (b.page_key != "initializer", not b.isChecked()))
-            for button in priority:
-                cost = button.width_for_label(button.text()) - button.width_for_label("")
-                show = cost <= extra
-                button.set_compact(not show, show_selected=False)
-                if show:
-                    extra -= cost
-        else:
+        if not strip.entries:
+            selected = icons + sum(button.width_for_label(button.text()) - button.width_for_label("")
+                                   for button in buttons if button.isChecked())
             for button in buttons:
-                button.set_compact(full > button_space, show_selected=selected <= button_space)
-        used = button_gaps + sum(button.width() for button in buttons) + (title_width if show_title else 0)
-        strip_width = min(tab_width, max(0, nav_width - used - tab_gap))
-        self.initializer_tabs.fit_width(strip_width)
-        self._navigation_area.setFixedWidth(used + (strip_width + tab_gap if strip_width else 0))
+                button.set_compact(full > budget, show_selected=selected <= budget)
+        else:
+            # Keep the group name when there is room for it and the add/menu
+            # controls. Open dataset names take priority over other page titles.
+            show_group_name = icons + group_label + minimum_tabs <= budget
+            group.set_compact(not show_group_name, show_selected=False)
+            free = budget - icons - (group_label if show_group_name else 0) - desired_tabs
+            for button in sorted((b for b in buttons if b is not group), key=lambda b: not b.isChecked()):
+                label_width = button.width_for_label(button.text()) - button.width_for_label("")
+                show_label = label_width <= free
+                button.set_compact(not show_label, show_selected=False)
+                if show_label:
+                    free -= label_width
+
+        used = gaps + sum(button.width() for button in buttons) + (title_width if show_title else 0)
+        strip_width = min(desired_tabs, max(0, budget - used))
+        strip.fit_width(strip_width)
+        self._navigation_area.setFixedWidth(used + strip_width)
         direction = QtWidgets.QBoxLayout.TopToBottom if stacked else QtWidgets.QBoxLayout.LeftToRight
         self._navigation_row.setDirection(direction)
         self.appearance_toolbar.setFixedHeight(80 if stacked else 46)
+
+        # Large displays can lend more than the usual floating bar width to
+        # long groups. Only the screen and actual tab widths bound this row.
+        preferred = full + desired_tabs + selectors + caption_width + 26 if desired_tabs else 0
+        toolbar = self.appearance_toolbar
+        if toolbar.property("datasetNavigationWidth") != preferred:
+            toolbar.setProperty("datasetNavigationWidth", preferred)
+            if hasattr(self, "workspace_surface"):
+                self.workspace_surface._layout_pages()
 
     def _visual_style_changed(self, *_args) -> None:
         style = normalize_visual_style(self.visual_style_combo.currentData())

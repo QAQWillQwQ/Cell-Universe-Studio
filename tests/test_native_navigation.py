@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5 import QtCore, QtTest, QtWidgets
+from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 from celluniverse_napari_app.ui.navigation import GlassNavButton, InitializerTabStrip, PAGE_APPEARANCE
 
 
@@ -67,6 +67,7 @@ def test_dataset_tabs_route_clicks_close_and_overflow_by_id():
     strip.fit_width(280)
     app.processEvents()
     assert strip.tabs.tabToolTip(1) == '/second/Pos1'
+    assert not strip.tabs.tabIcon(0).isNull()
     QtTest.QTest.mouseClick(strip.tabs, QtCore.Qt.LeftButton, pos=strip.tabs.tabRect(1).center())
     assert list(selected) == [['position-b']]
     QtTest.QTest.mouseClick(strip.tabs, QtCore.Qt.LeftButton, pos=strip.tabs.tabRect(1).center())
@@ -75,14 +76,18 @@ def test_dataset_tabs_route_clicks_close_and_overflow_by_id():
     assert list(closed) == [['position-a']]
     strip.add_button.click()
     assert len(created) == 1
-    # Even when only one whole tab fits, names such as Pos1 stay legible.
-    strip.fit_width(128)
+    # A scrolling strip still leaves the current short tab and its close button reachable.
+    strip.fit_width(175)
     app.processEvents()
-    option = QtWidgets.QStyleOptionTab()
-    strip.tabs.initStyleOption(option, 1)
-    assert option.text == 'Pos1'
-    strip.fit_width(42)
+    assert strip.tabs.isVisible()
+    close = strip.tabs.tabButton(1, QtWidgets.QTabBar.RightSide)
+    assert strip.tabs.childAt(close.mapTo(strip.tabs, close.rect().center())) is close
+    strip.fit_width(strip.minimum_width())
     assert strip.overflow.isVisible() and strip.tabs.isHidden()
+    assert strip.add_button.isVisible()
+    assert strip.add_button.geometry().left() > strip.overflow.geometry().right()
+    QtTest.QTest.mouseClick(strip.add_button, QtCore.Qt.LeftButton)
+    assert len(created) == 2
     strip._populate_menu()
     actions = strip.overflow.menu().actions()
     assert actions[1].isChecked()
@@ -91,3 +96,49 @@ def test_dataset_tabs_route_clicks_close_and_overflow_by_id():
     actions[-1].trigger()
     assert list(closed)[-1] == ['position-b']
     strip.close()
+
+
+def test_active_dataset_tab_keeps_contrast_on_a_transparent_toolbar():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    strip = InitializerTabStrip()
+    strip.set_sessions([('a', 'Pos1', ''), ('b', 'Pos2', '')], 'a')
+    strip.fit_width(strip.preferred_width())
+    app.processEvents()
+    rect = strip.tabs.tabRect(0)
+    # Sample the interior above the favicon and text, below the outline.
+    sample = QtCore.QPoint(rect.center().x(), rect.top() + 4)
+    for foreground in (QtGui.QColor('#151829'), QtGui.QColor('#f4f5fa')):
+        palette = strip.tabs.palette()
+        palette.setColor(QtGui.QPalette.Window, QtGui.QColor(0, 0, 0, 0))
+        palette.setColor(QtGui.QPalette.WindowText, foreground)
+        strip.tabs.setPalette(palette)
+        image = strip.tabs.grab().toImage()
+        fill = image.pixelColor(sample * image.devicePixelRatio())
+        assert abs(fill.lightness() - foreground.lightness()) >= 120
+    strip.close()
+
+
+def test_initializer_chip_keeps_page_icon_and_accent_in_every_group_state():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    button = GlassNavButton('Cell Initializer', page_key='initializer')
+    button.setFixedHeight(30)
+    symbol, color = PAGE_APPEARANCE['initializer']
+    assert (symbol, color) == ('circle.hexagongrid.fill', '#38d6be')
+    accent = QtGui.QColor(color)
+    def painted_symbol(image, left):
+        return {(x, y) for x in range(16) for y in range(16)
+                if image.pixelColor(QtCore.QPoint(left + x, 7 + y) * image.devicePixelRatio()) == accent}
+
+    with patch.object(button._material, 'update', return_value=False):
+        original = painted_symbol(button.grab().toImage(), 9)
+    assert len(original) >= 8
+    for expanded in (True, False):
+        button.set_group_chip(True, expanded)
+        for compact in (False, True):
+            button.set_compact(compact, show_selected=False)
+            image = button.grab().toImage()
+            scale = image.devicePixelRatio()
+            assert painted_symbol(image, 8) == original
+            rule = image.pixelColor(QtCore.QPoint(button.width() // 2, button.height() - 1) * scale)
+            assert (rule == accent) == expanded
+    button.close()

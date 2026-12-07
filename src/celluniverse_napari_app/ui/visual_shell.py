@@ -296,7 +296,8 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         inset = 0
         if self.navigation is not None and not self.navigation.isHidden():
             margin = min(14, rect.width() // 80)
-            width = min(1680, rect.width() - 2 * margin)
+            preferred = max(1680, self.navigation.property("datasetNavigationWidth") or 0)
+            width = min(preferred, rect.width() - 2 * margin)
             self.navigation.setGeometry((rect.width() - width) // 2, 7, width, self.navigation.height())
             inset = min(rect.height(), self.navigation.geometry().bottom() + 8)
         page = self.pages.currentWidget()

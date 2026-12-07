@@ -14,6 +14,24 @@ PAGE_APPEARANCE = {
     'video': ('film.fill', '#ff6579'),
 }
 
+INITIALIZER_ACCENT = QtGui.QColor(PAGE_APPEARANCE["initializer"][1])
+
+
+def _dataset_icon():
+    # Match the ordinary Initializer page in all of its grouped states.
+    from .native_glass import native_symbol_icon
+    icon = native_symbol_icon(PAGE_APPEARANCE["initializer"][0], INITIALIZER_ACCENT)
+    if icon is not None and not icon.isNull():
+        return icon
+    pixmap = QtGui.QPixmap(32, 32)
+    pixmap.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(pixmap)
+    painter.scale(32 / 18, 32 / 18)
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    paint_page_icon(painter, "initializer")
+    painter.end()
+    return QtGui.QIcon(pixmap)
+
 
 class FloatingNavigationBar(QtWidgets.QToolBar):
     widthChanged = QtCore.pyqtSignal(int)
@@ -38,9 +56,93 @@ class FloatingNavigationBar(QtWidgets.QToolBar):
 
 
 class DatasetTabBar(QtWidgets.QTabBar):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.page_active = True
+        self.setMouseTracking(True)
+        self.setFixedHeight(30)
+        self.setIconSize(QtCore.QSize(16, 16))
+        font = self.font()
+        font.setPixelSize(12)
+        self.setFont(font)
+
+    def tabSizeHint(self, index):
+        name = self.tabText(index).replace("&&", "&")
+        return QtCore.QSize(min(236, self.fontMetrics().horizontalAdvance(name) + 66), 30)
+
     def minimumTabSizeHint(self, index):
-        # Scroll complete dataset names instead of reducing every tab to 'P…'.
-        return self.tabSizeHint(index)
+        # Keep short names intact. Long names first elide, then the strip scrolls.
+        return QtCore.QSize(min(132, self.tabSizeHint(index).width()), 30)
+
+    def _active_outline(self, rect):
+        left, right = rect.left(), rect.right() + 1
+        foot, top = self.height() - 1, 1
+        path = QtGui.QPainterPath(QtCore.QPointF(left, foot))
+        path.quadTo(left + 7, foot, left + 7, foot - 7)
+        path.lineTo(left + 7, top + 8)
+        path.quadTo(left + 7, top, left + 15, top)
+        path.lineTo(right - 15, top)
+        path.quadTo(right - 7, top, right - 7, top + 8)
+        path.lineTo(right - 7, foot - 7)
+        path.quadTo(right - 7, foot, right, foot)
+        return path
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setClipRegion(event.region())
+        text_color = self.palette().color(QtGui.QPalette.WindowText)
+        # Stylesheets can leave Window dark in the light theme. WindowText
+        # is the color actually used to draw the name over the selected fill.
+        dark = text_color.lightness() >= 128
+        active = self.currentIndex() if self.page_active else -1
+        hovered = self.tabAt(self.mapFromGlobal(QtGui.QCursor.pos())) if self.underMouse() else -1
+        foot = self.height() - 1
+        for index in range(self.count()):
+            rect = self.tabRect(index)
+            if not rect.intersects(event.rect()):
+                continue
+            left, right = rect.left(), rect.right() + 1
+            if index == active:
+                path = self._active_outline(rect)
+                painter.fillPath(path, QtGui.QColor("#263c3b" if dark else "#ffffff"))
+                painter.setPen(QtGui.QPen(INITIALIZER_ACCENT, 2, QtCore.Qt.SolidLine, QtCore.Qt.FlatCap))
+                painter.setBrush(QtCore.Qt.NoBrush)
+                painter.drawPath(path)
+            else:
+                if index == hovered:
+                    painter.setPen(QtCore.Qt.NoPen)
+                    hover = QtGui.QColor(INITIALIZER_ACCENT)
+                    hover.setAlpha(38)
+                    painter.setBrush(hover)
+                    painter.drawRoundedRect(QtCore.QRectF(rect).adjusted(3, 2, -3, -4), 6, 6)
+                if index > 0 and index - 1 != active:
+                    painter.setPen(QtGui.QPen(QtGui.QColor(130, 148, 145, 90), 1))
+                    painter.drawLine(left, 8, left, 21)
+                painter.fillRect(QtCore.QRect(left, foot - 1, rect.width(), 2), INITIALIZER_ACCENT)
+            icon_rect = QtCore.QRect(left + 13, (self.height()-16)//2, 16, 16)
+            self.tabIcon(index).paint(painter, icon_rect)
+            close = self.tabButton(index, QtWidgets.QTabBar.RightSide)
+            text_start = icon_rect.right() + 6
+            text_end = close.x() - 3 if close is not None else right - 9
+            label_rect = QtCore.QRect(text_start, 0, max(0, text_end - text_start), self.height()-2)
+            label = self.tabText(index).replace("&&", "&")
+            painter.setPen(text_color)
+            painter.drawText(label_rect, QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft,
+                             self.fontMetrics().elidedText(label, QtCore.Qt.ElideRight, label_rect.width()))
+            if (self.hasFocus() and self.window().testAttribute(QtCore.Qt.WA_KeyboardFocusChange)
+                    and index == self.currentIndex()):
+                painter.setPen(QtGui.QPen(text_color, 1, QtCore.Qt.DotLine))
+                painter.setBrush(QtCore.Qt.NoBrush)
+                painter.drawRoundedRect(QtCore.QRectF(rect).adjusted(10, 3, -10, -4), 4, 4)
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
 
 
 class InitializerTabStrip(QtWidgets.QWidget):
@@ -58,20 +160,14 @@ class InitializerTabStrip(QtWidgets.QWidget):
         self.setStyleSheet("""
             QWidget#InitializerTabStrip, QTabBar#InitializerDatasetTabs { background: transparent; }
             QTabBar#InitializerDatasetTabs::tab {
-                background: transparent; color: palette(window-text); border: 0;
-                border-bottom: 2px solid rgba(56,214,190,125); border-radius: 0;
-                padding: 3px 6px; min-width: 28px; max-width: 150px; margin: 0 1px;
+                background: transparent; border: 0; margin: 0; padding: 0 9px;
             }
-            QTabBar#InitializerDatasetTabs::tab:selected {
-                background: rgba(56,214,190,48); border-bottom: 2px solid #38bba7;
-            }
-            QTabBar#InitializerDatasetTabs::tab:hover { background: rgba(56,214,190,35); }
             QToolButton#DatasetTabAction {
                 color: palette(window-text); background: transparent;
-                border: 0; border-radius: 5px; padding: 1px 3px;
+                border: 0; border-radius: 7px; padding: 0;
             }
             QToolButton#DatasetTabAction:hover, QToolButton#DatasetTabAction:focus {
-                background: rgba(56,214,190,48);
+                background: rgba(56,214,190,44);
             }
             QToolButton#DatasetTabAction::menu-indicator { image: none; }
         """)
@@ -86,6 +182,7 @@ class InitializerTabStrip(QtWidgets.QWidget):
         self.tabs.setElideMode(QtCore.Qt.ElideRight)
         self.tabs.setUsesScrollButtons(True)
         self.tabs.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.dataset_icon = _dataset_icon()
         self.tabs.currentChanged.connect(self._select_tab)
         # Clicking the already selected dataset can return from another page.
         self.tabs.tabBarClicked.connect(self._click_tab)
@@ -98,7 +195,6 @@ class InitializerTabStrip(QtWidgets.QWidget):
         self.add_button.setToolTip("Open a new dataset tab")
         self.add_button.setFixedSize(24, 26)
         self.add_button.clicked.connect(self.newRequested)
-        layout.addWidget(self.add_button)
 
         self.overflow = QtWidgets.QToolButton()
         self.overflow.setObjectName("DatasetTabAction")
@@ -109,6 +205,7 @@ class InitializerTabStrip(QtWidgets.QWidget):
         self.overflow.menu().setToolTipsVisible(True)
         self.overflow.menu().aboutToShow.connect(self._populate_menu)
         layout.addWidget(self.overflow, 1)
+        layout.addWidget(self.add_button)
         self.hide()
 
     def set_sessions(self, entries, active_id):
@@ -122,7 +219,7 @@ class InitializerTabStrip(QtWidgets.QWidget):
                 while self.tabs.count():
                     self.tabs.removeTab(self.tabs.count() - 1)
                 for key, name, tooltip in entries:
-                    index = self.tabs.addTab(name.replace("&", "&&"))
+                    index = self.tabs.addTab(self.dataset_icon, name.replace("&", "&&"))
                     self.tabs.setTabData(index, key)
                     self.tabs.setTabToolTip(index, tooltip or name)
                     close = QtWidgets.QToolButton(self.tabs)
@@ -154,7 +251,7 @@ class InitializerTabStrip(QtWidgets.QWidget):
         menu = self.overflow.menu()
         menu.clear()
         for i, (key, name, tooltip) in enumerate(self.entries):
-            action = menu.addAction(name.replace("&", "&&"))
+            action = menu.addAction(self.dataset_icon, name.replace("&", "&&"))
             action.setToolTip(tooltip or name)
             action.setCheckable(True)
             action.setChecked(i == self.tabs.currentIndex())
@@ -166,21 +263,41 @@ class InitializerTabStrip(QtWidgets.QWidget):
     def preferred_width(self):
         if not self.entries or not self.expanded:
             return 0
-        return min(600, self.tabs.sizeHint().width() + self.add_button.width() + 2)
+        return self.tabs.sizeHint().width() + self.add_button.width() + self.layout().spacing()
+
+    def minimum_width(self):
+        return 54 if self.entries and self.expanded else 0
+
+    def set_page_active(self, active):
+        if self.tabs.page_active != bool(active):
+            self.tabs.page_active = bool(active)
+            self.tabs.update()
 
     def fit_width(self, width):
         self.setVisible(bool(width))
         if width <= 0:
             return
         self.setFixedWidth(width)
-        compact = width < 122
+        current = self.tabs.currentIndex()
+        available = width - self.add_button.width() - self.layout().spacing()
+        scroll_width = 2 * self.tabs.style().pixelMetric(QtWidgets.QStyle.PM_TabBarScrollButtonWidth,
+                                                        None, self.tabs)
+        compact = (current >= 0 and self.tabs.sizeHint().width() > available
+                   and self.tabs.minimumTabSizeHint(current).width() + scroll_width > available)
         self.tabs.setVisible(not compact)
-        self.add_button.setVisible(not compact)
+        self.add_button.show()
         self.overflow.setVisible(compact)
         if compact and self.tabs.currentIndex() >= 0:
             name = self.entries[self.tabs.currentIndex()][1]
-            text = self.overflow.fontMetrics().elidedText(name, QtCore.Qt.ElideRight, max(0, width - 26))
-            self.overflow.setText(f"{text if width >= 75 else len(self.entries)} ▾")
+            room = width - self.add_button.width() - self.layout().spacing() - 16
+            text = self.overflow.fontMetrics().elidedText(name, QtCore.Qt.ElideRight, max(0, room))
+            self.overflow.setText(f"{text if room >= 32 else len(self.entries)} ▾")
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.overflow.isVisible():
+            painter = QtGui.QPainter(self)
+            painter.fillRect(0, self.height()-2, self.overflow.geometry().right()+1, 2, INITIALIZER_ACCENT)
 
 
 class GlassNavButton(QtWidgets.QPushButton):
@@ -189,8 +306,11 @@ class GlassNavButton(QtWidgets.QPushButton):
         self.page_key = page_key
         self.symbol, color = PAGE_APPEARANCE[page_key]
         self.accent = QtGui.QColor(color)
+        self._group_icon = _dataset_icon() if page_key == "initializer" else None
         self._compact = False
         self._show_selected_label = True
+        self._group_chip = False
+        self._group_expanded = False
         self._material = NativeGlassRegion(self, role='navigation')
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setAttribute(QtCore.Qt.WA_Hover, True)
@@ -214,21 +334,34 @@ class GlassNavButton(QtWidgets.QPushButton):
             self.updateGeometry()
             self.update()
 
+    def set_group_chip(self, populated, expanded):
+        state = bool(populated), bool(expanded and populated)
+        if state == (self._group_chip, self._group_expanded):
+            return
+        self._group_chip, self._group_expanded = state
+        if self._group_chip:
+            self._material.hide()
+        self.setFixedWidth(self.sizeHint().width())
+        self.updateGeometry()
+        self.update()
+
     def _label_font(self):
         font = QtGui.QFont(self.font())
-        font.setPixelSize(13)
-        font.setWeight(QtGui.QFont.DemiBold if self.isChecked() else QtGui.QFont.Normal)
+        font.setPixelSize(12 if self._group_chip else 13)
+        font.setWeight(QtGui.QFont.Medium if self._group_chip else
+                       QtGui.QFont.DemiBold if self.isChecked() else QtGui.QFont.Normal)
         return font
 
     def _visible_label(self):
         return self.text() if not self._compact or (self.isChecked() and self._show_selected_label) else ''
 
     def width_for_label(self, label):
-        # AppKit uses point sized SF text, not Qt's pixel sized font metrics.
-        # Reserve a conservative native text budget, including NSTextField's
-        # cell insets, instead of clipping the native label to Qt's estimate.
-        width = QtGui.QFontMetrics(self._label_font()).horizontalAdvance(label)
-        return int(width * 1.35) + (64 if label else 38)
+        metrics = QtGui.QFontMetrics(self._label_font())
+        if self._group_chip:
+            # Two outer margins, six pixels of padding on either side of
+            # the icon and caption, and a five-pixel gap only for the caption.
+            return 32 + (5 + metrics.horizontalAdvance(label) if label else 0)
+        return 42 + metrics.horizontalAdvance(label) if label else 34
 
     def sizeHint(self):
         return QtCore.QSize(self.width_for_label(self._visible_label()), 30)
@@ -248,6 +381,28 @@ class GlassNavButton(QtWidgets.QPushButton):
         del event
         bounds = QtCore.QRectF(self.rect()).adjusted(1, 2, -1, -2)
         label = self._visible_label()
+        if self._group_chip:
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.Antialiasing)
+            if self._group_expanded:
+                p.fillRect(2, self.height()-2, self.width()-2, 2, self.accent)
+            chip = QtCore.QRectF(2, (self.height()-22)/2, self.width()-4, 22)
+            dark = self.palette().color(QtGui.QPalette.WindowText).lightness() >= 128
+            fill = QtGui.QColor("#1f4543" if dark else "#d7f1eb")
+            p.setPen(QtCore.Qt.NoPen)
+            p.setBrush(fill.darker(108) if self.isDown() else fill.lighter(106) if self.underMouse() else fill)
+            p.drawRoundedRect(chip, 6, 6)
+            icon_rect = QtCore.QRect(8, (self.height()-16)//2, 16, 16)
+            self._group_icon.paint(p, icon_rect)
+            if label:
+                p.setPen(QtGui.QColor("#e3fff8" if dark else "#123f39"))
+                p.setFont(self._label_font())
+                p.drawText(chip.adjusted(27, 0, -6, 0), QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, label)
+            if self.hasFocus() and self.window().testAttribute(QtCore.Qt.WA_KeyboardFocusChange):
+                p.setBrush(QtCore.Qt.NoBrush)
+                p.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.WindowText), 1, QtCore.Qt.DotLine))
+                p.drawRoundedRect(chip.adjusted(-1, -1, 1, 1), 6, 6)
+            return
         if self._material.update(bounds, text=label, symbol=self.symbol,
                                  color=self.accent, active=self.isChecked(),
                                  hovered=self.underMouse() or self.hasFocus(), pressed=self.isDown()):
@@ -259,16 +414,21 @@ class GlassNavButton(QtWidgets.QPushButton):
             painter.setPen(QtCore.Qt.NoPen)
             painter.setBrush(self.palette().color(QtGui.QPalette.AlternateBase))
             painter.drawRoundedRect(bounds, 8, 8)
-        painter.save()
-        painter.translate(10 if label else (self.width()-18)/2, (self.height()-18)/2)
-        painter.setPen(QtGui.QPen(self.accent, 1.7, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
-        painter.setBrush(QtCore.Qt.NoBrush)
-        paint_page_icon(painter, self.page_key)
-        painter.restore()
+        icon_rect = QtCore.QRect(9 if label else (self.width()-16)//2, (self.height()-16)//2, 16, 16)
+        if self._group_icon is not None:
+            self._group_icon.paint(painter, icon_rect)
+        else:
+            painter.save()
+            painter.translate(icon_rect.topLeft())
+            painter.scale(16/18, 16/18)
+            painter.setPen(QtGui.QPen(self.accent, 1.7, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
+            painter.setBrush(QtCore.Qt.NoBrush)
+            paint_page_icon(painter, self.page_key)
+            painter.restore()
         if label:
             painter.setFont(self._label_font())
             painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
-            painter.drawText(QtCore.QRectF(35, 0, self.width()-43, self.height()), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, label)
+            painter.drawText(QtCore.QRectF(31, 0, self.width()-40, self.height()), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, label)
 
 
 def paint_page_icon(p, key):
@@ -280,8 +440,10 @@ def paint_page_icon(p, key):
         for x in (1,11):
             for y in (1,11): p.drawRoundedRect(QtCore.QRectF(x,y,6,6),1,1)
     elif key == 'initializer':
-        for x,y,r in [(6,6,5),(13,12,4)]: p.drawEllipse(QtCore.QPointF(x,y),r,r)
-        p.drawPoint(QtCore.QPointF(6,6)); p.drawPoint(QtCore.QPointF(13,12))
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(INITIALIZER_ACCENT)
+        for x, y in ((6, 4), (12, 4), (3, 9), (9, 9), (15, 9), (6, 14), (12, 14)):
+            p.drawEllipse(QtCore.QPointF(x, y), 2.65, 2.65)
     elif key == 'lineage_creator':
         p.drawLine(9,2,9,8); p.drawLine(3,8,15,8)
         p.drawLine(3,8,3,15); p.drawLine(15,8,15,15)

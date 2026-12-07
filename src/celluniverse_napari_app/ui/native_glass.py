@@ -14,6 +14,30 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 GLASS_DISABLE_ENV = "CELL_GENESIS_DISABLE_GLASS"
 
 
+def native_symbol_icon(symbol: str, color: QtGui.QColor) -> QtGui.QIcon:
+    """Use the same macOS system glyph in Qt-painted navigation and AppKit controls."""
+    if sys.platform != "darwin":
+        return QtGui.QIcon()
+    try:
+        from AppKit import NSFontWeightRegular, NSImage, NSImageSymbolConfiguration
+    except ImportError:
+        return QtGui.QIcon()
+    image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, None)
+    if image is None:
+        return QtGui.QIcon()
+    # Rasterize once at a Retina-friendly size and preserve the original alpha mask.
+    config = NSImageSymbolConfiguration.configurationWithPointSize_weight_(44, NSFontWeightRegular)
+    data = image.imageWithSymbolConfiguration_(config).TIFFRepresentation()
+    pixmap = QtGui.QPixmap()
+    if data is None or not pixmap.loadFromData(bytes(data)):
+        return QtGui.QIcon()
+    painter = QtGui.QPainter(pixmap)
+    painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceIn)
+    painter.fillRect(pixmap.rect(), color)
+    painter.end()
+    return QtGui.QIcon(pixmap)
+
+
 class NativeGlassRegion(QtCore.QObject):
     """Actual AppKit decoration over an existing Qt window, with native text.
 

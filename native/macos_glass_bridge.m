@@ -1316,7 +1316,7 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     CGFloat fontSize = fmax(10., fmin(height - 8., [config[@"fontSize"] doubleValue]));
                     region.label.font = [NSFont systemFontOfSize:fontSize weight:NSFontWeightSemibold];
                 }
-                region.label.alignment = memoryDetails ? NSTextAlignmentLeft : NSTextAlignmentCenter;
+                region.label.alignment = memoryDetails || navigation ? NSTextAlignmentLeft : NSTextAlignmentCenter;
                 BOOL wrapText = tooltip || (syncLabel && [config[@"wrap"] boolValue]);
                 region.label.maximumNumberOfLines = wrapText ? 0 : 1;
                 region.label.cell.wraps = wrapText;
@@ -1324,10 +1324,13 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 region.label.lineBreakMode = wrapText ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
                 BOOL labeledSymbol = image != nil && text.length > 0;
                 CGFloat iconSize = syncButton || viewerButton ? fmin(20., fmin(width-8., height-8.))
-                    : navigation || labeledSymbol ? 18. : fmin(23.,height-10.);
+                    : navigation ? 16. : labeledSymbol ? 18. : fmin(23.,height-10.);
                 CGFloat iconX = labeledSymbol ? 10. : (width-iconSize)/2.;
+                if (navigation && labeledSymbol) iconX = 9.;
                 region.symbol.frame = NSMakeRect(iconX,(height-iconSize)/2.,iconSize,iconSize);
                 CGFloat textX = syncButton ? CGSGlassButtonTextX(labeledSymbol) : labeledSymbol ? 35. : 5.;
+                // NSTextField adds two points before its first glyph.
+                if (navigation && labeledSymbol) textX = iconX + iconSize + 6. - 2.;
                 region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
                 if (syncButton || viewerButton || syncInput) {
                     // Clear glass carries a brighter rim and restrained
