@@ -47,4 +47,12 @@ class AssistedTimingTests(unittest.TestCase):
         self.assertIsNone(result['active_component']);self.assertEqual(result['current_frame_seconds'],12)
         self.assertEqual(result['components'][0]['status'],'failed')
 
+    def test_component_solver_failure_in_completed_frame_is_only_a_call_count(self):
+        frame = self.frame()
+        frame['components'][0].update(key='scene_review', status='failed', failures=1)
+        self.write('timing/index.json', dict(frames=[frame]))
+        result = self.reader.collect(self.root, dict(state='running', frame=3))
+        for row in (result['frames'][0]['components'][0], result['components'][0]):
+            self.assertEqual((row['status'], row['failures']), ('completed', 1))
+
 if __name__=='__main__':unittest.main()

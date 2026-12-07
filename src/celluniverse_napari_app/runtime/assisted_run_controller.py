@@ -1,9 +1,8 @@
 """Qt client for the independently versioned full algorithm engine.
 
-The long running worker owns its checkpoints independently of the UI. Studio
-blocks ordinary closure while it is busy; the detached worker also retains
-recovery state if the UI crashes. The GUI only prepares a session, polls small
-status files, and submits explicit human approvals. No algorithm or GT
+Studio owns the running worker. If Studio exits, the supervisor discards its
+unfinished frame and leaves the last committed checkpoint available to reopen.
+The GUI prepares a session, polls small status files, and submits explicit human approvals. No algorithm or GT
 decisions are duplicated here.
 """
 from __future__ import annotations
@@ -40,6 +39,8 @@ STAGE_LABELS = {
     'reviewed_boundary_integration': 'Applying accepted identities', 'final_volume_review': 'Volume review',
     'initial_volume_review': 'Volume review', 'initial_csv_export': 'Exporting CSV',
     'export_and_validation': 'Exporting and checking CSV', 'awaiting_human': 'Waiting for your review',
+    'studio_exited_at_checkpoint': 'Studio closed. Last accepted frame saved',
+    'paused_at_checkpoint': 'Paused at last accepted frame',
     'safe_frame_boundary': 'Paused after frame', 'another_session_is_running': 'Waiting for the other run',
     'delivered': 'CSV ready', 'accepted': 'Correction accepted',
     'stopped_without_propagation': 'Stopped safely after an error',
@@ -150,8 +151,8 @@ class _PauseWrite(QtCore.QRunnable):
         try:
             if self.session.is_relative_to("/Volumes"):
                 _require_external(self.session)
-            # This is the same durable marker consumed by assisted_pipeline
-            # at its safe frame boundary. No new interpreter is needed.
+            # The active frame supervisor watches this marker, including when
+            # Studio attached to an already running session.
             _write_json(self.session / "pause_requested.json", dict(requested_unix=time.time()), durable=True)
         except (OSError, ValueError) as exc:
             self.error = str(exc)
@@ -366,6 +367,7 @@ class AssistedRunController(QtCore.QObject):
         process.finished.connect(done)
         process.errorOccurred.connect(failed)
         environment = QtCore.QProcessEnvironment.systemEnvironment()
+        environment.insert('CELLUNIVERSE_STUDIO_OWNER_PID', str(os.getpid()))
         if getattr(sys, 'frozen', False):
             environment.insert('CELLUNIVERSE_STUDIO_SESSION_DIR', str(self.session_dir.resolve()))
         else:
@@ -385,7 +387,8 @@ class AssistedRunController(QtCore.QObject):
         assert self.session_dir is not None and self._engine is not None
         _require_external(self.session_dir)
         # No shell; whitespace, apostrophes and Unicode paths stay single argv items.
-        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1",
+        env = dict(os.environ, CELLUNIVERSE_STUDIO_OWNER_PID=str(os.getpid()),
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1",
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
         if getattr(sys, 'frozen', False):
             env['CELLUNIVERSE_STUDIO_SESSION_DIR'] = str(self.session_dir.resolve())
@@ -426,6 +429,35 @@ class AssistedRunController(QtCore.QObject):
         except Exception as exc:
             self._error(exc)
 
+    def _continue_checkpoint(self):
+        session = _read_json(self.session_dir / 'session.json')
+        if session.get('studio_supervised_frames'):
+            self._launch_worker()
+            return
+        # Older sessions pin their supervisor along with their scientific code.
+        # Keep the original run intact and freeze a new run from its ledger.
+        ledger = _read_json(self.session_dir / 'ledger.json')
+        inputs = dict(session['config'])
+        previous_engine = Path(session['source_cpp'])
+        profile = str(inputs.get('engine_yaml') or ENGINE_PROFILE)
+        if Path(profile).is_relative_to(previous_engine):
+            relative = Path(profile).relative_to(previous_engine)
+            if relative == Path(ENGINE_PROFILE):
+                inputs['engine_yaml'] = str(resolve_engine_root() / relative)
+        if inputs.get('delivery_csv') and Path(inputs['delivery_csv']).parent == self.session_dir:
+            inputs.pop('delivery_csv')
+        for key in ('output_root', 'studio_source', 'initial_accepted_csv', 'initial_accepted_sha256',
+                    'reviewed_csv', 'reviewed_csv_sha256'):
+            inputs.pop(key, None)
+        if ledger['accepted_csv']:
+            inputs.update(reviewed_csv=ledger['accepted_csv'], reviewed_csv_sha256=ledger['accepted_sha256'],
+                          start=ledger['accepted_frame'])
+        inputs.update(resume_from_session=str(self.session_dir),
+                      output_root=str(self.session_dir.with_name(self.session_dir.name + '_continued_' + uuid.uuid4().hex[:8])))
+        self.log_line.emit(f"Continuing older run in a new supervised session from frame {inputs['start']}. "
+                           f"Original run: {self.session_dir}")
+        self.start(inputs)
+
     def resume(self, corrected_csv=""):
         try:
             if self.session_dir is None:
@@ -442,9 +474,9 @@ class AssistedRunController(QtCore.QObject):
                 self._publish(dict(status, state='approving', stage='checking correction'))
                 self._short_command(["approve", "--session", str(self.session_dir),
                     "--request-id", str(request["request_id"]), "--source-sha256", str(request["source_sha256"]),
-                    "--csv", str(path.absolute())], self._launch_worker)
+                    "--csv", str(path.absolute())], self._continue_checkpoint)
             elif state in {"paused", "prepared", "ready", "failed"}:
-                self._launch_worker()
+                self._continue_checkpoint()
             else:
                 raise ValueError("This session is not waiting to resume.")
         except Exception as exc:
@@ -459,7 +491,7 @@ class AssistedRunController(QtCore.QObject):
         self._pause_session = self.session_dir
         self._status_before_pause = self.status
         self._write_pause()
-        self._publish(dict(self.status, state='pause_requested', stage='finishing current frame'))
+        self._publish(dict(self.status, state='pause_requested', stage='stopping current frame'))
 
     def _write_pause(self):
         task = _PauseWrite(self.session_dir)
@@ -540,7 +572,7 @@ class AssistedRunController(QtCore.QObject):
                     # acquires its lock. Reassert this user's pending request.
                     if result.pause_missing and self._pause_task is None:
                         self._write_pause()
-                    status.update(state='pause_requested', stage='finishing current frame')
+                    status.update(state='pause_requested', stage='stopping current frame')
                 else:
                     self._pause_session = None
             # Live clocks advance once per read. Terminal events have a

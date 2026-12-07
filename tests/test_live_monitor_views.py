@@ -410,6 +410,64 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
             refresh.assert_called_once()
             self.assertTrue(tree.view.labels_visible)
 
+    def test_manual_pause_can_edit_both_panes_and_save_shorter_verified_prefix_with_shortcut(self):
+        import csv
+        from PyQt5 import QtTest
+        content = self.csv.read_text()
+        self.csv.write_text(content + "t003.tif,A,6,5,3,2,2,1,A,\n")
+        original = self.csv.read_bytes()
+        request = dict(self.request, request_id="paused_f3", frame=3, manual_pause=True,
+                       dataset="Pos4", source_sha256=hashlib.sha256(original).hexdigest(), issues=[])
+        saved = []
+        self.bridge.reviewed_prefix_saved.connect(lambda *args: saved.append(args))
+        self.bridge.open_sync()
+        with patch("celluniverse_napari_app.runtime.assisted_run_controller.default_output_root", return_value=self.root), \
+                patch("celluniverse_napari_app.runtime.assisted_run_controller._require_external"):
+            self.bridge.set_snapshot(self.csv, self.input, 3)
+            self.wait_for(lambda: self.bridge.sync is not None)
+        sync = self.bridge.sync
+        sync.show_range(0)
+        self.wait_for(lambda: all(p.image is not None and p._image_frame_index == i for i, p in enumerate(sync.panes)))
+        left = sync.panes[0]
+        event = SimpleNamespace(type="mouse_press", button=1, position=(3., 5., 6.),
+                                view_direction=(1., 0., 0.), dims_displayed=(0, 1, 2), modifiers=())
+        left.editor._napari_auto_mouse_gate(left.viewer, event)
+        self.assertEqual(sync.selected_objects(), [(0, 0)])
+        left.editor.nudge_selected(dx=2)
+        self.assertEqual(left.editor.cells[0].x, 6)
+        self.assertFalse(self.bridge.has_unsaved_correction())
+        self.bridge.set_running_locked(False)
+        self.bridge.set_snapshot(self.csv, self.input, 3, request)
+        self.wait_for(lambda: self.bridge._draft is not None and self.bridge._pending_signature is None)
+        self.assertIs(self.bridge.sync, sync)
+        self.assertEqual(sync.timeline.range_text(), "1–2")
+        for i, pane in enumerate(sync.panes):
+            self.assertTrue(pane.editor._algorithm_edit_allowed())
+            pane.editor._select_existing_cell(0)
+            pane.editor.x_spin.setValue(8 + i)
+            self.assertEqual(pane.editor.cells[0].x, 8 + i)
+        self.assertEqual(sync.selected_objects(), [(0, 0), (1, 0)])
+        sync.link_button.click()
+        self.assertEqual(sync.selected_objects(), [])
+        self.assertIn((0, 1), self.bridge.builder._gt_link_edges)
+        sync.panes[0].editor._select_existing_cell(0)
+        with patch.object(QtWidgets.QInputDialog, "getInt", return_value=(2, True)) as choose:
+            QtTest.QTest.keyClick(sync.shell_width_slider, QtCore.Qt.Key_S, QtCore.Qt.ControlModifier)
+            self.assertEqual(choose.call_count, 1)
+            self.assertEqual(choose.call_args.args[3], 2)
+        self.assertFalse(self.errors, self.errors)
+        self.assertEqual(len(saved), 1)
+        path, cutoff, digest, directory = saved[0]
+        self.assertEqual(cutoff, 2)
+        self.assertIn("1~2✅Pos4_", Path(path).name)
+        self.assertEqual(hashlib.sha256(Path(path).read_bytes()).hexdigest(), digest)
+        with Path(path).open(encoding="utf-8-sig") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual({r["file"] for r in rows}, {"t001.tif", "t002.tif"})
+        self.assertEqual([float(r["x"]) for r in rows if r["name"] == "A"], [8, 9])
+        self.assertEqual(self.csv.read_bytes(), original)
+        self.assertFalse(self.bridge.has_unsaved_correction())
+
     def test_real_original_views_readonly_review_save_and_resume(self):
         loaded = []
         self.bridge.loaded.connect(loaded.append)

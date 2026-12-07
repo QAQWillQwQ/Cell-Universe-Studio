@@ -4995,7 +4995,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return False
         target = getattr(owner, "_algorithm_review_frame", None)
         current = getattr(self, "current_volume_index", -1) if frame is None else frame
-        return target is not None and current == target
+        if target is None:
+            return False
+        if getattr(owner, "_algorithm_review_history", False):
+            return 0 <= current <= target
+        return current == target
 
     def _algorithm_save_redirect(self) -> bool:
         owner = getattr(self, "_review_session_owner", self)
@@ -23614,7 +23618,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         fields, records = self._merged_lineage_records(frame_indices)
         return fields, [row for row, _cell, _old in records]
 
-    def _merged_lineage_records(self, frame_indices=None):
+    def _merged_lineage_records(self, frame_indices=None, *, working_copy=False):
         """Merge source-local schemas without changing any source file.
 
         Explicit raw geometry prevents a physical/review header from changing
@@ -23630,7 +23634,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         selected_sources.update(source for source, index in getattr(self, "_empty_gt_source_frames", {}).items() if index in indices)
         if frame_indices is None:
             selected_sources = set(self._gallery_csv_sources)
-            self._validate_gallery_lineage_before_save()
+            if not working_copy:
+                self._validate_gallery_lineage_before_save()
         elif self._manual_lineage_mode or self._gallery_lineage_editable:
             from ..tracking.manual_lineage import validate_lineage
             validate_lineage({i: cells for i, cells in self._sequence_editable_cells_by_index.items() if i in indices})

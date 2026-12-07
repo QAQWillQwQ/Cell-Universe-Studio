@@ -116,10 +116,28 @@ class AssistedControllerTests(unittest.TestCase):
         launch.assert_not_called()
 
     def test_paused_session_restarts_without_a_fabricated_correction(self):
+        self.write("session.json", dict(studio_supervised_frames=True))
         self.write("status.json", dict(state="paused"))
         with patch.object(self.controller, "_launch_worker") as launch:
             self.controller.resume()
         launch.assert_called_once()
+
+    def test_legacy_continue_starts_from_committed_checkpoint_in_a_new_folder(self):
+        self.write('status.json', dict(state='paused'))
+        self.write('session.json', dict(source_cpp=str(self.root/'old-engine'), config=dict(
+            start=38, end=149, dataset='Pos4', input_dir='TIFF', mode='automatic',
+            reviewed_csv='old.csv', delivery_csv=str(self.root/'result.csv'))))
+        self.write('ledger.json', dict(accepted_frame=55, accepted_csv='accepted55.csv', accepted_sha256='digest'))
+        with patch.object(self.controller, 'start') as start, patch.object(self.controller, '_launch_worker') as run:
+            self.controller.resume()
+        run.assert_not_called()
+        config = start.call_args.args[0]
+        self.assertEqual((config['start'], config['end'], config['reviewed_csv']), (55, 149, 'accepted55.csv'))
+        self.assertEqual(config['resume_from_session'], str(self.root))
+        self.assertEqual(config['reviewed_csv_sha256'], 'digest')
+        self.assertNotIn('delivery_csv', config)
+        self.assertNotEqual(Path(config['output_root']), self.root)
+        self.assertEqual(json.loads((self.root/'status.json').read_text()), {'state': 'paused'})
 
     def test_missing_volume_cannot_create_a_system_disk_run(self):
         with patch.object(module.Path, "is_mount", return_value=False):

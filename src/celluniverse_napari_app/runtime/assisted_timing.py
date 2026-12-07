@@ -54,23 +54,36 @@ class AssistedTimingReader:
                 for key in ('compute_seconds', 'current_stage_seconds'):
                     if current.get(key) is not None:
                         current[key] += delta
-            if state == 'failed':
+            if state == 'failed' and not current.get('completed') and current.get('frame') == status.get('frame'):
                 current['status'] = 'failed'
                 for row in current.get('components', []):
                     if row.get('status') == 'running':row['status'] = 'failed'
             frames[current['frame']] = current
-        ordered = [frames[key] for key in sorted(frames)]
+        ordered = []
+        for key in sorted(frames):
+            frame = frames[key]
+            # Older engines label a component "failed" when any nested solver
+            # call raises. Its caller can reject that proposal and continue.
+            if frame.get('status') not in {'failed', 'error'}:
+                components = [
+                    dict(row, status='completed' if frame.get('completed') else 'measured')
+                    if row.get('status') == 'failed' and row.get('failures') else row
+                    for row in frame.get('components', [])
+                ]
+                frame = dict(frame, components=components)
+            ordered.append(frame)
         known = [row['compute_seconds'] for row in ordered if row.get('compute_seconds') is not None]
         compute = sum(known) if available and len(known) == len(ordered) else None
         groups = {}
         for frame in ordered:
             for row in frame.get('components', []):
                 key = row['key']
-                group = groups.setdefault(key, dict(row, exclusive_seconds=None, inclusive_seconds=None, calls=0))
+                group = groups.setdefault(key, dict(row, exclusive_seconds=None, inclusive_seconds=None, calls=0, failures=0))
                 for field in ('exclusive_seconds', 'inclusive_seconds'):
                     if row.get(field) is not None:
                         group[field] = (group[field] or 0.) + float(row[field])
                 group['calls'] += int(row.get('calls') or 0)
+                group['failures'] += int(row.get('failures') or 0)
                 if row.get('status') == 'failed':
                     group['status'] = 'failed'
                 elif row.get('status') == 'running' and group.get('status') != 'failed':

@@ -62,6 +62,17 @@ class ContinuationInputTests(unittest.TestCase):
         (old/'studio_session_input.json').write_text(json.dumps(dict(reviewed_csv=str(self.source.with_name('other.csv')), input_dir=str(self.clean))))
         self.assertIsNone(self.resolve()[2])
 
+    def test_marked_review_boundary_precedes_unreviewed_tail_and_timestamp(self):
+        self.source = self.source.rename(self.source.with_name('1~18✅19-30⚠️Pos0_12062026.1532.csv'))
+        self.assertEqual(self.resolve(folder=self.clean)[2]['start'], 18)
+        self.assertEqual(module.marked_review_end('🎞️f1~55✅Pos4_Lineage_12062026.1532.csv'), 55)
+        self.source = self.source.rename(self.source.with_name('1~35✅Pos0.csv'))
+        with self.assertRaisesRegex(ValueError, 'no records for that frame'):
+            self.resolve(folder=self.clean)
+        self.source = self.source.rename(self.source.with_name('1-30⚠️Pos0.csv'))
+        with self.assertRaisesRegex(ValueError, 'without a trusted endpoint'):
+            self.resolve(folder=self.clean)
+
     def test_folder_choice_reuses_inspection_and_rejects_modified_csv(self):
         selection, _, _ = self.resolve()
         with patch.object(module, 'inspect_csv_selection', side_effect=AssertionError('parsed twice')):

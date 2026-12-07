@@ -181,6 +181,15 @@ class RuntimeViewTests(unittest.TestCase):
             self.assertEqual(monitor.workspace_scroll.horizontalScrollBar().maximum(), 0)
             self.assertGreaterEqual(monitor.top_split.height(), 620)
             self.assertTrue(monitor.runtime_details.body.isVisible())
+            log = monitor.runtime_details
+            log.editor.setPlainText(('x' * 500 + '\n') * 50)
+            self.app.processEvents()
+            self.assertGreaterEqual(log.editor.viewport().height() - 2 * log.editor.document().documentMargin(),
+                                    5 * log.editor.fontMetrics().lineSpacing())
+            for height in (300, 80):
+                log.resize_handle.heightRequested.emit(height)
+                self.app.processEvents()
+                self.assertEqual(log.editor.height(), height)
             monitor.workspace_scroll.verticalScrollBar().setValue(monitor.workspace_scroll.verticalScrollBar().maximum())
             self.app.processEvents()
             position = monitor.assisted_panel.runtime_widget.table.mapTo(monitor.workspace_scroll.viewport(), QtCore.QPoint())

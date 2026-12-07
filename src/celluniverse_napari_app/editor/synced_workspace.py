@@ -367,6 +367,12 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
 
     def _napari_auto_mouse_gate(self, viewer, event):
         if not self._algorithm_edit_allowed():
+            if (self._review_session_attached and not self._review_refreshing
+                    and getattr(event, "type", None) == "mouse_press"
+                    and self._is_left_mouse_button(getattr(event, "button", None))):
+                index = self._review_center_hit_index(event)
+                if index is not None:
+                    self._pick_review_center(event, lambda: self._select_existing_cell(index))
             self._give_camera_mouse_control()
             return
         # Pairing and geometry focus coexist. A real screen hit on an axis

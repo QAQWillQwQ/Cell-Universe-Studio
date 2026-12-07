@@ -67,7 +67,7 @@ class _FlowStep(QtWidgets.QFrame):
         if (status, selected) != (self._state, self._selected):
             color = {'running':'#66e5d5', 'completed':'#8edab4', 'failed':'#ff8b9f'}.get(status, '#a5b4cb')
             if status != self._state:
-                self._state_text = {'running':'Running', 'completed':'Done', 'failed':'Needs attention', 'pending':'Waiting', 'unknown':'Not recorded', 'not_applicable':'Not applicable', 'stale':'Waiting for update'}.get(status, status)
+                self._state_text = {'running':'Running', 'completed':'Done', 'failed':'Step failed', 'measured':'Measured', 'pending':'Waiting', 'unknown':'Not recorded', 'not_applicable':'Not applicable', 'stale':'Waiting for update'}.get(status, status)
                 self.state.setStyleSheet('color: ' + color + '; font-size: 11px;')
             self.setStyleSheet('QFrame {background: rgba(40, 55, 76, 100); border: '+('2' if selected else '1')+'px solid '+(color if selected or status == 'running' else 'rgba(160, 184, 213, 65)')+'; border-radius: 9px;} QLabel {background: transparent; border: 0;}')
             self._state, self._selected = status, selected
@@ -278,6 +278,8 @@ class AlgorithmRuntimeView(QtWidgets.QWidget):
                 status = 'failed'
             elif active in keys or (not active and ('running' in states or 'active' in states)):
                 status = 'running'
+            elif 'measured' in states:
+                status = 'measured'
             elif rows and any(state in {'completed','complete','done'} for state in states):
                 status = 'completed'
             elif rows and any(state in {'pending','not_started'} for state in states):
@@ -382,5 +384,8 @@ class AlgorithmRuntimeView(QtWidgets.QWidget):
         row = current.data(0, QtCore.Qt.UserRole) if current is not None else None
         if not row:
             self.detail_label.clear(); return
-        self.detail_label.setText(str(row.get('label') or row.get('key')) + ': ' + format_duration(row.get('exclusive_seconds')) + ' own time for this step; core call incl.: ' + format_duration(row.get('inclusive_seconds')) + '.')
+        details = str(row.get('label') or row.get('key')) + ': ' + format_duration(row.get('exclusive_seconds')) + ' own time for this step; core call incl.: ' + format_duration(row.get('inclusive_seconds')) + '.'
+        if row.get('failures'):
+            details += f" Calls reporting an error: {row['failures']}."
+        self.detail_label.setText(details)
         self.detail_label.setToolTip('Core call scope: ' + str(row.get('inclusive_scope') or 'not recorded') + '. This core call may cover only part of the step; these times are not added together.')

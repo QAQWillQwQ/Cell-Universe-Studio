@@ -124,6 +124,7 @@ class RuntimeDiagnostics:
         self.fault_path = None
         self._fault_file = None
         self._fault_enabled = False
+        self._native_fault_bridge = None
         self._handler = None
         self._closed = False
         self._seen_errors = set()
@@ -147,6 +148,7 @@ class RuntimeDiagnostics:
             self._fault_file = self.fault_path.open("a", encoding="utf-8", buffering=1)
             faulthandler.enable(file=self._fault_file, all_threads=True)
             self._fault_enabled = True
+            self._install_native_fault_location()
             self._prune(folder)
         except (OSError, RuntimeError, ValueError) as exc:
             self._console("Studio diagnostics file unavailable: " + str(exc))
@@ -177,6 +179,23 @@ class RuntimeDiagnostics:
                     stack_file=str(self.fault_path), active=self._fault_file is not None,
                     scope="GIL-safe Python stack monitor; native calls holding the GIL may delay capture")
         app.aboutToQuit.connect(self.close)
+
+    def _install_native_fault_location(self):
+        contents = os.environ.get("CELL_GENESIS_APP_CONTENTS")
+        if sys.platform != "darwin" or not contents:
+            return
+        import ctypes
+        try:
+            bridge = ctypes.CDLL(str(Path(contents) / "Frameworks/libCellGenesisGlass.dylib"))
+            bridge.CGSInstallFaultLocation.argtypes = [ctypes.c_int]
+            bridge.CGSInstallFaultLocation.restype = ctypes.c_int
+            bridge.CGSRemoveFaultLocation.argtypes = []
+            bridge.CGSRemoveFaultLocation.restype = None
+            if bridge.CGSInstallFaultLocation(self._fault_file.fileno()):
+                self._native_fault_bridge = bridge
+                self.record("native_fault_location_enabled", file=str(self.fault_path))
+        except (OSError, AttributeError) as exc:
+            self.record("native_fault_location_unavailable", detail=str(exc))
 
     def _publish_resource_sample(self, sampler, now):
         self._last_resource_sample = sampler.sample(now)
@@ -360,6 +379,8 @@ class RuntimeDiagnostics:
             sys.excepthook = self._old_hook
         if threading.excepthook is self._thread_hook:
             threading.excepthook = self._old_thread_hook
+        if self._native_fault_bridge is not None:
+            self._native_fault_bridge.CGSRemoveFaultLocation()
         if self._fault_enabled:
             faulthandler.disable()
         if self._fault_file is not None:

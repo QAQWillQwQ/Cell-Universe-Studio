@@ -1658,7 +1658,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._pick_observations = {}
         self._remember_selected_observations()
         self._review_color_palette = None
-        self.link_button.setEnabled(self._selected_link() is not None)
+        self.link_button.setEnabled(self._algorithm_action_allowed() and self._selected_link() is not None)
         with self.camera_sync.paused():
             for pane in self.panes:
                 if frames is not None and pane.frame_index not in frames:
@@ -1756,15 +1756,17 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         record_event('frame_key_navigation', workspace='sync', source=source,
                      before=before, target=self.timeline.value(), delta=delta)
 
-    @staticmethod
-    def _review_shortcut_action(event):
+    def _review_shortcut_action(self, event):
         if event.type() not in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
             return None
         modifiers = int(event.modifiers()) & ~int(QtCore.Qt.KeypadModifier)
         command = int(QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier)
         shift = int(QtCore.Qt.ShiftModifier)
-        if event.key() == QtCore.Qt.Key_Z and modifiers & command and not modifiers & ~command:
-            return "undo"
+        if modifiers & command and not modifiers & ~command:
+            if event.key() == QtCore.Qt.Key_Z:
+                return "undo"
+            if event.key() == QtCore.Qt.Key_S and getattr(self.editor, "_algorithm_managed", False):
+                return "save"
         if modifiers & ~shift:
             return None
         if event.key() == QtCore.Qt.Key_L:
@@ -1785,12 +1787,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         # Typing a name, description or frame number must retain normal text
         # entry and text undo. A read-only text display does not own these keys.
         for target in (watched, QtWidgets.QApplication.focusWidget()):
-            if (isinstance(target, (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit))
+            if (action != "save" and isinstance(target, (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit))
                     and not target.isReadOnly()):
                 return False
         event.accept()
         if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
-            if action == "undo":
+            if action == "save":
+                self.save(confirm=True)
+            elif action == "undo":
                 self.undo_link()
             elif action == "link":
                 self.link_selected()
@@ -2278,7 +2282,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if self._closed or not self._editor_matches():
             return
         self._remember_selected_observations()
-        self.link_button.setEnabled(self._selected_link() is not None)
+        self.link_button.setEnabled(self._algorithm_action_allowed() and self._selected_link() is not None)
         selected = self.selected_objects()
         for pane in self.panes:
             if pane.frame_index is not None and pane.image is not None and pane.image.visible:
@@ -2577,7 +2581,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 return
             if self._selection_history:
                 self.mother, self.children = self._selection_history.pop()
-                self.link_button.setEnabled(self._selected_link() is not None)
+                self.link_button.setEnabled(self._algorithm_action_allowed() and self._selected_link() is not None)
                 self.status.setText("Selection undone")
                 self.refresh_selection()
                 return
@@ -2690,7 +2694,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if not self._algorithm_action_allowed():
             return
         if self._editor_matches():
-            if (not self.annotation_mode.isChecked() and (self.mother or self.children)
+            if ((not getattr(self.editor, "_algorithm_review_history", False) or len(self.selected_objects()) > 1)
+                    and not self.annotation_mode.isChecked() and (self.mother or self.children)
                     and tuple(self.selected_objects()) != self._labelled_selection):
                 QtWidgets.QMessageBox.information(self, "Selection not linked",
                     "The selected cells have not been linked yet. Click Link selected cells first, "

@@ -15,6 +15,30 @@ from .dataset_settings import SettingsSnapshot
 from .assisted_run_controller import default_output_root, discover_engine_root, _require_external
 
 
+def marked_review_end(source):
+    """Read Studio's saved review boundary, including older f1~N filenames."""
+    name = Path(source).stem
+    matches = re.findall(r'(\d+)\s*✅', name)
+    if len(matches) == 1:
+        return int(matches[0])
+    if len(matches) > 1:
+        raise ValueError('Start CSV has multiple reviewed frame markers. Choose a CSV with one reviewed endpoint.')
+    if '⚠' in name:
+        raise ValueError('This CSV marks frames for review without a trusted endpoint. Save the reviewed range before starting.')
+    return None
+
+
+def continuation_start(selection):
+    end = marked_review_end(selection.paths[0])
+    if end is None:
+        end = selection.frames[-1]
+    if end not in selection.frames:
+        raise ValueError(f'The filename marks frame {end} as reviewed, but the CSV has no records for that frame.')
+    gaps = [frame for frame in selection.gaps if frame <= end]
+    if gaps:
+        raise ValueError('Start CSV has missing frames: ' + ', '.join(map(str, gaps)))
+    return end
+
 
 def _previous_folder(source, settings, history):
     # Only explicit associations to this exact CSV count, never another Pos0 run.
@@ -74,15 +98,14 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
                          selection=None, progress=None):
     """Return selection, candidate matches and config (None when choice is needed).
 
-    Dragging a CSV explicitly designates all its frames as the user's seed.
-    No other annotation file is opened to select predictions.
+    Use the checked prefix in a Studio filename. Unmarked legacy CSVs use
+    their last saved frame. The run is prepared only after the user clicks Run.
     """
     if selection is None:
         selection = inspect_csv_selection([source], for_generation=False)
     elif selection.paths != (Path(source).expanduser().resolve(),):
         raise ValueError('The selected CSV changed. Drop it again.')
-    if selection.gaps:
-        raise ValueError('Start CSV has missing frames: ' + ', '.join(map(str, selection.gaps)))
+    start = continuation_start(selection)
     if selection.frames[0] < 1:
         raise ValueError('Continuation requires frame numbers starting at 1 or later.')
     history = Path(history or default_output_root())
@@ -118,7 +141,7 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
     spec = importlib.util.spec_from_file_location('_studio_tiff_sequence_inputs', engine / 'scripts/tiff_sequence_inputs.py')
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     frames, _ = module.select_frames(match.source_path)
-    start, end = selection.frames[-1], max(frames, default=0)
+    end = max(frames, default=0)
     if end <= start:
         raise ValueError(f'This CSV already reaches frame {start}; there are no later TIFF frames to compute.')
     missing = set(range(selection.frames[0], end + 1)) - frames.keys()

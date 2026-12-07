@@ -52,6 +52,9 @@ class RunBorder(QtWidgets.QWidget):
         self.hide()
         panel.installEventFilter(self)
         visual_style_controller().styleChanged.connect(self._sync_style)
+        app = QtWidgets.QApplication.instance()
+        app.focusWindowChanged.connect(self._sync_motion)
+        app.applicationStateChanged.connect(self._sync_motion)
 
     def set_running(self, running):
         if self._running != running:
@@ -71,9 +74,21 @@ class RunBorder(QtWidgets.QWidget):
     def showEvent(self, event):
         self._clock.start()
         self._advance()
-        if self._motion:
-            self._timer.start()
         super().showEvent(event)
+        self._sync_motion()
+
+    def _sync_motion(self, *_args):
+        # A separate synchronized review window can cover the visible Monitor
+        # for an entire run. Avoid repainting its background border at 25 Hz.
+        app = QtWidgets.QApplication.instance()
+        window = self.window()
+        active = (self._motion and self.isVisible() and not window.isMinimized()
+                  and app.applicationState() == QtCore.Qt.ApplicationActive
+                  and app.focusWindow() is window.windowHandle())
+        if active and not self._timer.isActive():
+            self._timer.start()
+        elif not active:
+            self._timer.stop()
 
     def hideEvent(self, event):
         self._timer.stop()

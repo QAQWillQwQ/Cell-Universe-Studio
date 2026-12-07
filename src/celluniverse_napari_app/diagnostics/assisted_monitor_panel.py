@@ -75,6 +75,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.request = None
+        self._restart_session = None
         self._state = 'idle'
         self._last_status = {}
         self.setMinimumWidth(0)
@@ -206,7 +207,14 @@ class AssistedRunPanel(QtWidgets.QWidget):
         if directory:
             self.attach_requested.emit(str(directory))
 
+    def stage_restart(self):
+        self._restart_session = self._last_status.get("session_dir")
+        self.set_status(self._last_status)
+
     def _resume(self):
+        if self._restart_session and self._state in {'paused', 'ready', 'prepared'}:
+            self._start()
+            return
         if self._state in {'paused', 'ready', 'prepared'} and not self.request:
             self.resume_requested.emit('')
             return
@@ -256,7 +264,10 @@ class AssistedRunPanel(QtWidgets.QWidget):
         status = phase
         self._state = status
         busy = status in {'running', 'preparing', 'starting', 'approving', 'pause_requested', 'waiting'}
-        self.start_button.setEnabled(not busy and status not in {'needs_review', 'paused', 'ready', 'prepared'})
+        if self._restart_session != state.get("session_dir") or busy:
+            self._restart_session = None
+        restart = bool(self._restart_session)
+        self.start_button.setEnabled(not busy and (restart or status not in {'needs_review', 'paused', 'ready', 'prepared'}))
         self.setup.setEnabled(not busy and status != 'needs_review')
         self.start_button.set_busy(busy)
         self.attach_button.setEnabled(not busy)
@@ -265,9 +276,11 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.review_group.setVisible(status in {'needs_review', 'paused', 'ready', 'prepared'})
         if status not in {'needs_review', 'paused'}:
             self.request = None
-        self.edit_button.setEnabled(status == 'needs_review' and self.request is not None)
+        self.edit_button.setEnabled((status == 'needs_review' and self.request is not None)
+                                    or (status == 'paused' and bool(state.get('accepted_csv'))))
         if status in {'paused', 'ready', 'prepared'} and not self.request:
-            self.review_notice.setText('Saved frame ready. Continue when ready.')
+            self.review_notice.setText(f"Reviewed CSV ready. Run from frame {self.start_frame.value()}."
+                if restart else "Edit completed frames in 3D, or continue from the last completed frame.")
         self.resume_button.setEnabled(status in {'needs_review', 'paused', 'ready', 'prepared'})
         self.resume_button.setText('Continue' if status in {'paused', 'ready', 'prepared'} and not self.request else 'Confirm && continue')
         labels = {'idle': 'Ready', 'running': 'Algorithm running', 'preparing': 'Preparing session', 'needs_review': 'Paused - inspection needed', 'paused': 'Paused safely', 'ready': 'Ready to resume', 'prepared': 'Ready to resume', 'waiting': 'Waiting for another session', 'complete': 'Complete - CSV ready', 'failed': 'Stopped - error needs attention'}

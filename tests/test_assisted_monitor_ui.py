@@ -377,6 +377,29 @@ class AssistedMonitorTests(unittest.TestCase):
         self.assertIn('missingA', self.monitor._suspect_ids)
         self.assertIn('Previous identities: missingA', self.monitor.assisted_panel.issues.item(0).text())
 
+    def test_paused_prefix_stages_trusted_anchor_without_resuming_old_worker(self):
+        import json
+        panel = self.monitor.assisted_panel
+        (self.root / "session.json").write_text(json.dumps({"config": {"engine_yaml": "/engine.yaml", "end": 149}}))
+        state = dict(state="paused", accepted_csv="/accepted/f0064.csv", accepted_frame=64, frame=64,
+                     dataset="Pos4", input_dir=str(self.root), session_dir=str(self.root))
+        with patch.object(self.monitor, "_queue_assisted_preview") as preview:
+            self.monitor._assisted_status_changed(state)
+            self.assertTrue(panel.edit_button.isEnabled())
+            self.assertTrue(self.monitor._review_request["manual_pause"])
+            saved = self.root / "1~55✅Pos4_12062026.1930.csv"
+            saved.write_text("prefix")
+            self.monitor.live_views.reviewed_prefix_saved.emit(str(saved), 55, "digest", str(self.root))
+            self.monitor._assisted_status_changed(state)
+            self.assertTrue(panel.start_button.isEnabled())
+            self.assertEqual(panel.reviewed_csv.text(), str(saved))
+            self.assertEqual(panel.start_frame.value(), 55)
+            self.monitor.assisted_controller.start.assert_not_called()
+            panel.resume_button.click()
+            self.monitor.assisted_controller.resume.assert_not_called()
+            config = self.monitor.assisted_controller.start.call_args.args[0]
+            self.assertEqual((config["start"], config["end"], config["reviewed_csv_sha256"]), (55, 149, "digest"))
+
     def test_safe_pause_without_review_resumes_with_empty_path(self):
         panel = self.monitor.assisted_panel
         panel.set_status({'status':'paused','frame':8})

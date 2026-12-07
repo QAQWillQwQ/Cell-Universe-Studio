@@ -1,7 +1,7 @@
 """Original lineage and synchronized editors attached to a live algorithm run.
 
-The algorithm owns accepted files. Only an independently copied pending frame
-can be edited; saving emits a correction path and never resumes the worker.
+Algorithm snapshots are immutable. Paused reviews edit private copies and save
+new files for the next user-initiated run.
 """
 from __future__ import annotations
 
@@ -144,6 +144,7 @@ class LiveMonitorViews(QtCore.QObject):
     fullscreen_changed = QtCore.pyqtSignal(bool)
     correction_saved = QtCore.pyqtSignal(str)
     correction_saved_for_request = QtCore.pyqtSignal(str, str, str)
+    reviewed_prefix_saved = QtCore.pyqtSignal(str, int, str, str)
     failed = QtCore.pyqtSignal(str)
     loaded = QtCore.pyqtSignal(int)
     loading = QtCore.pyqtSignal(str)
@@ -188,8 +189,10 @@ class LiveMonitorViews(QtCore.QObject):
     def set_snapshot(self, csv_path, input_dir, frame, request=None):
         if self._closed or not csv_path or not input_dir:
             return
-        frame = int(frame)
         request = dict(request) if request else None
+        # The monitor timeline can point at an older record when Pause arrives.
+        # Load the entire completed history so both panes can edit any frame.
+        frame = int(request["frame"] if request and request.get("manual_pause") else frame)
         token = str(request.get("request_id", "")) if request else ""
         source = Path(csv_path).expanduser()
         try:
@@ -222,6 +225,7 @@ class LiveMonitorViews(QtCore.QObject):
             return
         # A polling refresh must not discard a human's unsaved correction.
         if (self._request and request and token == self._request.get("request_id")
+                and request.get("session_dir") == self._request.get("session_dir")
                 and self._draft is not None):
             return
         if not self.prepare_for_snapshot_change():
@@ -409,7 +413,9 @@ class LiveMonitorViews(QtCore.QObject):
         if action != "discard":
             return False
         builder = self.builder
-        source = builder._gallery_result_source or self._draft.draft
+        revision = self._revision
+        source = (revision[2] if revision and revision[:2] == (self._request["session_dir"], self._draft.request_id)
+                  else builder._gallery_result_source or self._draft.draft)
         builder._algorithm_internal_load = True
         try:
             builder.load_gallery_result_cells_csv(source, allow_empty=True)
@@ -525,6 +531,7 @@ class LiveMonitorViews(QtCore.QObject):
                 cache.update(update.rings)
             self._request, self._draft = request, update.draft
             builder._algorithm_review_frame = update.index if request else None
+            builder._algorithm_review_history = bool(request and request.get("manual_pause"))
             builder.apply_algorithm_access()
             self.sync.apply_algorithm_access()
             builder.set_sequence_index(update.index)
@@ -571,6 +578,7 @@ class LiveMonitorViews(QtCore.QObject):
                 builder.set_sequence_index(index)
                 builder._algorithm_running_locked = self._locked
                 builder._algorithm_review_frame = index if request else None
+                builder._algorithm_review_history = bool(request and request.get("manual_pause"))
                 self._request, self._draft = request, draft
                 self._frame, self._index = int(signature[2]), index
                 self.loading.emit("Building lineage tree…")
@@ -653,6 +661,57 @@ class LiveMonitorViews(QtCore.QObject):
                         pane.viewer.camera.center = (cell.z * scale[0], cell.y * scale[1], cell.x * scale[2])
                 break
 
+    def _save_reviewed_prefix(self):
+        from hashlib import sha256
+
+        builder, draft, sync = self.builder, self._draft, self.sync
+        numbers = sync._frame_numbers_by_index
+        indices = [i for i in sync.sequence_indices if builder._sequence_editable_cells_by_index.get(i)]
+        if not indices:
+            raise ValueError("The paused snapshot has no cells to start the next run.")
+        first, last = numbers[indices[0]], numbers[indices[-1]]
+        visible = [numbers[p.frame_index] for p in sync.panes if not p.isHidden() and p.frame_index in indices]
+        cutoff, ok = QtWidgets.QInputDialog.getInt(self._window, "Save reviewed frames",
+            "Last frame you verified. The new CSV includes the history through this frame. "
+            "Run will compute the frames that follow.", max(visible, default=last), first, last)
+        if not ok:
+            return False
+        selected = [i for i in indices if numbers[i] <= cutoff]
+        if [numbers[i] for i in selected] != list(range(first, cutoff + 1)):
+            raise ValueError("The reviewed range must contain cells in every frame through the selected starting frame.")
+        # Keep full working revisions private when the human confirms an earlier
+        # boundary. Subsequent edits and discards can still recover the later work.
+        partial = cutoff < last
+        stem = f"{first}~{cutoff}✅{draft.dataset}_{builder._multi_frame_save_timestamp()}"
+        target = draft.folder / (stem + ".csv")
+        suffix = 2
+        while target.exists():
+            target = draft.folder / f"{stem}_{suffix}.csv"
+            suffix += 1
+        # The generic export intentionally preserves unmatched source rows. A
+        # restart boundary must prove each output row belongs to this prefix.
+        fields, records = builder._merged_lineage_records(selected)
+        from ..editor.initial_state_tool import infer_tiff_frame_number
+        rows = [row for row, _, _ in records]
+        frame_by_file = {row["file"]: infer_tiff_frame_number(Path(row["file"])) for row in rows}
+        if set(frame_by_file.values()) != set(range(first, cutoff + 1)):
+            raise ValueError("Could not match every saved observation to the reviewed frame range.")
+        prefix_sources = builder._merged_lineage_expected_sources
+        revision = target
+        if partial:
+            revision = draft.folder / ("working_" + uuid.uuid4().hex + ".csv")
+            draft_fields, draft_records = builder._merged_lineage_records(working_copy=True)
+            builder._persist_gt_csv_rows(revision, draft_fields, [r for r, _, _ in draft_records],
+                                         expected=builder._merged_lineage_expected_sources)
+        builder._persist_gt_csv_rows(target, fields, rows, expected=prefix_sources)
+        digest = sha256(target.read_bytes()).hexdigest()
+        self._revision = (self._request["session_dir"], draft.request_id, revision)
+        builder._mark_initializer_saved(clear_recovery_draft=False)
+        self.reviewed_prefix_saved.emit(str(target), cutoff, digest, str(draft.session))
+        self.correction_saved.emit(str(target))
+        sync.show_frame_notice(f"Saved through frame {cutoff}: {target.name}. Click Run in Monitor to continue.")
+        return True
+
     def save_correction(self):
         if self._locked or self._draft is None or self.builder is None:
             return False
@@ -661,6 +720,8 @@ class LiveMonitorViews(QtCore.QObject):
                 editor = getattr(pane, "editor", None)
                 if editor is not None:
                     editor._store_sequence_editable_cells()
+            if self._request.get("manual_pause"):
+                return self._save_reviewed_prefix()
             target = self._draft.folder / ("correction_" + uuid.uuid4().hex + ".csv")
             saved = self.builder.export_merged_lineage_csv(target, adopt=True)
             self._revision = (self._request.get("session_dir"), self._draft.request_id, Path(saved))
@@ -668,6 +729,8 @@ class LiveMonitorViews(QtCore.QObject):
             self.correction_saved.emit(str(saved))
             return True
         except Exception as exc:
+            if self.sync is not None:
+                self.sync.show_frame_notice("Correction was not saved: " + str(exc))
             self.failed.emit("Correction was not saved: " + str(exc))
             return False
 
@@ -707,7 +770,10 @@ class LiveMonitorViews(QtCore.QObject):
         if not request or self._locked:
             return
         self.set_snapshot(request["draft_csv"], request["input_dir"], request["frame"], request)
-        self._open_navigation("issue", next(iter(request.get("issues", [])), {}))
+        if request.get("manual_pause"):
+            self.open_sync()
+        else:
+            self._open_navigation("issue", next(iter(request.get("issues", [])), {}))
 
     def _open_navigation(self, action, *args):
         self._navigation = (action, args)

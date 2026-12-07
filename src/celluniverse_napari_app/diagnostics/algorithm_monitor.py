@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
 import re
 import traceback
@@ -375,6 +376,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.live_views.loading.connect(self._preview_loading)
         self.live_views.loaded.connect(self._live_views_loaded)
         self.live_views.correction_saved_for_request.connect(self._live_correction_saved)
+        self.live_views.reviewed_prefix_saved.connect(self._stage_reviewed_prefix)
         controls.addStretch(1)
         workspace = QtWidgets.QWidget()
         workspace.setObjectName('MonitorWorkspaceContents')
@@ -448,6 +450,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         from .live_run_log import LiveRunLog
         self.runtime_details = LiveRunLog()
         self.log = self.runtime_details.editor
+        self.runtime_details.height_changed.connect(self._update_workspace_height)
         self.runtime_details.expandedChanged.connect(lambda _expanded: self._update_workspace_height())
         runtime_layout.addWidget(self.runtime_details)
         self.assisted_panel.layout().removeWidget(self.assisted_panel.runtime_widget)
@@ -674,6 +677,34 @@ class AlgorithmMonitor(QtWidgets.QWidget):
     def _live_correction_saved(self, path, request_id, session_dir):
         self.set_review_csv(path, request_id=request_id, session_dir=session_dir)
 
+    def _stage_reviewed_prefix(self, path, frame, digest, session_dir):
+        request = self._review_request or {}
+        if (not request.get("manual_pause") or self.is_algorithm_busy()
+                or Path(request["session_dir"]).resolve() != Path(session_dir).resolve()):
+            self._live_view_failed("The reviewed CSV was saved, but the active run changed: " + path)
+            return
+        panel = self.assisted_panel
+        # Open Run can attach to an existing session whose original fields
+        # have never been populated in this Monitor instance.
+        try:
+            config = json.loads((Path(session_dir) / "session.json").read_text())["config"]
+            panel.engine_yaml.setText(config["engine_yaml"])
+            panel.end_frame.setValue(int(config["end"]))
+        except (OSError, ValueError, KeyError) as exc:
+            self._live_view_failed(f"Saved {path}. Cannot read the original run configuration: {exc}")
+            return
+        panel.dataset.setText(request["dataset"])
+        panel.input_dir.setText(request["input_dir"])
+        panel.output_root.setText(session_dir)
+        panel.delivery_csv.clear()
+        panel.reviewed_csv.setText(path)
+        panel.start_frame.setValue(frame)
+        self._seed_preview_timer.stop()
+        self._staged_csv = (path, digest)
+        panel.stage_restart()
+        self.monitor_status.setText(f"Saved through frame {frame}. Run will continue from this CSV.")
+        self._append_log(f"Reviewed starting frame {frame}: {path}")
+
     def is_algorithm_busy(self):
         controller = getattr(self, 'assisted_controller', None)
         return bool(controller and controller.is_busy())
@@ -743,17 +774,31 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         try:
             from ..tracking.lineage_selection import inspect_csv_selection
             from ..editor.csv_open import _manual_tiff_match
+            from ..runtime.assisted_csv_start import continuation_start, marked_review_end
             selection = inspect_csv_selection([source], for_generation=False)
+            start = continuation_start(selection)
             _manual_tiff_match(selection, Path(folder))
             self.real_tif_dir.setText(folder)
             self._review_request = None
-            self._queue_assisted_preview(source, selection.frames[-1])
+            if marked_review_end(source) is not None:
+                panel.start_frame.setValue(start)
+            if start == selection.frames[-1]:
+                self._queue_assisted_preview(source, start)
         except Exception as exc:
             self._live_view_failed('Start CSV preview: ' + str(exc))
 
     def _start_assisted(self, config):
         if self.is_algorithm_busy() or not self.live_views.prepare_for_snapshot_change():
             self._end_csv_import()
+            return
+        from ..runtime.assisted_csv_start import marked_review_end
+        try:
+            marked = marked_review_end(config['reviewed_csv']) if config.get('reviewed_csv') else None
+            if marked is not None and config['start'] > marked:
+                raise ValueError(f'This CSV is reviewed through frame {marked}. Choose frame {marked} or earlier.')
+        except ValueError as exc:
+            self._end_csv_import()
+            self._show_alert({'title': 'Check starting frame', 'message': str(exc)})
             return
         staged = getattr(self, '_staged_csv', None)
         if staged and staged[0] == config.get('reviewed_csv') and staged[1]:
@@ -765,7 +810,10 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._preview_loading("Opening the saved CSV and launching the algorithm…")
             self.real_tif_dir.setText(config['input_dir'])
             self._review_request = None
-            self._queue_assisted_preview(config['reviewed_csv'], config['start'])
+            # A marked source can include unreviewed rows. The worker publishes
+            # the exact accepted prefix after preparation for both Sync and Tree.
+            if marked is None:
+                self._queue_assisted_preview(config['reviewed_csv'], config['start'])
         self._controller_action(self.assisted_controller.start, config)
 
     def _drop_continuation(self, source, folder=None, selection=None):
@@ -843,6 +891,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self.source_tabs.setCurrentIndex(0)
         self._append_log(f"{config['dataset']}: keep CSV through frame {config['start']}; compute frames {config['start'] + 1}-{config['end']}. TIFF: {config['input_dir']}")
         self._staged_csv = (config['reviewed_csv'], selection.source_hashes[selection.paths[0]])
+        panel.stage_restart()
         self._seed_preview_timer.stop()
         self._end_csv_import()
         self.monitor_status.setText(
@@ -932,6 +981,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         if state.get('status') == 'complete':
             frame = state.get('end', state.get('frame', frame))
         checked = state.get('checked_preview')
+        if state['status'] == 'paused' and preview and frame is not None and state.get('session_dir'):
+            self._review_request = dict(manual_pause=True, request_id=f"paused_f{int(frame)}",
+                frame=int(frame), session_dir=state['session_dir'], draft_csv=str(preview),
+                input_dir=state.get('input_dir') or str(self._real_dir()),
+                dataset=state.get('dataset') or self.assisted_panel.dataset.text())
         if state.get('status') == 'needs_review':
             request = self._review_request or {}
             if (checked and checked != request.get('checked_preview')

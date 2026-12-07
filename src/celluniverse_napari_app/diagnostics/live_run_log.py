@@ -3,10 +3,12 @@ from collections import deque
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ..ui.viewer_controls import CollapsibleSection
+from ..ui.viewer_controls import CollapsibleSection, PanelHeightResizeHandle
 
 
 class LiveRunLog(CollapsibleSection):
+    height_changed = QtCore.pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__('Live run log', parent)
         self.fullscreen = QtWidgets.QPushButton('Full screen', self.header)
@@ -20,10 +22,18 @@ class LiveRunLog(CollapsibleSection):
         self.editor.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
         self.editor.setMaximumBlockCount(1000)
         self.editor.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
-        self.editor.setMinimumHeight(110)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
         self.body_layout = QtWidgets.QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(6, 3, 6, 6)
+        self.body_layout.setSpacing(0)
         self.body_layout.addWidget(self.editor)
+        self.resize_handle = PanelHeightResizeHandle(self.editor, self.body)
+        self.resize_handle.setAccessibleName('Resize live run log')
+        self.resize_handle.setToolTip('Drag to resize the live run log')
+        self.body_layout.addWidget(self.resize_handle)
+        self.resize_handle.heightRequested.connect(self._resize_editor)
+        self._user_height = None
+        self._apply_height()
         self.dialog = None
         self._pending = deque()
         self._length = 0
@@ -32,6 +42,26 @@ class LiveRunLog(CollapsibleSection):
         self._timer.setSingleShot(True)
         self._timer.setInterval(60)
         self._timer.timeout.connect(self._flush)
+
+    def _apply_height(self):
+        line = self.editor.fontMetrics().lineSpacing()
+        # Include document margins, styled editor padding and the horizontal
+        # scrollbar that appears as soon as a long worker record is displayed.
+        chrome = (int(2 * self.editor.document().documentMargin()) +
+                  2 * self.editor.frameWidth() + self.editor.horizontalScrollBar().sizeHint().height() + 12)
+        height = max(chrome + line, self._user_height or (chrome + 5 * line))
+        margins = self.body_layout.contentsMargins()
+        self.body.setFixedHeight(height + self.resize_handle.height() + margins.top() + margins.bottom())
+        self.updateGeometry()
+        self.height_changed.emit()
+
+    def _resize_editor(self, height):
+        self._user_height = height
+        self._apply_height()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._apply_height()
 
     def append(self, message):
         if not message:
@@ -106,7 +136,7 @@ class LiveRunLog(CollapsibleSection):
 
     def _restore(self, _result):
         dialog, self.dialog = self.dialog, None
-        self.body_layout.addWidget(self.editor)
+        self.body_layout.insertWidget(0, self.editor)
         self.editor.show()
         self.fullscreen.setFocus()
         dialog.deleteLater()

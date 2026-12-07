@@ -444,9 +444,14 @@ def algorithm_process_environment():
     return env
 
 
+def in_assisted_frame_group():
+    return os.environ.get('CELLUNIVERSE_ASSISTED_FRAME_GROUP') == str(os.getpgrp())
+
+
 def run_baseline_process(cmd,state):
     global CHILD
-    CHILD=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1,start_new_session=True,
+    CHILD=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1,
+                           start_new_session=not in_assisted_frame_group(),
                            env=algorithm_process_environment())
     for line in CHILD.stdout:
         print(line,end='',flush=True)
@@ -507,10 +512,15 @@ def stop_child():
     if CHILD is not None and CHILD.poll() is None:
         # Only groups created by this runner are signalled. Waiting prevents a
         # failed dataset from continuing to consume memory beside the next job.
-        os.killpg(CHILD.pid,signal.SIGTERM)
-        try:CHILD.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            os.killpg(CHILD.pid,signal.SIGKILL);CHILD.wait()
+        if in_assisted_frame_group():
+            # The frame supervisor owns the group, including grandchildren.
+            CHILD.kill()
+            CHILD.wait()
+        else:
+            os.killpg(CHILD.pid,signal.SIGTERM)
+            try:CHILD.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                os.killpg(CHILD.pid,signal.SIGKILL);CHILD.wait()
     CHILD=None
 
 def cancel(signum,_):
