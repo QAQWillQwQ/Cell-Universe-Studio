@@ -125,7 +125,7 @@ class LocalAppToolbarTests(unittest.TestCase):
 
     def test_dataset_growth_reclaims_space_from_page_titles(self) -> None:
         window = self.window
-        window.resize(1280, 700)
+        window.resize(1680, 700)
         window.open_page("initializer")
         strip = window.initializer_tabs
         chip = window.nav_buttons["initializer"]
@@ -133,11 +133,13 @@ class LocalAppToolbarTests(unittest.TestCase):
         entries = [(str(i), f"Pos{i}", f"/datasets/Pos{i}") for i in range(1, 13)]
 
         widths, labels = [], []
-        for count in (2, 4, 8, 12):
+        for count in (1, 4, 8, 12):
             window.set_initializer_tabs(entries[:count], "2")
             self.app.processEvents()
             self.assertEqual(strip.tabs.count(), count)
             labels.append(sum(bool(button._visible_label()) for button in other_pages))
+            self.assertIn(labels[-1], (0, len(other_pages)))
+            self.assertEqual(bool(chip._visible_label()), bool(labels[-1]))
             widths.append(strip.width())
             self.assertTrue(all(button.isVisible() and button.accessibleName() for button in other_pages))
             self.assertTrue(strip.add_button.isVisible())
@@ -147,7 +149,8 @@ class LocalAppToolbarTests(unittest.TestCase):
             if count == 4:
                 self.assertTrue(all(strip.tabs.rect().contains(strip.tabs.tabRect(i)) for i in range(count)))
         self.assertGreater(widths[-1], widths[1])
-        self.assertLess(labels[-1], labels[0])
+        self.assertEqual(labels[0], len(other_pages))
+        self.assertEqual(labels[-1], 0)
         chip.click()
         self.app.processEvents()
         self.assertFalse(strip.isVisible())

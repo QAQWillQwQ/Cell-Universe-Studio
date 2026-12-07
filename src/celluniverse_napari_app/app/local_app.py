@@ -1854,33 +1854,18 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         available = width - 18
         stacked = icons + minimum_tabs + 8 + selectors > available
         row_budget = available if stacked else available - selectors - 8
-        group_label = group.width_for_label(group.text()) - group.width_for_label("")
         # At normal widths, lend the space for the Appearance caption to dataset
         # tabs as well. Both selectors remain usable at every width.
-        caption = stacked or icons + group_label + desired_tabs + caption_width <= row_budget
+        caption = stacked or full + desired_tabs + caption_width <= row_budget
         self._appearance_label.setVisible(caption)
         self._appearance_controls.setFixedWidth(selectors + (caption_width if caption else 0))
         budget = row_budget - (caption_width if caption and not stacked else 0)
 
         show_title = full + desired_tabs + title_width <= budget
         self._navigation_title.setVisible(show_title)
-        if not strip.entries:
-            selected = icons + sum(button.width_for_label(button.text()) - button.width_for_label("")
-                                   for button in buttons if button.isChecked())
-            for button in buttons:
-                button.set_compact(full > budget, show_selected=selected <= budget)
-        else:
-            # Keep the group name when there is room for it and the add/menu
-            # controls. Open dataset names take priority over other page titles.
-            show_group_name = icons + group_label + minimum_tabs <= budget
-            group.set_compact(not show_group_name, show_selected=False)
-            free = budget - icons - (group_label if show_group_name else 0) - desired_tabs
-            for button in sorted((b for b in buttons if b is not group), key=lambda b: not b.isChecked()):
-                label_width = button.width_for_label(button.text()) - button.width_for_label("")
-                show_label = label_width <= free
-                button.set_compact(not show_label, show_selected=False)
-                if show_label:
-                    free -= label_width
+        compact_pages = full + desired_tabs > budget
+        for button in buttons:
+            button.set_compact(compact_pages, show_selected=False)
 
         used = gaps + sum(button.width() for button in buttons) + (title_width if show_title else 0)
         strip_width = min(desired_tabs, max(0, budget - used))

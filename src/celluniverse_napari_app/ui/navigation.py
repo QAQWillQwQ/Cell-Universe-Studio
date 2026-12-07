@@ -1,7 +1,7 @@
 """Page navigation: AppKit material and symbols, ordinary Qt input."""
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .native_glass import NativeGlassRegion
+from .native_glass import NativeGlassRegion, measure_native_button_width
 
 
 PAGE_APPEARANCE = {
@@ -68,11 +68,11 @@ class DatasetTabBar(QtWidgets.QTabBar):
 
     def tabSizeHint(self, index):
         name = self.tabText(index).replace("&&", "&")
-        return QtCore.QSize(min(236, self.fontMetrics().horizontalAdvance(name) + 66), 30)
+        return QtCore.QSize(self.fontMetrics().horizontalAdvance(name) + 66, 30)
 
     def minimumTabSizeHint(self, index):
-        # Keep short names intact. Long names first elide, then the strip scrolls.
-        return QtCore.QSize(min(132, self.tabSizeHint(index).width()), 30)
+        # Scroll whole dataset titles when the strip fills up.
+        return self.tabSizeHint(index)
 
     def _active_outline(self, rect):
         left, right = rect.left(), rect.right() + 1
@@ -128,8 +128,8 @@ class DatasetTabBar(QtWidgets.QTabBar):
             label_rect = QtCore.QRect(text_start, 0, max(0, text_end - text_start), self.height()-2)
             label = self.tabText(index).replace("&&", "&")
             painter.setPen(text_color)
-            painter.drawText(label_rect, QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft,
-                             self.fontMetrics().elidedText(label, QtCore.Qt.ElideRight, label_rect.width()))
+            if self.fontMetrics().horizontalAdvance(label) <= label_rect.width():
+                painter.drawText(label_rect, QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, label)
             if (self.hasFocus() and self.window().testAttribute(QtCore.Qt.WA_KeyboardFocusChange)
                     and index == self.currentIndex()):
                 painter.setPen(QtGui.QPen(text_color, 1, QtCore.Qt.DotLine))
@@ -179,7 +179,7 @@ class InitializerTabStrip(QtWidgets.QWidget):
         self.tabs.setAccessibleName("Open Cell Initializer datasets")
         self.tabs.setDrawBase(False)
         self.tabs.setExpanding(False)
-        self.tabs.setElideMode(QtCore.Qt.ElideRight)
+        self.tabs.setElideMode(QtCore.Qt.ElideNone)
         self.tabs.setUsesScrollButtons(True)
         self.tabs.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.dataset_icon = _dataset_icon()
@@ -290,8 +290,11 @@ class InitializerTabStrip(QtWidgets.QWidget):
         if compact and self.tabs.currentIndex() >= 0:
             name = self.entries[self.tabs.currentIndex()][1]
             room = width - self.add_button.width() - self.layout().spacing() - 16
-            text = self.overflow.fontMetrics().elidedText(name, QtCore.Qt.ElideRight, max(0, room))
-            self.overflow.setText(f"{text if room >= 32 else len(self.entries)} ▾")
+            fits = self.overflow.fontMetrics().horizontalAdvance(name) <= room
+            self.overflow.setIcon(self.dataset_icon)
+            self.overflow.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly if fits else QtCore.Qt.ToolButtonIconOnly)
+            self.overflow.setText(name)
+            self.overflow.setToolTip(f"{name} — switch dataset")
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -361,7 +364,10 @@ class GlassNavButton(QtWidgets.QPushButton):
             # Two outer margins, six pixels of padding on either side of
             # the icon and caption, and a five-pixel gap only for the caption.
             return 32 + (5 + metrics.horizontalAdvance(label) if label else 0)
-        return 42 + metrics.horizontalAdvance(label) if label else 34
+        if not label:
+            return 34
+        native_width = measure_native_button_width(self, label, self.symbol)
+        return max(42 + metrics.horizontalAdvance(label), int(native_width or 0) + 2)
 
     def sizeHint(self):
         return QtCore.QSize(self.width_for_label(self._visible_label()), 30)

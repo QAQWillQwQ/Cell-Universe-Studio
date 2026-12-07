@@ -81,6 +81,22 @@ class PanelRevealTests(unittest.TestCase):
         e = self.editor
         self.check_reversal(e.control_panel_toggle_button, e._controls_reveal, e.sections_toggle_button, True)
 
+    def test_controls_end_above_the_visible_frame_timeline(self):
+        e = self.editor
+        e.set_navigation_inset(54)
+        e.sequence_controls.show()
+        e.viewer_host.position_bottom_overlay_widgets()
+        e.control_panel_toggle_button.click()
+        for width, height in ((1340, 920), (900, 580)):
+            e.resize(width, height)
+            self.app.processEvents()
+            timeline_y = e.sequence_controls.mapTo(e, QtCore.QPoint()).y()
+            self.assertEqual(e.control_panel.geometry().bottom() + 7, timeline_y)
+            self.assertEqual(e.control_panel.y(), 54)
+        e.sequence_controls.hide()
+        e.viewer_host.position_bottom_overlay_widgets()
+        self.assertEqual(e.control_panel.geometry().bottom(), e.height() - 1)
+
     def test_voxel_reverses_and_restores_control_hit_testing(self):
         e = self.editor
         self.check_reversal(e.voxel_display_toggle_button, e._voxel_reveal, e.ellipsoid_visibility_button, False)

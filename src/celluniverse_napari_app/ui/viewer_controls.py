@@ -382,6 +382,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
     """Keep compact corner actions above the embedded napari widget."""
 
     resized = QtCore.pyqtSignal()
+    timelineTopChanged = QtCore.pyqtSignal()
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -392,6 +393,7 @@ class ViewerHostFrame(QtWidgets.QFrame):
         self._top_left_button_widget: QtWidgets.QWidget | None = None
         self._top_left_mode_widget: QtWidgets.QWidget | None = None
         self._top_left_panel_widget: QtWidgets.QWidget | None = None
+        self.timeline_top = None
         self._bottom_overlay_widget: QtWidgets.QWidget | None = None
         self._bottom_overlay_toggle: QtWidgets.QWidget | None = None
         self._above_timeline_widget: QtWidgets.QWidget | None = None
@@ -593,6 +595,10 @@ class ViewerHostFrame(QtWidgets.QFrame):
         panel.raise_()
         toggle.raise_()
         self.position_above_timeline_widget()
+        timeline_top = None if panel.isHidden() else panel.y()
+        if self.timeline_top != timeline_top:
+            self.timeline_top = timeline_top
+            self.timelineTopChanged.emit()
 
     def set_above_timeline_widget(self, widget: QtWidgets.QWidget) -> None:
         """Float an action above the timeline without taking any rail width."""

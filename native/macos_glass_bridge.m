@@ -1332,6 +1332,14 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 // NSTextField adds two points before its first glyph.
                 if (navigation && labeledSymbol) textX = iconX + iconSize + 6. - 2.;
                 region.label.frame = NSMakeRect(textX,(height-18.)/2.,fmax(0.,width-textX-5.),18.);
+                if (navigation) {
+                    region.label.cell.scrollable = NO;
+                    region.label.lineBreakMode = NSLineBreakByClipping;
+                    if (ceil(region.label.cell.cellSize.width) > region.label.frame.size.width) {
+                        region.label.hidden = YES;
+                        region.symbol.frame = NSMakeRect((width-iconSize)/2., (height-iconSize)/2., iconSize, iconSize);
+                    }
+                }
                 if (syncButton || viewerButton || syncInput) {
                     // Clear glass carries a brighter rim and restrained
                     // accent, distinct from the diffuse toolbar material.

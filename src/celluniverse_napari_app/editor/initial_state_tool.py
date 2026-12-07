@@ -6756,6 +6756,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.sequence_overlay_toggle.clicked.connect(self.toggle_sequence_overlay)
         self.sequence_overlay_toggle.hide()
         self._prepare_native_glass_control(self.sequence_overlay_toggle)
+        self.viewer_host.timelineTopChanged.connect(self._position_control_panel_toggle)
         self.viewer_host.set_bottom_overlay_widgets(
             self.sequence_controls,
             self.sequence_overlay_toggle,
@@ -6838,8 +6839,11 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.control_panel.parent() is self:
             panel_width = min(540, max(460, round(self.width() * .30)))
             panel_left = self.width() - panel_width if outer_right else 0
+            bottom = self.height()
+            if host is not None and host.timeline_top is not None:
+                bottom = host.mapTo(self, QtCore.QPoint(0, host.timeline_top)).y() - margin
             self.control_panel.setGeometry(panel_left, self._navigation_inset, panel_width,
-                                           max(0, self.height() - self._navigation_inset))
+                                           max(0, bottom - self._navigation_inset))
             if self._control_panel_visible:
                 self.control_panel.raise_()
         x = margin
