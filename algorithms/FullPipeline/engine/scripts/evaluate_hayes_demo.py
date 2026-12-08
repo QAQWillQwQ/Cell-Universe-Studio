@@ -12,7 +12,6 @@ import argparse
 import csv
 import hashlib
 import json
-import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +19,7 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.transform import Rotation
+from tiff_sequence_inputs import frame_number
 
 
 MODES = ("gt_ellipsoid", "fixed18", "neighbor")
@@ -125,10 +125,9 @@ def read_gt(path, frames):
     with Path(path).open(newline="", encoding="utf-8-sig") as stream:
         source_rows = list(csv.DictReader(stream))
     for number, record in enumerate(source_rows, start=2):
-        match = re.search(r"(?:^|[_-])t(\d+)", record.get("file", ""), re.I)
-        if not match:
+        frame = frame_number(record.get("file") or "")
+        if frame is None:
             raise ValueError(f"Cannot extract GT frame from row {number}")
-        frame = int(match.group(1))
         if frame not in frames:
             continue
         identity = record.get("nodeId") or record.get("name")

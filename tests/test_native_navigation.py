@@ -158,3 +158,60 @@ def test_group_releases_paint_device_when_icon_drawing_raises():
                 button.paintEvent(None)
     assert not painter.isActive()
     button.close()
+
+
+def test_monitor_strip_uses_its_icon_color_and_clips_tabs_during_reversal():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    strip = InitializerTabStrip(page_key="monitor")
+    strip.set_sessions([("a", "Pos3", ""), ("b", "Pos4", "")], "a")
+    full = strip.preferred_width()
+    strip.fit_width(full)
+    strip.show()
+    app.processEvents()
+    rect = strip.tabs.tabRect(1)
+    image = strip.tabs.grab().toImage()
+    point = QtCore.QPoint(rect.center().x(), strip.tabs.height() - 1)
+    assert image.pixelColor(point * image.devicePixelRatio()) == QtGui.QColor(PAGE_APPEARANCE["monitor"][1])
+    second_tab = strip.tabs.tabRect(1)
+    strip.set_expanded(False)
+    strip._reveal.setCurrentTime(strip._reveal.duration() // 2)
+    half = strip.width()
+    assert 0 < half < full
+    assert strip.tabs.tabRect(1) == second_tab
+    assert not strip.overflow.isVisible()
+    strip.set_expanded(True)
+    assert strip.width() == half
+    strip._reveal.setCurrentTime(strip._reveal.duration())
+    assert strip.width() == full
+    assert strip.add_button.isVisible()
+    strip.close()
+
+
+
+def test_monitor_rename_keeps_close_button_and_selection_during_reveal():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    strip = InitializerTabStrip(page_key="monitor")
+    strip.set_sessions([("a", "A", ""), ("b", "B", "")], "b")
+    strip.fit_width(320)
+    strip.show()
+    app.processEvents()
+    close = strip.tabs.tabButton(0, QtWidgets.QTabBar.RightSide)
+    strip.set_expanded(False)
+    strip._reveal.setCurrentTime(strip._reveal.duration() // 3)
+    position = strip._reveal.currentTime()
+    strip.set_sessions([("a", "Pos3 & sample", "input TIFF directory"), ("b", "B", "")], "b")
+    assert strip.tabs.currentIndex() == 1
+    assert strip.tabs.tabText(0) == "Pos3 && sample"
+    assert strip.tabs.tabToolTip(0) == "input TIFF directory"
+    assert strip.tabs.tabButton(0, QtWidgets.QTabBar.RightSide) is close
+    assert close.toolTip() == close.accessibleName() == "Close Pos3 & sample"
+    assert not strip.expanded and strip._reveal.currentTime() == position
+    strip.set_expanded(True)
+    strip._reveal.setCurrentTime(strip._reveal.duration())
+    app.processEvents()
+    point = close.mapTo(strip, close.rect().center())
+    assert strip.childAt(point) is close
+    closed = QtTest.QSignalSpy(strip.closeRequested)
+    QtTest.QTest.mouseClick(close, QtCore.Qt.LeftButton)
+    assert list(closed) == [["a"]]
+    strip.close()

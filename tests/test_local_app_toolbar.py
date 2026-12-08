@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ os.environ.setdefault("XDG_CACHE_HOME", "/tmp/cell_genesis_test_cache")
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/cell_genesis_numba_test")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
 from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
 from celluniverse_napari_app.ui.theme import DARK_THEME, LIGHT_THEME, apply_theme
@@ -113,10 +114,14 @@ class LocalAppToolbarTests(unittest.TestCase):
                 center = control.mapTo(self.toolbar, control.rect().center())
                 self.assertIs(self.toolbar.childAt(center), control, (width, control.objectName()))
         window.nav_buttons["initializer"].click()
+        if strip._reveal.state() == QtCore.QAbstractAnimation.Running:
+            self.assertTrue(QtTest.QSignalSpy(strip.revealFinished).wait(1000))
         self.assertTrue(strip.isHidden())
         self.assertEqual(window.pages.currentIndex(), window.page_keys["initializer"])
         window.nav_buttons["home"].click()
         window.nav_buttons["initializer"].click()
+        if strip._reveal.state() == QtCore.QAbstractAnimation.Running:
+            self.assertTrue(QtTest.QSignalSpy(strip.revealFinished).wait(1000))
         self.assertTrue(strip.isVisible())
         self.assertEqual(window.pages.currentIndex(), window.page_keys["initializer"])
         window.set_initializer_tabs([], None)
@@ -152,12 +157,14 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.assertEqual(labels[0], len(other_pages))
         self.assertEqual(labels[-1], 0)
         chip.click()
-        self.app.processEvents()
+        if strip._reveal.state() == QtCore.QAbstractAnimation.Running:
+            self.assertTrue(QtTest.QSignalSpy(strip.revealFinished).wait(1000))
         self.assertFalse(strip.isVisible())
         self.assertEqual(chip.text(), "Cell Initializer")
         self.assertGreater(sum(bool(button._visible_label()) for button in other_pages), labels[-1])
         chip.click()
-        self.app.processEvents()
+        if strip._reveal.state() == QtCore.QAbstractAnimation.Running:
+            self.assertTrue(QtTest.QSignalSpy(strip.revealFinished).wait(1000))
         self.assertTrue(strip.isVisible())
         self.assertEqual(strip.tabs.count(), len(entries))
         self.assertEqual(strip.tabs.tabData(strip.tabs.currentIndex()), "2")
@@ -166,6 +173,89 @@ class LocalAppToolbarTests(unittest.TestCase):
         self.app.processEvents()
         self.assertGreater(self.toolbar.width(), 1680)
         self.assertGreater(strip.width(), widths[-1])
+
+    def test_monitor_titles_and_controls_still_target_their_pages_from_home(self) -> None:
+        window = self.window
+        window.resize(1680, 700)
+        window.nav_buttons["monitor"].click()
+        tabs = window.pages.currentWidget()
+        first = tabs.currentWidget()
+        first.assisted_panel.dataset.setText("Pos3")
+        strip = window.monitor_strip
+        self.assertEqual(strip.tabs.tabText(0), "Pos3")
+        strip.add_button.click()
+        second = tabs.currentWidget()
+        self.assertIsNot(second, first)
+        second.assisted_panel.dataset.setText("Pos4")
+
+        window.nav_buttons["home"].click()
+        first.assisted_panel.dataset.setText("Pos8")
+        self.app.processEvents()
+        self.assertEqual([strip.tabs.tabText(i) for i in range(2)], ["Pos8", "Pos4"])
+        self.assertEqual(strip.tabs.currentIndex(), 1)
+        self.assertEqual(window.pages.currentIndex(), window.page_keys["home"])
+        self.assertTrue(strip.tabs.isVisible())
+        QtTest.QTest.mouseClick(strip.tabs, QtCore.Qt.LeftButton, pos=strip.tabs.tabRect(0).center())
+        self.assertIs(window.pages.currentWidget(), tabs)
+        self.assertIs(tabs.currentWidget(), first)
+
+        window.nav_buttons["home"].click()
+        QtTest.QTest.mouseClick(strip.add_button, QtCore.Qt.LeftButton)
+        self.assertIs(window.pages.currentWidget(), tabs)
+        self.assertEqual(tabs.count(), 3)
+        self.assertIsNot(tabs.currentWidget(), first)
+        self.assertIsNot(tabs.currentWidget(), second)
+        self.assertEqual(strip.tabs.currentIndex(), 2)
+
+    def test_raw_dataset_drop_returns_to_owning_monitor_ready_to_run(self) -> None:
+        window = self.window
+        self.assertNotIn("monitor", window.page_keys)
+        with tempfile.TemporaryDirectory() as tmp:
+            folders = [Path(tmp) / name / "SPIMA" for name in ("Pos3", "Pos4", "Pos8")]
+            for folder in folders:
+                folder.mkdir(parents=True)
+                for frame in (1, 2):
+                    (folder / f"SPIMA_t{frame:03}.tif").touch()
+
+            def wait_for_input(monitor, folder):
+                deadline = QtCore.QDeadlineTimer(5000)
+                while monitor._continuation_task is not None and not deadline.hasExpired():
+                    QtTest.QTest.qWait(10)
+                self.app.processEvents()
+                self.assertEqual(Path(monitor.assisted_panel.input_dir.text()), folder.resolve())
+                self.assertTrue(monitor.assisted_panel.start_button.isEnabled())
+
+            window.open_monitor_dataset(str(folders[0]))
+            tabs = window.pages.currentWidget()
+            first = tabs.currentWidget()
+            wait_for_input(first, folders[0])
+            self.assertEqual(tabs.count(), 1)
+            first.live_views.open_sync()
+            window.open_monitor_dataset(str(folders[1]))
+            second = tabs.currentWidget()
+            wait_for_input(second, folders[1])
+            self.assertEqual(tabs.count(), 2)
+            self.assertTrue(first.live_views.sync_is_open())
+            first.sidebar_host.set_expanded(False)
+            child = QtWidgets.QLineEdit(first.live_views._detail_slot)
+            child.setAcceptDrops(True)
+            mime = QtCore.QMimeData()
+            mime.setUrls([QtCore.QUrl.fromLocalFile(str(folders[2]))])
+            enter = QtGui.QDragEnterEvent(QtCore.QPoint(1, 1), QtCore.Qt.CopyAction, mime,
+                                          QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+            self.app.sendEvent(child, enter)
+            self.assertTrue(enter.isAccepted())
+            drop = QtGui.QDropEvent(QtCore.QPointF(1, 1), QtCore.Qt.CopyAction, mime,
+                                    QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+            self.app.sendEvent(child, drop)
+            self.assertTrue(drop.isAccepted())
+            wait_for_input(first, folders[2])
+            self.assertFalse(first.live_views.sync_is_open())
+            self.assertIs(window.pages.currentWidget(), tabs)
+            self.assertIs(tabs.currentWidget(), first)
+            self.assertTrue(first.assisted_panel.start_button.isVisible())
+            self.assertEqual(Path(second.assisted_panel.input_dir.text()), folders[1].resolve())
+            self.assertEqual(window.monitor_strip.tabs.tabText(0), "Pos8")
 
     def test_toolbar_groups_do_not_overlap_at_1024_pixels(self) -> None:
         navigation_right = self.navigation_area.mapTo(

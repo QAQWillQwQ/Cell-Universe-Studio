@@ -123,6 +123,68 @@ class AssistedControllerTests(unittest.TestCase):
             self.controller.resume()
         launch.assert_called_once()
 
+    def test_pause_during_setup_reaches_worker_before_first_frame(self):
+        controller = self.controller
+        controller._publish(dict(state='preparing', start=55, end=149))
+        controller.pause()
+        marker = self.root / 'pause_requested.json'
+        self.assertFalse(marker.exists())
+        self.assertEqual(controller.status['state'], 'pause_requested')
+        launches = []
+        worker = Mock()
+        worker.poll.return_value = None
+        def launch(*args, **kwargs):
+            launches.append(json.loads(marker.read_text()))
+            return worker
+        with patch.object(module.subprocess, 'Popen', side_effect=launch):
+            controller._prepared()
+            clock = QtCore.QElapsedTimer()
+            clock.start()
+            while not launches and clock.elapsed() < 3000:
+                QtTest.QTest.qWait(2)
+            self.assertEqual(len(launches), 1)
+            self.assertIn('requested_unix', launches[0])
+            self.assertEqual(controller.status['state'], 'pause_requested')
+            self.write('status.json', dict(state='paused', accepted_frame=55))
+            self.poll()
+            self.assertEqual(controller.status['state'], 'pause_requested')
+            worker.poll.return_value = 0
+            self.poll()
+            self.assertEqual(controller.status['state'], 'paused')
+            self.assertFalse(controller.is_busy())
+
+    def test_repeated_resume_waits_for_worker_even_with_old_paused_status(self):
+        self.write('status.json', dict(state='paused', accepted_frame=57))
+        self.write('session.json', dict(studio_supervised_frames=True))
+        worker = Mock()
+        worker.poll.return_value = None
+        with patch.object(module.subprocess, 'Popen', return_value=worker) as launch:
+            self.controller.resume()
+            self.poll()
+            self.assertEqual(self.controller.status['state'], 'running')
+            self.controller.resume()
+            launch.assert_called_once()
+
+    def test_pause_during_approval_is_preserved_when_legacy_session_migrates(self):
+        self.controller._command = Mock()
+        self.controller._publish(dict(state='approving'))
+        self.write('status.json', dict(state='needs_review'))
+        self.controller.pause()
+        self.poll()
+        self.assertEqual(self.controller.status['state'], 'pause_requested')
+        self.assertFalse((self.root / 'pause_requested.json').exists())
+        self.controller._command = None
+        self.write('status.json', dict(state='ready'))
+        self.write('session.json', dict(source_cpp=str(self.root), config=dict(
+            dataset='Pos4', input_dir='/images', start=55, end=149)))
+        self.write('ledger.json', dict(accepted_frame=57, accepted_csv='accepted57.csv', accepted_sha256='hash'))
+        with patch.object(module, 'discover_engine_root', return_value=self.root), \
+             patch.object(self.controller, '_select_python'), patch.object(self.controller, '_short_command'):
+            self.controller._continue_checkpoint()
+        self.assertNotEqual(self.controller.session_dir, self.root)
+        self.assertEqual(self.controller._pause_session, self.controller.session_dir)
+        self.assertEqual(self.controller.status['state'], 'pause_requested')
+
     def test_legacy_continue_starts_from_committed_checkpoint_in_a_new_folder(self):
         self.write('status.json', dict(state='paused'))
         self.write('session.json', dict(source_cpp=str(self.root/'old-engine'), config=dict(

@@ -46,6 +46,18 @@ class ContinuationInputTests(unittest.TestCase):
         self.assertEqual(len(matches), 2); self.assertIsNone(config)
         self.assertEqual(selection.frames[-1], 30)
 
+    def test_single_tiff_and_ambiguous_folder_on_monitor(self):
+        preset = default_engine_yaml()
+        config = module.resolve_monitor_dataset(self.clean / 't012.tif', preset)
+        self.assertEqual((config['dataset'], config['start'], config['end']), ('Pos0', 1, 36))
+        with self.assertRaisesRegex(ValueError, 'several TIFF sequences'):
+            module.resolve_monitor_dataset(self.clean.parent, preset)
+        with self.assertRaises(FileNotFoundError):
+            module.resolve_monitor_dataset(self.clean / 'absent.tif', preset)
+        (self.clean / 't000.tif').touch()
+        with self.assertRaisesRegex(ValueError, 't000.tif'):
+            module.resolve_monitor_dataset(self.clean, preset)
+
     def test_exact_csv_history_chooses_clean_and_never_reuses_output(self):
         old = self.history/'previous'; old.mkdir()
         (old/'studio_session_input.json').write_text(json.dumps(dict(reviewed_csv=str(self.source), input_dir=str(self.clean))))

@@ -144,6 +144,12 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             return False
         if not self._belongs_to_initializer(watched):
             return False
+        if event.type() in (QtCore.QEvent.DragEnter, QtCore.QEvent.DragMove, QtCore.QEvent.Drop):
+            # A pane can reinstall its application filter when shown again.
+            # Give its window's Monitor target first choice of dataset drops.
+            target = getattr(self._review_window, "dataset_drop", None)
+            if target is not None and target.eventFilter(watched, event):
+                return True
         from ..ui.frame_navigation_keys import frame_key_delta
         if frame_key_delta(event) is not None:
             # Pane filters may be installed after the shared window filter.

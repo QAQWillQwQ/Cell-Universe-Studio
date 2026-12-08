@@ -137,7 +137,56 @@ class AssistedMonitorTests(unittest.TestCase):
             self.assertEqual(sent['studio_start_origin'], dict(kind='manual_correction', parent_run=str(previous)))
             preview.assert_called_once_with(str(source), 30)
             self.assertEqual(self.monitor.assisted_panel.dataset.text(), 'Pos0')
+            self.assertEqual(self.monitor.windowTitle(), 'Pos0')
             self.assertEqual(self.monitor.assisted_panel.end_frame.value(), 120)
+
+    def test_drop_position_folder_configures_named_monitor_without_starting(self):
+        from celluniverse_napari_app.runtime.assisted_run_controller import default_engine_yaml
+        position = (self.root / 'Pos4').resolve()
+        images = position / 'SPIMA'
+        images.mkdir(parents=True)
+        for frame in (1, 2):
+            (images / f'SPIMA_t{frame:03}.tif').touch()
+        child = self.monitor.assisted_panel.dataset
+        panel = self.monitor.assisted_panel
+        panel.engine_yaml.setText(str(self.root / 'old-preset.yaml'))
+        panel.reviewed_csv.setText(str(self.root / 'old-seed.csv'))
+        previous = self.root / 'old-session'
+        self.monitor.assisted_controller.session_dir = previous
+        paused = dict(state='paused', session_dir=str(previous), accepted_frame=57,
+                      input_dir=str(self.root / 'old-images'))
+        self.monitor._assisted_status_changed(paused)
+        child.setAcceptDrops(True)
+        mime = QtCore.QMimeData()
+        mime.setUrls([QtCore.QUrl.fromLocalFile(str(position))])
+        enter = QtGui.QDragEnterEvent(QtCore.QPoint(1, 1), QtCore.Qt.CopyAction, mime,
+                                      QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        drop = QtGui.QDropEvent(QtCore.QPointF(1, 1), QtCore.Qt.CopyAction, mime,
+                                QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        self.app.sendEvent(child, enter)
+        self.app.sendEvent(child, drop)
+        self.assertTrue(enter.isAccepted() and drop.isAccepted())
+        self.monitor._assisted_status_changed(paused)
+        self.assertFalse(panel.start_button.isEnabled())
+        self.assertIsNotNone(self.monitor._csv_import_progress)
+        timer = QtCore.QElapsedTimer()
+        timer.start()
+        while self.monitor._continuation_task is not None and timer.elapsed() < 5000:
+            self.app.processEvents()
+            QtCore.QThread.msleep(5)
+        self.assertEqual(self.monitor.windowTitle(), 'Pos4', self.monitor.monitor_status.text())
+        self.assertIsNone(self.monitor.assisted_controller.session_dir)
+        self.assertEqual((panel.dataset.text(), panel.input_dir.text()), ('Pos4', str(images)))
+        self.assertEqual((panel.start_frame.value(), panel.end_frame.value()), (1, 2))
+        self.assertFalse(panel.reviewed_csv.text())
+        self.assertEqual(panel.engine_yaml.text(), default_engine_yaml())
+        self.monitor.assisted_controller.start.assert_not_called()
+        panel.start_button.click()
+        self.monitor.assisted_controller.start.assert_called_once()
+        submitted = self.monitor.assisted_controller.start.call_args.args[0]
+        self.assertEqual(submitted['engine_yaml'], default_engine_yaml())
+        self.assertEqual(submitted['input_dir'], str(images))
+        self.assertNotIn('reviewed_csv', submitted)
 
     def test_start_previews_csv_even_before_engine_result(self):
         config = dict(reviewed_csv='/seed.csv', input_dir='/images', start=30)
@@ -401,10 +450,32 @@ class AssistedMonitorTests(unittest.TestCase):
     def test_saved_ready_session_offers_resume(self):
         panel = self.monitor.assisted_panel
         panel.set_status({'status':'ready','frame':8})
-        self.assertFalse(panel.start_button.isEnabled())
+        self.assertTrue(panel.start_button.isEnabled())
         self.assertTrue(panel.resume_button.isEnabled())
         results=[]; panel.resume_requested.connect(results.append); panel._resume()
         self.assertEqual(results,[''])
+
+    def test_saved_and_watched_runs_use_their_own_dataset_names(self):
+        import json
+        config = {'schema': 'cell_universe_assisted_v1', 'input_dir': str(self.root)}
+        saved = (self.root / 'saved').resolve()
+        saved.mkdir()
+        (saved / 'session.json').write_text(json.dumps({'config': dict(config, dataset='Pos3')}))
+        (saved / 'studio_engine_binding.json').write_text('{}')
+        controller = self.monitor.assisted_controller
+        with patch.object(controller, 'load_run', side_effect=lambda path: setattr(controller, 'session_dir', path)):
+            self.monitor._open_saved_run(saved)
+        self.assertEqual(self.monitor.windowTitle(), 'Pos3')
+
+        watched = self.root / 'watched'
+        watched.mkdir()
+        (watched / 'Run setup.json').write_text(json.dumps(dict(config, dataset='Pos4')))
+        self.monitor.output_dir.setText(str(watched))
+        with patch.object(self.monitor, '_store_settings'):
+            self.assertTrue(self.monitor._open_watch())
+        self.assertEqual(self.monitor.windowTitle(), 'Pos4')
+        self.monitor.stop_monitoring()
+        self.assertEqual(self.monitor.windowTitle(), 'Pos3')
 
     def test_closing_watch_restores_completed_csv_not_stale_request(self):
         self.monitor.assisted_controller.request = {'request_id':'old','frame':8}
@@ -456,11 +527,66 @@ class AssistedMonitorTests(unittest.TestCase):
             config = self.monitor.assisted_controller.start.call_args.args[0]
             self.assertEqual((config["start"], config["end"], config["reviewed_csv_sha256"]), (55, 149, "digest"))
 
+    def test_dirty_pause_save_rebuilds_run_from_new_revision_even_after_prior_save(self):
+        import json
+        m, controller = self.monitor, self.monitor.assisted_controller
+        panel, views = m.assisted_panel, m.live_views
+        state = dict(state="paused", accepted_csv="/accepted/f57.csv", accepted_frame=57,
+                     session_dir=str(self.root), dataset="Pos4", input_dir=str(self.root))
+        (self.root / "session.json").write_text(json.dumps({"config": {"engine_yaml": "/preset.yaml", "end": 149}}))
+        for revision in range(2):
+            m._assisted_status_changed(state)
+            views._request = dict(m._review_request)
+            saved = self.root / f"1~57✅Pos4_revision{revision}.csv"
+            def save(*, cutoff):
+                self.assertEqual(cutoff, 57)
+                saved.write_text(str(revision))
+                views.reviewed_prefix_saved.emit(str(saved), cutoff, str(revision), str(self.root))
+                dirty.return_value = False
+                return True
+            with patch.object(views, 'has_unsaved_review', return_value=True) as dirty, \
+                    patch.object(views, '_choose_snapshot_action', return_value='save') as choose, \
+                    patch.object(views, 'save_correction', side_effect=save):
+                panel.start_button.click()
+            choose.assert_called_once_with(resume_frame=57)
+            controller.resume.assert_not_called()
+            controller.start.assert_called_once()
+            config = controller.start.call_args.args[0]
+            self.assertEqual((config['reviewed_csv'], config['reviewed_csv_sha256'], config['start']),
+                             (str(saved), str(revision), 57))
+            self.assertEqual(config['studio_start_origin']['parent_run'], str(self.root))
+            controller.start.reset_mock()
+
+    def test_dirty_pause_cancel_failed_save_and_discard(self):
+        m, controller = self.monitor, self.monitor.assisted_controller
+        panel, views = m.assisted_panel, m.live_views
+        m._assisted_status_changed(dict(state='paused', accepted_csv='/accepted/f57.csv', accepted_frame=57,
+                                       session_dir=str(self.root), dataset='Pos4'))
+        views._request = dict(m._review_request)
+        with patch.object(views, 'has_unsaved_review', return_value=True) as dirty, \
+                patch.object(views, '_choose_snapshot_action', side_effect=['cancel', 'save', 'discard']), \
+                patch.object(views, 'save_correction', return_value=False) as save, \
+                patch.object(views, 'discard_correction', side_effect=lambda: setattr(dirty, 'return_value', False) or True) as discard:
+            panel.start_button.click()
+            panel.start_button.click()
+            save.assert_called_once_with(cutoff=57)
+            discard.assert_not_called()
+            controller.start.assert_not_called()
+            controller.resume.assert_not_called()
+            panel.start_button.click()
+            discard.assert_called_once()
+            controller.resume.assert_called_once_with('')
+            controller.start.assert_not_called()
+
     def test_safe_pause_without_review_resumes_with_empty_path(self):
         panel = self.monitor.assisted_panel
-        panel.set_status({'status':'paused','frame':8})
-        result=[]; panel.resume_requested.connect(result.append); panel._resume()
-        self.assertEqual(result,[''])
+        panel.set_status({'state': 'pause_requested', 'accepted_frame': 57})
+        self.assertFalse(panel.start_button.isEnabled())
+        panel.set_status({'state': 'paused', 'accepted_frame': 57, 'frame': 57})
+        self.assertTrue(panel.start_button.isEnabled())
+        panel.start_button.click()
+        self.monitor.assisted_controller.resume.assert_called_once_with('')
+        self.monitor.assisted_controller.start.assert_not_called()
 
 
 if __name__ == '__main__': unittest.main()

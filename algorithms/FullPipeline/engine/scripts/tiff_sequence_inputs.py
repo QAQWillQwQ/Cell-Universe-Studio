@@ -4,11 +4,24 @@ import re
 
 
 def frame_number(path):
+    """Match a TIFF time index before channel or Z, or use its trailing number."""
+    path = Path(path)
+    if path.name.startswith('.') or path.suffix.lower() not in ('.tif', '.tiff'):
+        return None
     stem = path.stem
-    match = re.search(r'(?:^|[_ -])(?:t|frame)[_ -]?(\d+)', stem, re.I)
-    if match is None:
-        match = re.search(r'(\d+)$', stem)
-    return int(match.group(1)) if match else None
+    marker = re.search(r'(?:^|[^a-z0-9])(?:timepoint|frame|time|tp|t)[ _.]*(-?\d+)', stem, re.I)
+    if marker:
+        suffix = stem[marker.end():]
+        if suffix and suffix[0].isalnum():
+            # Microscopes can append channel and depth without separators, e.g. t003c1z02.
+            if not re.fullmatch(r'(?:(?:channel|ch|c|z)\d+)+(?:[^a-z0-9].*)?', suffix, re.I):
+                return None
+        frame = int(marker.group(1))
+        return frame if frame >= 0 else None
+    if re.fullmatch(r'-\d+', stem):
+        return None
+    trailing = re.search(r'(\d+)$', stem)
+    return int(trailing.group(1)) if trailing else None
 
 
 def derived_from(candidate, original):

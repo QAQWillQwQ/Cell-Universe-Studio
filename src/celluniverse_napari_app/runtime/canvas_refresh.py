@@ -1,4 +1,4 @@
-"""Request canvas redraws without entering OpenGL or changing native surfaces.
+"""Schedule Vispy redraws and restore the Qt window that presents them.
 
 Napari wraps its Vispy SceneCanvas.  A normal redraw follows SceneCanvas's
 coalescing; a caller restoring an exposed editor may explicitly request one
@@ -6,7 +6,91 @@ backend update even if a paint scheduled while hidden never arrived.
 """
 from __future__ import annotations
 
-from PyQt5 import QtCore, sip
+import ctypes
+from functools import lru_cache
+
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
+
+
+@lru_cache(maxsize=1)
+def _qt_widget_backing_store():
+    # QWidget::backingStore() is public in Qt 5 but omitted from PyQt5.
+    # Resolve the accessor from the Qt library already linked to the binding.
+    # No separate Qt installation or platform plugin is loaded.
+    try:
+        accessor = ctypes.CDLL(QtWidgets.__file__)._ZNK7QWidget12backingStoreEv
+    except (OSError, AttributeError):
+        return None
+    accessor.argtypes = (ctypes.c_void_p,)
+    accessor.restype = ctypes.c_void_p
+    return accessor
+
+
+def _window_backing_store(window):
+    accessor = _qt_widget_backing_store()
+    if accessor is not None:
+        address = accessor(sip.unwrapinstance(window))
+        if address:
+            # wrapinstance returns a borrowed object owned by QWidget. Use it
+            # only in the current GUI callback, never retain or delete it.
+            return sip.wrapinstance(address, QtGui.QBackingStore)
+    return None
+
+
+def restore_tab_presentation(canvas) -> str:
+    """Recompose a newly exposed canvas once at its owning window."""
+    if (sip.isdeleted(canvas) or not canvas.isVisible()
+            or QtCore.QThread.currentThread() != canvas.thread()):
+        return "inactive"
+    window = canvas.window()
+    handle = window.windowHandle()
+    if handle is None or window.isMinimized() or not window.updatesEnabled():
+        return "inactive"
+    canvas.update()
+    # Native controls can promote each dataset's WorkspacePanel to its own Qt
+    # window. Request composition on that surface even when the canvas itself
+    # is an alien widget with no windowHandle(). Never create one via winId().
+    host = canvas.nativeParentWidget()
+    if host is not None and host is not window:
+        host.update()
+        host_handle = host.windowHandle()
+        if host_handle is not None:
+            host_handle.requestUpdate()
+    window.update()
+    if getattr(window, "_initializer_size_restore_pending", False):
+        return "pending"
+    original = window.size()
+    if (not window.isFullScreen() and not window.isMaximized()
+            and original.width() > window.minimumWidth() + 1):
+        # A real drag of the window edge resumes presentation on affected Macs.
+        # A pair of synchronous canvas resizes only recreates its private FBO.
+        # Change the real window surface and allow Cocoa to compose at that size.
+        temporary = original - QtCore.QSize(1, 0)
+        window._initializer_size_restore_pending = True
+        window.resize(temporary)
+
+        def restore_geometry():
+            if sip.isdeleted(window):
+                return
+            window._initializer_size_restore_pending = False
+            if (window.size() == temporary and not window.isFullScreen()
+                    and not window.isMaximized()):
+                window.resize(original)
+            window.update()
+
+        QtCore.QTimer.singleShot(34, restore_geometry)
+        return "window-resize"
+
+    # Leave fullscreen, maximized and fixed-size window geometry to the user.
+    # On its next paint Qt sees the backing store size mismatch, reallocates the
+    # window surface to its real size and repaints the full composition.
+    store = _window_backing_store(window)
+    if store is not None and not store.size().isEmpty():
+        store.resize(QtCore.QSize(1, 1))
+        window.update()
+        return "backing-store"
+    handle.requestUpdate()
+    return "window-update"
 
 
 def resolve_scene_canvas(canvas):

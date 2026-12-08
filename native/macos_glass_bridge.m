@@ -138,6 +138,8 @@ static void CGSStyleStarLink(CGSNativeGlassRegion *region, NSGlassEffectView *gl
     BOOL motion = enabled && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     NSColor *pink = CGSLinkColor(0xfe53bb), *purple = CGSLinkColor(0x8f51ea);
     glass.cornerRadius = h/2.;
+    glass.layer.cornerRadius = h/2.;
+    glass.layer.masksToBounds = YES;
     glass.tintColor = [CGSLinkColor(0x212121) colorWithAlphaComponent:hovered ? .78 : .57];
     face.cornerRadius = h/2.;
     face.masksToBounds = YES;
@@ -208,6 +210,10 @@ static void CGSStyleStarLink(CGSNativeGlassRegion *region, NSGlassEffectView *gl
     region.label.layer.shadowOpacity = .7;
     region.label.layer.shadowOffset = CGSizeZero;
     region.label.layer.shadowRadius = 2.;
+    // AppKit's rectangular sampling surface must not supply the glow outline.
+    CGPathRef pill = CGPathCreateWithRoundedRect(bounds, h/2., h/2., NULL);
+    region.layer.shadowPath = pill;
+    CGPathRelease(pill);
     region.layer.shadowColor = pink.CGColor;
     region.layer.shadowOpacity = enabled ? (hovered ? .58 : .27) : 0.;
     region.layer.shadowRadius = hovered ? 10. : 6.;
@@ -417,6 +423,7 @@ static BOOL CGSGuideMark(CGSNativeGlassRegion *region, NSDictionary *config, BOO
 @property(nonatomic, strong) NSView *effect;
 @property(nonatomic) CGFloat materialAlpha;
 @property(nonatomic) BOOL clipsToVisibleRect;
+@property(nonatomic) BOOL tooltipSurface;
 @property(nonatomic) NSRect lastVisibleRect;
 @property(nonatomic) NSRect lastHostBounds;
 @property(nonatomic) BOOL hasVisibleRect;
@@ -480,17 +487,30 @@ static BOOL CGSGuideMark(CGSNativeGlassRegion *region, NSDictionary *config, BOO
         localVisible.origin.y = host.bounds.size.height - NSMaxY(localVisible);
     }
     NSImage *mask = nil;
-    if (clipped && !NSIsEmptyRect(host.bounds)) {
+    if ((clipped || self.tooltipSurface) && !NSIsEmptyRect(host.bounds)) {
         mask = [[NSImage alloc] initWithSize:host.bounds.size];
         [mask lockFocus];
         [NSColor.whiteColor setFill];
-        NSRectFill(localVisible);
+        if (self.tooltipSurface) {
+            // Behind-window blur is sampled by the window server. A corner
+            // radius on the layer alone does not cut its rectangular sample.
+            NSRectClip(localVisible);
+            NSRect bounds = NSMakeRect(0., 0., NSWidth(host.bounds), NSHeight(host.bounds));
+            CGFloat r = fmin(NSWidth(bounds), NSHeight(bounds)) / 2.;
+            [[NSBezierPath bezierPathWithRoundedRect:bounds xRadius:r yRadius:r] fill];
+            effect.layer.cornerRadius = r;
+        } else {
+            NSRectFill(localVisible);
+        }
         [mask unlockFocus];
     }
     effect.maskImage = mask;
     if (@available(macOS 26.0, *)) {
         for (NSView *child in effect.subviews) {
             if (![child isKindOfClass:NSGlassEffectView.class]) continue;
+            if (self.tooltipSurface) {
+                ((NSGlassEffectView *)child).cornerRadius = effect.layer.cornerRadius;
+            }
             // maskImage clips the vibrancy sampler, not its glass subview.
             // Give the latter the same public Core Animation shape mask.
             if (clipped) {
@@ -781,7 +801,9 @@ int CGSInstallGlass(void *nativeView,
             NSAppearance *requestedAppearance = [NSAppearance appearanceNamed:
                 darkAppearance ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua
             ];
-            CGFloat radius = (CGFloat)fmax(0.0, cornerRadius);
+            BOOL tooltipSurface = behindWindow == 2;
+            CGFloat radius = tooltipSurface ? fmin(NSWidth(host.bounds), NSHeight(host.bounds))/2.
+                                           : (CGFloat)fmax(0.0, cornerRadius);
             NSView *effect = nil;
             int materialKind = 0;
 
@@ -823,7 +845,7 @@ int CGSInstallGlass(void *nativeView,
                 blur.layer.cornerRadius = radius;
                 blur.layer.masksToBounds = YES;
                 blur.layer.backgroundColor = tint.CGColor;
-                if (behindWindow) {
+                if (behindWindow && !tooltipSurface) {
                     // A popup sits under the system titlebar, and rounding the
                     // material's top corners pulled them inward and exposed the
                     // square titlebar behind, which read as a notch at each
@@ -846,7 +868,7 @@ int CGSInstallGlass(void *nativeView,
                 // square corners and takes its bottom rounding from the blur
                 // layer's mask above. Otherwise it would round all four again
                 // and put the notch straight back.
-                glass.cornerRadius = behindWindow ? 0.0 : radius;
+                glass.cornerRadius = behindWindow && !tooltipSurface ? 0.0 : radius;
                 glass.tintColor = tint;
                 // NSGlassEffectView is documented as a container for one
                 // content view. Supplying a transparent content plane keeps
@@ -871,7 +893,7 @@ int CGSInstallGlass(void *nativeView,
                 vibrancy.wantsLayer = YES;
                 vibrancy.layer.cornerRadius = radius;
                 vibrancy.layer.masksToBounds = YES;
-                if (behindWindow) {
+                if (behindWindow && !tooltipSurface) {
                     vibrancy.layer.maskedCorners =
                         kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
                 }
@@ -890,6 +912,7 @@ int CGSInstallGlass(void *nativeView,
             attachment.effect = effect;
             attachment.materialAlpha = 1.0;
             attachment.clipsToVisibleRect = YES;
+            attachment.tooltipSurface = tooltipSurface;
             host.postsFrameChangedNotifications = YES;
             host.postsBoundsChangedNotifications = YES;
             [[NSNotificationCenter defaultCenter]
@@ -1267,7 +1290,12 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 if ([role hasPrefix:@"guide_"])
                     return CGSGuideMark(region, config, [role isEqualToString:@"guide_ring"]) ? 2 : 0;
                 if (memoryDetails) glass.cornerRadius = 18.;
-                glass.hidden = syncToolbar || syncLabel || (navigation && !(hovered || active || pressed));
+                CGSGlassAttachment *tooltipBackdrop = [role isEqualToString:@"tooltip"] ?
+                    objc_getAssociatedObject(host, CGSGlassAttachmentKey) : nil;
+                // A QTipLabel already owns the behind-window material. This
+                // foreground region supplies its text without a second plate.
+                glass.hidden = syncToolbar || syncLabel || tooltipBackdrop.tooltipSurface ||
+                    (navigation && !(hovered || active || pressed));
                 region.label.hidden = syncToolbar;
                 if (syncToolbar) {
                     // The review toolbar floats over the live OpenGL views.

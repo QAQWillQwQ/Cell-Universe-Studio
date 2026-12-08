@@ -153,9 +153,10 @@ class _PollResult(QtCore.QObject):
 
 
 class _PauseWrite(QtCore.QRunnable):
-    def __init__(self, session):
+    def __init__(self, session, before_launch=False):
         super().__init__()
         self.session = session
+        self.before_launch = before_launch
         self.error = None
         self.result = _PollResult()
 
@@ -315,10 +316,16 @@ class AssistedRunController(QtCore.QObject):
             config.setdefault("studio_source", str(studio_source_root()))
             if not config.get("reviewed_csv"):
                 config.pop("reviewed_csv", None)
+            # An approval on an older engine migrates its checkpoint into a
+            # new session. Carry a Pause clicked during that command along.
+            pending_pause = (self._pause_session is not None and
+                             config.get('resume_from_session') == str(self._pause_session))
+            self._timer.stop()
+            self._worker = None
             self.session_dir = output
             self.request = {}
             self._last_request = self._terminal = ""
-            self._pause_session = None
+            self._pause_session = output if pending_pause else None
             config_path = output / setup_name
             # Create exclusively so concurrent launches cannot replace an input manifest.
             with config_path.open('x', encoding='utf-8') as stream:
@@ -327,7 +334,8 @@ class AssistedRunController(QtCore.QObject):
             from .run_history import RunHistory
             self._log_tail.reset(output)
             RunHistory(self.settings).remember(output)
-            self._publish({"state": "preparing", "stage": "freezing engine and inputs", "session_dir": str(output),
+            self._publish({"state": "pause_requested" if pending_pause else "preparing",
+                "stage": "freezing engine and inputs", "session_dir": str(output),
                 "start": config.get('start', 1), "end": config.get('end', 1),
                 "first_prediction_frame": int(config.get('start', 1)) + bool(config.get('reviewed_csv'))})
             self._select_python(config["engine_yaml"])
@@ -402,8 +410,13 @@ class AssistedRunController(QtCore.QObject):
             "created_unix": time.time(), "engine_kind": "incremental_full_mixed"})
         self._launch_worker()
 
-    def _launch_worker(self):
+    def _launch_worker(self, *, pause_written=False):
         assert self.session_dir is not None and self._engine is not None
+        if self._pause_session == self.session_dir and not pause_written:
+            # prepare requires an empty session directory. Deliver any early
+            # Pause after setup finishes and before the worker can start a frame.
+            self._write_pause(before_launch=True)
+            return
         _require_external(self.session_dir)
         # No shell; whitespace, apostrophes and Unicode paths stay single argv items.
         env = dict(os.environ, CELLUNIVERSE_STUDIO_OWNER_PID=str(os.getpid()),
@@ -418,9 +431,11 @@ class AssistedRunController(QtCore.QObject):
         self._terminal = ""
         self._unexpected_exit = None
         self._timer.start()
-        self._publish(dict(self.status, state='running', stage='starting worker', session_dir=str(self.session_dir)))
+        self._publish(dict(self.status, state='pause_requested' if pause_written else 'running',
+                           stage='stopping current frame' if pause_written else 'starting worker',
+                           session_dir=str(self.session_dir)))
 
-    def release_deleted_run(self, directory):
+    def detach_session(self, directory):
         if self.session_dir != directory:
             return
         self._timer.stop()
@@ -492,6 +507,8 @@ class AssistedRunController(QtCore.QObject):
 
     def resume(self, corrected_csv=""):
         try:
+            if self.is_busy():
+                return  # A repeated Run must never replace the live worker handle.
             if self.session_dir is None:
                 raise RuntimeError("Choose a saved session first.")
             status = _read_json(run_path(self.session_dir, 'status.json'))
@@ -522,11 +539,12 @@ class AssistedRunController(QtCore.QObject):
             return
         self._pause_session = self.session_dir
         self._status_before_pause = self.status
-        self._write_pause()
+        if self._command is None and self.status.get('state') != 'preparing':
+            self._write_pause()
         self._publish(dict(self.status, state='pause_requested', stage='stopping current frame'))
 
-    def _write_pause(self):
-        task = _PauseWrite(self.session_dir)
+    def _write_pause(self, *, before_launch=False):
+        task = _PauseWrite(self.session_dir, before_launch)
         self._pause_task = task
         task.result.ready.connect(self._pause_written, QtCore.Qt.QueuedConnection)
         QtCore.QThreadPool.globalInstance().start(task, 1)
@@ -541,8 +559,18 @@ class AssistedRunController(QtCore.QObject):
             self._pause_session = None
             message = 'Could not request a safe pause: ' + task.error
             self.log_line.emit(message)
-            self._publish(dict(self._status_before_pause, message=message, error=message))
+            # If setup has already finished, it remains ready for a later Run.
+            previous = (dict(self.status, state='ready', stage='prepared') if task.before_launch
+                        else self._status_before_pause)
+            self._publish(dict(previous, message=message, error=message))
             self._alert(dict(kind='error', title='Pause failed', message=message), 'pause:' + message)
+        elif task.before_launch:
+            try:
+                self._launch_worker(pause_written=True)
+            except (ValueError, OSError) as exc:
+                self._pause_session = None
+                self._error(exc)
+            return
         self.poll()
 
     def poll(self):
@@ -566,6 +594,10 @@ class AssistedRunController(QtCore.QObject):
         if result.session != self.session_dir or result.worker is not self._worker:
             if self._timer.isActive():
                 self.poll()
+            return
+        if self._command is not None or (self._pause_task is not None and self._pause_task.before_launch):
+            # Disk may still describe the old review while approval is in
+            # flight. It cannot supersede the pending command or its Pause.
             return
         try:
             worker_exit = result.exit_code
@@ -598,6 +630,13 @@ class AssistedRunController(QtCore.QObject):
             if result.request is not None:
                 result.request['checked_preview'] = result.preview
                 status['preview_request_id'] = result.request.get('request_id')
+            # A newly launched worker may still see the old checkpoint on
+            # disk. The paused worker also publishes just before releasing its
+            # session lock. Enable Run only after its process really exited.
+            if self._worker is not None and status['state'] in {'ready', 'prepared', 'paused'}:
+                status['state'] = 'running'
+                if terminal_state.get('state') == 'paused':
+                    status['stage'] = self.status.get('stage', 'starting')
             if self._pause_session == self.session_dir:
                 if status["state"] in {"running", "waiting", "starting", "prepared"}:
                     # An older runner clears a previous pause marker when it

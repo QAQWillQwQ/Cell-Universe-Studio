@@ -312,6 +312,38 @@ def test_record_click_and_explicit_division_preserve_all_track_frames():
     window.close(); owner.close()
 
 
+@pytest.mark.parametrize("panel_width", [300, 550])
+def test_embedded_record_controls_show_labels_and_open_selected_parent(panel_width):
+    from unittest.mock import Mock
+    from celluniverse_napari_app.diagnostics.live_monitor_views import LiveMonitorViews
+    app = QtWidgets.QApplication.instance()
+    owner = QtWidgets.QWidget()
+    owner.volume_paths = [Path('t001.tif'), Path('t002.tif')]
+    owner._sequence_editable_cells_by_index = {0: [cell('M')], 1: [cell('A', 'M'), cell('B', 'M')]}
+    owner._sequence_store = object()
+    owner._gallery_csv_sources = []
+    owner._store_sequence_editable_cells = lambda: None
+    owner.show_monitor_connection = Mock()
+    QtWidgets.QVBoxLayout(owner)
+    tree = LineageTreeWindow(owner, embedded=True)
+    LiveMonitorViews._replace(owner, tree)
+    owner.resize(panel_width, 360)
+    owner.show()
+    app.processEvents()
+    try:
+        assert not tree.parent_button.isEnabled()
+        tree.cards['A', 1, 0].setSelected(True)
+        app.processEvents()
+        for button in tree.record_buttons:
+            assert button.isVisible()
+            assert button.width() >= button.fontMetrics().horizontalAdvance(button.text()) + 8
+            assert tree.rect().contains(button.geometry())
+        tree.parent_button.click()
+        owner.show_monitor_connection.assert_called_once_with((0, 0), [(1, 0)])
+    finally:
+        owner.close()
+
+
 def test_single_successor_and_parent_link_are_separate_from_exact_record_click():
     from unittest.mock import Mock
     import copy

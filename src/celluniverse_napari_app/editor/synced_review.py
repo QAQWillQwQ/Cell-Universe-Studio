@@ -1564,6 +1564,13 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         # Claim this shortcut at ShortcutOverride, scoped to this top-level
         # review only; other editor windows and native dialogs stay untouched.
         QtWidgets.QApplication.instance().installEventFilter(self)
+        self.dataset_drop = None
+        open_dataset = getattr(editor, "monitor_dataset_router", None)
+        if not embedded and open_dataset is not None:
+            from ..diagnostics.continuation_drop import ContinuationDrop
+            self.dataset_drop = ContinuationDrop(self, self, datasets_only=True)
+            self.dataset_drop.dropped.connect(open_dataset, QtCore.Qt.QueuedConnection)
+            self.dataset_drop.rejected.connect(lambda message: QtWidgets.QMessageBox.warning(self, "Open dataset", message))
         if not self._uses_annotations():
             self.annotation_mode.setChecked(True)
             earlier.setEnabled(False)

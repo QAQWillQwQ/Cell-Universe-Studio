@@ -2,15 +2,14 @@
 from pathlib import Path
 import csv,json,re,shutil
 import yaml
+from tiff_sequence_inputs import frame_number
 
 def annotation_frame(filename):
-    """Read a complete positive TIFF frame suffix without changing saved names."""
-    path = Path(filename)
-    match = re.fullmatch(r'(?:t|frame|.+_(?:t|frame))([0-9]+)', path.stem, re.I)
-    if (path.suffix.lower() not in ('.tif', '.tiff') or path.name.startswith('._')
-            or match is None or int(match.group(1)) < 1):
+    """Use the same observation number as the TIFF sequence used for inference."""
+    frame = frame_number(filename)
+    if frame is None or frame < 1:
         raise ValueError('Unknown annotation frame: ' + str(filename))
-    return int(match.group(1))
+    return frame
 
 def validate_jobs(config):
     seen={}

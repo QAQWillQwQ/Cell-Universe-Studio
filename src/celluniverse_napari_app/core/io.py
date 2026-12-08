@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import csv
-import re
 from pathlib import Path
 from stat import S_ISREG
 
 import numpy as np
 
 from .models import CellRecord, GtRecord
+from ..runtime.tiff_sequence_inputs import frame_number
 
 
 def _float(row: dict[str, str], key: str, default: float = 0.0) -> float:
@@ -40,10 +40,9 @@ def _cell_from_row(row: dict[str, str]) -> CellRecord:
 
 def read_cells(cells_csv: Path, frame: int) -> list[CellRecord]:
     rows: list[CellRecord] = []
-    expected = f"t{frame:03d}.tif"
     with cells_csv.open(newline="", encoding="utf-8-sig") as handle:
         for row in csv.DictReader(handle):
-            if row.get("file") != expected:
+            if frame_number(row.get("file") or "") != frame:
                 continue
             if row.get("isTrash", "0").strip().lower() in {"1", "true", "yes"}:
                 continue
@@ -69,10 +68,10 @@ def read_cells_sequence(cells_csv: Path) -> dict[int, list[CellRecord]]:
                 raise ValueError("Cell history CSV contains an incomplete observation")
             if not all(np.isfinite(float(row[key])) for key in ("x", "y", "z")):
                 raise ValueError("Cell history CSV contains a nonfinite center")
-            match = re.fullmatch(r"t0*(\d+)\.tiff?", row["file"], re.IGNORECASE)
-            if match is None:
+            frame = frame_number(row["file"])
+            if frame is None:
                 continue
-            frames.setdefault(int(match.group(1)), []).append(_cell_from_row(row))
+            frames.setdefault(frame, []).append(_cell_from_row(row))
     return frames
 
 

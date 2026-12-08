@@ -247,10 +247,21 @@ class MonitorWorkspaceTests(unittest.TestCase):
                                     QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
             self.app.sendEvent(child, drop)
             alert.assert_called_once()
-            self.assertIn('Pause', alert.call_args.args[0]['message'])
+            self.assertIn('pause', alert.call_args.args[0]['message'].lower())
             self.assertEqual(child.text(), '')
         m.live_views.close_sync()
         m.setParent(None)
+
+    def test_raw_dataset_ready_rechecks_edits_before_replacing_review(self):
+        m = self.monitor
+        view = m.live_views
+        m.assisted_panel.dataset.setText("Original dataset")
+        view.open_sync()
+        with patch.object(view, 'prepare_for_snapshot_change', return_value=False):
+            m._continuation_ready((None, (), {'dataset': 'Replacement'}))
+        self.assertEqual(m.assisted_panel.dataset.text(), "Original dataset")
+        self.assertTrue(view.sync_is_open())
+        view.close_sync()
 
     def test_required_configuration_prevents_run(self):
         panel = self.monitor.assisted_panel
@@ -267,9 +278,17 @@ class MonitorWorkspaceTests(unittest.TestCase):
         panel.mode.setCurrentIndex(0)
         self.assertTrue(panel.monitor_switch.isChecked())
         panel.set_status({'state': 'running', 'frame': 9, 'stage': 'cell_lumen'})
+        self.assertFalse(panel.start_button._spinner_timer.isActive())
+        self.monitor.show()
+        self.app.processEvents()
         self.assertTrue(panel.start_button._spinner_timer.isActive())
-        before = panel.start_button._angle; panel.start_button._advance()
-        self.assertNotEqual(panel.start_button._angle, before)
+        with patch.object(panel.start_button, '_clock') as clock:
+            clock.elapsed.return_value = 0
+            panel.start_button._advance()
+            before = panel.start_button.icon().pixmap(24).toImage()
+            clock.elapsed.return_value = 250
+            panel.start_button._advance()
+            self.assertNotEqual(panel.start_button.icon().pixmap(24).toImage(), before)
         self.assertFalse(panel.monitor_switch.isEnabled())
         self.assertEqual(panel.stage_progress.maximum(), 0)
         panel.set_status({'state': 'needs_review', 'frame': 9})

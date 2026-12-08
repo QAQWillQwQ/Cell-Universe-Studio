@@ -93,6 +93,51 @@ def _continuous_stack_end(frames, start, end):
     return end, None
 
 
+def _sequence_frames(directory, engine_yaml):
+    engine = discover_engine_root(engine_yaml)
+    if not engine_yaml or not Path(engine_yaml).is_file():
+        raise ValueError('The full algorithm preset is unavailable: ' + str(engine_yaml))
+    # Use exactly the engine's crop exclusion and duplicate-frame rules.
+    spec = importlib.util.spec_from_file_location('_studio_tiff_sequence_inputs', engine / 'scripts/tiff_sequence_inputs.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    frames, _ = module.select_frames(directory)
+    return frames
+
+
+def resolve_monitor_dataset(source, engine_yaml):
+    """Prepare the Run form from a TIFF or acquisition folder without reading pixels."""
+    from ..datasets.dataset_ground_truth import direct_tiff_files, discover_local_datasets
+    from ..editor.frame_information import frame_dataset_name
+
+    path = Path(source).expanduser().resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"The selected TIFF or folder is unavailable: {path}")
+    directory = path if path.is_dir() else path.parent
+    if not direct_tiff_files(directory):
+        sequences = discover_local_datasets(directory)
+        if len(sequences) != 1:
+            raise ValueError("This folder contains several TIFF sequences. Drop the folder for one acquisition.")
+        directory = sequences[0].tiff_directory
+    frames = _sequence_frames(directory, engine_yaml)
+    if not frames:
+        raise ValueError("No numbered TIFF frames were found in this folder.")
+    if path.is_file() and path not in frames.values():
+        raise ValueError("Choose an original acquisition TIFF, or drop its folder.")
+    start = min(frames)
+    end = max(frames)
+    if start < 1:
+        raise ValueError(f"The main algorithm expects frame numbers starting at 1 or later. "
+                         f"This sequence starts at {frames[start].name}. Number a copy of the sequence "
+                         "from 1 to include every TIFF.")
+    if len(frames) != end - start + 1:
+        raise ValueError("The selected acquisition has missing numbered TIFF frames.")
+    dataset = frame_dataset_name(None, frames[start])
+    if path.is_dir() and path != directory and dataset == directory.name:
+        dataset = path.name
+    return dict(dataset=dataset, input_dir=str(directory), start=start, end=end,
+                reviewed_csv='', engine_yaml=engine_yaml)
+
+
 def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', folder=None, history=None, output_parent=None,
                          selection=None, progress=None):
     """Return selection, candidate matches and config (None when choice is needed).
@@ -135,13 +180,7 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
     match = matches[0]
     if progress:
         progress('Checking the TIFF sequence and saved starting frame…')
-    engine = discover_engine_root(engine_yaml)
-    if not engine_yaml or not Path(engine_yaml).is_file():
-        raise ValueError('The full algorithm preset is unavailable: ' + str(engine_yaml))
-    # Use exactly the engine's crop exclusion and duplicate-frame rules.
-    spec = importlib.util.spec_from_file_location('_studio_tiff_sequence_inputs', engine / 'scripts/tiff_sequence_inputs.py')
-    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-    frames, _ = module.select_frames(match.source_path)
+    frames = _sequence_frames(match.source_path, engine_yaml)
     end = max(frames, default=0)
     if end <= start:
         raise ValueError(f'This CSV already reaches frame {start}; there are no later TIFF frames to compute.')

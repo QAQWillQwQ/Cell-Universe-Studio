@@ -14,6 +14,8 @@ from ..tracking.cell_identity import node_id, parent_id
 from ..ui.sync_review_chrome import ReviewGlassButton
 from ..ui.value_controls import LiquidDisplayToggle
 
+RESUMABLE_STATES = {'paused', 'ready', 'prepared'}
+
 
 def _action_icon(widget, standard):
     icon = widget.style().standardIcon(standard)
@@ -38,6 +40,7 @@ class BusyRunButton(ReviewGlassButton):
     def __init__(self, text='Run', parent=None):
         super().__init__(text, "play.fill", parent, accent="#52ef93")
         self.setProperty("starLink", True)
+        self.setProperty("nativeGlassTooltips", True)
         self._clock = QtCore.QElapsedTimer()
         self._busy = False
         self.setMinimumWidth(0)
@@ -171,7 +174,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self._used_output_folder = None
         row = QtWidgets.QHBoxLayout()
         self.start_button = BusyRunButton('Run')
-        self.pause_button = self._button('Pause', QtWidgets.QStyle.SP_MediaPause, 'Pause safely after the current frame')
+        self.pause_button = self._button('Pause', QtWidgets.QStyle.SP_MediaPause, 'Pause and keep the last completed frame')
         self.pause_button.setEnabled(False)
         row.addWidget(self.start_button, 1); row.addWidget(self.pause_button, 1); layout.addLayout(row)
         self.attach_button = self._button('Open run', QtWidgets.QStyle.SP_DirOpenIcon, 'Open saved results and restart records')
@@ -264,6 +267,9 @@ class AssistedRunPanel(QtWidgets.QWidget):
         return current
 
     def _start(self):
+        if self._state in RESUMABLE_STATES and not self._restart_session:
+            self.resume_requested.emit('')
+            return
         if self.end_frame.value() < self.start_frame.value():
             QtWidgets.QMessageBox.warning(self, 'Invalid frame range', 'The last frame must be at least the starting frame.')
             return
@@ -292,11 +298,8 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.set_status(self._last_status)
 
     def _resume(self):
-        if self._restart_session and self._state in {'paused', 'ready', 'prepared'}:
+        if self._state in RESUMABLE_STATES:
             self._start()
-            return
-        if self._state in {'paused', 'ready', 'prepared'} and not self.request:
-            self.resume_requested.emit('')
             return
         path = self.correction_csv.text().strip()
         if not path or not Path(path).is_file():
@@ -347,20 +350,22 @@ class AssistedRunPanel(QtWidgets.QWidget):
         if self._restart_session != state.get("session_dir") or busy:
             self._restart_session = None
         restart = bool(self._restart_session)
-        self.start_button.setEnabled(not busy and (restart or status not in {'needs_review', 'paused', 'ready', 'prepared'}))
+        self.start_button.setEnabled(not busy and (restart or status != 'needs_review'))
+        self.start_button.setToolTip('Continue from the last completed frame'
+                                    if status in RESUMABLE_STATES and not restart else 'Run the complete algorithm')
         self.setup.setEnabled(not busy and status != 'needs_review')
         self.start_button.set_busy(busy)
         self.attach_button.setEnabled(not busy)
-        self.pause_button.setEnabled(status in {'running', 'waiting'})
+        self.pause_button.setEnabled(busy and status != 'pause_requested')
         self.pause_button.setText('Pausing…' if status == 'pause_requested' else 'Pause')
         self.review_group.setVisible(status in {'needs_review', 'paused', 'ready', 'prepared'})
-        if status not in {'needs_review', 'paused'}:
+        if status != 'needs_review':
             self.request = None
         self.edit_button.setEnabled((status == 'needs_review' and self.request is not None)
                                     or (status == 'paused' and bool(state.get('accepted_csv'))))
         if status in {'paused', 'ready', 'prepared'} and not self.request:
             self.review_notice.setText(f"Reviewed CSV ready. Run from frame {self.start_frame.value()}."
-                if restart else "Edit completed frames in 3D, or continue from the last completed frame.")
+                if restart else "Click Run to continue from the last completed frame, or edit it in 3D first.")
         self.resume_button.setEnabled(status in {'needs_review', 'paused', 'ready', 'prepared'})
         self.resume_button.setText('Continue' if status in {'paused', 'ready', 'prepared'} and not self.request else 'Confirm && continue')
         labels = {'idle': 'Ready', 'running': 'Algorithm running', 'preparing': 'Preparing session', 'needs_review': 'Paused - inspection needed', 'paused': 'Paused safely', 'ready': 'Ready to resume', 'prepared': 'Ready to resume', 'waiting': 'Waiting for another session', 'complete': 'Complete - CSV ready', 'failed': 'Stopped - error needs attention'}

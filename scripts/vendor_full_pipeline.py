@@ -22,6 +22,8 @@ PROFILE = 'config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.
 ENTRY_POINTS = ('assisted_pipeline.py', 'assisted_pipeline_scene.py',
                 'run_cell_universe_pipeline.py', 'hayes_native_brightness_retry.py')
 PACKAGES = ('hayes_joint', 'hayes_tracking')
+SHARED_READERS = {'run_layout.py': 'assisted_run_layout.py',
+                  'tiff_sequence_inputs.py': 'tiff_sequence_inputs.py'}
 EXTRA_RESOURCES = ('config/native_pipeline/StudioSchema.csv',
                    'scripts/validation/volume_review_20261118/calibration_policy.json',
                    'runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse',
@@ -221,9 +223,9 @@ def main():
     if args.check:
         manifest = json.loads(manifest_path.read_text())
         verify_inventory(engine, manifest['files'])
-        ui_layout = STUDIO / 'src/celluniverse_napari_app/runtime/run_layout.py'
-        if digest(ui_layout) != digest(engine / 'scripts/assisted_run_layout.py'):
-            raise ValueError('Studio and the algorithm disagree on run file names')
+        for reader, script in SHARED_READERS.items():
+            if digest(STUDIO / 'src/celluniverse_napari_app/runtime' / reader) != digest(engine / 'scripts' / script):
+                raise ValueError('Studio and the algorithm use different versions of ' + script)
         checks = validate(engine)
         print(json.dumps(dict(status='passed', files=len(manifest['files']), checks=checks)))
         return
@@ -256,8 +258,8 @@ def main():
         records[relative] = dict(sha256=before, bytes=target.stat().st_size,
                                  source_path=relative, purpose=purpose(relative, source))
     if destination == STUDIO / 'algorithms/FullPipeline':
-        ui_layout = STUDIO / 'src/celluniverse_napari_app/runtime/run_layout.py'
-        ui_layout.write_bytes(contents['scripts/assisted_run_layout.py'])
+        for reader, script in SHARED_READERS.items():
+            (STUDIO / 'src/celluniverse_napari_app/runtime' / reader).write_bytes(contents['scripts/' + script])
     verify_inventory(engine, records)
     native = 'runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse'
     manifest = dict(schema='studio_full_pipeline_source_import_v1',

@@ -712,7 +712,8 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.record_buttons = (self.first_button, self.last_button, self.parent_button, self.event_button)
         for button in self.record_buttons:
             button.setEnabled(False); record_controls.addWidget(button)
-        record_controls.addStretch(1)
+        if not embedded:
+            record_controls.addStretch(1)
         layout.addLayout(record_controls)
         self.integrity = QtWidgets.QComboBox()
         self.integrity.setMinimumWidth(360)
@@ -742,12 +743,13 @@ class LineageTreeWindow(QtWidgets.QDialog):
                 widget.hide()
             self.integrity.setMinimumWidth(0)
             self.integrity.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-            for button, label in zip(self.record_buttons, ("First", "Last", "Parent", "Division")):
+            for button, label in zip(self.record_buttons, ("First", "Last", "Parent", "Next link")):
                 button.setToolTip(button.text())
+                button.setAccessibleName(button.text())
                 button.setText(label)
                 button.setMinimumWidth(0)
                 button.setStyleSheet("QPushButton { min-width: 0; padding: 4px; }")
-                button.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+                button.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
             self.setMinimumWidth(0)
             self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
 

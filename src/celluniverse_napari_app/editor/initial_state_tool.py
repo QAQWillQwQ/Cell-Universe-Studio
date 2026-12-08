@@ -34,6 +34,7 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..runtime.dataset_settings import RECENT_TIFF_SETTINGS_KEY
+from ..runtime.tiff_sequence_inputs import frame_number as sequence_frame_number
 from ..runtime import paths
 from ..ui.auto_detect_controls import make_auto_detect_split, make_open_algorithm_demo_button
 from ..ui.sculpted_buttons import SculptedActionButton, SculptedMenuButton
@@ -2779,6 +2780,10 @@ TIFF_FRAME_PATTERNS = (
 def infer_tiff_frame_number(path: Path) -> int | None:
     """Find the frame number without confusing later channel or Z numbers."""
 
+    frame = sequence_frame_number(path)
+    if frame is not None:
+        return frame
+    # Older editor-only sources can also use non-TIFF names and embedded numbers.
     stem = Path(path).stem
     for pattern in TIFF_FRAME_PATTERNS:
         match = pattern.search(stem)
@@ -6898,7 +6903,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_idle_resources()
         self._refresh_recent_tiff_panel()
         self._bind_display_change_signal()
-        if sys.platform == "darwin" and self.napari_viewer is not None:
+        if (sys.platform == "darwin" and self.napari_viewer is not None
+                and QtGui.QGuiApplication.platformName() == "cocoa"):
             QtCore.QTimer.singleShot(0, self._restore_tab_canvas)
         self._schedule_display_refresh()
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
@@ -8930,16 +8936,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
         canvas = self._live_napari_canvas()
         if not isinstance(canvas, QtWidgets.QOpenGLWidget) or not canvas.isVisible():
             return
-        size = canvas.size()
-        if size.width() <= 1 or size.height() <= 1:
-            return
-        # A normal update can leave the previous backing surface on screen.
-        # A real child resize lets Qt rebuild the framebuffer in its own
-        # context, just as dragging the Studio window does.
-        canvas.resize(size.width() - 1, size.height())
-        canvas.resize(size)
-        canvas.update()
-        self.window().update()
+        from ..runtime.canvas_refresh import restore_tab_presentation
+
+        host = canvas.nativeParentWidget()
+        method = restore_tab_presentation(canvas)
+        record_event("initializer_tab_presentation", workspace=self._workspace_id,
+                     dataset=str(self.volume_source_path), method=method,
+                     native_host=host.metaObject().className() if host else None,
+                     native_host_name=host.objectName() if host else None,
+                     native_host_is_window=host is canvas.window())
 
     def _schedule_display_refresh(self) -> None:
         """Resume the live canvas after display or window exposure changes."""

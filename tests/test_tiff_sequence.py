@@ -254,6 +254,9 @@ class TiffSequenceDiscoveryTests(unittest.TestCase):
             "sample_timepoint10_z4.tiff": 10,
             "sample_tp_011.tif": 11,
             "image0012.tif": 12,
+            "0013.TIFF": 13,
+            "t014c1.tif": 14,
+            "t015z02.tiff": 15,
         }
         self.assertEqual(
             {name: infer_tiff_frame_number(Path(name)) for name in expected},
@@ -966,7 +969,6 @@ class TiffSequenceEditorTests(unittest.TestCase):
                 editor.load_tiff_folder(self.root)
             self.attach_viewer_and_sync_volume(editor)
             full_layer = editor._napari_volume_layer()
-            editor._sequence_store.load_preview(1)
             editor.sequence_play_timer.setInterval(60_000)
 
             with patch.object(editor, "_request_sequence_frame", wraps=editor._request_sequence_frame) as full_request:
@@ -988,6 +990,13 @@ class TiffSequenceEditorTests(unittest.TestCase):
 
                 editor.sequence_play_timer.timeout.emit()
 
+                # The hidden editor can evict the next preview before Play.
+                # Wait for the normal background TIFF read and its Qt callback.
+                timer = QtCore.QElapsedTimer()
+                timer.start()
+                while editor.current_volume_index != 1 and timer.elapsed() < 3000:
+                    self.app.processEvents()
+                    QtCore.QThread.msleep(5)
                 self.assertEqual(editor.current_volume_index, 1)
                 self.assertTrue(np.all(preview_layer.data == 2))
                 self.assertEqual(editor._loaded_volume_index, 0)

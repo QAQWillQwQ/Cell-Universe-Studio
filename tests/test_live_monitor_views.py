@@ -543,6 +543,21 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertEqual([float(r["x"]) for r in rows if r["name"] == "A"], [8, 9])
         self.assertEqual(self.csv.read_bytes(), original)
         self.assertFalse(self.bridge.has_unsaved_correction())
+        # Save and continue uses the full accepted snapshot even if the user
+        # previously saved a shorter prefix or is viewing an earlier pair.
+        sync.panes[1].editor._select_existing_cell(0)
+        sync.panes[1].editor.x_spin.setValue(12)
+        self.assertTrue(self.bridge.has_unsaved_correction())
+        with patch.object(QtWidgets.QInputDialog, "getInt", side_effect=AssertionError("already confirmed frame 3")):
+            self.assertTrue(self.bridge.save_correction(cutoff=3))
+        new_path, cutoff, digest, _ = saved[-1]
+        self.assertEqual(cutoff, 3)
+        data = Path(new_path).read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+        rows = list(csv.DictReader(data.decode("utf-8-sig").splitlines()))
+        self.assertEqual({r["file"] for r in rows}, {"t001.tif", "t002.tif", "t003.tif"})
+        self.assertEqual([float(r["x"]) for r in rows if r["file"] == "t002.tif" and r["name"] == "A"], [12])
+        self.assertEqual(self.csv.read_bytes(), original)
 
     def test_real_original_views_readonly_review_save_and_resume(self):
         loaded = []

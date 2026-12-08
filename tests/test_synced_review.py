@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import threading
 import time
 import unittest
@@ -334,6 +335,35 @@ class SyncedReviewTests(unittest.TestCase):
         window = SynchronizedReviewWindow(editor, count)
         self.windows.append(window)
         return window, editor
+
+    def test_drop_tiff_dataset_on_either_initializer_review_pane(self):
+        editor = editor_fixture()
+        paths = list(editor.volume_paths)
+        routed = []
+        editor.monitor_dataset_router = routed.append
+        review = SynchronizedReviewWindow(editor, 2)
+        self.windows.append(review)
+        review.show()
+        with tempfile.TemporaryDirectory() as folder:
+            for pane in review.panes:
+                child = QtWidgets.QLineEdit(pane)
+                child.setAcceptDrops(True)
+                mime = QtCore.QMimeData()
+                mime.setUrls([QtCore.QUrl.fromLocalFile(folder)])
+                enter = QtGui.QDragEnterEvent(QtCore.QPoint(1, 1), QtCore.Qt.CopyAction, mime,
+                                              QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+                self.app.sendEvent(child, enter)
+                self.assertTrue(enter.isAccepted())
+                drop = QtGui.QDropEvent(QtCore.QPointF(1, 1), QtCore.Qt.CopyAction, mime,
+                                        QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+                self.app.sendEvent(child, drop)
+                self.app.processEvents()
+                self.assertTrue(drop.isAccepted())
+                self.assertEqual(child.text(), '')
+            self.assertEqual(routed, [folder, folder])
+        self.assertEqual(editor.volume_paths, paths)
+        self.assertEqual(editor.calls, [])
+        self.assertTrue(review.isVisible())
 
     def test_two_panes_share_arrays_scale_and_actual_napari_geometry(self):
         window, editor = self.window()

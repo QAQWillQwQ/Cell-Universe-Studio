@@ -608,6 +608,7 @@ class InitializerWindow(QtWidgets.QMainWindow):
             workspace_id=workspace_id,
         )
         self.builder.newViewerRequested.connect(owner._open_new_initializer_window)
+        self.builder.monitor_dataset_router = owner.open_monitor_dataset
         self.setCentralWidget(self.builder)
         self.setWindowTitle("Cell Universe Studio 3D Workspace")
         self.resize(1680, 1040)
@@ -722,6 +723,8 @@ class GlassTitleLabel(QtWidgets.QLabel):
 
 
 class MonitorTabs(QtWidgets.QTabWidget):
+    titles_changed = QtCore.pyqtSignal()
+
     def __init__(self, create_page):
         super().__init__()
         self._create_page = create_page
@@ -735,8 +738,18 @@ class MonitorTabs(QtWidgets.QTabWidget):
         self._serial += 1
         page.setProperty("monitorId", str(self._serial))
         title = f"Monitor {self._serial}"
-        self.addTab(page, title)
+        self.addTab(page, page.windowTitle().strip() or title)
+        page.windowTitleChanged.connect(self._update_title)
         self.setCurrentWidget(page)
+
+    def _update_title(self, dataset):
+        page = self.sender()
+        index = self.indexOf(page)
+        if index >= 0:
+            title = dataset.strip() or f"Monitor {page.property('monitorId')}"
+            if title != self.tabText(index):
+                self.setTabText(index, title)
+                self.titles_changed.emit()
 
     def close_tab(self, index):
         page = self.widget(index)
@@ -994,6 +1007,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             workspace_id=workspace_id or self._workspace_id,
         )
         builder.dataset_open_router = self._open_initializer_source
+        builder.monitor_dataset_router = self.open_monitor_dataset
         builder.datasetChanged.connect(self._refresh_initializer_tabs)
         builder.tabActivationRequested.connect(
             lambda key=builder._workspace_id: self._select_initializer_tab(key)
@@ -1059,13 +1073,32 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
                         refresh()
                     else:
                         tabs.setCurrentIndex(i)
+                        self.open_page("monitor")
                     break
         self.monitor_strip.selectRequested.connect(select)
         self.monitor_strip.closeRequested.connect(lambda key: select(key, close=True))
-        self.monitor_strip.newRequested.connect(tabs.new_tab)
+        def new_tab():
+            self.open_page("monitor")
+            tabs.new_tab()
+        self.monitor_strip.newRequested.connect(new_tab)
+        tabs.titles_changed.connect(refresh)
         tabs.currentChanged.connect(refresh)
         refresh()
         return tabs
+
+    @QtCore.pyqtSlot(str)
+    def open_monitor_dataset(self, source):
+        # A standalone review has no Monitor owner. Keep its annotations and
+        # all previously configured runs while opening the new acquisition.
+        had_monitor = "monitor" in self.page_keys
+        tabs = self.open_page("monitor")
+        if had_monitor:
+            tabs.new_tab()
+        self.setWindowState(self.windowState() & ~QtCore.Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        tabs.currentWidget().continuation_drop.dropped.emit(source)
 
     def _new_algorithm_monitor(self):
         from ..diagnostics.algorithm_monitor import AlgorithmMonitor

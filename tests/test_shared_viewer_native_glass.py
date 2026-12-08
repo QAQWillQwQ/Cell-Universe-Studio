@@ -81,6 +81,48 @@ def test_shared_buttons_native_pixels_and_active_states():
         application.setPalette(old_palette)
 
 
+def test_monitor_run_uses_native_tooltip_and_leaves_corners_clear():
+    from celluniverse_napari_app.diagnostics.assisted_monitor_panel import BusyRunButton
+    application = app()
+    button = BusyRunButton()
+    try:
+        button.resize(150, 40)
+        button.show()
+        application.processEvents()
+        assert DialogGlassManager._uses_native_tooltip(button)
+        with patch.object(button._material, 'update', return_value=True):
+            image = transparent_render(button)
+            for point in (QtCore.QPoint(0, 0), button.rect().center(), button.rect().bottomRight()):
+                assert image.pixelColor(point).alpha() == 0
+    finally:
+        button.close()
+        sip.delete(button)
+
+
+def test_native_backdrop_distinguishes_tooltips_from_titled_dialogs():
+    application = app()
+    owner = QtWidgets.QDialog()
+    owner.show()
+    application.processEvents()
+    bridge = Mock()
+    bridge.CGSInstallGlass.return_value = 0
+    try:
+        QtWidgets.QToolTip.showText(QtCore.QPoint(80, 80), 'Algorithm Monitor', owner)
+        application.processEvents()
+        tip = next(w for w in application.allWidgets() if w.inherits('QTipLabel') and w.isVisible())
+        with patch.object(native_glass, '_has_cocoa_window', return_value=True), \
+                patch.object(native_glass, 'glass_effects_enabled', return_value=True), \
+                patch.object(native_glass, '_load_bridge', return_value=bridge):
+            native_glass.apply_macos_vibrancy(tip, behind_window=True)
+            native_glass.apply_macos_vibrancy(owner, behind_window=True)
+            native_glass.apply_macos_vibrancy(owner)
+        assert [call.args[-1] for call in bridge.CGSInstallGlass.call_args_list] == [2, 1, 0]
+    finally:
+        QtWidgets.QToolTip.hideText()
+        owner.close()
+        sip.delete(owner)
+
+
 def test_real_qt_tooltip_has_no_opaque_stylesheet_backing():
     application = app()
     old_style = application.styleSheet()

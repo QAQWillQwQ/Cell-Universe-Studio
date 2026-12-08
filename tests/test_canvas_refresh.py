@@ -1,12 +1,13 @@
 import os
-from unittest.mock import Mock
+import sys
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 
-from PyQt5 import QtWidgets, sip
+from PyQt5 import QtCore, QtTest, QtWidgets, sip
 # Prepare the same isolated Napari theme cache as the editor regression tests.
 # Napari otherwise writes its imported SVG themes into the user's cache.
 from celluniverse_napari_app.editor import initial_state_tool as _editor_runtime
@@ -14,8 +15,10 @@ from napari._vispy.canvas import VispyCanvas
 from vispy.scene import SceneCanvas
 
 from celluniverse_napari_app.runtime.canvas_refresh import (
+    _window_backing_store,
     request_canvas_redraw,
     resolve_scene_canvas,
+    restore_tab_presentation,
 )
 
 
@@ -61,25 +64,85 @@ class CanvasRefreshTests(unittest.TestCase):
             self.native.close()
             self.native.deleteLater()
 
-    def test_reexposing_tab_invalidates_only_visible_canvas_and_restores_size(self):
-        from PyQt5 import QtCore
-        canvas = Mock(spec=QtWidgets.QOpenGLWidget)
-        size = QtCore.QSize(1200, 800)
-        canvas.size.return_value = size
-        editor = Mock()
-        editor._canvas_refresh_closed = False
-        editor._live_napari_canvas.return_value = canvas
-        restore = _editor_runtime.InitialStateBuilder._restore_tab_canvas
-        editor.isVisible.return_value = False
-        restore(editor)
-        canvas.resize.assert_not_called()
-        editor.isVisible.return_value = True
-        canvas.isVisible.return_value = True
-        restore(editor)
-        self.assertEqual([call.args for call in canvas.resize.call_args_list],
-                         [(1199, 800), (size,)])
-        canvas.update.assert_called_once()
-        editor.window().resize.assert_not_called()
+    def make_window(self):
+        window = QtWidgets.QStackedWidget()
+        for color in ("red", "blue"):
+            page = QtWidgets.QLabel()
+            page.setStyleSheet(f"background-color: {color};")
+            window.addWidget(page)
+        window.resize(360, 240)
+        window.show()
+        self.app.processEvents()
+        self.addCleanup(window.close)
+        return window
+
+    def test_switch_recomposes_window_and_preserves_later_user_resize(self):
+        window = self.make_window()
+        original = window.size()
+        for index in (1, 0, 1):
+            window.setCurrentIndex(index)
+            self.assertEqual(restore_tab_presentation(window.currentWidget()), "window-resize")
+            self.assertNotEqual(window.windowHandle().size(), original)
+            self.assertEqual(restore_tab_presentation(window.widget(1 - index)), "inactive")
+            QtTest.QTest.qWait(65)
+            self.assertEqual(window.windowHandle().size(), original)
+            if self.app.platformName() == "offscreen":
+                # Read the composed test window without invoking QWidget.grab(),
+                # which would trigger a new paint and hide a stale frame.
+                image = window.screen().grabWindow(int(window.winId())).toImage()
+                self.assertEqual(image.pixelColor(10, 10).name(), ("#ff0000", "#0000ff")[index])
+        restore_tab_presentation(window.currentWidget())
+        window.setCurrentIndex(1 - window.currentIndex())
+        self.assertEqual(restore_tab_presentation(window.currentWidget()), "pending")
+        user_size = QtCore.QSize(420, 280)
+        window.resize(user_size)
+        QtTest.QTest.qWait(65)
+        self.assertEqual(window.size(), user_size)
+
+    def test_return_updates_the_visible_datasets_existing_native_host(self):
+        window = QtWidgets.QStackedWidget()
+        pages = []
+        for _ in range(2):
+            page = QtWidgets.QWidget()
+            layout = QtWidgets.QHBoxLayout(page)
+            control = QtWidgets.QWidget()
+            control.setAttribute(QtCore.Qt.WA_NativeWindow)
+            layout.addWidget(control)
+            workspace = QtWidgets.QWidget()
+            layout.addWidget(workspace)
+            canvas = QtWidgets.QWidget()
+            QtWidgets.QVBoxLayout(workspace).addWidget(canvas)
+            window.addWidget(page)
+            pages.append((workspace, canvas))
+        window.show()
+        self.addCleanup(window.close)
+        self.app.processEvents()
+        for index in (1, 0, 1):
+            window.setCurrentIndex(index)
+            workspace, canvas = pages[index]
+            self.assertIs(canvas.nativeParentWidget(), workspace)
+            self.assertIsNone(canvas.windowHandle())
+            handle = workspace.windowHandle()
+            with patch.object(handle, "requestUpdate", wraps=handle.requestUpdate) as present:
+                restore_tab_presentation(canvas)
+                present.assert_called_once_with()
+            self.assertIsNone(canvas.windowHandle())
+        QtTest.QTest.qWait(65)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS Qt backing store")
+    def test_fullscreen_and_maximized_recompose_without_changing_geometry(self):
+        window = self.make_window()
+        for show in (window.showFullScreen, window.showMaximized):
+            show()
+            self.app.processEvents()
+            original, state = window.geometry(), window.windowState()
+            window.setCurrentIndex(1 - window.currentIndex())
+            store = _window_backing_store(window)
+            self.assertEqual(restore_tab_presentation(window.currentWidget()), "backing-store")
+            self.assertEqual(store.size(), QtCore.QSize(1, 1))
+            self.app.processEvents()
+            self.assertEqual(store.size(), window.size())
+            self.assertEqual((window.geometry(), window.windowState()), (original, state))
 
     def test_real_napari_wrapper_resolves_and_schedules_real_scene(self):
         self.assertFalse(hasattr(self.wrapper, "update"))

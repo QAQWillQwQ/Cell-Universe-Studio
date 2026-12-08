@@ -38,6 +38,22 @@ class FrameDiscoveryCacheTests(unittest.TestCase):
             self.assertEqual(discover_output_frames(self.root), [1, 2, 3])
             self.assertEqual(reader.call_count, 1)
 
+    def test_downloaded_tiff_names_match_cells_history_and_pixels(self):
+        from celluniverse_napari_app.core.io import read_cells, read_cells_sequence
+
+        names = ['image0001.tif', '0002.TIFF', 'sample_timepoint003_ch1.tiff']
+        with self.csv.open('w') as stream:
+            stream.write('file,name,x,y,z\n')
+            for name in names:
+                (self.root / name).touch()
+                stream.write(f'{name},cell,1,2,3\n')
+        self.assertEqual(discover_prediction_frames(self.root), [1, 2, 3])
+        history = read_cells_sequence(self.csv)
+        for frame, name in enumerate(names, start=1):
+            self.assertEqual(monitor_module.resolve_real_frame_tif(self.root, frame), self.root / name)
+            self.assertEqual(history[frame], read_cells(self.csv, frame))
+            self.assertEqual(history[frame][0].file, name)
+
     def test_other_output_sources_remain_visible_when_csv_is_cached(self):
         discover_output_frames(self.root)
         directory = self.root / "candidate_graph"

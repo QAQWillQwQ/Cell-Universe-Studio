@@ -229,8 +229,8 @@
       "purpose": "Experimental Cell Lumen detector adapter for calibrated hierarchy sequences."
     },
     "scripts/evaluate_hayes_demo.py": {
-      "sha256": "17421f8ca6d4d7cd831120f0c70511847838149fc69b5a8d333637c30a2f3f5b",
-      "bytes": 25877,
+      "sha256": "eec9d0f7f302f4ff1d2eb5c89a18e9a92b76d917fd10d8df163bbec2d33f86d8",
+      "bytes": 25859,
       "source_path": "scripts/evaluate_hayes_demo.py",
       "purpose": "Posthoc center and lineage evaluation for a sealed Hayes replay run."
     },
@@ -265,8 +265,8 @@
       "purpose": "Prevent incomplete computation from being delivered"
     },
     "scripts/full_pipeline_review.py": {
-      "sha256": "aa97fb32b94a3b4ea7cdd1999724816a0f842d68da84ef32ae7a0bc4fae281b9",
-      "bytes": 14321,
+      "sha256": "265c38abba6722f161b546cf906ff73231f75c134e189fe301d06368573361e3",
+      "bytes": 14175,
       "source_path": "scripts/full_pipeline_review.py",
       "purpose": "Separate initialization, posthoc GT evaluation and inference"
     },
@@ -685,8 +685,8 @@
       "purpose": "Freeze inputs and execute all complete algorithm stages"
     },
     "scripts/tiff_sequence_inputs.py": {
-      "sha256": "03f9898020e659d2b52f080ce43e520d3dc8e68004e6c947968f2ce7c6efc993",
-      "bytes": 2272,
+      "sha256": "87dce43025dd2d64e3620b1b1cc6d2a36a84ec194f0a3cacc6afb474e8c5a6d9",
+      "bytes": 2933,
       "source_path": "scripts/tiff_sequence_inputs.py",
       "purpose": "Select sequence originals and record excluded crop variants"
     },
@@ -752,5 +752,13 @@
     "scripts/hayes_tracking/scene_assignment.py",
     "scripts/hayes_tracking/scene_division_flank.py",
     "scripts/hayes_tracking/scene_dropout.py"
-  ]
+  ],
+  "tiff_frame_reader_import": {
+    "source_commit": "af258549f75870c4629ca7f00f46b1bfb54b4e69",
+    "working_tree_paths": [
+      "scripts/evaluate_hayes_demo.py",
+      "scripts/full_pipeline_review.py",
+      "scripts/tiff_sequence_inputs.py"
+    ]
+  }
 }

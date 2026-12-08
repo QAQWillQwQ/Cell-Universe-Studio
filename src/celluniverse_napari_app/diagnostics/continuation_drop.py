@@ -1,4 +1,4 @@
-"""CSV drops reach Sync View even when an embedded canvas handles file drops."""
+"""Route dataset and CSV drops from synchronized canvases to Algorithm Monitor."""
 from pathlib import Path
 from PyQt5 import QtCore, QtWidgets
 from ..ui.loading_indicators import OrbProgressDialog
@@ -70,11 +70,13 @@ class ContinuationDrop(QtCore.QObject):
     dropped = QtCore.pyqtSignal(str)
     rejected = QtCore.pyqtSignal(str)
 
-    def __init__(self, region, parent):
+    def __init__(self, region, parent, *, datasets_only=False):
         super().__init__(parent)
         self.region = region
+        self.suffixes = {'.tif', '.tiff'} if datasets_only else {'.tif', '.tiff', '.csv'}
+        self.accepted_inputs = 'TIFF or acquisition folder' if datasets_only else 'lineage CSV, TIFF, or acquisition folder'
         region.setAcceptDrops(True)
-        region.setAccessibleDescription('Drop one saved lineage CSV here to review its settings, then click Run.')
+        region.setAccessibleDescription(f'Drop one {self.accepted_inputs} here to configure a run.')
         QtWidgets.QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):
@@ -86,13 +88,14 @@ class ContinuationDrop(QtCore.QObject):
         if not mime.hasUrls():
             return False
         urls = mime.urls()
-        if not any(url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() == '.csv' for url in urls):
+        local = [Path(url.toLocalFile()) for url in urls if url.isLocalFile()]
+        if not any(path.suffix.lower() in self.suffixes or path.is_dir() for path in local):
             return False
         event.setDropAction(QtCore.Qt.CopyAction)
         event.accept()
         if event.type() == QtCore.QEvent.Drop:
             if len(urls) != 1 or not urls[0].isLocalFile():
-                self.rejected.emit('Drop exactly one continuation CSV at a time.')
+                self.rejected.emit(f'Drop one {self.accepted_inputs} at a time.')
             else:
                 self.dropped.emit(urls[0].toLocalFile())
         return True
@@ -114,7 +117,12 @@ class ContinuationTask(QtCore.QRunnable):
 
     def run(self):
         try:
-            from ..runtime.assisted_csv_start import resolve_continuation
-            self.signals.ready.emit(resolve_continuation(*self.args, **self.kwargs))
+            from ..runtime.assisted_csv_start import resolve_continuation, resolve_monitor_dataset
+            source, _, engine_yaml = self.args
+            if Path(source).suffix.lower() == '.csv' and not Path(source).is_dir():
+                result = resolve_continuation(*self.args, **self.kwargs)
+            else:
+                result = (None, (), resolve_monitor_dataset(source, engine_yaml))
+            self.signals.ready.emit(result)
         except Exception as exc:
             self.signals.failed.emit(str(exc))

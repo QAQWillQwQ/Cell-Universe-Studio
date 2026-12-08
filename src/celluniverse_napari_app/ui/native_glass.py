@@ -499,7 +499,9 @@ def apply_macos_vibrancy(
                 float(tint_alpha),
                 int(resolved_dark_theme),
                 int(bool(clear_style)),
-                int(bool(behind_window)),
+                # The native tooltip has four rounded corners, including its
+                # behind-window blur. Titled dialogs meet the titlebar flush.
+                2 if behind_window and widget.inherits("QTipLabel") else int(bool(behind_window)),
             )
         )
         if result in (1, 2):

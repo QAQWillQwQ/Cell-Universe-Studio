@@ -153,7 +153,7 @@ class LiveMonitorViews(QtCore.QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.lineage_widget = _slot(parent, "Lineage appears after a frame finishes")
-        self.sync_widget = _slot(parent, "Drop a saved lineage CSV here to review its settings, then click Run.")
+        self.sync_widget = _slot(parent, "Drop a lineage CSV, TIFF, or acquisition folder here, then click Run.")
         self.builder = self.tree = self.sync = None
         self.lineage_source = _LineageSource(self)
         self._tree_visible = True
@@ -403,13 +403,18 @@ class LiveMonitorViews(QtCore.QObject):
 
     has_unsaved_review = has_unsaved_correction
 
-    def _choose_snapshot_action(self):
+    def _choose_snapshot_action(self, *, resume_frame=None):
         dialog = QtWidgets.QMessageBox(self._window or self.sync_widget)
         dialog.setWindowTitle("Unsaved correction")
-        dialog.setText("Save this correction before changing views?")
-        save = dialog.addButton("Save correction", QtWidgets.QMessageBox.AcceptRole)
-        discard = dialog.addButton("Discard changes", QtWidgets.QMessageBox.DestructiveRole)
-        dialog.addButton("Keep editing", QtWidgets.QMessageBox.RejectRole)
+        resuming = resume_frame is not None
+        dialog.setText(f"Save your edits through frame {resume_frame} and continue from that CSV?"
+                       if resuming else "Save this correction before changing views?")
+        if resuming:
+            dialog.setInformativeText("Discard uses the previously saved starting point. Keep editing leaves the run paused.")
+        save = dialog.addButton("Save and continue" if resuming else "Save correction", QtWidgets.QMessageBox.AcceptRole)
+        discard = dialog.addButton("Discard and continue" if resuming else "Discard changes", QtWidgets.QMessageBox.DestructiveRole)
+        cancel = dialog.addButton("Keep editing", QtWidgets.QMessageBox.RejectRole)
+        dialog.setEscapeButton(cancel)
         dialog.exec_()
         return "save" if dialog.clickedButton() is save else "discard" if dialog.clickedButton() is discard else "cancel"
 
@@ -421,6 +426,9 @@ class LiveMonitorViews(QtCore.QObject):
             return bool(self.save_correction())
         if action != "discard":
             return False
+        return self.discard_correction()
+
+    def discard_correction(self):
         builder = self.builder
         revision = self._revision
         source = (revision[2] if revision and revision[:2] == (self._request["session_dir"], self._draft.request_id)
@@ -686,7 +694,7 @@ class LiveMonitorViews(QtCore.QObject):
                         pane.viewer.camera.center = (cell.z * scale[0], cell.y * scale[1], cell.x * scale[2])
                 break
 
-    def _save_reviewed_prefix(self):
+    def _save_reviewed_prefix(self, cutoff=None):
         from hashlib import sha256
 
         builder, draft, sync = self.builder, self._draft, self.sync
@@ -696,11 +704,14 @@ class LiveMonitorViews(QtCore.QObject):
             raise ValueError("The paused snapshot has no cells to start the next run.")
         first, last = numbers[indices[0]], numbers[indices[-1]]
         visible = [numbers[p.frame_index] for p in sync.panes if not p.isHidden() and p.frame_index in indices]
-        cutoff, ok = QtWidgets.QInputDialog.getInt(self._window, "Save reviewed frames",
-            "Last frame you verified. The new CSV includes the history through this frame. "
-            "Run will compute the frames that follow.", max(visible, default=last), first, last)
-        if not ok:
-            return False
+        if cutoff is None:
+            cutoff, ok = QtWidgets.QInputDialog.getInt(self._window, "Save reviewed frames",
+                "Last frame you verified. The new CSV includes the history through this frame. "
+                "Run will compute the frames that follow.", max(visible, default=last), first, last)
+            if not ok:
+                return False
+        elif cutoff != last:
+            raise ValueError("The edited snapshot does not reach the last accepted frame. Reopen the paused frame.")
         selected = [i for i in indices if numbers[i] <= cutoff]
         if [numbers[i] for i in selected] != list(range(first, cutoff + 1)):
             raise ValueError("The reviewed range must contain cells in every frame through the selected starting frame.")
@@ -738,7 +749,7 @@ class LiveMonitorViews(QtCore.QObject):
         sync.show_frame_notice(f"Saved through frame {cutoff}: {target.name}. Click Run in Monitor to continue.")
         return True
 
-    def save_correction(self):
+    def save_correction(self, *, cutoff=None):
         if self._locked or self._draft is None or self.builder is None:
             return False
         try:
@@ -747,7 +758,7 @@ class LiveMonitorViews(QtCore.QObject):
                 if editor is not None:
                     editor._store_sequence_editable_cells()
             if self._request.get("manual_pause"):
-                return self._save_reviewed_prefix()
+                return self._save_reviewed_prefix(cutoff)
             target = self._draft.folder / ("correction_" + uuid.uuid4().hex + ".csv")
             saved = self.builder.export_merged_lineage_csv(target, adopt=True)
             self._revision = (self._request.get("session_dir"), self._draft.request_id, Path(saved))
@@ -893,12 +904,14 @@ class LiveMonitorViews(QtCore.QObject):
             self._queued_snapshot = None
             self.set_snapshot(*self._latest)
 
+    def prepare_for_detail_change(self):
+        if self.sync is not None and not self.sync.prepare_for_close():
+            return False
+        return self.prepare_for_snapshot_change()
+
     def _leave_detail(self, *, shutting_down=False):
-        if not shutting_down:
-            if self.sync is not None and not self.sync.prepare_for_close():
-                return False
-            if not self.prepare_for_snapshot_change():
-                return False
+        if not shutting_down and not self.prepare_for_detail_change():
+            return False
         self._generation += 1
         self._pending_signature = self._signature = None
         self._queued_snapshot = None
@@ -969,13 +982,15 @@ class LiveMonitorViews(QtCore.QObject):
     def prepare_for_application_close(self):
         return self.builder is None or self.builder.prepare_for_application_close()
 
-    def clear_session(self):
+    def clear_session(self, *, return_to_monitor=False):
         self._return_timer.stop()
         self._latest = self._revision = self._navigation = None
         if self._window is not None:
             window = self._window
             self._leave_detail(shutting_down=True)
             window.close()
+        if return_to_monitor:
+            self._return_timer.start(0)
         self._generation += 1
         self._close_views()
         if self.builder is not None:

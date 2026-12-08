@@ -164,6 +164,7 @@ class InitializerTabStrip(QtWidgets.QWidget):
         super().__init__(parent)
         self.entries = []
         self.expanded = True
+        self.tab_kind = "monitor" if page_key == "monitor" else "dataset"
         self.accent = QtGui.QColor(PAGE_APPEARANCE[page_key][1])
         self._reveal = QtCore.QVariantAnimation(self)
         self._reveal.setDuration(180)
@@ -218,8 +219,8 @@ class InitializerTabStrip(QtWidgets.QWidget):
 
         self.overflow = QtWidgets.QToolButton()
         self.overflow.setObjectName("DatasetTabAction")
-        self.overflow.setAccessibleName("Open Cell Initializer datasets")
-        self.overflow.setToolTip("Switch, open or close a dataset tab")
+        self.overflow.setAccessibleName(f"Open {self.tab_kind} tabs")
+        self.overflow.setToolTip(f"Switch, open or close a {self.tab_kind} tab")
         self.overflow.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.overflow.setMenu(QtWidgets.QMenu(self.overflow))
         self.overflow.menu().setToolTipsVisible(True)
@@ -232,24 +233,33 @@ class InitializerTabStrip(QtWidgets.QWidget):
         entries = list(entries)
         with QtCore.QSignalBlocker(self.tabs):
             if entries != self.entries:
-                previous = {key for key, _, _ in self.entries}
-                if any(key not in previous for key, _, _ in entries):
-                    self.set_expanded(True, animate=False)
-                self.entries = entries
-                while self.tabs.count():
-                    self.tabs.removeTab(self.tabs.count() - 1)
-                for key, name, tooltip in entries:
-                    index = self.tabs.addTab(self.dataset_icon, name.replace("&", "&&"))
-                    self.tabs.setTabData(index, key)
+                previous_keys = [entry[0] for entry in self.entries]
+                keys = [entry[0] for entry in entries]
+                rebuild = keys != previous_keys
+                if rebuild:
+                    if set(keys).difference(previous_keys):
+                        self.set_expanded(True, animate=False)
+                    while self.tabs.count():
+                        self.tabs.removeTab(self.tabs.count() - 1)
+                for index, (key, name, tooltip) in enumerate(entries):
+                    if rebuild:
+                        self.tabs.addTab(self.dataset_icon, "")
+                        self.tabs.setTabData(index, key)
+                        close = QtWidgets.QToolButton(self.tabs)
+                        close.setObjectName("DatasetTabAction")
+                        close.setText("×")
+                        close.setFixedSize(18, 20)
+                        close.clicked.connect(lambda _, k=key: self.closeRequested.emit(k))
+                        self.tabs.setTabButton(index, QtWidgets.QTabBar.RightSide, close)
+                    elif self.entries[index] == entries[index]:
+                        continue
+                    else:
+                        close = self.tabs.tabButton(index, QtWidgets.QTabBar.RightSide)
+                    self.tabs.setTabText(index, name.replace("&", "&&"))
                     self.tabs.setTabToolTip(index, tooltip or name)
-                    close = QtWidgets.QToolButton(self.tabs)
-                    close.setObjectName("DatasetTabAction")
-                    close.setText("×")
                     close.setAccessibleName(f"Close {name}")
                     close.setToolTip(f"Close {name}")
-                    close.setFixedSize(18, 20)
-                    close.clicked.connect(lambda _, k=key: self.closeRequested.emit(k))
-                    self.tabs.setTabButton(index, QtWidgets.QTabBar.RightSide, close)
+                self.entries = entries
             for index, (key, _, _) in enumerate(entries):
                 if key == active_id:
                     self.tabs.setCurrentIndex(index)
@@ -277,8 +287,8 @@ class InitializerTabStrip(QtWidgets.QWidget):
             action.setChecked(i == self.tabs.currentIndex())
             action.triggered.connect(lambda _, k=key: self.selectRequested.emit(k))
         menu.addSeparator()
-        menu.addAction("New dataset tab", self.newRequested.emit)
-        menu.addAction("Close current dataset tab", lambda: self._close_tab(self.tabs.currentIndex()))
+        menu.addAction(f"New {self.tab_kind} tab", self.newRequested.emit)
+        menu.addAction(f"Close current {self.tab_kind} tab", lambda: self._close_tab(self.tabs.currentIndex()))
 
     def set_expanded(self, expanded, *, animate=True):
         target = float(expanded)
@@ -341,7 +351,7 @@ class InitializerTabStrip(QtWidgets.QWidget):
             self.overflow.setIcon(self.dataset_icon)
             self.overflow.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly if fits else QtCore.Qt.ToolButtonIconOnly)
             self.overflow.setText(name)
-            self.overflow.setToolTip(f"{name} — switch dataset")
+            self.overflow.setToolTip(f"{name} — switch {self.tab_kind}")
 
     def paintEvent(self, event):
         super().paintEvent(event)
