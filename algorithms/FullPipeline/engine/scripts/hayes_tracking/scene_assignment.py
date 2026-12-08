@@ -314,7 +314,7 @@ def _record_solver_selection(report, original, chosen):
 
 def review_assignment(image, parents, candidates, hypotheses, chosen, solver,
                       settings, spacing, compare_scenes, *, score_option=None, historical_separation=None,
-                      contact_proposals=None, component_solve=None, ancestral_separation=None):
+                      contact_proposals=None, component_solve=None, ancestral_separation=None, previous_image=None):
     original = list(chosen); chosen = list(chosen)
     from hayes_tracking.volume_sanity_review import (
         review_volume_sanity, link_actual_scene_repairs, collect_volume_triggers)
@@ -563,6 +563,20 @@ def review_assignment(image, parents, candidates, hypotheses, chosen, solver,
     # every selected body fixed and competing restorations unresolved together.
     protected += [review['selected_after'] for review in division_review.get('reviews', [])
                   if review.get('changed')]
+    if settings.get('split_peak_review') is not None:
+        from hayes_tracking.scene_division_flank import review_selected_division_flanks
+        if settings['split_peak_review'] != 'persistent_unimodal_flank':
+            raise ValueError('Unknown split peak review policy')
+        chosen, generated, flank_reviews = review_selected_division_flanks(
+            image, previous_image, parents, candidates, chosen, spacing, score_option,
+            protected_hypotheses=protected)
+        hypotheses.extend(generated)
+        options.extend(generated)
+        identity_options.extend(generated)
+        protected.extend(o['hypothesis_id'] for o in generated)
+        division_review['flank_reviews'] = flank_reviews
+        division_review['changed'] |= bool(generated)
+        division_review['changed_count'] += sum(row['changed'] for row in flank_reviews)
     from hayes_tracking.scene_shared_identity import review_shared_fixed_identities
     from hayes_tracking.run_timing import span
     with span('shared_fixed_identity_review'):
@@ -573,6 +587,29 @@ def review_assignment(image, parents, candidates, hypotheses, chosen, solver,
     existing_ids = {o['hypothesis_id'] for o in hypotheses}
     fresh = [o for o in generated if o['hypothesis_id'] not in existing_ids]
     hypotheses.extend(fresh); options.extend(fresh); identity_options.extend(fresh)
+    protected += [hid for review in shared_identity_review.get('reviews', [])
+                  if review.get('changed') for hid in review['selected_after']]
+    source_review = None
+    if settings.get('merge_source_review') is not None:
+        from hayes_tracking.scene_source_review import review_source_basins
+        with span('merge_source_review'):
+            chosen, generated, source_review = review_source_basins(
+                image, parents, candidates, chosen, settings, spacing, compare_scenes,
+                score_option, previous_image, protected_hypotheses=protected)
+        hypotheses.extend(generated)
+        identity_options.extend(generated)
+        protected += [hid for review in source_review['reviews'] if review['changed']
+                      for hid in review['selected_after']]
+    dropout_review = None
+    if settings.get('temporal_dropout_review') is not None:
+        from hayes_tracking.scene_dropout import review_temporal_dropouts
+        with span('temporal_dropout_review'):
+            chosen, generated, dropout_review = review_temporal_dropouts(
+                image, parents, candidates, chosen, settings, spacing, compare_scenes,
+                history_for if historical_separation is not None else None,
+                score_option, previous_image, protected_hypotheses=protected)
+        hypotheses.extend(generated)
+        identity_options.extend(generated)
     report = deepcopy(solver)
     if identity_options and 'alternatives' in report:
         report['alternatives'].extend(dict(
@@ -594,6 +631,10 @@ def review_assignment(image, parents, candidates, hypotheses, chosen, solver,
                      'Two-identity restoration conditions may reassign complete affected components; unsupported or conflicting components remain for review',
                      'Conditional identity review can retain unverified geometry; it compares explicit structural priors only between identical rendered bodies',
                      'A volume flag never forces a split or declares an abnormal cell'])
+    if source_review is not None:
+        report['scene_review']['merge_source_review'] = source_review
+    if dropout_review is not None:
+        report['scene_review']['temporal_dropout_review'] = dropout_review
     final_volume_audit = review_volume_sanity(
         image, parents, chosen, settings, spacing, compare_scenes,
         phase='final_scene', cache=volume_cache, related_scene_review=report['scene_review'])

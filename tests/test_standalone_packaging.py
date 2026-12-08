@@ -343,8 +343,14 @@ class StandalonePackagingTests(unittest.TestCase):
                 folder.mkdir(parents=True)
                 (folder / "assisted_pipeline.py").write_text("pass")
                 (folder / "helper.py").write_text("pass")
+                shutil.copyfile(ROOT / "algorithms/FullPipeline/engine/scripts/assisted_run_layout.py",
+                                folder / "assisted_run_layout.py")
             with patch.object(launcher, "bundle_roots", return_value=(base / "bundle",)), \
                  patch.dict(os.environ, {"CELLUNIVERSE_STUDIO_SESSION_DIR": str(session)}):
+                self.assertTrue(launcher._monitor_script((saved / "assisted_pipeline.py").resolve()))
+                (session / "Run setup.json").write_text("{}")
+                (session / "engine").rename(session / "Algorithm snapshot")
+                saved = session / "Algorithm snapshot/source_snapshot/C++/scripts"
                 self.assertTrue(launcher._monitor_script((saved / "assisted_pipeline.py").resolve()))
                 (saved / "helper.py").write_text("modified")
                 with self.assertRaises(ValueError):

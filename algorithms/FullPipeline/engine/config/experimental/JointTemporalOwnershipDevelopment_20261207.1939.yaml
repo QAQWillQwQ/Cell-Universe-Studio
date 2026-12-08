@@ -1,0 +1,4 @@
+schema: cell_lumen_temporal_ownership_review_v1
+upstream:
+  path: celluniverse://config/experimental/JointRetainObjectsDevelopment_20261207.1939.yaml
+  sha256: 9763f22a7710ed63bff0449129b1ec85f00d5a16f9c3e458b406e0eb54982ce7

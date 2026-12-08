@@ -1,0 +1,4 @@
+schema: celluniverse_transient_division_v1
+family_profile: celluniverse://config/experimental/JointFamilyPoseDevelopment_20261207.1939.yaml
+family_profile_sha256: 5555eed5dbf29f261dc8bdd3233fd5316ee892f012f4db74a6a324fda42aad0b
+artifact_policy: independent_motion_and_division_review

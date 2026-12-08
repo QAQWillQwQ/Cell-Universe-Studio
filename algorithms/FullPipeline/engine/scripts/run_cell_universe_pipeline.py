@@ -63,6 +63,13 @@ def read_config(path,cpp):
     if config.get('initialization','automatic')!='automatic':raise ValueError('This dispatch currently supports automatic initialization only')
     for key in ('runner','baseline_runner','baseline_profile','final_profile'):resolve(config[key],cpp)
     if resolve(config['runner'],cpp).name!=Path(__file__).name:raise ValueError('YAML runner binding mismatch')
+    if config.get('session_inputs_required'):
+        missing = [k for k in ('python', 'output_root', 'jobs') if not config.get(k)]
+        missing += ['export.' + k for k in ('schema_csv', 'studio_source')
+                    if not config.get('export', {}).get(k)]
+        if missing:
+            raise ValueError('Choose this algorithm in Studio or provide the batch settings: '
+                             + ', '.join(missing))
     output=Path(config['output_root'])
     if not output.is_absolute() or EXPERIMENTS.resolve() not in output.resolve().parents:raise ValueError('Outputs must stay under the selected run storage')
     if not re.fullmatch(r'[A-Za-z0-9_.]+',str(config['run_tag'])):raise ValueError('Unsafe run tag')
@@ -98,7 +105,8 @@ def snapshot_files(cpp):
             and not any(part.startswith('._') for part in src.relative_to(cpp).parts)]
 
 def prepare(config_path,cpp):
-    mounted();cpp=Path(cpp).resolve();config_digest=sha(config_path);cfg=read_config(config_path,cpp);root=Path(cfg['output_root'])
+    cpp=Path(cpp).resolve();config_digest=sha(config_path);cfg=read_config(config_path,cpp);root=Path(cfg['output_root'])
+    mounted(root)
     if (root/'source_receipt.json').exists() or (root/'run_state.json').exists():raise FileExistsError('Already prepared or started; choose a new output root')
     root.mkdir(parents=True,exist_ok=True);frozen=root/'source_snapshot/C++'
     records={}

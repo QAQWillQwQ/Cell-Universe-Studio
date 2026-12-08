@@ -1,0 +1,7 @@
+schema: cell_lumen_joint_body_v1
+base_profile: celluniverse://config/experimental/TemporalOwnershipReview_20261207.1939.yaml
+base_profile_sha256: 441fb1a67adaca2aa69edc9acbff37a79e840b09d29ba649f6b09a8181b9c580
+division_model: predictive_separation
+center_refinement: bracketed_native
+persistence_evidence: hierarchy_continuation
+temporal_reference_policy: incremental

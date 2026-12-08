@@ -1,0 +1,90 @@
+{
+  "workflow": "config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml",
+  "workflow_sha256": "106e792e7a8b9c19a9eff9cd557542cf4ee92aba90797b34a642d36ce89faa67",
+  "studio_regressions": {
+    "packaging_binding_and_vendor": 38,
+    "monitor_controls_and_csv_start": 66
+  },
+  "local_install": {
+    "receipt": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/Build_History/pos4_temporal_ownership_local_final_20261207_install_9dbe3d1c/install_receipt.json",
+    "runtime": "passed",
+    "gui": "passed",
+    "mode": "shared local interpreter and detector resources"
+  },
+  "local_monitor_run": {
+    "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/standalone_tracking_check_20261207/Installed local Monitor hlsi2di7/Installed run verification.json",
+    "entry": "Installed AssistedRunController.start; exported YAML renamed in an unrelated folder",
+    "supplied": "TIFF dataset and reviewed seed through Pos4 frame 54 only; raw frame 55 was predicted",
+    "elapsed_seconds": 297.94,
+    "final_csv_sha256": "35949f03581402193c6f7131e0f6c59ba1ec950e4d91fca0bd1bbbcc96b26b0a",
+    "frame": 55,
+    "posthoc_score_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/standalone_tracking_check_20261207/Installed local Monitor hlsi2di7/Scored frame 55.json",
+    "center_matches": {
+      "gt_ellipsoid": {
+        "known_gt": 46,
+        "unknown_gt_excluded": 0,
+        "predictions": 46,
+        "matched": 46,
+        "missing": 0,
+        "extra": 0,
+        "ignored_prediction_count": 0
+      },
+      "fixed18": {
+        "known_gt": 46,
+        "unknown_gt_excluded": 0,
+        "predictions": 46,
+        "matched": 46,
+        "missing": 0,
+        "extra": 0,
+        "ignored_prediction_count": 0
+      },
+      "neighbor": {
+        "known_gt": 46,
+        "unknown_gt_excluded": 0,
+        "predictions": 46,
+        "matched": 46,
+        "missing": 0,
+        "extra": 0,
+        "ignored_prediction_count": 0
+      }
+    },
+    "predicted_categories": {
+      "explicit_abnormal": 2,
+      "unlabeled_other": 44
+    },
+    "matched_center_distance_um": {
+      "n": 46,
+      "median_um": 0.0012594181626733023,
+      "max_um": 0.4830684836224331
+    },
+    "multi_center_shapes": 0
+  },
+  "standalone": {
+    "transfer_zip": {
+      "path": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/pos4_temporal_ownership_standalone_final_20261207/Cell-Universe-Studio-macOS.zip",
+      "bytes": 804140999,
+      "sha256": "71a54beef97a64ed22174f3bd1e8a41ea61d179e041a91dfde76cc091e6d2bef"
+    },
+    "runtime": "passed",
+    "gui": "passed",
+    "frozen": true,
+    "native_detector_sha256": "01ca75346204f890f661a6577db0ffdc90402b9358efa7ee419fa4f108d7ea70",
+    "bundle_matches_frozen_python_source": true,
+    "verified_payload_files": 118,
+    "mach_o_checked": 1548,
+    "architecture": "arm64",
+    "minimum_macos": "26.0",
+    "signing": "ad hoc",
+    "deep_signature_verification": "passed",
+    "clean_machine_test": false,
+    "os_enforced_network_and_filesystem_isolation": false,
+    "limitation": "macOS refused starting a second sandbox, exit 71",
+    "evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/⎔Cell_Universe_Studio_App_Biuld/pos4_temporal_ownership_standalone_final_20261207/transfer_verification.json"
+  },
+  "earlier_standalone_checks": {
+    "f54_to_f55_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/standalone_tracking_check_20261207/Pos4 54 to 55 k_npoor6/tracking verification.json",
+    "frame55_score_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/standalone_tracking_check_20261207/Pos4 54 to 55 k_npoor6/Scored frame 55.json",
+    "scope": "Same temporal science settings, earlier packaged worker; not a final-binary one-frame clean Mac test.",
+    "baseline_frozen_worker_dynamic_dependency_evidence": "/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬/standalone_tracking_check_20261207/Pos4 54 to 55 qg96r4io/Native library audit gp4k6nem/verified_libraries.json"
+  }
+}

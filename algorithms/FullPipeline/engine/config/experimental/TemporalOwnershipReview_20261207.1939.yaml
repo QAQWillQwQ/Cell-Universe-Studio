@@ -1,0 +1,62 @@
+hayes_demo:
+  schema: celluniverse_hayes_demo_v1
+  status: EXPERIMENTAL
+  runtime:
+    path: celluniverse://scripts/hayes_hierarchy_runtime.py
+    sha256: 32c656844259c9fd9f5cea0730230fa26fc095cb1cd7b23affee407035c63eae
+  binary:
+    path: celluniverse://scripts/hayes_native_brightness_retry.py
+    sha256: d9881b919667a6d85e60af41950b0cc59a4e26e2a33b96e6e19f0b2d1b7c4966
+  source_config:
+    path: celluniverse://config/Yaml_Cell_Illuminate/Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml
+    sha256: 7f99b2b9ed19bb5c9f013bfef84a8849e67af3d75fa5cf988183fea86be1e1e7
+  spacing_xyz:
+  - 1.0
+  - 1.0
+  - 4.0
+  optimization:
+    roi_extent_multiplier: 1.5
+    screen_voxels: 4096
+    step_fractions:
+    - 0.2
+    - 0.08
+    minimum_axis: 0.5
+    search_radius_multiplier: 2.5
+    extra_body_penalty: 0.03
+    motion_weight: 0.01
+    volume_weight: 0.01
+    birth_cost: 0.6
+    disappearance_cost: 1.05
+    unobserved_penalty: 0.15
+    nearest_supplement_pair_scope: physical_support
+    observed_division_endpoints: true
+    temporal_dropout_review: registered_independent_tracks
+    split_peak_review: persistent_unimodal_flank
+    volume_sanity_review:
+      schema: volume_sanity_review_v1
+      same_frame_volume_ratio:
+      - 0.1
+      - 3.5
+      continuation_volume_ratio:
+      - 0.25
+      - 2.5
+      calibration_sha256: 56c6dec9e1864cd525e2dda86e96c4b26771de3f87bbbb2fc9d58c7988ba4622
+  notes:
+  - Same hierarchy search with an audited retry when an automatically selected profile
+    discards all candidates.
+  tracking_helpers:
+    __init__.py:
+      path: celluniverse://scripts/hayes_tracking/__init__.py
+      sha256: 54d9ff0b310890721f0548eee4bdb74851a348868f5df05066fa69ce552505d3
+    assignment.py:
+      path: celluniverse://scripts/hayes_tracking/assignment.py
+      sha256: 4a7ff08462d386c4a7bbef54d00f045f8f87666fe4cd6a909fad76337c18c189
+    proposals.py:
+      path: celluniverse://scripts/hayes_tracking/proposals.py
+      sha256: 1120b77971aa3f36f5454357d487debafbc0a1884fa3b60c4fc95d00b5592c50
+    regions.py:
+      path: celluniverse://scripts/hayes_tracking/regions.py
+      sha256: 27702000af3ac72c20005eb66ba89312ac82e27f63ecd31e7aa191812e1184e1
+    hierarchy.py:
+      path: celluniverse://scripts/hayes_tracking/hierarchy.py
+      sha256: db9cea7afd0228cea34b309d803bb26427bcd996b34873a58a4b7d6ee06cb035

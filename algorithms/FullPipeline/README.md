@@ -51,7 +51,7 @@ self-contained Store build.
 | Candidate generation, perturbation and initial tracking | `engine/scripts/hayes_hierarchy_runtime.py` |
 | Six image models and historical identity review | `engine/scripts/hayes_scene_review_runtime.py` and `engine/scripts/hayes_tracking/scene_*.py` |
 | Supporting geometry and evidence calculations | `engine/scripts/hayes_tracking/` and `engine/scripts/hayes_joint/` |
-| Scientific default | `engine/config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml` |
+| Scientific default | `engine/config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml` |
 | Volume calibration | `engine/scripts/validation/volume_review_20261118/calibration_policy.json` |
 | Pinned detector executable | `engine/runtime/cell_lumen_g2_expanded108_s300r300/native/` |
 | Existing detector source and platform build | `../CellLumen/src/`, `../CellLumen/includes/`, `../../native/CMakeLists.txt` |

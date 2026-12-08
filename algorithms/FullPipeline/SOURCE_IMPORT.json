@@ -1,10 +1,10 @@
 {
   "schema": "studio_full_pipeline_source_import_v1",
   "source_repository": "CellUniverse",
-  "source_commit": "53e64d927de374c0cfda6b47d0499f69df129223",
-  "source_worktree_changes": "M C++/scripts/assisted_pipeline.py\n M C++/scripts/tests/test_assisted_pipeline.py",
+  "source_commit": "04f606a462dc688e8750d6f3952c2b4ff0bd49db",
+  "source_worktree_changes": "M C++/scripts/assisted_pipeline.py\n M C++/scripts/hayes_scene_review_runtime.py\n M C++/scripts/hayes_tracking/scene_assignment.py\n M C++/scripts/run_cell_universe_pipeline.py\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointEvidenceReviewDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointFamilyArtifactDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointFamilyPoseDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointRetainObjectsDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointRouteRecoveryDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointTemporalOwnershipDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointTextureCenterDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/TemporalOwnershipReview_20261207.1939.yaml\n?? C++/config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml\n?? C++/config/experimental/JointEvidenceReviewDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointFamilyArtifactDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointFamilyPoseDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointRetainObjectsDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointRouteRecoveryDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointTemporalOwnershipDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointTextureCenterDevelopment_20261207.1939.yaml\n?? C++/config/experimental/TemporalOwnershipReview_20261207.1939.yaml\n?? C++/scripts/hayes_tracking/scene_division_flank.py\n?? C++/scripts/hayes_tracking/scene_dropout.py\n?? C++/scripts/tests/test_scene_division_flank.py\n?? C++/scripts/tests/test_scene_temporal_dropout.py\n?? C++/scripts/validation/temporal_ownership_20261207/",
   "source_root_at_import": "/Users/wangyiding/CellUniverse/C++",
-  "scientific_default_profile": "config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml",
+  "scientific_default_profile": "config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml",
   "files": {
     "config/Yaml_Cell_Illuminate/Cell_illuminate_BasinHierarchyLineage_20261024.1935.yaml": {
       "sha256": "fce02a8f677f96f121f2448ee4ffa8bbe76014575ad24bbc1a8d46e4cfbf843a",
@@ -30,10 +30,22 @@
       "source_path": "config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml",
       "purpose": "Unchanged scientific configuration or CSV schema"
     },
+    "config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml": {
+      "sha256": "106e792e7a8b9c19a9eff9cd557542cf4ee92aba90797b34a642d36ce89faa67",
+      "bytes": 1009,
+      "source_path": "config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml",
+      "purpose": "Unchanged scientific configuration or CSV schema"
+    },
     "config/experimental/JointEvidenceReviewDevelopment_20261119.2117.yaml": {
       "sha256": "3a5faf7708fc0d4287b127f8aa07ab9d3ceaea5adf186bcc94691b53d539c82f",
       "bytes": 363,
       "source_path": "config/experimental/JointEvidenceReviewDevelopment_20261119.2117.yaml",
+      "purpose": "Unchanged scientific configuration or CSV schema"
+    },
+    "config/experimental/JointEvidenceReviewDevelopment_20261207.1939.yaml": {
+      "sha256": "9e8c47562e00e347fe9e1bffa8e81a38188cade3f67ac60caecfe79f21ec6412",
+      "bytes": 363,
+      "source_path": "config/experimental/JointEvidenceReviewDevelopment_20261207.1939.yaml",
       "purpose": "Unchanged scientific configuration or CSV schema"
     },
     "config/experimental/JointFamilyArtifactDevelopment_20261119.2117.yaml": {
@@ -42,10 +54,22 @@
       "source_path": "config/experimental/JointFamilyArtifactDevelopment_20261119.2117.yaml",
       "purpose": "Unchanged scientific configuration or CSV schema"
     },
+    "config/experimental/JointFamilyArtifactDevelopment_20261207.1939.yaml": {
+      "sha256": "31d8b3b1f52fa47be6db3c62a8b33c2c44dfc5e7076d5d01e3909f2e3dff1f3c",
+      "bytes": 284,
+      "source_path": "config/experimental/JointFamilyArtifactDevelopment_20261207.1939.yaml",
+      "purpose": "Unchanged scientific configuration or CSV schema"
+    },
     "config/experimental/JointFamilyPoseDevelopment_20261119.2117.yaml": {
       "sha256": "7244f874bf94b73014f5a8a39dc79a643e6d3e5e1fd4fb679bf4d881738c1253",
       "bytes": 226,
       "source_path": "config/experimental/JointFamilyPoseDevelopment_20261119.2117.yaml",
+      "purpose": "Unchanged scientific configuration or CSV schema"
+    },
+    "config/experimental/JointFamilyPoseDevelopment_20261207.1939.yaml": {
+      "sha256": "5555eed5dbf29f261dc8bdd3233fd5316ee892f012f4db74a6a324fda42aad0b",
+      "bytes": 226,
+      "source_path": "config/experimental/JointFamilyPoseDevelopment_20261207.1939.yaml",
       "purpose": "Unchanged scientific configuration or CSV schema"
     },
     "config/experimental/JointObservedContinuationDevelopment.yaml": {
@@ -60,10 +84,22 @@
       "source_path": "config/experimental/JointRetainObjectsDevelopment_20261119.2117.yaml",
       "purpose": "Unchanged scientific configuration or CSV schema"
     },
+    "config/experimental/JointRetainObjectsDevelopment_20261207.1939.yaml": {
+      "sha256": "9763f22a7710ed63bff0449129b1ec85f00d5a16f9c3e458b406e0eb54982ce7",
+      "bytes": 284,
+      "source_path": "config/experimental/JointRetainObjectsDevelopment_20261207.1939.yaml",
+      "purpose": "Unchanged scientific configuration or CSV schema"
+    },
     "config/experimental/JointRouteRecoveryDevelopment_20261119.2117.yaml": {
       "sha256": "4984b46cf3bb52ba06fbe818f4a5a153764df70d2c2f5801d9adacdf223f8b63",
       "bytes": 381,
       "source_path": "config/experimental/JointRouteRecoveryDevelopment_20261119.2117.yaml",
+      "purpose": "Unchanged scientific configuration or CSV schema"
+    },
+    "config/experimental/JointRouteRecoveryDevelopment_20261207.1939.yaml": {
+      "sha256": "7b0ed64f3a025ee1c141fe27c952cb0347e4b1115c5540a1730434e3009ed4d9",
+      "bytes": 369,
+      "source_path": "config/experimental/JointRouteRecoveryDevelopment_20261207.1939.yaml",
       "purpose": "Unchanged scientific configuration or CSV schema"
     },
     "config/experimental/JointTemporalOwnershipDevelopment_20261119.2117.yaml": {
@@ -72,10 +108,28 @@
       "source_path": "config/experimental/JointTemporalOwnershipDevelopment_20261119.2117.yaml",
       "purpose": "Unchanged scientific configuration or CSV schema"
     },
+    "config/experimental/JointTemporalOwnershipDevelopment_20261207.1939.yaml": {
+      "sha256": "399174f74563ff0243933fcbdfad3b3dbdad13a93345ad6d243a6088af90e72c",
+      "bytes": 225,
+      "source_path": "config/experimental/JointTemporalOwnershipDevelopment_20261207.1939.yaml",
+      "purpose": "Unchanged scientific configuration or CSV schema"
+    },
     "config/experimental/JointTextureCenterDevelopment_20261119.2117.yaml": {
       "sha256": "c32297edc9d4d9b46e17aedba7fb5d58e4e8b7884079548e41400a3d5367c3ba",
       "bytes": 396,
       "source_path": "config/experimental/JointTextureCenterDevelopment_20261119.2117.yaml",
+      "purpose": "Unchanged scientific configuration or CSV schema"
+    },
+    "config/experimental/JointTextureCenterDevelopment_20261207.1939.yaml": {
+      "sha256": "a7ab34d9ad5510dd1022fb93c681f15ccc32d95b52caf36c983521b709269d17",
+      "bytes": 396,
+      "source_path": "config/experimental/JointTextureCenterDevelopment_20261207.1939.yaml",
+      "purpose": "Unchanged scientific configuration or CSV schema"
+    },
+    "config/experimental/TemporalOwnershipReview_20261207.1939.yaml": {
+      "sha256": "441fb1a67adaca2aa69edc9acbff37a79e840b09d29ba649f6b09a8181b9c580",
+      "bytes": 2352,
+      "source_path": "config/experimental/TemporalOwnershipReview_20261207.1939.yaml",
       "purpose": "Unchanged scientific configuration or CSV schema"
     },
     "config/native_pipeline/StudioSchema.csv": {
@@ -139,8 +193,8 @@
       "purpose": "Pinned resource referenced by the unchanged scientific configuration"
     },
     "scripts/assisted_pipeline.py": {
-      "sha256": "03035ce120384d3fb713fbe64af204227d0d64ce32356b3af13614e4190c5136",
-      "bytes": 60989,
+      "sha256": "d712d6b47e293d456c9833a70c7a3fd1650d53ec8d8739cd55b6e85b209537ac",
+      "bytes": 61590,
       "source_path": "scripts/assisted_pipeline.py",
       "purpose": "Frame barriers, human review, acceptance and resumable sessions"
     },
@@ -160,7 +214,7 @@
       "sha256": "499021462dd548fb7079912bedeefe7b6e3c0ab236c607342cfae77c4fc143b3",
       "bytes": 1855,
       "source_path": "scripts/assisted_run_layout.py",
-      "purpose": "Paths for supervised run outputs and older sessions"
+      "purpose": "Public file and folder names for a supervised Studio run."
     },
     "scripts/cell_lumen_radial_center_detector.py": {
       "sha256": "ab35655b74b46ef611ed71f9adaad163d704ae18b59e8d27aab7df6e04a2e59f",
@@ -337,8 +391,8 @@
       "purpose": "Preserve accepted prefix and remap predicted identities"
     },
     "scripts/hayes_scene_review_runtime.py": {
-      "sha256": "3de5943371e2e70ee1d7ac8f5cf164c7c9edbfa1585834268cfb31c09418e8d3",
-      "bytes": 31334,
+      "sha256": "01488d8cf513db60f4500b1dfc9d23c85630ff8d1a1133d44cc3aea5a7561e28",
+      "bytes": 32647,
       "source_path": "scripts/hayes_scene_review_runtime.py",
       "purpose": "Compare competing scenes using six image models and history"
     },
@@ -469,8 +523,8 @@
       "purpose": "Earlier image independence of two distinct, fully recorded ancestor lines."
     },
     "scripts/hayes_tracking/scene_assignment.py": {
-      "sha256": "edcb58f627adad31bddb77ba7fff53dd3b27161177d28e88ed5f440fa0b84abf",
-      "bytes": 37782,
+      "sha256": "45073e2ba7eb00de688e469cdf10a1cf786fa296ec46f61c28e49519931dcdcb",
+      "bytes": 40299,
       "source_path": "scripts/hayes_tracking/scene_assignment.py",
       "purpose": "Review complete source ownership, independent identities and missed divisions."
     },
@@ -510,6 +564,18 @@
       "source_path": "scripts/hayes_tracking/scene_division.py",
       "purpose": "Review missed divisions using complete candidate fits and shared raw voxels."
     },
+    "scripts/hayes_tracking/scene_division_flank.py": {
+      "sha256": "82a65dcc59e45249a94574032f060686cb52330f770ce3e0fb5143a194559091",
+      "bytes": 7732,
+      "source_path": "scripts/hayes_tracking/scene_division_flank.py",
+      "purpose": "Check whether a putative daughter is the persistent flank of a tracked neighbor."
+    },
+    "scripts/hayes_tracking/scene_dropout.py": {
+      "sha256": "dd94abfdef605e9746e30a449bc9633695645af12c31d5141b81f22d35783b98",
+      "bytes": 6998,
+      "source_path": "scripts/hayes_tracking/scene_dropout.py",
+      "purpose": "Recover distinct continuing tracks when one native detection takes its neighbor's ID."
+    },
     "scripts/hayes_tracking/scene_evidence.py": {
       "sha256": "3e37369eedcbc678e82370dccfdc9e7968a8ec0536f082b480686fede8ab7668",
       "bytes": 25213,
@@ -534,11 +600,29 @@
       "source_path": "scripts/hayes_tracking/scene_shared_identity.py",
       "purpose": "Review one-source two-body ancestry on an unchanged full selected scene."
     },
+    "scripts/hayes_tracking/scene_source_basins.py": {
+      "sha256": "75d9a1d0fd111a071e0468df4e9c9fa34b4884dbc398049364c7eef9ae19d13a",
+      "bytes": 5650,
+      "source_path": "scripts/hayes_tracking/scene_source_basins.py",
+      "purpose": "Raw-image alternatives for a single fitted body that consumed several sources."
+    },
+    "scripts/hayes_tracking/scene_source_review.py": {
+      "sha256": "8b92b3b74bdd136f9ee7b0840a216fdf14d34c4dc7658dc0a8aed4109f9c9eba",
+      "bytes": 12564,
+      "source_path": "scripts/hayes_tracking/scene_source_review.py",
+      "purpose": "Review a fitted merger against independent measurements in consecutive TIFFs."
+    },
     "scripts/hayes_tracking/scene_tracking.py": {
       "sha256": "3f09c55e20328cf85fff6911677e69f9f7464165060e78667a03aac890409b5c",
       "bytes": 15736,
       "source_path": "scripts/hayes_tracking/scene_tracking.py",
       "purpose": "Development tracking with both directions of nearest candidate coverage."
+    },
+    "scripts/hayes_tracking/scene_whole_basins.py": {
+      "sha256": "a00eeb7d8b4078afbd48b39416e9a1da88b37d8c9d743cff4c45c7b8e163fbd4",
+      "bytes": 6073,
+      "source_path": "scripts/hayes_tracking/scene_whole_basins.py",
+      "purpose": "Propose separate image bodies anywhere within a merged observation's neighborhood."
     },
     "scripts/hayes_tracking/temporal_evidence.py": {
       "sha256": "cddbad7c3a98954975a6da0f0719b63e9a85a4ea7e5e25dd4e627edf4d4e432c",
@@ -595,8 +679,8 @@
       "purpose": "Create initial identities from an explicitly reviewed frame"
     },
     "scripts/run_cell_universe_pipeline.py": {
-      "sha256": "cbbdc9a8a85c3661471be72fabd559f3b9c624884f9ddc0f4a5aa5347666fb70",
-      "bytes": 37828,
+      "sha256": "4100a8a3ec95c0acab8f9ab6656e350b5b137913c06fe7e8161e9684e939b8af",
+      "bytes": 38269,
       "source_path": "scripts/run_cell_universe_pipeline.py",
       "purpose": "Freeze inputs and execute all complete algorithm stages"
     },
@@ -643,33 +727,30 @@
     "no_gt_or_tiff_data_copied": true
   },
   "policy": "Scientific implementation and profile bytes are unchanged. Imported working tree changes are explicitly recorded; this is not a new GT accuracy certification.",
-  "monitor_update": {
-    "basis": "Scoped updates to the previously imported engine. Other pending research changes were not imported.",
-    "files": {
-      "scripts/assisted_pipeline.py": {
-        "previous_sha256": "9a5757ed1c47ccb52e946310dcbe5ab96059198f84c1208b7b3fbbee0eba1042",
-        "packaged_sha256": "03035ce120384d3fb713fbe64af204227d0d64ce32356b3af13614e4190c5136"
-      },
-      "scripts/assisted_pipeline_timing.py": {
-        "previous_sha256": "2c1db69d91978ded50904b686576b0edb1de418d87c68edfa9f8f09424e42487",
-        "packaged_sha256": "c765d1d4892f8037cf858cd324152fca3942509a730c788e9e0e838286aa3092"
-      },
-      "scripts/assisted_run_layout.py": {
-        "previous_sha256": null,
-        "packaged_sha256": "499021462dd548fb7079912bedeefe7b6e3c0ab236c607342cfae77c4fc143b3"
-      },
-      "scripts/export_hayes_studio_review.py": {
-        "previous_sha256": "2fd5119fcda88fcf95f80871867e73d2eaf0af28a7f0defab76e3ef4f9709ee0",
-        "packaged_sha256": "94a15b51af4925be4699aec9857967c81d4694a3649d4951ae91bf326caf2b9a"
-      },
-      "scripts/export_reviewed_extension.py": {
-        "previous_sha256": "180fc4c29e4e597b4779e2efcd2f89732dd1dda04bb283d43b0a8e2a00365318",
-        "packaged_sha256": "9ca5ea0fe6ee35f9ebb98ee554d865c999e36200d083b0fb599811d6f2789ff4"
-      },
-      "scripts/run_cell_universe_pipeline.py": {
-        "previous_sha256": "a9e4ce0da7a2f2dd70b47c1d480795ee15ed9874cf44651e8594ae9d8f325cec",
-        "packaged_sha256": "cbbdc9a8a85c3661471be72fabd559f3b9c624884f9ddc0f4a5aa5347666fb70"
-      }
-    }
-  }
+  "selective_runner_patch": {
+    "studio_before": "cbbdc9a8a85c3661471be72fabd559f3b9c624884f9ddc0f4a5aa5347666fb70",
+    "upstream_before": "34ba9234c7f115a06ece7f32a910043c1a8535ce700b9c3a08ba0993adc91009",
+    "upstream_after": "9f4a7841706e72e02fcf5fef983b72e5e10e5bdc9d90f87f94b1a643cd51dd9e",
+    "selected_merge": "4100a8a3ec95c0acab8f9ab6656e350b5b137913c06fe7e8161e9684e939b8af"
+  },
+  "preserved_studio_base": {
+    "import_commit": "53e64d927de374c0cfda6b47d0499f69df129223",
+    "manifest_sha256": "b0a3dcabd5d8c9cc80d1cdd845656d6173f4a9b1172a6e0d7c2bb578f814f16d"
+  },
+  "selected_upstream_paths": [
+    "config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml",
+    "config/experimental/JointEvidenceReviewDevelopment_20261207.1939.yaml",
+    "config/experimental/JointFamilyArtifactDevelopment_20261207.1939.yaml",
+    "config/experimental/JointFamilyPoseDevelopment_20261207.1939.yaml",
+    "config/experimental/JointRetainObjectsDevelopment_20261207.1939.yaml",
+    "config/experimental/JointRouteRecoveryDevelopment_20261207.1939.yaml",
+    "config/experimental/JointTemporalOwnershipDevelopment_20261207.1939.yaml",
+    "config/experimental/JointTextureCenterDevelopment_20261207.1939.yaml",
+    "config/experimental/TemporalOwnershipReview_20261207.1939.yaml",
+    "scripts/assisted_pipeline.py",
+    "scripts/hayes_scene_review_runtime.py",
+    "scripts/hayes_tracking/scene_assignment.py",
+    "scripts/hayes_tracking/scene_division_flank.py",
+    "scripts/hayes_tracking/scene_dropout.py"
+  ]
 }

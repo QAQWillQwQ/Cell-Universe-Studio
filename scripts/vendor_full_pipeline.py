@@ -18,7 +18,7 @@ import sys
 import yaml
 
 STUDIO = Path(__file__).resolve().parents[1]
-PROFILE = 'config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml'
+PROFILE = 'config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml'
 ENTRY_POINTS = ('assisted_pipeline.py', 'assisted_pipeline_scene.py',
                 'run_cell_universe_pipeline.py', 'hayes_native_brightness_retry.py')
 PACKAGES = ('hayes_joint', 'hayes_tracking')
@@ -126,7 +126,7 @@ def collect(cpp):
         modules.add(relative)
         queue.extend(python_dependencies(scripts, relative))
     files = {'scripts/' + name for name in modules}
-    queue = [PROFILE, *EXTRA_RESOURCES]
+    queue = [PROFILE, 'config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml', *EXTRA_RESOURCES]
     dormant = []
     while queue:
         relative = queue.pop()

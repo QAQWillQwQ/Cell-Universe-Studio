@@ -1,0 +1,20 @@
+schema: cell_universe_full_pipeline_v1
+release_status: development_not_verified_stable
+runner: celluniverse://scripts/run_cell_universe_pipeline.py
+baseline_runner: celluniverse://scripts/hayes_scene_review_runtime.py
+baseline_profile: celluniverse://config/experimental/TemporalOwnershipReview_20261207.1939.yaml
+final_profile: celluniverse://config/experimental/JointEvidenceReviewDevelopment_20261207.1939.yaml
+temporal_reference_policy: incremental
+# Studio binds the dataset, frame range, worker, writer and output folder when Run is clicked.
+# For a direct batch, supply python, output_root, jobs, export.schema_csv and export.studio_source.
+session_inputs_required: true
+run_tag: '20261207.1939'
+initialization: automatic
+execution:
+  max_parallel: 1
+  trace_level: decisions
+  solver_seconds: 120.0
+export: {}
+volume_review_calibration:
+  path: celluniverse://scripts/validation/volume_review_20261118/calibration_policy.json
+  sha256: 56c6dec9e1864cd525e2dda86e96c4b26771de3f87bbbb2fc9d58c7988ba4622

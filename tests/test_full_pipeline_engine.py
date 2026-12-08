@@ -35,6 +35,28 @@ class FullPipelineEngineTests(unittest.TestCase):
         with patch.dict(engine.os.environ, {}, clear=True):
             self.assertEqual(engine.resolve_engine_root(str(external / engine.ENGINE_PROFILE)), external)
 
+    def test_detached_local_workflow_uses_bundled_resources_and_active_interpreter(self):
+        root = self.make_engine(self.root / 'Studio/algorithms/FullPipeline/engine')
+        selected = self.root / 'renamed workflow.yaml'
+        import yaml
+        profile = dict(schema='cell_universe_full_pipeline_v1', session_inputs_required=True,
+                       runner='celluniverse://scripts/run_cell_universe_pipeline.py',
+                       baseline_runner='celluniverse://' + engine.ENGINE_SCRIPT,
+                       baseline_profile='celluniverse://' + engine.ENGINE_PROFILE,
+                       final_profile='celluniverse://' + engine.ENGINE_PROFILE,
+                       python='/other/computer/python')
+        selected.write_text(yaml.safe_dump(profile))
+        with patch.object(engine, 'STUDIO_ROOT', self.root / 'Studio'), patch.dict(engine.os.environ, {}, clear=True):
+            self.assertEqual(engine.resolve_engine_root(str(selected)), root)
+            self.assertEqual(engine.runtime_python(root, str(selected)), engine.sys.executable)
+            profile['final_profile'] = 'celluniverse://../outside.yaml'
+            selected.write_text(yaml.safe_dump(profile))
+            with self.assertRaisesRegex(ValueError, 'final_profile'):
+                engine.resolve_engine_root(str(selected))
+            selected.write_text('schema: cell_universe_assisted_v1\nengine_yaml: /outside/config.yml\n')
+            with self.assertRaisesRegex(ValueError, 'portable full workflow'):
+                engine.runtime_python(root, str(selected))
+
     def test_frozen_resource_layout_matches_source(self):
         bundled = self.make_engine(self.root / 'frozen/algorithms/FullPipeline/engine')
         with patch.object(engine.sys, 'frozen', True, create=True), patch.object(engine.sys, '_MEIPASS', str(self.root / 'frozen'), create=True):

@@ -9,14 +9,23 @@ Use the public Studio adapter for application integration. Edit upstream or revi
 | [`config/Yaml_Cell_Illuminate/Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml`](engine/config/Yaml_Cell_Illuminate/Cell_illuminate_G2GeometrySelectionRelation_20261004.1522.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/BasinHierarchyEmptyRouteDevelopment_20261119.2117.yaml`](engine/config/experimental/BasinHierarchyEmptyRouteDevelopment_20261119.2117.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml`](engine/config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml) | Unchanged scientific configuration or CSV schema |
+| [`config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml`](engine/config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/JointEvidenceReviewDevelopment_20261119.2117.yaml`](engine/config/experimental/JointEvidenceReviewDevelopment_20261119.2117.yaml) | Unchanged scientific configuration or CSV schema |
+| [`config/experimental/JointEvidenceReviewDevelopment_20261207.1939.yaml`](engine/config/experimental/JointEvidenceReviewDevelopment_20261207.1939.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/JointFamilyArtifactDevelopment_20261119.2117.yaml`](engine/config/experimental/JointFamilyArtifactDevelopment_20261119.2117.yaml) | Unchanged scientific configuration or CSV schema |
+| [`config/experimental/JointFamilyArtifactDevelopment_20261207.1939.yaml`](engine/config/experimental/JointFamilyArtifactDevelopment_20261207.1939.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/JointFamilyPoseDevelopment_20261119.2117.yaml`](engine/config/experimental/JointFamilyPoseDevelopment_20261119.2117.yaml) | Unchanged scientific configuration or CSV schema |
+| [`config/experimental/JointFamilyPoseDevelopment_20261207.1939.yaml`](engine/config/experimental/JointFamilyPoseDevelopment_20261207.1939.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/JointObservedContinuationDevelopment.yaml`](engine/config/experimental/JointObservedContinuationDevelopment.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/JointRetainObjectsDevelopment_20261119.2117.yaml`](engine/config/experimental/JointRetainObjectsDevelopment_20261119.2117.yaml) | Unchanged scientific configuration or CSV schema |
+| [`config/experimental/JointRetainObjectsDevelopment_20261207.1939.yaml`](engine/config/experimental/JointRetainObjectsDevelopment_20261207.1939.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/JointRouteRecoveryDevelopment_20261119.2117.yaml`](engine/config/experimental/JointRouteRecoveryDevelopment_20261119.2117.yaml) | Unchanged scientific configuration or CSV schema |
+| [`config/experimental/JointRouteRecoveryDevelopment_20261207.1939.yaml`](engine/config/experimental/JointRouteRecoveryDevelopment_20261207.1939.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/JointTemporalOwnershipDevelopment_20261119.2117.yaml`](engine/config/experimental/JointTemporalOwnershipDevelopment_20261119.2117.yaml) | Unchanged scientific configuration or CSV schema |
+| [`config/experimental/JointTemporalOwnershipDevelopment_20261207.1939.yaml`](engine/config/experimental/JointTemporalOwnershipDevelopment_20261207.1939.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/experimental/JointTextureCenterDevelopment_20261119.2117.yaml`](engine/config/experimental/JointTextureCenterDevelopment_20261119.2117.yaml) | Unchanged scientific configuration or CSV schema |
+| [`config/experimental/JointTextureCenterDevelopment_20261207.1939.yaml`](engine/config/experimental/JointTextureCenterDevelopment_20261207.1939.yaml) | Unchanged scientific configuration or CSV schema |
+| [`config/experimental/TemporalOwnershipReview_20261207.1939.yaml`](engine/config/experimental/TemporalOwnershipReview_20261207.1939.yaml) | Unchanged scientific configuration or CSV schema |
 | [`config/native_pipeline/StudioSchema.csv`](engine/config/native_pipeline/StudioSchema.csv) | Unchanged scientific configuration or CSV schema |
 | [`runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/endpoint_selection300_relation300.json`](engine/runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/endpoint_selection300_relation300.json) | Pinned resource referenced by the unchanged scientific configuration |
 | [`runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/native_runtime.py`](engine/runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/native_runtime.py) | Explicit v2 bridge: fresh image features, learned groups, brightness shapes. |
@@ -30,6 +39,7 @@ Use the public Studio adapter for application integration. Edit upstream or revi
 | [`scripts/assisted_pipeline.py`](engine/scripts/assisted_pipeline.py) | Frame barriers, human review, acceptance and resumable sessions |
 | [`scripts/assisted_pipeline_scene.py`](engine/scripts/assisted_pipeline_scene.py) | Connect accepted past frames to scene inference |
 | [`scripts/assisted_pipeline_timing.py`](engine/scripts/assisted_pipeline_timing.py) | Collect per frame and per stage runtime measurements |
+| [`scripts/assisted_run_layout.py`](engine/scripts/assisted_run_layout.py) | Public file and folder names for a supervised Studio run. |
 | [`scripts/cell_lumen_radial_center_detector.py`](engine/scripts/cell_lumen_radial_center_detector.py) | Experimental native Cell Lumen detector with image-supported center refinement. |
 | [`scripts/cell_lumen_surface_detector.py`](engine/scripts/cell_lumen_surface_detector.py) | Experimental Cell Lumen detector adapter for calibrated hierarchy sequences. |
 | [`scripts/evaluate_hayes_demo.py`](engine/scripts/evaluate_hayes_demo.py) | Posthoc center and lineage evaluation for a sealed Hayes replay run. |
@@ -88,11 +98,16 @@ Use the public Studio adapter for application integration. Edit upstream or revi
 | [`scripts/hayes_tracking/scene_contact.py`](engine/scripts/hayes_tracking/scene_contact.py) | Preserve established independent identities while their images touch. |
 | [`scripts/hayes_tracking/scene_contact_proposals.py`](engine/scripts/hayes_tracking/scene_contact_proposals.py) | Historical body proposals inside one coarse detector observation. |
 | [`scripts/hayes_tracking/scene_division.py`](engine/scripts/hayes_tracking/scene_division.py) | Review missed divisions using complete candidate fits and shared raw voxels. |
+| [`scripts/hayes_tracking/scene_division_flank.py`](engine/scripts/hayes_tracking/scene_division_flank.py) | Check whether a putative daughter is the persistent flank of a tracked neighbor. |
+| [`scripts/hayes_tracking/scene_dropout.py`](engine/scripts/hayes_tracking/scene_dropout.py) | Recover distinct continuing tracks when one native detection takes its neighbor's ID. |
 | [`scripts/hayes_tracking/scene_evidence.py`](engine/scripts/hayes_tracking/scene_evidence.py) | Shared-support scene review, without GT or biological identity inference. |
 | [`scripts/hayes_tracking/scene_identity.py`](engine/scripts/hayes_tracking/scene_identity.py) | Review ancestry conditional on the exact two bodies already selected. |
 | [`scripts/hayes_tracking/scene_persistence.py`](engine/scripts/hayes_tracking/scene_persistence.py) | Restore historically separated identities when all image models oppose a merge. |
 | [`scripts/hayes_tracking/scene_shared_identity.py`](engine/scripts/hayes_tracking/scene_shared_identity.py) | Review one-source two-body ancestry on an unchanged full selected scene. |
+| [`scripts/hayes_tracking/scene_source_basins.py`](engine/scripts/hayes_tracking/scene_source_basins.py) | Raw-image alternatives for a single fitted body that consumed several sources. |
+| [`scripts/hayes_tracking/scene_source_review.py`](engine/scripts/hayes_tracking/scene_source_review.py) | Review a fitted merger against independent measurements in consecutive TIFFs. |
 | [`scripts/hayes_tracking/scene_tracking.py`](engine/scripts/hayes_tracking/scene_tracking.py) | Development tracking with both directions of nearest candidate coverage. |
+| [`scripts/hayes_tracking/scene_whole_basins.py`](engine/scripts/hayes_tracking/scene_whole_basins.py) | Propose separate image bodies anywhere within a merged observation's neighborhood. |
 | [`scripts/hayes_tracking/temporal_evidence.py`](engine/scripts/hayes_tracking/temporal_evidence.py) | Experimental temporal appearance and motion evidence, without GT access. |
 | [`scripts/hayes_tracking/temporal_linkage.py`](engine/scripts/hayes_tracking/temporal_linkage.py) | Recursive assignment using predictive motion and real 3D texture evidence. |
 | [`scripts/hayes_tracking/temporal_registration.py`](engine/scripts/hayes_tracking/temporal_registration.py) | Backward registration of whole 3D intensity patches, without GT. |

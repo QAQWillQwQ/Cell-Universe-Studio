@@ -12,7 +12,27 @@ from pathlib import Path
 from .._locations import STUDIO_ROOT
 
 ENGINE_SCRIPT = 'scripts/assisted_pipeline.py'
-ENGINE_PROFILE = 'config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml'
+ENGINE_PROFILE = 'config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml'
+
+
+def validate_detached_workflow(path: Path, root: Path) -> None:
+    """A copied full workflow selects resources within an installed engine."""
+    import yaml
+    if path.suffix.lower() not in {'.yaml', '.yml', '.json'} or not path.is_file():
+        raise ValueError('Select an existing full workflow YAML or JSON configuration.')
+    document = yaml.safe_load(path.read_text(encoding='utf-8'))
+    if (not isinstance(document, dict) or document.get('schema') != 'cell_universe_full_pipeline_v1'
+            or document.get('session_inputs_required') is not True):
+        raise ValueError('Choose a portable full workflow or a YAML from its algorithm installation.')
+    prefix = 'celluniverse://'
+    for key in ('runner', 'baseline_runner', 'baseline_profile', 'final_profile'):
+        value = document.get(key)
+        if not isinstance(value, str) or not value.startswith(prefix):
+            raise ValueError('A portable workflow requires an installed resource for ' + key)
+        relative = Path(value[len(prefix):])
+        target = (root / relative).resolve()
+        if relative.is_absolute() or '..' in relative.parts or not target.is_relative_to(root) or not target.is_file():
+            raise ValueError('Unavailable installed workflow resource for ' + key + ': ' + value)
 
 
 def bundled_engine_root() -> Path:
@@ -44,7 +64,9 @@ def resolve_engine_root(engine_yaml: str = '') -> Path:
         for root in path.parents:
             if (root / ENGINE_SCRIPT).is_file() and (root / 'scripts/run_cell_universe_pipeline.py').is_file():
                 return root.resolve()
-        raise FileNotFoundError('Choose a YAML from a complete algorithm installation: ' + str(path))
+        root = bundled_engine_root()
+        validate_detached_workflow(path, root)
+        return root
     return bundled_engine_root()
 
 
@@ -64,6 +86,9 @@ def runtime_python(root: Path, yaml_path: str) -> str:
     while current:
         path = (root / current[len('celluniverse://'):]) if current.startswith('celluniverse://') else Path(current)
         path = path.expanduser().resolve()
+        if not path.is_relative_to(root) and not seen and not current.startswith('celluniverse://'):
+            validate_detached_workflow(path, root)
+            return sys.executable
         if not path.is_relative_to(root) or path in seen:
             raise ValueError('Invalid or cyclic algorithm configuration: ' + str(path))
         seen.add(path)

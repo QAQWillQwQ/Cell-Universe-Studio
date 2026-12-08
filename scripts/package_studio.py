@@ -457,6 +457,7 @@ def check_monitor_run(worker: Path, resources: Path, output: Path, environment: 
     import tempfile
     import numpy as np
     import tifffile
+    from celluniverse_napari_app.runtime.run_layout import SETUP_NAME, run_path
 
     directory = Path(tempfile.mkdtemp(prefix="monitor smoke ", dir=output))
     images = directory / "TIFFs"
@@ -471,8 +472,10 @@ def check_monitor_run(worker: Path, resources: Path, output: Path, environment: 
     engine = resources / "algorithms/FullPipeline/engine"
     session = directory / "run"
     parameters = directory / "renamed monitor parameters.yml"
-    parameters.write_bytes((engine / "config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml").read_bytes())
-    config = directory / "config.json"
+    release = json.loads((engine.parent / "SOURCE_IMPORT.json").read_text(encoding="utf-8"))
+    parameters.write_bytes((engine / release["scientific_default_profile"]).read_bytes())
+    session.mkdir()
+    config = session / SETUP_NAME
     config.write_text(json.dumps({"schema": "cell_universe_assisted_v1", "mode": "automatic", "engine_yaml": str(parameters),
                                   "start": 1, "end": 2, "dataset": "Smoke", "input_dir": str(images),
                                   "output_root": str(session), "studio_source": str(resources / "pipeline_studio_source")}))
@@ -497,8 +500,8 @@ def check_monitor_run(worker: Path, resources: Path, output: Path, environment: 
         for args in (["prepare", "--config", str(config), "--cpp-root", str(engine)], ["run", "--session", str(session)]):
             subprocess.run([*sandbox, str(worker), "-B", str(engine / "scripts/assisted_pipeline.py"), *args],
                            env=environment, cwd=directory, check=True, timeout=600, stdout=log, stderr=subprocess.STDOUT)
-    status = json.loads((session / "status.json").read_text())
-    csv = session / "result.csv"
+    status = json.loads(run_path(session, "status.json").read_text())
+    csv = run_path(session, "result.csv")
     if (status.get("state") != "completed" or status.get("completed_transitions") != 1 or
             not status.get("full_algorithm_stages_completed") or sha256(csv) != status.get("csv_sha256")):
         raise RuntimeError("Packaged Monitor did not complete both frames and verify its CSV: " + str(directory))
@@ -506,7 +509,7 @@ def check_monitor_run(worker: Path, resources: Path, output: Path, environment: 
     native = resources / "algorithms/CellLumen/runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse"
     native_output = directory / "detector"
     native_output.mkdir()
-    config = session / "transitions/f0001/Smoke/baseline/brightness_config.yaml"
+    config = run_path(session, "transitions") / "f0001/Smoke/baseline/brightness_config.yaml"
     probes = {"worker": [str(worker), "--studio-self-test", "--report", str(runtime_report)],
               "detector": [str(native), "--cell-lumen", str(images / "smoke_t001.tif"), str(native_output),
                            str(config), str(native_output / "cells.csv")]}

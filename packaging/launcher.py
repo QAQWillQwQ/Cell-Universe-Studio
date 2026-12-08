@@ -89,7 +89,11 @@ def _monitor_script(script: Path) -> bool:
         if not session or not shipped.is_dir():
             continue
         # Transition folders link to this single, immutable computation snapshot.
-        snapshot = (Path(session).resolve() / "engine/source_snapshot/C++/scripts").resolve()
+        # Load the layout helper from the shipped engine. Importing Studio here
+        # would bind the exporter to frozen modules before its source is set up.
+        layout = runpy.run_path(str(shipped / "assisted_run_layout.py"))
+        snapshot = (layout["run_path"](Path(session).resolve(), "engine") /
+                    "source_snapshot/C++/scripts").resolve()
         if not script.is_relative_to(snapshot):
             continue
         expected = {item.relative_to(shipped): item for item in shipped.rglob("*.py")}

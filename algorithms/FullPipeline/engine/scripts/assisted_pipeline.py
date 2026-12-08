@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Durable frame barriers around the complete mixed Cell Universe pipeline.
 
-No inference implementation is copied into Studio. Every transition runs the
-existing eight postprocessing stages, then either commits its CSV or exits with
-a review request. A pending result can never initialize another frame.
+Studio bundles this worker and its scientific resources. Each transition runs
+eight postprocessing stages, then commits its CSV or requests review. Only an
+accepted frame can initialize the next transition.
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ SCHEMA = 'cell_universe_assisted_v1'
 PROTOCOL = 'cell_universe_assisted_session_v1'
 EXPERIMENTS = Path('/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬')
 STAGES = ('temporal', 'joint', 'texture', 'family', 'transient', 'supported', 'ownership', 'evidence')
-DEFAULT_ENGINE = 'celluniverse://config/experimental/Cell_illuminate_ReviewedBoundaryRuns_20261119.2117.yaml'
+DEFAULT_ENGINE = 'celluniverse://config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml'
 
 
 def sha(path):
@@ -355,13 +355,12 @@ def load_engine_profile(value,cpp):
     while True:
         if not isinstance(value,str) or not value:
             raise ValueError('Assisted preset must bind an engine_yaml')
+        external = False
         if Path(value).is_absolute():
             path=Path(value).resolve()
-            # A standalone user can move or edit their top-level parameters.
-            # Nested resources stay bound to the bundled engine.
-            selected_yaml = (getattr(sys, 'frozen', False) and not seen
-                             and path.suffix.lower() in {'.yaml', '.yml', '.json'})
-            if not path.is_file() or (cpp not in path.parents and not selected_yaml):
+            external = not path.is_relative_to(cpp)
+            selected_yaml = not seen and path.suffix.lower() in {'.yaml', '.yml', '.json'}
+            if not path.is_file() or (external and not selected_yaml):
                 raise ValueError('Referenced engine YAML must belong to the selected algorithm installation')
         else:
             path=full.resolve(value,cpp).resolve()
@@ -373,6 +372,15 @@ def load_engine_profile(value,cpp):
         if not isinstance(data,dict):
             raise ValueError('Engine YAML must contain a configuration mapping')
         schema=data.get('schema')
+        if external and not getattr(sys, 'frozen', False):
+            # A copied parameter file binds only installed scientific resources.
+            # A configured batch or historical wrapper can contain executable paths.
+            if schema != full.SCHEMA or data.get('session_inputs_required') is not True:
+                raise ValueError('Choose a portable full workflow preset or a YAML in the selected algorithm installation')
+            for key in ('runner', 'baseline_runner', 'baseline_profile', 'final_profile'):
+                if not full.resolve(data.get(key), cpp).resolve().is_relative_to(cpp):
+                    raise ValueError('Copied workflow resource is outside the algorithm installation: ' + key)
+            data.pop('python', None)
         if schema==full.SCHEMA:
             return data,defaults
         if schema!=SCHEMA:
