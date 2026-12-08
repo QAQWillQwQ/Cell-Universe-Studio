@@ -222,7 +222,9 @@ class AlgorithmReviewWindow(QtWidgets.QMainWindow):
             return
         self.correctionSaved.emit(str(saved))
         self.statusBar().showMessage("Correction saved. Return to Algorithm Monitor and choose Confirm & resume.")
-        self.owner.open_page("monitor")
+        tabs = self.owner.open_page("monitor")
+        if hasattr(self, "monitor_page"):
+            tabs.setCurrentWidget(self.monitor_page)
 
     def closeEvent(self, event):
         if not self.builder.prepare_for_application_close():

@@ -721,6 +721,53 @@ class GlassTitleLabel(QtWidgets.QLabel):
         self.setFont(font)
 
 
+class MonitorTabs(QtWidgets.QTabWidget):
+    def __init__(self, create_page):
+        super().__init__()
+        self._create_page = create_page
+        self._serial = 0
+        self.setDocumentMode(True)
+        self.tabBar().hide()
+        self.new_tab()
+
+    def new_tab(self):
+        page = self._create_page()
+        self._serial += 1
+        page.setProperty("monitorId", str(self._serial))
+        title = f"Monitor {self._serial}"
+        self.addTab(page, title)
+        self.setCurrentWidget(page)
+
+    def close_tab(self, index):
+        page = self.widget(index)
+        if any(getattr(window, "monitor_page", None) is page
+               for window in getattr(self.window(), "_initializer_windows", ())):
+            QtWidgets.QMessageBox.information(self, "Review is open", "Close this monitor's correction editor first.")
+            return
+        if page is None or not page.close():
+            return
+        self.removeTab(index)
+        page.deleteLater()
+        if not self.count():
+            self.new_tab()
+
+    def is_algorithm_busy(self):
+        for index in range(self.count()):
+            if self.widget(index).is_algorithm_busy():
+                self.setCurrentIndex(index)
+                return True
+        return False
+
+    def prepare_for_application_close(self):
+        return all(self.widget(i).prepare_for_application_close() for i in range(self.count()))
+
+    def closeEvent(self, event):
+        if any(not self.widget(i).close() for i in range(self.count())):
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+
 class CellUniverseLocalApp(QtWidgets.QMainWindow):
     def __init__(self, workspace_number: int | None = None, *, startup_progress=None) -> None:
         super().__init__()
@@ -997,22 +1044,45 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         return page
 
     def _build_algorithm_monitor_panel(self) -> QtWidgets.QWidget:
+        tabs = MonitorTabs(self._new_algorithm_monitor)
+        def refresh(*_):
+            entries = [(tabs.widget(i).property("monitorId"), tabs.tabText(i), tabs.tabText(i))
+                       for i in range(tabs.count())]
+            current = tabs.currentWidget()
+            self.monitor_strip.set_sessions(entries, current.property("monitorId") if current else "")
+            self._fit_top_navigation(self.appearance_toolbar.width())
+        def select(key, close=False):
+            for i in range(tabs.count()):
+                if tabs.widget(i).property("monitorId") == key:
+                    if close:
+                        tabs.close_tab(i)
+                        refresh()
+                    else:
+                        tabs.setCurrentIndex(i)
+                    break
+        self.monitor_strip.selectRequested.connect(select)
+        self.monitor_strip.closeRequested.connect(lambda key: select(key, close=True))
+        self.monitor_strip.newRequested.connect(tabs.new_tab)
+        tabs.currentChanged.connect(refresh)
+        refresh()
+        return tabs
+
+    def _new_algorithm_monitor(self):
         from ..diagnostics.algorithm_monitor import AlgorithmMonitor
 
         page = AlgorithmMonitor()
         page.initializer_csv_requested.connect(self.open_initializer_csv)
-        page.review_edit_requested.connect(self._open_algorithm_review)
-        page.assisted_controller.review_required.connect(self._show_algorithm_review_alert)
+        page.review_edit_requested.connect(lambda request: self._open_algorithm_review(request, page))
+        page.assisted_controller.review_required.connect(lambda request: self._show_algorithm_review_alert(request, page))
         return page
 
-    def _show_algorithm_review_alert(self, _request) -> None:
-        self.open_page("monitor")
+    def _show_algorithm_review_alert(self, _request, page) -> None:
+        self.open_page("monitor").setCurrentWidget(page)
         # A Dock attention request complements the native lock-screen alert.
         # It never attempts to unlock the Mac or bypass Focus settings.
         QtWidgets.QApplication.alert(self, 0)
 
-    @QtCore.pyqtSlot(dict)
-    def _open_algorithm_review(self, request: dict) -> None:
+    def _open_algorithm_review(self, request: dict, monitor) -> None:
         """Keep a pending algorithm correction apart from other unsaved edits."""
         from ..editor.algorithm_review import AlgorithmReviewWindow
         for window in self._initializer_windows:
@@ -1031,7 +1101,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "Cannot open algorithm review", str(exc))
             return
-        monitor = self.pages.widget(self.page_keys["monitor"])
+        window.monitor_page = monitor
         window.correctionSaved.connect(
             lambda path, token=request.get("request_id"), session=request.get("session_dir"):
                 monitor.set_review_csv(path, request_id=token, session_dir=session)
@@ -1721,7 +1791,14 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             ("diagnostics", "Diagnostics"),
             ("video", "Video Export"),
         ]
+        self.monitor_strip = InitializerTabStrip(page_key="monitor")
+        self.monitor_strip.tabs.setAccessibleName("Open algorithm monitors")
+        self.monitor_strip.add_button.setAccessibleName("New algorithm monitor")
+        self.monitor_strip.add_button.setToolTip("Open a new algorithm monitor")
         self.initializer_tabs = InitializerTabStrip()
+        for strip in (self.initializer_tabs, self.monitor_strip):
+            strip.revealWidthChanged.connect(self._size_navigation_area)
+            strip.revealFinished.connect(self._refit_after_group_animation)
         self.initializer_tabs.selectRequested.connect(self._select_initializer_tab)
         self.initializer_tabs.newRequested.connect(self._new_initializer_tab)
         self.initializer_tabs.closeRequested.connect(self._close_initializer_tab)
@@ -1731,6 +1808,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             button.setCheckable(True)
             if key == "initializer":
                 button.clicked.connect(self._click_initializer_group)
+            elif key == "monitor":
+                button.clicked.connect(self._click_monitor_group)
             else:
                 button.clicked.connect(lambda checked=False, page_key=key: self.open_page(page_key))
             self.nav_buttons[key] = button
@@ -1742,12 +1821,12 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         nav_layout.setSpacing(6)
         self._page_button_layout = nav_layout
         for key, button in self.nav_buttons.items():
-            if key == "initializer":
+            if key in {"initializer", "monitor"}:
                 group_layout = QtWidgets.QHBoxLayout()
                 group_layout.setContentsMargins(0, 0, 0, 0)
                 group_layout.setSpacing(0)
                 group_layout.addWidget(button)
-                group_layout.addWidget(self.initializer_tabs)
+                group_layout.addWidget(self.initializer_tabs if key == "initializer" else self.monitor_strip)
                 nav_layout.addLayout(group_layout)
             else:
                 nav_layout.addWidget(button)
@@ -1820,10 +1899,15 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.initializer_tabs.set_sessions(entries, active_id)
         self._update_initializer_group()
 
+    def _click_monitor_group(self):
+        active = self.page_keys.get("monitor") == self.pages.currentIndex()
+        self.monitor_strip.set_expanded(not self.monitor_strip.expanded if active else True)
+        self.open_page("monitor")
+
     def _click_initializer_group(self):
         strip = self.initializer_tabs
         if strip.entries:
-            strip.expanded = not strip.expanded
+            strip.set_expanded(not strip.expanded)
             self._update_initializer_group()
         self.open_page("initializer")
 
@@ -1839,17 +1923,30 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         button.setAccessibleDescription(tip)
         self._fit_top_navigation(self.appearance_toolbar.width())
 
+    def _size_navigation_area(self):
+        if hasattr(self, "_page_buttons_width"):
+            visible_tabs = sum(strip.width() for strip in (self.initializer_tabs, self.monitor_strip)
+                               if not strip.isHidden())
+            self._navigation_area.setFixedWidth(self._page_buttons_width + visible_tabs)
+
+    def _refit_after_group_animation(self):
+        self._fit_top_navigation(self.appearance_toolbar.width())
+
     def _fit_top_navigation(self, width):
         buttons = list(self.nav_buttons.values())
-        group = self.nav_buttons["initializer"]
-        strip = self.initializer_tabs
-        strip.set_page_active(group.isChecked())
+        monitor = self.nav_buttons["monitor"]
+        strips = (self.initializer_tabs, self.monitor_strip)
+        self.initializer_tabs.set_page_active(self.nav_buttons["initializer"].isChecked())
+        self.monitor_strip.set_page_active(monitor.isChecked())
+        monitor.set_group_chip(bool(self.monitor_strip.entries), self.monitor_strip.expanded)
         gaps = (len(buttons) - 1) * self._page_button_layout.spacing()
         full = gaps + sum(button.width_for_label(button.text()) for button in buttons)
         icons = gaps + sum(button.width_for_label("") for button in buttons)
         title_width = self._navigation_title.sizeHint().width() + self._navigation_area.layout().spacing()
-        desired_tabs = strip.preferred_width()
-        minimum_tabs = strip.minimum_width() if desired_tabs else 0
+        desired_widths = [strip.preferred_width() for strip in strips]
+        minimum_widths = [strip.minimum_width() for strip in strips]
+        desired_tabs = sum(desired_widths)
+        minimum_tabs = sum(minimum_widths)
         appearance_gap = self._appearance_controls.layout().spacing()
         selectors = sum(combo.sizeHint().expandedTo(combo.minimumSize()).width()
                         for combo in (self.visual_style_combo, self.theme_combo)) + appearance_gap
@@ -1872,9 +1969,18 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             button.set_compact(compact_pages, show_selected=False)
 
         used = gaps + sum(button.width() for button in buttons) + (title_width if show_title else 0)
-        strip_width = min(desired_tabs, max(0, budget - used))
-        strip.fit_width(strip_width)
-        self._navigation_area.setFixedWidth(used + strip_width)
+        self._page_buttons_width = used
+        # Keep each group's + and overflow button reachable. Share spare
+        # room between groups in proportion to their remaining tab widths.
+        free = max(0, budget - used - minimum_tabs)
+        unmet = max(0, desired_tabs - minimum_tabs)
+        for strip, preferred, minimum in zip(strips, desired_widths, minimum_widths):
+            extra = preferred - minimum
+            share = min(extra, free * extra // unmet) if unmet else 0
+            strip.fit_width(minimum + share)
+            free -= share
+            unmet -= extra
+        self._size_navigation_area()
         direction = QtWidgets.QBoxLayout.TopToBottom if stacked else QtWidgets.QBoxLayout.LeftToRight
         self._navigation_row.setDirection(direction)
         self.appearance_toolbar.setFixedHeight(80 if stacked else 46)

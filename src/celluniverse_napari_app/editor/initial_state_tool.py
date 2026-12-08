@@ -6898,6 +6898,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._sync_idle_resources()
         self._refresh_recent_tiff_panel()
         self._bind_display_change_signal()
+        if sys.platform == "darwin" and self.napari_viewer is not None:
+            QtCore.QTimer.singleShot(0, self._restore_tab_canvas)
         self._schedule_display_refresh()
         QtCore.QTimer.singleShot(0, self._position_control_panel_toggle)
         QtCore.QTimer.singleShot(0, self._install_voxel_display_native_glass)
@@ -6910,6 +6912,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(0, self._offer_initializer_recovery)
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
+        if self._sequence_playback_active:
+            self._stop_sequence_playback()
         for reveal in (self._controls_reveal, self._voxel_reveal):
             if reveal.running:
                 reveal.finish()
@@ -8919,6 +8923,23 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _trace_refresh(self, message: str) -> None:
         if self._canvas_probe_enabled() or self._canvas_diagnostics_enabled():
             print(f"[refresh-trace] {message}", file=sys.stderr, flush=True)
+
+    def _restore_tab_canvas(self):
+        if self._canvas_refresh_closed or not self.isVisible():
+            return
+        canvas = self._live_napari_canvas()
+        if not isinstance(canvas, QtWidgets.QOpenGLWidget) or not canvas.isVisible():
+            return
+        size = canvas.size()
+        if size.width() <= 1 or size.height() <= 1:
+            return
+        # A normal update can leave the previous backing surface on screen.
+        # A real child resize lets Qt rebuild the framebuffer in its own
+        # context, just as dragging the Studio window does.
+        canvas.resize(size.width() - 1, size.height())
+        canvas.resize(size)
+        canvas.update()
+        self.window().update()
 
     def _schedule_display_refresh(self) -> None:
         """Resume the live canvas after display or window exposure changes."""

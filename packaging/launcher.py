@@ -321,6 +321,63 @@ def _cleanup_gui_self_test(app, existing_widgets, owns_app: bool) -> dict:
     return cleanup
 
 
+def _check_monitor_navigation(directory: Path) -> None:
+    from unittest.mock import patch
+    from PyQt5 import QtCore, QtWidgets
+    from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
+    from celluniverse_napari_app.diagnostics.algorithm_monitor import AlgorithmMonitor
+
+    # Both the shell and each real Monitor construct their own QSettings.
+    # Keep the production constructor path while isolating this diagnostic.
+    class ProbeSettings(QtCore.QSettings):
+        def __init__(self, *args, **kwargs):
+            if args[:2] == ("CellGenesisStudio", "CellGenesisStudio"):
+                super().__init__(str(directory / "monitor.ini"), self.IniFormat)
+            else:
+                super().__init__(*args, **kwargs)
+
+    app = QtWidgets.QApplication.instance()
+    # A Python exception in a Qt paint callback goes to sys.excepthook
+    # instead of propagating through click(), processEvents() or grab().
+    callback_errors = []
+    def callback_failed(kind, error, traceback):
+        callback_errors.append(f"{kind.__name__}: {error}")
+
+    with patch.object(QtCore, "QSettings", ProbeSettings), patch.object(sys, "excepthook", callback_failed):
+        window = CellUniverseLocalApp()
+        try:
+            window.show()
+            app.processEvents()
+            window.nav_buttons["monitor"].click()
+            app.processEvents()
+            tabs = window.pages.currentWidget()
+            first = tabs.currentWidget()
+            if not isinstance(first, AlgorithmMonitor) or tabs.count() != 1:
+                raise RuntimeError("First Monitor navigation did not open one algorithm page")
+            monitor_button = window.nav_buttons["monitor"]
+            window.resize(640, 720)
+            app.processEvents()
+            if not monitor_button._compact or not monitor_button._group_chip or monitor_button.grab().isNull():
+                raise RuntimeError("Compact Monitor group button did not paint")
+            window.monitor_strip.add_button.click()
+            app.processEvents()
+            if tabs.count() != 2 or tabs.currentWidget() is first:
+                raise RuntimeError("New Monitor tab did not open independently")
+            close = window.monitor_strip.tabs.tabButton(1, QtWidgets.QTabBar.RightSide)
+            close.click()
+            window.nav_buttons["home"].click()
+            window.nav_buttons["monitor"].click()
+            app.processEvents()
+            if tabs.count() != 1 or tabs.currentWidget() is not first or window.pages.currentWidget() is not tabs:
+                raise RuntimeError("Monitor navigation did not return to the original tab")
+        finally:
+            window.close()
+            window.deleteLater()
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    if callback_errors:
+        raise RuntimeError("Monitor navigation callback failed: " + "; ".join(callback_errors))
+
+
 def _gui_self_test(output_parent: Path) -> dict:
     """Finite, synthetic Qt and napari check; no user data or editor is opened.
 
@@ -549,6 +606,7 @@ def _gui_self_test(output_parent: Path) -> dict:
             recovery_before = os.environ.get("CELL_GENESIS_RECOVERY_DIR")
             os.environ["CELL_GENESIS_RECOVERY_DIR"] = str(Path(temporary) / "recovery")
             try:
+                _check_monitor_navigation(Path(temporary))
                 lineage_page = LineageCreatorPage(settings=QtCore.QSettings(str(Path(temporary) / "settings.ini"),
                     QtCore.QSettings.IniFormat), workspace_id="packaged_probe")
                 widgets.append(lineage_page)
@@ -588,6 +646,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "popup_contrast": popup_contrast,
                 "startup_artwork": "Legacy startup artwork painted. On macOS the handwriting and scan paths and floating glass entry points are checked.",
                 "automatic_lineage": "Synthetic candidate preserved inputs, founder identity and labels; controls painted",
+                "monitor_navigation": "Opened from navigation, added and closed a tab, returned to the first Monitor",
                 "lineage_creator": "Independent page imported and painted; recovery workspace isolated",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
                 "csv_labels": "Unicode codec and QSaveFile roundtrip passed",

@@ -445,16 +445,7 @@ private struct LayeredHome: View {
     private func plateStack(layout: HomeCardLayout, side: CGFloat) -> some View {
         let active = input.hovered ?? input.keyboard
         let accent = active.map { input.pages[$0].color } ?? .clear
-        let outer = layout.plate(0)
         return ZStack(alignment: .topLeading) {
-            // All pages share one clear optical body. Each inner curve below
-            // has its own native glass rim without brightening the interior.
-            Color.clear.glassEffect(.clear, in: HomePlateShape())
-                .clipShape(HomePlateShape())
-                .frame(width: outer.width, height: outer.height)
-                .offset(x: outer.minX-layout.board.minX, y: outer.minY-layout.board.minY)
-                .animation(input.slide.animation(delay: 0, span: 1), value: input.slide)
-
             // Remove occluded areas from this alpha mask only. The eraser
             // never participates in compositing the live backdrop.
             RadialGradient(colors: [accent.opacity(0.29), accent.opacity(0.12)],
@@ -473,9 +464,15 @@ private struct LayeredHome: View {
                 .accessibilityHidden(true)
 
             plates(layout) { i, rect in
-                HomePlate(page: input.pages[i], boardSize: side, width: rect.width, height: rect.height,
-                          pressed: i == input.pressed && i == input.hovered, focused: i == input.keyboard,
-                          activate: { input.open(i) })
+                ZStack {
+                    if i == 0 {
+                        Color.clear.glassEffect(.clear, in: HomePlateShape())
+                            .clipShape(HomePlateShape())
+                    }
+                    HomePlate(page: input.pages[i], boardSize: side, width: rect.width, height: rect.height,
+                              pressed: i == input.pressed && i == input.hovered, focused: i == input.keyboard,
+                              activate: { input.open(i) })
+                }
             }
         }
         .frame(width: layout.board.width, height: layout.board.height, alignment: .topLeading)

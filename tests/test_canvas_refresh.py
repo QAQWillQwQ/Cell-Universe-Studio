@@ -1,4 +1,5 @@
 import os
+from unittest.mock import Mock
 from types import SimpleNamespace
 import unittest
 
@@ -59,6 +60,26 @@ class CanvasRefreshTests(unittest.TestCase):
         if not sip.isdeleted(self.native):
             self.native.close()
             self.native.deleteLater()
+
+    def test_reexposing_tab_invalidates_only_visible_canvas_and_restores_size(self):
+        from PyQt5 import QtCore
+        canvas = Mock(spec=QtWidgets.QOpenGLWidget)
+        size = QtCore.QSize(1200, 800)
+        canvas.size.return_value = size
+        editor = Mock()
+        editor._canvas_refresh_closed = False
+        editor._live_napari_canvas.return_value = canvas
+        restore = _editor_runtime.InitialStateBuilder._restore_tab_canvas
+        editor.isVisible.return_value = False
+        restore(editor)
+        canvas.resize.assert_not_called()
+        editor.isVisible.return_value = True
+        canvas.isVisible.return_value = True
+        restore(editor)
+        self.assertEqual([call.args for call in canvas.resize.call_args_list],
+                         [(1199, 800), (size,)])
+        canvas.update.assert_called_once()
+        editor.window().resize.assert_not_called()
 
     def test_real_napari_wrapper_resolves_and_schedules_real_scene(self):
         self.assertFalse(hasattr(self.wrapper, "update"))

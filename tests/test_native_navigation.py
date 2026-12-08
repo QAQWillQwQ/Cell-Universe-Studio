@@ -2,6 +2,8 @@
 import os
 from unittest.mock import patch
 
+import pytest
+
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
@@ -118,13 +120,12 @@ def test_active_dataset_tab_keeps_contrast_on_a_transparent_toolbar():
     strip.close()
 
 
-def test_initializer_chip_keeps_page_icon_and_accent_in_every_group_state():
+@pytest.mark.parametrize('page_key,label', [('initializer', 'Cell Initializer'), ('monitor', 'Algorithm Monitor')])
+def test_group_chip_keeps_page_icon_and_accent_in_every_group_state(page_key, label):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    button = GlassNavButton('Cell Initializer', page_key='initializer')
+    button = GlassNavButton(label, page_key=page_key)
     button.setFixedHeight(30)
-    symbol, color = PAGE_APPEARANCE['initializer']
-    assert (symbol, color) == ('circle.hexagongrid.fill', '#38d6be')
-    accent = QtGui.QColor(color)
+    accent = QtGui.QColor(PAGE_APPEARANCE[page_key][1])
     def painted_symbol(image, left):
         return {(x, y) for x in range(16) for y in range(16)
                 if image.pixelColor(QtCore.QPoint(left + x, 7 + y) * image.devicePixelRatio()) == accent}
@@ -141,4 +142,19 @@ def test_initializer_chip_keeps_page_icon_and_accent_in_every_group_state():
             assert painted_symbol(image, 8) == original
             rule = image.pixelColor(QtCore.QPoint(button.width() // 2, button.height() - 1) * scale)
             assert (rule == accent) == expanded
+    button.close()
+
+
+def test_group_releases_paint_device_when_icon_drawing_raises():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    button = GlassNavButton("Algorithm Monitor", page_key="monitor")
+    button.set_group_chip(True, True)
+    image = QtGui.QImage(button.size(), QtGui.QImage.Format_ARGB32)
+    # Hold the painter as a traceback would, so cleanup cannot rely on GC.
+    painter = QtGui.QPainter(image)
+    with patch.object(QtGui, "QPainter", return_value=painter, Antialiasing=QtGui.QPainter.Antialiasing):
+        with patch.object(button, "_paint_icon", side_effect=ValueError("icon paint failed")):
+            with pytest.raises(ValueError, match="icon paint failed"):
+                button.paintEvent(None)
+    assert not painter.isActive()
     button.close()

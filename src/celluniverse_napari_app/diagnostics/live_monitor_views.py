@@ -931,7 +931,9 @@ class LiveMonitorViews(QtCore.QObject):
             return
         studio = self.sync_widget.window()
         if hasattr(studio, "open_page"):
-            studio.open_page("monitor")
+            tabs = studio.open_page("monitor")
+            if isinstance(tabs, QtWidgets.QTabWidget):
+                tabs.setCurrentWidget(self.parent())
         if studio.isMinimized():
             studio.setWindowState(studio.windowState() & ~QtCore.Qt.WindowMinimized)
         studio.show()

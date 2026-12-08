@@ -11,6 +11,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..runtime.file_dialog_history import choose_directory, choose_open_file
 from ..tracking.cell_identity import node_id, parent_id
+from ..ui.sync_review_chrome import ReviewGlassButton
 from ..ui.value_controls import LiquidDisplayToggle
 
 
@@ -33,15 +34,17 @@ class MonitorSwitch(LiquidDisplayToggle):
         self.setAccessibleName('Review alerts')
 
 
-class BusyRunButton(QtWidgets.QPushButton):
+class BusyRunButton(ReviewGlassButton):
     def __init__(self, text='Run', parent=None):
-        super().__init__(text, parent)
-        self._angle = 0; self._busy = False
+        super().__init__(text, "play.fill", parent, accent="#52ef93")
+        self.setProperty("starLink", True)
+        self._clock = QtCore.QElapsedTimer()
+        self._busy = False
         self.setMinimumWidth(0)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         self.setIcon(_action_icon(self, QtWidgets.QStyle.SP_MediaPlay))
         self.setToolTip('Run the complete algorithm')
-        self._spinner_timer = QtCore.QTimer(self); self._spinner_timer.setInterval(65)
+        self._spinner_timer = QtCore.QTimer(self); self._spinner_timer.setInterval(32)
         self._spinner_timer.timeout.connect(self._advance)
 
     def set_busy(self, busy):
@@ -50,17 +53,47 @@ class BusyRunButton(QtWidgets.QPushButton):
         self._busy = bool(busy)
         self.setText('Running' if busy else 'Run')
         if busy:
-            self._spinner_timer.start(); self._advance()
+            self._clock.start()
+            if self.isVisible():
+                self._spinner_timer.start()
+            self._advance()
         else:
             self._spinner_timer.stop(); self.setIcon(_action_icon(self, QtWidgets.QStyle.SP_MediaPlay))
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._busy:
+            self._spinner_timer.start()
+
+    def hideEvent(self, event):
+        self._spinner_timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        if self._busy:
+            self._material.hide()
+            QtWidgets.QPushButton.paintEvent(self, event)
+        else:
+            super().paintEvent(event)
+
     def _advance(self):
-        self._angle = (self._angle + 28) % 360
-        pix = QtGui.QPixmap(20, 20); pix.fill(QtCore.Qt.transparent)
-        painter = QtGui.QPainter(pix); painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        pen = QtGui.QPen(QtGui.QColor('#82eadf'), 2.4); pen.setCapStyle(QtCore.Qt.RoundCap); painter.setPen(pen)
-        painter.drawArc(QtCore.QRectF(3, 3, 14, 14), -self._angle * 16, 250 * 16); painter.end()
-        icon = QtGui.QIcon(pix); icon.addPixmap(pix, QtGui.QIcon.Disabled)
+        phase = (self._clock.elapsed() % 500) / 500
+        drop = 1 - abs(2 * phase - 1)
+        pix = QtGui.QPixmap(24, 24)
+        pix.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(pix)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor(78, 235, 133, 100))
+        painter.drawEllipse(QtCore.QPointF(12, 21), 5 + drop, 1.2)
+        painter.translate(12, 7 + 7 * drop)
+        painter.scale(1, 1 - .1 * drop)
+        painter.rotate(90 * phase)
+        painter.setBrush(QtGui.QColor("#52ef93"))
+        painter.drawRoundedRect(QtCore.QRectF(-5, -5, 10, 10), 1 + drop, 1 + drop)
+        painter.end()
+        icon = QtGui.QIcon(pix)
+        icon.addPixmap(pix, QtGui.QIcon.Disabled)
         self.setIcon(icon)
 
 
