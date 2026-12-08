@@ -9,9 +9,13 @@ changing any camera operation or modifying the original mouse event.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from weakref import ref
 
 import numpy as np
-from qtpy import QtCore, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
+from vispy.app.canvas import MouseEvent
+from vispy.scene.events import SceneMouseEvent
+from vispy.util.event import Event
 from vispy.util import keys
 
 
@@ -25,12 +29,15 @@ class _AnchoredMouseEvent:
 
 
 class CameraGestureGuard(QtCore.QObject):
-    def __init__(self, camera, native):
+    def __init__(self, canvas):
         # Vispy keeps our bound method after the Qt canvas is destroyed. The
         # guard must stay a live QObject until it can disconnect those Python
         # callbacks, rather than becoming a deleted child of that canvas.
         app = QtWidgets.QApplication.instance()
         super().__init__(app)
+        self.canvas = canvas
+        camera = canvas.camera._3D_camera
+        native = canvas.native
         self.camera = camera
         self.native = native
         self._window = native.window()
@@ -54,6 +61,12 @@ class CameraGestureGuard(QtCore.QObject):
         if view is not None:
             for name in names:
                 getattr(view.events, name).connect(camera.viewbox_mouse_event)
+        scene = canvas._scene_canvas
+        # Let Napari and tools handle modified/claimed input first. Vispy stores
+        # bound callback references as (weakref, method name) in these emitters.
+        before_pick = [(ref(scene), '_process_mouse_event')]
+        for emitter in (scene.events.mouse_wheel, scene.events.touch):
+            emitter.connect(self.canvas_zoom, position='last', before=before_pick)
         if app is not None:
             app.installEventFilter(self)
         native.destroyed.connect(self.close)
@@ -70,6 +83,10 @@ class CameraGestureGuard(QtCore.QObject):
         if self._dims_event is not None:
             self._dims_event.disconnect(self.reset)
             self._dims_event = None
+        scene = self.canvas._scene_canvas
+        for emitter in (scene.events.mouse_wheel, scene.events.touch):
+            emitter.disconnect(self.canvas_zoom)
+        self.canvas = None
         views = [self._view, getattr(self.camera, '_viewbox', None)]
         for index, view in enumerate(views):
             if view is None or any(view is previous for previous in views[:index]):
@@ -100,6 +117,40 @@ class CameraGestureGuard(QtCore.QObject):
         if keys.SHIFT in modifiers:
             return 'pan' if 1 in buttons else 'fov' if 2 in buttons else None
         return None
+
+    def canvas_zoom(self, event):
+        """Route unclaimed zoom within one 3D viewport without picking a visual."""
+        if (self._closed or event.handled or event.type not in ('gesture_zoom', 'mouse_wheel')
+                or self.canvas.viewer.grid.enabled):
+            return
+        view = self.canvas.view
+        camera = self.camera
+        if view.camera is not camera or not camera.interactive or not camera.mouse_zoom:
+            return
+        x, y = event.pos
+        if not (0 <= x < self.native.width() and 0 <= y < self.native.height()):
+            return
+        if event.type == 'mouse_wheel':
+            if event.modifiers:
+                return
+            routed = event
+            if isinstance(event.native, QtGui.QWheelEvent):
+                # A high-resolution touchpad can send pixels without wheel ticks.
+                dy = event.native.angleDelta().y() or event.native.pixelDelta().y()
+                routed = MouseEvent('mouse_wheel', pos=event.pos, delta=(0, dy / 120.))
+            if not routed.delta[1]:
+                return
+        else:
+            delta = event.scale
+            if not np.isfinite(delta) or delta <= -1:
+                event.handled = True
+                return
+            # Qt supplies a fractional magnification. Vispy multiplies the
+            # camera distance by (1 - scale); convert to reciprocal magnification.
+            routed = Event(type='gesture_zoom', pos=event.pos, scale=delta / (1 + delta))
+        getattr(view.events, event.type)(SceneMouseEvent(routed, view))
+        # NapariSceneCanvas skips handled events; do not apply this step twice.
+        event.handled = True
 
     def mouse_event(self, event):
         if self._closed:
@@ -164,7 +215,7 @@ def install_camera_gesture_guard(canvas):
     """Install once for a Napari canvas; 2D cameras keep their usual behavior."""
     guard = getattr(canvas.native, '_studio_camera_gesture_guard', None)
     if guard is None or guard._closed:
-        guard = CameraGestureGuard(canvas.camera._3D_camera, canvas.native)
+        guard = CameraGestureGuard(canvas)
         guard._dims_event = canvas.camera._dims.events.ndisplay
         guard._dims_event.connect(guard.reset)
         canvas.native._studio_camera_gesture_guard = guard

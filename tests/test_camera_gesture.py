@@ -13,10 +13,10 @@ import numpy as np
 import pytest
 from celluniverse_napari_app.editor import initial_state_tool  # Redirect test Napari caches before its import.
 from napari._vispy.camera import VispyCamera
+from napari._vispy.canvas import NapariSceneCanvas
 from napari.components import Camera, Dims
 from qtpy import QtCore, QtGui, QtWidgets
 from PyQt5 import sip
-from vispy import scene
 from vispy.app.canvas import MouseEvent
 from vispy.scene.events import SceneMouseEvent
 from vispy.util import keys
@@ -27,13 +27,14 @@ from celluniverse_napari_app.ui.camera_gesture import install_camera_gesture_gua
 @pytest.fixture
 def rendered():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    canvas = scene.SceneCanvas(size=(800, 600), show=False, dpi=96)
+    canvas = NapariSceneCanvas(size=(800, 600), show=False, dpi=96)
     view = canvas.central_widget.add_view()
     dims = Dims(ndim=3, ndisplay=3)
     adapter = VispyCamera(view, Camera(), dims)
     adapter._on_ndisplay_change()
     adapter.perspective = 45.
-    facade = SimpleNamespace(native=canvas.native, camera=adapter)
+    facade = SimpleNamespace(native=canvas.native, camera=adapter, view=view, _scene_canvas=canvas,
+                             viewer=SimpleNamespace(grid=SimpleNamespace(enabled=False)))
     guard = install_camera_gesture_guard(facade)
     yield SimpleNamespace(app=app, canvas=canvas, view=view, dims=dims,
                           adapter=adapter, camera=adapter._3D_camera,
@@ -163,6 +164,54 @@ def test_native_canvas_destruction_disconnects_guard_from_live_app(rendered):
     guard.mouse_event(event(rendered, 'mouse_move'))
     guard.close()
     outside.deleteLater()
+
+
+@pytest.mark.parametrize('kind', ['pinch', 'pixel_wheel', 'wheel'])
+def test_qt_zoom_reaches_camera_on_empty_canvas_once_in_both_directions(rendered, kind):
+    native = rendered.canvas.native
+    point = QtCore.QPointF(20, 20)
+    screen = QtCore.QPointF(native.mapToGlobal(point.toPoint()))
+    # Pixel-only input used to be lost even when the pointer hit the ViewBox.
+    rendered.canvas.visual_at = Mock(return_value=rendered.view if kind == 'pixel_wheel' else None)
+
+    def zoom(direction):
+        if kind == 'pinch':
+            return QtGui.QNativeGestureEvent(QtCore.Qt.ZoomNativeGesture, point, point, screen,
+                                             .25 if direction == 1 else -.2, 0, 0)
+        delta = QtCore.QPoint(0, direction * 120)
+        zero = QtCore.QPoint()
+        return QtGui.QWheelEvent(point, screen, delta if kind == 'pixel_wheel' else zero,
+                                 zero if kind == 'pixel_wheel' else delta, QtCore.Qt.NoButton,
+                                 QtCore.Qt.NoModifier, QtCore.Qt.ScrollUpdate, False)
+
+    initial = rendered.camera.scale_factor
+    # Reproduce the old behavior through the installed backend's Qt entry point.
+    emitter = rendered.canvas.events.touch if kind == 'pinch' else rendered.canvas.events.mouse_wheel
+    with emitter.blocker(rendered.guard.canvas_zoom):
+        rendered.app.sendEvent(native, zoom(1))
+    assert rendered.camera.scale_factor == initial
+    rendered.canvas.visual_at.assert_called()
+    rendered.canvas.visual_at.reset_mock()
+    rendered.app.sendEvent(native, zoom(1))
+    assert rendered.camera.scale_factor == pytest.approx(initial / (1.25 if kind == 'pinch' else 1.1))
+    rendered.app.sendEvent(native, zoom(-1))
+    assert rendered.camera.scale_factor == pytest.approx(initial)
+    rendered.canvas.visual_at.assert_not_called()
+
+
+@pytest.mark.parametrize('bypass', ['claimed', 'shortcut', 'grid', '2d', 'zoom_locked', 'outside'])
+def test_zoom_routing_respects_camera_and_event_ownership(rendered, bypass):
+    wheel = MouseEvent('mouse_wheel', pos=(-1, 0) if bypass == 'outside' else (20, 20),
+                       delta=(0, 1), modifiers=(keys.SHIFT,) if bypass == 'shortcut' else ())
+    wheel.handled = bypass == 'claimed'
+    rendered.facade.viewer.grid.enabled = bypass == 'grid'
+    if bypass == '2d':
+        rendered.dims.ndisplay = 2
+    rendered.camera.mouse_zoom = bypass != 'zoom_locked'
+    initial = rendered.camera.scale_factor
+    rendered.guard.canvas_zoom(wheel)
+    assert rendered.camera.scale_factor == initial
+    assert wheel.handled == (bypass == 'claimed')
 
 
 def test_unrelated_app_events_never_query_native_window(rendered):

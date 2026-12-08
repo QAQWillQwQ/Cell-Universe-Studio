@@ -14,10 +14,78 @@ from celluniverse_napari_app.editor.initial_state_tool import TiffSequenceStore
 from celluniverse_napari_app.editor.synced_review import SynchronizedReviewWindow
 
 
+def test_hidden_native_layer_settings_are_built_on_demand():
+    from napari.components import ViewerModel
+    from napari._qt.layer_controls.qt_layer_controls_container import QtLayerControlsContainer
+    from celluniverse_napari_app.editor.synced_review import _ReviewLayerControls
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    viewer = ViewerModel()
+    controls = QtLayerControlsContainer(viewer)
+    lazy = _ReviewLayerControls(controls)
+    first = viewer.add_image(np.zeros((4, 4)))
+    second = viewer.add_points([[1, 2]])
+    unused = viewer.add_points([[3, 3]])
+    viewer.layers.remove(unused)
+    viewer.layers.selection.active = second
+    assert not controls.widgets
+    controls.show()
+    app.processEvents()
+    assert set(controls.widgets) == {second}
+    assert controls.currentWidget() is controls.widgets[second]
+    controls.hide()
+    viewer.layers.selection.active = first
+    assert first not in controls.widgets
+    controls.show()
+    app.processEvents()
+    assert controls.currentWidget() is controls.widgets[first]
+    viewer.layers.remove(first)
+    assert first not in controls.widgets
+    viewer.layers.selection.active = None
+    assert controls.currentWidget() is controls.empty_widget
+    controls.close()
+    assert lazy.parent() is controls
+
+
 class SyncLoadingTests(unittest.TestCase):
     setUpClass = classmethod(fixtures.SyncedWorkspaceParityTests.setUpClass.__func__)
     setUp = fixtures.SyncedWorkspaceParityTests.setUp
     tearDown = fixtures.SyncedWorkspaceParityTests.tearDown
+
+    def test_tree_pick_reuses_displayed_frame_pair(self):
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        self.window.show_lineage_record(1, 0)
+        with patch.object(self.window, 'show_range', wraps=self.window.show_range) as seek:
+            self.window.show_lineage_record(1, 0)
+            seek.assert_not_called()
+            self.assertEqual(self.window.selected_objects(), [(1, 0)])
+            self.window.show_lineage_record(3, 0)
+            seek.assert_called_once()
+            self.assertEqual(self.window.selected_objects(), [(3, 0)])
+
+    def test_visible_review_drops_superseded_tree_frames_before_publication(self):
+        self.window = SynchronizedReviewWindow(self.owner, 2, progress=lambda _: None)
+        self.window.show()
+        with patch.object(self.window.panes[0], 'set_volume',
+                          wraps=self.window.panes[0].set_volume) as left, patch.object(
+                self.window.panes[1], 'set_volume', wraps=self.window.panes[1].set_volume) as right:
+            self.window.show_lineage_record(1, 0)
+            self.window.show_lineage_record(3, 0)
+            left.assert_not_called()
+            right.assert_not_called()
+            for _ in range(30):
+                QtTest.QTest.qWait(10)
+                if right.called:
+                    break
+            left.assert_called_once()
+            right.assert_called_once()
+            self.assertEqual([p._image_frame_index for p in self.window.panes], [3, 4])
+            self.assertEqual(self.window.selected_objects(), [(3, 0)])
+            self.assertTrue(self.window.panes[0]._selection_layer.visible)
+            cell = self.window.review_cells[3][0]
+            center = np.asarray((cell.z, cell.y, cell.x)) * self.owner._layer_scale()
+            for pane in self.window.panes:
+                np.testing.assert_allclose(pane.viewer.camera.center, center)
 
     def test_startup_reports_each_view_and_reuses_existing_window(self):
         from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
@@ -38,8 +106,7 @@ class SyncLoadingTests(unittest.TestCase):
         self.window.show_lineage_event((0, 0), [(3, 0)])
         self.assertEqual([p.frame_index for p in self.window.panes], [0, 3])
         self.assertEqual(self.window.selected_objects(), [(0, 0), (3, 0)])
-        self.assertIn('Recorded link:', self.window.status.text())
-        self.assertNotIn('Recorded division:', self.window.status.text())
+        self.assertEqual('Recorded continuation', self.window.status.text())
         self.window.show_range(1)
         self.assertEqual([p.frame_index for p in self.window.panes], [1, 2])
 

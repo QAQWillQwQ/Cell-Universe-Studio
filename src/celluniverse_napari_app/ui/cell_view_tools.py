@@ -125,33 +125,38 @@ class CellViewTools(QtCore.QObject):
                 self._shortcut_filter_installed = True
         if self.viewer is None:
             return
-        from ..tracking.cell_identity import CellIdentityIndex
         from .cell_numbers import CellNumberOverlay
         from .cell_history import CellHistoryOverlay
-        from ..annotations.prediction_audit import audit_reasons
-        state = self.provider()
-        source_key = state.get("source_key")
-        identity_owner = state.get("identity_owner", self)
-        registry = getattr(identity_owner, "_cell_identity_registry", None)
-        if registry is None:
-            registry = identity_owner._cell_identity_registry = {}
-        frames = state.get("frames", {})
-        frame = state.get("current_frame", 0)
-        cells = frames.get(frame, ())
-        scale = state.get("scale", (1.0, 1.0, 1.0))
-        color_for_cell = state.get("color_for_cell")
         if self.numbers is None:
             self.numbers = CellNumberOverlay(self.viewer)
-        # Keep identity numbering stable, but never cover an audit X with text.
-        number_cells = [cell for cell in cells if not audit_reasons(cell)]
-        colors = [color_for_cell(cell) for cell in number_cells] if color_for_cell else None
-        self.identity = CellIdentityIndex.from_frames(frames,
-            previous=registry.get(source_key))
-        registry[source_key] = self.identity
-        identity_owner._cell_identity_index = self.identity
-        self.numbers.refresh(number_cells, identity=self.identity,
-            frame_index=frame, scale=scale, center_size=state.get("center_size", 10),
-            visible=self.numbers_button.isChecked() and state.get("centers_visible", True), colors=colors)
+        show_numbers = self.numbers_button.isChecked()
+        if not show_numbers:
+            self.numbers.hide()
+        if not (show_numbers or self.mode):
+            if self.history is not None and self.history.mode:
+                self.history.set_mode(0)
+            return
+        state = self.provider()
+        frames = state.get("frames", {})
+        frame = state.get("current_frame", 0)
+        scale = state.get("scale", (1.0, 1.0, 1.0))
+        color_for_cell = state.get("color_for_cell")
+        if show_numbers:
+            from ..tracking.cell_identity import CellIdentityIndex
+            from ..annotations.prediction_audit import audit_reasons
+            source_key = state.get("source_key")
+            identity_owner = state.get("identity_owner", self)
+            registry = getattr(identity_owner, "_cell_identity_registry", None)
+            if registry is None:
+                registry = identity_owner._cell_identity_registry = {}
+            # Keep identity numbering stable, but never cover an audit X with text.
+            number_cells = [cell for cell in frames.get(frame, ()) if not audit_reasons(cell)]
+            colors = [color_for_cell(cell) for cell in number_cells] if color_for_cell else None
+            self.identity = CellIdentityIndex.from_frames(frames, previous=registry.get(source_key))
+            registry[source_key] = self.identity
+            identity_owner._cell_identity_index = self.identity
+            self.numbers.refresh(number_cells, identity=self.identity, frame_index=frame, scale=scale,
+                center_size=state.get("center_size", 10), visible=state.get("centers_visible", True), colors=colors)
         if self.history is None and self.mode:
             canvas = self.viewer.window.qt_viewer.canvas
             self.history = CellHistoryOverlay(self.viewer, canvas)

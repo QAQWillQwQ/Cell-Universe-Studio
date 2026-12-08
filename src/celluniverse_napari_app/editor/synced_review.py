@@ -14,6 +14,7 @@ from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 from ..runtime.performance_diagnostics import trace_operation, timed_stage, count_event, measure_stage
 
@@ -887,6 +888,39 @@ class _LoadSignals(QtCore.QObject):
     finished = QtCore.Signal(int, int, object, str)
 
 
+class _ReviewLayerControls(QtCore.QObject):
+    """Build Napari's native settings for a layer when its controls are visible."""
+
+    def __init__(self, controls):
+        super().__init__(controls)
+        self.controls = controls
+        layers = controls.viewer.layers
+        # The embedded window constructs the native dock before any layers.
+        # Studio has its own visible controls; most users never open this dock.
+        layers.events.inserted.disconnect(controls._add)
+        layers.events.removed.disconnect(controls._remove)
+        layers.selection.events.active.disconnect(controls._display)
+        layers.events.removed.connect(self._remove)
+        layers.selection.events.active.connect(self._display)
+        controls.installEventFilter(self)
+
+    def _display(self, event):
+        controls = self.controls
+        if controls.isVisible():
+            if event.value is not None and event.value not in controls.widgets:
+                controls._add(event)
+            controls._display(event)
+
+    def _remove(self, event):
+        if event.value in self.controls.widgets:
+            self.controls._remove(event)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QtCore.QEvent.Show:
+            self._display(SimpleNamespace(value=self.controls.viewer.layers.selection.active))
+        return False
+
+
 class EditorReviewPane(QtWidgets.QWidget):
     """A synchronized pane containing the real, complete initializer editor."""
     cellPicked = QtCore.Signal(int, int)
@@ -943,6 +977,9 @@ class EditorReviewPane(QtWidgets.QWidget):
             self.editor._embed_napari_window()
         self.editor._install_napari_rotation_canvas_filter()
         self.viewer_widget = self.editor._napari_qt_viewer_widget()
+        controls = getattr(self.viewer_widget, "_controls", None)
+        if controls is not None:
+            self._native_layer_controls = _ReviewLayerControls(controls)
         self.viewer_widget.dims.hide()
         # Existing line-width notifications use this adapter; the visible
         # control remains the initializer's original measured slider.
@@ -1306,6 +1343,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             raise ValueError("Open a TIFF sequence before starting synchronized review.")
         self._index_paths(editor.volume_paths)
         self._generation = 0
+        self._lineage_focus_generation = None
         self._closed = False
         self._review_color_palette = None
         self._shared_refresh_timer = QtCore.QTimer(self)
@@ -1537,7 +1575,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._diagnostic_timer.setInterval(2000)
         self._diagnostic_timer.timeout.connect(self._log_performance_state)
         self._diagnostic_timer.start()
-        self.show_range(self.timeline.value())
+        self.show_range(self.timeline.value(), defer_cached=progress is not None)
         from ..ui.window_dock import WindowDock
         self._window_dock = None if embedded else WindowDock(self, "Synchronized Views", "rectangle.split.2x1")
         self.apply_algorithm_access()
@@ -2017,13 +2055,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.play_button.set_playback_state('play')
         self.annotation_mode.setChecked(True)
         start = min(self.sequence_indices.index(frame), max(0, len(self.sequence_indices) - self.pane_count))
-        self.show_range(start)
+        self._show_lineage_range(start, self.sequence_indices[start:start + self.pane_count])
         if not any(p.frame_index == frame for p in self.panes):
             raise ValueError('Finish pending edits before navigating to this record.')
         self.annotation_selection = [(frame, index)]
         self.refresh_selection()
         cell = cells[index]
         center = tuple(np.asarray((cell.z, cell.y, cell.x)) * np.asarray(self.editor._layer_scale()))
+        self._lineage_focus_generation = self._generation
         for pane in self.panes:
             pane.viewer.camera.center = center
         record_event('review_record_navigation', frame=frame, index=index, identity=cell.source_node_id)
@@ -2040,7 +2079,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._playback_timer.stop()
         self.play_button.set_playback_state("play")
         self.annotation_mode.setChecked(True)
-        self.show_range(self.sequence_indices.index(frames[0]), frame_indices=frames)
+        self._show_lineage_range(self.sequence_indices.index(frames[0]), frames)
         if [pane.frame_index for pane in self.panes] != frames:
             raise ValueError("Finish pending edits before navigating to this division.")
         self.annotation_selection = [mother, *daughters]
@@ -2048,11 +2087,25 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         cells = [self.review_cells[frame][index] for frame, index in self.annotation_selection]
         scale = np.asarray(self.editor._layer_scale())
         center = np.mean([[cell.z, cell.y, cell.x] for cell in cells], axis=0) * scale
+        self._lineage_focus_generation = self._generation
         for pane in self.panes:
             pane.viewer.camera.center = tuple(center)
         self.status.setText("Recorded continuation" if len(daughters) == 1 else "Recorded division")
 
-    def show_range(self, start: int, *, frame_indices=None, prepared=None, finished=None) -> None:
+    def _show_lineage_range(self, start, frames):
+        # Selecting another record in a displayed pair only changes selection.
+        # An outstanding seek or partially displayed range must still be resolved.
+        if (not self._seek_timer.isActive() and self.timeline.value() == start
+                and len(frames) == len(self.panes)
+                and all(pane.frame_index == frame and pane._image_frame_index == frame
+                        and pane.image is not None and pane.image.visible
+                        for pane, frame in zip(self.panes, frames))):
+            self.clear_selection(refresh=False)
+        else:
+            self.show_range(start, frame_indices=frames, defer_cached=self.isVisible())
+
+    def show_range(self, start: int, *, frame_indices=None, prepared=None, finished=None,
+                   defer_cached=False) -> None:
         if self._closed or not self._editor_matches():
             if finished:
                 finished("The dataset changed before the new TIFFs could be displayed.")
@@ -2111,10 +2164,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 if cached is None:
                     cached = self.store.peek(index)
                 pane.prepare_frame(index, f"Frame {self._frame_numbers_by_index[index]} · Loading…",
-                                   ready=cached is not None and finished is None)
+                                   ready=cached is not None and finished is None and not defer_cached)
                 self.camera_sync.restore(pane.viewer, camera)
                 if cached is not None:
-                    if finished:
+                    if finished or defer_cached:
                         pending.append((index, cached))
                     else:
                         self._loaded(generation, index, cached, "")
@@ -2139,7 +2192,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 self._jobs.append(job)
         if not getattr(self.editor, "_algorithm_managed", False):
             self._prefetch_range(start)
-        if finished:
+        if finished or (defer_cached and pending):
             # Each canvas publishes its layers in its own turn of the UI loop.
             # The other pane remains labelled Loading until its TIFF is visible.
             def display_next():
@@ -2148,17 +2201,18 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 if generation != self._generation:
                     # The user scrubbed during publication. The new TIFF and
                     # outlines remain ready in the timeline's shared cache.
-                    self._announce_ready_frame(visible_indices[-1])
-                    finished("")
+                    if finished:
+                        self._announce_ready_frame(visible_indices[-1])
+                        finished("")
                     return
                 index, volume = pending.pop(0)
-                if not self._loaded(generation, index, volume, ""):
+                if not self._loaded(generation, index, volume, "") and finished:
                     finished(f"Could not display the accepted TIFF {self.paths[index].name}.")
                 elif pending:
                     QtCore.QTimer.singleShot(8, display_next)
-                else:
+                elif finished:
                     finished("")
-            if len(pending) != len(visible_indices):
+            if finished and len(pending) != len(visible_indices):
                 finished("Missing decoded TIFF for the accepted range.")
             else:
                 QtCore.QTimer.singleShot(8, display_next)
@@ -2219,6 +2273,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                     self.camera_sync.restore(pane.viewer, camera)
                 else:
                     pane.viewer.reset_view()
+                    if self._lineage_focus_generation == generation:
+                        pane.viewer.camera.center = camera['center']
                     self._camera_ready = True
             # Even when called from show_range's paused block, the first
             # successful frame must seed every camera exactly once.

@@ -64,7 +64,7 @@ class CellNumberOverlay:
             self.layer.text.size = self._font_size()
 
     def hide(self):
-        if self.layer is not None:
+        if self.layer is not None and self.layer.visible:
             self.layer.visible = False
 
     def refresh(self, cells, *, identity: CellIdentityIndex, frame_index=None,

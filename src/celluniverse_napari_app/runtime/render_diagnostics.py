@@ -179,6 +179,8 @@ class RenderDiagnostics(QtCore.QObject):
         kind = event.type()
         if kind == QtCore.QEvent.Wheel:
             self.note_interaction('view_zoom')
+        elif kind == QtCore.QEvent.NativeGesture and event.gestureType() == QtCore.Qt.ZoomNativeGesture:
+            self.note_interaction('pinch_zoom')
         elif kind in (QtCore.QEvent.MouseButtonPress, QtCore.QEvent.MouseMove):
             if event.buttons():
                 self.note_interaction('pointer_gesture')

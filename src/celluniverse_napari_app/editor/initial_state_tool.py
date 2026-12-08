@@ -9001,11 +9001,15 @@ class InitialStateBuilder(QtWidgets.QWidget):
             or self.napari_viewer is None
         ):
             return False
-        self._stop_control_drag()
+        if (self._axis_handle_drag.state is not None or self._drag_update_enabled
+                or self._dragging_control_point is not None):
+            self._stop_control_drag()
         if self._interaction_mode != "view":
             self.set_interaction_mode("view")
         else:
-            self._activate_view_layer()
+            volume = self._napari_preview_layer() if self._sequence_preview_visible else self._napari_volume_layer()
+            if volume is not None and self.napari_viewer.layers.selection.active is not volume:
+                self._activate_view_layer()
         return False
 
     def _accepts_global_drop_for(self, watched: QtCore.QObject) -> bool:
@@ -9621,7 +9625,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._switch_editing_source("annotations")
         self._stop_sequence_playback()
         self._pending_lineage_record = (self._sequence_store, tuple(self.volume_paths), frame, index, identity)
-        self.set_sequence_index(frame)
+        if (frame != self.current_volume_index or frame != self._loaded_volume_index
+                or self._sequence_preview_visible or self.cells is not cells):
+            self.set_sequence_index(frame)
         if self.current_volume_index != frame:
             self._pending_lineage_record = None
             raise ValueError("Frame navigation was cancelled; the object was not selected.")
@@ -9653,7 +9659,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell = self.cells[index]
         if (cell.source_node_id, cell.name) != identity:
             return  # Edits during loading must never select a different object.
-        self._select_existing_cell(index)
+        if getattr(self, "selected_index", -1) != index:
+            self._select_existing_cell(index)
         if self.napari_viewer is not None:
             self.napari_viewer.camera.center = tuple(np.asarray((cell.z, cell.y, cell.x)) * self._layer_scale())
 

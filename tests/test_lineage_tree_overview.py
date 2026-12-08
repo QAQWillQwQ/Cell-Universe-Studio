@@ -255,6 +255,53 @@ def test_zoom_resize_and_pan_refresh_hit_coordinates_before_next_paint(overview)
     navigate.assert_called_once_with(target)
 
 
+def test_continuous_zoom_defers_full_label_layout_until_settled(overview):
+    app, _, view, _, _ = overview
+    from qtpy.QtTest import QTest
+    view.screen_layout()
+    with patch.object(view, '_place_record_labels', wraps=view._place_record_labels) as place:
+        for _ in range(8):
+            wheel(app, view, view.viewport().rect().center())
+            layout = view.screen_layout()
+            assert layout['points'] and layout['labels']
+        place.assert_not_called()
+        QTest.qWait(130)
+        view.screen_layout()
+        place.assert_called_once()
+
+
+def test_rapid_tree_clicks_navigate_only_to_last_record(qapp, tmp_path):
+    from types import SimpleNamespace
+    from qtpy.QtTest import QTest
+    from celluniverse_napari_app.editor.lineage_tree import LineageTreeWindow
+    owner = QtWidgets.QWidget()
+    owner.volume_paths = [tmp_path / f'f{i:03}.tif' for i in range(1, 4)]
+    owner._sequence_store = object()
+    owner._gallery_csv_sources = []
+    owner._sequence_editable_cells_by_index = {
+        i: [SimpleNamespace(source_node_id='A', source_parent_id='', name='A', manual_lineage_linked=True)]
+        for i in range(3)}
+    owner._store_sequence_editable_cells = Mock()
+    owner.show_lineage_record = Mock()
+    tree = LineageTreeWindow(owner)
+    tree.show()
+    qapp.processEvents()
+    tree.show_labels.setChecked(False)
+    tree.fit()
+    for i in range(3):
+        click(qapp, tree.view, tree.view.screen_layout()['points']['A', i, 0])
+    assert tree.selected_record == ('A', 2, 0)
+    owner.show_lineage_record.assert_not_called()
+    QTest.qWait(130)
+    owner.show_lineage_record.assert_called_once_with(2, 0)
+    click(qapp, tree.view, tree.view.screen_layout()['points']['A', 0, 0])
+    wheel(qapp, tree.view, tree.view.viewport().rect().center())
+    QTest.qWait(130)
+    owner.show_lineage_record.assert_called_once()
+    tree.close()
+    owner.close()
+
+
 @pytest.mark.parametrize('gesture', ['drag', 'wheel', 'pinch'])
 def test_drag_or_zoom_started_on_label_never_selects_on_release(overview, gesture):
     app, scene, view, cards, navigate = overview

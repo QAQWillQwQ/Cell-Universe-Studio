@@ -241,6 +241,7 @@ def connection_selection(tracks, key, kids):
 class TreeView(QtWidgets.QGraphicsView):
     """Smooth wheel/pinch zoom; dragging never activates a lineage node."""
     record_clicked = QtCore.pyqtSignal()
+    navigation_interrupted = QtCore.pyqtSignal()
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -255,6 +256,10 @@ class TreeView(QtWidgets.QGraphicsView):
         self._label_guides = ()
         self.labels_visible = True
         self._screen_cache = None
+        self._scene_points = None
+        self._moving_labels = None
+        self._settle_timer = QtCore.QTimer(self, singleShot=True, interval=90)
+        self._settle_timer.timeout.connect(self._finish_motion)
         self._hover_record = None
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
@@ -267,9 +272,22 @@ class TreeView(QtWidgets.QGraphicsView):
         # Moving or updating a record or frame guide changes its projection.
         # A repaint from the animated window behind the scene does not.
         self._screen_cache = None
+        self._scene_points = None
+
+    def _begin_motion(self):
+        if not self._settle_timer.isActive() and self._screen_cache is not None:
+            self._moving_labels = self._screen_cache[1]['labels']
+        self._settle_timer.start()
+
+    def _finish_motion(self):
+        self._moving_labels = None
+        self._screen_cache = None
+        self.viewport().update()
 
     def set_frame_records(self, cards, guides=()):
         self._records = dict(cards)
+        self._scene_points = self._moving_labels = None
+        self._settle_timer.stop()
         self._label_guides = tuple(guides)
         self._screen_cache = None
         self._hover_record = None
@@ -279,6 +297,7 @@ class TreeView(QtWidgets.QGraphicsView):
 
     def set_labels_visible(self, visible):
         self.labels_visible = bool(visible)
+        self._moving_labels = None
         self._screen_cache = None
         self._pressed_record = self._hover_record = None
         QtWidgets.QToolTip.hideText()
@@ -320,8 +339,13 @@ class TreeView(QtWidgets.QGraphicsView):
                      self.viewport().devicePixelRatioF(), self.font().key())
         if self._screen_cache is not None and self._screen_cache[0] == signature:
             return self._screen_cache[1]
-        points = {key: transform.map(card.pos()) for key, card in self._records.items()}
-        points = {key: point for key, point in points.items() if bounds.contains(point)}
+        if self._scene_points is None:
+            self._scene_points = QtGui.QPolygonF([card.pos() for card in self._records.values()])
+        projected = transform.map(self._scene_points)
+        # PyQt iterates a QPolygonF by reference. Keep owning values for hit
+        # testing and captions after the temporary projected polygon is freed.
+        points = {key: QtCore.QPointF(point) for key, point in zip(self._records, projected)
+                  if bounds.contains(point)}
         overview = self.transform().m11() < .22
         font = QtGui.QFont(self.font())
         font.setPixelSize(12)
@@ -334,7 +358,20 @@ class TreeView(QtWidgets.QGraphicsView):
                 if bounds.contains(rect) and not any(rect.adjusted(0, -3, 0, 3).intersects(r) for r in guide_rects):
                     guides.append((text, rect))
                     guide_rects.append(rect)
-            labels = self._place_record_labels(points, bounds, metrics, guide_rects, overview)
+            if self._moving_labels is None:
+                labels = self._place_record_labels(points, bounds, metrics, guide_rects, overview)
+            else:
+                # Keep captions attached to their observations through a burst.
+                # Resolve the full collision layout once the view has settled.
+                occupied = QtGui.QRegion()
+                for label in self._moving_labels:
+                    point = points.get(label['key'])
+                    if point is None:
+                        continue
+                    rect = label['rect'].translated(point - label['point'])
+                    if bounds.contains(rect) and not occupied.intersects(rect.toAlignedRect()):
+                        labels.append(dict(label, rect=rect, point=point))
+                        occupied |= QtGui.QRegion(rect.toAlignedRect())
         layout = dict(points=points, labels=labels, guides=guides, guide_rects=guide_rects,
                       overview=overview, font=font, bounds=bounds)
         self._screen_cache = signature, layout
@@ -346,12 +383,21 @@ class TreeView(QtWidgets.QGraphicsView):
         for label in reversed(layout['labels'] + self.screen_callouts(layout)):
             if label['rect'].contains(point):
                 return label['key']
-        nearest, distance = None, 8. ** 2
-        for key, center in layout['points'].items():
-            delta = point - center
-            squared = delta.x() ** 2 + delta.y() ** 2
-            if squared < distance:
-                nearest, distance = key, squared
+        # The pointer can move many times between paints. Index the visible
+        # dots once per layout, preserving the original order for exact ties.
+        if 'hit_grid' not in layout:
+            grid = defaultdict(list)
+            for order, (key, center) in enumerate(layout['points'].items()):
+                grid[int(center.x() // 16), int(center.y() // 16)].append((order, key, center))
+            layout['hit_grid'] = grid
+        x, y = point.x(), point.y()
+        nearest, best = None, (8. ** 2, -1)
+        for ix in range(math.floor((x - 8) / 16), math.floor((x + 8) / 16) + 1):
+            for iy in range(math.floor((y - 8) / 16), math.floor((y + 8) / 16) + 1):
+                for order, key, center in layout['hit_grid'].get((ix, iy), ()):
+                    distance = ((x - center.x()) ** 2 + (y - center.y()) ** 2, order)
+                    if distance < best:
+                        nearest, best = key, distance
         return nearest
 
     def _active_records(self, layout):
@@ -395,6 +441,21 @@ class TreeView(QtWidgets.QGraphicsView):
         painter.setPen(QtGui.QColor('#f5f8fc'))
         painter.drawText(rect, QtCore.Qt.AlignCenter, label['text'])
 
+    def _paint_records(self, painter, layout):
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setFont(layout['font'])
+        painter.setPen(QtGui.QColor('#a8b9c8'))
+        for text, rect in layout['guides']:
+            painter.drawText(rect, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, text)
+        groups = defaultdict(list)
+        for key, point in layout['points'].items():
+            groups[self._records[key].color.rgba()].append(point)
+        for rgba, dots in groups.items():
+            painter.setPen(QtGui.QPen(QtGui.QColor.fromRgba(rgba), 3.6, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+            painter.drawPoints(QtGui.QPolygonF(dots))
+        for label in layout['labels']:
+            self._paint_screen_label(painter, label)
+
     def _render_record_labels(self, layout):
         viewport = self.viewport()
         ratio = viewport.devicePixelRatioF()
@@ -402,17 +463,7 @@ class TreeView(QtWidgets.QGraphicsView):
         image.setDevicePixelRatio(ratio)
         image.fill(QtCore.Qt.transparent)
         painter = QtGui.QPainter(image)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setFont(layout['font'])
-        painter.setPen(QtGui.QColor('#a8b9c8'))
-        for text, rect in layout['guides']:
-            painter.drawText(rect, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, text)
-        painter.setPen(QtCore.Qt.NoPen)
-        for key, point in layout['points'].items():
-            painter.setBrush(self._records[key].color)
-            painter.drawEllipse(point, 1.8, 1.8)
-        for label in layout['labels']:
-            self._paint_screen_label(painter, label)
+        self._paint_records(painter, layout)
         painter.end()
         return image
 
@@ -421,12 +472,15 @@ class TreeView(QtWidgets.QGraphicsView):
         if not self._records:
             return
         layout = self.screen_layout()
-        if 'record_image' not in layout:
-            layout['record_image'] = self._render_record_labels(layout)
         painter.save()
         painter.resetTransform()
         painter.setClipRect(self.viewport().rect())
-        painter.drawPixmap(0, 0, layout['record_image'])
+        if self._settle_timer.isActive():
+            self._paint_records(painter, layout)
+        else:
+            if 'record_image' not in layout:
+                layout['record_image'] = self._render_record_labels(layout)
+            painter.drawPixmap(0, 0, layout['record_image'])
         active = self._active_records(layout)
         if not active:
             painter.restore()
@@ -453,11 +507,17 @@ class TreeView(QtWidgets.QGraphicsView):
         current = self.transform().m11()
         if not math.isfinite(factor) or factor <= 0 or current <= 0:
             return
+        self.navigation_interrupted.emit()
         if self._press_pos is not None:
             self._dragging = True
         self._hover_record = None
         QtWidgets.QToolTip.hideText()
         target = min(8., max(self.minimum_zoom, current * factor))
+        if .65 < factor < 1.5:
+            self._begin_motion()
+        else:
+            self._settle_timer.stop()
+            self._moving_labels = None
         before = self.mapToScene(position)
         self.scale(target / current, target / current)
         after = self.mapToScene(position)
@@ -503,6 +563,7 @@ class TreeView(QtWidgets.QGraphicsView):
 
     def mousePressEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton:
+            self.navigation_interrupted.emit()
             self._press_pos = self._drag_pos = event.pos()
             self._dragging = False
             self._pressed_record = self.record_at(event.pos()) if self._records else None
@@ -516,6 +577,7 @@ class TreeView(QtWidgets.QGraphicsView):
             if (event.pos() - self._press_pos).manhattanLength() >= QtWidgets.QApplication.startDragDistance():
                 self._dragging = True
             if self._dragging:
+                self._begin_motion()
                 self.setCursor(QtCore.Qt.ClosedHandCursor)
                 delta = event.pos() - self._drag_pos
                 self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
@@ -533,7 +595,8 @@ class TreeView(QtWidgets.QGraphicsView):
 
     def mouseReleaseEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton and self._press_pos is not None:
-            if not self._dragging:
+            if (not self._dragging and
+                    (event.pos() - self._press_pos).manhattanLength() < QtWidgets.QApplication.startDragDistance()):
                 item = self._records.get(self._pressed_record) if self._records else self.itemAt(event.pos())
                 while item is not None and item.data(0) is None:
                     item = item.parentItem()
@@ -661,13 +724,12 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self._view_reset_timer.setSingleShot(True)
         self._view_reset_timer.timeout.connect(
             lambda: self.actual_size() if self.selected_record is not None else self.fit())
-        if embedded:
-            # Selection also changes as a live scene is rebuilt. Only a user's
-            # navigation gesture may open or raise the synchronized workspace.
-            self.scene.selectionChanged.connect(self.highlight_selection)
-            self.view.record_clicked.connect(self.activate_selected)
-        else:
-            self.scene.selectionChanged.connect(self.activate_selected)
+        self._navigate_timer = QtCore.QTimer(self, singleShot=True, interval=90)
+        self._navigating = self._click_pending = False
+        self._navigate_timer.timeout.connect(self._dispatch_click)
+        self.view.record_clicked.connect(self._queue_click)
+        self.view.navigation_interrupted.connect(self._cancel_click)
+        self.scene.selectionChanged.connect(self._selection_changed)
         self.rebuild()
         from ..ui.window_dock import WindowDock
         self._window_dock = None if embedded else WindowDock(self, "GT Lineage Tree", "point.3.connected.trianglepath.dotted")
@@ -693,6 +755,39 @@ class LineageTreeWindow(QtWidgets.QDialog):
         from ..runtime.runtime_diagnostics import record_event
         record_event('lineage_window_close', selected=str(self.selected_record), visible=self.isVisible())
         super().closeEvent(event)
+
+    def hideEvent(self, event):
+        self._cancel_click()
+        super().hideEvent(event)
+
+    def _cancel_click(self):
+        self._click_pending = False
+        self._navigate_timer.stop()
+
+    def _queue_click(self):
+        self._click_pending = True
+        if not self._navigating:
+            self._navigate_timer.start()
+
+    def _dispatch_click(self):
+        if not self._click_pending:
+            return
+        self._click_pending = False
+        self._navigating = True
+        try:
+            self.activate_selected()
+        finally:
+            self._navigating = False
+            # Opening another viewer may pump Qt events before it returns.
+            if self._click_pending:
+                self._navigate_timer.start()
+
+    def _selection_changed(self):
+        self._cancel_click()
+        if self._monitor_embedded or self.view._press_pos is not None:
+            self.highlight_selection()
+        else:
+            self.activate_selected()
 
     def select_integrity_issue(self, index):
         key = self.integrity.itemData(index)
@@ -776,6 +871,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
         from .initial_state_tool import _frame_number_from_path
         from .lineage_frame_graph import build_frame_graph
         self._view_reset_timer.stop()
+        self._cancel_click()
         token = self._selection_token if preserve_view else None
         if preserve_view:
             transform = QtGui.QTransform(self.view.transform())
@@ -1069,14 +1165,20 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self.event_button.setEnabled(bool(self.children.get(key)))
         if store_owner:
             self.owner._store_sequence_editable_cells()
-        tracks, _, _ = lineage_tracks(self.owner._sequence_editable_cells_by_index)
+        # Pointer feedback uses the tree's snapshot. For actual navigation
+        # validate just this frame against live edits, including duplicate IDs.
+        tracks = self.tracks
+        if navigate:
+            cells = self.owner._sequence_editable_cells_by_index.get(frame, ())
+            tracks, _, _ = lineage_tracks({frame: cells})
         try:
             matches = [r for r in tracks.get(key, {}).get('records', []) if r[0] == frame]
             if len(matches) != 1 or self.frame_graph['nodes'][record]['ambiguous']:
                 raise ValueError('This record was removed or has a duplicate identity. Refresh and resolve before navigating.')
             if navigate:
                 self.owner.show_lineage_record(*matches[0])
-            self.status.setText(f'{self.record_labels[record]}: {tracks[key]["name"]} · Showing this exact frame. Complete track: {first}–{last}.')
+            action = 'Showing this exact frame' if navigate else 'Selected'
+            self.status.setText(f'{self.record_labels[record]}: {tracks[key]["name"]} · {action}. Complete track: {first}–{last}.')
         except (ValueError, KeyError) as exc:
             self.status.setText(str(exc))
 
@@ -1099,6 +1201,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
             self.status.setText(str(exc))
 
     def show_connection(self, mother, successors, key, kind):
+        self._cancel_click()
         from .initial_state_tool import _frame_number_from_path
         if hasattr(self.owner, 'show_monitor_connection'):
             self.owner.show_monitor_connection(mother, successors)
@@ -1131,6 +1234,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
             self.status.setText(str(exc))
 
     def show_selected_record(self, last=False):
+        self._cancel_click()
         key = self.selected_key
         if key is None:
             return

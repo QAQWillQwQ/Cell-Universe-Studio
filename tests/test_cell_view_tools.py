@@ -61,7 +61,10 @@ class CellViewToolsTests(unittest.TestCase):
     def test_numbers_reuse_shared_identity_and_preserve_active_layer(self):
         viewer = ViewerModel(ndisplay=3)
         original = viewer.add_points([[3, 2, 2]], name="Editable centers")
-        self.tools.refresh(viewer)
+        with patch.object(self.tools, "provider", wraps=self.tools.provider) as read_frames:
+            self.tools.refresh(viewer)
+            self.tools.refresh()
+            read_frames.assert_not_called()
         self.assertIsNone(self.tools.numbers.layer)
         self.assertFalse(self.tools.numbers_button.isChecked())
         self.tools.numbers_button.click()
@@ -99,9 +102,12 @@ class CellViewToolsTests(unittest.TestCase):
 
     def test_cancelled_review_keeps_dataset_and_existing_window(self):
         from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
-        review = SimpleNamespace(close=lambda: False, prepare_for_close=lambda: False)
-        owner = SimpleNamespace(_synced_review_window=review,
-            _confirm_workspace_replacement=lambda: True)
+        review = SimpleNamespace(_closed=False, pane_count=2, close=lambda: False, prepare_for_close=lambda: False)
+        owner = self.host
+        owner._synced_review_window = review
+        owner._algorithm_source_allowed = lambda: True
+        owner._confirm_workspace_replacement = lambda: True
+        owner._resolve_pending_auto_result = lambda reason: True
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "t001.tif"
             path.touch()
