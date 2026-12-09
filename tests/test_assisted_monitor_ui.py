@@ -53,6 +53,52 @@ class AssistedMonitorTests(unittest.TestCase):
         panel.monitor_switch.setChecked(True); panel._start()
         self.assertEqual(results[1]['mode'], 'assisted')
 
+    def test_voxel_preview_uses_selected_tiff_and_shows_the_frozen_run_values(self):
+        import numpy as np
+        import tifffile
+        from PyQt5.QtTest import QTest
+
+        panel = self.monitor.assisted_panel
+        for frame, z in ((1, 0.8), (2, 1.2)):
+            tifffile.imwrite(self.root / f't{frame:03}.ome.tif', np.zeros((5, 8, 8), np.uint16),
+                             photometric='minisblack', metadata=dict(
+                                 axes='ZYX', PhysicalSizeX=0.2, PhysicalSizeY=0.2, PhysicalSizeZ=z))
+        panel.input_dir.setText(str(self.root))
+        panel.start_frame.setValue(2)
+        deadline = QtCore.QDeadlineTimer(3000)
+        while 'Reading' in panel.voxel_preview.text() and not deadline.hasExpired():
+            QTest.qWait(10)
+        self.assertIn('X 0.2  ·  Y 0.2  ·  Z 1.2 µm', panel.voxel_preview.text())
+        self.monitor.assisted_controller.start.assert_not_called()
+        panel.start_frame.setValue(1)
+        panel.voxel_preview.show_recorded(dict(voxel_spacing_xyz=[0.4, 0.4, 2],
+                                              voxel_calibration_source='manual'))
+        self.assertFalse(panel.voxel_preview.timer.isActive())
+        self.assertIn('Z 2 µm  (manual)', panel.voxel_preview.text())
+
+    def test_manual_ratio_is_reviewed_in_monitor_and_clears_for_another_folder(self):
+        import numpy as np
+        import tifffile
+        from PyQt5.QtTest import QTest
+        panel = self.monitor.assisted_panel
+        folder = self.root / 'unknown'
+        folder.mkdir()
+        tifffile.imwrite(folder / 't001.tif', np.ones((3,4,5), np.uint8), photometric='minisblack')
+        panel.input_dir.setText(str(folder))
+        panel.dataset.setText('Example')
+        panel.start_frame.setValue(1)
+        panel.end_frame.setValue(1)
+        for value, expected in (('', 'Manual voxel ratio'), ('2:3:1', '1:1.5:0.5')):
+            panel.manual_voxel_ratio.setText(value)
+            deadline = QtCore.QDeadlineTimer(3000)
+            while expected not in panel.voxel_preview.text() and not deadline.hasExpired():
+                QTest.qWait(10)
+            self.assertIn(expected, panel.voxel_preview.text())
+        panel.start_button.click()
+        self.assertEqual(self.monitor.assisted_controller.start.call_args.args[0]['manual_voxel_ratio'], '2:3:1')
+        panel.input_dir.setText(str(self.root))
+        self.assertEqual(panel.manual_voxel_ratio.text(), '')
+
     def test_output_folder_is_independent_for_each_run_and_defaults_can_change(self):
         from celluniverse_napari_app.runtime.assisted_run_controller import default_output_root
         settings_file = str(self.root / 'prefs.ini')
@@ -96,8 +142,89 @@ class AssistedMonitorTests(unittest.TestCase):
         button.click()
         self.assertFalse(dialog.isVisible())
 
+    def test_setup_pickers_open_their_displayed_paths_despite_another_dataset_in_history(self):
+        from celluniverse_napari_app.runtime import file_dialog_history
+        panel = self.monitor.assisted_panel
+        files = {'engine_yaml': 'presets/main.yaml', 'reviewed_csv': 'Pos4 GT/start.csv',
+                 'delivery_csv': 'exports/final.csv', 'correction_csv': 'edits/revision.csv'}
+        fields = {getattr(panel, key): self.root / value for key, value in files.items()}
+        for field, path in fields.items():
+            path.parent.mkdir()
+            if field is not panel.delivery_csv:
+                path.touch()
+        folders = {panel.input_dir: self.root / 'Pos4 images', panel.output_root: self.root / 'runs'}
+        for path in folders.values():
+            path.mkdir()
+        wrong = self.root / 'Pos0'
+        wrong.mkdir()
+        settings = QtCore.QSettings(str(self.root / 'history.ini'), QtCore.QSettings.IniFormat)
+        for field, path in {**fields, **folders}.items():
+            field.setText(str(path))
+            button = panel._path_buttons[field]
+            category = 'monitor_' + button.accessibleName().removeprefix('Choose ')
+            settings.setValue(file_dialog_history._settings_key(category), str(wrong))
+            locations = []
+            def inspect(dialog):
+                locations.append((Path(dialog.directory().absolutePath()), dialog.selectedFiles()))
+                return QtWidgets.QDialog.Rejected
+            with self.subTest(path=path), patch.object(QtCore, 'QSettings', return_value=settings), \
+                    patch.object(QtWidgets.QFileDialog, 'exec_', inspect):
+                button.click()
+                self.assertEqual(locations[0][0].resolve(), (path.parent if field in fields else path).resolve())
+                if field in fields:
+                    self.assertEqual(Path(locations[0][1][0]).resolve(), path.resolve())
+
+    def test_attached_run_uses_its_actual_folder_and_manifest_while_running_and_paused(self):
+        import json
+        panel = self.monitor.assisted_panel
+        opened = (self.root / 'copied run').resolve()
+        opened.mkdir()
+        original = self.root / 'old run location'
+        seed = self.root / 'Pos4 seed.csv'
+        preset = self.root / 'main.yaml'
+        tiffs = self.root / 'Pos4 TIFF'
+        seed.touch()
+        preset.touch()
+        tiffs.mkdir()
+        config = dict(schema='cell_universe_assisted_v1', dataset='Pos4', start=55, end=149,
+                      output_root=str(original), input_dir=str(tiffs), engine_yaml=str(preset),
+                      reviewed_csv=str(seed), delivery_csv=str(original / 'Final cell annotations.csv'))
+        (opened / 'Run setup.json').write_text(json.dumps(config))
+        controller = self.monitor.assisted_controller
+        panel.engine_yaml.setText('previous.yaml')
+        with patch.object(controller, 'load_run', side_effect=lambda path: setattr(controller, 'session_dir', path)):
+            self.monitor._open_saved_run(opened)
+        self.assertEqual((panel.dataset.text(), panel.start_frame.value(), panel.end_frame.value()), ('Pos4',55,149))
+        self.assertEqual(panel.current_output.text(), str(opened))
+        self.assertNotEqual(panel.output_root.text(), str(opened))
+        final = opened / 'Final cell annotations.csv'
+        self.assertEqual(panel.delivery_csv.placeholderText(), str(final))
+        for state in ('running', 'paused', 'completed'):
+            panel.set_status(dict(state=state, session_dir=str(opened)))
+            with patch('celluniverse_napari_app.diagnostics.run_history_dialog._open_path') as reveal:
+                panel._path_buttons[panel.current_output].click()
+                reveal.assert_called_once_with(opened, reveal=False)
+                if state != 'completed':
+                    for field, expected in ((panel.reviewed_csv, seed), (panel.engine_yaml, preset),
+                                            (panel.input_dir, tiffs), (panel.delivery_csv, opened)):
+                        button = panel._path_buttons[field]
+                        self.assertTrue(button.isEnabled())
+                        self.assertTrue(field.isReadOnly())
+                        button.click()
+                        reveal.assert_called_with(expected, reveal=field is not panel.input_dir)
+        with patch('celluniverse_napari_app.diagnostics.assisted_monitor_panel.choose_directory', return_value='') as choose:
+            panel.attach_button.click()
+            self.assertEqual(choose.call_args.args[3], str(opened))
+            self.assertTrue(choose.call_args.kwargs['prefer_current'])
+        panel.set_status({'state': 'idle'})
+        self.assertFalse(panel.current_output.text())
+        self.assertFalse(panel._path_buttons[panel.current_output].isEnabled())
+
     def test_csv_drop_on_nested_sync_child_waits_for_run_and_uses_edited_settings(self):
         import json
+        import numpy as np
+        import tifffile
+        from celluniverse_napari_app.runtime.assisted_run_controller import default_engine_yaml
         from celluniverse_napari_app.tracking.lineage_selection import inspect_csv_selection
         previous = (self.root / 'previous').resolve()
         previous.mkdir()
@@ -105,48 +232,70 @@ class AssistedMonitorTests(unittest.TestCase):
         checkpoint = previous / 'Accepted cell CSVs' / 'cells through frame 30.csv'
         checkpoint.parent.mkdir()
         checkpoint.write_text('file,x,y,z\nt030.tif,1,2,3\n')
+        images = (self.root / 'Pos0').resolve()
+        images.mkdir()
+        for frame in (30, 31, 32):
+            tifffile.imwrite(images / f't{frame:03}.tif', np.zeros((2, 3, 4), np.uint8), photometric='minisblack')
+        tifffile.imwrite(images / 't033.tif', np.zeros((3, 4), np.uint8), photometric='minisblack')
         source = (self.root / 'seed.csv').resolve()
-        source.write_text(f'file,x,y,z,reviewSourceCsv\nt030.tif,1,2,4,{checkpoint}\n')
+        source.write_text('file,x,y,z,reviewSourceCsv,datasetName,datasetTiffFolder\n'
+                          f't030.tif,1,2,4,{checkpoint},Pos0,{images}\n')
         selection = inspect_csv_selection([source], for_generation=False)
-        config = dict(dataset='Pos0', start=30, end=149, input_dir=str(self.root),
-                      output_root=str(self.root/'new'), reviewed_csv=str(source),
-                      engine_yaml='/engine.yaml', mode='assisted')
-        region = self.monitor.continuation_drop.region
+        self.monitor.assisted_panel.engine_yaml.setText('/previous-workflow.yaml')
+        self.monitor.assisted_controller.session_dir = previous
+        self.monitor._assisted_status_changed(dict(state='paused', session_dir=str(previous), accepted_frame=57))
+        self.monitor.live_views.open_sync()
+        region = self.monitor.live_views._detail_slot
         child = QtWidgets.QWidget(region); child.setAcceptDrops(True)
         mime = QtCore.QMimeData(); mime.setUrls([QtCore.QUrl.fromLocalFile(str(source))])
-        with patch('celluniverse_napari_app.runtime.assisted_csv_start.resolve_continuation', return_value=(selection, (), config)), \
-             patch.object(self.monitor, '_queue_assisted_preview') as preview:
+        with patch.object(self.monitor, '_queue_assisted_preview') as preview, \
+             patch.object(self.monitor, '_show_alert') as alert:
             enter = QtGui.QDragEnterEvent(QtCore.QPoint(1,1), QtCore.Qt.CopyAction, mime, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
             self.app.sendEvent(child, enter)
             self.assertTrue(enter.isAccepted())
             drop = QtGui.QDropEvent(QtCore.QPointF(1,1), QtCore.Qt.CopyAction, mime, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
             self.app.sendEvent(child, drop)
+            self.assertTrue(self.monitor._csv_import_progress.isVisible())
             timer = QtCore.QElapsedTimer(); timer.start()
             while self.monitor._continuation_task is not None and timer.elapsed() < 5000:
                 self.app.processEvents(); QtCore.QThread.msleep(5)
             self.assertIsNone(self.monitor._continuation_task)
             self.monitor.assisted_controller.start.assert_not_called()
             preview.assert_not_called()
+            alert.assert_not_called()
+            self.assertTrue(self.monitor.assisted_panel.start_button.isEnabled())
+            self.assertIn('t033.tif', self.monitor.monitor_status.text())
+            self.monitor.runtime_details._flush()
+            self.assertIn('t033.tif', self.monitor.log.toPlainText())
             self.assertIn('click Run', self.monitor.monitor_status.text())
-            self.monitor.assisted_panel.end_frame.setValue(120)
+            self.assertFalse(self.monitor.live_views.sync_is_open())
+            self.assertIsNone(self.monitor.assisted_controller.session_dir)
+            self.assertEqual(self.monitor.assisted_panel.engine_yaml.text(), default_engine_yaml())
+            self.assertEqual(self.monitor.assisted_panel.input_dir.text(), str(images))
+            self.assertEqual(self.monitor.assisted_panel.end_frame.value(), 32)
+            self.monitor.assisted_panel.end_frame.setValue(31)
+            self.monitor.assisted_panel.engine_yaml.setText('/selected-workflow.yaml')
             self.monitor.assisted_panel.start_button.click()
             self.monitor.assisted_controller.start.assert_called_once()
             sent = self.monitor.assisted_controller.start.call_args.args[0]
-            self.assertEqual(sent['end'], 120)
+            self.assertEqual((sent['start'], sent['end']), (30, 31))
+            self.assertEqual(sent['engine_yaml'], '/selected-workflow.yaml')
             self.assertEqual(sent['reviewed_csv_sha256'], selection.source_hashes[source])
             self.assertEqual(sent['studio_start_origin'], dict(kind='manual_correction', parent_run=str(previous)))
             preview.assert_called_once_with(str(source), 30)
             self.assertEqual(self.monitor.assisted_panel.dataset.text(), 'Pos0')
             self.assertEqual(self.monitor.windowTitle(), 'Pos0')
-            self.assertEqual(self.monitor.assisted_panel.end_frame.value(), 120)
 
     def test_drop_position_folder_configures_named_monitor_without_starting(self):
+        import numpy as np
+        import tifffile
         from celluniverse_napari_app.runtime.assisted_run_controller import default_engine_yaml
         position = (self.root / 'Pos4').resolve()
         images = position / 'SPIMA'
         images.mkdir(parents=True)
         for frame in (1, 2):
-            (images / f'SPIMA_t{frame:03}.tif').touch()
+            tifffile.imwrite(images / f'SPIMA_t{frame:03}.tif', np.zeros((2, 3, 4), np.uint8), photometric='minisblack')
+        tifffile.imwrite(images / 'SPIMA_t003.tif', np.zeros((3, 4), np.uint8), photometric='minisblack')
         child = self.monitor.assisted_panel.dataset
         panel = self.monitor.assisted_panel
         panel.engine_yaml.setText(str(self.root / 'old-preset.yaml'))
@@ -178,6 +327,7 @@ class AssistedMonitorTests(unittest.TestCase):
         self.assertIsNone(self.monitor.assisted_controller.session_dir)
         self.assertEqual((panel.dataset.text(), panel.input_dir.text()), ('Pos4', str(images)))
         self.assertEqual((panel.start_frame.value(), panel.end_frame.value()), (1, 2))
+        self.assertIn('SPIMA_t003.tif', self.monitor.monitor_status.text())
         self.assertFalse(panel.reviewed_csv.text())
         self.assertEqual(panel.engine_yaml.text(), default_engine_yaml())
         self.monitor.assisted_controller.start.assert_not_called()
@@ -187,6 +337,49 @@ class AssistedMonitorTests(unittest.TestCase):
         self.assertEqual(submitted['engine_yaml'], default_engine_yaml())
         self.assertEqual(submitted['input_dir'], str(images))
         self.assertNotIn('reviewed_csv', submitted)
+
+    def test_manual_tiff_folder_sets_range_and_keeps_reviewed_choices(self):
+        import numpy as np
+        import tifffile
+        panel = self.monitor.assisted_panel
+        sequence = (self.root / 'UCLA').resolve()
+        sequence.mkdir()
+        for frame in (7, 8, 9):
+            tifffile.imwrite(sequence / f't{frame:03}.tif', np.zeros((2, 3, 4), np.uint8), photometric='minisblack')
+        preset = self.root / 'custom.yaml'
+        preset.touch()
+        panel.engine_yaml.setText(str(preset))
+        seed = self.root / '7~8✅review.csv'
+        seed.write_text('file,x,y,z\nt007.tif,2,3,4\nt008.tif,2,3,4\n')
+        panel.reviewed_csv.setText(str(seed))
+        final = self.root / 'result.csv'
+        panel.delivery_csv.setText(str(final))
+        with patch('celluniverse_napari_app.diagnostics.assisted_monitor_panel.choose_directory', return_value=str(sequence)):
+            panel._path_buttons[panel.input_dir].click()
+        deadline = QtCore.QElapsedTimer(); deadline.start()
+        while self.monitor._continuation_task is not None and deadline.elapsed() < 5000:
+            self.app.processEvents()
+            QtCore.QThread.msleep(5)
+        self.assertEqual(panel.dataset.text(), 'UCLA')
+        self.assertEqual(panel.input_dir.text(), str(sequence))
+        self.assertEqual((panel.start_frame.value(), panel.end_frame.value()), (7, 9))
+        self.assertEqual(panel.reviewed_csv.text(), str(seed))
+        self.assertEqual(panel.engine_yaml.text(), str(preset))
+        self.assertEqual(panel.delivery_csv.text(), str(final))
+        opened = []
+        self.monitor.initializer_frame_requested.connect(lambda path, frame: opened.append((path, frame)))
+        panel.annotate_start_button.click()
+        self.assertEqual(opened, [(str(sequence), 7)])
+        panel.end_frame.setValue(8)
+        with patch.object(self.monitor, '_queue_assisted_preview') as preview:
+            self.monitor._preview_start_csv()
+            preview.assert_called_once_with(str(seed), 7)
+        self.monitor.assisted_controller.start.assert_not_called()
+        panel.start_button.click()
+        config = self.monitor.assisted_controller.start.call_args.args[0]
+        self.assertEqual((config['start'], config['end']), (7, 8))
+        self.assertEqual(config['reviewed_csv'], str(seed))
+        self.assertEqual(config['engine_yaml'], str(preset))
 
     def test_start_previews_csv_even_before_engine_result(self):
         config = dict(reviewed_csv='/seed.csv', input_dir='/images', start=30)

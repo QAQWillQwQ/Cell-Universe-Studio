@@ -16,7 +16,7 @@ GLASS_DISABLE_ENV = "CELL_GENESIS_DISABLE_GLASS"
 
 def native_symbol_icon(symbol: str, color: QtGui.QColor) -> QtGui.QIcon:
     """Use the same macOS system glyph in Qt-painted navigation and AppKit controls."""
-    if sys.platform != "darwin":
+    if not _has_cocoa_window():
         return QtGui.QIcon()
     try:
         from AppKit import NSFontWeightRegular, NSImage, NSImageSymbolConfiguration

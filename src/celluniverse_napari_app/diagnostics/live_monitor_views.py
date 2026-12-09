@@ -533,13 +533,16 @@ class LiveMonitorViews(QtCore.QObject):
                 return
             self._request = self._draft = None
             builder._algorithm_review_frame = None
-            task = _AnnotationTask(generation, source, paths, builder.z_display_scale(), index, draft)
-            self._tasks[generation] = (task, request, signature)
-            task.signals.ready.connect(self._annotations_ready)
-            task.signals.failed.connect(self._snapshot_failed)
-            QtCore.QThreadPool.globalInstance().start(task)
+            self._read_annotations(generation, source, paths, index, draft, request, signature)
         except Exception as exc:
             self._snapshot_failed(generation, str(exc))
+
+    def _read_annotations(self, generation, source, paths, index, draft, request, signature):
+        task = _AnnotationTask(generation, source, paths, self.builder.z_display_scale(), index, draft)
+        self._tasks[generation] = (task, request, signature)
+        task.signals.ready.connect(self._annotations_ready)
+        task.signals.failed.connect(self._snapshot_failed)
+        QtCore.QThreadPool.globalInstance().start(task)
 
     def _install_accepted_frames(self, generation, signature, update, request):
         builder = self.builder
@@ -601,6 +604,12 @@ class LiveMonitorViews(QtCore.QObject):
             from ..editor.synced_review import SynchronizedReviewWindow
             builder._algorithm_internal_load = True
             try:
+                # Reuse the rows parsed off the UI thread. Older annotations can
+                # require a second geometry conversion after restoring their scale.
+                restored = builder.restore_csv_voxel_size(table[0], rows=table[3])
+                if restored and builder.z_display_scale() != task.z_scale:
+                    self._read_annotations(generation, table[0], task.paths, index, draft, request, signature)
+                    return
                 builder._install_gallery_result_tables([table])
                 builder.set_sequence_index(index)
                 builder._algorithm_running_locked = self._locked

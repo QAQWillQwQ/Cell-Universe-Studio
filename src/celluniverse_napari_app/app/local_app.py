@@ -1008,6 +1008,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         )
         builder.dataset_open_router = self._open_initializer_source
         builder.monitor_dataset_router = self.open_monitor_dataset
+        builder.acquisitionFolderDropped.connect(self._run_initializer_folder)
         builder.datasetChanged.connect(self._refresh_initializer_tabs)
         builder.tabActivationRequested.connect(
             lambda key=builder._workspace_id: self._select_initializer_tab(key)
@@ -1087,6 +1088,49 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         return tabs
 
     @QtCore.pyqtSlot(str)
+    def _run_initializer_folder(self, source):
+        from ..runtime.run_layout import run_path
+        import json
+
+        editor = self._existing_initializer()
+        if not editor or not editor.volume_paths or Path(editor.volume_paths[0]).resolve().parent != Path(source):
+            return
+        session = getattr(editor, "_matched_acquisition_run", None)
+        state = None
+        if session:
+            try:
+                state = json.loads(run_path(session, "status.json").read_text()).get("state")
+            except (OSError, ValueError):
+                pass
+        had_monitor = "monitor" in self.page_keys
+        if not had_monitor:
+            self._add_page("monitor", self._build_algorithm_monitor_panel())
+        tabs = self.pages.widget(self.page_keys["monitor"])
+        for index in range(tabs.count()):
+            page = tabs.widget(index)
+            panel = page.assisted_panel
+            if (page.is_algorithm_busy() and panel.input_dir.text() == source
+                    or getattr(page._continuation_task, "initializer_folder", None) == source):
+                return
+            if session and session == page.assisted_controller.session_dir and state in {"paused", "needs_review"}:
+                self.open_page("monitor").setCurrentWidget(page)
+                if state == "paused":
+                    page._resume_checked("")
+                return
+        if had_monitor:
+            tabs.new_tab()
+        page = tabs.currentWidget()
+        if session and state in {"running", "waiting", "ready", "paused", "needs_review", "pause_requested"}:
+            page._open_saved_run(str(session))
+            if state in {"ready", "paused"}:
+                page._resume_checked("")
+            return
+        ratio = editor._relative_voxel_xyz
+        if editor._voxel_scale_origin == "estimated":
+            self.open_page("monitor")
+        page._drop_continuation(source, initializer_ratio=ratio or ())
+
+    @QtCore.pyqtSlot(str)
     def open_monitor_dataset(self, source):
         # A standalone review has no Monitor owner. Keep its annotations and
         # all previously configured runs while opening the new acquisition.
@@ -1105,6 +1149,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
 
         page = AlgorithmMonitor()
         page.initializer_csv_requested.connect(self.open_initializer_csv)
+        page.initializer_frame_requested.connect(self.open_initializer_frame)
         page.review_edit_requested.connect(lambda request: self._open_algorithm_review(request, page))
         page.assisted_controller.review_required.connect(lambda request: self._show_algorithm_review_alert(request, page))
         return page
@@ -1179,6 +1224,36 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
                 open_csv_with_error_dialog(page, Path(path), progress=dialog.setLabelText)
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "Could not open CSV", str(exc))
+
+    @QtCore.pyqtSlot(str, int)
+    def open_initializer_frame(self, directory, frame):
+        from ..editor.initial_state_tool import discover_tiff_sequence, infer_tiff_frame_number
+        from ..ui.loading_indicators import page_loading
+
+        source = Path(directory).expanduser().resolve()
+        try:
+            with page_loading(self, f"Opening frame {frame} in Cell Initializer…") as dialog:
+                paths = discover_tiff_sequence(source)
+                matches = [p for p in paths if infer_tiff_frame_number(p) == frame]
+                if len(matches) != 1:
+                    raise ValueError(f"Expected one TIFF for frame {frame} in {source}. Found {len(matches)}.")
+                self._open_page("initializer")
+                editor = self._open_initializer_source(
+                    source, lambda target: target.load_tiff_paths(
+                        paths, source_path=source, reset_voxel_calibration=True,
+                        background_io=True, load_progress=dialog.setLabelText,
+                    ),
+                )
+                if editor is None:
+                    self.open_page("monitor")
+                    return
+                if matches[0] not in editor.volume_paths:
+                    raise ValueError(f"Frame {frame} is not available in the loaded TIFF sequence: {matches[0].name}")
+                editor._stop_sequence_playback()
+                editor.set_sequence_index(editor.volume_paths.index(matches[0]))
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.open_page("monitor")
+            QtWidgets.QMessageBox.warning(self, "Cannot open starting frame", str(exc))
 
     def open_page(self, key: str) -> QtWidgets.QWidget | None:
         if key in ARCHIVED_PAGE_KEYS:

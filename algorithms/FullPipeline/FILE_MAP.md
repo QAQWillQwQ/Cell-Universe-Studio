@@ -36,6 +36,7 @@ Use the public Studio adapter for application integration. Edit upstream or revi
 | [`runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/training_domain.json`](engine/runtime/cell_lumen_g2_expanded108_s300r300/cell_lumen_selection_v2/training_domain.json) | Pinned resource referenced by the unchanged scientific configuration |
 | [`runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse`](engine/runtime/cell_lumen_g2_expanded108_s300r300/native/celluniverse) | Pinned resource referenced by the unchanged scientific configuration |
 | [`runtime/cell_lumen_g2_expanded108_s300r300/native/standalone_candidate_ledger_audit`](engine/runtime/cell_lumen_g2_expanded108_s300r300/native/standalone_candidate_ledger_audit) | Pinned resource referenced by the unchanged scientific configuration |
+| [`scripts/acquisition_native_detector.py`](engine/scripts/acquisition_native_detector.py) | Run a pinned native detector on square lateral pixels and return raw-grid geometry. |
 | [`scripts/assisted_pipeline.py`](engine/scripts/assisted_pipeline.py) | Frame barriers, human review, acceptance and resumable sessions |
 | [`scripts/assisted_pipeline_scene.py`](engine/scripts/assisted_pipeline_scene.py) | Connect accepted past frames to scene inference |
 | [`scripts/assisted_pipeline_timing.py`](engine/scripts/assisted_pipeline_timing.py) | Collect per frame and per stage runtime measurements |
@@ -108,6 +109,7 @@ Use the public Studio adapter for application integration. Edit upstream or revi
 | [`scripts/hayes_tracking/scene_source_review.py`](engine/scripts/hayes_tracking/scene_source_review.py) | Review a fitted merger against independent measurements in consecutive TIFFs. |
 | [`scripts/hayes_tracking/scene_tracking.py`](engine/scripts/hayes_tracking/scene_tracking.py) | Development tracking with both directions of nearest candidate coverage. |
 | [`scripts/hayes_tracking/scene_whole_basins.py`](engine/scripts/hayes_tracking/scene_whole_basins.py) | Propose separate image bodies anywhere within a merged observation's neighborhood. |
+| [`scripts/hayes_tracking/shared_endpoint.py`](engine/scripts/hayes_tracking/shared_endpoint.py) | Recheck an unsupported endpoint from a shared native observation using its TIFF. |
 | [`scripts/hayes_tracking/temporal_evidence.py`](engine/scripts/hayes_tracking/temporal_evidence.py) | Experimental temporal appearance and motion evidence, without GT access. |
 | [`scripts/hayes_tracking/temporal_linkage.py`](engine/scripts/hayes_tracking/temporal_linkage.py) | Recursive assignment using predictive motion and real 3D texture evidence. |
 | [`scripts/hayes_tracking/temporal_registration.py`](engine/scripts/hayes_tracking/temporal_registration.py) | Backward registration of whole 3D intensity patches, without GT. |
@@ -116,6 +118,7 @@ Use the public Studio adapter for application integration. Edit upstream or revi
 | [`scripts/hayes_tracking/timing_completion.py`](engine/scripts/hayes_tracking/timing_completion.py) | Audit handled infeasible alternatives without rewriting historical timing. |
 | [`scripts/hayes_tracking/volume_sanity_review.py`](engine/scripts/hayes_tracking/volume_sanity_review.py) | Development volume triggers and mandatory signal-support audit. |
 | [`scripts/hayes_transient_runtime.py`](engine/scripts/hayes_transient_runtime.py) | Review transient branches and artifact candidates |
+| [`scripts/pipeline_voxel_calibration.py`](engine/scripts/pipeline_voxel_calibration.py) | Bind acquisition spacing to one frozen workflow and its exported annotations. |
 | [`scripts/prepare_reviewed_boundary.py`](engine/scripts/prepare_reviewed_boundary.py) | Create initial identities from an explicitly reviewed frame |
 | [`scripts/run_cell_universe_pipeline.py`](engine/scripts/run_cell_universe_pipeline.py) | Freeze inputs and execute all complete algorithm stages |
 | [`scripts/tiff_sequence_inputs.py`](engine/scripts/tiff_sequence_inputs.py) | Select sequence originals and record excluded crop variants |

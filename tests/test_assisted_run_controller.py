@@ -45,6 +45,99 @@ class AssistedControllerTests(unittest.TestCase):
     def write(self, name, data):
         (self.root / name).write_text(json.dumps(data))
 
+    def test_invalid_selected_yaml_identifies_problem_before_creating_run(self):
+        from celluniverse_napari_app.runtime.full_pipeline_engine import bundled_engine_root
+
+        root = bundled_engine_root()
+        output = self.root / 'new session'
+        config = dict(start=1, end=2, dataset='Sample', input_dir=str(self.root), output_root=str(output))
+        import yaml
+        valid = yaml.safe_load((root / module.ENGINE_PROFILE).read_text())
+        for doc, error in (('bad: [', 'Cannot read Algorithm YAML'),
+                           ('schema: segmentation', 'portable full workflow'),
+                           (yaml.safe_dump(dict(valid, final_profile='celluniverse://config/missing.yaml')), 'final_profile')):
+            path = self.root / 'selected.yaml'
+            path.write_text(doc)
+            with self.subTest(error=error), patch.object(self.controller, '_short_command') as prepare:
+                self.controller.start(dict(config, engine_yaml=str(path)))
+                self.assertEqual(self.events[-1]['state'], 'error')
+                self.assertIn(error, self.events[-1]['message'])
+                self.assertFalse(output.exists())
+                prepare.assert_not_called()
+
+    def test_manual_run_checks_seed_and_range_before_starting_worker(self):
+        import numpy as np
+        import tifffile
+        from celluniverse_napari_app.runtime.full_pipeline_engine import bundled_engine_root
+
+        root = bundled_engine_root()
+        images = self.root / 'Pos4'
+        images.mkdir()
+        for frame in (1, 2):
+            tifffile.imwrite(images / f't{frame:03d}.tif', np.zeros((2, 3, 4), np.uint8), photometric='minisblack')
+        seed = self.root / 'start.csv'
+        seed.write_text('file,name,x,y,z,aRadius,bRadius,cRadius,datasetName,datasetTiffFolder,'
+                        'voxel_size_x,voxel_size_y,voxel_size_z,voxelCalibrationSource\n'
+                        f't001.tif,A,5,5,5,2,2,2,Pos4,{images},0.3,0.3,0.6,manual\n')
+        config = dict(mode='automatic', start=1, end=2, dataset='Pos4', reviewed_csv=str(seed),
+                      input_dir=str(images), output_root=str(self.root / 'manual'), engine_yaml=str(root / module.ENGINE_PROFILE))
+        from hashlib import sha256
+        for change, message in (({'dataset':'Pos3'}, 'declares dataset'), ({'end':3}, 'missing'),
+                                ({'start':2}, 'no records'), ({}, None)):
+            with self.subTest(change=change), patch.object(QtCore.QProcess, 'start') as prepare:
+                self.controller.start(dict(config, **change))
+                timer = QtCore.QElapsedTimer()
+                timer.start()
+                while self.controller._command and not prepare.called and timer.elapsed() < 10000:
+                    QtTest.QTest.qWait(5)
+                if message:
+                    self.assertIn(message, self.events[-1]['message'])
+                    prepare.assert_not_called()
+                    self.assertFalse(self.controller.is_busy())
+                else:
+                    prepare.assert_called_once()
+                    config_path = self.controller.session_dir / module.SETUP_NAME
+                    checked = json.loads(config_path.read_text())
+                    self.assertEqual(checked['reviewed_csv_sha256'], sha256(seed.read_bytes()).hexdigest())
+                    self.assertEqual(checked['voxel_calibration_source'], 'manual')
+                    self.assertEqual(checked['voxel_spacing_xyz'], [0.3, 0.3, 0.6])
+
+    def test_run_shortens_damaged_last_tiff_before_launch_without_another_drop(self):
+        import numpy as np
+        import tifffile
+        from celluniverse_napari_app.diagnostics.assisted_monitor_panel import AssistedRunPanel
+        from celluniverse_napari_app.runtime.full_pipeline_engine import bundled_engine_root
+
+        images = self.root / 'Pos3'
+        images.mkdir()
+        tifffile.imwrite(images / 't141.tif', np.zeros((2, 3, 4), np.uint8), photometric='minisblack')
+        tifffile.imwrite(images / 't142.tif', np.zeros((2, 3, 4), np.uint8), photometric='minisblack')
+        tifffile.imwrite(images / 't143.tif', np.zeros((3, 4), np.uint8))
+        panel = AssistedRunPanel()
+        self.addCleanup(panel.deleteLater)
+        self.controller.session_configured.connect(panel.show_run_config)
+        self.controller.status_changed.connect(panel.set_status)
+        logs = []
+        self.controller.log_line.connect(logs.append)
+        submitted = dict(start=141, end=143, input_dir=str(images), dataset='Pos3',
+                         output_root=str(self.root / 'session'), manual_voxel_ratio='1:1:4',
+                         engine_yaml=str(bundled_engine_root() / module.ENGINE_PROFILE))
+        at_launch = []
+        def capture_launch(*args):
+            saved = json.loads((self.controller.session_dir / module.SETUP_NAME).read_text())
+            at_launch.append((panel.end_frame.value(), panel.progress.maximum(), saved, list(logs)))
+        with patch.object(QtCore.QProcess, 'start', side_effect=capture_launch) as launch:
+            self.controller.start(submitted)
+            clock = QtCore.QElapsedTimer()
+            clock.start()
+            while self.controller._command and not launch.called and clock.elapsed() < 5000:
+                QtTest.QTest.qWait(5)
+            launch.assert_called_once()
+        end, total, manifest, messages = at_launch[0]
+        self.assertEqual((end, total, manifest['end'], manifest['requested_end']), (142, 2, 142, 143))
+        self.assertIn('t143.tif', manifest['input_notice'])
+        self.assertIn(manifest['input_notice'], messages)
+
     def test_failed_preparation_can_retry_without_overwriting_evidence(self):
         original = self.root / 'failed'
         (original / 'engine').mkdir(parents=True)
@@ -344,6 +437,11 @@ class AssistedControllerTests(unittest.TestCase):
         self.assertEqual((progress['accepted_frames'], progress['completed_frames'], progress['total_frames']), (2, 3, 4))
         self.assertEqual((progress['accepted_percent'], progress['completed_percent']), (50., 75.))
         self.assertIsNone(progress['stage_fraction'])
+
+    def test_frame_zero_counts_as_a_computed_observation(self):
+        progress = module.present_status(dict(state='needs_review', start=0, end=1,
+            first_prediction_frame=0, accepted_frame=-1, frame=0))['progress']
+        self.assertEqual((progress['accepted_frames'], progress['completed_frames'], progress['total_frames']), (0, 1, 2))
 
     def test_preparation_locks_before_command_and_keeps_requested_frame_total(self):
         with patch.object(module, 'discover_engine_root', return_value=self.root), \

@@ -10,6 +10,7 @@ import hashlib,itertools,json,time
 import numpy as np
 from hayes_tracking.assignment import selected_conflicts
 from hayes_tracking.scene_component import _observed,_support
+from hayes_tracking.scene_dropout import GeometryOutsideImage
 from hayes_tracking.scene_contact import _established
 from hayes_tracking.scene_evidence import MODELS,geometry_key
 
@@ -89,7 +90,13 @@ def review_borrowed_geometry(image,parents,candidates,options,chosen,settings,sp
                     if ck not in cache:
                         body=dict(cell_id=parents[pi]['cell_id'],center_xyz=deepcopy(donor['cells'][bi]['center_xyz']),
                             shape_matrix=deepcopy(donor['cells'][bi]['shape_matrix']),source_candidate_ids=[candidates[i]['cell_id'] for i in owned])
-                        before=deepcopy(body);terms,domain=score_option(pi,list(owned),[body])
+                        before=deepcopy(body)
+                        try:
+                            terms,domain=score_option(pi,list(owned),[body])
+                        except GeometryOutsideImage:
+                            receipt.setdefault('outside_image_assignments', []).append(
+                                dict(parent_index=pi, donor_body_index=bi))
+                            break
                         if body!=before:raise ValueError('Borrowed geometry scoring changed the supplied body')
                         needed=('residual','normalized_residual','motion','shape','complexity','total')
                         if terms.get('exact_full_roi') is not True or any(not np.isfinite(float(terms.get(k,np.nan))) for k in needed):raise ValueError('Borrowed geometry requires finite exact Domain score terms')
@@ -99,7 +106,7 @@ def review_borrowed_geometry(image,parents,candidates,options,chosen,settings,sp
                             borrowed_geometry=dict(donor_hypothesis_id=donor['hypothesis_id'],donor_source_indices=list(sources),
                                 donor_body_index=bi,geometry_optimized=False,domain=deepcopy(domain)))
                     scene.append(cache[ck])
-                if not feasible_scene(scene,pair,sources,outside):continue
+                if len(scene) != len(pair) or not feasible_scene(scene,pair,sources,outside):continue
                 name='scene_'+hashlib.sha256(json.dumps(sorted(o['hypothesis_id'] for o in scene)).encode()).hexdigest()[:20]
                 scenes[name]=scene;row['plans'][name]=dict(hypotheses=[o['hypothesis_id'] for o in scene],donor=donor['hypothesis_id'],
                     parent_source_assignment=[dict(parent_index=o['parent_index'],sources=o['source_indices']) for o in scene])

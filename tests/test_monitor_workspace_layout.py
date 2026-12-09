@@ -73,6 +73,62 @@ class MonitorWorkspaceTests(unittest.TestCase):
         self.assertIsNone(m._watch_root)
         self.assertIs(m.sync_stack.currentWidget(), m.live_views.sync_widget)
 
+    def test_watch_pickers_open_displayed_paths_despite_other_dialog_history(self):
+        from celluniverse_napari_app.runtime import file_dialog_history as dialogs
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            stale, results, images, annotations = [root / name for name in ('Pos0', 'run', 'TIFF', 'GT')]
+            for directory in (stale, results, images, annotations):
+                directory.mkdir()
+            source = annotations / 'Pos4.csv'
+            source.touch()
+            m = self.monitor
+            m.output_dir.setText(str(results))
+            m.real_tif_dir.setText(str(images))
+            m.gt_csv.setText(str(source))
+            settings = QtCore.QSettings(str(root / 'history.ini'), QtCore.QSettings.IniFormat)
+            opened = []
+
+            def inspect(dialog):
+                opened.append((Path(dialog.directory().absolutePath()), dialog.selectedFiles()))
+                return QtWidgets.QDialog.Rejected
+
+            with patch.object(dialogs.QtCore, 'QSettings', return_value=settings), \
+                    patch.object(QtWidgets.QFileDialog, 'exec_', inspect):
+                for key in ('watch_results', 'watch_tiffs', 'watch_reference'):
+                    dialogs.remember_directory(key, stale)
+                for picker in m._watch_pickers:
+                    picker.findChild(QtWidgets.QToolButton).click()
+                self.assertEqual([directory for directory, _ in opened], [results, images, annotations])
+                self.assertEqual(opened[-1][1], [str(source)])
+
+    def test_new_output_filename_and_empty_field_history(self):
+        from celluniverse_napari_app.runtime import file_dialog_history as dialogs
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            other, target = root / 'previous folder', root / 'current run'
+            other.mkdir()
+            target.mkdir()
+            settings = QtCore.QSettings(str(root / 'history.ini'), QtCore.QSettings.IniFormat)
+            opened = []
+
+            def inspect(dialog):
+                opened.append((Path(dialog.directory().absolutePath()), dialog.selectedFiles()))
+                return QtWidgets.QDialog.Rejected
+
+            with patch.object(dialogs.QtCore, 'QSettings', return_value=settings), \
+                    patch.object(QtWidgets.QFileDialog, 'exec_', inspect):
+                dialogs.remember_directory('export', other)
+                dialogs.choose_directory(self.monitor, 'Choose destination', 'export', '', prefer_current=True)
+                self.assertEqual(opened[-1][0], other)
+                future = target / 'Final result.csv'
+                dialogs.choose_save_file(self.monitor, 'Final CSV', 'export', future, prefer_current=True)
+                self.assertEqual(opened[-1], (target, [str(future)]))
+                dialogs.choose_directory(self.monitor, 'Unrelated picker', 'export', other)
+                self.assertEqual(opened[-1][0], target)
+
     def test_watch_studio_run_follows_accepted_frames_in_the_chosen_copy(self):
         m = self.monitor
         m.show()

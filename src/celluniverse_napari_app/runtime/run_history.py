@@ -262,6 +262,37 @@ class RunHistory:
                 entries[path] = item
         return entries
 
+    def matching_acquisition(self, tiff):
+        """Find a prepared run that recorded this exact image in this folder."""
+        from ..datasets.voxel_calibration import parse_voxel_ratio
+
+        tiff = Path(tiff).resolve()
+        settings = self._settings()
+        roots = self._roots if self._roots is not None else (
+            Path(default_output_root(settings)), Path(built_in_output_root(settings)))
+        paths = {p for p, entry in self._saved().items() if entry.get("input_dir") == str(tiff.parent)}
+        for root in set(roots):
+            paths.update(root.glob("session_*"))
+        digest = None
+        for path in sorted(paths, key=lambda p: p.name, reverse=True):
+            cfg = _object(run_path(path, INPUT))
+            if cfg.get("input_dir") != str(tiff.parent):
+                continue
+            plan = _object(run_path(path, "engine") / "plan.json")
+            for job in plan.get("jobs", []):
+                image = next((row for row in job.get("raw_images", []) if row.get("path") == str(tiff)), None)
+                if not image or tiff.stat().st_size != image.get("bytes"):
+                    continue
+                if digest is None:
+                    digest = _digest(tiff)
+                if image.get("sha256") != digest:
+                    continue
+                ratio = None
+                if plan.get("voxel_calibration_source") == "relative":
+                    ratio = parse_voxel_ratio(":".join(map(str, plan["voxel_ratio_xyz"])))
+                return path, ratio
+        return None, None
+
     def runs(self):
         saved = self._saved()
         found = {}

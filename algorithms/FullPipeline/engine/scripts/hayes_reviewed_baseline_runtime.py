@@ -10,6 +10,7 @@ import hayes_hierarchy_runtime as rt
 from hayes_temporal_runtime import retry_io,canonical,digest_bytes
 from hayes_tracking.assignment import solve_assignment as budgeted_assignment
 from hayes_tracking.run_timing import Recorder, activate, current, span
+from tiff_sequence_inputs import discover_frames
 
 def write(path,value,stage='json_write'):
     with span(stage, events=False):
@@ -63,7 +64,7 @@ def _run(args):
     with span('seed_read'):
         seed=json.loads(args.seed.read_text());start=int(seed['frame'])
     with span('input_discovery'):
-        paths=retry_io(lambda:rt.discover_frames(args.input_dir,start,args.end))
+        paths=retry_io(lambda:discover_frames(args.input_dir,start,args.end))
     out=args.output;out.mkdir(parents=True,exist_ok=True)
     spacing=np.asarray(section['spacing_xyz'],float);settings=section['optimization']
     stamp=dict(config_sha256=timed_sha(args.config),seed_sha256=timed_sha(args.seed),

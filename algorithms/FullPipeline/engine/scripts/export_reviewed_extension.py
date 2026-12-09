@@ -48,7 +48,8 @@ def bind_export_rows(rows, dataset, folder):
             row['datasetTiffFolder'] = str(folder)
 
 
-def export_reviewed_extension(source,manifest,boundary,gt,target,*,dataset,studio_source=INSTALLED_SOURCE,volume_audit=None):
+def export_reviewed_extension(source,manifest,boundary,gt,target,*,dataset,studio_source=INSTALLED_SOURCE,volume_audit=None,
+                              schema_csv=None):
     source,manifest,boundary,gt,target=map(Path,(source,manifest,boundary,gt,target))
     studio_source=Path(studio_source)
     seed=read_json(boundary/'seed.json')
@@ -63,7 +64,7 @@ def export_reviewed_extension(source,manifest,boundary,gt,target,*,dataset,studi
     with gt.open(encoding='utf-8-sig',newline='') as f:
         r=csv.DictReader(f);fields=list(r.fieldnames);prefix=[row for row in r if frame_of(row)<=anchor]
     bind_export_rows(prefix, dataset, raw)
-    if not tmp.exists():export(source,manifest,gt,tmp,dataset=dataset,studio_source=studio_source,volume_audit=volume_audit)
+    if not tmp.exists():export(source,manifest,schema_csv or gt,tmp,dataset=dataset,studio_source=studio_source,volume_audit=volume_audit)
     else:
         receipt = read_json(tmp.with_suffix('.review.json'))
         if (receipt.get('source_sha256') != sha(source) or receipt.get('manifest_sha256') != sha(manifest)
@@ -129,10 +130,13 @@ def export_reviewed_extension(source,manifest,boundary,gt,target,*,dataset,studi
     from celluniverse_napari_app.tracking.auto_lineage_io import load_selection
     from celluniverse_napari_app.annotations.annotation_metadata import annotation_color
     from evaluate_hayes_demo import read_gt
-    volumes=[raw/f'SPIMA_t{f:03d}.tif' for f in range(1,end+1)]
-    voxel=[float(prefix[0]['voxel_size_'+a]) for a in 'xyz'];scale=voxel[2]/voxel[0]
+    from tiff_sequence_inputs import discover_frames
+    start=min(frame_of(row) for row in prefix)
+    volumes=list(discover_frames(raw,start,end).values())
+    from pipeline_voxel_calibration import csv_geometry_metric
+    voxel=csv_geometry_metric(pred[0]);scale=voxel[2]/(.5*(voxel[0]+voxel[1]))
     loaded=load_selection([target],volumes,scale,tuple(voxel[::-1]),dataset_name=dataset)
-    if loaded.frames!=tuple(range(1,end+1)) or loaded.gaps:raise AssertionError('CSV frame range changed')
+    if loaded.frames!=tuple(range(start,end+1)) or loaded.gaps:raise AssertionError('CSV frame range changed')
     final=read_json(source);nodes={};edges=set();max_center=0.
     for f,cells in loaded.cells_by_frame.items():
         for c in cells:

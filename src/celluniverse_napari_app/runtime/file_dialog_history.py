@@ -36,6 +36,22 @@ def remembered_directory(category: str, fallback: str | Path | None = None) -> P
     return _fallback_directory(fallback)
 
 
+def _dialog_location(
+    category: str, fallback: str | Path | None, prefer_current: bool,
+) -> tuple[Path, str | None]:
+    """For a populated path field, open its directory and select its own filename."""
+    if prefer_current and fallback and str(fallback).strip():
+        # Preserve the displayed folder if its file is a symlink to a release
+        # elsewhere. A missing output may still have an existing parent.
+        current = Path(fallback).expanduser().absolute()
+        if current.is_dir():
+            return current, None
+        for directory in current.parents:
+            if directory.is_dir():
+                return directory, current.name if directory == current.parent else None
+    return remembered_directory(category, fallback), None
+
+
 def remember_directory(category: str, directory: str | Path) -> None:
     candidate = Path(directory).expanduser().resolve(strict=False)
     if candidate.is_file():
@@ -71,15 +87,20 @@ def choose_open_file(
     category: str,
     fallback: str | Path | None = None,
     name_filter: str = "All files (*)",
+    *,
+    prefer_current: bool = False,
 ) -> str:
+    directory, filename = _dialog_location(category, fallback, prefer_current)
     dialog = QtWidgets.QFileDialog(
         parent,
         title,
-        str(remembered_directory(category, fallback)),
+        str(directory),
         name_filter,
     )
     dialog.setFileMode(QtWidgets.QFileDialog.ExistingFile)
     dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptOpen)
+    if filename is not None:
+        dialog.selectFile(filename)
     accepted = dialog.exec_() == QtWidgets.QDialog.Accepted
     selected = dialog.selectedFiles()[0] if accepted and dialog.selectedFiles() else ""
     _remember_dialog_location(dialog, category, selected or None)
@@ -109,11 +130,14 @@ def choose_directory(
     title: str,
     category: str,
     fallback: str | Path | None = None,
+    *,
+    prefer_current: bool = False,
 ) -> str:
+    directory, _ = _dialog_location(category, fallback, prefer_current)
     dialog = QtWidgets.QFileDialog(
         parent,
         title,
-        str(remembered_directory(category, fallback)),
+        str(directory),
     )
     dialog.setFileMode(QtWidgets.QFileDialog.Directory)
     dialog.setOption(QtWidgets.QFileDialog.ShowDirsOnly, True)
@@ -130,18 +154,23 @@ def choose_save_file(
     category: str,
     fallback: str | Path | None = None,
     name_filter: str = "All files (*)",
+    *,
+    prefer_current: bool = False,
 ) -> str:
     fallback_path = Path(fallback).expanduser() if fallback and str(fallback).strip() else None
+    directory, filename = _dialog_location(category, fallback_path, prefer_current)
     dialog = QtWidgets.QFileDialog(
         parent,
         title,
-        str(remembered_directory(category, fallback_path)),
+        str(directory),
         name_filter,
     )
     dialog.setFileMode(QtWidgets.QFileDialog.AnyFile)
     dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
-    if fallback_path is not None and fallback_path.name:
-        dialog.selectFile(fallback_path.name)
+    if not prefer_current and fallback_path is not None:
+        filename = fallback_path.name
+    if filename:
+        dialog.selectFile(filename)
     accepted = dialog.exec_() == QtWidgets.QDialog.Accepted
     selected = dialog.selectedFiles()[0] if accepted and dialog.selectedFiles() else ""
     _remember_dialog_location(dialog, category, selected or None)

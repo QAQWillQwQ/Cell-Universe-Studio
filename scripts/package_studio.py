@@ -405,7 +405,8 @@ def bind_monitor_backends(bundle: Path, cell_lumen: Path, provenance: dict) -> t
         bindings[relative.as_posix()] = {"source_sha256": before, "packaged_sha256": after}
 
     # The historical dispatch invokes executable Python adapters by shebang.
-    for name in ("hayes_native_brightness_retry.py", "cell_lumen_surface_detector.py", "cell_lumen_radial_center_detector.py"):
+    for name in ("hayes_native_brightness_retry.py", "acquisition_native_detector.py",
+                 "cell_lumen_surface_detector.py", "cell_lumen_radial_center_detector.py"):
         (embedded / "scripts" / name).chmod(0o755)
     python = bundle / "Contents/MacOS/python3"
     if not python.exists():

@@ -7,7 +7,7 @@ from tiff_sequence_inputs import frame_number
 def annotation_frame(filename):
     """Use the same observation number as the TIFF sequence used for inference."""
     frame = frame_number(filename)
-    if frame is None or frame < 1:
+    if frame is None:
         raise ValueError('Unknown annotation frame: ' + str(filename))
     return frame
 
@@ -32,8 +32,8 @@ def validate_jobs(config):
         if job.get('reuse_detections') and not Path(job['reuse_detections']).is_absolute():raise ValueError('Detection cache path must be absolute')
         seen[job['name']]=job
 
-def freeze_profile_chain(uri,cpp,policy,resolve,sha):
-    """Copy the existing bound chain, changing only explicit temporal policy."""
+def freeze_profile_chain(uri,cpp,policy,resolve,sha,*,baseline_binding=None):
+    """Rebind the downstream chain to the session's temporal policy and calibrated baseline."""
     if policy not in ('legacy','incremental'):raise ValueError('Unknown temporal reference policy')
     checked=set()
     def current_policy(current):
@@ -48,13 +48,20 @@ def freeze_profile_chain(uri,cpp,policy,resolve,sha):
             holder=data;key,hkey=found[0]
         if sha(resolve(holder[key],cpp))!=holder[hkey]:raise ValueError('Bound upstream profile hash mismatch')
         return current_policy(holder[key])
-    if current_policy(uri)==policy:return uri,{}
+    if current_policy(uri)==policy and baseline_binding is None:return uri,{}
     generated={}; visiting=set()
     def clone(current):
         path=resolve(current,cpp)
         if current in visiting:raise ValueError('Cyclic profile chain')
         visiting.add(current);data=yaml.safe_load(path.read_text())
-        if data.get('schema')=='cell_lumen_joint_body_v1':data['temporal_reference_policy']=policy
+        if data.get('schema')=='cell_lumen_joint_body_v1':
+            data['temporal_reference_policy']=policy
+            if baseline_binding is not None:
+                original, replacement = baseline_binding
+                if (sha(resolve(data['base_profile'],cpp)) != data['base_profile_sha256']
+                        or sha(resolve(original,cpp)) != data['base_profile_sha256']):
+                    raise ValueError('Downstream profile does not match the selected baseline')
+                data.update(base_profile=replacement, base_profile_sha256=sha(resolve(replacement,cpp)))
         else:
             pairs=[('family_profile','family_profile_sha256'),('texture_profile','texture_profile_sha256')]
             if isinstance(data.get('upstream'),dict):holder=data['upstream'];key,hkey='path','sha256'

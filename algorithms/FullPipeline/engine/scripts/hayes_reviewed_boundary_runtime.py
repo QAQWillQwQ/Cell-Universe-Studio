@@ -100,7 +100,8 @@ def finalize(location):
             for cell in frame['cells']:
                 source=by_key[frame['frame'],cell['geometry_source_id']]
                 cell['final_proposal_id']=source['cell_id']
-                for k in ('cellLabels','classification_review','abnormal_review','abnormal_fragment_review','spatial_background_review'):
+                for k in ('cellLabels','classification_review','abnormal_review','abnormal_fragment_review',
+                          'spatial_background_review','shared_endpoint_recenter'):
                     if k in source:cell[k]=deepcopy(source[k])
         # Completion has its own exact-body texture keys after the relink.
         tex=store.get('completion_texture.json',lambda:texture_evidence(result['frames'],spacing,volumes.get))

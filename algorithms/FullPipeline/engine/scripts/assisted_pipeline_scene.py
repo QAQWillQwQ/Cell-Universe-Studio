@@ -11,6 +11,7 @@ from pathlib import Path
 import signal
 
 import hayes_scene_review_runtime as scene
+from tiff_sequence_inputs import discover_frames
 
 
 def with_accepted_history(original, binding):
@@ -68,7 +69,14 @@ def main():
             args.seed_provenance = 'Immutable accepted prefix; approval method: ' + binding['source']
     signal.signal(signal.SIGTERM, scene.rt.cancel)
     signal.signal(signal.SIGINT, scene.rt.cancel)
-    scene.run(args)
+    # The pinned baseline predates OME names and AppleDouble crop filtering.
+    # Use the same observations selected during session preparation.
+    previous_discover = scene.rt.discover_frames
+    try:
+        scene.rt.discover_frames = discover_frames
+        scene.run(args)
+    finally:
+        scene.rt.discover_frames = previous_discover
 
 
 if __name__ == '__main__':

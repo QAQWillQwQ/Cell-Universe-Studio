@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtWidgets, sip
 
-from .full_pipeline_engine import ENGINE_SCRIPT, ENGINE_PROFILE, resolve_engine_root, runtime_python, studio_source_root
+from .full_pipeline_engine import ENGINE_SCRIPT, ENGINE_PROFILE, resolve_engine_root, runtime_python, studio_source_root, validate_run_workflow
 from .assisted_log import AssistedLogTail
 from .assisted_timing import AssistedTimingReader
 from .._locations import STUDIO_ROOT
@@ -59,13 +59,15 @@ def present_status(status: dict) -> dict:
         stage = str(activity['stage'])
     label = STAGE_LABELS.get(stage, stage.replace('_', ' ').capitalize() or 'Ready')
     value['stage_label'] = label
-    start = int(value.get('first_prediction_frame') or value.get('start') or 1)
-    end = int(value.get('end') or start)
+    start = next((int(value[key]) for key in ('first_prediction_frame', 'start')
+                  if value.get(key) is not None), 1)
+    end = int(value['end']) if value.get('end') is not None else start
     total = max(0, end - start + 1)
     accepted_frame = int(value.get('accepted_frame') if value.get('accepted_frame') is not None else start - 1)
     completed_frame = accepted_frame
     if value['state'] == 'needs_review':
-        completed_frame = max(completed_frame, int(value.get('frame') or start - 1))
+        if value.get('frame') is not None:
+            completed_frame = max(completed_frame, int(value['frame']))
     if value['state'] in {'completed', 'complete'}:
         completed_frame = accepted_frame = end
     accepted = min(total, max(0, accepted_frame - start + 1))
@@ -152,6 +154,31 @@ class _PollResult(QtCore.QObject):
     ready = QtCore.pyqtSignal(object)
 
 
+class _RunInputCheck(QtCore.QRunnable):
+    def __init__(self, config, manifest):
+        super().__init__()
+        self.config, self.manifest = config, manifest
+        self.result = _PollResult()
+
+    def run(self):
+        from .assisted_csv_start import check_run_inputs
+        try:
+            checked = check_run_inputs(self.config)
+            # Commit the calibration for these exact inputs, including clearing
+            # spacing inherited from a previously previewed acquisition.
+            config = dict(self.config)
+            config.pop('voxel_spacing_xyz', None)
+            config.pop('voxel_ratio_xyz', None)
+            config.pop('requested_end', None)
+            config.pop('input_notice', None)
+            config.update(checked)
+            _write_json(self.manifest, config)
+        except Exception as exc:
+            self.result.ready.emit(str(exc))
+            return
+        self.result.ready.emit(config)
+
+
 class _PauseWrite(QtCore.QRunnable):
     def __init__(self, session, before_launch=False):
         super().__init__()
@@ -217,6 +244,7 @@ class _SessionPoll(QtCore.QRunnable):
 
 
 class AssistedRunController(QtCore.QObject):
+    session_configured = QtCore.pyqtSignal(object, dict)
     status_changed = QtCore.pyqtSignal(dict)
     log_line = QtCore.pyqtSignal(str)
     review_required = QtCore.pyqtSignal(dict)
@@ -298,6 +326,7 @@ class AssistedRunController(QtCore.QObject):
             self._engine = discover_engine_root(str(config.get("engine_yaml", "")))
             if not config.get("engine_yaml"):
                 config["engine_yaml"] = str(self._engine / ENGINE_PROFILE)
+            self._select_python(config["engine_yaml"])
             output = Path(config["output_root"]).expanduser()
             _require_external(output)
             output = output.resolve()
@@ -334,19 +363,21 @@ class AssistedRunController(QtCore.QObject):
             from .run_history import RunHistory
             self._log_tail.reset(output)
             RunHistory(self.settings).remember(output)
+            self.session_configured.emit(output, config)
             self._publish({"state": "pause_requested" if pending_pause else "preparing",
                 "stage": "freezing engine and inputs", "session_dir": str(output),
                 "start": config.get('start', 1), "end": config.get('end', 1),
                 "first_prediction_frame": int(config.get('start', 1)) + bool(config.get('reviewed_csv'))})
-            self._select_python(config["engine_yaml"])
-            self._short_command(["prepare", "--config", str(config_path), "--cpp-root", str(self._engine)], self._prepared)
+            self._short_command(["prepare", "--config", str(config_path), "--cpp-root", str(self._engine)], self._prepared,
+                                check_inputs=_RunInputCheck(config, config_path))
         except Exception as exc:
             self._error(exc)
 
     def _select_python(self, yaml_path: str) -> None:
+        validate_run_workflow(self._engine, yaml_path)
         self._python = runtime_python(self._engine, yaml_path)
 
-    def _short_command(self, arguments: list[str], success) -> None:
+    def _short_command(self, arguments: list[str], success, *, check_inputs=None) -> None:
         if self._command is not None:
             raise RuntimeError("Another session command is still running.")
         assert self._engine is not None
@@ -401,7 +432,25 @@ class AssistedRunController(QtCore.QObject):
         environment.insert('CELLUNIVERSE_STUDIO_SESSION_DIR', str(self.session_dir.resolve()))
         process.setProcessEnvironment(environment)
         process.setWorkingDirectory(str(self._engine))
-        process.start(self._python, ["-B", str(self._engine / ENGINE_SCRIPT), *arguments])
+        def launch(checked=None):
+            if sip.isdeleted(self) or sip.isdeleted(process) or self._command is not process:
+                return
+            if isinstance(checked, str):
+                self._command = None
+                process.deleteLater()
+                self._error(checked)
+                return
+            if checked and 'requested_end' in checked:
+                self.session_configured.emit(self.session_dir, checked)
+                self._publish(dict(self.status, end=checked['end']))
+                self.log_line.emit(checked['input_notice'])
+            process.start(self._python, ["-B", str(self._engine / ENGINE_SCRIPT), *arguments])
+
+        if check_inputs is None:
+            launch()
+        else:
+            check_inputs.result.ready.connect(launch, QtCore.Qt.QueuedConnection)
+            QtCore.QThreadPool.globalInstance().start(check_inputs)
 
     def _prepared(self):
         assert self.session_dir is not None and self._engine is not None

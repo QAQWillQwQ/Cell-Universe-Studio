@@ -202,6 +202,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     review_edit_requested = QtCore.pyqtSignal(dict)
     initializer_csv_requested = QtCore.pyqtSignal(str)
+    initializer_frame_requested = QtCore.pyqtSignal(str, int)
     busy_changed = QtCore.pyqtSignal(bool)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
@@ -812,9 +813,13 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         from ..runtime.assisted_run_controller import AssistedRunController, default_engine_yaml
         self.assisted_controller = AssistedRunController(self)
         panel = self.assisted_panel
+        self.assisted_controller.session_configured.connect(self._show_run_config)
         panel.dataset.textChanged.connect(self.setWindowTitle)
         panel.engine_yaml.setText(default_engine_yaml())
         panel.start_requested.connect(self._start_assisted)
+        panel.tiff_folder_requested.connect(lambda source: self._drop_continuation(source, from_picker=True))
+        panel.annotate_start_button.clicked.connect(lambda: self.initializer_frame_requested.emit(
+            panel.input_dir.text().strip(), panel.start_frame.value()))
         self._seed_preview_timer = QtCore.QTimer(self)
         self._seed_preview_timer.setSingleShot(True)
         self._seed_preview_timer.setInterval(400)
@@ -840,9 +845,15 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             try:
                 config = _saved_run_config(session) or {}
             except (OSError, ValueError, KeyError, TypeError) as exc:
-                self._append_log(f"Cannot read the dataset name for {session.name}: {exc}")
+                self._append_log(f"Cannot read the run settings for {session.name}: {exc}")
                 config = {}
-            self.setWindowTitle(str(config.get('dataset') or ''))
+            self._show_run_config(session, config)
+
+    def _show_run_config(self, session, config):
+        self.assisted_panel.show_run_config(session, config)
+        # Input changes from the saved manifest must not start a preview
+        # of the seed on top of the current accepted frame.
+        self._seed_preview_timer.stop()
 
     def _preview_start_csv(self):
         if self.is_algorithm_busy() or self._continuation_task is not None:
@@ -856,7 +867,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         try:
             from ..tracking.lineage_selection import inspect_csv_selection
             from ..editor.csv_open import _manual_tiff_match
-            from ..runtime.assisted_csv_start import continuation_start, marked_review_end
+            from ..runtime.assisted_csv_start import continuation_start
             selection = inspect_csv_selection([source], for_generation=False)
             start = continuation_start(selection)
             _manual_tiff_match(selection, Path(folder))
@@ -864,10 +875,11 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             self._close_watch(restore=False)
             self._run_tiffs = Path(folder)
             self._review_request = None
-            if marked_review_end(source) is not None:
-                panel.start_frame.setValue(start)
-            if start == selection.frames[-1]:
-                self._queue_assisted_preview(source, start)
+            # Drop configures the initial range. A delayed preview must never
+            # replace the start frame someone just chose in the Run form.
+            requested = panel.start_frame.value()
+            if requested in selection.frames and start == selection.frames[-1]:
+                self._queue_assisted_preview(source, requested)
         except Exception as exc:
             self._live_view_failed('Start CSV preview: ' + str(exc))
 
@@ -918,7 +930,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
             if previous and not managed_csv(path):
                 self._staged_origin = (*self._staged_csv, str(previous[0]))
 
-    def _drop_continuation(self, source, folder=None, selection=None):
+    def _drop_continuation(self, source, folder=None, selection=None, *, from_picker=False, initializer_ratio=None):
         if self.is_algorithm_busy() or self._continuation_task is not None:
             if selection is not None:
                 self._end_csv_import()
@@ -937,17 +949,19 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         if not is_csv:
             dialog.setWindowTitle("Opening dataset")
         dialog.set_stage("Reading the saved CSV…" if is_csv and selection is None else "Checking the TIFF sequence…")
-        if self.isVisible():
+        if self.isVisible() or self.live_views.sync_is_open():
             dialog.present(self._csv_dialog_owner())
         from ..runtime.dataset_settings import csv_source_settings
         from ..runtime.assisted_run_controller import default_engine_yaml
         settings = csv_source_settings(self.settings)
         panel = self.assisted_panel
-        # A new acquisition starts with the maintained workflow shipped with
-        # Studio. A CSV continuation retains the reviewed session's selection.
-        preset = panel.engine_yaml.text().strip() if is_csv else ''
-        task = ContinuationTask(source, settings, preset or default_engine_yaml(),
-                                panel.mode.currentData(), folder, selection, output_parent=panel.next_output_folder())
+        # Drops configure a new run. Resuming an existing session uses its
+        # frozen workflow through the controller instead.
+        task = ContinuationTask(source, settings, default_engine_yaml(),
+                                panel.mode.currentData(), folder, selection, output_parent=panel.next_output_folder(),
+                                from_picker=from_picker)
+        task.initializer_ratio = initializer_ratio
+        task.initializer_folder = source if initializer_ratio is not None else None
         self._continuation_task = task
         self._lock_import_controls()
         self.monitor_status.setText('Matching CSV and TIFF frames...' if is_csv else 'Reading TIFF frame names...')
@@ -972,6 +986,8 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         self._show_alert({'title': 'Cannot open run input', 'message': message})
 
     def _continuation_ready(self, result):
+        initializer_ratio = getattr(self._continuation_task, "initializer_ratio", None)
+        from_picker = getattr(self._continuation_task, 'from_picker', False)
         self._finish_continuation_lookup()
         if self.is_algorithm_busy():
             self._end_csv_import()
@@ -988,13 +1004,15 @@ class AlgorithmMonitor(QtWidgets.QWidget):
                     self._end_csv_import()
                     return
             else:
-                folder = choose_directory(self._csv_dialog_owner(), 'Locate TIFF source once', 'assisted_csv_tiffs', selection.paths[0].parent)
+                source_hint = selection.tiff_folder
+                folder = choose_directory(self._csv_dialog_owner(), 'Locate TIFF source once', 'assisted_csv_tiffs',
+                                          source_hint or selection.paths[0].parent, prefer_current=bool(source_hint))
                 if not folder:
                     self._end_csv_import()
                     return
             self._drop_continuation(str(selection.paths[0]), str(folder), selection)
             return
-        if selection is None and not self.live_views.prepare_for_detail_change():
+        if not self.live_views.prepare_for_detail_change():
             # The modeless lookup can finish after another annotation edit
             # or while one of the review panes is running a detection.
             self._end_csv_import()
@@ -1002,48 +1020,53 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         # The lookup worker checked the selected bytes. The algorithm checks
         # that same digest again around its own read of the starting CSV.
         panel = self.assisted_panel
-        return_from_sync = selection is None and self.live_views.sync_is_open()
+        return_from_sync = self.live_views.sync_is_open()
         self._close_watch(restore=False)
+        self.live_views.clear_session(return_to_monitor=return_from_sync)
+        self._reset_preview()
+        previous = self.assisted_controller.session_dir
+        if previous is not None:
+            # Ignore late previews and polls from the old session when a
+            # newly dropped CSV or acquisition is waiting for Run.
+            panel._last_status.clear()
+            panel.session_label.clear()
+            panel.session_label.setToolTip('')
+            self.assisted_controller.detach_session(previous)
+            self.log.clear()
+        self._staged_csv = self._staged_origin = None
+        self._run_tiffs = Path(config['input_dir'])
         panel.output_root.setText(panel.next_output_folder())
-        for key in ('engine_yaml', 'input_dir', 'dataset', 'reviewed_csv'):
+        # Choosing a folder configures the acquisition fields only. YAML,
+        # starting annotations and the export file may already be chosen.
+        fields = ('input_dir', 'dataset') if from_picker else ('engine_yaml', 'input_dir', 'dataset', 'reviewed_csv')
+        for key in fields:
             getattr(panel, key).setText(config[key])
-        panel.delivery_csv.clear()
+        if not from_picker:
+            panel.delivery_csv.clear()
         panel.start_frame.setValue(config['start']); panel.end_frame.setValue(config['end'])
         self.setWindowTitle(config['dataset'])
         self.algorithm_section.set_expanded(True)
-        if selection is None:
-            self.live_views.clear_session(return_to_monitor=return_from_sync)
-            self.sidebar_host.set_expanded(True)
-            self._reset_preview()
-            previous = self.assisted_controller.session_dir
-            if previous is not None:
-                # A delayed poll must not reopen the previous 3D preview
-                # or restore its TIFF folder over the new acquisition.
-                panel._last_status.clear()
-                panel.session_label.clear()
-                panel.session_label.setToolTip('')
-                self.assisted_controller.detach_session(previous)
-                self.log.clear()
-            self._staged_csv = self._staged_origin = self._review_request = None
-            self._run_tiffs = Path(config['input_dir'])
-            panel.stage_restart()
-            self._seed_preview_timer.stop()
-            self._end_csv_import()
-            self.monitor_status.setText(f"{config['dataset']} · Frames {config['start']}–{config['end']}. Review settings, then click Run.")
-            self.controls_scroll.ensureWidgetVisible(panel.start_button)
-            return
-        self._append_log(f"{config['dataset']}: keep CSV through frame {config['start']}; compute frames {config['start'] + 1}-{config['end']}. TIFF: {config['input_dir']}")
-        self._stage_csv_selection(selection)
+        self.sidebar_host.set_expanded(True)
         panel.stage_restart()
         self._seed_preview_timer.stop()
         self._end_csv_import()
-        self.monitor_status.setText(
-            f"{config['dataset']} · CSV through frame {config['start']} · "
-            f"Run will compute frames {config['start'] + 1}–{config['end']}. "
-            "Review the settings, then click Run.")
-        if config.get('input_notice'):
-            self._append_log(config['input_notice'])
-            self._show_alert({'title': 'TIFF sequence ends early', 'message': config['input_notice']})
+        self.controls_scroll.ensureWidgetVisible(panel.start_button)
+        if selection is None:
+            status = f"{config['dataset']} · Frames {config['start']}–{config['end']}."
+            if from_picker and panel.reviewed_csv.text().strip():
+                self._seed_preview_timer.start()
+        else:
+            self._stage_csv_selection(selection)
+            self._append_log(f"{config['dataset']}: keep CSV through frame {config['start']}; compute frames {config['start'] + 1}-{config['end']}. TIFF: {config['input_dir']}")
+            status = (f"{config['dataset']} · CSV through frame {config['start']} · "
+                      f"Run will compute frames {config['start'] + 1}–{config['end']}.")
+        if notice := config.get('input_notice'):
+            self._append_log(notice)
+            status += f"\n{notice}"
+        self.monitor_status.setText(f"{status} Review the settings, then click Run.")
+        if initializer_ratio is not None:
+            panel.manual_voxel_ratio.setText(":".join(map(str, initializer_ratio)))
+            panel._start()
 
     def _algorithm_busy_changed(self, busy):
         if busy:
@@ -1323,7 +1346,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
                 fallback = current
                 if not fallback and line is self.output_dir:
                     fallback = self.assisted_controller.session_dir or self.assisted_panel.next_output_folder()
-                selected = choose_directory(self, title, category, fallback)
+                selected = choose_directory(self, title, category, fallback, prefer_current=True)
             else:
                 selected = choose_open_file(
                     self,
@@ -1331,6 +1354,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
                     category,
                     current,
                     "CSV files (*.csv);;All files (*)",
+                    prefer_current=True,
                 )
             if not selected:
                 return

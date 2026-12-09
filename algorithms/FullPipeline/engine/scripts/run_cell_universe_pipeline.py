@@ -77,7 +77,7 @@ def read_config(path,cpp):
     for job in config['jobs']:
         name=job['name'];names.append(name)
         if not re.fullmatch(r'[A-Za-z0-9_]+',name):raise ValueError('Unsafe job name')
-        if type(job['start']) is not int or job['start']<1:raise ValueError('Invalid start frame')
+        if type(job['start']) is not int or job['start']<0:raise ValueError('Invalid start frame')
         if job['end']!='last' and (type(job['end']) is not int or job['end']<job['start']):raise ValueError('Invalid end frame')
         for key in ('input_dir','delivery_dir'):
             if not Path(job[key]).is_absolute():raise ValueError('Dataset and delivery paths must be absolute')
@@ -97,12 +97,41 @@ def discover(job, selection_audit=None):
     if missing:raise ValueError('Missing TIFF frames: '+str(sorted(missing)))
     return [(f,files[f]) for f in wanted]
 
-def snapshot_files(cpp):
+def snapshot_files(cpp, config=None):
     """Collect code and resources, excluding macOS AppleDouble metadata."""
     cpp=Path(cpp)
     files=list((cpp/'scripts').rglob('*.py'))+list((cpp/'config/experimental').glob('*.yaml'))+list((cpp/'config/Yaml_Cell_Illuminate').glob('*.yaml'))+list((cpp/'runtime/cell_lumen_g2_expanded108_s300r300/native').glob('*'))
+    # Historical profiles use the compatibility directories above. New profiles
+    # can bind canonical YAMLs directly, even when nested several stages deep.
+    canonical_profiles = set()
+    pending = [config]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif (isinstance(value, str) and value.startswith('celluniverse://config/Algorithm_Yaml/')
+              and value.endswith('.yaml')):
+            profile = resolve(value, cpp)
+            if profile not in canonical_profiles:
+                canonical_profiles.add(profile)
+                pending.append(yaml.safe_load(profile.read_text()))
+    files.extend(canonical_profiles)
     return [src for src in sorted(set(files)) if src.is_file() and '__pycache__' not in src.parts
             and not any(part.startswith('._') for part in src.relative_to(cpp).parts)]
+
+def studio_frame_calibration(source):
+    """Use the TIFF reader shipped in this Studio, including offline packages."""
+    module_path = Path(source) / 'celluniverse_napari_app/datasets/voxel_calibration.py'
+    if not module_path.is_file():
+        raise ValueError(f'The selected Studio lacks its TIFF calibration reader: {module_path}')
+    spec = importlib.util.spec_from_file_location('_studio_tiff_calibration', module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if not hasattr(module, 'FrameVoxelCalibration'):
+        raise ValueError(f'The Studio TIFF calibration reader is incompatible: {module_path}')
+    return module.FrameVoxelCalibration
 
 def prepare(config_path,cpp):
     cpp=Path(cpp).resolve();config_digest=sha(config_path);cfg=read_config(config_path,cpp);root=Path(cfg['output_root'])
@@ -110,7 +139,7 @@ def prepare(config_path,cpp):
     if (root/'source_receipt.json').exists() or (root/'run_state.json').exists():raise FileExistsError('Already prepared or started; choose a new output root')
     root.mkdir(parents=True,exist_ok=True);frozen=root/'source_snapshot/C++'
     records={}
-    for src in snapshot_files(cpp):
+    for src in snapshot_files(cpp, cfg):
         dest=frozen/src.relative_to(cpp);before=sha(src)
         dest.parent.mkdir(parents=True,exist_ok=True)
         if dest.exists():raise FileExistsError(dest)
@@ -121,8 +150,24 @@ def prepare(config_path,cpp):
     schema=Path(cfg['export']['schema_csv']);target=root/'inputs/export_calibration.csv';target.parent.mkdir(exist_ok=True)
     with schema.open(encoding='utf-8-sig',newline='') as f:
         reader=csv.DictReader(f);fields=reader.fieldnames;row=next(reader)
-    calibration={k:row[k] for k in ('voxel_size_x','voxel_size_y','voxel_size_z')}
-    if any(not math.isfinite(float(v)) or float(v)<=0 for v in calibration.values()):raise ValueError('Invalid voxel calibration')
+    from pipeline_voxel_calibration import freeze_acquisition_profile, acquisition_metric
+    metric = acquisition_metric(cfg)
+    spacing = cfg.get('voxel_spacing_xyz')
+    axes = ('voxel_size_x', 'voxel_size_y', 'voxel_size_z')
+    source = cfg.get('voxel_calibration_source')
+    frame_check = studio_frame_calibration(cfg['export']['studio_source']) if source else None
+    frame_metric = metric
+    if source == 'preset':
+        preset = yaml.safe_load(resolve(cfg['baseline_profile'], cpp).read_text())
+        frame_metric = preset['hayes_demo']['spacing_xyz']
+    if source in ('relative','preset'):
+        calibration = {'voxelDisplayRatioXYZ': ':'.join(str(float(v)) for v in frame_metric)}
+    else:
+        calibration = dict(zip(axes, spacing)) if spacing is not None else {key: row[key] for key in axes}
+        if any(not math.isfinite(float(v)) or float(v)<=0 for v in calibration.values()):raise ValueError('Invalid voxel calibration')
+    if source:
+        calibration['voxelCalibrationSource'] = source
+    fields = list(dict.fromkeys([*fields, *calibration]))
     with target.open('w',encoding='utf-8-sig',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerow(calibration)
     jobs=[];evaluation_plan={};auxiliary_files={}
@@ -135,10 +180,13 @@ def prepare(config_path,cpp):
         images=discover(job,selection_audit)
         import tifffile
         raw=[]
+        voxel_check = frame_check(frame_metric, source) if frame_check else None
         for frame,p in images:
             with tifffile.TiffFile(p) as tf:
                 shape=list(tf.series[0].shape)
                 if len(shape)!=3 or min(shape)<2:raise ValueError('Invalid 3D TIFF: '+str(p))
+                if voxel_check:
+                    voxel_check.check(tf, p, frame)
             raw.append(dict(frame=frame,path=str(p),bytes=p.stat().st_size,sha256=sha(p),shape_zyx=shape))
         jobs.append(dict(job, end=images[-1][0],raw_images=raw,input_selection=selection_audit))
     os.environ['CELLUNIVERSE_CPP_ROOT']=str(frozen);sys.path.insert(0,str(frozen/'scripts'))
@@ -149,14 +197,22 @@ def prepare(config_path,cpp):
     auxiliary_files.update(calibration_files)
     import hayes_evidence_runtime as evidence,hayes_ownership_runtime as ownership,hayes_supported_center_runtime as supported
     import hayes_transient_runtime as transient,hayes_family_pose_runtime as family,hayes_texture_runtime as texture,hayes_joint_runtime as joint
+    baseline_profile = cfg['baseline_profile']
+    calibrated = {}
+    if metric is not None:
+        baseline_profile, calibrated = freeze_acquisition_profile(resolve(baseline_profile, frozen),
+            resources['source_config'], frozen, metric, sha)
+        _, _, resources = rt.load_config(resolve(baseline_profile, frozen), frozen)
     final_profile,generated_profiles=freeze_profile_chain(cfg['final_profile'],frozen,
-        cfg.get('temporal_reference_policy','legacy'),resolve,sha)
+        cfg.get('temporal_reference_policy','legacy'),resolve,sha,
+        baseline_binding=(cfg['baseline_profile'],baseline_profile) if calibrated else None)
+    generated_profiles.update(calibrated)
     op=evidence.profile_parent(resolve(final_profile,frozen));sp=ownership.profile_parent(op)
     tr=supported.upstream_profile(sp);fp,_=transient.profile_input(tr);tp=family.read_profile(fp)
     joint.read_profile(texture.read_profile(tp)['upstream'])
     for rel,record in records.items():
         if sha(cpp/rel)!=record['sha256']:raise ValueError('Source changed before freeze completed')
-    plan=dict(cfg,jobs=jobs,cpp_root=str(frozen),final_profile=final_profile,export=dict(cfg['export'],schema_csv=str(target)))
+    plan=dict(cfg,jobs=jobs,cpp_root=str(frozen),baseline_profile=baseline_profile,final_profile=final_profile,export=dict(cfg['export'],schema_csv=str(target)))
     if calibration_binding is not None:plan['volume_review_calibration']=calibration_binding
     write(root/'plan.json',plan)
     write(root/'evaluation_plan.json',evaluation_plan)
@@ -419,7 +475,8 @@ def worker(root,name,*,resume_baseline=False):
                     if job.get('initialization')=='reviewed_boundary':
                         from export_reviewed_extension import export_reviewed_extension
                         export_reviewed_extension(final/'lineage.json',base/'manifest.json',loc/'boundary',
-                            job['reviewed_boundary']['csv'],target,dataset=job.get('dataset',name),studio_source=Path(plan['export']['studio_source']),volume_audit=volume_binding)
+                            job['reviewed_boundary']['csv'],target,dataset=job.get('dataset',name),studio_source=Path(plan['export']['studio_source']),volume_audit=volume_binding,
+                            schema_csv=Path(plan['export']['schema_csv']) if plan.get('voxel_calibration_source') else None)
                     else:
                         export(final/'lineage.json',base/'manifest.json',Path(plan['export']['schema_csv']),target,
                             dataset=job.get('dataset',name),studio_source=Path(plan['export']['studio_source']),volume_audit=volume_binding)

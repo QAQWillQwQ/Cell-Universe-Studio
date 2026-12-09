@@ -413,7 +413,7 @@ def prepare(config_path, cpp):
             raise ValueError(key + ' must be an absolute path')
     if cfg.setdefault('mode', 'automatic') not in ('assisted', 'automatic'):
         raise ValueError('Mode must be assisted or automatic')
-    if type(cfg['start']) is not int or type(cfg['end']) is not int or not 1 <= cfg['start'] <= cfg['end']:
+    if type(cfg['start']) is not int or type(cfg['end']) is not int or not 0 <= cfg['start'] <= cfg['end']:
         raise ValueError('Invalid frame range')
     dataset = cfg.get('dataset')
     if not isinstance(dataset, str) or not dataset.strip():
@@ -434,6 +434,9 @@ def prepare(config_path, cpp):
     engine.update(output_root=str(run_path(root, 'engine')), python=sys.executable, run_tag='assisted_' + uuid.uuid4().hex[:12])
     engine['baseline_runner'] = 'celluniverse://scripts/assisted_pipeline_scene.py'
     engine['export']['schema_csv'] = str(cpp / 'config/native_pipeline/StudioSchema.csv')
+    for key in ('voxel_spacing_xyz', 'voxel_ratio_xyz', 'voxel_calibration_source'):
+        if key in cfg:
+            engine[key] = cfg[key]
     if cfg.get('studio_source'):
         engine['export']['studio_source'] = cfg['studio_source']
     engine['jobs'] = [dict(name=job_key(cfg['dataset']), dataset=cfg['dataset'], input_dir=cfg['input_dir'],
@@ -461,6 +464,9 @@ def prepare(config_path, cpp):
         if len(folders) > 1 or any(f.is_dir() and f != Path(cfg['input_dir']).resolve() for f in folders):
             raise ValueError('The starting CSV belongs to a different TIFF acquisition.')
         rows = [r for r in rows if frame_of(r) <= cfg['start']]
+        if engine.get('voxel_spacing_xyz') is not None:
+            from pipeline_voxel_calibration import calibrated_prefix
+            fields, rows = calibrated_prefix(fields, rows, cfg)
         if not any(frame_of(r) == cfg['start'] and active(r) for r in rows):
             raise ValueError('Reviewed CSV has no cells at start frame')
         prefix_name = (f'{dataset_file_tag(dataset)} starting cells through frame {cfg["start"]:04d}.csv' if readable_layout(root)

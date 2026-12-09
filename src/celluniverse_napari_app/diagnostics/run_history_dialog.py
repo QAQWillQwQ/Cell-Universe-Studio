@@ -149,7 +149,7 @@ class RunHistoryDialog(QtWidgets.QDialog):
     def _locate(self):
         from ..runtime.file_dialog_history import choose_directory
         folder = choose_directory(self, 'Choose an existing Studio run folder', 'monitor_history_run',
-                                  self._selected_path.parent if self._selected_path else None)
+                                  self._selected_path.parent if self._selected_path else None, prefer_current=True)
         if not folder:
             return
         def done(_, error):

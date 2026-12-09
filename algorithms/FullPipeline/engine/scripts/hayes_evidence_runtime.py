@@ -4,8 +4,8 @@
 Uses the same configured model on every sequence. Unconfirmed artifact labels
 are retained by the bound upstream profile. A body may be removed only when it
 does not improve the configured block evidence and is on an unbranched endpoint.
-Surviving geometry and existing edges remain fixed; previously unconnected
-endpoints can compete for continuation. Existing divisions are NOT reopened.
+A profile can recheck the center of an unsupported shared observation before
+trimming. Previously unconnected endpoints can compete for continuation.
 
 No GT is accepted during inference. The quadratic background, body templates
 and motion mixture are modeling assumptions, not guarantees of generalization.
@@ -31,6 +31,7 @@ from hayes_tracking.body_presence import score_body_presence
 from hayes_tracking.block_presence import score_block_presence
 from hayes_tracking.body_rejection import trim_unsupported_endpoints
 from hayes_tracking.endpoint_completion import propose_connections, reidentify, validate_graph
+from hayes_tracking.shared_endpoint import review_shared_endpoints
 
 SCRIPTS = Path(__file__).resolve().parent
 POLICIES = dict(body_evidence='quadratic_background_spatial_blocks',
@@ -43,10 +44,14 @@ def read_profile(profile):
     document = yaml.safe_load(retry_io(Path(profile).read_text))
     if (not isinstance(document, dict)
             or document.get('schema') != 'cell_lumen_evidence_review_v1'
-            or set(document) != {'schema', 'upstream', *POLICIES}
+            or set(document) - {'shared_endpoint_recenter'} != {'schema', 'upstream', *POLICIES}
             or document.get('body_evidence') not in BODY_POLICIES
             or any(document.get(k) != v for k, v in POLICIES.items() if k != 'body_evidence')):
         raise ValueError('Expected the experimental body evidence and continuation profile')
+    if 'shared_endpoint_recenter' in document and (
+            document['shared_endpoint_recenter'] != 'bounded_unique_peak'
+            or document['body_evidence'] != POLICIES['body_evidence']):
+        raise ValueError('Shared endpoint recentering requires the quadratic spatial block profile')
     return document
 
 
@@ -125,6 +130,8 @@ def refine(profile, tracked, baseline, output, end=None):
     manifest, hierarchy, original = validate_input(profile, tracked, baseline, output, end)
     document = read_profile(profile)
     policies = {key: document[key] for key in POLICIES}
+    if 'shared_endpoint_recenter' in document:
+        policies['shared_endpoint_recenter'] = document['shared_endpoint_recenter']
     block_bic = policies['body_evidence'] == 'conditional_block_bic'
 
     def stamp():
@@ -165,8 +172,27 @@ def refine(profile, tracked, baseline, output, end=None):
     proposed = {(r['frame'], r['cell_id']) for r in rows
                 if r['status'] in ('scored', 'flat_image') and r[evidence_key] <= 0}
 
+    recovery = None
+    if 'shared_endpoint_recenter' in policies:
+        recovery = store.get('shared_endpoint_recentering.json', lambda: review_shared_endpoints(
+            original, hierarchy, proposed, volumes.get, spacing, manifest['settings']['roi_extent_multiplier']))
+
     def trim():
-        lineage, report = trim_unsupported_endpoints(original, proposed)
+        corrected = original
+        recovered = {}
+        if recovery and recovery['shifts']:
+            corrected = deepcopy(original)
+            recovered = {(r['frame'], r['cell_id']): r for r in recovery['reviews'] if r['status'] == 'recentered'}
+            for frame in corrected['frames']:
+                for cell in frame['cells']:
+                    review = recovered.get((frame['frame'], cell['cell_id']))
+                    if review:
+                        cell['center_xyz'] = review['peak_xyz']
+                        cell['shared_endpoint_recenter'] = review
+        lineage, report = trim_unsupported_endpoints(corrected, proposed - recovered.keys())
+        if recovery is not None:
+            report['shared_endpoint_recentering'] = recovery
+            report['geometry_changed'] = bool(recovered)
         return dict(lineage=lineage, report=report)
 
     trimmed = store.get('trim.json', trim)
@@ -181,6 +207,8 @@ def refine(profile, tracked, baseline, output, end=None):
     result['review_status'] = 'experimental_predictions_not_reviewed'
     result['body_rejection'] = dict(method=policies['rejection'], evidence=policies['body_evidence'],
         removed=removed, score_directory='stages/body', gt_access=False)
+    if recovery is not None:
+        result['body_rejection']['shared_endpoint_recentering'] = recovery
     result['endpoint_completion'] = dict(method=policies['connections'],
         added_edges=completed['added_edges'], gt_access=False,
         existing_edges_preserved=True, geometry_changed=False)

@@ -9,7 +9,8 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ..runtime.file_dialog_history import choose_directory, choose_open_file
+from ..runtime.file_dialog_history import choose_directory, choose_open_file, choose_save_file
+from ..runtime.run_layout import run_path
 from ..tracking.cell_identity import node_id, parent_id
 from ..ui.sync_review_chrome import ReviewGlassButton
 from ..ui.value_controls import LiquidDisplayToggle
@@ -73,11 +74,36 @@ class BusyRunButton(ReviewGlassButton):
         super().hideEvent(event)
 
     def paintEvent(self, event):
-        if self._busy:
-            self._material.hide()
-            QtWidgets.QPushButton.paintEvent(self, event)
-        else:
+        if not self._busy:
             super().paintEvent(event)
+            return
+        if self._material.update(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1),
+                                 text=self.text(), symbol=self.symbol, color=self.accent,
+                                 details={"fontSize": 13, "starLink": True, "runLoader": True}):
+            # Core Animation owns both the rim and the square on macOS.
+            self._spinner_timer.stop()
+            return
+        if self.isVisible() and not self._spinner_timer.isActive():
+            self._spinner_timer.start()
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        bounds = QtCore.QRectF(self.rect()).adjusted(2.5, 2.5, -2.5, -2.5)
+        phase = (self._clock.elapsed() % 5000) / 2500
+        sweep = (1 - abs(phase - 1)) * bounds.width() * .7
+        rim = QtGui.QLinearGradient(sweep - bounds.width() * .3, 0, bounds.width(), bounds.height())
+        for stop, color in ((.1, '#ffdb3b'), (.45, '#fe53bb'), (.67, '#8f51ea'), (.87, '#0044ff')):
+            rim.setColorAt(stop, QtGui.QColor(color))
+        painter.setPen(QtGui.QPen(QtGui.QBrush(rim), 3.5))
+        body = QtGui.QLinearGradient(bounds.topLeft(), bounds.bottomRight())
+        body.setColorAt(0., QtGui.QColor('#662b64'))
+        body.setColorAt(1., QtGui.QColor('#352763'))
+        painter.setBrush(body)
+        painter.drawRoundedRect(bounds, bounds.height() / 2, bounds.height() / 2)
+        icon_side = min(24, max(0, self.height() - 6))
+        self.icon().paint(painter, QtCore.QRect(8, (self.height() - icon_side) // 2, icon_side, icon_side))
+        painter.setPen(QtCore.Qt.white)
+        painter.setFont(self.font())
+        painter.drawText(self.rect().adjusted(8 + icon_side, 0, -8, 0), QtCore.Qt.AlignCenter, self.text())
 
     def _advance(self):
         phase = (self._clock.elapsed() % 500) / 500
@@ -106,6 +132,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
     resume_requested = QtCore.pyqtSignal(str)
     attach_requested = QtCore.pyqtSignal(str)
     edit_requested = QtCore.pyqtSignal()
+    tiff_folder_requested = QtCore.pyqtSignal(str)
     issue_selected = QtCore.pyqtSignal(dict)
 
     def __init__(self, parent=None):
@@ -114,6 +141,8 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self._restart_session = None
         self._state = 'idle'
         self._last_status = {}
+        self._path_buttons = {}
+        self._final_destination = ''
         self.setMinimumWidth(0)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         layout = QtWidgets.QVBoxLayout(self)
@@ -140,20 +169,42 @@ class AssistedRunPanel(QtWidgets.QWidget):
         mode_row.addWidget(self.monitor_switch)
         form.addRow(mode_row)
         self.engine_yaml = self.path_field(form, 'Algorithm YAML', 'YAML files (*.yaml *.yml);;All files (*)')
-        self.input_dir = self.path_field(form, 'TIFF folder', folder=True)
+        self.input_dir = self.path_field(form, 'TIFF folder', folder=True, chosen=self.tiff_folder_requested.emit)
+        self.input_dir.editingFinished.connect(self._typed_tiff_folder)
         self.dataset = QtWidgets.QLineEdit()
         self.dataset.setMinimumWidth(0)
         self.dataset.setPlaceholderText('Dataset name, e.g. Pos3')
         form.addRow('Dataset', self.dataset)
-        self.start_frame = QtWidgets.QSpinBox(); self.start_frame.setRange(1, 999999)
-        self.end_frame = QtWidgets.QSpinBox(); self.end_frame.setRange(1, 999999); self.end_frame.setValue(80)
+        self.start_frame = QtWidgets.QSpinBox(); self.start_frame.setRange(0, 999999); self.start_frame.setValue(1)
+        self.end_frame = QtWidgets.QSpinBox(); self.end_frame.setRange(0, 999999); self.end_frame.setValue(80)
         row = QtWidgets.QWidget(); row_layout = QtWidgets.QHBoxLayout(row); row_layout.setContentsMargins(0, 0, 0, 0)
         self.start_frame.setMinimumWidth(0); self.end_frame.setMinimumWidth(0)
+        self.start_frame.setAccessibleName('Start frame')
+        self.end_frame.setAccessibleName('Last frame')
+        self.start_frame.setToolTip('Starting frame, inclusive')
+        self.end_frame.setToolTip('Last frame, inclusive')
         row_layout.addWidget(self.start_frame, 1); row_layout.addWidget(QtWidgets.QLabel('to')); row_layout.addWidget(self.end_frame, 1)
         form.addRow('Frames', row)
         self.reviewed_csv = self.path_field(form, 'Start CSV', 'CSV files (*.csv);;All files (*)')
         self.reviewed_csv.setPlaceholderText('Optional: reviewed starting frame')
         self.reviewed_csv.setToolTip('Use the reviewed frame as the starting point. Later frames are computed from TIFF.')
+        self.annotate_start_button = QtWidgets.QPushButton('Open start frame in Cell Initializer')
+        self.annotate_start_button.setToolTip('Annotate the selected TIFF frame, save the CSV, then choose it as Start CSV.')
+        self.annotate_start_button.setEnabled(False)
+        self.input_dir.textChanged.connect(self._update_annotate_button)
+        form.addRow(self.annotate_start_button)
+        from .voxel_preview import VoxelPreview
+        self.voxel_preview = VoxelPreview(self)
+        form.addRow('Voxel size (X, Y, Z)', self.voxel_preview)
+        self.manual_voxel_ratio = QtWidgets.QLineEdit()
+        self.manual_voxel_ratio.setAccessibleName('Manual voxel ratio X:Y:Z')
+        self.manual_voxel_ratio.setPlaceholderText('For uncalibrated TIFFs, e.g. 1:1:4')
+        self.manual_voxel_ratio.setToolTip('Enter relative X:Y:Z spacing from the acquisition. A single value sets Z with equal X and Y.')
+        form.addRow('Manual voxel ratio (X:Y:Z)', self.manual_voxel_ratio)
+        self.input_dir.textChanged.connect(self.manual_voxel_ratio.clear)
+        for changed in (self.input_dir.textChanged, self.start_frame.valueChanged, self.reviewed_csv.textChanged,
+                        self.manual_voxel_ratio.textChanged):
+            changed.connect(self._refresh_voxel_preview)
         self.delivery_csv = self.path_field(form, 'Final CSV', 'CSV files (*.csv);;All files (*)', save=True)
         self.delivery_csv.setPlaceholderText('Optional: saved in run folder')
         layout.addWidget(self.setup)
@@ -166,7 +217,15 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.default_output_button = QtWidgets.QPushButton('Set as default')
         self.default_output_button.setToolTip('Use this output folder for future runs')
         self.default_output_button.clicked.connect(self._save_default_output)
-        self.output_root = self.path_field(destination_form, 'Output folder for new runs', folder=True,
+        self.current_output = self.path_field(destination_form, 'Output folder for current run', folder=True)
+        self.current_output.setReadOnly(True)
+        self.current_output.setPlaceholderText('Available when a run starts or is opened')
+        current_button = self._path_buttons[self.current_output]
+        current_button.setAccessibleName('Open output folder for current run')
+        current_button.setToolTip('Open this run folder in the file manager')
+        current_button.setEnabled(False)
+        self.current_output.textChanged.connect(lambda path: current_button.setEnabled(bool(path)))
+        self.output_root = self.path_field(destination_form, 'Save new runs in', folder=True,
                                            action=self.default_output_button)
         self.output_root.setText(default_output_root(self.settings))
         self.output_root.setPlaceholderText('Choose where to create each run folder')
@@ -177,7 +236,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.pause_button = self._button('Pause', QtWidgets.QStyle.SP_MediaPause, 'Pause and keep the last completed frame')
         self.pause_button.setEnabled(False)
         row.addWidget(self.start_button, 1); row.addWidget(self.pause_button, 1); layout.addLayout(row)
-        self.attach_button = self._button('Open run', QtWidgets.QStyle.SP_DirOpenIcon, 'Open saved results and restart records')
+        self.attach_button = self._button('Open saved run…', QtWidgets.QStyle.SP_DirOpenIcon, 'Choose a saved run to load in this Monitor')
         layout.addWidget(self.attach_button)
         self.start_button.clicked.connect(self._start)
         self.pause_button.clicked.connect(self.pause_requested)
@@ -216,7 +275,21 @@ class AssistedRunPanel(QtWidgets.QWidget):
         button.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         return button
 
-    def path_field(self, form, title, file_filter='', *, folder=False, save=False, action=None):
+    def _refresh_voxel_preview(self):
+        self.voxel_preview.set_inputs(self.input_dir.text().strip(), self.start_frame.value(),
+                                      self.reviewed_csv.text().strip(), self.manual_voxel_ratio.text().strip())
+
+    def _typed_tiff_folder(self):
+        if self.input_dir.isModified():
+            self.input_dir.setModified(False)
+            path = self.input_dir.text().strip()
+            if path:
+                self.tiff_folder_requested.emit(path)
+
+    def _update_annotate_button(self):
+        self.annotate_start_button.setEnabled(bool(self.input_dir.text().strip()) and not self.input_dir.isReadOnly())
+
+    def path_field(self, form, title, file_filter='', *, folder=False, save=False, action=None, chosen=None):
         widget = QtWidgets.QWidget(); widget.setMinimumWidth(0)
         row = QtWidgets.QHBoxLayout(widget); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(4)
         line = QtWidgets.QLineEdit(); line.setMinimumWidth(0)
@@ -224,15 +297,31 @@ class AssistedRunPanel(QtWidgets.QWidget):
         line.textChanged.connect(line.setToolTip)
         button = QtWidgets.QToolButton(); button.setIcon(self.style().standardIcon(QtWidgets.QStyle.SP_DirOpenIcon))
         button.setFixedSize(30, 28); button.setToolTip('Choose ' + title); button.setAccessibleName('Choose ' + title)
+        self._path_buttons[line] = button
         def select():
+            value = line.text().strip() or (self._final_destination if save else '')
+            if line.isReadOnly():
+                if value:
+                    from .run_history_dialog import _open_path
+                    path = Path(value).expanduser()
+                    # The final CSV is created on completion. Its output folder
+                    # can already be inspected while the algorithm is running.
+                    if save and not path.exists():
+                        path = path.parent
+                    try:
+                        _open_path(path, reveal=not folder)
+                    except OSError as exc:
+                        QtWidgets.QMessageBox.warning(self, title, str(exc))
+                return
+            category = 'monitor_' + title
             if folder:
-                selected = choose_directory(self, title, 'assisted_monitor_folder', line.text())
+                selected = choose_directory(self, title, category, value, prefer_current=True)
             elif save:
-                selected, _ = QtWidgets.QFileDialog.getSaveFileName(self, title, line.text(), file_filter)
+                selected = choose_save_file(self, title, category, value, file_filter, prefer_current=True)
             else:
-                selected = choose_open_file(self, title, 'assisted_monitor_file', line.text(), file_filter)
+                selected = choose_open_file(self, title, category, value, file_filter, prefer_current=True)
             if selected:
-                line.setText(str(selected))
+                (chosen or line.setText)(str(selected))
         button.clicked.connect(select)
         row.addWidget(line, 1)
         row.addWidget(button)
@@ -279,7 +368,8 @@ class AssistedRunPanel(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, 'Finish setup', 'Choose: ' + ', '.join(missing) + '.')
             next(field for _, field in required if not field.text().strip()).setFocus()
             return
-        config = {'mode': self.mode.currentData(), 'start': self.start_frame.value(), 'end': self.end_frame.value()}
+        config = {'mode': self.mode.currentData(), 'start': self.start_frame.value(), 'end': self.end_frame.value(),
+                  'manual_voxel_ratio': self.manual_voxel_ratio.text().strip()}
         for key in ('engine_yaml', 'input_dir', 'output_root', 'dataset', 'reviewed_csv', 'delivery_csv'):
             value = getattr(self, key).text().strip()
             if value:
@@ -289,11 +379,39 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.start_requested.emit(config)
 
     def _attach(self):
-        directory = choose_directory(self, 'Open an existing assisted session', 'assisted_monitor_folder', self.output_root.text())
+        directory = choose_directory(self, 'Open saved run', 'monitor_saved_run',
+                                     self.current_output.text() or self.output_root.text(), prefer_current=True)
         if directory:
             self.attach_requested.emit(str(directory))
 
+    def show_run_config(self, session, config):
+        self.current_output.setText(str(session))
+        for key in ('engine_yaml', 'input_dir', 'reviewed_csv', 'dataset'):
+            getattr(self, key).setText(str(config.get(key) or ''))
+        self.manual_voxel_ratio.setText(str(config.get('manual_voxel_ratio') or ''))
+        for key, control in (('start', self.start_frame), ('end', self.end_frame)):
+            if isinstance(config.get(key), int):
+                control.setValue(config[key])
+        mode = self.mode.findData(config.get('mode', 'automatic'))
+        if mode >= 0:
+            self.mode.setCurrentIndex(mode)
+        output = Path(config['delivery_csv']) if config.get('delivery_csv') else run_path(session, 'result.csv')
+        # A saved run may be opened from a moved or copied session folder.
+        original = config.get('output_root')
+        if original and output.is_relative_to(original):
+            output = Path(session) / output.relative_to(original)
+        self._final_destination = str(output)
+        # A new Run should not overwrite the last run's delivered file.
+        self.delivery_csv.clear()
+        self.delivery_csv.setPlaceholderText(self._final_destination)
+        self.delivery_csv.setToolTip(self._final_destination)
+        if 'voxel_calibration_source' in config:
+            self.voxel_preview.show_recorded(config)
+
     def stage_restart(self):
+        self._final_destination = ''
+        self.delivery_csv.setPlaceholderText('Optional: saved in run folder')
+        self.delivery_csv.setToolTip(self.delivery_csv.text())
         self._restart_session = self._last_status.get("session_dir")
         self.set_status(self._last_status)
 
@@ -353,7 +471,25 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.start_button.setEnabled(not busy and (restart or status != 'needs_review'))
         self.start_button.setToolTip('Continue from the last completed frame'
                                     if status in RESUMABLE_STATES and not restart else 'Run the complete algorithm')
-        self.setup.setEnabled(not busy and status != 'needs_review')
+        self.setup.setEnabled(True)
+        locked = busy or status == 'needs_review' or (
+            status in RESUMABLE_STATES and bool(self.current_output.text()) and not restart)
+        for control in (self.monitor_switch, self.dataset, self.start_frame, self.end_frame, self.manual_voxel_ratio):
+            control.setEnabled(not locked)
+        if status == 'idle':
+            self.current_output.clear()
+            self._final_destination = ''
+            self.delivery_csv.setPlaceholderText('Optional: saved in run folder')
+            self.delivery_csv.setToolTip(self.delivery_csv.text())
+        for field, title in ((self.engine_yaml, 'Algorithm YAML'), (self.input_dir, 'TIFF folder'),
+                             (self.reviewed_csv, 'Start CSV'), (self.delivery_csv, 'Final CSV')):
+            field.setReadOnly(locked)
+            button = self._path_buttons[field]
+            button.setEnabled(not locked or bool(field.text()) or (field is self.delivery_csv and bool(self._final_destination)))
+            hint = ('Show ' if locked else 'Choose ') + title
+            button.setToolTip(hint)
+            button.setAccessibleName(hint)
+        self._update_annotate_button()
         self.start_button.set_busy(busy)
         self.attach_button.setEnabled(not busy)
         self.pause_button.setEnabled(busy and status != 'pause_requested')

@@ -16,7 +16,7 @@ os.environ.setdefault("CELL_GENESIS_USE_TMP_NAPARI_DIRS", "1")
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from celluniverse_napari_app.core.geometry import recalibrate_raw_ellipsoid
+from celluniverse_napari_app.core.geometry import recalibrate_raw_ellipsoid, rotation_matrix_to_euler
 from celluniverse_napari_app.algorithms.output_calibration import record_reconciled_calibration
 from celluniverse_napari_app.editor.initial_state_tool import (
     InitialStateBuilder,
@@ -35,6 +35,15 @@ def raw_tensor(axes, angles, scale):
 
 
 class EllipsoidCalibrationTests(unittest.TestCase):
+    def test_nearly_vertical_ellipsoid_preserves_orientation(self):
+        for direction in (-1., 1.):
+            for distance in (0., 1e-12, 5e-8, 2e-7):
+                with self.subTest(direction=direction, distance=distance):
+                    pitch = direction * (np.pi / 2 - distance)
+                    expected = Rotation.from_euler("xyz", [.37, pitch, .81]).as_matrix()
+                    recovered = Rotation.from_euler("xyz", rotation_matrix_to_euler(expected)).as_matrix()
+                    np.testing.assert_allclose(recovered, expected, rtol=0., atol=2e-14)
+
     def test_rotated_shape_preserved_between_display_scales(self):
         axes, angles = (12.0, 8.0, 2.5), (0.6, -0.8, 1.1)
         expected = raw_tensor(axes, angles, 7.0)

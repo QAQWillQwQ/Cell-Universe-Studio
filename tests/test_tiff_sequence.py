@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import os
 import tempfile
 import threading
@@ -95,6 +96,18 @@ def write_ctc_stack(
 
 
 class TiffSequenceDiscoveryTests(unittest.TestCase):
+    def test_imagej_resolution_uses_declared_physical_unit_for_all_axes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "t1.tif"
+            tifffile.imwrite(path, np.ones((3, 5, 6), np.uint16), imagej=True,
+                             resolution=(1 / 50, 1 / 100), resolutionunit="NONE",
+                             metadata={"axes": "ZYX", "unit": "nm", "spacing": 2000.})
+            values = read_tiff_voxel_size_metadata(path)
+            np.testing.assert_allclose([values[a][0] for a in "xyz"], [.05, .1, 2.])
+            tifffile.imwrite(path, np.ones((3, 5, 6), np.uint16), imagej=True,
+                             resolutionunit="NONE", metadata={"axes": "ZYX", "spacing": 2.})
+            self.assertEqual(read_tiff_voxel_size_metadata(path), {})
+
     def test_header_cache_rechecks_replaced_and_missing_frames(self):
         from celluniverse_napari_app.editor.initial_state_tool import _compatible_tiff_sequence_paths
         with tempfile.TemporaryDirectory() as folder:
@@ -381,6 +394,75 @@ class TiffSequenceDiscoveryTests(unittest.TestCase):
 
 @unittest.skipIf(ViewerModel is None, "Napari runtime is not available")
 class TiffSequenceEditorTests(unittest.TestCase):
+    def test_voxel_ratio_and_confirmed_seed_roundtrip_from_uncalibrated_tiff(self):
+        image_dir = self.root / "new acquisition"
+        image_dir.mkdir()
+        path = image_dir / "t001.tif"
+        write_stack(path, 1)
+        editor = self.make_editor()
+        reopened = self.make_editor()
+        try:
+            editor.load_tiff_folder(image_dir)
+            self.attach_viewer_and_sync_volume(editor)
+            self.assertIn("unconfirmed", editor.voxel_hint.text())
+            with patch.object(editor, "refresh_views", wraps=editor.refresh_views) as refresh:
+                for bad in ("1::2", "-4", "nan", "0", "1e309"):
+                    editor.voxel_ratio_edit.setText(bad)
+                    QtTest.QTest.keyClick(editor.voxel_ratio_edit, QtCore.Qt.Key_Return)
+                    self.assertEqual(editor._voxel_scale_origin, "estimated")
+                refresh.assert_not_called()
+                editor.voxel_ratio_edit.setText("0.09:0.12:0.03")
+                QtTest.QTest.keyClick(editor.voxel_ratio_edit, QtCore.Qt.Key_Return)
+                refresh.assert_called_once()
+                np.testing.assert_allclose(editor._napari_volume_layer().scale, (1 / 3, 4 / 3, 1))
+                refresh.reset_mock()
+                editor.voxel_ratio_edit.setText("40")
+                QtTest.QTest.keyClick(editor.voxel_ratio_edit, QtCore.Qt.Key_Return)
+                refresh.assert_called_once()
+                self.assertEqual(editor.voxel_ratio_edit.text(), "1:1:40")
+            np.testing.assert_allclose(editor._napari_volume_layer().scale, (40, 1, 1))
+            editor.cells = [ManualCell("seed", 1, "mature", 2., 2., 1., c=1.)]
+            relative = self.root / "relative.csv"
+            manual = self.root / "manual.csv"
+            with patch.object(QtWidgets.QMessageBox, "information"), patch.object(editor, "_gt_sync_roots", return_value=()):
+                editor._save_working_csv(target=relative)
+                with relative.open() as stream:
+                    row = next(csv.DictReader(stream))
+                self.assertEqual(row["voxelCalibrationSource"], "relative")
+                self.assertEqual(row["voxel_size_z"], "")
+                self.assertEqual(float(row["z"]), 40.)
+                for spin, value in zip((editor.voxel_x, editor.voxel_y, editor.voxel_z), (.1, .2, .015)):
+                    spin.setValue(value)
+                editor.confirm_voxel_button.click()
+                editor._save_working_csv(target=manual)
+            with manual.open() as stream:
+                row = next(csv.DictReader(stream))
+            self.assertEqual(row["voxelCalibrationSource"], "manual")
+            self.assertAlmostEqual(float(row["annotationZScale"]), .1)
+            self.assertAlmostEqual(float(row["z"]), .1)
+            reopened.load_tiff_folder(image_dir)
+            self.attach_viewer_and_sync_volume(reopened)
+            reopened.load_gallery_result_cells_csv(relative)
+            np.testing.assert_allclose(reopened._napari_volume_layer().scale, (40, 1, 1))
+            reopened.voxel_z.setValue(0.1)
+            reopened.confirm_voxel_button.click()
+            saved = reopened.export_merged_lineage_csv(self.root / "updated.csv", adopt=False)
+            with saved.open() as stream:
+                row = next(csv.DictReader(stream))
+            self.assertEqual(row["voxelCalibrationSource"], "manual")
+            self.assertAlmostEqual(float(row["annotationZScale"]), .1)
+            self.assertAlmostEqual(float(row["z"]), .1)
+            reopened.load_tiff_folder(image_dir, reset_voxel_calibration=True)
+            reopened.load_gallery_result_cells_csv(manual)
+            np.testing.assert_allclose(reopened._napari_volume_layer().scale, (.015, .2, .1))
+            self.assertEqual(reopened._voxel_scale_origin, "manual")
+        finally:
+            for widget in (editor, reopened):
+                widget._manual_cell_edits_pending = False
+                widget.close()
+                widget.deleteLater()
+            self.app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -1261,7 +1343,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
         finally:
             editor.close()
 
-    def test_c_elegans_tiff_restores_dataset_scale_after_biohub_values(self) -> None:
+    def test_untagged_c_elegans_tiff_uses_unconfirmed_preview_after_biohub(self) -> None:
         c_elegans_dir = (
             self.root
             / "C.elegans_developing embryo_Fluo-N3DH-CE_Training"
@@ -1283,7 +1365,8 @@ class TiffSequenceEditorTests(unittest.TestCase):
             self.assertAlmostEqual(editor.voxel_x.value(), 1.0)
             self.assertAlmostEqual(editor.voxel_y.value(), 1.0)
             self.assertAlmostEqual(editor.voxel_z.value(), 7.0)
-            self.assertIn("C. elegans dataset fallback", editor.voxel_status.text())
+            self.assertEqual(editor._voxel_scale_origin, "estimated")
+            self.assertIn("uncalibrated display default", editor.voxel_status.text())
 
             self.attach_viewer_and_sync_volume(editor)
             layer = editor._napari_volume_layer()
@@ -1356,9 +1439,9 @@ class TiffSequenceEditorTests(unittest.TestCase):
         write_ctc_stack(hl60_path, 3, voxel_xyz=(0.1238, 0.1238, 0.2014))
 
         expected = {
-            a549_path: (0.126, 0.126, 1.0),
-            drosophila_path: (0.406, 0.406, 2.03),
-            hl60_path: (0.125, 0.125, 0.2),
+            a549_path: (0.1257, 0.1257, 1.0),
+            drosophila_path: (0.406, 0.406, 2.031),
+            hl60_path: (0.1238, 0.1238, 0.2014),
         }
         editor = self.make_editor()
         try:
@@ -1382,7 +1465,7 @@ class TiffSequenceEditorTests(unittest.TestCase):
 
             self.attach_viewer_and_sync_volume(editor)
             layer = editor._napari_volume_layer()
-            np.testing.assert_allclose(layer.scale, (2.03, 0.406, 0.406), atol=1e-3)
+            np.testing.assert_allclose(layer.scale, (2.031, 0.406, 0.406), atol=1e-3)
         finally:
             editor.close()
 

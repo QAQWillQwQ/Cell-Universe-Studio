@@ -20,7 +20,8 @@ import yaml
 STUDIO = Path(__file__).resolve().parents[1]
 PROFILE = 'config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml'
 ENTRY_POINTS = ('assisted_pipeline.py', 'assisted_pipeline_scene.py',
-                'run_cell_universe_pipeline.py', 'hayes_native_brightness_retry.py')
+                'run_cell_universe_pipeline.py', 'hayes_native_brightness_retry.py',
+                'acquisition_native_detector.py')
 PACKAGES = ('hayes_joint', 'hayes_tracking')
 SHARED_READERS = {'run_layout.py': 'assisted_run_layout.py',
                   'tiff_sequence_inputs.py': 'tiff_sequence_inputs.py'}

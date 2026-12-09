@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from dataclasses import replace
 from pathlib import Path
 import re
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from ..tracking.lineage_selection import inspect_csv_selection, resolve_tiffs, a
 from ..editor.csv_open import recent_csv_entries, _manual_tiff_match as explicit_tiff_match
 from .run_layout import LEGACY_SETUP, SETUP_NAME
 from .dataset_settings import SettingsSnapshot
+from .run_voxel_calibration import run_voxel_calibration
 from .assisted_run_controller import default_output_root, discover_engine_root, session_path
 
 
@@ -76,21 +78,30 @@ def _check_stack(path):
                 raise ValueError('a TIFF page is missing or extends past the end of the file')
 
 
-def _continuous_stack_end(frames, start, end):
+def _first_unusable_stack(frames, start, end):
     from tifffile import TiffFileError
 
     for frame in range(start, end + 1):
         path = frames[frame]
         try:
             _check_stack(path)
-        except (TiffFileError, ValueError, IndexError, EOFError) as exc:
-            problem = f'Frame {frame} ({path.name}): {exc}.'
-            if frame <= start + 1:
-                raise ValueError(f'{problem} Restore this TIFF to continue the CSV.') from exc
-            notice = (f'{problem} This run ends at frame {frame - 1}. '
-                      f'Restore frame {frame} before continuing beyond it.')
-            return frame - 1, notice
-    return end, None
+        except (FileNotFoundError, PermissionError):
+            raise
+        except (TiffFileError, ValueError, IndexError, EOFError, OSError) as exc:
+            return frame, f'Frame {frame} ({path.name}): {exc}.'
+    return None
+
+
+def _set_available_range(config, frames, *, minimum_last):
+    issue = _first_unusable_stack(frames, config['start'], config['end'])
+    if issue:
+        frame, problem = issue
+        if frame <= minimum_last:
+            raise ValueError(f'{problem} Restore this TIFF to use the selected starting frame.')
+        config['end'] = frame - 1
+        config['input_notice'] = (f'The selected range ends at frame {frame - 1}. {problem} '
+                                  f'Restore frame {frame} to run beyond this range.')
+    return config
 
 
 def _sequence_frames(directory, engine_yaml):
@@ -102,6 +113,51 @@ def _sequence_frames(directory, engine_yaml):
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     frames, _ = module.select_frames(directory)
     return frames
+
+
+def check_run_inputs(config):
+    """Validate the form as submitted, including edits made after the last preview."""
+    from .tiff_sequence_inputs import discover_frames
+
+    folder = Path(config.get('input_dir') or '').expanduser()
+    if not folder.is_absolute() or not folder.is_dir():
+        raise ValueError(f'Choose an existing input TIFF folder: {folder}')
+    start, end = config['start'], config['end']
+    if type(start) is not int or type(end) is not int or not 0 <= start <= end:
+        raise ValueError('Choose a nonnegative start frame and a last frame at or after it.')
+    frames = discover_frames(folder, start, end)
+    range_update = {}
+    issue = _first_unusable_stack(frames, start, end)
+    if issue:
+        frame, problem = issue
+        first_prediction = start + bool(config.get('reviewed_csv'))
+        if frame != end or frame <= first_prediction:
+            raise ValueError(f'{problem} Choose a range that excludes frame {frame} or restore the TIFF.')
+        range_update = dict(end=end - 1, requested_end=end, input_notice=(
+            f'{problem} Requested frames {start}–{end}. Running frames {start}–{end - 1}.'))
+    if not config.get('reviewed_csv'):
+        calibration = run_voxel_calibration(frames[start], start, ratio_input=config.get('manual_voxel_ratio'))
+        return dict(calibration, **range_update)
+    source = Path(config['reviewed_csv']).expanduser().resolve()
+    selection = inspect_csv_selection([source], for_generation=False)
+    marked = marked_review_end(source)
+    if marked is not None and start > marked:
+        raise ValueError(f'{source.name} is marked as reviewed through frame {marked}. Choose that frame or earlier.')
+    if start not in selection.frames:
+        raise ValueError(f'Start CSV {source.name} contains no records for the selected start frame {start}.')
+    if start == end:
+        raise ValueError(f'The CSV supplies frame {start}. Select at least one later TIFF frame to compute.')
+    if any(key.startswith('declared:') for key in selection.identity_evidence) and selection.dataset_name != config['dataset']:
+        raise ValueError(f'Start CSV declares dataset {selection.dataset_name!r}; the Run form specifies {config["dataset"]!r}.')
+    # Only images through the trusted boundary are required from the CSV.
+    # Later rows of a partially reviewed file do not supply algorithm inputs.
+    prefix = replace(selection, frames=tuple(frame for frame in selection.frames if frame <= start))
+    explicit_tiff_match(prefix, folder)
+    digest = selection.source_hashes[source]
+    if config.get('reviewed_csv_sha256') and config['reviewed_csv_sha256'] != digest:
+        raise ValueError('The selected Start CSV changed. Choose it again before running.')
+    result = run_voxel_calibration(frames[start], start, source, config.get('manual_voxel_ratio'))
+    return dict(result, reviewed_csv_sha256=digest, **range_update)
 
 
 def resolve_monitor_dataset(source, engine_yaml):
@@ -125,17 +181,14 @@ def resolve_monitor_dataset(source, engine_yaml):
         raise ValueError("Choose an original acquisition TIFF, or drop its folder.")
     start = min(frames)
     end = max(frames)
-    if start < 1:
-        raise ValueError(f"The main algorithm expects frame numbers starting at 1 or later. "
-                         f"This sequence starts at {frames[start].name}. Number a copy of the sequence "
-                         "from 1 to include every TIFF.")
     if len(frames) != end - start + 1:
         raise ValueError("The selected acquisition has missing numbered TIFF frames.")
     dataset = frame_dataset_name(None, frames[start])
     if path.is_dir() and path != directory and dataset == directory.name:
         dataset = path.name
-    return dict(dataset=dataset, input_dir=str(directory), start=start, end=end,
-                reviewed_csv='', engine_yaml=engine_yaml)
+    config = dict(dataset=dataset, input_dir=str(directory), start=start, end=end,
+                  reviewed_csv='', engine_yaml=engine_yaml)
+    return _set_available_range(config, frames, minimum_last=start)
 
 
 def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', folder=None, history=None, output_parent=None,
@@ -150,8 +203,6 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
     elif selection.paths != (Path(source).expanduser().resolve(),):
         raise ValueError('The selected CSV changed. Drop it again.')
     start = continuation_start(selection)
-    if selection.frames[0] < 1:
-        raise ValueError('Continuation requires frame numbers starting at 1 or later.')
     history = Path(history or default_output_root())
     if progress:
         progress(f'Matching TIFFs for {len(selection.frames)} saved frames…')
@@ -187,7 +238,6 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
     missing = set(range(selection.frames[0], end + 1)) - frames.keys()
     if missing:
         raise ValueError('TIFF frames are missing: ' + ', '.join(map(str, sorted(missing))))
-    end, input_notice = _continuous_stack_end(frames, start, end)
     dataset = selection.dataset_name
     output = session_path(output_parent or history, dataset)
     assert_selection_unchanged(selection)
@@ -196,6 +246,4 @@ def resolve_continuation(source, settings, engine_yaml, *, mode='automatic', fol
                   reviewed_csv=str(selection.paths[0]), reviewed_csv_sha256=selection.source_hashes[selection.paths[0]])
     if selection.review_source_csv:
         config["review_source_csv"] = selection.review_source_csv
-    if input_notice:
-        config['input_notice'] = input_notice
-    return selection, matches, config
+    return selection, matches, _set_available_range(config, frames, minimum_last=start + 1)

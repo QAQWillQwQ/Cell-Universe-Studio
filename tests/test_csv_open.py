@@ -347,6 +347,54 @@ class CsvOpenTests(unittest.TestCase):
             release.set()
             dialog.deleteLater()
 
+    def test_monitor_opens_the_requested_start_tiff_for_initial_csv(self):
+        import numpy as np
+        import tifffile
+        from PyQt5 import QtWidgets
+        from test_synced_workspace_parity import ModelViewer
+        from celluniverse_napari_app.app.local_app import CellUniverseLocalApp
+        from celluniverse_napari_app.editor.initial_state_tool import ManualCell
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        folder = self.images("UCLA acquisition", frames=(11, 12))
+        for image in folder.glob("*.tif"):
+            tifffile.imwrite(image, np.ones((8, 12, 14), np.uint16), photometric="minisblack",
+                             ome=True, metadata=dict(axes="ZYX", PhysicalSizeX=0.2, PhysicalSizeY=0.2,
+                                                     PhysicalSizeZ=0.8))
+        with patch.dict(os.environ, {"CELL_GENESIS_RECOVERY_DIR": str(self.root / "recovery")}), \
+                patch("napari.Viewer", ModelViewer):
+            window = CellUniverseLocalApp()
+            try:
+                tabs = window.open_page("monitor")
+                monitor = tabs.currentWidget()
+                monitor.initializer_frame_requested.emit(str(folder), 12)
+                editor = window.pages.currentWidget()
+                self.assertEqual(editor.volume_paths[editor.current_volume_index], folder / "t012.tif")
+                window.open_page("monitor")
+                monitor.initializer_frame_requested.emit(str(folder), 11)
+                self.assertIs(window.pages.currentWidget(), editor)
+                self.assertEqual(editor.volume_paths[editor.current_volume_index], folder / "t011.tif")
+                seed = self.root / "initial.csv"
+                editor.cells.append(ManualCell("founder", 11, "mature", 5, 4, 3, a=2, b=2, c=1))
+                with patch.object(editor, "_gt_sync_roots", return_value=[]), \
+                        patch.object(QtWidgets.QMessageBox, "information"):
+                    editor._save_working_csv(target=seed)
+                with seed.open(encoding="utf-8-sig", newline="") as stream:
+                    rows = list(csv.DictReader(stream))
+                self.assertEqual([(r["file"], r["name"], r["datasetTiffFolder"]) for r in rows],
+                                 [("t011.tif", "founder", str(folder))])
+                self.assertEqual([float(rows[0]["voxel_size_" + axis]) for axis in "xyz"], [0.2, 0.2, 0.8])
+                self.assertEqual(float(rows[0]["z"]), 4 * float(rows[0]["displayZ"]))
+                self.assertIs(window.open_page("monitor").currentWidget(), monitor)
+                with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+                    monitor.initializer_frame_requested.emit(str(folder), 99)
+                self.assertIn("99", warning.call_args.args[2])
+                self.assertIs(window.pages.currentWidget(), tabs)
+            finally:
+                window.close()
+                window.deleteLater()
+                app.processEvents()
+
     def test_studio_keeps_distinct_dataset_tabs_and_restores_the_same_viewer(self):
         import numpy as np
         import tifffile

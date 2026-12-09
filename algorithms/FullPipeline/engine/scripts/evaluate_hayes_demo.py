@@ -139,10 +139,14 @@ def read_gt(path, frames):
             continue
         # Saved Studio angles rotate in its saved display calibration. Convert
         # the complete tensor to raw TIFF coordinates, not only the c radius.
-        sx, sy, sz = [float(record.get(f"voxel_size_{axis}") or 0) for axis in "xyz"]
-        if min(sx, sy, sz) <= 0:
-            raise ValueError(f"Missing positive saved voxel calibration in GT row {number}")
-        zscale = sz / ((sx + sy) / 2)
+        if record.get("annotationZScale"):
+            zscale = float(record["annotationZScale"])
+        else:
+            from pipeline_voxel_calibration import csv_geometry_metric
+            sx, sy, sz = csv_geometry_metric(record)
+            zscale = sz / ((sx + sy) / 2)
+        if not np.isfinite(zscale) or zscale <= 0:
+            raise ValueError(f"Invalid saved geometry scale in GT row {number}")
         z = float(record["displayZ"]) if record.get("displayZ") else float(record["z"]) / zscale
         c = float(record["displayCRadius"]) * zscale if record.get("displayCRadius") else float(record["cRadius"])
         radii = np.array([float(record["aRadius"]), float(record["bRadius"]), c])

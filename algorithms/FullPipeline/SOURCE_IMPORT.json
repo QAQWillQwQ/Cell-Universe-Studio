@@ -1,8 +1,8 @@
 {
   "schema": "studio_full_pipeline_source_import_v1",
   "source_repository": "CellUniverse",
-  "source_commit": "04f606a462dc688e8750d6f3952c2b4ff0bd49db",
-  "source_worktree_changes": "M C++/scripts/assisted_pipeline.py\n M C++/scripts/hayes_scene_review_runtime.py\n M C++/scripts/hayes_tracking/scene_assignment.py\n M C++/scripts/run_cell_universe_pipeline.py\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointEvidenceReviewDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointFamilyArtifactDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointFamilyPoseDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointRetainObjectsDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointRouteRecoveryDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointTemporalOwnershipDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/JointTextureCenterDevelopment_20261207.1939.yaml\n?? C++/config/Algorithm_Yaml/Cell_Universe_Full_Pipline/Current_Best/Profiles/TemporalOwnershipReview_20261207.1939.yaml\n?? C++/config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml\n?? C++/config/experimental/JointEvidenceReviewDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointFamilyArtifactDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointFamilyPoseDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointRetainObjectsDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointRouteRecoveryDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointTemporalOwnershipDevelopment_20261207.1939.yaml\n?? C++/config/experimental/JointTextureCenterDevelopment_20261207.1939.yaml\n?? C++/config/experimental/TemporalOwnershipReview_20261207.1939.yaml\n?? C++/scripts/hayes_tracking/scene_division_flank.py\n?? C++/scripts/hayes_tracking/scene_dropout.py\n?? C++/scripts/tests/test_scene_division_flank.py\n?? C++/scripts/tests/test_scene_temporal_dropout.py\n?? C++/scripts/validation/temporal_ownership_20261207/",
+  "source_commit": "1d2611471679f0fe9ff9ff817c2804cb65217bb4",
+  "source_worktree_changes": "M C++/scripts/assisted_pipeline.py\n M C++/scripts/assisted_pipeline_scene.py\n M C++/scripts/evaluate_hayes_demo.py\n M C++/scripts/export_hayes_studio_review.py\n M C++/scripts/export_reviewed_extension.py\n M C++/scripts/full_pipeline_review.py\n M C++/scripts/hayes_reviewed_baseline_runtime.py\n M C++/scripts/run_cell_universe_pipeline.py\n M C++/scripts/tests/test_annotation_frame_names.py\n?? C++/scripts/acquisition_native_detector.py\n?? C++/scripts/pipeline_voxel_calibration.py\n?? C++/scripts/tests/test_pipeline_voxel_calibration.py",
   "source_root_at_import": "/Users/wangyiding/CellUniverse/C++",
   "scientific_default_profile": "config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml",
   "files": {
@@ -192,15 +192,21 @@
       "source_path": "runtime/cell_lumen_g2_expanded108_s300r300/native/standalone_candidate_ledger_audit",
       "purpose": "Pinned resource referenced by the unchanged scientific configuration"
     },
+    "scripts/acquisition_native_detector.py": {
+      "sha256": "970b04670863c3b7e036841348f181d0f6be40cd2ab91428814ee1a881133a73",
+      "bytes": 6866,
+      "source_path": "scripts/acquisition_native_detector.py",
+      "purpose": "Run a pinned native detector on square lateral pixels and return raw-grid geometry."
+    },
     "scripts/assisted_pipeline.py": {
-      "sha256": "d712d6b47e293d456c9833a70c7a3fd1650d53ec8d8739cd55b6e85b209537ac",
-      "bytes": 61590,
+      "sha256": "312a70632b4f4c110f830670636b93cf1f752741dbe308147c6d0c1357c82c73",
+      "bytes": 61922,
       "source_path": "scripts/assisted_pipeline.py",
       "purpose": "Frame barriers, human review, acceptance and resumable sessions"
     },
     "scripts/assisted_pipeline_scene.py": {
-      "sha256": "872447326842b54d2b0576337f9e57b6112d52e04994f5a271cd19259801dd6c",
-      "bytes": 3667,
+      "sha256": "06c2ae7ffa78157a90c33bdccf4ab8a7f533df788b74377281e224c958d2bd90",
+      "bytes": 4041,
       "source_path": "scripts/assisted_pipeline_scene.py",
       "purpose": "Connect accepted past frames to scene inference"
     },
@@ -229,8 +235,8 @@
       "purpose": "Experimental Cell Lumen detector adapter for calibrated hierarchy sequences."
     },
     "scripts/evaluate_hayes_demo.py": {
-      "sha256": "eec9d0f7f302f4ff1d2eb5c89a18e9a92b76d917fd10d8df163bbec2d33f86d8",
-      "bytes": 25859,
+      "sha256": "9c8ae4db230a52fadf64426853b9a53e61e32e1ec0ddae4c2146e72e8cec2771",
+      "bytes": 26019,
       "source_path": "scripts/evaluate_hayes_demo.py",
       "purpose": "Posthoc center and lineage evaluation for a sealed Hayes replay run."
     },
@@ -241,14 +247,14 @@
       "purpose": "Score a completed lineage JSON against a Studio GT CSV after inference."
     },
     "scripts/export_hayes_studio_review.py": {
-      "sha256": "94a15b51af4925be4699aec9857967c81d4694a3649d4951ae91bf326caf2b9a",
-      "bytes": 18092,
+      "sha256": "97e1e60d52cbcbb42479f7b016be7aaabbadf4da1f07de43558fbd42a751d41c",
+      "bytes": 18734,
       "source_path": "scripts/export_hayes_studio_review.py",
       "purpose": "Export geometry, lineage and warnings to Studio CSV"
     },
     "scripts/export_reviewed_extension.py": {
-      "sha256": "9ca5ea0fe6ee35f9ebb98ee554d865c999e36200d083b0fb599811d6f2789ff4",
-      "bytes": 10559,
+      "sha256": "1cdc74ce32135744cf413bf837441c072452ba546cf887b450f686b56767b0e2",
+      "bytes": 10775,
       "source_path": "scripts/export_reviewed_extension.py",
       "purpose": "Append predictions while preserving the accepted CSV prefix"
     },
@@ -265,8 +271,8 @@
       "purpose": "Prevent incomplete computation from being delivered"
     },
     "scripts/full_pipeline_review.py": {
-      "sha256": "265c38abba6722f161b546cf906ff73231f75c134e189fe301d06368573361e3",
-      "bytes": 14175,
+      "sha256": "290a1fa9a1b5c201521b2f889b586cb55817964480ec992b1fe58fa46d86c9ea",
+      "bytes": 14723,
       "source_path": "scripts/full_pipeline_review.py",
       "purpose": "Separate initialization, posthoc GT evaluation and inference"
     },
@@ -277,8 +283,8 @@
       "purpose": "Audit the unchanged common solver. This does not select or alter its outputs."
     },
     "scripts/hayes_evidence_runtime.py": {
-      "sha256": "654ef6fb891124f5b68516e6ed829ab717bca4f653ccf90fbb03441276e997c3",
-      "bytes": 11901,
+      "sha256": "f853a64aeee04695fb5cfc67c1de060386fe5c147af0fffe3588d92afef891e7",
+      "bytes": 13565,
       "source_path": "scripts/hayes_evidence_runtime.py",
       "purpose": "Consolidate image evidence and final connections"
     },
@@ -379,14 +385,14 @@
       "purpose": "Resolve body ownership across identities"
     },
     "scripts/hayes_reviewed_baseline_runtime.py": {
-      "sha256": "94de52c096a37b5607896e7516ff0920c828e8b0454d458f1466bfcf6e0c24cf",
-      "bytes": 14886,
+      "sha256": "fe8e081102e5e7b22c3a1b1512546c0c2ec497e4df209ca5d25b27a9e19992f0",
+      "bytes": 14932,
       "source_path": "scripts/hayes_reviewed_baseline_runtime.py",
       "purpose": "Run the pinned brightness and hierarchy tracker from one explicit reviewed frame."
     },
     "scripts/hayes_reviewed_boundary_runtime.py": {
-      "sha256": "fd6d336bcae5d742c8788981ea4ded2733565b3e29847f2315dc48fd0316f174",
-      "bytes": 8313,
+      "sha256": "be04b07ee34dc5c94ddeaa7f494d6b3bd63091dbdf7539b4575c5156c0c45e85",
+      "bytes": 8367,
       "source_path": "scripts/hayes_reviewed_boundary_runtime.py",
       "purpose": "Preserve accepted prefix and remap predicted identities"
     },
@@ -529,8 +535,8 @@
       "purpose": "Review complete source ownership, independent identities and missed divisions."
     },
     "scripts/hayes_tracking/scene_borrowed.py": {
-      "sha256": "62177454596ce0801c737def39889c581c56aa11b66e24c8d0a7b7c85a77f5a3",
-      "bytes": 12559,
+      "sha256": "0e6c5cbbf503b5e03d90bdab9478af723ebeef4ba7ca7bb0baba68a231188f19",
+      "bytes": 12956,
       "source_path": "scripts/hayes_tracking/scene_borrowed.py",
       "purpose": "Borrow complete fitted two-body geometry for two existing independent cells."
     },
@@ -624,6 +630,12 @@
       "source_path": "scripts/hayes_tracking/scene_whole_basins.py",
       "purpose": "Propose separate image bodies anywhere within a merged observation's neighborhood."
     },
+    "scripts/hayes_tracking/shared_endpoint.py": {
+      "sha256": "158415691fe625af006e0d69f93a6edcb7c657cd87596243234c4ebe37619320",
+      "bytes": 7903,
+      "source_path": "scripts/hayes_tracking/shared_endpoint.py",
+      "purpose": "Recheck an unsupported endpoint from a shared native observation using its TIFF."
+    },
     "scripts/hayes_tracking/temporal_evidence.py": {
       "sha256": "cddbad7c3a98954975a6da0f0719b63e9a85a4ea7e5e25dd4e627edf4d4e432c",
       "bytes": 8448,
@@ -672,6 +684,12 @@
       "source_path": "scripts/hayes_transient_runtime.py",
       "purpose": "Review transient branches and artifact candidates"
     },
+    "scripts/pipeline_voxel_calibration.py": {
+      "sha256": "39ce7d12efb6efdeda42fed322154e3fbe83ed32b49a4653bce5020fe4cb4bae",
+      "bytes": 6836,
+      "source_path": "scripts/pipeline_voxel_calibration.py",
+      "purpose": "Bind acquisition spacing to one frozen workflow and its exported annotations."
+    },
     "scripts/prepare_reviewed_boundary.py": {
       "sha256": "01759996eb262911abad42738f8d4d04998216494ff8d7da2d8629a34b207476",
       "bytes": 1919,
@@ -679,8 +697,8 @@
       "purpose": "Create initial identities from an explicitly reviewed frame"
     },
     "scripts/run_cell_universe_pipeline.py": {
-      "sha256": "4100a8a3ec95c0acab8f9ab6656e350b5b137913c06fe7e8161e9684e939b8af",
-      "bytes": 38269,
+      "sha256": "012ea7028858ec5f23eef76d4f94c4a4f71b5067d5353e0b04cd50c5c299b01a",
+      "bytes": 41464,
       "source_path": "scripts/run_cell_universe_pipeline.py",
       "purpose": "Freeze inputs and execute all complete algorithm stages"
     },
@@ -726,39 +744,5 @@
     "storage": "Monitor sessions use the selected run folder. Research CLI experiments use T9.",
     "no_gt_or_tiff_data_copied": true
   },
-  "policy": "Scientific implementation and profile bytes are unchanged. Imported working tree changes are explicitly recorded; this is not a new GT accuracy certification.",
-  "selective_runner_patch": {
-    "studio_before": "cbbdc9a8a85c3661471be72fabd559f3b9c624884f9ddc0f4a5aa5347666fb70",
-    "upstream_before": "34ba9234c7f115a06ece7f32a910043c1a8535ce700b9c3a08ba0993adc91009",
-    "upstream_after": "9f4a7841706e72e02fcf5fef983b72e5e10e5bdc9d90f87f94b1a643cd51dd9e",
-    "selected_merge": "4100a8a3ec95c0acab8f9ab6656e350b5b137913c06fe7e8161e9684e939b8af"
-  },
-  "preserved_studio_base": {
-    "import_commit": "53e64d927de374c0cfda6b47d0499f69df129223",
-    "manifest_sha256": "b0a3dcabd5d8c9cc80d1cdd845656d6173f4a9b1172a6e0d7c2bb578f814f16d"
-  },
-  "selected_upstream_paths": [
-    "config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml",
-    "config/experimental/JointEvidenceReviewDevelopment_20261207.1939.yaml",
-    "config/experimental/JointFamilyArtifactDevelopment_20261207.1939.yaml",
-    "config/experimental/JointFamilyPoseDevelopment_20261207.1939.yaml",
-    "config/experimental/JointRetainObjectsDevelopment_20261207.1939.yaml",
-    "config/experimental/JointRouteRecoveryDevelopment_20261207.1939.yaml",
-    "config/experimental/JointTemporalOwnershipDevelopment_20261207.1939.yaml",
-    "config/experimental/JointTextureCenterDevelopment_20261207.1939.yaml",
-    "config/experimental/TemporalOwnershipReview_20261207.1939.yaml",
-    "scripts/assisted_pipeline.py",
-    "scripts/hayes_scene_review_runtime.py",
-    "scripts/hayes_tracking/scene_assignment.py",
-    "scripts/hayes_tracking/scene_division_flank.py",
-    "scripts/hayes_tracking/scene_dropout.py"
-  ],
-  "tiff_frame_reader_import": {
-    "source_commit": "af258549f75870c4629ca7f00f46b1bfb54b4e69",
-    "working_tree_paths": [
-      "scripts/evaluate_hayes_demo.py",
-      "scripts/full_pipeline_review.py",
-      "scripts/tiff_sequence_inputs.py"
-    ]
-  }
+  "policy": "Scientific implementation and profile bytes are unchanged. Imported working tree changes are explicitly recorded; this is not a new GT accuracy certification."
 }

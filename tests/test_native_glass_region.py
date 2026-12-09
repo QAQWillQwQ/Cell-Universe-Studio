@@ -8,6 +8,16 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from celluniverse_napari_app.ui import native_glass as module
 
 
+def test_navigation_symbol_avoids_appkit_without_a_cocoa_window():
+    image = Mock()
+    appkit = SimpleNamespace(NSImage=image, NSFontWeightRegular=0, NSImageSymbolConfiguration=Mock())
+    with patch.object(module.sys, 'platform', 'darwin'), \
+         patch.object(module, '_has_cocoa_window', return_value=False), \
+         patch.dict(module.sys.modules, AppKit=appkit):
+        assert module.native_symbol_icon('waveform.path.ecg', QtGui.QColor('orange')).isNull()
+    image.imageWithSystemSymbolName_accessibilityDescription_.assert_not_called()
+
+
 def make_region():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     window = QtWidgets.QWidget(); window.resize(400, 200)

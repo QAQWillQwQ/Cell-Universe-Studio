@@ -99,6 +99,53 @@ def test_monitor_run_uses_native_tooltip_and_leaves_corners_clear():
         sip.delete(button)
 
 
+def test_monitor_running_keeps_the_rim_and_animates_only_the_visible_renderer():
+    from celluniverse_napari_app.diagnostics.assisted_monitor_panel import BusyRunButton
+    application = app()
+    button = BusyRunButton()
+    try:
+        button.resize(150, 40)
+        button.setEnabled(False)  # The panel blocks a second run.
+        button.set_busy(True)
+        button.show()
+        application.processEvents()
+        with patch.object(button._material, 'update', return_value=True) as native:
+            image = transparent_render(button)
+            assert native.call_args.kwargs['details']['starLink']
+            assert native.call_args.kwargs['details']['runLoader']
+            assert native.call_args.kwargs['text'] == 'Running'
+            assert image.pixelColor(button.rect().center()).alpha() == 0
+            assert not button._spinner_timer.isActive()
+        with patch.object(button._material, 'update', return_value=False), patch.object(button, '_clock') as clock:
+            clock.elapsed.return_value = 0
+            button._advance()
+            first = transparent_render(button)
+            clock.elapsed.return_value = 1250
+            button._advance()
+            later = transparent_render(button)
+            assert first.copy(8, 6, 24, 28) != later.copy(8, 6, 24, 28)  # square
+            assert first.copy(50, 1, 50, 3) != later.copy(50, 1, 50, 3)  # rim
+            assert first.pixelColor(80, 2).saturation() > 130
+            assert max(first.pixelColor(x, y).green() - first.pixelColor(x, y).red()
+                       for x in range(10, 32) for y in range(6, 34)) > 120
+            assert first.pixelColor(0, 0).alpha() == 0
+            assert button._spinner_timer.isActive()
+        clicked = QtTest.QSignalSpy(button.clicked)
+        button.click()
+        assert len(clicked) == 0
+        button.hide()
+        assert not button._spinner_timer.isActive()
+        button.set_busy(False)
+        button.setEnabled(True)
+        with patch.object(button._material, 'update', return_value=True) as native:
+            transparent_render(button)
+            assert native.call_args.kwargs['details']['starLink']
+            assert not native.call_args.kwargs['details'].get('runLoader')
+    finally:
+        button.close()
+        sip.delete(button)
+
+
 def test_native_backdrop_distinguishes_tooltips_from_titled_dialogs():
     application = app()
     owner = QtWidgets.QDialog()

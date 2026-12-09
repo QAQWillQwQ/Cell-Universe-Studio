@@ -26,13 +26,14 @@ def rotation_matrix_from_euler(theta_x: float, theta_y: float, theta_z: float) -
 def rotation_matrix_to_euler(rotation: np.ndarray) -> tuple[float, float, float]:
     """Convert a world-from-local matrix to Rz * Ry * Rx Euler angles."""
     matrix = np.asarray(rotation, dtype=np.float64)
-    theta_y = math.asin(float(np.clip(-matrix[2, 0], -1.0, 1.0)))
-    if abs(math.cos(theta_y)) > 1.0e-7:
-        theta_x = math.atan2(float(matrix[2, 1]), float(matrix[2, 2]))
-        theta_z = math.atan2(float(matrix[1, 0]), float(matrix[0, 0]))
-    else:
-        theta_x = math.atan2(float(-matrix[1, 2]), float(matrix[1, 1]))
-        theta_z = 0.0
+    horizontal = math.hypot(matrix[0, 0], matrix[1, 0])
+    theta_y = math.atan2(-matrix[2, 0], horizontal)
+    theta_z = math.atan2(matrix[1, 0], matrix[0, 0]) if horizontal > 8 * np.finfo(float).eps else 0.
+    # Remove yaw first. Row 1 of Rz(-yaw) @ matrix gives cos(roll)
+    # and -sin(roll) even at the poles, where the last row loses precision.
+    cz, sz = math.cos(theta_z), math.sin(theta_z)
+    theta_x = math.atan2(sz * matrix[0, 2] - cz * matrix[1, 2],
+                         cz * matrix[1, 1] - sz * matrix[0, 1])
     return theta_x, theta_y, theta_z
 
 

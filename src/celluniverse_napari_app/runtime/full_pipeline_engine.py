@@ -15,24 +15,70 @@ ENGINE_SCRIPT = 'scripts/assisted_pipeline.py'
 ENGINE_PROFILE = 'config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml'
 
 
-def validate_detached_workflow(path: Path, root: Path) -> None:
-    """A copied full workflow selects resources within an installed engine."""
+def _workflow_document(path: Path) -> dict:
     import yaml
     if path.suffix.lower() not in {'.yaml', '.yml', '.json'} or not path.is_file():
-        raise ValueError('Select an existing full workflow YAML or JSON configuration.')
-    document = yaml.safe_load(path.read_text(encoding='utf-8'))
-    if (not isinstance(document, dict) or document.get('schema') != 'cell_universe_full_pipeline_v1'
+        raise ValueError(f'Algorithm YAML is unavailable: {path}')
+    try:
+        document = yaml.safe_load(path.read_text(encoding='utf-8-sig'))
+    except (UnicodeError, yaml.YAMLError) as exc:
+        raise ValueError(f'Cannot read Algorithm YAML {path.name}: {exc}') from exc
+    if not isinstance(document, dict):
+        raise ValueError(f'Algorithm YAML must contain a configuration mapping: {path.name}')
+    return document
+
+
+def _workflow_resource(value, root: Path, key: str) -> Path:
+    prefix = 'celluniverse://'
+    if not isinstance(value, str) or not value.startswith(prefix):
+        raise ValueError(f'Algorithm YAML requires a celluniverse:// resource for {key}.')
+    relative = Path(value[len(prefix):])
+    target = (root / relative).resolve()
+    if relative.is_absolute() or '..' in relative.parts or not target.is_relative_to(root) or not target.is_file():
+        raise ValueError(f'Unavailable algorithm resource for {key}: {value}')
+    return target
+
+
+def validate_detached_workflow(path: Path, root: Path) -> None:
+    """A copied full workflow selects resources within an installed engine."""
+    document = _workflow_document(path)
+    if (document.get('schema') != 'cell_universe_full_pipeline_v1'
             or document.get('session_inputs_required') is not True):
         raise ValueError('Choose a portable full workflow or a YAML from its algorithm installation.')
-    prefix = 'celluniverse://'
     for key in ('runner', 'baseline_runner', 'baseline_profile', 'final_profile'):
-        value = document.get(key)
-        if not isinstance(value, str) or not value.startswith(prefix):
-            raise ValueError('A portable workflow requires an installed resource for ' + key)
-        relative = Path(value[len(prefix):])
-        target = (root / relative).resolve()
-        if relative.is_absolute() or '..' in relative.parts or not target.is_relative_to(root) or not target.is_file():
-            raise ValueError('Unavailable installed workflow resource for ' + key + ': ' + value)
+        _workflow_resource(document.get(key), root, key)
+
+
+def validate_run_workflow(root: Path, selected: str) -> None:
+    """Check editable workflow bindings before creating the run or choosing its worker."""
+    root = root.resolve()
+    path = (_workflow_resource(selected, root, 'engine_yaml') if selected.startswith('celluniverse://')
+            else Path(selected).expanduser().resolve())
+    seen = set()
+    while path not in seen:
+        seen.add(path)
+        document = _workflow_document(path)
+        schema = document.get('schema')
+        if schema == 'cell_universe_full_pipeline_v1':
+            for key in ('runner', 'baseline_runner', 'baseline_profile', 'final_profile'):
+                resource = _workflow_resource(document.get(key), root, key)
+                if key == 'runner' and resource.name != 'run_cell_universe_pipeline.py':
+                    raise ValueError(f'Algorithm YAML selects an incompatible pipeline runner: {resource}')
+            for key in ('execution', 'export'):
+                if not isinstance(document.get(key), dict):
+                    raise ValueError(f'Algorithm YAML {path.name} needs a {key} settings section.')
+            return
+        if schema != 'cell_universe_assisted_v1':
+            raise ValueError(f'{path.name} is not a full Algorithm Monitor workflow. '
+                             'Select a full pipeline or an assisted workflow YAML.')
+        value = document.get('engine_yaml')
+        if isinstance(value, str) and Path(value).is_absolute():
+            path = Path(value).resolve()
+            if not path.is_relative_to(root):
+                raise ValueError(f'The assisted workflow refers outside the algorithm installation: {path}')
+        else:
+            path = _workflow_resource(value, root, 'engine_yaml')
+    raise ValueError(f'Cyclic Algorithm YAML reference: {path}')
 
 
 def bundled_engine_root() -> Path:

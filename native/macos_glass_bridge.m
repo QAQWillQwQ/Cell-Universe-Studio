@@ -90,6 +90,8 @@ static CGSNativeGlassPlane *CGSRegionPlaneForHost(NSView *host) {
 @property(nonatomic, strong) NSVisualEffectView *frosted;
 @property(nonatomic, strong) NSTextField *label;
 @property(nonatomic, strong) NSImageView *symbol;
+@property(nonatomic, strong) CALayer *runCube;
+@property(nonatomic, strong) CALayer *runShadow;
 @property(nonatomic, strong) CALayer *loaderOrb;
 @property(nonatomic, strong) CALayer *loaderTrack;
 @property(nonatomic, strong) CALayer *loaderFill;
@@ -127,6 +129,55 @@ static void CGSLinkMotion(CALayer *layer, NSString *key, id from, id to,
 static NSColor *CGSLinkColor(unsigned rgb) {
     return [NSColor colorWithSRGBRed:(rgb >> 16)/255. green:((rgb >> 8)&255)/255.
                                blue:(rgb&255)/255. alpha:1.];
+}
+
+// Keep the loader on the symbol plane. The five layers on the glass face
+// belong to the star field and its moving rim in both idle and running states.
+static void CGSRunLoader(CGSNativeGlassRegion *region, BOOL running) {
+    if (!running) {
+        [region.runCube removeFromSuperlayer];
+        [region.runShadow removeFromSuperlayer];
+        region.runCube = nil;
+        region.runShadow = nil;
+        return;
+    }
+    NSImageView *host = region.symbol;
+    host.image = nil;
+    host.wantsLayer = YES;
+    CGFloat midX = NSMidX(host.bounds), midY = NSMidY(host.bounds);
+    CGFloat down = host.layer.geometryFlipped ? 1. : -1.;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!region.runCube) {
+        region.runShadow = [CALayer layer];
+        region.runShadow.bounds = CGRectMake(0, 0, 10, 2);
+        region.runShadow.cornerRadius = 1;
+        region.runShadow.backgroundColor = [CGSLinkColor(0x52ef93) colorWithAlphaComponent:.48].CGColor;
+        [host.layer addSublayer:region.runShadow];
+        region.runCube = [CALayer layer];
+        region.runCube.bounds = CGRectMake(0, 0, 9, 9);
+        region.runCube.cornerRadius = 1.6;
+        region.runCube.backgroundColor = CGSLinkColor(0x52ef93).CGColor;
+        [host.layer addSublayer:region.runCube];
+    }
+    region.runShadow.position = CGPointMake(midX, midY + down * 8.);
+    region.runCube.position = CGPointMake(midX, midY - down * 4.);
+    BOOL motion = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    CGSLinkMotion(region.runShadow, @"transform.scale.x", @1., @1.2, .25, YES, motion);
+    if (motion && ![region.runCube animationForKey:@"jump"]) {
+        CATransform3D land = CATransform3DMakeTranslation(0., down * 7., 0.);
+        land = CATransform3DRotate(CATransform3DScale(land, 1., .9, 1.), M_PI_4, 0., 0., 1.);
+        CAKeyframeAnimation *jump = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+        jump.values = @[[NSValue valueWithCATransform3D:CATransform3DIdentity],
+            [NSValue valueWithCATransform3D:land],
+            [NSValue valueWithCATransform3D:CATransform3DMakeRotation(M_PI_2, 0., 0., 1.)]];
+        jump.duration = .5;
+        jump.repeatCount = HUGE_VALF;
+        [region.runCube addAnimation:jump forKey:@"jump"];
+    } else if (!motion) {
+        [region.runCube removeAnimationForKey:@"jump"];
+    }
+    [CATransaction commit];
 }
 
 static void CGSStyleStarLink(CGSNativeGlassRegion *region, NSGlassEffectView *glass,
@@ -1203,6 +1254,7 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 BOOL visible = [config[@"visible"] boolValue] && width > 0 && height > 0;
                 if (!visible) {
                     region.hidden = YES;
+                    if (region.runCube) CGSRunLoader(region, NO);
                     if (region.guideInk) CGSClearGuideMark(region);
                     return 2;
                 }
@@ -1260,6 +1312,7 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                 NSString *role = config[@"role"] ?: @"control";
                 BOOL syncToolbar = [role isEqualToString:@"sync_toolbar"];
                 BOOL syncButton = [role isEqualToString:@"sync_button"];
+                BOOL runningButton = syncButton && [config[@"runLoader"] boolValue];
                 BOOL viewerButton = [role isEqualToString:@"viewer_button"];
                 BOOL syncSplitter = [role isEqualToString:@"sync_splitter"];
                 BOOL syncLabel = [role isEqualToString:@"sync_label"];
@@ -1321,7 +1374,7 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     region.layer.shadowOpacity = .16;
                 }
                 region.frosted.hidden = !syncToolbar;
-                region.alphaValue = enabled ? 1. : .45;
+                region.alphaValue = enabled || runningButton ? 1. : .45;
                 NSImage *image = name.length ? [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil] : nil;
                 if ((syncButton || viewerButton) && image != nil) {
                     // Semantic action colors are supplied by the review UI.
@@ -1392,8 +1445,10 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                     region.label.frame = NSMakeRect(textX, (height-textHeight)/2.,
                         fmax(0., width-textX-CGSGlassButtonRightPadding()), textHeight);
                 }
-                if (syncButton && [config[@"starLink"] boolValue])
-                    CGSStyleStarLink(region, glass, hovered, pressed, enabled);
+                if (syncButton && [config[@"starLink"] boolValue]) {
+                    CGSStyleStarLink(region, glass, hovered, pressed, enabled || runningButton);
+                    if (runningButton || region.runCube) CGSRunLoader(region, runningButton);
+                }
                 if ([role isEqualToString:@"config_glow"]) {
                     // Keep the entire light within a padded native region, rather
                     // than casting a shadow outside the clipped button bounds.

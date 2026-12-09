@@ -70,13 +70,11 @@ class ContinuationDrop(QtCore.QObject):
     dropped = QtCore.pyqtSignal(str)
     rejected = QtCore.pyqtSignal(str)
 
-    def __init__(self, region, parent, *, datasets_only=False):
+    def __init__(self, region, parent):
         super().__init__(parent)
         self.region = region
-        self.suffixes = {'.tif', '.tiff'} if datasets_only else {'.tif', '.tiff', '.csv'}
-        self.accepted_inputs = 'TIFF or acquisition folder' if datasets_only else 'lineage CSV, TIFF, or acquisition folder'
         region.setAcceptDrops(True)
-        region.setAccessibleDescription(f'Drop one {self.accepted_inputs} here to configure a run.')
+        region.setAccessibleDescription('Drop a GT or lineage CSV, TIFF, or acquisition folder here to configure a run.')
         QtWidgets.QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):
@@ -89,13 +87,13 @@ class ContinuationDrop(QtCore.QObject):
             return False
         urls = mime.urls()
         local = [Path(url.toLocalFile()) for url in urls if url.isLocalFile()]
-        if not any(path.suffix.lower() in self.suffixes or path.is_dir() for path in local):
+        if not any(path.suffix.lower() in {'.tif', '.tiff', '.csv'} or path.is_dir() for path in local):
             return False
         event.setDropAction(QtCore.Qt.CopyAction)
         event.accept()
         if event.type() == QtCore.QEvent.Drop:
             if len(urls) != 1 or not urls[0].isLocalFile():
-                self.rejected.emit(f'Drop one {self.accepted_inputs} at a time.')
+                self.rejected.emit('Drop one CSV, TIFF, or acquisition folder at a time.')
             else:
                 self.dropped.emit(urls[0].toLocalFile())
         return True
@@ -108,9 +106,11 @@ class _Signals(QtCore.QObject):
 
 
 class ContinuationTask(QtCore.QRunnable):
-    def __init__(self, source, settings, engine_yaml, mode, folder=None, selection=None, *, output_parent=None):
+    def __init__(self, source, settings, engine_yaml, mode, folder=None, selection=None, *, output_parent=None,
+                 from_picker=False):
         super().__init__()
         self.args = source, settings, engine_yaml
+        self.from_picker = from_picker
         self.signals = _Signals()
         self.kwargs = dict(mode=mode, folder=folder, selection=selection, output_parent=output_parent,
                            progress=self.signals.progress.emit)

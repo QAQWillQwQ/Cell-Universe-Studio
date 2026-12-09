@@ -336,7 +336,7 @@ class SyncedReviewTests(unittest.TestCase):
         self.windows.append(window)
         return window, editor
 
-    def test_drop_tiff_dataset_on_either_initializer_review_pane(self):
+    def test_drop_tiff_folder_or_gt_csv_from_initializer_review_panes(self):
         editor = editor_fixture()
         paths = list(editor.volume_paths)
         routed = []
@@ -345,11 +345,13 @@ class SyncedReviewTests(unittest.TestCase):
         self.windows.append(review)
         review.show()
         with tempfile.TemporaryDirectory() as folder:
-            for pane in review.panes:
+            gt = Path(folder) / 'reviewed.CSV'
+            gt.write_text('file,x,y,z\nt001.tif,1,2,3\n')
+            for pane, source in zip(review.panes, (folder, str(gt))):
                 child = QtWidgets.QLineEdit(pane)
                 child.setAcceptDrops(True)
                 mime = QtCore.QMimeData()
-                mime.setUrls([QtCore.QUrl.fromLocalFile(folder)])
+                mime.setUrls([QtCore.QUrl.fromLocalFile(source)])
                 enter = QtGui.QDragEnterEvent(QtCore.QPoint(1, 1), QtCore.Qt.CopyAction, mime,
                                               QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
                 self.app.sendEvent(child, enter)
@@ -360,7 +362,7 @@ class SyncedReviewTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertTrue(drop.isAccepted())
                 self.assertEqual(child.text(), '')
-            self.assertEqual(routed, [folder, folder])
+            self.assertEqual(routed, [folder, str(gt)])
         self.assertEqual(editor.volume_paths, paths)
         self.assertEqual(editor.calls, [])
         self.assertTrue(review.isVisible())

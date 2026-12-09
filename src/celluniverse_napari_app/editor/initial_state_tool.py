@@ -21,7 +21,6 @@ import tempfile
 import threading
 import time
 import traceback
-import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict
 from collections.abc import Iterable
@@ -111,6 +110,10 @@ from ..runtime.runtime_identity import detection_runtime_identity
 from ..algorithms.auto_detection_receipt import (
     prepare_auto_detection_receipt,
     finish_auto_detection_receipt,
+)
+from ..datasets.voxel_calibration import (
+    calibration_source, dataset_voxel_size_fallback, historical_worm_display_spacing, parse_voxel_ratio, read_tiff_voxel_size_metadata,
+    resolve_tiff_voxel_size,
 )
 from ..algorithms.output_calibration import (
     SIDECAR_NAME as RECONCILED_CALIBRATION_FILE,
@@ -229,7 +232,6 @@ DISPLAY_VALUE_DEFAULTS = {
     "center_size": (DEFAULT_CENTER_POINT_SIZE, 1, 10),
     "shell_width": (DEFAULT_ELLIPSOID_SHELL_WIDTH, 0.05, 2.0),
 }
-DEFAULT_UNCALIBRATED_VOXEL_SIZE = (1.0, 1.0, 7.0)
 BACKGROUND_RING_SEGMENTS = 64
 BACKGROUND_RINGS_PER_AXIS = 1
 BACKGROUND_CELLS_PER_LAYER = 64
@@ -2879,261 +2881,6 @@ def _frame_number_from_path(path: Path, fallback: int = 0) -> int:
     return frame if frame is not None else int(fallback)
 
 
-def dataset_voxel_size_fallback(
-    path: Path,
-) -> tuple[tuple[float, float, float], str] | None:
-    """Return a conservative fallback only for datasets we can identify safely."""
-
-    normalized = str(Path(path).expanduser()).casefold()
-    if "pavak_2026" in normalized or "pavac_2026" in normalized:
-        # CleanData is a channel crop of the Pavac acquisition and keeps the
-        # original XY/Z sampling. Its TIFF pages do not carry calibration and
-        # the authoritative XML lives in a sibling original-data directory, so
-        # the generic nearby-XML search cannot discover it. This explicit
-        # dataset profile keeps viewer ellipsoids, geodesic distances and mesh
-        # physical coordinates on the same 4:1 Z/XY scale used by Cell Lumen.
-        return (0.1625, 0.1625, 0.65), "Pavac PAVAK_2026 acquisition fallback"
-    # The Cell Tracking Challenge distributes this simulated HL-60 dataset as
-    # Fluo-N3DH-SIM+. Its TIFF frames do not contain the published calibration,
-    # so the otherwise safe manual fallback of z=7 would stretch this volume.
-    if "fluo-n3dh-sim+" in normalized or "hl60" in normalized or "hl-60" in normalized:
-        return (0.125, 0.125, 0.2), "HL-60 Fluo-N3DH-SIM+ dataset fallback"
-    if "fluo-c3dh-a549" in normalized or "a549 lung cancer" in normalized:
-        return (0.126, 0.126, 1.0), "A549 Fluo-C3DH-A549 dataset fallback"
-    if "fluo-n3dl-dro" in normalized or "drosophila melanogaster" in normalized:
-        return (0.406, 0.406, 2.03), "Drosophila Fluo-N3DL-DRO dataset fallback"
-    if "c.elegans" in normalized or "fluo-n3dh-ce" in normalized:
-        return (1.0, 1.0, 7.0), "C. elegans dataset fallback"
-    if "biohub - cell tracking during development" in normalized:
-        return (0.40625, 0.40625, 1.625), "Biohub dataset fallback"
-    return None
-
-
-def _positive_float(value: object) -> float | None:
-    """Return a positive TIFF metadata value, including rational tag values."""
-
-    try:
-        if isinstance(value, tuple) and len(value) == 2:
-            number = float(value[0]) / float(value[1])
-        else:
-            number = float(value)
-    except (TypeError, ValueError, ZeroDivisionError):
-        return None
-    return number if math.isfinite(number) and number > 0 else None
-
-
-def _micrometres_per_unit(unit: object | None) -> float | None:
-    """Convert common microscopy length units to micrometres."""
-
-    normalized = str(unit or "µm").strip().casefold().replace("μ", "µ")
-    factors = {
-        "µm": 1.0,
-        "um": 1.0,
-        "micrometer": 1.0,
-        "micrometre": 1.0,
-        "micron": 1.0,
-        "microns": 1.0,
-        "nm": 0.001,
-        "nanometer": 0.001,
-        "nanometre": 0.001,
-        "mm": 1000.0,
-        "millimeter": 1000.0,
-        "millimetre": 1000.0,
-        "m": 1_000_000.0,
-        "meter": 1_000_000.0,
-        "metre": 1_000_000.0,
-    }
-    return factors.get(normalized)
-
-
-def _value_in_micrometres(value: object, unit: object | None) -> float | None:
-    number = _positive_float(value)
-    factor = _micrometres_per_unit(unit)
-    return number * factor if number is not None and factor is not None else None
-
-
-def _tiff_resolution_micrometres(tif: object) -> dict[str, tuple[float, str]]:
-    """Read standard TIFF XY and verified CTC Z resolution tags."""
-
-    try:
-        page = tif.pages[0]
-        tags = page.tags
-        raw_unit = tags["ResolutionUnit"].value
-        try:
-            unit_code = int(raw_unit)
-        except (TypeError, ValueError):
-            unit_code = 0
-        unit_text = str(raw_unit).casefold()
-        if unit_code == 2 or "inch" in unit_text:
-            micrometres_per_resolution_unit = 25_400.0
-        elif unit_code == 3 or "centimeter" in unit_text or "centimetre" in unit_text:
-            micrometres_per_resolution_unit = 10_000.0
-        else:
-            return {}
-        values: dict[str, tuple[float, str]] = {}
-        for axis, tag_name in (("x", "XResolution"), ("y", "YResolution")):
-            pixels_per_unit = _positive_float(tags[tag_name].value)
-            if pixels_per_unit is not None:
-                value = micrometres_per_resolution_unit / pixels_per_unit
-                values[axis] = (value, f"{axis}={value:.4g} from TIFF resolution")
-
-        # Cell Tracking Challenge TIFFs use the private rational tag 65001 for
-        # Z pixels per resolution unit.  Require the companion zero-valued tag
-        # 65000 before interpreting it so unrelated private TIFF tags are not
-        # mistaken for a voxel calibration.
-        ctc_marker = tags.get(65000)
-        ctc_z_resolution = tags.get(65001)
-        marker_value: float | None = None
-        if ctc_marker is not None:
-            raw_marker = ctc_marker.value
-            try:
-                if isinstance(raw_marker, tuple) and len(raw_marker) == 2:
-                    marker_value = float(raw_marker[0]) / float(raw_marker[1])
-                else:
-                    marker_value = float(raw_marker)
-            except (TypeError, ValueError, ZeroDivisionError):
-                marker_value = None
-        if marker_value == 0.0 and ctc_z_resolution is not None:
-            pixels_per_unit = _positive_float(ctc_z_resolution.value)
-            if pixels_per_unit is not None:
-                value = micrometres_per_resolution_unit / pixels_per_unit
-                values["z"] = (
-                    value,
-                    f"z={value:.4g} from CTC TIFF resolution tag",
-                )
-        return values
-    except (AttributeError, KeyError, IndexError, TypeError, ValueError, ZeroDivisionError):
-        return {}
-
-
-def _nearby_xml_voxel_size(path: Path) -> dict[str, tuple[float, str]]:
-    """Read one unambiguous XYZ calibration from nearby dataset XML files."""
-
-    parent = Path(path).expanduser().parent
-    candidates = sorted(
-        {
-            *parent.glob("*.xml"),
-            *parent.glob("*/*.xml"),
-        }
-    )
-    calibrations: dict[tuple[float, float], list[Path]] = {}
-    for candidate in candidates:
-        try:
-            root = ET.parse(candidate).getroot()
-        except (ET.ParseError, OSError):
-            continue
-        for element in root.iter():
-            if element.tag.rsplit("}", 1)[-1].casefold() != "resolution":
-                continue
-            xy_value = _positive_float(element.attrib.get("xyRes"))
-            z_value = _positive_float(element.attrib.get("zRes"))
-            if xy_value is None or z_value is None:
-                continue
-            key = (round(xy_value, 12), round(z_value, 12))
-            calibrations.setdefault(key, []).append(candidate)
-
-    # Conflicting sidecars are not safe to guess between.  A repeated value in
-    # original and edited XML files is still one unambiguous calibration.
-    if len(calibrations) != 1:
-        return {}
-    (xy_value, z_value), sources = next(iter(calibrations.items()))
-    source_name = sorted(sources)[0].name
-    return {
-        "x": (xy_value, f"x={xy_value:.4g} from dataset XML {source_name}"),
-        "y": (xy_value, f"y={xy_value:.4g} from dataset XML {source_name}"),
-        "z": (z_value, f"z={z_value:.4g} from dataset XML {source_name}"),
-    }
-
-
-def read_tiff_voxel_size_metadata(path: Path) -> dict[str, tuple[float, str]]:
-    """Read calibrated TIFF or nearby dataset voxel sizes without guessing."""
-
-    metadata_values: dict[str, tuple[float, str]] = {}
-    try:
-        import tifffile
-
-        with tifffile.TiffFile(path) as tif:
-            imagej = tif.imagej_metadata or {}
-            if isinstance(imagej, dict) and imagej.get("spacing") is not None:
-                value = _value_in_micrometres(imagej["spacing"], imagej.get("unit"))
-                if value is not None:
-                    metadata_values["z"] = (value, f"z={value:.4g} from ImageJ spacing")
-
-            ome = tif.ome_metadata or ""
-            for axis in ("X", "Y", "Z"):
-                match = re.search(rf'PhysicalSize{axis}="([^"]+)"', ome)
-                if match is None:
-                    continue
-                unit_match = re.search(rf'PhysicalSize{axis}Unit="([^"]+)"', ome)
-                value = _value_in_micrometres(
-                    match.group(1),
-                    unit_match.group(1) if unit_match is not None else "µm",
-                )
-                if value is not None:
-                    metadata_values[axis.lower()] = (value, f"{axis.lower()}={value:.4g} from OME")
-
-            for axis, value in _tiff_resolution_micrometres(tif).items():
-                metadata_values.setdefault(axis, value)
-    except Exception:
-        return {}
-    for axis, value in _nearby_xml_voxel_size(path).items():
-        metadata_values.setdefault(axis, value)
-    return metadata_values
-
-
-def resolve_tiff_voxel_size(
-    path: Path,
-    *,
-    manual_override: tuple[float, float, float] | None = None,
-) -> tuple[dict[str, tuple[float, str]], str]:
-    """Resolve one complete XYZ voxel triplet without inheriting old auto values."""
-
-    metadata_values = read_tiff_voxel_size_metadata(path)
-    selected_values = dict(metadata_values)
-    fallback = dataset_voxel_size_fallback(path)
-    if fallback is not None:
-        fallback_values, fallback_label = fallback
-        for axis, value in zip(("x", "y", "z"), fallback_values):
-            metadata_note = metadata_values.get(axis, (0.0, ""))[1]
-            low_priority_tiff_value = (
-                "from TIFF resolution" in metadata_note
-                or "from CTC TIFF resolution tag" in metadata_note
-            )
-            # Published dataset profiles fill missing axes and replace the
-            # rounded resolution tags shipped by known CTC datasets. OME and
-            # ImageJ physical-size metadata remain authoritative.
-            if axis not in metadata_values or low_priority_tiff_value:
-                selected_values[axis] = (
-                    value,
-                    f"{axis}={value:.4g} from {fallback_label}",
-                )
-
-    missing_axes = [axis for axis in ("x", "y", "z") if axis not in selected_values]
-    if not missing_axes:
-        return selected_values, "automatic"
-
-    if manual_override is not None:
-        return {
-            axis: (value, f"{axis}={value:.4g} from manual override")
-            for axis, value in zip(("x", "y", "z"), manual_override)
-        }, "manual"
-
-    known_values = [selected_values[axis][0] for axis in ("x", "y", "z") if axis in selected_values]
-    if known_values:
-        inferred_value = float(sum(known_values) / len(known_values))
-        for axis in missing_axes:
-            selected_values[axis] = (
-                inferred_value,
-                f"{axis}={inferred_value:.4g} from isotropic missing-axis fallback",
-            )
-        return selected_values, "automatic inferred"
-
-    return {
-        axis: (value, f"{axis}={value:.4g} from uncalibrated isotropic default")
-        for axis, value in zip(("x", "y", "z"), DEFAULT_UNCALIBRATED_VOXEL_SIZE)
-    }, "automatic default"
-
-
 @dataclass
 class ManualCell:
     name: str
@@ -4601,6 +4348,7 @@ class _CanvasPaintProbe(QtCore.QObject):
 class InitialStateBuilder(QtWidgets.QWidget):
     newViewerRequested = QtCore.pyqtSignal()
     datasetChanged = QtCore.pyqtSignal()
+    acquisitionFolderDropped = QtCore.pyqtSignal(str)
     tabActivationRequested = QtCore.pyqtSignal()
     lineageCreatorRequested = QtCore.pyqtSignal()
 
@@ -4857,7 +4605,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._pending_drag_moved_index: int | None = None
         self._last_world_click_position: tuple[float, float, float] | None = None
         self._copied_cell: ManualCell | None = None
-        self._voxel_scale_origin = "default"
+        self._voxel_scale_origin = "estimated"
+        self._relative_voxel_xyz = None
+        self._voxel_export_override = False
         self._manual_voxel_axes: set[str] = set()
         self._initializer_saved_fingerprint = ""
         self._last_recovery_draft_fingerprint = ""
@@ -5225,7 +4975,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # ellipsoid was converted to raw TIFF coordinates, so retain enough
         # precision for the covariance transform and napari layer scale.
         for voxel_spin in (self.voxel_x, self.voxel_y, self.voxel_z):
-            voxel_spin.setDecimals(6)
+            voxel_spin.setDecimals(9)
+            voxel_spin.setRange(0.000000001, 1000000.)
         self.colormap_combo = WheelSafeComboBox()
         self.colormap_combo.addItems(COLORMAP_OPTIONS)
         self.colormap_combo.setCurrentText("viridis")
@@ -5328,9 +5079,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         voxel_compact_layout.setContentsMargins(0, 0, 0, 0)
         voxel_compact_layout.setHorizontalSpacing(12)
         voxel_compact_layout.setVerticalSpacing(6)
-        x_voxel_label = QtWidgets.QLabel("x voxel")
-        y_voxel_label = QtWidgets.QLabel("y voxel")
-        z_voxel_label = QtWidgets.QLabel("z voxel")
+        x_voxel_label = QtWidgets.QLabel("X voxel (µm)")
+        y_voxel_label = QtWidgets.QLabel("Y voxel (µm)")
+        z_voxel_label = QtWidgets.QLabel("Z voxel (µm)")
         colormap_label = QtWidgets.QLabel("colormap")
         voxel_compact_layout.addWidget(x_voxel_label, 0, 0)
         voxel_compact_layout.addWidget(self.voxel_x, 1, 0)
@@ -5790,6 +5541,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             )
         compact_display_layout.setColumnStretch(2, 1)
         voxel_form.addRow(self.compact_display_controls)
+        self.voxel_ratio_edit = QtWidgets.QLineEdit()
+        self.voxel_ratio_edit.setPlaceholderText("1:1:4")
+        self.voxel_ratio_edit.setMaximumWidth(145)
+        self.voxel_ratio_edit.setAccessibleName("Display voxel ratio X:Y:Z")
+        self.voxel_ratio_edit.setToolTip("Press Enter to apply X:Y:Z. A single 4 means 1:1:4.")
+        self.voxel_ratio_edit.setStyleSheet("QLineEdit { border: 1px solid #398281; border-radius: 8px; padding: 3px 8px; }"
+                                           "QLineEdit:focus { border-color: #20bcb0; }")
+        self.voxel_ratio_edit.returnPressed.connect(self._apply_voxel_ratio)
+        voxel_form.addRow("Display ratio X:Y:Z", self.voxel_ratio_edit)
+        self.voxel_hint = QtWidgets.QLabel()
+        self.voxel_hint.setWordWrap(True)
+        self.voxel_hint.hide()
+        voxel_form.addRow(self.voxel_hint)
         self._sync_slice_only_controls()
         self._sync_diagnostic_only_controls()
 
@@ -5801,6 +5565,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         advanced_layout.addWidget(self.selected_shell_when_hidden_button)
         self.selected_shell_when_hidden_button.show()
         advanced_layout.addWidget(voxel_compact_widget)
+        self.confirm_voxel_button = QtWidgets.QPushButton("Confirm voxel sizes")
+        self.confirm_voxel_button.clicked.connect(self._confirm_voxel_sizes)
+        advanced_layout.addWidget(self.confirm_voxel_button)
         metadata_row = QtWidgets.QWidget(self.voxel_advanced_section.body)
         metadata_layout = QtWidgets.QHBoxLayout(metadata_row)
         metadata_layout.setContentsMargins(0, 0, 0, 0)
@@ -7327,6 +7094,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             ],
             "manual_voxel_axes": sorted(self._manual_voxel_axes),
             "voxel_scale_origin": str(self._voxel_scale_origin),
+            "relative_voxel_xyz": self._relative_voxel_xyz,
             "display": display,
             "last_world_click_position": (
                 list(self._last_world_click_position)
@@ -7912,9 +7680,18 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._manual_voxel_axes = {
                 str(axis) for axis in axes if str(axis) in {"x", "y", "z"}
             }
-            self._voxel_scale_origin = str(
-                payload.get("voxel_scale_origin", "recovered")
-            )
+            saved_origin = payload.get("voxel_scale_origin")
+            self._voxel_scale_origin = saved_origin if saved_origin in {
+                "manual", "metadata", "profile", "estimated"
+            } else "estimated"
+            self._relative_voxel_xyz = None
+            if saved_origin == "relative" and isinstance(payload.get("relative_voxel_xyz"), (list, tuple)):
+                try:
+                    self._relative_voxel_xyz = parse_voxel_ratio(":".join(map(str, payload["relative_voxel_xyz"])))
+                    self._voxel_scale_origin = "relative"
+                except ValueError:
+                    self._relative_voxel_xyz = None
+            self._update_voxel_ratio_display()
 
             display = payload.get("display", {})
             if isinstance(display, dict):
@@ -9262,7 +9039,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         first = inputs[0]
         try:
             if first.is_dir() or len(inputs) == 1:
-                return self._load_tiff_with_error_dialog(first)
+                loaded = self._load_tiff_with_error_dialog(first)
+                if loaded and first.is_dir() and len(inputs) == 1:
+                    self.acquisitionFolderDropped.emit(str(first.resolve()))
+                return loaded
             files = [path for path in inputs if path.is_file()]
             if len(files) <= 1:
                 return self._load_tiff_with_error_dialog(first)
@@ -10194,6 +9974,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         comparison = getattr(self, '_gt_comparison_window', None)
         if comparison is not None:
             comparison.close()
+        previous_tiff = self.volume_path
         self.volume_paths = files
         self.current_volume_index = 0
         self.volume_source_path = resolved_source
@@ -10225,10 +10006,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for spin in voxel_spins:
             spin.blockSignals(True)
         try:
-            if reset_voxel_calibration:
-                # Gallery cards represent independent datasets.  A complete
-                # manual override from the previously viewed card must never
-                # leak into the next card's metadata or default calibration.
+            if reset_voxel_calibration or (previous_tiff is not None and previous_tiff != files[0]):
+                # A new file selection must not inherit manually confirmed
+                # microscope settings from the previously open acquisition.
                 self._manual_voxel_axes.clear()
                 self._voxel_scale_origin = "automatic"
             self._apply_tif_voxel_size_if_available(files[0])
@@ -11048,6 +10828,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return False
         sources = source if isinstance(source, list) else [source]
         paths = list(dict.fromkeys(Path(item).expanduser().resolve(strict=False) for item in sources))
+        if len(paths) == 1 and not append and not _recovery_snapshots and paths[0].is_file():
+            self.restore_csv_voxel_size(paths[0])
         # Validate the entire selection before touching any already loaded GT.
         # Re-selecting a source is a no-op, preserving its unsaved edits.
         pending = []
@@ -12101,7 +11883,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _apply_tif_voxel_size_if_available(self, path: Path) -> None:
         spins = {"x": self.voxel_x, "y": self.voxel_y, "z": self.voxel_z}
         current_values = tuple(float(spins[axis].value()) for axis in ("x", "y", "z"))
-        complete_manual_override = self._manual_voxel_axes == {"x", "y", "z"}
+        complete_manual_override = self._voxel_scale_origin == "manual"
         manual_override = current_values if complete_manual_override else None
         selected_values, resolution_mode = resolve_tiff_voxel_size(
             path,
@@ -12110,10 +11892,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         for axis in ("x", "y", "z"):
             value, _note = selected_values[axis]
             spins[axis].setValue(value)
-        if resolution_mode == "manual":
-            self._voxel_scale_origin = "manual"
-        else:
-            self._voxel_scale_origin = "automatic"
+        self._voxel_scale_origin = calibration_source(selected_values, resolution_mode)
+        self._relative_voxel_xyz = None
+        self._voxel_export_override = False
+        self._matched_acquisition_run = None
+        self._history_voxel_ratio = None
+        if getattr(self, "dataset_open_router", None) is not None:
+            from ..runtime.run_history import RunHistory
+            self._matched_acquisition_run, ratio = RunHistory().matching_acquisition(path)
+            if ratio and self._voxel_scale_origin == "estimated":
+                self._relative_voxel_xyz = self._history_voxel_ratio = ratio
+                self._voxel_scale_origin = "relative"
+        self._update_voxel_ratio_display()
+        if resolution_mode != "manual":
             self._manual_voxel_axes.clear()
         self._log_voxel_resolution(path, selected_values, resolution_mode)
 
@@ -12128,18 +11919,132 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     f"TIFF data: {dtype_text}, shape={tuple(self.volume.shape)}, "
                     f"range={low:.4g}-{high:.4g}. "
                 )
+            if self._history_voxel_ratio:
+                self.voxel_status.setText(data_note + "Using the confirmed X:Y:Z ratio from the matching algorithm run: "
+                                          + self.voxel_ratio_edit.text())
+                return
             source_notes = [selected_values[axis][1] for axis in ("x", "y", "z")]
-            if resolution_mode == "manual":
-                prefix = "Incomplete TIFF calibration. Using the complete manual override: "
-            else:
-                prefix = "Auto selected complete XYZ calibration: "
+            prefix = {
+                "estimated": "Missing acquisition spacing. Check X, Y and Z in micrometres, then click Confirm voxel sizes. Preview: ",
+                "metadata": "Acquisition metadata gives complete XYZ calibration (µm): ",
+                "profile": "Dataset profile gives complete XYZ calibration (µm): ",
+                "manual": "User-confirmed spacing (µm): ",
+            }[self._voxel_scale_origin]
             self.voxel_status.setText(data_note + prefix + ", ".join(source_notes))
+            if self._voxel_scale_origin == "estimated":
+                self.voxel_advanced_section.set_expanded(True)
+
+    def _confirm_voxel_sizes(self):
+        self._relative_voxel_xyz = None
+        self._manual_voxel_axes = {"x", "y", "z"}
+        self._voxel_scale_origin = "manual"
+        self._voxel_export_override = True
+        self.voxel_status.setText("Confirmed spacing (µm): " + ", ".join(
+            f"{axis.upper()}={getattr(self, 'voxel_' + axis).value():g}" for axis in "xyz"))
+        self._update_frame_information()
+        self._update_voxel_ratio_display()
+        self.refresh_views()
+
+    def _update_voxel_ratio_display(self):
+        z, y, x = self._layer_scale()
+        self.voxel_ratio_edit.setText(f"1:{y/x:.9g}:{z/x:.9g}")
+        hint = {
+            "estimated": "Acquisition spacing is unconfirmed. Enter µm under Advanced or set a display ratio.",
+            "relative": "Display ratio only. Enter and confirm acquisition sizes in µm under Advanced for physical measurements.",
+        }.get(self._voxel_scale_origin, "")
+        self.voxel_hint.setText(hint)
+        self.voxel_hint.setVisible(bool(hint))
+
+    def _apply_voxel_ratio(self):
+        try:
+            values = parse_voxel_ratio(self.voxel_ratio_edit.text())
+        except ValueError as exc:
+            self.voxel_hint.setText(str(exc))
+            self.voxel_hint.show()
+            self.voxel_ratio_edit.selectAll()
+            return
+        self._history_voxel_ratio = None
+        self._relative_voxel_xyz = values
+        self._manual_voxel_axes.clear()
+        self._voxel_scale_origin = "relative"
+        self._voxel_export_override = True
+        self.voxel_status.setText("Physical XYZ sizes are separate from this display ratio.")
+        self._update_voxel_ratio_display()
+        self.refresh_views()
+
+    def restore_csv_voxel_size(self, path: Path, *, rows=None) -> bool:
+        """Restore one consistent acquisition when the TIFF lacks full spacing."""
+        history_ratio = self._voxel_scale_origin == "relative" and getattr(self, "_history_voxel_ratio", None)
+        if self._manual_voxel_axes or not self.volume_paths or (self._voxel_scale_origin == "relative" and not history_ratio):
+            return False
+        if rows is None:
+            with Path(path).open(newline="", encoding="utf-8-sig") as stream:
+                reader = csv.DictReader(stream)
+                if "voxelDisplayRatioXYZ" not in (reader.fieldnames or ()) and not {
+                    "voxel_size_x", "voxel_size_y", "voxel_size_z"
+                } <= set(reader.fieldnames or ()):
+                    return False
+                rows = list(reader)
+        if not rows:
+            return False
+        relative = rows[0].get("voxelCalibrationSource") == "relative"
+        if self._voxel_scale_origin == "metadata" or (not relative and self._voxel_scale_origin != "estimated" and not history_ratio):
+            return False
+        from ..runtime.csv_dataset import check_loaded_acquisition
+        check_loaded_acquisition(path, rows, self.volume_paths)
+        if relative and all(row.get("voxelCalibrationSource") == "relative" for row in rows):
+            try:
+                ratios = {parse_voxel_ratio(row.get("voxelDisplayRatioXYZ") or "") for row in rows}
+            except ValueError:
+                return False
+            if len(ratios) != 1:
+                return False
+            self._history_voxel_ratio = None
+            self._relative_voxel_xyz = ratios.pop()
+            self._voxel_scale_origin = "relative"
+            self._update_voxel_ratio_display()
+            self.refresh_views()
+            return True
+        values = None
+        provenance = set()
+        for row in rows:
+            try:
+                xyz = tuple(float(row["voxel_size_" + axis]) for axis in "xyz")
+            except (KeyError, ValueError, TypeError):
+                return False
+            if not all(math.isfinite(v) and v > 0 for v in xyz) or (values is not None and xyz != values):
+                return False
+            values = xyz
+            provenance.add(row.get("voxelCalibrationSource") or "estimated")
+        origin = provenance.pop() if len(provenance) == 1 else "estimated"
+        if historical_worm_display_spacing(self.volume_paths[self.current_volume_index], values, origin):
+            self.voxel_hint.setText("This CSV used a historical 1:1:7 display scale. Enter the ratio or confirm the measured voxel sizes.")
+            self.voxel_hint.show()
+            return False
+        self._history_voxel_ratio = self._relative_voxel_xyz = None
+        self._voxel_scale_origin = origin if origin in {"manual", "metadata", "profile"} else "estimated"
+        for spin, value in zip((self.voxel_x, self.voxel_y, self.voxel_z), values):
+            with QtCore.QSignalBlocker(spin):
+                spin.setValue(value)
+        prefix = f"Spacing from {Path(path).name} (µm): "
+        status = prefix + ", ".join(f"{a}={v:g}" for a, v in zip("XYZ", values))
+        if self._voxel_scale_origin == "estimated":
+            status += ". Check acquisition values and click Confirm voxel sizes."
+        elif self._voxel_scale_origin == "manual":
+            self._manual_voxel_axes.update("xyz")
+        self.voxel_status.setText(status)
+        self._update_voxel_ratio_display()
+        self.refresh_views()
+        return True
 
     def _on_voxel_value_changed(self, axis: str, _value: float) -> None:
         self._manual_voxel_axes.add(axis)
-        self._voxel_scale_origin = (
-            "manual" if self._manual_voxel_axes == {"x", "y", "z"} else "partial manual"
-        )
+        self._relative_voxel_xyz = None
+        self._voxel_export_override = False
+        self._voxel_scale_origin = "estimated"
+        self.voxel_status.setText("Check X, Y and Z in micrometres, then click Confirm voxel sizes.")
+        self._update_voxel_ratio_display()
+        self._update_frame_information()
         self.refresh_views()
 
     def choose_output_dir(self) -> None:
@@ -15386,9 +15291,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         source_scales = tuple({value for item in rows if (value := _csv_saved_z_scale(item)) is not None})
         first = rows[0]
         try:
-            # The current TIFF/user calibration is the display target. Each
-            # saved row is transformed separately; importing annotations must
-            # not silently change the live image calibration.
+            if getattr(self, "_voxel_scale_origin", None) == "estimated" or first.get("voxelCalibrationSource") == "relative":
+                self.restore_csv_voxel_size(path, rows=rows)
 
             source_frame = text(first, "file")
             match = "".join(ch if ch.isdigit() else " " for ch in source_frame or path.stem).split()
@@ -16752,7 +16656,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._restore_rotation_locked_cell_state()
             self._cell_to_controls()
             return
-        z_scale = self.z_display_scale()
+        z_scale = self._slice_preview_z_scale()
         if phase == "press" or self._drag_mode is None or self._drag_mode[0] != plane:
             self._push_geometry_undo()
             self._drag_mode = (plane, self._pick_drag_mode(cell, plane, u, v, z_scale))
@@ -16821,8 +16725,17 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return "center"
 
     def z_display_scale(self) -> float:
-        xy = max(1e-6, 0.5 * (self.voxel_x.value() + self.voxel_y.value()))
-        return max(0.2, min(20.0, self.voxel_z.value() / xy))
+        relative = getattr(self, "_relative_voxel_xyz", None)
+        if relative:
+            x, y, z = relative
+            return z / (.5 * (x + y))
+        xy = 0.5 * (self.voxel_x.value() + self.voxel_y.value())
+        return self.voxel_z.value() / xy
+
+    def _slice_preview_z_scale(self) -> float:
+        # Only the rasterized 2D thumbnail is bounded; Napari and annotation
+        # geometry use the actual ratio, including very anisotropic stacks.
+        return min(self.z_display_scale(), 4096. / max(1, self.volume.shape[0]))
 
     def refresh_views(self) -> None:
         if hasattr(self, "workspace_status"):
@@ -16843,7 +16756,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
 
     def _base_plane(self, plane: str) -> np.ndarray:
         assert self.volume is not None
-        z_scale = self.z_display_scale()
+        z_scale = self._slice_preview_z_scale()
         selected_x = self.selected_cell.x if self.selected_cell is not None else -1.0
         selected_y = self.selected_cell.y if self.selected_cell is not None else -1.0
         key = f"{plane}:{z_scale:.3f}:{selected_x:.1f}:{selected_y:.1f}"
@@ -16876,7 +16789,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _render_plane(self, plane: str) -> np.ndarray:
         image = self._base_plane(plane)
         overlay = image.copy()
-        z_scale = self.z_display_scale()
+        z_scale = self._slice_preview_z_scale()
         for index, cell in enumerate(self.cells):
             color = self._bgr_for_cell(cell)
             selected = index == self.selected_index
@@ -18015,6 +17928,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(root)))
 
     def _layer_scale(self) -> tuple[float, float, float]:
+        if self._relative_voxel_xyz:
+            return self._relative_voxel_xyz[::-1]
         return (self.voxel_z.value(), self.voxel_y.value(), self.voxel_x.value())
 
     def _volume_layer_data(self):
@@ -19355,7 +19270,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
         only the very end of the slider showed anything.
         """
 
-        voxel_z = float(self.voxel_z.value()) or 1.0
+        relative = getattr(self, "_relative_voxel_xyz", None)
+        voxel_z = relative[2] if relative else float(self.voxel_z.value()) or 1.0
         world = float(slice_index) * voxel_z
         try:
             start, _stop, step = tuple(dims.range[z_axis])[:3]
@@ -19369,7 +19285,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _napari_slice_for_z_step(self, dims, z_axis: int, step_index: int) -> int:
         """Inverse of _napari_z_step_for_slice, for reading the slider back."""
 
-        voxel_z = float(self.voxel_z.value()) or 1.0
+        relative = getattr(self, "_relative_voxel_xyz", None)
+        voxel_z = relative[2] if relative else float(self.voxel_z.value()) or 1.0
         try:
             start, _stop, step = tuple(dims.range[z_axis])[:3]
             world = float(start) + float(step_index) * (float(step) or 1.0)
@@ -22756,7 +22673,37 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _encode_csv_rows(self, fieldnames, rows):
         metadata = self._csv_dataset_metadata()
         fieldnames.extend(key for key in metadata if key not in fieldnames)
+        review_geometry = {"displayZ", "displayCRadius", "aRadius", "bRadius", "z", "cRadius"}
+        if getattr(self, "_voxel_export_override", False) and review_geometry <= set(fieldnames):
+            correction = self._voxel_csv_metadata()
+            fieldnames.extend(key for key in correction if key not in fieldnames)
+            rows = (self._recalibrated_seed_row(row, correction) for row in rows)
         return self._serialize_csv_rows(fieldnames, (dict(row, **metadata) for row in rows))
+
+    def _voxel_csv_metadata(self):
+        relative = self._relative_voxel_xyz
+        return {
+            "voxel_size_x": "" if relative else self.voxel_x.value(),
+            "voxel_size_y": "" if relative else self.voxel_y.value(),
+            "voxel_size_z": "" if relative else self.voxel_z.value(),
+            "voxelCalibrationSource": self._voxel_scale_origin,
+            "voxelDisplayRatioXYZ": ":".join(map(str, relative or ())),
+            "annotationZScale": self.z_display_scale(),
+        }
+
+    @staticmethod
+    def _recalibrated_seed_row(row, calibration):
+        # A saved initial CSV carries geometry expressed in its previous
+        # display basis. Update that basis with its physical acquisition.
+        if any(not str(row.get(key) or "").strip() for key in ("displayZ", "displayCRadius", "aRadius", "bRadius")):
+            return row
+        target = calibration["annotationZScale"]
+        basis = _csv_row_z_scale(row, target)
+        a, b, c, tx, ty, tz = recalibrate_raw_ellipsoid(
+            float(row["aRadius"]), float(row["bRadius"]), float(row["displayCRadius"]),
+            *(float(row.get(key) or 0) for key in ("theta_x", "theta_y", "theta_z")), basis, target)
+        return dict(row, **calibration, z=float(row["displayZ"]) * target, cRadius=c * target,
+                    aRadius=a, bRadius=b, displayCRadius=c, theta_x=tx, theta_y=ty, theta_z=tz)
 
     @staticmethod
     def _serialize_csv_rows(
@@ -24424,6 +24371,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "voxel_size_x",
             "voxel_size_y",
             "voxel_size_z",
+            "voxelCalibrationSource",
+            "voxelDisplayRatioXYZ",
+            "annotationZScale",
             "finalized",
             "notes",
         ]
@@ -24464,9 +24414,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                     "theta_x": f"{cell.theta_x:.6f}",
                     "theta_y": f"{cell.theta_y:.6f}",
                     "theta_z": f"{cell.theta_z:.6f}",
-                    "voxel_size_x": f"{self.voxel_x.value():.6f}",
-                    "voxel_size_y": f"{self.voxel_y.value():.6f}",
-                    "voxel_size_z": f"{self.voxel_z.value():.6f}",
+                    **self._voxel_csv_metadata(),
                     "finalized": "1" if cell.finalized else "0",
                     "notes": cell.notes,
                     **({

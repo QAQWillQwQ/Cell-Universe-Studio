@@ -64,6 +64,25 @@ class RunHistoryDialogTests(unittest.TestCase):
                 _open_path(self.csv, True)
                 launch.assert_called_once_with(['/usr/bin/open', '-R', str(self.csv)])
 
+    def test_locate_run_starts_beside_the_selected_record(self):
+        from celluniverse_napari_app.runtime import file_dialog_history as dialogs
+
+        settings = QtCore.QSettings(str(self.run.parent / 'history.ini'), QtCore.QSettings.IniFormat)
+        elsewhere = self.run.parent / 'different run collection'
+        elsewhere.mkdir()
+        opened = []
+
+        def inspect(dialog):
+            opened.append(Path(dialog.directory().absolutePath()).resolve())
+            return QtWidgets.QDialog.Rejected
+
+        with patch.object(dialogs.QtCore, 'QSettings', return_value=settings), \
+                patch.object(QtWidgets.QFileDialog, 'exec_', inspect):
+            dialogs.remember_directory('monitor_history_run', elsewhere)
+            self.dialog.locate_button.click()
+        self.assertEqual(opened, [self.run.parent.resolve()])
+        self.history.remember.assert_not_called()
+
     def test_double_click_run_browses_files_and_opens_selected_csv_in_editor(self):
         metadata = self.run / 'status.json'
         metadata.write_text('{"state":"paused"}')
