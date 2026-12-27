@@ -88,9 +88,40 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual(edges, [((1, "m"), (2, "a")), ((1, "m"), (2, "b")),
                                  ((2, "a"), (3, "a")), ((2, "b"), (3, "b"))])
         self.assertEqual(len(observations), 6)
+        tree = showcase.LineagePlot(frames)
+        self.assertEqual([(a, b) for a, b, _ in tree.branches],
+                         [((1, "m"), (3, "a")), ((1, "m"), (3, "b"))])
+        self.assertEqual(tree.render(2, 760, 660).shape, (660, 760, 3))
         frames[3].append(cell(3, "a"))
         with self.assertRaisesRegex(ValueError, "Duplicate cell ID"):
             showcase.observation_graph(frames)
+
+    def test_long_tracks_are_single_straight_strokes_clipped_to_current_frame(self):
+        frames = {f: [ManualCell("a", f, "normal", 1, 2, 3, source_node_id="a",
+                                 lineage_color_rgb=(1., 0., 0.))] for f in range(1, 172)}
+        tree = showcase.LineagePlot(frames)
+        self.assertEqual(len(tree.edges), 170)
+        self.assertEqual(len(tree.branches), 1)
+        for frame in (60, 171):
+            image = tree.render(frame, 760, 660)
+            y, x = np.where((image[:, :, 2] > 130) & (image[:, :, 1] < 70))
+            dx, dy = x - 379.5, y - (660 * .49 - .5)
+            theta = tree.angles[(frame, "a")]
+            radius = np.hypot(dx, dy)
+            residual = dx * np.sin(theta) - dy * np.cos(theta)
+            self.assertLess(np.abs(residual[radius < radius.max() - 7]).max(), 1.1)
+            self.assertAlmostEqual(radius.max(), 660 * .44 * (.66 if frame == 60 else 1), delta=4)
+
+    def test_review_state_change_splits_a_straight_run(self):
+        self.rows[-1].update(manualLineageLinked="0", lineageColorMode="family",
+                             autoLineageStatus="needs_review", autoLineageSource="saved")
+        for row in self.rows[:-1]:
+            row.update(lineageColorMode="family", autoLineageStatus="", autoLineageSource="")
+        self.write_csv()
+        source = video_source.inspect_video_source(self.csv_path, Settings(), self.folder)
+        prepared = video_source.prepare_video_source(source, source.matches[0])
+        tree = showcase.LineagePlot(prepared.cells_by_frame, prepared.rows_by_frame)
+        self.assertEqual([style[1] for _, _, style in tree.branches], [False, True])
 
     def test_missing_frames_and_changed_csv_are_rejected(self):
         job = self.job()
@@ -225,6 +256,7 @@ class VideoExportTests(unittest.TestCase):
         before = self.csv_path.read_bytes()
         receipt = showcase.export_video(self.job(), emit=lambda *a, **k: None)
         self.assertEqual(receipt["video_frames"], 3)
+        self.assertEqual(receipt["encoding"], {"crf": 14})
         self.assertEqual([f["frame"] for f in receipt["dataset_frames"]], [1, 2, 3])
         self.assertTrue(receipt["needs_review"])
         self.assertEqual(showcase.validate_movie(self.root / "movie.mp4", 3, 640, 360), 3)
@@ -234,7 +266,8 @@ class VideoExportTests(unittest.TestCase):
         from PIL import Image
         output = self.root / "movie.gif"
         (self.root / "movie.json").write_text("MP4 receipt")
-        receipt = showcase.export_video(self.job(output=str(output), width=480, height=270, data_fps=4))
+        receipt = showcase.export_video(self.job(output=str(output), width=480, height=270, data_fps=4, quality="Compact"))
+        self.assertEqual(receipt["encoding"], {"max_colors": 128})
         with Image.open(output) as image:
             self.assertEqual((image.size, image.n_frames, image.info["loop"]), ((480, 270), 3, 0))
             for index in range(3):
@@ -259,13 +292,21 @@ class VideoExportTests(unittest.TestCase):
         self.assertEqual((panel.first_frame.value(), panel.last_frame.value()), (1, 3))
         self.assertTrue(panel.run_btn.isEnabled())
         self.assertTrue(panel.review.text())
+        self.assertEqual(panel.file_format.currentText(), "MP4")
+        self.assertEqual(panel.quality.currentData(), (3840, 2160))
+        self.assertEqual(panel.encoding.currentText(), "Maximum")
         panel.file_format.setCurrentText("GIF")
+        self.assertEqual(panel.quality.currentData(), (3840, 2160))
+        panel.quality.setCurrentText("Share · 960 × 540")
+        panel.encoding.setCurrentText("Balanced")
         self.assertEqual(panel.quality.currentData(), (960, 540))
         self.assertEqual(panel.run_btn.text(), "Export GIF")
         self.assertTrue(panel.output_mp4.text().endswith(".gif"))
         panel._inspected(2, self.source, "")
         self.assertTrue(panel.output_mp4.text().endswith(".gif"))
         panel.file_format.setCurrentText("MP4")
+        self.assertEqual(panel.quality.currentData(), (960, 540))
+        self.assertEqual(panel.encoding.currentText(), "Balanced")
         self.assertTrue(panel.output_mp4.text().endswith(".mp4"))
 
     def test_frozen_worker_uses_bundled_executable_not_environment_flag(self):

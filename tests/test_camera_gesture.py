@@ -242,3 +242,31 @@ def test_reparent_updates_cached_window_for_deactivation_reset(rendered):
     native.setParent(None)
     old_window.deleteLater()
     new_window.deleteLater()
+
+
+def test_zoom_trace_distinguishes_canvas_arrival_locked_camera_and_recovery(rendered, monkeypatch):
+    entries = []
+    monkeypatch.setattr('celluniverse_napari_app.ui.camera_gesture.record_event',
+                        lambda _, **fields: entries.append(fields))
+    point = QtCore.QPointF(20, 20)
+    native = rendered.canvas.native
+    screen = QtCore.QPointF(native.mapToGlobal(point.toPoint()))
+
+    def pinch():
+        rendered.app.sendEvent(native, QtGui.QNativeGestureEvent(
+            QtCore.Qt.ZoomNativeGesture, point, point, screen, .25, 0, 0))
+
+    rendered.canvas.visual_at = Mock(return_value=None)
+    rendered.camera.mouse_zoom = False
+    pinch()
+    pinch()
+    assert [e['outcome'] for e in entries] == ['canvas', 'camera_unavailable']
+    assert entries[-1]['mouse_zoom'] is False
+    rendered.camera.mouse_zoom = True
+    pinch()
+    changed = entries[-1]
+    assert changed['outcome'] == 'changed'
+    assert changed['scale'] < changed['scale_before']
+    rendered.guard._report_zoom_followup()
+    assert entries[-1]['routed_scale'] == changed['scale']
+    assert entries[-1]['intervening_steps'] == 0

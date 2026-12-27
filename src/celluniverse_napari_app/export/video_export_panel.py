@@ -11,7 +11,10 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from ..runtime.file_dialog_history import choose_directory, choose_open_file, choose_save_file
 from ..runtime.output_storage import output_root
 from ..ui.loading_indicators import LoadingIndicator
-from .video_source import inspect_video_source, prepare_video_source, export_worker_command, write_export_job
+from .video_source import (
+    QUALITY_PRESETS, RESOLUTIONS, export_worker_command, inspect_video_source,
+    prepare_video_source, write_export_job,
+)
 
 
 class _Signals(QtCore.QObject):
@@ -90,13 +93,19 @@ class VideoExportPanel(QtWidgets.QWidget):
         self.file_format = QtWidgets.QComboBox()
         self.file_format.addItems(["MP4", "GIF"])
         row.addWidget(self.file_format)
-        row.addWidget(QtWidgets.QLabel("Quality"))
+        row.addWidget(QtWidgets.QLabel("Resolution"))
         self.quality = QtWidgets.QComboBox()
-        self.quality.addItem("Full HD · 1920 × 1080", (1920, 1080))
-        self.quality.addItem("4K · 3840 × 2160", (3840, 2160))
-        self.quality.addItem("Email · 480 × 270", (480, 270))
-        self.quality.addItem("Share · 960 × 540", (960, 540))
+        for (width, height), label in RESOLUTIONS.items():
+            self.quality.addItem(f"{label} · {width} × {height}", (width, height))
         row.addWidget(self.quality)
+        row.addWidget(QtWidgets.QLabel("Quality"))
+        self.encoding = QtWidgets.QComboBox()
+        for label, (crf, colors) in QUALITY_PRESETS.items():
+            self.encoding.addItem(label)
+            self.encoding.setItemData(self.encoding.count() - 1,
+                                      f"MP4: H.264 CRF {crf}  ·  GIF: up to {colors} colors per frame",
+                                      QtCore.Qt.ToolTipRole)
+        row.addWidget(self.encoding)
         row.addSpacing(18)
         row.addWidget(QtWidgets.QLabel("Dataset frames / second"))
         self.fps = QtWidgets.QSpinBox(); self.fps.setRange(1, 24); self.fps.setValue(4)
@@ -246,7 +255,6 @@ class VideoExportPanel(QtWidgets.QWidget):
         path = self.output_mp4.text().strip()
         if path and Path(path).name:
             self.output_mp4.setText(str(Path(path).with_suffix("." + name.lower())))
-        self.quality.setCurrentIndex(3 if name == "GIF" else 0)
         self.run_btn.setText("Export " + name)
 
     def choose_output(self):
@@ -278,7 +286,7 @@ class VideoExportPanel(QtWidgets.QWidget):
         width, height = self.quality.currentData()
         try:
             write_export_job(job, self.source, self.match, output=str(output), width=width, height=height,
-                             data_fps=self.fps.value(), rotate=self.rotate.isChecked(), overwrite=overwrite,
+                             quality=self.encoding.currentText(), data_fps=self.fps.value(), rotate=self.rotate.isChecked(), overwrite=overwrite,
                              cancel_file=str(self._cancel_file),
                              first_frame=self.first_frame.value(), last_frame=self.last_frame.value())
         except Exception as error:

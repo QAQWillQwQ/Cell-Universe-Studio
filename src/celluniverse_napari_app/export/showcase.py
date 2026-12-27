@@ -23,7 +23,7 @@ import numpy as np
 
 from ..core.geometry import make_cell_rings
 from .movie_pipeline import resolve_ffmpeg
-from .video_source import source_from_job
+from .video_source import QUALITY_PRESETS, RESOLUTIONS, source_from_job
 
 
 def cell_color(cell):
@@ -100,6 +100,10 @@ class LineagePlot:
         roots = sorted(connected - incoming,
                        key=lambda k: (k[0], self.observations[k].x, k[1]))
         self.lanes = {}
+        # Allow about four degrees of separation even for large families.
+        # Cap the total spacing for datasets with many independent roots.
+        tips = len(connected - children.keys())
+        gap = max(.7, tips / max(90, 8 * len(roots)))
         leaf = 0
         # Iterative postorder avoids recursion limits on long acquisitions.
         for root in roots:
@@ -116,11 +120,26 @@ class LineagePlot:
                 else:
                     stack.append((key, True))
                     stack.extend((child, False) for child in reversed(descendants))
-            leaf += .7
+            leaf += gap
         self.lane_count = max(1, leaf)
         frames = sorted(cells_by_frame)
         self.first, self.last = frames[0], frames[-1]
         self._bounds = {}
+        self.angles = {key: -math.pi / 2 + math.tau * (lane + .5) / self.lane_count
+                       for key, lane in self.lanes.items()}
+        self.branches = []
+        # Edges are chronological. Collapse uninterrupted radial runs, retaining
+        # the exact junction, color and review state at each change.
+        ending_at = {}
+        for parent, child in self.edges:
+            style = (self.family_color(self.observations[child]), child in self.candidates)
+            index = ending_at.pop(parent, None)
+            if len(children[parent]) == 1 and index is not None and self.branches[index][2] == style:
+                self.branches[index] = (self.branches[index][0], child, style)
+            else:
+                index = len(self.branches)
+                self.branches.append((parent, child, style))
+            ending_at[child] = index
 
     def family_color(self, cell):
         if cell.lineage_root_id in self.family_colors:
@@ -142,49 +161,86 @@ class LineagePlot:
         cache_key = (frame, width, height)
         if getattr(self, "_render_key", None) == cache_key:
             return self._rendered
-        canvas = np.full((height, width, 3), 7, np.uint8)
+        # Supersample only the tree. Use fractional coordinates even on
+        # the working surface so slow zooms do not snap to a pixel grid.
+        ss = 2 if width >= 1200 else 3
+        canvas = np.full((height * ss, width * ss, 3), 7, np.uint8)
         unit = width / 760
-        center = (width // 2, round(height * .49))
-        outer = min(width * .44, height * .42)
+        stroke = max(1, round(unit * ss * .85))
+        center = ((width * ss - 1) / 2, height * ss * .49 - .5)
+        outer = min(width * .45, height * .44) * ss
         first, span = self.first, max(1, self.last - self.first)
+
         def time_fraction(f):
             return .06 + .94 * (f - first) / span
-        # Original showcase framing: open up sparse early frames while keeping every active tip in view.
+
         zoom = max(1., min(18., .66 / time_fraction(frame)))
+
         def radius(f):
             return outer * time_fraction(f) * zoom
-        def point(key):
-            theta = -math.pi / 2 + 2 * math.pi * (self.lanes[key] + .5) / self.lane_count
-            r = radius(key[0])
-            return (round(center[0] + r * math.cos(theta)), round(center[1] + r * math.sin(theta)))
+
+        def point(r, angle):
+            return (center[0] + r * math.cos(angle), center[1] + r * math.sin(angle))
+
+        def fixed(xy):
+            return (round(xy[0] * 256), round(xy[1] * 256))
+
+        def line(a, b, color, dashed):
+            length = math.dist(a, b)
+            dash = max(2, 4 * unit) * ss
+            if not dashed or length < dash * 1.5:
+                cv2.line(canvas, fixed(a), fixed(b), color, stroke, cv2.LINE_AA, shift=8)
+                return
+            # Anchor the pattern at the start, even while the tip advances.
+            for i in range(math.ceil(length / (2 * dash))):
+                start = 2 * i * dash / length
+                end = min(1., start + dash / length)
+                p = tuple(x + (y - x) * start for x, y in zip(a, b))
+                q = tuple(x + (y - x) * end for x, y in zip(a, b))
+                cv2.line(canvas, fixed(p), fixed(q), color, stroke, cv2.LINE_AA, shift=8)
+
         for tick in sorted({first, frame, self.last, *range(first, self.last + 1, max(1, span // 12))}):
             if radius(tick) > outer + .5:
                 continue
-            color = 51 if tick == frame else 22
-            cv2.circle(canvas, center, round(radius(tick)), (color,) * 3, 1, cv2.LINE_AA)
-        for parent, child in self.edges:
-            if child[0] > frame:
-                continue
-            a, b = point(parent), point(child)
-            color = self.family_color(self.observations[child])
-            if child in self.candidates and math.dist(a, b) > 4:
-                # Long proposed branches are dashed. Short continuations retain their family color.
-                n = math.ceil(math.dist(a, b) / max(3, 4 * unit))
-                for i in range(0, n, 2):
-                    def along(j):
-                        return tuple(round(x + (y - x) * j / n) for x, y in zip(a, b))
-                    cv2.line(canvas, along(i), along(i + 1), color, 1, cv2.LINE_AA)
-            else:
-                cv2.line(canvas, a, b, color, max(1, round(unit)), cv2.LINE_AA)
+            color = 62 if tick == frame else 30
+            cv2.circle(canvas, fixed(center), round(radius(tick) * 256), (color,) * 3,
+                       max(1, stroke // 2), cv2.LINE_AA, shift=8)
+        for parent, child, (color, dashed) in self.branches:
+            if parent[0] >= frame:
+                break
+            start, end = self.angles[parent], self.angles[child]
+            r = radius(parent[0])
+            # At a division follow the time ring, never a diagonal chord
+            # through earlier generations. Then grow on one fixed ray.
+            if start != end:
+                distance = abs(end - start) * r
+                if dashed:
+                    steps = math.ceil(distance / (max(2, 4 * unit) * ss)) | 1
+                    for i in range(0, steps, 2):
+                        line(point(r, start + (end - start) * i / steps),
+                             point(r, start + (end - start) * (i + 1) / steps), color, False)
+                else:
+                    steps = max(2, math.ceil(distance / 4))
+                    arc = np.array([fixed(point(r, start + (end - start) * i / steps))
+                                    for i in range(steps + 1)], np.int32)
+                    cv2.polylines(canvas, [arc], False, color, stroke, cv2.LINE_AA, shift=8)
+            line(point(r, end), point(radius(min(frame, child[0])), end), color, dashed)
+
         active = [key for key in self.observations if key[0] == frame]
+        tip = max(.85 * ss, min(2.6 * unit * ss, math.pi * radius(frame) * .72 / self.lane_count))
         for key in active:
             if key in self.lanes:
-                cv2.circle(canvas, point(key), max(1, round(2.5 * unit)),
-                           self.family_color(self.observations[key]), -1, cv2.LINE_AA)
+                cv2.circle(canvas, fixed(point(radius(frame), self.angles[key])), round(tip * 256),
+                           self.family_color(self.observations[key]), -1, cv2.LINE_AA, shift=8)
+        canvas = cv2.resize(canvas, (width, height), interpolation=cv2.INTER_AREA)
+
         def label(value, x, y):
             cv2.putText(canvas, value, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
                         max(.24, .48 * unit), (211, 216, 219), max(1, round(unit)), cv2.LINE_AA)
-        label(f"Live cells  {len(active)}", round(width * .75), max(10, round(19 * unit)))
+        live = f"Live cells  {len(active)}"
+        label_width = cv2.getTextSize(live, cv2.FONT_HERSHEY_SIMPLEX,
+                                      max(.24, .48 * unit), max(1, round(unit)))[0][0]
+        label(live, width - label_width - round(width * .025), max(10, round(19 * unit)))
         unlinked = sum(k in self.unlinked for k in active)
         y = height - max(4, round(8 * unit))
         if self.candidates:
@@ -287,12 +343,20 @@ def compose_frame(stack, cells, tree, frame, frames, scale, width, height, phase
         header = np.linspace((41, 35, 31), (18, 16, 15), caption - 1, dtype=np.uint8)
         area[1:caption, 1:-1] = header[:, None, :]
         cv2.line(area, (1, 0), (w - 2, 0), (96, 84, 77), 1)
-        label_scale = max(.23, .58 * unit)
+        count = f"{frame:03d} / {frames[-1]:03d}"
+        if width < 960:
+            title = {"synth": "Family", "real": "Real"}.get(which, title)
+            if which == "review":
+                title = "Overlay" + (" | Needs review" if needs_review else "")
+            count = f"{frame}/{frames[-1]}"
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        weight = max(1, round(unit))
+        full_width = cv2.getTextSize(title + "  " + count, font, 1., weight)[0][0]
+        label_scale = min(max(.25, .58 * unit), (w - 2 * pad - weight) / full_width)
         baseline = round(caption * .72)
         cv2.putText(area, title, (pad, baseline), cv2.FONT_HERSHEY_SIMPLEX,
                     label_scale, (230,) * 3, max(1, round(unit)), cv2.LINE_AA)
-        count = f"{frame:03d} / {frames[-1]:03d}"
-        text_w = cv2.getTextSize(count, cv2.FONT_HERSHEY_SIMPLEX, label_scale, 1)[0][0]
+        text_w = cv2.getTextSize(count, font, label_scale, weight)[0][0]
         cv2.putText(area, count, (w - pad - text_w, baseline), cv2.FONT_HERSHEY_SIMPLEX,
                     label_scale, (185,) * 3, max(1, round(unit)), cv2.LINE_AA)
         cw, ch = w - 2 * pad, h - caption - 2 * pad
@@ -343,9 +407,14 @@ def export_video(job, emit=print):
             raise InterruptedError("Video export cancelled")
     check_cancelled()
     source, prepared = source_from_job(job)
-    width, height = int(job.get("width", 1920)), int(job.get("height", 1080))
+    default_width, default_height = next(iter(RESOLUTIONS))
+    width, height = int(job.get("width", default_width)), int(job.get("height", default_height))
+    quality = job.get("quality", next(iter(QUALITY_PRESETS)))
+    if quality not in QUALITY_PRESETS:
+        raise ValueError("Choose a supported encoding quality.")
+    crf, colors = QUALITY_PRESETS[quality]
     rate = float(job.get("data_fps", 4))
-    if (width, height) not in {(1920, 1080), (3840, 2160), (640, 360), (480, 270), (960, 540)} or not math.isfinite(rate) or not 1 <= rate <= 24:
+    if (width, height) not in RESOLUTIONS or not math.isfinite(rate) or not 1 <= rate <= 24:
         raise ValueError("Choose a supported export resolution and 1 to 24 dataset frames per second.")
     frames = tuple(f for f in prepared.frames if int(job.get("first_frame", prepared.frames[0])) <= f <= int(job.get("last_frame", prepared.frames[-1])))
     if not frames:
@@ -373,10 +442,11 @@ def export_video(job, emit=print):
             if is_gif:
                 # A palette per frame keeps microscopy detail without buffering the whole movie.
                 command += ["-filter_complex_threads", "1", "-filter_complex",
-                            "split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=new=1:dither=sierra2_4a",
+                            f"split[a][b];[a]palettegen=stats_mode=single:max_colors={colors}:reserve_transparent=0[p];"
+                            "[b][p]paletteuse=new=1:dither=sierra2_4a",
                             "-loop", "0"]
             else:
-                command += ["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                command += ["-c:v", "libx264", "-preset", "fast", "-crf", str(crf), "-pix_fmt", "yuv420p",
                        "-threads", "2", "-movflags", "+faststart"]
             command.append(str(temporary))
             process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors)
@@ -420,6 +490,7 @@ def export_video(job, emit=print):
             temporary = None
             receipt = dict(csv=str(source.selection.paths[0]), csv_sha256=job["csv_sha256"],
                            output=str(output), width=width, height=height, fps=fps,
+                           quality=quality, encoding={"max_colors": colors} if is_gif else {"crf": crf},
                            video_frames=total, dataset_frames=frame_receipt, needs_review=source.needs_review,
                            scale_zyx=prepared.scale_zyx, intensity_limits=limits,
                            elapsed_seconds=round(time.monotonic() - started, 3))

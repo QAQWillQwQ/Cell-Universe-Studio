@@ -12,6 +12,15 @@ from ..tracking.lineage_selection import (
 )
 
 
+# Highest first. Keep the UI, saved jobs and worker defaults in sync.
+RESOLUTIONS = {
+    (3840, 2160): "4K UHD", (1920, 1080): "Full HD", (1280, 720): "HD",
+    (960, 540): "Share", (640, 360): "Small", (480, 270): "Email",
+}
+# H.264 constant rate factor, GIF palette size
+QUALITY_PRESETS = {"Maximum": (14, 256), "Balanced": (18, 192), "Compact": (23, 128)}
+
+
 @dataclass(frozen=True)
 class VideoSource:
     selection: CsvSelection

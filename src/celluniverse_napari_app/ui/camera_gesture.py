@@ -8,6 +8,7 @@ changing any camera operation or modifying the original mouse event.
 """
 from __future__ import annotations
 
+from time import monotonic
 from types import SimpleNamespace
 from weakref import ref
 
@@ -17,6 +18,8 @@ from vispy.app.canvas import MouseEvent
 from vispy.scene.events import SceneMouseEvent
 from vispy.util.event import Event
 from vispy.util import keys
+
+from ..runtime.runtime_diagnostics import record_event
 
 
 class _AnchoredMouseEvent:
@@ -43,6 +46,12 @@ class CameraGestureGuard(QtCore.QObject):
         self._window = native.window()
         self._app = app
         self._closed = False
+        self._zoom_started = monotonic()
+        self._zoom_samples = {}
+        self._routed_steps = 0
+        self._zoom_followup = QtCore.QTimer(self)
+        self._zoom_followup.setSingleShot(True)
+        self._zoom_followup.timeout.connect(self._report_zoom_followup)
         self._dims_event = None
         self.original_handler = camera.viewbox_mouse_event
         self._press = None
@@ -70,6 +79,7 @@ class CameraGestureGuard(QtCore.QObject):
         if app is not None:
             app.installEventFilter(self)
         native.destroyed.connect(self.close)
+        self._trace_zoom('bind', 'ready')
 
     def close(self, *_args):
         """Detach every callback while the guard's QObject is still alive."""
@@ -77,6 +87,7 @@ class CameraGestureGuard(QtCore.QObject):
             return
         self.reset()
         self._closed = True
+        self._zoom_followup.stop()
         app, self._app = self._app, None
         if app is not None:
             app.removeEventFilter(self)
@@ -118,20 +129,45 @@ class CameraGestureGuard(QtCore.QObject):
             return 'pan' if 1 in buttons else 'fov' if 2 in buttons else None
         return None
 
+    def _trace_zoom(self, stage, outcome, **fields):
+        # Record the first sample, each transition, and at most one repeat
+        # per two seconds. Keep continuous trackpad input inexpensive.
+        now = monotonic()
+        previous, when = self._zoom_samples.get(stage, (None, 0))
+        if previous == outcome and now - when < 2:
+            return False
+        self._zoom_samples[stage] = (outcome, now)
+        record_event('camera_zoom_trace', canvas=hex(id(self.canvas._scene_canvas)),
+                     stage=stage, outcome=outcome, age_ms=round((now-self._zoom_started)*1000),
+                     scale=self.camera.scale_factor, **fields)
+        return True
+
+    def _report_zoom_followup(self):
+        if not self._closed:
+            self._trace_zoom('followup', 'camera_sample', routed_scale=self._last_routed_scale,
+                             intervening_steps=self._routed_steps-self._sample_step)
+
     def canvas_zoom(self, event):
         """Route unclaimed zoom within one 3D viewport without picking a visual."""
-        if (self._closed or event.handled or event.type not in ('gesture_zoom', 'mouse_wheel')
-                or self.canvas.viewer.grid.enabled):
+        if self._closed or event.type not in ('gesture_zoom', 'mouse_wheel'):
+            return
+        if event.handled or self.canvas.viewer.grid.enabled:
+            self._trace_zoom('vispy', 'already_handled' if event.handled else 'grid', kind=event.type)
             return
         view = self.canvas.view
         camera = self.camera
         if view.camera is not camera or not camera.interactive or not camera.mouse_zoom:
+            self._trace_zoom('vispy', 'camera_unavailable', kind=event.type,
+                             current_3d=view.camera is camera, interactive=camera.interactive,
+                             mouse_zoom=camera.mouse_zoom)
             return
         x, y = event.pos
         if not (0 <= x < self.native.width() and 0 <= y < self.native.height()):
+            self._trace_zoom('vispy', 'outside_view', pos=(x, y))
             return
         if event.type == 'mouse_wheel':
             if event.modifiers:
+                self._trace_zoom('vispy', 'modified_wheel')
                 return
             routed = event
             if isinstance(event.native, QtGui.QWheelEvent):
@@ -139,16 +175,26 @@ class CameraGestureGuard(QtCore.QObject):
                 dy = event.native.angleDelta().y() or event.native.pixelDelta().y()
                 routed = MouseEvent('mouse_wheel', pos=event.pos, delta=(0, dy / 120.))
             if not routed.delta[1]:
+                self._trace_zoom('vispy', 'zero_delta')
                 return
         else:
             delta = event.scale
             if not np.isfinite(delta) or delta <= -1:
+                self._trace_zoom('vispy', 'invalid_pinch', delta=delta)
                 event.handled = True
                 return
             # Qt supplies a fractional magnification. Vispy multiplies the
             # camera distance by (1 - scale); convert to reciprocal magnification.
             routed = Event(type='gesture_zoom', pos=event.pos, scale=delta / (1 + delta))
+        before = camera.scale_factor
         getattr(view.events, event.type)(SceneMouseEvent(routed, view))
+        self._routed_steps += 1
+        after = camera.scale_factor
+        if self._trace_zoom('vispy', 'changed' if after != before else 'unchanged',
+                            kind=event.type, scale_before=before):
+            self._sample_step = self._routed_steps
+            self._last_routed_scale = after
+            self._zoom_followup.start(250)
         # NapariSceneCanvas skips handled events; do not apply this step twice.
         event.handled = True
 
@@ -190,7 +236,20 @@ class CameraGestureGuard(QtCore.QObject):
         if self._closed:
             return False
         kind = event.type()
-        if kind == QtCore.QEvent.MouseButtonPress:
+        if kind == QtCore.QEvent.Wheel or (
+                kind == QtCore.QEvent.NativeGesture and event.gestureType() == QtCore.Qt.ZoomNativeGesture):
+            # A transparent-looking sibling or host can receive events over
+            # the canvas. Observe the actual receiver without redirecting input.
+            if watched is self.native or (self.native.isVisible() and
+                    self.native.rect().contains(self.native.mapFromGlobal(event.globalPos()))):
+                receiver = type(watched).__name__
+                destination = 'canvas' if watched is self.native else receiver
+                if kind == QtCore.QEvent.Wheel:
+                    self._trace_zoom('qt_wheel', destination, receiver=receiver,
+                                     angle_y=event.angleDelta().y(), pixel_y=event.pixelDelta().y())
+                else:
+                    self._trace_zoom('qt_pinch', destination, receiver=receiver, delta=event.value())
+        elif kind == QtCore.QEvent.MouseButtonPress:
             # This runs before Studio can consume an editing press.
             self.reset()
         elif kind == QtCore.QEvent.MouseButtonRelease:

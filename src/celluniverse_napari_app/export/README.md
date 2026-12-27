@@ -4,9 +4,15 @@
 | --- | --- |
 | `video_export_panel.py` | Choose a CSV, show the matched sequence, configure quality and run or cancel a worker |
 | `video_source.py` | Resolve dataset references and exact TIFF frames, reuse the editor's CSV import and pin the input hash |
-| `showcase.py` | Project TIFFs and ellipsoids through the same physical camera, draw saved lineage, stream and verify H.264 MP4 |
+| `showcase.py` | Project TIFFs and ellipsoids through the same physical camera, draw saved lineage, stream and verify H.264 MP4 or GIF |
 | `movie_pipeline.py` | Existing movie helpers and bundled FFmpeg resolution |
 | `video.py` | Historical video entry points |
+
+New exports default to 3840 × 2160 MP4 at Maximum quality. Switching format
+preserves resolution and quality. Maximum, Balanced and Compact use H.264 CRF
+14, 18 and 23 or up to 256, 192 and 128 GIF colors per frame, respectively.
+The tree follows a fixed angle between divisions and joins daughter rays along
+the time ring. Only the tree is supersampled before compositing.
 
 The page uses a separate process so rendering cannot block editing. Local mode
 uses its shared Python; standalone mode uses `CellGenesisWorker`. Both dispatch
@@ -23,7 +29,7 @@ Saved automatic candidates use dashed edges; their manual confirmation flag
 stays unchanged. Isolated observations appear separately from connected trees
 so they cannot squeeze the lineage into a small corner.
 
-The worker writes to a unique partial MP4, checks every encoded frame and the
+The worker writes to a unique partial movie, checks every encoded frame and the
 source CSV hash, then replaces the destination. The adjacent JSON receipt records
 the exact TIFF filenames, cell counts, calibration and CSV hash. The original
 annotations and images are read only. No separate algorithm checkout is needed.
