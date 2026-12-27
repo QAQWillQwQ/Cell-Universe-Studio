@@ -44,6 +44,49 @@ def assert_buffers_untouched(editor, before):
             np.testing.assert_array_equal(now, values, err_msg=name)
 
 
+def test_geometry_edits_leave_unrelated_markers_alone_and_follow_a_moved_marker(drag):
+    e = drag.editor
+    marked = deepcopy(e.cells[0])
+    marked.name, marked.x, marked.cell_labels = "Other", 94., ("Abnormal Spheroid",)
+    e.cells.append(marked)
+    e._sync_napari_cells()
+    buffers = saved_buffers(e)
+    layer = e.napari_viewer.layers['selected 3D center and XYZ handles']
+    with patch.object(e, '_sync_center_point_layer', wraps=e._sync_center_point_layer) as centers, \
+            patch('celluniverse_napari_app.editor.initial_state_tool.sync_abnormal_markers') as markers:
+        e.scale_selected(.5)
+        e.nudge_selected(dx=1.)
+        e.a_spin.setValue(e.selected_cell.a + 1)
+        assert e.selected_cell.a == pytest.approx(13.5)
+        np.testing.assert_allclose(layer.data, e._selected_control_points()[0], atol=1e-5)
+        centers.assert_not_called()
+        markers.assert_not_called()
+    assert_buffers_untouched(e, buffers)
+    e._select_existing_cell(1)
+    e.nudge_selected(dx=1.)
+    np.testing.assert_allclose(e.napari_viewer.layers["Abnormal spheroid markers"].data,
+                               [[marked.z, marked.y, 95.]])
+
+
+def test_drag_trace_separates_input_burst_from_refresh_and_release(drag):
+    e = drag.editor
+    with patch('celluniverse_napari_app.runtime.performance_diagnostics.record_event') as log:
+        start, axis, _ = drag.begin()
+        for distance in range(14, 22):
+            e._axis_handle_drag.update(start + axis * distance)
+        e._axis_handle_drag.finish()
+    traces = [call.kwargs for call in log.call_args_list if call.args[0] == 'edit_gesture']
+    assert len(traces) == 1
+    trace = traces[0]
+    assert trace['stage'] == 'axis_resize' and trace['final']
+    assert trace['samples'] == 8 and trace['feedback_count'] == 1
+    assert trace['max_wait_ms'] >= 0 and trace['p95_ms'] > 0
+    assert set(trace['stage_max_ms']) >= {'axis_drag_update', 'axis_drag_release',
+                                          '_flush_initializer_recovery_draft',
+                                          '_sync_selected_ring_layer', '_sync_selected_axis_layer'}
+    assert e._edit_timing is None
+
+
 @pytest.mark.parametrize('mode', ['resize', 'rotate'])
 def test_pointer_burst_renders_latest_geometry_once_and_keeps_scene_buffers(drag, mode):
     e = drag.editor

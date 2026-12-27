@@ -4,12 +4,14 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from uuid import uuid4
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..runtime.file_dialog_history import choose_directory, choose_open_file, choose_save_file
+from ..runtime.runtime_diagnostics import record_event
 from ..ui.navigation import FloatingNavigationBar, GlassNavButton, InitializerTabStrip
 from ..ui.loading_indicators import LoadingIndicator, OrbProgressDialog
 from ..ui.appearance_combo import AppearanceComboBox
@@ -818,6 +820,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self._pending_gallery_record = None
         self._pending_gallery_pane_count: int | None = None
         self._initializer_display_refresh_serial = 0
+        self._pending_page_timing = None
         self._top_native_glass_result = 0
         self._top_native_glass_install_pending = False
         self._effective_theme_name = ""
@@ -1073,7 +1076,11 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
                         tabs.close_tab(i)
                         refresh()
                     else:
+                        started = time.perf_counter()
                         tabs.setCurrentIndex(i)
+                        record_event("page_switch", stage="monitor_tab", page="monitor",
+                                     instance=hex(id(tabs.widget(i))), tab=key,
+                                     elapsed_ms=(time.perf_counter() - started) * 1000)
                         self.open_page("monitor")
                     break
         self.monitor_strip.selectRequested.connect(select)
@@ -1267,32 +1274,63 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         return self._open_page(key)
 
     def _open_page(self, key):
+        started = time.perf_counter()
         index = self.page_keys.get(key)
+        created = index is None
         if index is None and key in self.page_factories:
             self._add_page(key, self.page_factories[key]())
             index = self.page_keys.get(key)
         if index is None:
             return
         page = self.pages.widget(index)
-        self._page_glass.prepare_page(page)
-        if key in {"initializer", "lineage_creator"} and hasattr(page, "prepare_native_glass_before_show"):
+        switching = (not page.isVisible() or self.pages.currentWidget() is not page
+                     or getattr(self, "_theme_page", None) != key)
+        built = time.perf_counter()
+        if switching:
+            self._page_glass.prepare_page(page)
+        prepared = time.perf_counter()
+        if switching and key in {"initializer", "lineage_creator"} and hasattr(page, "prepare_native_glass_before_show"):
             page.prepare_native_glass_before_show()
+        hosts = time.perf_counter()
         self.pages.setCurrentIndex(index)
-        self._apply_page_wallpaper(key)
-        self._page_shown_timer.start(0)
+        shown = time.perf_counter()
+        if switching:
+            self._apply_page_wallpaper(key)
+        wallpaper = time.perf_counter()
         if key == "home" and hasattr(page, "refresh_storage"):
             page.refresh_storage(force=False)
+        storage = time.perf_counter()
         for button_key, button in getattr(self, "nav_buttons", {}).items():
             button.setChecked(button_key == key)
         self._fit_top_navigation(self.appearance_toolbar.width())
+        finished = time.perf_counter()
+        instance = hex(id(page))
+        record_event("page_switch", stage="visible", instance=instance, page=key,
+                     created=created, switching=switching, elapsed_ms=(finished - started) * 1000,
+                     build_ms=(built - started) * 1000, glass_ms=(prepared - built) * 1000,
+                     native_hosts_ms=(hosts - prepared) * 1000, stack_ms=(shown - hosts) * 1000,
+                     wallpaper_ms=(wallpaper - shown) * 1000, storage_ms=(storage - wallpaper) * 1000,
+                     navigation_ms=(finished - storage) * 1000)
+        if switching:
+            self._pending_page_timing = (instance, key, started, finished)
+            self._page_shown_timer.start(0)
         return page
 
     def _synchronize_page_glass_after_show(self, page: QtWidgets.QWidget) -> None:
         if self.pages.currentWidget() is not page:
             return
+        timing, self._pending_page_timing = self._pending_page_timing, None
+        resumed = time.perf_counter()
         self._page_glass.synchronize_page(page)
+        synced = time.perf_counter()
         if hasattr(page, "synchronize_native_glass_after_show"):
             page.synchronize_native_glass_after_show()
+        if timing is not None and timing[0] == hex(id(page)):
+            instance, key, started, finished = timing
+            now = time.perf_counter()
+            record_event("page_switch", stage="event_loop", page=key, instance=instance,
+                         elapsed_ms=(now - started) * 1000, waiting_ms=(resumed - finished) * 1000,
+                         glass_ms=(synced - resumed) * 1000, native_hosts_ms=(now - synced) * 1000)
         initializer_index = self.page_keys.get("initializer")
         if (
             initializer_index is not None
@@ -1301,15 +1339,16 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             # Run after the stacked page and its native glass have really been
             # shown. A refresh sent before this point can be consumed while the
             # Vispy canvas still has no visible backing surface.
-            self._queue_initializer_display_refresh(page, delays=(0, 96))
+            self._queue_initializer_display_refresh(page, delays=(0, 96), redraw_only=True)
         elif self.page_keys.get("lineage_creator") is not None and page is self.pages.widget(self.page_keys["lineage_creator"]):
-            self._queue_initializer_display_refresh(page, delays=(0, 96))
+            self._queue_initializer_display_refresh(page, delays=(0, 96), redraw_only=True)
 
     def _queue_initializer_display_refresh(
         self,
         page: QtWidgets.QWidget,
         *,
         delays: tuple[int, ...] = (0, 96, 240),
+        redraw_only: bool = False,
     ) -> None:
         """Request redraws on later event turns while ``page`` stays visible."""
 
@@ -1319,6 +1358,7 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             timer = QtCore.QTimer(page)
             timer.setSingleShot(True)
             timer.setProperty("refreshSerial", serial)
+            timer.setProperty("redrawOnly", redraw_only)
             timer.timeout.connect(self._on_initializer_refresh_timeout)
             timer.timeout.connect(timer.deleteLater)
             timer.start(max(0, int(delay)))
@@ -1328,7 +1368,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         # Qt disconnects this slot with the window and destroys the timer
         # with its page, even if the tab is closed during the redraw delay.
         timer = self.sender()
-        self._deliver_initializer_display_refresh(timer.parent(), timer.property("refreshSerial"))
+        self._deliver_initializer_display_refresh(timer.parent(), timer.property("refreshSerial"),
+                                                 redraw_only=timer.property("redrawOnly"))
 
     @staticmethod
     def _trace_refresh(message: str) -> None:
@@ -1344,6 +1385,8 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self,
         page: QtWidgets.QWidget,
         serial: int,
+        *,
+        redraw_only: bool = False,
     ) -> None:
         if serial != self._initializer_display_refresh_serial:
             self._trace_refresh(
@@ -1358,6 +1401,26 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
             )
             return
         self._trace_refresh(f"deliver accepted, serial {serial}")
+        if redraw_only:
+            # InitialStateBuilder.showEvent already refreshes the image slice
+            # at 0 and 80 ms. After glass placement only resume presentation,
+            # without issuing two more batches of image layer refreshes.
+            from ..runtime.canvas_refresh import request_canvas_redraw
+            started = time.perf_counter()
+            editor = getattr(page, "editor", page)
+            try:
+                viewer = editor._napari_qt_viewer_widget()
+                canvas = getattr(viewer, "canvas", None)
+                native = getattr(canvas, "native", None)
+                ready = native is not None and native.isVisible()
+            except (AttributeError, RuntimeError):
+                ready = False  # A tab can replace its Qt viewer during a seek.
+            if ready:
+                accepted = request_canvas_redraw(canvas, native=native, resume=True)
+                record_event("page_switch", stage="canvas", instance=hex(id(page)),
+                             elapsed_ms=(time.perf_counter() - started) * 1000, accepted=accepted)
+                if accepted:
+                    return
         refresh = getattr(page, "_schedule_display_refresh", None)
         if callable(refresh):
             refresh()
@@ -1385,19 +1448,31 @@ class CellUniverseLocalApp(QtWidgets.QMainWindow):
         self.set_initializer_tabs(entries if show_tabs else [], self._active_initializer_id)
 
     def _select_initializer_tab(self, key):
+        started = time.perf_counter()
         editor = self._initializer_editors.get(key)
         if editor is None:
             return None
         self._active_initializer_id = key
         self.page_keys["initializer"] = self.pages.indexOf(editor)
-        self._refresh_initializer_tabs()
+        # Dataset changes already publish fresh titles. On selection only
+        # move the highlight, then fit the navigation once in open_page.
+        entries = self.initializer_tabs.entries
+        if any(entry[0] == key for entry in entries):
+            self.initializer_tabs.set_sessions(entries, key)
+        else:
+            self._refresh_initializer_tabs()
+        record_event("page_switch", stage="dataset_tab", page="initializer", tab=key,
+                     instance=hex(id(editor)), elapsed_ms=(time.perf_counter() - started) * 1000)
         return self.open_page("initializer")
 
     def _new_initializer_tab(self):
+        started = time.perf_counter()
         key = f"{self._workspace_id}_{uuid4().hex}"
         editor = self._build_initializer_panel(key)
         self.pages.addWidget(editor)
         self._initializer_editors[key] = editor
+        record_event("page_switch", stage="create_tab", page="initializer", tab=key,
+                     instance=hex(id(editor)), elapsed_ms=(time.perf_counter() - started) * 1000)
         return self._select_initializer_tab(key)
 
     def _close_initializer_tab(self, key):

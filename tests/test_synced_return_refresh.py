@@ -7,10 +7,10 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from qtpy import QtCore, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
 from celluniverse_napari_app.editor.synced_review import (
-    EditorReviewPane, SynchronizedReviewWindow, _EditorReturnRefresh,
+    EditorReviewPane, SynchronizedReviewWindow, _EditorReturnRefresh, _ReviewCanvasRefresh,
 )
 
 
@@ -21,16 +21,28 @@ class _ExposureHandle(QtCore.QObject):
         return self.exposed
 
 
+class _Canvas(QtWidgets.QWidget):
+    frameSwapped = QtCore.Signal()
+
+
 class _PaneWithoutGL(EditorReviewPane):
     def __init__(self, review, index, calls):
         QtWidgets.QWidget.__init__(self, review)
         self.index = index
+        self.frame_index = self._image_frame_index = index
+        self.viewer_widget = SimpleNamespace(canvas=SimpleNamespace(native=_Canvas(self)))
         self.calls = calls
         self.allow_close = True
         self.editor = SimpleNamespace(
             auto_process=None,
             _resolve_pending_auto_result=lambda reason: self.allow_close,
+            _queue_render_diagnostics=Mock(),
+            _render_diagnostics=SimpleNamespace(_draw_event=object(),
+                                                _counts=dict(draw=0, paint=0, swap=0)),
         )
+
+    def _position_header(self):
+        pass
 
     def close_renderer(self):
         self.calls.append(("close_renderer", self.index))
@@ -46,6 +58,12 @@ class _ReviewWithoutGL(SynchronizedReviewWindow):
         self.editor = owner
         self._closed = False
         self._generation = 0
+        self._frame_numbers_by_index = {i: i + 1 for i in range(pane_count)}
+        self._canvas_refresh = _ReviewCanvasRefresh(self)
+        self.link_guide = Mock()
+        self._prefetch_stop = Mock()
+        self._prefetch_executor = Mock()
+        self.store = Mock()
         self._jobs = []
         self._executor = Mock()
         self.camera_sync = Mock()
@@ -153,6 +171,72 @@ class SyncedReturnRefreshTests(unittest.TestCase):
         self.app.processEvents()
         self.owner._schedule_display_refresh.assert_called_once_with()
         self.assertEqual(calls[-1], "canvas_refresh")
+
+    @patch("celluniverse_napari_app.editor.synced_review.request_canvas_redraw")
+    def test_reopen_waits_for_exposure_then_retries_only_the_stalled_pane(self, redraw):
+        review = self._review_with_production_close(2, [])
+        refresh = review._canvas_refresh
+        redraw.reset_mock()
+        handle = _ExposureHandle()
+        with patch.object(review, "windowHandle", return_value=handle), \
+                patch.object(review, "show_frame_notice") as notice:
+            review.hide()
+            review.show()
+            self.app.processEvents()
+            redraw.assert_not_called()
+            handle.exposed = True
+            review.eventFilter(handle, QtCore.QEvent(QtCore.QEvent.Expose))
+            refresh.request()
+            self.app.processEvents()
+            self.assertEqual(redraw.call_count, 2)
+            self.assertTrue(all(call.kwargs["resume"] for call in redraw.call_args_list))
+            left, right = review.panes
+            left.editor._render_diagnostics._counts.update(draw=1, paint=1, swap=1)
+            right.editor._render_diagnostics._counts.update(draw=1, paint=1)
+            refresh._check.stop()
+            refresh._verify()
+            self.assertEqual(redraw.call_count, 3)
+            self.assertIs(redraw.call_args.args[0], right.viewer_widget.canvas)
+            refresh._check.stop()
+            refresh._verify()
+            self.assertEqual(redraw.call_count, 3)
+            self.assertFalse(refresh._check.isActive())
+            notice.assert_called_once()
+        review.close()
+
+    @patch("celluniverse_napari_app.editor.synced_review.request_canvas_redraw")
+    def test_covered_review_redraws_without_show_event_and_suppresses_stale_retry(self, redraw):
+        review = self._review_with_production_close(4, [])
+        redraw.reset_mock()
+        review.panes[1].hide()
+        review.open_maximized()
+        self.app.processEvents()
+        self.assertEqual(redraw.call_count, 3)
+        review._generation += 1
+        review._canvas_refresh._verify()
+        self.assertEqual(redraw.call_count, 3)
+        review._canvas_refresh.request()
+        review.close()
+        self.app.processEvents()
+        self.assertEqual(redraw.call_count, 3)
+
+    @patch("celluniverse_napari_app.editor.synced_review.request_canvas_redraw")
+    def test_manual_redraw_uses_one_window_repair_with_healthy_counters(self, redraw):
+        review = self._review_with_production_close(2, [])
+        refresh = review._canvas_refresh
+        redraw.reset_mock()
+        with patch.object(QtGui.QGuiApplication, "platformName", return_value="cocoa"), \
+             patch.object(QtWidgets, "QOpenGLWidget", _Canvas), \
+             patch("celluniverse_napari_app.editor.synced_review.restore_tab_presentation") as repair:
+            refresh.force_redraw()
+            repair.assert_called_once()
+            self.assertEqual(redraw.call_count, 2)
+            for pane in review.panes:
+                pane.editor._render_diagnostics._counts.update(draw=1, paint=1, swap=1)
+            refresh._check.stop()
+            refresh._verify()
+            repair.assert_called_once()
+        review.close()
 
     def test_cancelled_production_close_keeps_renderers_and_has_no_refresh(self):
         calls = []

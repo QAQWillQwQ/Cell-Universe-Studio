@@ -167,10 +167,13 @@ def sync_abnormal_markers(viewer, cells, scale, *, visible=True, color_for_cell=
                 or not np.array_equal(layer.properties.get("family_color"), colors)):
             from ..ui.napari_updates import update_points
             update_points(layer, positions, properties=properties, scale=scale)
-        layer.scale = scale
-    layer.visible = True
+        if not np.array_equal(layer.scale, scale):
+            layer.scale = scale
+    if not layer.visible:
+        layer.visible = True
     # Text has its own GL state, independent of the transparent hit markers.
-    layer.text.blending = "translucent_no_depth"
+    if layer.text.blending != "translucent_no_depth":
+        layer.text.blending = "translucent_no_depth"
     if viewer.layers[-1] is not layer:
         viewer.layers.move(list(viewer.layers).index(layer), len(viewer.layers))
 

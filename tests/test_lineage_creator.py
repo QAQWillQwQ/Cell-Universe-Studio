@@ -21,7 +21,7 @@ from napari.components import ViewerModel
 from celluniverse_napari_app.tracking.auto_lineage import propose_lineage
 from celluniverse_napari_app.tracking.auto_lineage_io import load_selection
 from celluniverse_napari_app.annotations.csv_save_confirmation import CsvSaveConfirmation
-from test_synced_review import stub_renderer
+from test_synced_workspace_parity import ModelViewer
 
 
 def model_adjuster(editor):
@@ -53,7 +53,7 @@ def move_center(editor, distance=1.25):
 def crash_worker(root):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     with patch.object(LineageWorkspaceEditor, "open_napari_adjuster", model_adjuster), \
-            patch("celluniverse_napari_app.editor.synced_review._create_viewer", stub_renderer):
+            patch("napari.Viewer", ModelViewer):
         page = make_test_page(Path(root))
         page.restore_session()
         move_center(page.editor)
@@ -75,7 +75,9 @@ class LineageCreatorTests(unittest.TestCase):
         self.env.start()
         self.models = patch.object(LineageWorkspaceEditor, "open_napari_adjuster", model_adjuster)
         self.models.start()
-        self.review_models = patch("celluniverse_napari_app.editor.synced_review._create_viewer", stub_renderer)
+        # EditorReviewPane constructs napari.Viewer directly. The reduced
+        # ReviewPane factory is unused here and would leave a real GL canvas.
+        self.review_models = patch("napari.Viewer", ModelViewer)
         self.review_models.start()
         self.page = make_test_page(self.root)
         self.files = [self.root / f"t{i:03d}.tif" for i in (1, 2, 3)]

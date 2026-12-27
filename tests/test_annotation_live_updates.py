@@ -153,6 +153,12 @@ def test_labels_and_link_update_tree_before_csv_is_saved(workspace, app):
     w.review.clear_selection()
     for frame, index in ((0, 0), (1, 0), (1, 1)):
         w.review.select_cell(frame, index)
+    # The test's temporary abnormal label blocks a normal division. Verify
+    # both directions of the label change before exercising ordinary links.
+    assert not w.review.link_button.isEnabled()
+    w.left.editor.label_review_objects([(0, 0)], 'Abnormal Spheroid', remove=True)
+    settle(app)
+    assert not w.tree.record_labels[('M', 0, 0)].startswith('?')
     assert w.review.link_button.isEnabled()
     w.review.link_selected()
     settle(app)
@@ -192,3 +198,42 @@ def test_drag_notifications_coalesce_and_release_publishes_final_state(workspace
         tree_refresh.assert_called_once()
         np.testing.assert_allclose(center(w.owner), old + [0, 0, 1.25], atol=1e-5)
         assert not w.owner._annotation_view_updates.timer.isActive()
+
+
+def test_axis_and_rotation_refresh_only_the_edited_frame(workspace, app):
+    w = workspace
+    editor = w.left.editor
+    settle(app)
+    palette = w.review._review_color_palette
+    assert palette is not None
+    old_right = w.owner._gallery_ring_cache_by_index[1] = object()
+    with patch.object(w.right, 'set_cells', wraps=w.right.set_cells) as other, \
+            patch.object(w.tree, 'refresh_from_model', wraps=w.tree.refresh_from_model) as tree:
+        # A resize lasting through a preview tick must also deliver the last
+        # sample to the matching main view on release.
+        before = w.owner.napari_viewer.layers['selected 3D center and XYZ handles'].data.copy()
+        editor._dragging_control_point = 1
+        editor.cells[0].a += 1
+        editor._mark_initializer_dirty()
+        QtTest.QTest.qWait(130)
+        settle(app)
+        layer = w.owner.napari_viewer.layers['selected 3D center and XYZ handles']
+        assert not np.array_equal(layer.data, before)
+        assert w.review._review_color_palette is palette
+        editor.cells[0].a += .5
+        editor._mark_initializer_dirty()
+        editor._stop_control_drag()
+        settle(app)
+        np.testing.assert_allclose(layer.data, editor._selected_control_points()[0], atol=1e-5)
+        # A rotation can also finish before the first preview tick.
+        editor._cell_rotation_drag_active = True
+        editor.cells[0].theta_z += .25
+        editor._mark_initializer_dirty()
+        editor._clear_cell_rotation_drag_state()
+        settle(app)
+        np.testing.assert_allclose(layer.data, editor._selected_control_points()[0], atol=1e-5)
+        assert w.review._review_color_palette is palette
+        assert w.owner._gallery_ring_cache_by_index[1] is old_right
+        assert not w.owner._annotation_view_updates.timer.isActive()
+        other.assert_not_called()
+        tree.assert_not_called()

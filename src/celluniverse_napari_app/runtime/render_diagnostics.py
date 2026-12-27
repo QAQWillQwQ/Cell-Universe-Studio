@@ -86,6 +86,7 @@ class InteractionTimings:
 class RenderDiagnostics(QtCore.QObject):
     def __init__(self, owner, state, sink=None):
         super().__init__(owner)
+        self._instance = hex(id(owner))
         self._state = state
         self._sink = sink or _persist_render_state
         self._native = None
@@ -98,6 +99,8 @@ class RenderDiagnostics(QtCore.QObject):
         self._timer.setInterval(600)
         self._timer.timeout.connect(self.report)
         self._reason = ""
+        self._requested_at = None
+        self._first_draw_ms = self._first_swap_ms = None
         self._draw_started = None
         self._draw_timing = TimingBucket()
         self._swap_timing = TimingBucket()
@@ -128,6 +131,9 @@ class RenderDiagnostics(QtCore.QObject):
 
     def unbind(self):
         self._timer.stop()
+        self._requested_at = self._draw_started = self._draw_finished = None
+        self._draw_timing = TimingBucket()
+        self._swap_timing = TimingBucket()
         self._interaction_timer.stop()
         self._interaction = InteractionTimings()
         if self._draw_event is not None:
@@ -151,13 +157,15 @@ class RenderDiagnostics(QtCore.QObject):
 
     def _drawn(self, _event=None):
         self._counts["draw"] += 1
+        now = time.perf_counter()
+        if self._requested_at is not None and self._first_draw_ms is None:
+            self._first_draw_ms = (now - self._requested_at) * 1000
         if self._draw_started is not None:
-            now = time.perf_counter()
             seconds = now - self._draw_started
             self._interaction.presented(now, "draw", seconds)
             summary = self._draw_timing.add(seconds, now)
             if summary is not None or seconds >= .25:
-                record_event('canvas_draw_timing', canvas=hex(id(self._scene)),
+                record_event('canvas_draw_timing', canvas=hex(id(self._scene)), instance=self._instance,
                              elapsed_ms=seconds * 1000, summary=summary,
                              scope='CPU draw callback including driver waits; not a GPU timer')
             self._draw_started = None
@@ -165,13 +173,15 @@ class RenderDiagnostics(QtCore.QObject):
 
     def _swapped(self):
         self._counts["swap"] += 1
-        self._interaction.presented(time.perf_counter(), "swap")
+        now = time.perf_counter()
+        if self._requested_at is not None and self._first_swap_ms is None:
+            self._first_swap_ms = (now - self._requested_at) * 1000
+        self._interaction.presented(now, "swap")
         if self._draw_finished is not None:
-            now = time.perf_counter()
             seconds = now - self._draw_finished
             summary = self._swap_timing.add(seconds, now)
             if summary is not None or seconds >= .25:
-                record_event('canvas_swap_delay', canvas=hex(id(self._scene)),
+                record_event('canvas_swap_delay', canvas=hex(id(self._scene)), instance=self._instance,
                              elapsed_ms=seconds * 1000, summary=summary)
             self._draw_finished = None
 
@@ -194,7 +204,7 @@ class RenderDiagnostics(QtCore.QObject):
         now = time.perf_counter()
         summary = self._interaction.take(now)
         from .runtime_diagnostics import resource_snapshot
-        record_event('interaction_render_timing', canvas=hex(id(self._scene)),
+        record_event('interaction_render_timing', canvas=hex(id(self._scene)), instance=self._instance,
                      summary=summary, resources=resource_snapshot(),
                      swap_signal=hasattr(self._native, 'frameSwapped'),
                      scope='Input is Qt event arrival; next draw/swap are event waits, not '
@@ -218,11 +228,15 @@ class RenderDiagnostics(QtCore.QObject):
     def request(self, reason):
         if not self._timer.isActive():
             self._baseline = dict(self._counts)
+            self._requested_at = time.perf_counter()
+            self._first_reason = reason
+            self._first_draw_ms = self._first_swap_ms = None
         self._reason = reason
         self._timer.start()
 
     def report(self):
         self._timer.stop()
+        self._requested_at = None
         try:
             state = self._state()
             native = self._native
@@ -237,6 +251,9 @@ class RenderDiagnostics(QtCore.QObject):
                     "swap_signal": hasattr(native, "frameSwapped"),
                 }
             state.update(time=datetime.now().astimezone().isoformat(), reason=self._reason,
+                         instance=self._instance, canvas_id=hex(id(self._scene)),
+                         first_request=getattr(self, '_first_reason', None),
+                         first_draw_ms=self._first_draw_ms, first_swap_ms=self._first_swap_ms,
                          total=dict(self._counts),
                          since_request={k: v - self._baseline[k] for k, v in self._counts.items()})
             state["scene"] = {

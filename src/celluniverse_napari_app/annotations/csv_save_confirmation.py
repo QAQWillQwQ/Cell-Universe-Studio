@@ -366,8 +366,19 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
             with self._location_scope():
                 self._save_with_locations()
         except (OSError, ValueError, RuntimeError) as exc:
-            self.editor._mark_initializer_dirty(immediate=True)
-            QtWidgets.QMessageBox.warning(self, "CSV not saved", str(exc))
+            self._report_save_error(exc)
+
+    def _report_save_error(self, exc):
+        editor = self.editor
+        editor._mark_initializer_dirty(immediate=True)
+        message = f"{exc}\n\nYour edits are still open."
+        if editor._recovery_write_error_fingerprint:
+            message += " The recovery copy also failed. Keep this window open and check disk space and permissions."
+        elif editor._last_recovery_draft_fingerprint:
+            path = editor._initializer_recovery_path()
+            if path.is_file():
+                message += f" A recovery draft was saved. You can reopen it from Recovery drafts.\n{path}"
+        QtWidgets.QMessageBox.warning(self, "CSV not saved", message)
 
     def _save_with_locations(self):
         e = self.editor
@@ -425,8 +436,7 @@ class CsvSaveConfirmation(QtWidgets.QDialog):
             e._append_auto_log(f"Confirmed CSV save: {target}")
             self.accept()
         except (OSError, ValueError, RuntimeError) as exc:
-            e._mark_initializer_dirty(immediate=True)
-            QtWidgets.QMessageBox.warning(self, "CSV not saved", str(exc))
+            self._report_save_error(exc)
 
     def keyPressEvent(self, event):
         # Return in a path field or another save chord must never write a CSV.

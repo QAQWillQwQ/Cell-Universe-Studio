@@ -15,7 +15,9 @@ os.environ.setdefault("CELL_GENESIS_DISABLE_GLASS", "1")
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
-from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder, result_cells_from_csv_for_sequence
+from celluniverse_napari_app.editor.initial_state_tool import (
+    InitialStateBuilder, lineage_metadata_for_csv_rows, result_cells_from_csv_for_sequence,
+)
 from celluniverse_napari_app.tracking.manual_lineage import initialize_roots
 
 
@@ -396,6 +398,85 @@ class SyncedLineageSaveTests(unittest.TestCase):
             np.testing.assert_allclose(cell.lineage_color_rgb, before["lineage_color_rgb"])
         self.save_no()
         self.assertTrue(all(row["manualLineageLinked"] == "1" for row in self.read(self.editor._gallery_result_source)[1]))
+
+    def test_parent_columns_override_binary_suffixes_and_detectors_are_not_branches(self):
+        rows = [
+            {"name": "A1", "mother_id": ""},
+            {"name": "B0", "parentTrackId": "-1"},
+            {"name": "C1", "parentId": "", "mother_id": "outside"},
+            {"name": "M001"}, {"name": "SPIMA_t001_cell_010"},
+            {"name": "A0"}, {"name": "A01"},
+        ]
+        self.assertEqual([entry[:3] for entry in lineage_metadata_for_csv_rows(rows)], [
+            ("A1", "", "A1"), ("B0", "", "B0"), ("C1", "outside", "outside"),
+            ("M001", "", "M001"), ("SPIMA_t001_cell_010", "", "SPIMA_t001_cell_010"),
+            ("A0", "A", "A"), ("A01", "A0", "A"),
+        ])
+
+    def test_partial_import_retains_recorded_mother_even_if_id_matches_suffix(self):
+        row = self.row(1, nodeId="M001", parentId="M00", manualLineageLinked="0")
+        row["name"] = "M001"
+        self.editor.load_gallery_result_cells_csv(self.write("partial.csv", [row]))
+        initialize_roots(self.editor._sequence_editable_cells_by_index)
+        self.assertEqual(self.editor.cells[0].source_parent_id, "M00")
+
+    def _founder_draft(self):
+        rows = []
+        for frame, marker in ((1, ""), (2, "0")):
+            row = self.row(frame, nodeId="M001", parentId="", lineageRoot="M001", manualLineageLinked=marker)
+            row["name"] = "M001"
+            rows.append(row)
+        source = self.write("review.csv", rows)
+        self.editor.load_gallery_result_cells_csv(source)
+        self.assertEqual([c.source_parent_id for _, c in self.editor._gallery_result_cells], ["", ""])
+        self.editor.cells[0].x = 12.25
+        payload = self.editor._initializer_recovery_payload()
+        first = payload["sequence_cells_by_index"]["0"][0]
+        first["source_parent_id"] = "M00"  # parent guessed by older Studio
+        first.pop("source_parent_recorded", None)
+        return source, payload
+
+    def test_legacy_founder_recovery_preserves_geometry_and_new_observations(self):
+        source, payload = self._founder_draft()
+        original = source.read_bytes()
+        payload.pop("explicit_csv_parents")
+        second = payload["sequence_cells_by_index"]["1"]
+        second.append(dict(second[0], name="Manual_f2_1_1", source_node_id="Manual_f2_1_1",
+                           source_csv_row=-1, lineage_root_id="", x=7.75))
+        with patch.object(QtWidgets.QMessageBox, "warning"):
+            self.editor._restore_initializer_recovery(payload)
+        target = self.root / "recovered.csv"
+        self.editor.export_merged_lineage_csv(target, adopt=False)
+        restored = result_cells_from_csv_for_sequence(target, self.editor.volume_paths, self.editor.z_display_scale())
+        self.assertEqual([(i, c.name, c.source_parent_id, c.x) for i, c in restored], [
+            (0, "M001", "", 12.25), (1, "M001", "", 4), (1, "Manual_f2_1_1", "", 7.75),
+        ])
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(payload["sequence_cells_by_index"]["0"][0]["source_parent_id"], "M00")
+
+    def test_founder_recovery_never_clears_manual_or_unverified_parents(self):
+        for case in ("current", "linked", "unknown_source", "changed_source", "different_parent", "loaded_parent"):
+            with self.subTest(case=case):
+                source, payload = self._founder_draft()
+                if case != "current":
+                    payload.pop("explicit_csv_parents")
+                first = payload["sequence_cells_by_index"]["0"][0]
+                if case == "linked":
+                    first["manual_lineage_linked"] = True
+                elif case == "unknown_source":
+                    payload.pop("gallery_source_fingerprints")
+                elif case == "changed_source":
+                    payload["gallery_source_fingerprints"][str(source)] = "changed"
+                elif case == "different_parent":
+                    first["source_parent_id"] = "outside"
+                elif case == "loaded_parent":
+                    payload["sequence_cells_by_index"]["0"].append(dict(
+                        first, name="M00", source_node_id="M00", source_csv_row=-1, source_parent_id=""))
+                with patch.object(QtWidgets.QMessageBox, "warning"):
+                    self.editor._restore_initializer_recovery(payload)
+                self.assertEqual(self.editor.cells[0].source_parent_id, first["source_parent_id"])
+                with self.assertRaisesRegex(ValueError, "Frame 1 records .*frame 2 records no parent"):
+                    self.editor._validate_gallery_lineage_before_save()
 
 
 if __name__ == "__main__":

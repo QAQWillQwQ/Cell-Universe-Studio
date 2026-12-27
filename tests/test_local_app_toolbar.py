@@ -377,7 +377,43 @@ class LocalAppToolbarTests(unittest.TestCase):
             self.window.open_page("initializer")
             self.app.processEvents()
 
-        queue_refresh.assert_called_once_with(initializer, delays=(0, 96))
+        queue_refresh.assert_called_once_with(initializer, delays=(0, 96), redraw_only=True)
+
+    def test_tab_reactivation_preserves_glass_and_times_the_next_event_turn(self) -> None:
+        editor = self.window._existing_initializer()
+        key = self.window._active_initializer_id
+        self.window.set_initializer_tabs([(key, "488", "488")], key)
+        with patch("celluniverse_napari_app.app.local_app.record_event") as event, \
+                patch.object(editor, "prepare_native_glass_before_show") as prepare, \
+                patch.object(self.window, "_refresh_initializer_tabs") as rebuild:
+            self.assertIs(self.window._select_initializer_tab(key), editor)
+            self.app.processEvents()
+            self.assertIs(self.window._select_initializer_tab(key), editor)
+            self.app.processEvents()
+        prepare.assert_called_once()
+        rebuild.assert_not_called()
+        timings = [call.kwargs for call in event.call_args_list if call.args[0] == "page_switch"]
+        self.assertEqual([t["switching"] for t in timings if t["stage"] == "visible"], [True, False])
+        resumed = [t for t in timings if t["stage"] == "event_loop"]
+        self.assertEqual(len(resumed), 1)
+        self.assertGreaterEqual(resumed[0]["waiting_ms"], 0)
+        self.assertEqual(resumed[0]["instance"], hex(id(editor)))
+
+    def test_visible_tab_resumes_canvas_without_reloading_image_layers(self) -> None:
+        editor = self.window.open_page("initializer")
+        self.app.processEvents()
+        serial = self.window._initializer_display_refresh_serial
+        canvas = SimpleNamespace(native=editor)
+        with patch.object(editor, "_napari_qt_viewer_widget", return_value=SimpleNamespace(canvas=canvas)), \
+                patch.object(editor, "_schedule_display_refresh") as full, \
+                patch("celluniverse_napari_app.runtime.canvas_refresh.request_canvas_redraw",
+                      return_value=True) as redraw:
+            self.window._deliver_initializer_display_refresh(editor, serial, redraw_only=True)
+            redraw.assert_called_once_with(canvas, native=editor, resume=True)
+            full.assert_not_called()
+            redraw.return_value = False
+            self.window._deliver_initializer_display_refresh(editor, serial, redraw_only=True)
+            full.assert_called_once()
 
     def test_visible_initializer_refresh_skips_hidden_page(self) -> None:
         initializer = self.window._existing_initializer()

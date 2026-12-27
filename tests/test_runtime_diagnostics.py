@@ -1,5 +1,6 @@
 """Crash logging and the actual PyQt callback boundary, without an OpenGL canvas."""
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -168,6 +169,67 @@ raise SystemExit(app.exec_())
             self.assertEqual(session._responsiveness.started, 100.8)
             self.assertEqual([call.args[0] for call in record.call_args_list], ["resource_sample"])
             session.close()
+
+    def test_unanswered_draws_count_but_unsupported_swap_signals_do_not(self):
+        data = dict(summary=dict(awaiting_swap_ms=110., awaiting_draw_ms=75.), swap_signal=False)
+        self.assertEqual(diagnostics._latency_ms('interaction_render_timing', data), 75.)
+        data['summary']['awaiting_draw_ms'] = None
+        self.assertEqual(diagnostics._latency_ms('interaction_render_timing', data), 0.)
+        data['swap_signal'] = True
+        self.assertEqual(diagnostics._latency_ms('interaction_render_timing', data), 110.)
+
+    def test_slow_edits_keep_their_resource_window_after_idle_log_rotation(self):
+        with patch.object(threading.Thread, 'start'), patch.object(diagnostics.faulthandler, 'enable'), \
+                patch.object(diagnostics.faulthandler, 'disable'):
+            session = diagnostics.install_runtime_diagnostics(self.app)
+            path = session.path.with_suffix('.latency.jsonl')
+            sampler = unittest.mock.Mock()
+            sampler.sample.side_effect = lambda now: dict(monotonic=now, process={},
+                system=dict(native_memory_pressure='normal' if now == 10 else 'warning',
+                            swap_in_bytes_per_second=now * 10))
+            session._publish_resource_sample(sampler, 10.)
+            session.record('edit_gesture', stage='resize', instance='a', elapsed_ms=8., duration_ms=2000.)
+            session.record('edit_gesture', stage='drag', instance='a', elapsed_ms=12., summary={'max_ms': 36.})
+            for ms in [44., 71., 55.]:
+                session.record('performance_stage', stage='geometry', instance='a', elapsed_ms=ms)
+            session.record('performance_stage', stage='geometry', instance='b', elapsed_ms=42.)
+            session.record('page_switch', stage='visible', elapsed_ms=35.)
+            session.record('interaction_render_timing', instance='a', resources={'duplicate': True},
+                           summary={'input_to_next_swap_ms': {'max': 86.}})
+            session.record('canvas_swap_delay', instance='b', elapsed_ms=2., summary={'max_ms': 40.})
+            self.assertFalse(path.exists())  # No extra file I/O in callbacks.
+            session._publish_resource_sample(sampler, 12.)
+            session._publish_resource_sample(sampler, 14.)
+            self.assertEqual(session._last_resource_sample['monotonic'], 14.)
+            self.assertEqual(session.path.read_text().count('"event": "resource_sample"'), 2)
+            session._handler.maxBytes = 512
+            for _ in range(20):
+                session.record('noise', detail='x' * 200)
+            self.assertNotIn('edit_gesture', session.path.read_text())
+            first = json.loads(path.read_text().splitlines()[0])
+            self.assertEqual(first['previous_sample']['system']['native_memory_pressure'], 'normal')
+            self.assertEqual(first['current_sample']['system']['swap_in_bytes_per_second'], 120.)
+            self.assertIn('max_gap_ms', first['gui'])
+            events = [e for e in first['events'] if not e['event'].startswith('gui_')]
+            self.assertEqual([e['peak_ms'] for e in events], [36., 71., 42., 35., 86., 40.])
+            self.assertEqual(events[1]['reports'], 3)
+            self.assertNotIn('resources', events[4])
+            session.record('gui_latency_stack', blocked_seconds=.5, stack='waiting')
+            session.close()
+            final = json.loads(path.read_text().splitlines()[-1])
+            self.assertIsNone(final['current_sample'])
+            self.assertEqual(final['events'][0]['stack'], 'waiting')
+
+    def test_latency_log_failure_does_not_break_main_log_or_shutdown(self):
+        with patch.object(threading.Thread, 'start'), patch.object(diagnostics.faulthandler, 'enable'), \
+                patch.object(diagnostics.faulthandler, 'disable'):
+            session = diagnostics.install_runtime_diagnostics(self.app)
+            session.record('page_switch', stage='canvas', elapsed_ms=70.)
+            with patch.object(session._latency_logger, 'info', side_effect=OSError('disk')), \
+                    patch.object(session, '_console') as console:
+                session.close()
+                console.assert_called_once()
+            self.assertIn('session_finished', session.path.read_text())
 
     def test_unwritable_log_location_keeps_hook_safe_and_reports_to_console(self):
         blocked = self.root / "file_not_folder"

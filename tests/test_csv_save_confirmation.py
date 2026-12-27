@@ -1,4 +1,5 @@
 """A save chord opens a sheet; only its explicit save action can write files."""
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -69,6 +70,73 @@ class CsvSaveConfirmationTests(unittest.TestCase):
         warning.assert_not_called()
         self.assertEqual(source.read_bytes(), original)
         self.assertTrue(target.exists())
+
+    def test_save_blocked_by_lineage_conflict_names_the_current_draft(self):
+        source, dialog = self.lineage_file()
+        e = self.editor
+        original = source.read_bytes()
+        target = dialog._target()
+        e._sequence_editable_cells_by_index[1][0].source_parent_id = "Other"
+        # Reopen after the edit so the dialog's change detector accepts it.
+        dialog.reject()
+        e.show_save_confirmation()
+        dialog = e._save_confirmation_dialog
+        target = dialog._target()
+        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        message = warning.call_args.args[2]
+        self.assertIn("inconsistent parent IDs", message)
+        self.assertIn(str(e._initializer_recovery_path()), message)
+        draft = json.loads(e._initializer_recovery_path().read_bytes())
+        self.assertEqual(draft["sequence_cells_by_index"]["1"][0]["source_parent_id"], "Other")
+        self.assertEqual(source.read_bytes(), original)
+        self.assertFalse(target.exists())
+        self.assertTrue(e._manual_cell_edits_pending)
+        dialog.reject()
+
+    def test_failed_recovery_keeps_last_good_snapshot_and_retries_same_edit(self):
+        e, source, dialog = self.imported_frame40()
+        draft_path = e._initializer_recovery_path()
+        previous = draft_path.read_bytes()
+        previous_id = e._last_recovery_draft_fingerprint
+        dialog.reject()
+        e.cells[0].x = 13
+        e.show_save_confirmation()
+        dialog = e._save_confirmation_dialog
+        with patch.object(e, "export_merged_lineage_csv", side_effect=ValueError("Blocked")), \
+             patch.object(QtCore.QSaveFile, "open", return_value=False), \
+             patch.object(e, "_log_napari_error"), \
+             patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            dialog.save_button.click()
+        self.assertIn("recovery copy also failed", warning.call_args.args[2])
+        self.assertEqual(draft_path.read_bytes(), previous)
+        self.assertEqual(e._last_recovery_draft_fingerprint, previous_id)
+        self.assertTrue(e._initializer_dirty_pending)
+        self.assertTrue(e._recovery_autosave_timer.isActive())
+        with patch.object(e, "_initializer_recovery_payload", wraps=e._initializer_recovery_payload) as snapshot:
+            self.assertTrue(e._flush_initializer_recovery_draft())
+            snapshot.assert_called_once()
+        self.assertEqual(json.loads(draft_path.read_bytes())["cells"][0]["x"], 13)
+        self.assertFalse(e._recovery_write_error_fingerprint)
+        self.assertFalse(e._initializer_dirty_pending)
+        self.assertTrue(source.exists())
+        dialog.reject()
+
+    def test_new_manual_cell_does_not_copy_another_cells_prediction(self):
+        from dataclasses import replace
+        e = self.editor
+        source = self.write("original.csv", [
+            self.row(1, autoLineageEvidence="edge", autoLineageSource="run",
+                     autoLineageReviewStatus="human_checked", autoLineageStatus="needs_review")
+        ])
+        e.load_gallery_result_cells_csv(source)
+        e.cells.append(replace(e.cells[0], name="Manual_f1_1_1", source_node_id="Manual_f1_1_1",
+                               source_csv_row=-1, source_template_csv_row=0, x=11))
+        original, added = e._merged_lineage_rows()[1]
+        self.assertEqual(original["autoLineageEvidence"], "edge")
+        self.assertEqual(added["voxel_size_z"], "7")
+        for field in ("autoLineageEvidence", "autoLineageReviewStatus", "autoLineageSource", "autoLineageStatus"):
+            self.assertEqual(added[field], "")
 
     def test_single_gt_manual_rename_and_existing_target_protection(self):
         e, source, dialog = self.imported_frame40()

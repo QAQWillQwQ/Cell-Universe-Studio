@@ -27,8 +27,50 @@ def mac_memory_pressure():
     return {1: 'normal', 2: 'warning', 4: 'critical'}.get(value.value, f'unknown:{value.value}')
 
 
+class _VMStatistics64(ctypes.Structure):
+    """Stable HOST_VM_INFO64_REV1 layout from mach/vm_statistics.h."""
+    _fields_ = (
+        [(name, ctypes.c_uint32) for name in ('free', 'active', 'inactive', 'wired')]
+        + [(name, ctypes.c_uint64) for name in ('zero_fill', 'reactivations', 'pageins',
+            'pageouts', 'faults', 'cow_faults', 'lookups', 'hits', 'purges')]
+        + [('purgeable', ctypes.c_uint32), ('speculative', ctypes.c_uint32)]
+        + [(name, ctypes.c_uint64) for name in ('decompressions', 'compressions', 'swapins', 'swapouts')]
+        + [(name, ctypes.c_uint32) for name in ('compressor', 'throttled', 'external', 'internal')]
+        + [('uncompressed_pages', ctypes.c_uint64)]
+    )
+
+
+def mac_vm_counters():
+    """Use the same swap page counters as vm_stat, separate from file paging."""
+    lib = ctypes.CDLL(None)
+    port = ctypes.c_uint32
+    task = port.in_dll(lib, 'mach_task_self_')
+    lib.mach_host_self.restype = port
+    release = lib.mach_port_deallocate
+    release.argtypes = [port, port]
+    read = lib.host_statistics64
+    read.argtypes = [port, ctypes.c_int, ctypes.POINTER(_VMStatistics64), ctypes.POINTER(ctypes.c_uint32)]
+    stats = _VMStatistics64()
+    words = ctypes.sizeof(stats) // ctypes.sizeof(ctypes.c_int)
+    count = ctypes.c_uint32(words)
+    host = lib.mach_host_self()
+    try:
+        # HOST_VM_INFO64 = 4. Older revisions can succeed without swap data.
+        if read(host, 4, ctypes.byref(stats), ctypes.byref(count)) or count.value < words:
+            raise OSError('HOST_VM_INFO64_REV1 unavailable')
+    finally:
+        release(task, host)
+    page = os.sysconf('SC_PAGE_SIZE')
+    return dict(swap_in_bytes=stats.swapins * page, swap_out_bytes=stats.swapouts * page,
+                swap_counter_source='mach.vm_statistics64', compressor_bytes=stats.compressor * page,
+                compressions=stats.compressions, decompressions=stats.decompressions)
+
+
 class ResourceSampler:
     def __init__(self, provider=None, pressure_reader=mac_memory_pressure):
+        # The bundled macOS psutil reports pageins/pageouts in sin/sout.
+        # File-backed reads (including libraries) need not be swap activity.
+        self.vm_reader = mac_vm_counters if provider is None and sys.platform == 'darwin' else None
         if provider is None:
             try:
                 import psutil as provider
@@ -62,14 +104,9 @@ class ResourceSampler:
                 result['errors'].append('system memory: ' + type(exc).__name__)
             try:
                 swap = self.provider.swap_memory()
-                result['system'].update(swap_used_bytes=int(swap.used), swap_total_bytes=int(swap.total),
-                                        swap_in_bytes=int(swap.sin), swap_out_bytes=int(swap.sout))
-                if previous is not None and interval > 0:
-                    for name in ('swap_in_bytes', 'swap_out_bytes'):
-                        old = previous['system'].get(name)
-                        current = result['system'][name]
-                        # A reset/reboot is not a negative transfer rate.
-                        result['system'][name + '_per_second'] = (current - old) / interval if old is not None and current >= old else None
+                result['system'].update(swap_used_bytes=int(swap.used), swap_total_bytes=int(swap.total))
+                if self.vm_reader is None:
+                    result['system'].update(swap_in_bytes=int(swap.sin), swap_out_bytes=int(swap.sout))
             except Exception as exc:
                 result['errors'].append('system swap: ' + type(exc).__name__)
             try:
@@ -98,6 +135,19 @@ class ResourceSampler:
                         result['process']['cpu_percent_one_core'] = max(0., 100 * (seconds - old_cpu) / interval) if old_cpu is not None else None
                 except Exception as exc:
                     result['errors'].append('process resources: ' + type(exc).__name__)
+        # Mach counters remain readable on some systems denying swap usage.
+        if self.vm_reader is not None:
+            try:
+                result['system'].update(self.vm_reader())
+            except Exception as exc:
+                result['errors'].append('system VM counters: ' + type(exc).__name__)
+        if previous is not None and interval > 0:
+            for name in ('swap_in_bytes', 'swap_out_bytes', 'compressions', 'decompressions'):
+                current = result['system'].get(name)
+                if current is not None:
+                    old = previous['system'].get(name)
+                    # A reset/reboot is not a negative transfer rate.
+                    result['system'][name + '_per_second'] = (current - old) / interval if old is not None and current >= old else None
         try:
             result['system']['native_memory_pressure'] = self.pressure_reader()
         except Exception as exc:

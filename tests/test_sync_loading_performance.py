@@ -118,6 +118,14 @@ class SyncLoadingTests(unittest.TestCase):
         images = [pane.image for pane in self.window.panes]
         with patch('celluniverse_napari_app.editor.synced_review.record_event') as logged:
             self.window._log_performance_state()
+            self.window._log_performance_state()
+            logged.assert_called_once()
+            self.window._last_state_at -= 60
+            self.window._log_performance_state()
+            self.assertEqual(logged.call_count, 2)
+            self.window.panes[0].viewer.camera.zoom *= 1.05
+            self.window._log_performance_state()
+            self.assertEqual(logged.call_count, 3)
         self.assertEqual(logged.call_args.args[0], 'sync_review_performance_state')
         self.assertEqual(len(logged.call_args.kwargs['panes']), 2)
         for pane, image in zip(self.window.panes, images):

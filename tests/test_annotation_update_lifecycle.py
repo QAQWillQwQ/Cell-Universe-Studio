@@ -81,3 +81,20 @@ def test_closed_owner_cancels_pending_update(app):
     updates.request(source)
     assert not updates.timer.isActive()
     assert updates.sources == set()
+
+
+def test_non_geometry_edit_in_same_batch_still_publishes_every_frame(app):
+    owner, source = Owner(), dragging_source()
+    updates = AnnotationViewUpdates(owner)
+    source.current_volume_index = 1
+    source._dragging_control_point = 2
+    updates.request(source)
+    source._axis_handle_drag.state = source._dragging_control_point = None
+    source._cell_rotation_drag_active = False
+    updates.finish_gesture()
+    updates.request(owner)
+    app.processEvents()
+    owner._refresh_annotation_view_from_model.assert_called_once_with(live=False)
+    owner._synced_review_window.refresh_from_model.assert_called_once_with(frames=None)
+    owner._lineage_tree_window.refresh_from_model.assert_called_once_with()
+    assert owner._gallery_ring_cache_by_index == {}

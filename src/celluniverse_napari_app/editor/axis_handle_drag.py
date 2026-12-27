@@ -10,6 +10,7 @@ from qtpy import QtCore, QtWidgets
 
 from ..annotations.annotation_metadata import is_abnormal_spheroid
 from ..core.geometry import rotation_matrix
+from ..runtime.performance_diagnostics import measure_stage
 from ..runtime.runtime_diagnostics import record_event
 from .handle_gesture import HandleGesture, screen_drag_rotation
 from . import slice_edit
@@ -173,6 +174,10 @@ class AxisHandleDrag:
         return True
 
     def update(self, position, *, forced=None):
+        with measure_stage(self.editor, 'axis_drag_update'):
+            return self._update(position, forced=forced)
+
+    def _update(self, position, *, forced=None):
         if not getattr(self.editor, "_algorithm_edit_allowed", lambda: True)():
             return False
         s, e = self.state, self.editor
@@ -258,6 +263,10 @@ class AxisHandleDrag:
         return len(pending)
 
     def finish(self, *, cancel=False, native_dispatch=False, reason='release'):
+        with measure_stage(self.editor, 'axis_drag_release'):
+            return self._finish(cancel=cancel, native_dispatch=native_dispatch, reason=reason)
+
+    def _finish(self, *, cancel=False, native_dispatch=False, reason='release'):
         s, e = self.state, self.editor
         if s is None:
             return

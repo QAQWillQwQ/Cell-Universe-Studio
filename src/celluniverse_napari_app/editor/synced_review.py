@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 import traceback
 import weakref
 from collections import OrderedDict
@@ -36,6 +37,7 @@ from ..ui.loading_indicators import LoadingIndicator
 from ..ui.native_glass import NativeGlassRegion, prepare_canvas_overlay
 from ..ui.napari_updates import update_points as _update_review_points
 from ..runtime.runtime_diagnostics import record_event
+from ..runtime.canvas_refresh import request_canvas_redraw, resolve_scene_canvas, restore_tab_presentation
 
 
 CAMERA_FIELDS = ("center", "angles", "zoom", "perspective", "orientation")
@@ -197,6 +199,113 @@ class _EditorReturnRefresh(QtCore.QObject):
                 refresh()
         except RuntimeError:
             self._finish()  # Owner was deleted before the queued request ran.
+
+
+class _ReviewCanvasRefresh(QtCore.QObject):
+    """Resume all visible Vispy canvases on one exposed Qt window."""
+
+    def __init__(self, review):
+        super().__init__(review)
+        self.review = review
+        self.pending = False
+        self._baseline = {}
+        self._start = QtCore.QTimer(self)
+        self._start.setSingleShot(True)
+        self._start.timeout.connect(self._resume)
+        self._check = QtCore.QTimer(self)
+        self._check.setSingleShot(True)
+        self._check.timeout.connect(self._verify)
+
+    def cancel(self):
+        self.pending = False
+        self._start.stop()
+        self._check.stop()
+        self._baseline.clear()
+
+    def request(self):
+        self.cancel()
+        if not self.review._closed:
+            self.pending = True
+            self._start.start(0)
+
+    def force_redraw(self):
+        # A completed swap can still show a stale surface. Give the reviewer
+        # the same single window repair without relying on the counters.
+        self.cancel()
+        if self._exposed():
+            self._redraw(self.review.panes, retry=True)
+        else:
+            self.request()
+
+    def _exposed(self):
+        if self.review._closed or not self.review.isVisible():
+            return False
+        window = self.review.window()
+        handle = window.windowHandle()
+        return not window.isMinimized() and handle is not None and handle.isExposed()
+
+    def _resume(self):
+        if not self.pending or not self._exposed():
+            return  # A real Expose event will resume this request.
+        self.pending = False
+        self._redraw(self.review.panes, retry=False)
+
+    def _redraw(self, panes, *, retry):
+        self._retry = retry
+        self._generation = self.review._generation
+        self._baseline.clear()
+        method = None
+        for pane in panes:
+            if not pane.isVisible() or pane.frame_index is None or pane.frame_index != pane._image_frame_index:
+                continue
+            canvas = getattr(pane.viewer_widget, "canvas", None)
+            native = getattr(canvas, "native", None)
+            if native is None:
+                continue
+            # All panes share one Cocoa surface. Never resize its backing store
+            # independently per editor, or while the window is still hidden.
+            if (retry and method is None and self.review.isWindow()
+                    and QtGui.QGuiApplication.platformName() == "cocoa"
+                    and isinstance(native, QtWidgets.QOpenGLWidget) and native.isVisible()):
+                method = restore_tab_presentation(native)
+            editor = getattr(pane, "editor", None)
+            if editor is not None:
+                editor._queue_render_diagnostics("sync-retry" if retry else "sync-exposed")
+            probe = getattr(editor, "_render_diagnostics", None)
+            before = dict(getattr(probe, "_counts", {}))
+            accepted = request_canvas_redraw(canvas, native=native, resume=True)
+            if probe is not None and getattr(probe, "_draw_event", None) is not None:
+                self._baseline[pane] = (probe, before, accepted)
+        self.review.window().update()
+        if self._baseline:
+            self._method = method
+            self._check.start(750)
+
+    def _verify(self):
+        if not self._exposed() or self._generation != self.review._generation:
+            self.cancel()
+            return
+        stalled, states = [], []
+        for pane, (probe, before, accepted) in self._baseline.items():
+            if not pane.isVisible():
+                continue
+            native = pane.viewer_widget.canvas.native
+            delta = {k: probe._counts[k] - before[k] for k in ("paint", "draw", "swap")}
+            # These counters show progress, not pixel content. A missing draw
+            # or swap merits one retry, never a repeating redraw timer.
+            if delta["draw"] == 0 or (hasattr(native, "frameSwapped") and delta["swap"] == 0):
+                stalled.append(pane)
+            states.append(dict(frame=self.review._frame_numbers_by_index[pane.frame_index],
+                               accepted=accepted, visible=native.isVisible(),
+                               size=[native.width(), native.height()], updates=native.updatesEnabled(),
+                               gl_valid=native.isValid() if hasattr(native, "isValid") else None, **delta))
+        self._baseline.clear()
+        record_event("sync_canvas_presentation", retry=self._retry, method=self._method, panes=states)
+        if stalled:
+            if not self._retry:
+                self._redraw(stalled, retry=True)
+            else:
+                self.review.show_frame_notice("3D view did not finish drawing. Press F5 to redraw.")
 
 
 class ReviewGeometryCache:
@@ -1345,6 +1454,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._generation = 0
         self._lineage_focus_generation = None
         self._closed = False
+        self._canvas_refresh = _ReviewCanvasRefresh(self)
+        self._redraw_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("F5"), self)
+        self._redraw_shortcut.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+        self._redraw_shortcut.activated.connect(self._canvas_refresh.force_redraw)
         self._review_color_palette = None
         self._shared_refresh_timer = QtCore.QTimer(self)
         self._shared_refresh_timer.setSingleShot(True)
@@ -1638,11 +1751,15 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         super().showEvent(event)
         self._position_review_chrome()
         QtCore.QTimer.singleShot(0, self._position_review_chrome)
+        self._canvas_refresh.request()
+
+    def hideEvent(self, event):
+        self._canvas_refresh.cancel()
+        super().hideEvent(event)
 
     def _log_performance_state(self):
         if self._closed or not self.isVisible():
             return
-        from ..runtime.canvas_refresh import resolve_scene_canvas
         panes = []
         for pane in self.panes:
             layers = []
@@ -1656,8 +1773,15 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             panes.append(dict(frame=pane.frame_index, path=str(self.paths[pane.frame_index]) if pane.frame_index is not None else None, instance=hex(id(pane)),
                               camera=self.camera_sync.state(pane.viewer), layers=layers,
                               canvas=hex(id(resolve_scene_canvas(getattr(pane.viewer_widget, "canvas", None))))))
-        record_event('sync_review_performance_state', selection=self.selected_objects(),
+        state = dict(selection=self.selected_objects(),
                      pending_loads=sum(not job.done() for job in self._jobs), panes=panes)
+        # Repeated full layer lists rotated the launch and error events out of
+        # the log within minutes. Preserve changes and one idle sample a minute.
+        now = time.monotonic()
+        if state == getattr(self, "_previous_performance_state", None) and now - self._last_state_at < 60:
+            return
+        self._previous_performance_state, self._last_state_at = state, now
+        record_event("sync_review_performance_state", **state)
 
     def queue_shared_refresh(self, *, source=None):
         if not self._closed:
@@ -1676,9 +1800,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             if pick in references or 0 <= pick[1] < len(self.review_cells.get(pick[0], ()))
         }
 
-    def refresh_from_model(self, *, frames=None):
+    def refresh_from_model(self, *, frames=None, shape_only=False):
         """Refresh accepted edits without loading TIFFs or moving any camera."""
         if self._closed or not self._editor_matches():
+            return
+        if shape_only and frames is not None:
+            # Axes and rotation do not change observation indices or the
+            # lineage palette. Keep both throughout the drag and on release.
+            self._refresh_model_panes(frames)
             return
         references = getattr(self, "_pick_observations", {})
         def remap(pick):
@@ -1704,6 +1833,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._remember_selected_observations()
         self._review_color_palette = None
         self.link_button.setEnabled(self._algorithm_action_allowed() and self._selected_link() is not None)
+        self._refresh_model_panes(frames)
+
+    def _refresh_model_panes(self, frames):
         with self.camera_sync.paused():
             for pane in self.panes:
                 if frames is not None and pane.frame_index not in frames:
@@ -1848,6 +1980,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         return True
 
     def eventFilter(self, watched, event) -> bool:
+        if (event.type() == QtCore.QEvent.Expose and self._canvas_refresh.pending
+                and watched is self.window().windowHandle()):
+            self._canvas_refresh.request()
         if (event.type() == QtCore.QEvent.WindowActivate and isinstance(watched, QtWidgets.QWidget)
                 and watched.isWindow() and self.isVisible()):
             record_event("sync_foreground_window", window=type(watched).__name__,
@@ -1904,6 +2039,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.raise_()
         with trace_operation(self, "review_window.activate"):
             self.activateWindow()
+        # Returning to a covered, still-visible review does not fire showEvent.
+        self._canvas_refresh.request()
 
     def _index_paths(self, paths):
         from .initial_state_tool import infer_tiff_frame_number
@@ -2018,6 +2155,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             other.setVisible(other is pane)
             other.expand.setChecked(other is pane)
         self._position_review_chrome()
+        self._canvas_refresh.request()
 
     def restore_grid(self) -> None:
         self._expanded = None
@@ -2031,6 +2169,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             for row, sizes in zip(self.rows, self._split_sizes[1:]):
                 row.setSizes(sizes)
         self._position_review_chrome()
+        self._canvas_refresh.request()
 
     def escape(self) -> None:
         if not self.link_guide.isHidden():
@@ -2269,6 +2408,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             self.status.setText(f"Frame {self._frame_numbers_by_index[index]} · TIFF load failed")
             self.status.setToolTip(f"{self.paths[index].name}: {error}")
             return False
+        first_image = pane._image_frame_index is None
         camera = self.camera_sync.state(pane.viewer)
         try:
             with self.camera_sync.paused():
@@ -2297,6 +2437,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             if callable(log_error):
                 log_error("synced_review_display", traceback.format_exc())
             return False
+        if first_image and self.isVisible():
+            self._canvas_refresh.request()
         return True
 
     def _refresh_pane(self, pane) -> None:
@@ -2775,6 +2917,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 event.ignore()
                 return
             self._closed = True
+            self._canvas_refresh.cancel()
             self.link_guide.hide()
             if hasattr(self, "_diagnostic_timer"):
                 self._diagnostic_timer.stop()

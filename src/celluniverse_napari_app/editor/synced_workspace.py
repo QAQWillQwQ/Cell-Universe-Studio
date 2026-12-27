@@ -107,6 +107,12 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
     def _dataset_display_settings(self):
         return self._review_session_owner._dataset_display_settings()
 
+    def _restore_tab_canvas(self):
+        # Standalone tabs own their surface. The review panes share one, so
+        # combine the Cocoa show callbacks into a single window refresh.
+        if not self._canvas_refresh_closed and self.isVisible():
+            self._review_window._canvas_refresh.request()
+
     def set_control_panel_visible(self, visible):
         review = getattr(self, "_review_window", None)
         pane = getattr(self, "_review_pane", None)
@@ -203,6 +209,11 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         if (getattr(self, "_review_shared_refresh_pending", False)
                 and not self._review_geometry_drag_active()):
             self._review_shared_refresh_pending = False
+            updates = getattr(self._review_session_owner, "_annotation_view_updates", None)
+            if updates is not None and self in updates.sources:
+                # The base editor just scheduled the final gesture update.
+                # A second request here would look like a non-geometry edit.
+                return
             self._review_window.queue_shared_refresh(source=self)
 
     def _stop_control_drag(self):

@@ -46,6 +46,11 @@ _DETECTION_NAME = re.compile(r"(?:.*_cell_\d+|[MPC]\d{3,})", re.IGNORECASE)
 _ABNORMAL_HISTORY_LABELS = {"abnormal spheroid", "abnormal spheriod", "abnormal tetraploid"}
 
 
+def is_detection_serial(name: str) -> bool:
+    """The last digit of an independent detection ID is not a division code."""
+    return bool(_DETECTION_NAME.fullmatch(name))
+
+
 def _has_abnormal_history_label(cell) -> bool:
     labels = getattr(cell, "cell_labels", ()) or ()
     if isinstance(labels, str):
@@ -141,16 +146,27 @@ def _check_nodes(cells_by_frame: dict[int, list[ManualCell]]) -> None:
             seen.add(node)
 
 
-def _parents(cells_by_frame: dict[int, list[ManualCell]]) -> dict[str, str]:
+def _parents(cells_by_frame: dict[int, list[ManualCell]], *, allow_missing=False) -> dict[str, str]:
     result: dict[str, str] = {}
-    for _frame, _index, cell in _locations(cells_by_frame):
+    first: dict[str, tuple[int, str]] = {}
+    for frame, _index, cell in _locations(cells_by_frame):
         node = _node(cell)
         parent = str(cell.source_parent_id or "").strip()
-        if not parent or parent == node:
+        if allow_missing and not parent:
             continue
-        if node in result and result[node] != parent:
-            raise ValueError(f"Track {node!r} already has conflicting parent IDs.")
-        result[node] = parent
+        number = getattr(cell, "frame", frame + 1)
+        if parent == node:
+            raise ValueError(f"Track {node!r} cannot be its own parent in frame {number}.")
+        first_number, first_parent = first.setdefault(node, (number, parent))
+        if first_parent != parent:
+            raise ValueError(
+                f"Track {node!r} has inconsistent parent IDs across frames. "
+                f"Frame {first_number} records {repr(first_parent) if first_parent else 'no parent'}, "
+                f"frame {number} records {repr(parent) if parent else 'no parent'}. "
+                "Resolve its history before linking or saving."
+            )
+        if parent:
+            result[node] = parent
     for node in result:
         visited: set[str] = set()
         current = node
@@ -183,7 +199,6 @@ def validate_lineage(cells_by_frame: dict[int, list[ManualCell]], *, nodes=None)
     parents = _parents(cells_by_frame)
     frames: dict[str, list[int]] = {}
     children: dict[str, set[str]] = {}
-    recorded_parents: dict[str, str] = {}
     abnormal_frames: dict[str, list[int]] = {}
     observations = {}
     incoming = []
@@ -201,12 +216,7 @@ def validate_lineage(cells_by_frame: dict[int, list[ManualCell]], *, nodes=None)
             incoming.append((number, cell))
         if explicitly_abnormal(cell):
             labelled_frames.setdefault(_node(cell), set()).add(frame)
-        node, parent = _node(cell), str(cell.source_parent_id or "").strip()
-        if parent == node:
-            raise ValueError(f"Track {_node(cell)!r} cannot be its own parent.")
-        if node in recorded_parents and recorded_parents[node] != parent:
-            raise ValueError(f"Track {node!r} has inconsistent parent IDs across frames, including a missing parent. Resolve its history before linking or saving.")
-        recorded_parents[node] = parent
+        node = _node(cell)
         frames.setdefault(node, []).append(frame)
         if _has_abnormal_history_label(cell):
             abnormal_frames.setdefault(node, []).append(frame)
@@ -258,7 +268,7 @@ def _commit(
     return tuple(changed)
 
 
-def _initialize(cells_by_frame: dict[int, list[ManualCell]]) -> None:
+def _initialize(cells_by_frame: dict[int, list[ManualCell]], *, allow_missing=False) -> None:
     _check_nodes(cells_by_frame)
     locations = list(_locations(cells_by_frame))
     occurrences: dict[str, list[int]] = {}
@@ -278,9 +288,12 @@ def _initialize(cells_by_frame: dict[int, list[ManualCell]]) -> None:
         node = _node(cell)
         parent = str(cell.source_parent_id or "").strip()
         linked = bool(getattr(cell, "manual_lineage_linked", False))
-        serial = bool(_DETECTION_NAME.fullmatch(node))
-        earlier_parent = any(value < frame for value in occurrences.get(parent, ()))
-        if serial and not linked and not earlier_parent:
+        serial = is_detection_serial(node)
+        # A recorded mother can be outside a partial import, even when her
+        # ID happens to look like an old detector suffix guess.
+        guess = (parent == node[:-1] and node[-1] in "01" and parent not in occupied
+                 and not getattr(cell, "source_parent_recorded", False))
+        if serial and not linked and (not parent or guess):
             cell.source_parent_id = ""
             cell.lineage_root_id = node
             if len(occurrences[node]) == 1 and node not in recorded_mothers:
@@ -294,11 +307,9 @@ def _initialize(cells_by_frame: dict[int, list[ManualCell]]) -> None:
                 node = candidate
                 cell.lineage_root_id = node
         cell.source_node_id = node
-        if cell.source_parent_id == node:
-            cell.source_parent_id = ""
         cell.manual_lineage_linked = linked
 
-    parents = _parents(cells_by_frame)
+    parents = _parents(cells_by_frame, allow_missing=allow_missing)
     occurrences = {}
     cells_by_node: dict[str, list[ManualCell]] = {}
     for frame, _index, cell in locations:
@@ -610,9 +621,11 @@ def detach_branch(cells_by_frame, frame: int, index: int) -> LineageEditResult:
         target.abnormal_sources = ()
         return LineageEditResult(True, ((frame, index),), message="Detached incoming abnormal spheroid links.")
     proposed = copy.deepcopy(cells_by_frame)
-    _initialize(proposed)
+    # Detaching the inconsistent suffix can itself resolve a missing parent.
+    # The finished edit still has to pass full history validation below.
+    _initialize(proposed, allow_missing=True)
     old = _node(proposed[frame][index])
-    suffixes = _subtree_suffixes(old, _parents(proposed))
+    suffixes = _subtree_suffixes(old, _parents(proposed, allow_missing=True))
     occupied = {_node(cell) for _, _, cell in _locations(proposed)}
     serial = 1
     while True:

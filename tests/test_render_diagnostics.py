@@ -106,6 +106,30 @@ class RenderDiagnosticsTests(unittest.TestCase):
         self.assertFalse(probe._timer.isActive())
         owner.deleteLater()
 
+    def test_render_burst_times_first_events_from_first_request_and_resets(self):
+        owner = QtCore.QObject()
+        messages = []
+        probe = RenderDiagnostics(owner, lambda: {}, messages.append)
+        with patch('celluniverse_napari_app.runtime.render_diagnostics.time.perf_counter',
+                   side_effect=[1., 1.04, 1.05, 1.07, 2.]):
+            probe.request('canvas-exposed')
+            probe.request('frame-loaded')
+            probe._drawn()
+            probe._swapped()
+            probe._drawn()
+            probe.report()
+            probe.request('frame-request')
+            probe.report()
+        state, pending = [json.loads(message.split(' ', 1)[1]) for message in messages]
+        self.assertEqual(state['instance'], hex(id(owner)))
+        self.assertEqual(state['first_request'], 'canvas-exposed')
+        self.assertEqual(state['reason'], 'frame-loaded')
+        self.assertAlmostEqual(state['first_draw_ms'], 40.)
+        self.assertAlmostEqual(state['first_swap_ms'], 50.)
+        self.assertIsNone(pending['first_draw_ms'])
+        self.assertIsNone(pending['first_swap_ms'])
+        owner.deleteLater()
+
     def test_napari_scene_events_and_default_sink_reach_session_log(self):
         native = FakeCanvasWidget()
         draw = EventEmitter(type="draw")

@@ -1,10 +1,15 @@
 """Resource evidence keeps rates, GUI lag and unsupported fields distinct."""
 from collections import namedtuple
+import os
+import re
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from celluniverse_napari_app.runtime import resource_diagnostics
 from celluniverse_napari_app.runtime.resource_diagnostics import ResourceSampler, ResponsivenessWindow
 
 
@@ -70,6 +75,52 @@ def test_unavailable_queries_and_counter_reset_remain_explicit():
     assert 'system memory: PermissionError' in sample['errors']
     assert 'memory_available_bytes' not in sample['system']
     assert 'rss_bytes' in sample['process']
+
+
+def test_mac_swap_activity_is_independent_of_file_reads_and_swap_capacity():
+    provider = Provider()
+    counters = dict(swap_in_bytes=1024, swap_out_bytes=0, compressions=20, decompressions=30)
+    with patch.dict(sys.modules, psutil=provider), patch.object(sys, 'platform', 'darwin'), \
+            patch.object(resource_diagnostics, 'mac_vm_counters', return_value=counters) as reader:
+        sampler = ResourceSampler(pressure_reader=lambda: 'normal')
+        sampler.sample(10.)
+        provider.swap_in += 5000
+        provider.swap_out += 6000
+        counters.update(swap_in_bytes=2048, decompressions=36)
+        system = sampler.sample(12.)['system']
+        assert system['swap_used_bytes'] == 400
+        assert system['swap_in_bytes_per_second'] == 512
+        assert system['swap_out_bytes_per_second'] == 0
+        assert system['decompressions_per_second'] == 3
+
+        reader.side_effect = OSError()
+        sample = sampler.sample(14.)
+        assert 'system VM counters: OSError' in sample['errors']
+        assert 'swap_in_bytes' not in sample['system']
+        assert sample['system']['swap_used_bytes'] == 400
+
+        reader.side_effect = None
+        provider.swap_memory = lambda: (_ for _ in ()).throw(PermissionError())
+        sample = sampler.sample(16.)
+        assert 'swap_used_bytes' not in sample['system']
+        assert sample['system']['swap_in_bytes'] == 2048
+        assert sample['system']['swap_in_bytes_per_second'] is None
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='requires macOS host statistics')
+def test_mac_counters_match_vm_stat_swap_pages():
+    def snapshot():
+        text = subprocess.check_output(['/usr/bin/vm_stat'], text=True)
+        return {key: int(value) for key, value in re.findall(
+            r'^(Swapins|Swapouts|Compressions|Decompressions):\s+(\d+)', text, re.MULTILINE)}
+
+    before = snapshot()
+    counters = resource_diagnostics.mac_vm_counters()
+    after = snapshot()
+    for label, key in [('Swapins', 'swap_in_bytes'), ('Swapouts', 'swap_out_bytes'),
+                       ('Compressions', 'compressions'), ('Decompressions', 'decompressions')]:
+        pages = counters[key] // os.sysconf('SC_PAGE_SIZE') if key.endswith('_bytes') else counters[key]
+        assert before[label] <= pages <= after[label]
 
 
 def test_responsiveness_reports_short_gaps_and_resets_bounded_counters():

@@ -26,6 +26,31 @@ from PyQt5 import QtCore, QtWidgets
 _session = None
 MAX_SESSIONS = 10
 MAX_LOG_BYTES = 2 * 1024 * 1024
+SLOW_MS = 33  # About two frames on a 60 Hz display.
+
+
+def _latency_ms(event, data):
+    """Compare individual waits, not a gesture's duration or an idle interval."""
+    if event in ('performance_stage', 'edit_gesture', 'page_switch', 'canvas_draw_timing',
+                 'canvas_swap_delay', 'sync_open_end'):
+        return max(data.get('elapsed_ms') or 0, (data.get('summary') or {}).get('max_ms') or 0,
+                   data.get('max_wait_ms') or 0)
+    if event == 'interaction_render_timing':
+        summary = data['summary']
+        # Preserve a missed redraw too. A backend without frameSwapped
+        # cannot supply swap timing and must not generate a false alarm.
+        waits = [summary.get('awaiting_draw_ms') or 0]
+        if data.get('swap_signal'):
+            waits.append(summary.get('awaiting_swap_ms') or 0)
+        return max(*waits, *(summary.get(name, {}).get('max', 0) for name in
+                   ('draw_ms', 'input_to_next_draw_ms', 'input_to_next_swap_ms')))
+    if event == 'render_state':
+        return max(data.get('first_draw_ms') or 0, data.get('first_swap_ms') or 0)
+    if event == 'gui_responsiveness':
+        return data['max_lateness_ms']
+    if event in ('gui_stall_stack', 'gui_latency_stack', 'gui_stall_recovered'):
+        return 1000 * data['blocked_seconds']
+    return 0
 
 
 def _safe_context(value):
@@ -126,6 +151,9 @@ class RuntimeDiagnostics:
         self._fault_enabled = False
         self._native_fault_bridge = None
         self._handler = None
+        self._latency_logger = logging.Logger("studio.latency", logging.INFO)
+        self._slow_events = {}
+        self._last_resource_log = None
         self._closed = False
         self._seen_errors = set()
         self._incident_details = set()
@@ -145,6 +173,11 @@ class RuntimeDiagnostics:
                                                  backupCount=1, encoding="utf-8")
             self._handler.setFormatter(logging.Formatter("%(message)s"))
             self._logger.addHandler(self._handler)
+            # Keep slow operations even when routine logs wrap. Open lazily,
+            # write on the watchdog thread and drain once on normal shutdown.
+            latency = RotatingFileHandler(self.path.with_suffix(".latency.jsonl"), delay=True,
+                                          maxBytes=MAX_LOG_BYTES, backupCount=1, encoding="utf-8")
+            self._latency_logger.addHandler(latency)
             self._fault_file = self.fault_path.open("a", encoding="utf-8", buffering=1)
             faulthandler.enable(file=self._fault_file, all_threads=True)
             self._fault_enabled = True
@@ -197,18 +230,61 @@ class RuntimeDiagnostics:
         except (OSError, AttributeError) as exc:
             self.record("native_fault_location_unavailable", detail=str(exc))
 
+    def _keep_latency(self, entry):
+        """Retain the worst report per stage and view in each sampling window."""
+        peak = _latency_ms(entry['event'], entry)
+        if peak < SLOW_MS:
+            return
+        key = (entry['event'], entry.get('stage'), entry.get('instance'), entry.get('canvas_id'))
+        old = self._slow_events.get(key)
+        if old is None and len(self._slow_events) >= 24:
+            return
+        reports = old['reports'] + 1 if old else 1
+        if old and old['peak_ms'] >= peak:
+            old['reports'] = reports
+            return
+        # The resource pair below replaces repeated snapshots. Layer lists
+        # and paths remain in the main log only.
+        skip = ('resources', 'layers', 'dataset', 'requested_path')
+        detail = {k: v for k, v in entry.items() if k not in skip}
+        self._slow_events[key] = dict(detail, peak_ms=peak, reports=reports, observed_monotonic=time.monotonic())
+
+    def _flush_latency(self, previous, current, response):
+        try:
+            with self._lock:
+                if not self._slow_events or not self._latency_logger.handlers:
+                    return
+                events, self._slow_events = self._slow_events, {}
+            # These are nearby system samples. Aggregated timings may span
+            # a sample boundary and cannot establish a cause by themselves.
+            data = dict(events=list(events.values()), previous_sample=previous,
+                        current_sample=current, gui=response)
+            self._latency_logger.info(json.dumps(data, ensure_ascii=False, allow_nan=False))
+        except Exception as exc:
+            self._console("Studio latency log unavailable: " + str(exc))
+
     def _publish_resource_sample(self, sampler, now):
+        previous = self._last_resource_sample
         self._last_resource_sample = sampler.sample(now)
-        self.record("resource_sample", **self._last_resource_sample)
+        sample = self._last_resource_sample
+        # Continue sampling every two seconds, but don't let an idle review
+        # push earlier actions out of the main log.
+        if (previous is None or self._last_resource_log is None or now - self._last_resource_log >= 30
+                or (sample['process'].get('cpu_percent_one_core') or 0) >= 5
+                or sample['system'].get('native_memory_pressure') != previous['system'].get('native_memory_pressure')
+                or sample.get('errors') != previous.get('errors')):
+            self.record("resource_sample", **sample)
+            self._last_resource_log = now
         # Sampling and log I/O can take time while GUI heartbeats continue.
         # Keep the resource timestamp at sample start, but measure GUI lag now.
         response_now = time.monotonic()
         with self._responsiveness_lock:
             response = self._responsiveness.take(response_now, max(0., response_now - self._heartbeat_last))
-        if response["max_lateness_ms"] >= 50:
+        if response["max_lateness_ms"] >= SLOW_MS:
             self.record("gui_responsiveness", **response,
                         resource_monotonic=self._last_resource_sample["monotonic"],
                         scope="GUI timer delivery, not render FPS; OS scheduling and sleep can also delay delivery")
+        self._flush_latency(previous, sample, response)
 
     def _watch_stalls(self):
         from .resource_diagnostics import ResourceSampler
@@ -283,7 +359,9 @@ class RuntimeDiagnostics:
             fault = old.with_suffix(".fault.log")
             incident = folder / "incidents" / old.with_suffix(".exception.log").name
             preserve = incident.is_file() or (fault.is_file() and fault.stat().st_size > 0)
-            for path in (old, old.with_suffix(".fault.log"), Path(str(old) + ".1")):
+            latency = old.with_suffix(".latency.jsonl")
+            for path in (old, old.with_suffix(".fault.log"), Path(str(old) + ".1"),
+                         latency, Path(str(latency) + ".1")):
                 try:
                     if preserve and path.is_file():
                         archive = folder / "incidents"
@@ -329,6 +407,7 @@ class RuntimeDiagnostics:
             with self._lock:
                 if self._handler is not None:
                     self._logger.info(encoded)
+                    self._keep_latency(entry)
                 else:
                     self._console(encoded)
         except Exception as exc:
@@ -375,6 +454,9 @@ class RuntimeDiagnostics:
         self._watchdog_stop.set()
         self.record("session_finished")
         self._closed = True
+        self._flush_latency(self._last_resource_sample, None, None)
+        for handler in self._latency_logger.handlers:
+            handler.close()
         if sys.excepthook is self._hook:
             sys.excepthook = self._old_hook
         if threading.excepthook is self._thread_hook:

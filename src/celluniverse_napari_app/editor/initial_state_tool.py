@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ..runtime.performance_diagnostics import timed_stage
+from ..runtime.performance_diagnostics import EditGestureTiming, finish_edit_timing, timed_stage
 
 from .._locations import PACKAGE_ROOT, RESOURCE_ROOT, STUDIO_ROOT
 
@@ -24,7 +24,7 @@ import traceback
 import zipfile
 from collections import OrderedDict
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields as dataclass_fields, replace
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -73,11 +73,13 @@ from ..runtime.file_dialog_history import (
     choose_save_file,
     remember_path_parent,
 )
-from ..tracking.lineage import lineage_parent, lineage_root
+from ..tracking.lineage import lineage_parent
 from ..annotations.prediction_audit import audit_reasons, audit_details, style_audit_centers, sync_audit_overlay
-from ..tracking.manual_lineage import detach_unlabelled_abnormal_edges, explicitly_abnormal, parse_abnormal_sources
+from ..tracking.manual_lineage import (
+    detach_unlabelled_abnormal_edges, explicitly_abnormal, is_detection_serial, parse_abnormal_sources,
+)
 from ..annotations.annotation_metadata import (parse_cell_labels, cell_labels_json, apply_cell_label,
-    populate_cell_label_menu, PAIR_LABEL, sync_abnormal_markers)
+    populate_cell_label_menu, PAIR_LABEL, sync_abnormal_markers, is_abnormal_spheroid)
 from ..diagnostics.diagnostic_dialog import DiagnosticLabelDialog
 from ..diagnostics.diagnostics import (
     DiagnosticCell,
@@ -2916,6 +2918,7 @@ class ManualCell:
     label_pair_id: str = ""
     abnormal_observation_id: str = ""
     abnormal_sources: tuple[str, ...] = ()
+    source_parent_recorded: bool = False
 
     @property
     def cell_type(self) -> str:
@@ -2924,6 +2927,15 @@ class ManualCell:
         if self.category == "pre_split":
             return "Cell type 3"
         return "Cell type 1"
+
+
+_RECOVERY_CELL_FIELDS = tuple(f.name for f in dataclass_fields(ManualCell))
+
+
+def _recovery_cell_record(cell: ManualCell) -> dict[str, object]:
+    # ManualCell contains scalars and immutable tuples. Copy only declared
+    # fields, without recursively walking the same tuples on every autosave.
+    return {key: getattr(cell, key) for key in _RECOVERY_CELL_FIELDS}
 
 
 def read_volume(path: Path) -> np.ndarray:
@@ -3045,6 +3057,12 @@ def _valid_lineage_reference(value: str) -> bool:
     }
 
 
+_CSV_PARENT_ALIASES = (
+    "parent_id", "parentId", "parent_track_id", "parentTrackId", "track_parent_id", "trackParentId",
+    "mother_id", "motherId", "parent_name", "parentName", "predecessor", "parent",
+)
+
+
 def lineage_metadata_for_csv_rows(
     rows: list[dict[str, str]],
 ) -> list[tuple[str, str, str, tuple[float, float, float]]]:
@@ -3058,20 +3076,6 @@ def lineage_metadata_for_csv_rows(
         "track_id",
         "trackId",
         "id",
-    )
-    parent_aliases = (
-        "parent_id",
-        "parentId",
-        "parent_track_id",
-        "parentTrackId",
-        "track_parent_id",
-        "trackParentId",
-        "mother_id",
-        "motherId",
-        "parent_name",
-        "parentName",
-        "predecessor",
-        "parent",
     )
     root_aliases = (
         "lineage_root",
@@ -3094,31 +3098,31 @@ def lineage_metadata_for_csv_rows(
     node_ids: list[str] = []
     parent_ids: list[str] = []
     explicit_roots: list[str] = []
-    names: list[str] = []
     parent_by_node: dict[str, str] = {}
     for row_index, row in enumerate(rows):
         name = _csv_alias_value(row, CSV_COLUMN_ALIASES["name"])
         node_id = _csv_alias_value(row, node_aliases) or name or f"row_{row_index + 2}"
-        parent_id = _csv_alias_value(row, parent_aliases)
-        if not _valid_lineage_reference(parent_id) or parent_id == node_id:
+        parent_id = _csv_alias_value(row, _CSV_PARENT_ALIASES)
+        if not _valid_lineage_reference(parent_id):
             parent_id = ""
-        manual_schema = bool(_csv_alias_value(row, ("manualLineageLinked",)))
-        if not parent_id and name and not manual_schema:
+        # A blank parent column is meaningful even if manualLineageLinked
+        # changes from blank to 0 between the seed and the next prediction.
+        # Only old name-only tracker results encode division by a suffix.
+        if (name and not _csv_alias_columns(tuple(row), _CSV_PARENT_ALIASES + ("manualLineageLinked",))
+                and not is_detection_serial(name) and not is_detection_serial(node_id)):
             parent_id = lineage_parent(name) or ""
         explicit_root = _csv_alias_value(row, root_aliases)
         node_ids.append(node_id)
         parent_ids.append(parent_id)
         explicit_roots.append(explicit_root)
-        names.append(name)
         if parent_id:
             parent_by_node.setdefault(node_id, parent_id)
 
     roots: list[str] = []
-    for node_id, parent_id, explicit_root, name in zip(
+    for node_id, parent_id, explicit_root in zip(
         node_ids,
         parent_ids,
         explicit_roots,
-        names,
     ):
         if _valid_lineage_reference(explicit_root):
             root_id = explicit_root
@@ -3130,7 +3134,7 @@ def lineage_metadata_for_csv_rows(
                 current = parent_by_node[current]
             root_id = current
         else:
-            root_id = lineage_root(name) if name else node_id
+            root_id = node_id
         roots.append(root_id)
 
     root_order = list(dict.fromkeys(roots))
@@ -3553,6 +3557,7 @@ def prepare_gallery_result_csv(
                         source_csv_row=source_row,
                         source_node_id=lineage_data[0],
                         source_parent_id=lineage_data[1],
+                        source_parent_recorded=bool(_csv_alias_value(row, _CSV_PARENT_ALIASES)),
                         lineage_root_id=lineage_data[2],
                         lineage_color_rgb=lineage_data[3],
                         manual_lineage_linked=_csv_alias_value(row, ("manualLineageLinked",)).lower() in {"1", "true", "yes"},
@@ -7101,10 +7106,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if self._last_world_click_position is not None
                 else None
             ),
-            "cells": [asdict(cell) for cell in self.cells],
+            "cells": [_recovery_cell_record(cell) for cell in self.cells],
             "editing_source": "annotations" if self._editing_annotations() else "working",
             "working_cells_by_index": {
-                str(index): [asdict(cell) for cell in cells]
+                str(index): [_recovery_cell_record(cell) for cell in cells]
                 for index, cells in self._working_cells_by_index.items()
             },
             "working_saved_fingerprints": dict(self._working_saved_fingerprints),
@@ -7119,8 +7124,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "gallery_result_sources": [str(path) for path in self._gallery_csv_sources],
             "empty_gt_source_frames": {str(path): index for path, index in self._empty_gt_source_frames.items()},
             "gallery_source_fingerprints": self._gallery_source_fingerprints(),
+            "explicit_csv_parents": True,
             "sequence_cells_by_index": {
-                str(index): [asdict(cell) for cell in frame_cells]
+                str(index): [_recovery_cell_record(cell) for cell in frame_cells]
                 for index, frame_cells in self._sequence_editable_cells_by_index.items()
             },
             "sequence_selected_by_index": {
@@ -7188,16 +7194,21 @@ class InitialStateBuilder(QtWidgets.QWidget):
             "edited_frames": max(dirty_frames, 1 if editable or deleted_count else 0),
         }
 
-    def _initializer_recovery_fingerprint(self) -> str:
+    @timed_stage
+    def _initializer_recovery_content(self) -> tuple[bytes, str]:
         payload = self._initializer_recovery_payload()
         if payload is None:
-            return ""
-        return json.dumps(
+            return b"", ""
+        content = json.dumps(
             payload,
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
-        )
+        ).encode("utf-8")
+        return content, hashlib.sha256(content).hexdigest()
+
+    def _initializer_recovery_fingerprint(self) -> str:
+        return self._initializer_recovery_content()[1]
 
     def _has_unsaved_initializer_changes(self) -> bool:
         if not self._manual_cell_edits_pending:
@@ -7289,40 +7300,31 @@ class InitialStateBuilder(QtWidgets.QWidget):
             flush=True,
         )
 
+    @timed_stage
     def _flush_initializer_recovery_draft(self, *, force: bool = False) -> bool:
         """Atomically replace the draft only after a meaningful unsaved edit."""
         if self._recovery_restore_in_progress:
             return False
         if not force and not self._initializer_dirty_pending:
             return False
-        if not self._has_unsaved_initializer_changes():
+        content, fingerprint = self._initializer_recovery_content() if self._manual_cell_edits_pending else (b"", "")
+        if not fingerprint or fingerprint == self._initializer_saved_fingerprint:
             self._initializer_dirty_pending = False
-            if self._manual_cell_edits_pending and self._initializer_recovery_payload() is None:
+            self._recovery_write_error_fingerprint = ""
+            if not fingerprint:
                 self._manual_cell_edits_pending = False
             if self._last_recovery_draft_fingerprint:
                 self._remove_initializer_recovery_draft()
             return False
-        payload = self._initializer_recovery_payload()
-        if payload is None:
-            self._initializer_dirty_pending = False
-            self._manual_cell_edits_pending = False
-            return False
-        fingerprint = json.dumps(
-            payload,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        if not force and fingerprint == self._last_recovery_draft_fingerprint:
-            return True
-        payload["saved_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
-        encoded = json.dumps(
-            payload,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
         path = self._initializer_recovery_path()
+        if (not force and not self._recovery_write_error_fingerprint
+                and fingerprint == self._last_recovery_draft_fingerprint and path.is_file()):
+            self._initializer_dirty_pending = False
+            return True
+        # The snapshot is a nonempty JSON object. Keep its timestamp outside
+        # the fingerprint without serializing the full source CSV a second time.
+        stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        encoded = content[:-1] + b',"saved_at":' + json.dumps(stamp).encode("ascii") + b"}"
         save_file = QtCore.QSaveFile(str(path))
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -7339,9 +7341,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 pass
             if fingerprint != self._recovery_write_error_fingerprint:
                 self._log_napari_error("write_initializer_recovery_draft", exc)
+                # One deferred retry per distinct edit, also retry on deactivation.
+                self._recovery_autosave_timer.start(INITIALIZER_RECOVERY_DEBOUNCE_MS)
             self._recovery_write_error_fingerprint = fingerprint
-            self._last_recovery_draft_fingerprint = fingerprint
-            self._initializer_dirty_pending = False
+            self._initializer_dirty_pending = True
             return False
         self._recovery_write_error_fingerprint = ""
         self._last_recovery_draft_fingerprint = fingerprint
@@ -7413,6 +7416,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             source_template_csv_row=integer("source_template_csv_row", -1),
             source_node_id=str(row.get("source_node_id", "")),
             source_parent_id=str(row.get("source_parent_id", "")),
+            source_parent_recorded=bool(row.get("source_parent_recorded", row.get("source_parent_id"))),
             lineage_root_id=str(row.get("lineage_root_id", "")),
             lineage_color_rgb=lineage_color,
             lineage_age=integer("lineage_age", 0),
@@ -7552,6 +7556,33 @@ class InitialStateBuilder(QtWidgets.QWidget):
         buttons.rejected.connect(dialog.reject)
         dialog.exec_()
 
+    def _restore_legacy_csv_founders(self) -> None:
+        """Undo only a reproducible detector suffix guess from an old import."""
+        known_nodes = {cell.source_node_id or cell.name
+                       for cells in self._sequence_editable_cells_by_index.values() for cell in cells}
+        known_nodes.update(node for node, *_ in lineage_metadata_for_csv_rows(self._gallery_result_csv_rows))
+        for index, cells in self._sequence_editable_cells_by_index.items():
+            for cell in cells:
+                parent = cell.source_parent_id
+                if (not parent or parent in known_nodes or cell.manual_lineage_linked
+                        or not is_detection_serial(cell.name) or parent != lineage_parent(cell.name)):
+                    continue
+                row_id = cell.source_csv_row
+                if self._gallery_source_row_frame_index.get(row_id) != index:
+                    continue
+                row = self._gallery_result_csv_rows[row_id]
+                # Check the saved founder and the precise conditions of the
+                # old guess. A real parent, a renamed node or a new link wins.
+                node = cell.source_node_id
+                if (cell.name == cell.lineage_root_id == node
+                        and self._gallery_result_original_identity[row_id][:4] == (node, node, "", node)
+                        and _csv_alias_value(row, ("lineageRoot",)) == node
+                        and _csv_alias_columns(tuple(row), _CSV_PARENT_ALIASES)
+                        and not _csv_alias_value(row, _CSV_PARENT_ALIASES)
+                        and not _csv_alias_value(row, ("manualLineageLinked",))):
+                    cell.source_parent_id = ""
+                    cell.source_parent_recorded = False
+
     def _restore_initializer_recovery(self, payload: dict[str, object]) -> None:
         """Restore geometry first, and reload the former TIFF sequence when available."""
         # Removing an auxiliary crop shifts every later list position. Migrate
@@ -7641,6 +7672,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                         self._sequence_editable_cells_by_index[frame_index] = [
                             self._manual_cell_from_recovery_row(row) for row in frame_rows
                         ]
+                    if (not payload.get("explicit_csv_parents") and saved_fingerprints
+                            and not self._gallery_source_restore_conflict):
+                        self._restore_legacy_csv_founders()
                 if isinstance(recovered_selection, dict):
                     self._sequence_selected_cell_by_index = {
                         int(raw_index): int(selected)
@@ -15582,6 +15616,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if len(self._lineage_repair_undo_stack) > 12:
             del self._lineage_repair_undo_stack[0]
 
+    @timed_stage
     def _push_geometry_undo(self) -> None:
         if not self._editing_annotations():
             self._working_undo_stack.append({"frame": self.current_volume_index,
@@ -16643,7 +16678,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell.c = self.c_spin.value()
         self._clamp_cell_to_volume(cell)
         self._update_selected_list_item()
-        self.update_napari_edit_layers()
+        self._refresh_geometry_edit()
         self._mark_initializer_dirty()
 
     def pick_coordinate(self, plane: str, u: float, v: float, phase: str) -> None:
@@ -16829,6 +16864,31 @@ class InitialStateBuilder(QtWidgets.QWidget):
         # the old call site while making keyboard edits deterministic.
         return
 
+    @timed_stage
+    def _refresh_geometry_edit(self):
+        """The active shell has its own center, handles and axes in 3D."""
+        viewer = self.napari_viewer
+        name = "selected 3D center and XYZ handles"
+        if (viewer is None or self._syncing_napari or self.volume is None
+                or viewer.dims.ndisplay != 3 or self._diagnostic_mode
+                or self._background_rings_dirty or not self._selected_shell_visible()
+                or self.selected_cell.name != self._background_selected_cell_id
+                or name not in viewer.layers or len(viewer.layers[name].data) != 7
+                or self.selected_index in self._center_layer_cell_indices):
+            self.update_napari_edit_layers()
+            return
+        try:
+            points = np.asarray(self._selected_control_points()[0], dtype=np.float32)
+            self._refresh_control_layer_data(points)
+            self._last_control_data = points.copy()
+            scale = self._layer_scale()
+            self._sync_selected_ring_layer(scale)
+            self._sync_selected_axis_layer(scale)
+        except Exception:
+            self._log_napari_error("_refresh_geometry_edit", traceback.format_exc())
+            self.update_napari_edit_layers()
+
+    @timed_stage
     def nudge_selected(self, dx: float = 0.0, dy: float = 0.0, dz: float = 0.0) -> None:
         if not self._algorithm_edit_allowed():
             return False
@@ -16846,9 +16906,10 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._clamp_cell_to_volume(cell)
         self._cell_to_controls()
         self._update_selected_list_item()
-        self.update_napari_edit_layers()
+        self._refresh_geometry_edit()
         self._mark_initializer_dirty()
 
+    @timed_stage
     def scale_selected(self, delta: float) -> None:
         if not self._algorithm_edit_allowed():
             return False
@@ -16865,7 +16926,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         cell.c = max(1.0, cell.c + delta * 0.5)
         self._cell_to_controls()
         self._update_selected_list_item()
-        self.update_napari_edit_layers()
+        self._refresh_geometry_edit()
         self._mark_initializer_dirty()
 
     def _clamp_cell_to_volume(self, cell: ManualCell) -> None:
@@ -20135,6 +20196,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 style_audit_centers(layer, [self.selected_cell] + [None] * (len(control_points) - 1))
                 self._style_high_priority_point_layer(layer)
 
+    @timed_stage
     def _sync_napari_cells(self) -> None:
         assert self.napari_viewer is not None
         self._refresh_branch_review_colors()
@@ -20905,6 +20967,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 "all centers remain visible and the selected cell keeps full detail."
             )
 
+    @timed_stage
     def _sync_selected_ring_layer(
         self,
         scale: tuple[float, float, float],
@@ -20935,6 +20998,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._replace_contour_layer(layer_name, paths, colors, scale,
             opacity=self.ellipsoid_opacity.value())
 
+    @timed_stage
     def _sync_selected_axis_layer(self, scale: tuple[float, float, float]) -> None:
         if self.napari_viewer is None:
             return
@@ -20985,6 +21049,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         finally:
             self._syncing_napari = False
 
+    @timed_stage
     def update_napari_edit_layers(self) -> None:
         if self._syncing_napari or self.napari_viewer is None or self.volume is None:
             return
@@ -21163,6 +21228,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             [center_size] + [handle_size] * len(handle_points),
         )
 
+    @timed_stage
     def _sync_selected_cell_from_control_layer(
         self,
         data: np.ndarray,
@@ -21311,6 +21377,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _start_control_drag(self, point_index: int, *, push_undo: bool = True) -> None:
         if not self._algorithm_edit_allowed():
             return False
+        self._edit_timing = EditGestureTiming('center' if point_index == 0 else 'axis')
         if push_undo:
             self._push_geometry_undo()
         self._dragging_control_point = point_index
@@ -21406,6 +21473,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _queue_live_control_drag(self, moved_index: int) -> None:
         if not self._drag_update_enabled or self._dragging_control_point is None:
             return
+        if getattr(self, '_edit_timing', None) is not None:
+            self._edit_timing.queue()
         self._pending_drag_moved_index = moved_index
         if not self._drag_feedback_timer.isActive():
             self._drag_feedback_timer.start()
@@ -21418,6 +21487,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             return
         self._sync_live_control_drag(moved_index)
 
+    @timed_stage
     def _stop_control_drag(self) -> None:
         if self._axis_handle_drag.state is not None:
             self._axis_handle_drag.finish()
@@ -21427,6 +21497,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drag_update_enabled = False
         self._dragging_control_point = None
         self._finish_annotation_view_gesture()
+        finish_edit_timing(self)
         if self.napari_viewer is None:
             return
         self._raise_interaction_point_layers()
@@ -22062,6 +22133,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if axes is None:
             return False
         right_xyz, up_xyz = axes
+        self._edit_timing = EditGestureTiming('rotate')
         self._push_geometry_undo()
         self._cell_rotation_drag_start_pos = np.asarray(start_pos, dtype=float).reshape(-1)[:2].copy()
         self._cell_rotation_drag_start_matrix = rotation_matrix(self.selected_cell).copy()
@@ -22074,6 +22146,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         return True
 
     def _queue_rotation_drag_refresh(self) -> None:
+        if getattr(self, '_edit_timing', None) is not None:
+            state = self._axis_handle_drag.state
+            self._edit_timing.queue(getattr(state.get('gesture'), 'mode', None) if state else None)
         self._rotation_drag_refresh_pending = True
         if not self._rotation_drag_refresh_timer.isActive():
             self._rotation_drag_refresh_timer.start()
@@ -22089,6 +22164,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._rotation_drag_refresh_pending = False
         self._refresh_cell_rotation_drag(finalize=False)
 
+    @timed_stage
     def _update_selected_cell_rotation_drag(self, current_pos: np.ndarray) -> bool:
         if not self._algorithm_edit_allowed():
             return False
@@ -22119,6 +22195,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._rotation_drag_refresh_pending = False
             self._refresh_cell_rotation_drag(finalize=True)
             self._mark_initializer_dirty()
+            finish_edit_timing(self)
         self._clear_cell_rotation_drag_state()
 
     def _on_selected_cell_rotation_drag(self, viewer, event):
@@ -22200,6 +22277,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 except Exception:
                     pass
 
+    @timed_stage
     def _refresh_control_layer_data(self, points: np.ndarray) -> None:
         if self.napari_viewer is None:
             return
@@ -22216,6 +22294,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 # Publish their final slice without triggering the viewer's
                 # all-layer extent handling twice through Points.data events.
                 update_points(layer, updated)
+            if self.selected_cell is not None and is_abnormal_spheroid(self.selected_cell):
                 marker = (self.napari_viewer.layers["Abnormal spheroid markers"]
                           if "Abnormal spheroid markers" in self.napari_viewer.layers else None)
                 if marker is not None and marker.visible:
@@ -22223,6 +22302,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
                                           visible=self._cell_centers_visible())
             self._syncing_napari = False
         except Exception:
+            self._log_napari_error("_refresh_control_layer_data", traceback.format_exc())
             self._syncing_napari = False
 
     def _is_left_mouse_button(self, button: object) -> bool:
@@ -22618,11 +22698,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 if (
                     original is None
                     or original_identity != identity
-                    or not np.allclose(
-                    np.asarray(self._gallery_cell_geometry(cell), dtype=float),
-                    np.asarray(original, dtype=float),
-                    rtol=0.0,
-                    atol=5.0e-7,
+                    or not all(
+                        math.isclose(current, previous, rel_tol=0.0, abs_tol=5.0e-7)
+                        for current, previous in zip(self._gallery_cell_geometry(cell), original, strict=True)
                     )
                 ):
                     modified.setdefault(frame_index, []).append(cell)
@@ -22987,6 +23065,16 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 field = field_by_key.get(_normalized_csv_key(alias))
                 if field is not None:
                     updated[field] = text
+
+        # A newly drawn observation borrows a row's schema and calibration,
+        # never the template cell's prediction evidence or review decision.
+        if cell.source_csv_row < 0:
+            set_value(("autoLineageStatus", "autoLineageReviewStatus",
+                       "autoLineageSource", "autoLineageEvidence"), "")
+            set_value(("pairId",), cell.pair_id)
+            set_value(("pairRole",), cell.pair_role)
+            set_value(("finalized",), "1" if cell.finalized else "0")
+            set_value(("notes",), cell.notes)
 
         z_scale = _csv_row_z_scale(row, self.z_display_scale())
         a, b, c, theta_x, theta_y, theta_z = recalibrate_raw_ellipsoid(
