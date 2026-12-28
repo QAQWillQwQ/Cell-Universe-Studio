@@ -50,6 +50,57 @@ def forbid_editor_writes(owner):
     owner.show_lineage_record.reset_mock()
 
 
+def test_return_to_unchanged_tree_and_visible_pair_avoids_reopening(tree):
+    from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
+    owner, window = tree
+    owner._lineage_tree_window = window
+    previous = window.cards
+    assert InitialStateBuilder.open_lineage_tree(owner) is window
+    assert window.cards is previous
+    owner.open_synced_review = Mock()
+    review = owner._synced_review_window = Mock(_closed=False, pane_count=2)
+    window.show_connection((0, 0), [(1, 0), (1, 1)], 'M', 'Division')
+    owner.open_synced_review.assert_not_called()
+    review.show_lineage_event.assert_called_once_with((0, 0), [(1, 0), (1, 1)])
+    review.activateWindow.assert_called_once()
+
+
+@pytest.mark.parametrize('change', ['none', 'reordered', 'renamed', 'new_selection', 'other_dataset', 'cancel'])
+def test_only_sync_loads_until_editor_returns_and_stale_picks_are_dropped(tree, change, monkeypatch):
+    from celluniverse_napari_app.editor.initial_state_tool import InitialStateBuilder
+    owner, window = tree
+    cells = owner._sequence_editable_cells_by_index
+    owner._pending_auto_result = None
+    owner._canvas_refresh_closed = owner._sequence_playback_active = False
+    owner._stop_sequence_playback = Mock()
+    owner._focus_editor_lineage_record = Mock()
+    owner.set_sequence_index = Mock()
+    owner.isVisible = lambda: True
+    review = owner._synced_review_window = Mock(_closed=False, review_cells=cells)
+    review.selected_objects.return_value = [(1, 1)]
+    InitialStateBuilder.show_lineage_record(owner, 1, 1)
+    review.show_lineage_record.assert_called_once_with(1, 1)
+    owner.set_sequence_index.assert_not_called()
+    owner._focus_editor_lineage_record.assert_not_called()
+    if change == 'reordered':
+        cells[1].reverse()
+    elif change == 'renamed':
+        cells[1][1].source_node_id = 'new'
+    elif change == 'new_selection':
+        review.selected_objects.return_value = [(1, 0)]
+    elif change == 'other_dataset':
+        owner._sequence_store = object()
+    elif change == 'cancel':
+        owner._focus_editor_lineage_record.side_effect = ValueError('Frame navigation was cancelled')
+    monkeypatch.setattr(QtWidgets.QApplication, 'activeWindow', lambda: owner)
+    InitialStateBuilder._resume_lineage_target(owner)
+    InitialStateBuilder._resume_lineage_target(owner)
+    if change in ('none', 'cancel'):
+        owner._focus_editor_lineage_record.assert_called_once_with(1, 1, cells[1], cells[1][1])
+    else:
+        owner._focus_editor_lineage_record.assert_not_called()
+
+
 def viewport(window):
     return QtGui.QTransform(window.view.transform()), window.view.mapToScene(window.view.viewport().rect().center())
 

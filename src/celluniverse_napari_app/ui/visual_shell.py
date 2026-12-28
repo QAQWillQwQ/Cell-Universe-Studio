@@ -72,6 +72,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._activity_monitor = ui_activity_monitor()
         self._activity_monitor.activityChanged.connect(self._synchronize_playback)
         QtWidgets.QApplication.instance().applicationStateChanged.connect(self._synchronize_playback)
+        QtWidgets.QApplication.instance().focusWindowChanged.connect(self._synchronize_playback)
         self._fallback = QtWidgets.QLabel(self)
         self._fallback.setAlignment(QtCore.Qt.AlignCenter)
         self._fallback.setScaledContents(True)
@@ -132,8 +133,13 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._synchronize_playback()
 
     def _synchronize_playback(self) -> None:
+        # A separate review surface shares this event loop. Keep the current
+        # wallpaper frame behind it without waking the covered main view.
+        active = QtWidgets.QApplication.activeWindow()
+        reviewing = active is not None and bool(active.property("lineageReviewWindow"))
         should_run = (
             fancy_effects_enabled()
+            and not reviewing
             and self._running_requested
             and not self._scroll_active
             and self.isVisible()

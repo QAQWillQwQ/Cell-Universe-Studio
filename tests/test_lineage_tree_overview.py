@@ -66,9 +66,9 @@ def click(app, view, position):
           QtCore.Qt.LeftButton, QtCore.Qt.NoButton)
 
 
-def wheel(app, view, position):
+def wheel(app, view, position, ticks=120):
     position = QtCore.QPointF(position)
-    event = QtGui.QWheelEvent(position, position, QtCore.QPoint(), QtCore.QPoint(0, 120),
+    event = QtGui.QWheelEvent(position, position, QtCore.QPoint(), QtCore.QPoint(0, ticks),
                              QtCore.Qt.NoButton, QtCore.Qt.NoModifier,
                              QtCore.Qt.NoScrollPhase, False)
     app.sendEvent(view.viewport(), event)
@@ -268,6 +268,45 @@ def test_continuous_zoom_defers_full_label_layout_until_settled(overview):
         QTest.qWait(130)
         view.screen_layout()
         place.assert_called_once()
+
+
+def test_zoom_keeps_major_rings_and_restores_minor_rings_without_changing_picks(overview):
+    from qtpy.QtTest import QTest
+    app, scene, view, cards, _ = overview
+    pen = QtGui.QPen(QtCore.Qt.white)
+    view.set_frame_records(cards, rings=[(200, True, pen), (300, False, pen), (400, True, pen)])
+    def ring_count():
+        image = QtGui.QImage(600, 600, QtGui.QImage.Format_ARGB32_Premultiplied)
+        image.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(image)
+        with patch.object(painter, 'drawEllipse', wraps=painter.drawEllipse) as draw:
+            view.drawBackground(painter, scene.sceneRect())
+            count = draw.call_count
+        painter.end()
+        return count
+    assert ring_count() == 3
+    view.screen_layout()
+    wheel(app, view, view.viewport().rect().center(), ticks=600)
+    assert ring_count() == 2
+    QTest.qWait(130)
+    assert ring_count() == 3
+    assert not scene.selectedItems()
+    assert set(view._records) == set(cards)
+
+
+def test_hover_and_click_reuse_cached_captions_and_dot_positions(overview):
+    app, _, view, _, _ = overview
+    layout = view.screen_layout()
+    label = layout['labels'][0]
+    with patch.object(view, '_place_record_labels', wraps=view._place_record_labels) as place:
+        mouse(app, view, QtCore.QEvent.MouseMove, label['rect'].center())
+        app.processEvents()
+        click(app, view, label['rect'].center())
+        app.processEvents()
+        assert view.screen_layout() is layout
+        place.assert_not_called()
+        assert len(view._caption_cache) <= 192
+        assert 'record_image' not in layout
 
 
 def test_rapid_tree_clicks_navigate_only_to_last_record(qapp, tmp_path):

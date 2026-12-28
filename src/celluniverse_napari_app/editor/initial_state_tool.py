@@ -4444,6 +4444,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._drop_event_filter_installed = False
         self._display_refresh_pending = False
         self._canvas_refresh_closed = False
+        self._lineage_return_target = None
         self._display_window_handle: QtGui.QWindow | None = None
         self._interaction_mode = "view"
         self._camera_rotation_forced = False
@@ -6674,6 +6675,8 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
         self._sync_idle_resources()
+        if self._lineage_return_target is not None:
+            QtCore.QTimer.singleShot(0, self._resume_lineage_target)
         self._refresh_recent_tiff_panel()
         self._bind_display_change_signal()
         if (sys.platform == "darwin" and self.napari_viewer is not None
@@ -8476,6 +8479,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         render_probe = getattr(self, "_render_diagnostics", None)
         if render_probe is not None and watched is render_probe._native:
             render_probe.observe_input(event)
+        if (event.type() == QtCore.QEvent.WindowActivate and self._lineage_return_target is not None
+                and watched is self.window()):
+            QtCore.QTimer.singleShot(0, self._resume_lineage_target)
         axis_drag.observe_event(watched, event)
         # This filter sees every widget in Studio. Repainting the wallpaper or
         # a progress bar never needs shortcut, camera or drop handling.
@@ -9451,6 +9457,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         dialog.raise_()
         dialog.activateWindow()
 
+    @timed_stage
     def show_lineage_record(self, frame, index):
         """Navigate one recorded GT object, including tracks without divisions."""
         owner = getattr(self, '_review_session_owner', self)
@@ -9461,6 +9468,57 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not (0 <= frame < len(self.volume_paths) and 0 <= index < len(cells)):
             raise ValueError("The selected GT record is no longer available. Refresh the tree.")
         cell = cells[index]
+        self._lineage_return_target = None
+        review = getattr(self, '_synced_review_window', None)
+        if (review is not None and not review._closed and review.isVisible()
+                and review._editor_matches() and review.review_cells.get(frame) is cells
+                and self._pending_auto_result is None):
+            # The visible review owns the jump. Loading the same TIFF in the
+            # inactive editor also rebuilds a third 3D scene on the GUI thread.
+            self._stop_sequence_playback()
+            self._pending_lineage_record = None
+            review.show_lineage_record(frame, index)
+            self._lineage_return_target = (self._sequence_store, frame, index, cell,
+                                           cell.source_node_id, cell.name)
+            review.raise_()
+            review.activateWindow()
+            return
+        self._focus_editor_lineage_record(frame, index, cells, cell)
+        review = getattr(self, '_synced_review_window', None)
+        if review is not None and not review._closed and review._editor_matches():
+            review.show_lineage_record(frame, index)
+            review.show()
+            review.raise_()
+            review.activateWindow()
+        else:
+            self.tabActivationRequested.emit()
+            self.window().raise_()
+            self.window().activateWindow()
+
+    def _resume_lineage_target(self):
+        target = self._lineage_return_target
+        if (target is None or self._canvas_refresh_closed or not self.isVisible()
+                or QtWidgets.QApplication.activeWindow() is not self.window()):
+            return
+        self._lineage_return_target = None
+        store, frame, index, cell, node_id, name = target
+        cells = self._sequence_editable_cells_by_index.get(frame, ())
+        # Never retarget a new import, reordered row, or a later user pick.
+        if (store is not self._sequence_store or not 0 <= index < len(cells)
+                or cells[index] is not cell or (cell.source_node_id, cell.name) != (node_id, name)
+                or self._pending_auto_result is not None or self._sequence_playback_active):
+            return
+        review = self._synced_review_window
+        if review is not None and not review._closed and review.selected_objects() != [(frame, index)]:
+            return
+        try:
+            self._focus_editor_lineage_record(frame, index, cells, cell)
+        except ValueError as exc:
+            # Unlike a direct click, this runs in a Qt activation callback.
+            # A cancelled frame change must not escape through the event loop.
+            record_event("lineage_return_cancelled", frame_index=frame, reason=str(exc))
+
+    def _focus_editor_lineage_record(self, frame, index, cells, cell):
         identity = (cell.source_node_id, cell.name)
         if frame == self.current_volume_index and not self._editing_annotations():
             self._switch_editing_source("annotations")
@@ -9473,16 +9531,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._pending_lineage_record = None
             raise ValueError("Frame navigation was cancelled; the object was not selected.")
         self._apply_pending_lineage_record()
-        review = getattr(self, '_synced_review_window', None)
-        if review is not None and not review._closed and review._editor_matches():
-            review.show_lineage_record(frame, index)
-            review.show()
-            review.raise_()
-            review.activateWindow()
-        else:
-            self.tabActivationRequested.emit()
-            self.window().raise_()
-            self.window().activateWindow()
 
     def _apply_pending_lineage_record(self):
         pending = getattr(self, "_pending_lineage_record", None)
@@ -9505,20 +9553,22 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is not None:
             self.napari_viewer.camera.center = tuple(np.asarray((cell.z, cell.y, cell.x)) * self._layer_scale())
 
+    @timed_stage
     def open_lineage_tree(self):
         owner = getattr(self, "_review_session_owner", self)
         if owner is not self:
             return owner.open_lineage_tree()
-        from ..ui.loading_indicators import page_loading
-        with page_loading(self, "Building lineage tree…"):
+        window = getattr(self, "_lineage_tree_window", None)
+        if window is None:
+            # A modal progress dialog here forces a nested event loop and
+            # drains unrelated queued 3D paints before the tree can open.
             from .lineage_tree import LineageTreeWindow
-            window = getattr(self, "_lineage_tree_window", None)
-            if window is None:
-                window = LineageTreeWindow(self)
-                self._lineage_tree_window = window
-                window.destroyed.connect(lambda: setattr(self, "_lineage_tree_window", None))
-            else:
-                window.rebuild()
+            window = LineageTreeWindow(self)
+            self._lineage_tree_window = window
+            window.destroyed.connect(lambda: setattr(self, "_lineage_tree_window", None))
+        else:
+            self._store_sequence_editable_cells()
+            window.refresh_from_model()
         window.show()
         window.raise_()
         window.activateWindow()
@@ -10019,6 +10069,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._update_dataset_output_dir()
         self.volume = first_volume
         self._load_dataset_display_profile(first_volume)
+        self._lineage_return_target = None
         self._sequence_store = sequence_store
         self._sequence_shape = sequence_store.shape
         self._sequence_dtype = sequence_store.dtype
@@ -11464,6 +11515,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self.sequence_play_timer.start()
 
     def set_sequence_index(self, index: int) -> None:
+        self._lineage_return_target = None
         if not self.volume_paths:
             return
         target = min(max(0, int(index)), len(self.volume_paths) - 1)
@@ -16467,6 +16519,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.volume_paths.clear()
         self.current_volume_index = 0
         self._sequence_volume = None
+        self._lineage_return_target = None
         self._sequence_store = None
         self._sequence_shape = None
         self._sequence_dtype = None

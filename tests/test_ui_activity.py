@@ -157,6 +157,18 @@ class BackdropActivityTests(unittest.TestCase):
             self.backdrop._synchronize_playback()
             self.movie.setPaused.assert_called_with(True)
 
+    def test_background_pauses_for_review_and_resumes_on_return(self):
+        review = QtWidgets.QWidget()
+        review.setProperty("lineageReviewWindow", True)
+        with patch.object(QtWidgets.QApplication, "applicationState", return_value=QtCore.Qt.ApplicationActive), \
+                patch.object(QtWidgets.QApplication, "activeWindow", return_value=review) as focus:
+            self.backdrop._synchronize_playback()
+            self.movie.setPaused.assert_called_with(True)
+            focus.return_value = self.backdrop.window()
+            self.backdrop._synchronize_playback()
+            self.movie.setPaused.assert_called_with(False)
+        review.close()
+
     def test_activity_cannot_resume_movie_on_scientific_or_hidden_page(self):
         self.backdrop.set_running(False)
         self.activity.set_active(False)

@@ -158,7 +158,7 @@ class SyncLoadingTests(unittest.TestCase):
                 self.window = None
                 self.app.processEvents()
 
-    def test_arrows_keep_shared_timeline_focus_across_repeated_seeks(self):
+    def test_arrows_drive_the_shared_timeline_without_stealing_focus(self):
         self.window = SynchronizedReviewWindow(self.owner, 2)
         self.window.show()
         self.window.activateWindow()
@@ -170,12 +170,14 @@ class SyncLoadingTests(unittest.TestCase):
             QtTest.QTest.keyClick(self.app.focusWidget(), QtCore.Qt.Key_Right)
             self.window.show_range(self.window.timeline.value())
             self.assertEqual(self.window.timeline.value(), value)
-            self.assertIs(self.app.focusWidget(), self.window.timeline)
+            self.assertIs(self.app.focusWidget(), canvas)
         entry = self.window.panes[0].editor.tif_path
         entry.setText('abc')
         entry.setFocus()
         QtTest.QTest.keyClick(entry, QtCore.Qt.Key_Left)
-        self.assertEqual(self.window.timeline.value(), 3)
+        self.assertEqual(self.window.timeline.value(), 2)
+        self.assertIs(self.app.focusWidget(), entry)
+        self.assertEqual(entry.text(), 'abc')
         self.window.frame_input.setText('2')
         QtTest.QTest.keyClick(self.window.frame_input, QtCore.Qt.Key_Return)
         self.window.show_range(self.window.timeline.value())

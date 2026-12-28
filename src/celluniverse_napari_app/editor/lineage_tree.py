@@ -2,7 +2,10 @@
 from collections import defaultdict
 import hashlib
 import math
+import time
 from PyQt5 import QtCore, QtGui, QtWidgets
+from ..runtime.performance_diagnostics import timed_stage
+from ..runtime.runtime_diagnostics import record_event
 
 
 def lineage_icon():
@@ -254,6 +257,9 @@ class TreeView(QtWidgets.QGraphicsView):
         self.minimum_zoom = .05
         self._records = {}
         self._label_guides = ()
+        self._frame_rings = ()
+        self._caption_cache = {}
+        self._motion = self._pending_input = None
         self.labels_visible = True
         self._screen_cache = None
         self._scene_points = None
@@ -265,29 +271,82 @@ class TreeView(QtWidgets.QGraphicsView):
         self.viewport().setMouseTracking(True)
         self.setCursor(QtCore.Qt.OpenHandCursor)
         if self.scene() is not None:
-            self.scene().selectionChanged.connect(self.viewport().update)
+            self.scene().selectionChanged.connect(self._update_highlights)
             self.scene().changed.connect(self._scene_changed)
 
     def _scene_changed(self, _regions):
-        # Moving or updating a record or frame guide changes its projection.
-        # A repaint from the animated window behind the scene does not.
+        # Selection also emits changed. Its highlight is a separate overlay
+        # and must not invalidate the projection or run label placement.
+        if self._scene_points is None or all(
+                card.pos() == p for card, p in zip(self._records.values(), self._scene_points)):
+            return
         self._screen_cache = None
         self._scene_points = None
 
     def _begin_motion(self):
-        if not self._settle_timer.isActive() and self._screen_cache is not None:
-            self._moving_labels = self._screen_cache[1]['labels']
+        if not self._settle_timer.isActive():
+            self._moving_labels = self._screen_cache[1]['labels'] if self._screen_cache else ()
+            self._motion = dict(inputs=0, paints=0, total_paint_ms=0., max_paint_ms=0.,
+                                max_input_to_paint_ms=0.)
+            self.viewport().update()
+        self._motion['inputs'] += 1
+        if self._pending_input is None:
+            self._pending_input = time.perf_counter()
         self._settle_timer.start()
 
     def _finish_motion(self):
+        self._pending_input = None
         self._moving_labels = None
         self._screen_cache = None
+        if self._motion:
+            record_event('lineage_tree_motion', **self._motion, zoom=self.transform().m11(),
+                         records=len(self._records), labels=self.labels_visible)
+            self._motion = None
         self.viewport().update()
 
-    def set_frame_records(self, cards, guides=()):
+    @timed_stage
+    def paintEvent(self, event):
+        motion = self._motion
+        if motion is None:
+            return super().paintEvent(event)
+        started = time.perf_counter()
+        super().paintEvent(event)
+        ended = time.perf_counter()
+        ms = (ended - started) * 1000
+        motion['paints'] += 1
+        motion['total_paint_ms'] += ms
+        motion['max_paint_ms'] = max(motion['max_paint_ms'], ms)
+        if self._pending_input is not None:
+            motion['max_input_to_paint_ms'] = max(
+                motion['max_input_to_paint_ms'], (ended - self._pending_input) * 1000)
+            self._pending_input = None
+
+    def drawBackground(self, painter, rect):
+        super().drawBackground(painter, rect)
+        if not self._frame_rings:
+            return
+        # During a gesture, keep the labelled time scale and all biological
+        # data. The final paint restores every minor ring. Skip circles which
+        # cannot intersect the exposed rectangle even when deeply zoomed in.
+        pad = 2 / max(self.transform().m11(), 1e-8)
+        near = math.hypot(max(0., rect.left(), -rect.right()), max(0., rect.top(), -rect.bottom())) - pad
+        far = math.hypot(max(-rect.left(), rect.right()), max(-rect.top(), rect.bottom())) + pad
+        painter.save()
+        painter.setBrush(QtCore.Qt.NoBrush)
+        center = QtCore.QPointF()
+        for radius, major, pen in self._frame_rings:
+            if near <= radius <= far and (major or self._motion is None):
+                painter.setPen(pen)
+                painter.drawEllipse(center, radius, radius)
+        painter.restore()
+
+    def set_frame_records(self, cards, guides=(), rings=()):
         self._records = dict(cards)
         self._scene_points = self._moving_labels = None
         self._settle_timer.stop()
+        self._motion = self._pending_input = None
+        self._caption_cache.clear()
+        self._frame_rings = tuple(rings)
         self._label_guides = tuple(guides)
         self._screen_cache = None
         self._hover_record = None
@@ -407,6 +466,27 @@ class TreeView(QtWidgets.QGraphicsView):
             active.append(self._hover_record)
         return active
 
+    def _update_highlights(self):
+        """Repaint only the old and new dots, captions and leader lines."""
+        if self._screen_cache is None:
+            self.viewport().update()
+            return
+        layout = self._screen_cache[1]
+        region = self._highlight_region(layout, self._active_records(layout))
+        self.viewport().update(region | layout.get('highlights', QtGui.QRegion()))
+        layout['highlights'] = region
+
+    def _highlight_region(self, layout, active):
+        region = QtGui.QRegion()
+        for key in active:
+            center = layout['points'][key]
+            area = QtCore.QRectF(center.x() - 6, center.y() - 6, 12, 12)
+            for label in layout['labels'] + self.screen_callouts(layout, active):
+                if label['key'] == key:
+                    area = area.united(label['rect'])
+            region |= QtGui.QRegion(area.adjusted(-2, -2, 2, 2).toAlignedRect())
+        return region
+
     def screen_callouts(self, layout=None, active=None):
         from .lineage_label_layout import place_screen_labels
         if not self.labels_visible:
@@ -415,14 +495,18 @@ class TreeView(QtWidgets.QGraphicsView):
         active = self._active_records(layout) if active is None else active
         if not active:
             return []
+        if layout.get('callout_keys') == tuple(active):
+            return layout['callouts']
         metrics = QtGui.QFontMetricsF(layout['font'])
         candidates = [dict(key=key, point=layout['points'][key], text=self._records[key].label,
                            width=metrics.horizontalAdvance(self._records[key].label) + 16,
                            height=max(25., metrics.height() + 8)) for key in active]
-        return place_screen_labels(candidates, layout['bounds'],
-                                   occupied=layout['guide_rects'] + [item['rect'] for item in layout['labels']])
+        layout['callout_keys'] = tuple(active)
+        layout['callouts'] = place_screen_labels(
+            candidates, layout['bounds'], occupied=layout['guide_rects'] + [item['rect'] for item in layout['labels']])
+        return layout['callouts']
 
-    def _paint_screen_label(self, painter, label, *, active=False):
+    def _paint_screen_label(self, painter, label, *, active=False, sprite=None):
         card = self._records[label['key']]
         rect, point = label['rect'], label['point']
         if not rect.contains(point):
@@ -432,6 +516,13 @@ class TreeView(QtWidgets.QGraphicsView):
             # biological relationships keep their solid family colors.
             painter.setPen(QtGui.QPen(QtGui.QColor('#8b9daa'), .8, QtCore.Qt.DotLine))
             painter.drawLine(point, end)
+        if sprite is not None:
+            painter.drawPixmap(rect.topLeft() - QtCore.QPointF(1, 1), sprite)
+            return
+        self._draw_caption(painter, rect, card, label['text'], active)
+
+    @staticmethod
+    def _draw_caption(painter, rect, card, text, active):
         pen = QtGui.QPen(QtGui.QColor('#ffffff') if active else card.color, 1.5 if active else 1.)
         if card.unconnected:
             pen.setStyle(QtCore.Qt.DashLine)
@@ -439,33 +530,53 @@ class TreeView(QtWidgets.QGraphicsView):
         painter.setBrush(QtGui.QColor(16, 29, 41, 242))
         painter.drawRoundedRect(rect, 4, 4)
         painter.setPen(QtGui.QColor('#f5f8fc'))
-        painter.drawText(rect, QtCore.Qt.AlignCenter, label['text'])
+        painter.drawText(rect, QtCore.Qt.AlignCenter, text)
+
+    def _render_record_labels(self, layout):
+        # Reuse small, fixed pixel captions across transforms. A Retina
+        # viewport bitmap costs ~15 MiB even when most of it is transparent.
+        groups = defaultdict(list)
+        for key, point in layout['points'].items():
+            groups[self._records[key].color.rgba()].append(point)
+        layout['dots'] = [(QtGui.QPen(QtGui.QColor.fromRgba(rgba), 3.6, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap),
+                           QtGui.QPolygonF(points)) for rgba, points in groups.items()]
+        ratio = self.viewport().devicePixelRatioF()
+        font = layout['font']
+        font_key = font.key()
+        captions = []
+        for label in layout['labels']:
+            card = self._records[label['key']]
+            key = (label['text'], card.color.rgba(), card.unconnected, font_key, ratio)
+            sprite = self._caption_cache.get(key)
+            if sprite is None:
+                rect = QtCore.QRectF(QtCore.QPointF(1, 1), label['rect'].size())
+                sprite = QtGui.QPixmap(math.ceil((rect.width()+2)*ratio), math.ceil((rect.height()+2)*ratio))
+                sprite.setDevicePixelRatio(ratio)
+                sprite.fill(QtCore.Qt.transparent)
+                p = QtGui.QPainter(sprite)
+                p.setFont(font)
+                p.setRenderHint(QtGui.QPainter.Antialiasing)
+                self._draw_caption(p, rect, card, label['text'], False)
+                p.end()
+                if len(self._caption_cache) >= 192:
+                    self._caption_cache.pop(next(iter(self._caption_cache)))
+                self._caption_cache[key] = sprite
+            captions.append((label, sprite))
+        layout['captions'] = captions
 
     def _paint_records(self, painter, layout):
+        if 'captions' not in layout:
+            self._render_record_labels(layout)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.setFont(layout['font'])
         painter.setPen(QtGui.QColor('#a8b9c8'))
         for text, rect in layout['guides']:
             painter.drawText(rect, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, text)
-        groups = defaultdict(list)
-        for key, point in layout['points'].items():
-            groups[self._records[key].color.rgba()].append(point)
-        for rgba, dots in groups.items():
-            painter.setPen(QtGui.QPen(QtGui.QColor.fromRgba(rgba), 3.6, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
-            painter.drawPoints(QtGui.QPolygonF(dots))
-        for label in layout['labels']:
-            self._paint_screen_label(painter, label)
-
-    def _render_record_labels(self, layout):
-        viewport = self.viewport()
-        ratio = viewport.devicePixelRatioF()
-        image = QtGui.QPixmap(math.ceil(viewport.width()*ratio), math.ceil(viewport.height()*ratio))
-        image.setDevicePixelRatio(ratio)
-        image.fill(QtCore.Qt.transparent)
-        painter = QtGui.QPainter(image)
-        self._paint_records(painter, layout)
-        painter.end()
-        return image
+        for pen, dots in layout['dots']:
+            painter.setPen(pen)
+            painter.drawPoints(dots)
+        for label, sprite in layout['captions']:
+            self._paint_screen_label(painter, label, sprite=sprite)
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
@@ -475,16 +586,15 @@ class TreeView(QtWidgets.QGraphicsView):
         painter.save()
         painter.resetTransform()
         painter.setClipRect(self.viewport().rect())
-        if self._settle_timer.isActive():
-            self._paint_records(painter, layout)
-        else:
-            if 'record_image' not in layout:
-                layout['record_image'] = self._render_record_labels(layout)
-            painter.drawPixmap(0, 0, layout['record_image'])
+        self._paint_records(painter, layout)
         active = self._active_records(layout)
         if not active:
             painter.restore()
             return
+        # A new transform may move an already selected record before the
+        # next hover event. Keep its updated location for invalidation.
+        if 'highlights' not in layout:
+            layout['highlights'] = self._highlight_region(layout, active)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.setFont(layout['font'])
         for label in layout['labels']:
@@ -503,7 +613,7 @@ class TreeView(QtWidgets.QGraphicsView):
         super().fitInView(*args)
         self.minimum_zoom = min(.05, self.transform().m11() * .25)
 
-    def zoom_at(self, factor, position):
+    def zoom_at(self, factor, position, *, gesture=False):
         current = self.transform().m11()
         if not math.isfinite(factor) or factor <= 0 or current <= 0:
             return
@@ -513,11 +623,12 @@ class TreeView(QtWidgets.QGraphicsView):
         self._hover_record = None
         QtWidgets.QToolTip.hideText()
         target = min(8., max(self.minimum_zoom, current * factor))
-        if .65 < factor < 1.5:
+        if gesture:
             self._begin_motion()
         else:
             self._settle_timer.stop()
             self._moving_labels = None
+            self._motion = self._pending_input = None
         before = self.mapToScene(position)
         self.scale(target / current, target / current)
         after = self.mapToScene(position)
@@ -530,12 +641,12 @@ class TreeView(QtWidgets.QGraphicsView):
         ticks = event.angleDelta().y()
         amount = pixels / 240. if pixels else ticks / 120. * math.log(1.15)
         if amount:
-            self.zoom_at(math.exp(max(-1., min(1., amount))), event.pos())
+            self.zoom_at(math.exp(max(-1., min(1., amount))), event.pos(), gesture=True)
         event.accept()
 
     def _native_zoom(self, event):
         if event.type() == QtCore.QEvent.NativeGesture and event.gestureType() == QtCore.Qt.ZoomNativeGesture:
-            self.zoom_at(math.exp(max(-1., min(1., event.value()))), event.pos())
+            self.zoom_at(math.exp(max(-1., min(1., event.value()))), event.pos(), gesture=True)
             event.accept()
             return True
         return False
@@ -556,9 +667,9 @@ class TreeView(QtWidgets.QGraphicsView):
                 QtWidgets.QToolTip.hideText()
             event.accept()
             return True
-        if event.type() == QtCore.QEvent.Leave:
+        if event.type() == QtCore.QEvent.Leave and self._hover_record is not None:
             self._hover_record = None
-            self.viewport().update()
+            self._update_highlights()
         return super().viewportEvent(event)
 
     def mousePressEvent(self, event):
@@ -567,7 +678,9 @@ class TreeView(QtWidgets.QGraphicsView):
             self._press_pos = self._drag_pos = event.pos()
             self._dragging = False
             self._pressed_record = self.record_at(event.pos()) if self._records else None
-            self._hover_record = None
+            if self._hover_record is not None:
+                self._hover_record = None
+                self._update_highlights()
             event.accept()
             return
         super().mousePressEvent(event)
@@ -589,8 +702,12 @@ class TreeView(QtWidgets.QGraphicsView):
             record = self.record_at(event.pos())
             if record != self._hover_record:
                 self._hover_record = record
-                self.viewport().update()
+                self._update_highlights()
             self.setCursor(QtCore.Qt.PointingHandCursor if record is not None else QtCore.Qt.OpenHandCursor)
+            # Dot and label picking already used the exact painted layout.
+            # Do not also ask the scene to test every path under the pointer.
+            event.accept()
+            return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -646,6 +763,8 @@ class LineageTreeWindow(QtWidgets.QDialog):
         super().__init__(owner, QtCore.Qt.Widget if embedded else QtCore.Qt.Window)
         self.owner = owner
         self._monitor_embedded = bool(embedded)
+        if not embedded:
+            self.setProperty('lineageReviewWindow', True)
         self.setWindowTitle('GT Lineage Tree')
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.resize(1280, 1000)
@@ -725,7 +844,9 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self._view_reset_timer.setSingleShot(True)
         self._view_reset_timer.timeout.connect(
             lambda: self.actual_size() if self.selected_record is not None else self.fit())
-        self._navigate_timer = QtCore.QTimer(self, singleShot=True, interval=90)
+        # Coalesce picks within a display frame without a perceptible debounce.
+        self._navigate_timer = QtCore.QTimer(self, singleShot=True, interval=12)
+        self._navigate_timer.setTimerType(QtCore.Qt.PreciseTimer)
         self._navigating = self._click_pending = False
         self._navigate_timer.timeout.connect(self._dispatch_click)
         self.view.record_clicked.connect(self._queue_click)
@@ -767,6 +888,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
         self._navigate_timer.stop()
 
     def _queue_click(self):
+        self._click_time = time.perf_counter()
         self._click_pending = True
         if not self._navigating:
             self._navigate_timer.start()
@@ -776,10 +898,16 @@ class LineageTreeWindow(QtWidgets.QDialog):
             return
         self._click_pending = False
         self._navigating = True
+        started = time.perf_counter()
+        queued = self._click_time
+        selected = self.selected_record
         try:
             self.activate_selected()
         finally:
             self._navigating = False
+            record_event('lineage_click_dispatch', record=str(selected),
+                         queue_ms=(started - queued) * 1000,
+                         callback_ms=(time.perf_counter() - started) * 1000)
             # Opening another viewer may pump Qt events before it returns.
             if self._click_pending:
                 self._navigate_timer.start()
@@ -808,7 +936,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
             self.view.centerOn(self.positions[key])
 
     def fit(self):
-        if not self.scene.items():
+        if not self.cards:
             return
         self.view.fitInView(self.scene.sceneRect(), QtCore.Qt.KeepAspectRatio)
         self.view.centerOn(self.scene.sceneRect().center())
@@ -869,6 +997,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
     def rebuild(self):
         self._rebuild()
 
+    @timed_stage
     def _rebuild(self, *, store_owner=True, preserve_view=False):
         from .initial_state_tool import _frame_number_from_path
         from .lineage_frame_graph import build_frame_graph
@@ -1057,13 +1186,13 @@ class LineageTreeWindow(QtWidgets.QDialog):
             guide.setZValue(-2)
             guide.setToolTip('Unverified continuation: inspect later TIFF frames and repair GT links. No records were generated.')
         self.label_rects = list(self.node_rects.values())
-        frame_labels = []
+        frame_labels, rings = [], []
         for frame, radius in self.frame_radii.items():
             pen = QtGui.QPen(QtGui.QColor(145, 175, 195, 48 if frame % 10 == 0 else 23), .6)
             pen.setCosmetic(True)
-            ring = self.scene.addEllipse(-radius, -radius, radius * 2, radius * 2, pen)
-            ring.setZValue(-3)
-            if frame in (first_frame, last_frame) or frame % 10 == 0:
+            major = frame in (first_frame, last_frame) or frame % 10 == 0
+            rings.append((radius, major, pen))
+            if major:
                 frame_labels.append((f'f{frame}', QtCore.QPointF(0, -radius)))
         self.relationship_items = []
         for edge in self.frame_graph['edges']:
@@ -1094,7 +1223,7 @@ class LineageTreeWindow(QtWidgets.QDialog):
             self.relationship_items.append(line)
         for card in self.cards.values():
             self.scene.addItem(card)
-        self.view.set_frame_records(self.cards, frame_labels)
+        self.view.set_frame_records(self.cards, frame_labels, rings)
         outer = self.frame_radii.get(last_frame, 180) + diagonal
         self.scene.setSceneRect(-outer, -outer, 2 * outer, 2 * outer)
         self.scene.blockSignals(False)
@@ -1208,10 +1337,17 @@ class LineageTreeWindow(QtWidgets.QDialog):
         if hasattr(self.owner, 'show_monitor_connection'):
             self.owner.show_monitor_connection(mother, successors)
             return
-        self.owner.open_synced_review(2)
-        review = self.owner._synced_review_window
+        review = getattr(self.owner, '_synced_review_window', None)
+        reuse = (review is not None and not review._closed and review.pane_count == 2
+                 and review.isVisible() and review._editor_matches())
+        if not reuse:
+            self.owner.open_synced_review(2)
+            review = self.owner._synced_review_window
         if review is not None:
             review.show_lineage_event(mother, successors)
+            if reuse:
+                review.raise_()
+                review.activateWindow()
             left = _frame_number_from_path(self.paths[mother[0]], mother[0])
             right = _frame_number_from_path(self.paths[successors[0][0]], successors[0][0])
             first, last = self.frame_ranges[key]

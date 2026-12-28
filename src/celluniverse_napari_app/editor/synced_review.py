@@ -1449,6 +1449,42 @@ class _ReviewSplitter(QtWidgets.QSplitter):
         return _SplitHandle(self.orientation(), self)
 
 
+class _PendingLineageInput(QtCore.QObject):
+    """Block input to a pending pane without restyling its whole editor."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.waiting = {}
+
+    def hold(self, editor, started):
+        if not self.waiting:
+            QtWidgets.QApplication.instance().installEventFilter(self)
+        self.waiting[editor] = started
+
+    def release(self, editor):
+        started = self.waiting.pop(editor, None)
+        if started is not None and not self.waiting:
+            QtWidgets.QApplication.instance().removeEventFilter(self)
+        return started
+
+    def clear(self):
+        for editor in tuple(self.waiting):
+            self.release(editor)
+
+    def eventFilter(self, watched, event):
+        # QAction and QShortcut receivers need not themselves be widgets.
+        if not isinstance(event, QtGui.QInputEvent) and event.type() not in (
+                QtCore.QEvent.Shortcut, QtCore.QEvent.InputMethod, QtCore.QEvent.ContextMenu,
+                QtCore.QEvent.DragEnter, QtCore.QEvent.DragMove, QtCore.QEvent.Drop):
+            return False
+        while watched is not None:
+            if watched in self.waiting:
+                event.accept()
+                return True
+            watched = watched.parent()
+        return False
+
+
 class SynchronizedReviewWindow(QtWidgets.QWidget):
     """Two or four adjacent frames with shared camera and explicit lineage links."""
 
@@ -1456,6 +1492,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if pane_count not in (2, 4):
             raise ValueError("Choose two or four synchronized panes.")
         super().__init__(parent, QtCore.Qt.Widget if embedded else QtCore.Qt.Window)
+        self.setProperty("lineageReviewWindow", True)
         from .initial_state_tool import InitialStateBuilder
 
         self.editor = editor
@@ -1468,6 +1505,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._index_paths(editor.volume_paths)
         self._generation = 0
         self._lineage_focus_generation = None
+        self._lineage_input = _PendingLineageInput(self)
         self._closed = False
         self._canvas_refresh = _ReviewCanvasRefresh(self)
         self._redraw_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("F5"), self)
@@ -2018,6 +2056,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             record_event("sync_foreground_window", window=type(watched).__name__,
                          review_active=watched is self.window(), fullscreen=self.window().isFullScreen(),
                          start=self.timeline.value())
+        if event.type() not in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
+            return False
         if (watched is getattr(self, "frame_input", None)
                 and event.type() == QtCore.QEvent.ShortcutOverride
                 and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape)):
@@ -2223,13 +2263,13 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if self._seek_timer.isActive():
             self.show_range(self.timeline.value())
 
+    @timed_stage
     def show_lineage_record(self, frame, index):
         cells = self.review_cells.get(frame, ())
         if frame not in self.sequence_indices or not 0 <= index < len(cells):
             raise ValueError('The selected record is not available in synchronized views.')
         self._playback_timer.stop()
         self.play_button.set_playback_state('play')
-        self.annotation_mode.setChecked(True)
         start = min(self.sequence_indices.index(frame), max(0, len(self.sequence_indices) - self.pane_count))
         self._show_lineage_range(start, self.sequence_indices[start:start + self.pane_count])
         if not any(p.frame_index == frame for p in self.panes):
@@ -2254,7 +2294,6 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             raise ValueError("Daughters must share one frame for two-view navigation.")
         self._playback_timer.stop()
         self.play_button.set_playback_state("play")
-        self.annotation_mode.setChecked(True)
         self._show_lineage_range(self.sequence_indices.index(frames[0]), frames)
         if [pane.frame_index for pane in self.panes] != frames:
             raise ValueError("Finish pending edits before navigating to this division.")
@@ -2278,10 +2317,17 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                         for pane, frame in zip(self.panes, frames))):
             self.clear_selection(refresh=False)
         else:
-            self.show_range(start, frame_indices=frames, defer_cached=self.isVisible())
+            generation = self._generation
+            self.show_range(start, frame_indices=frames, defer_cached=self.isVisible(), lineage_jump=True)
+            if generation == self._generation:
+                raise ValueError("Finish pending edits before navigating to this record.")
+        # The picks were cleared once by the range change. Avoid repainting
+        # the old selection on both panes as a side effect of the mode toggle.
+        with QtCore.QSignalBlocker(self.annotation_mode):
+            self.annotation_mode.setChecked(True)
 
     def show_range(self, start: int, *, frame_indices=None, prepared=None, finished=None,
-                   defer_cached=False) -> None:
+                   defer_cached=False, lineage_jump=False) -> None:
         if self._closed or not self._editor_matches():
             if finished:
                 finished("The dataset changed before the new TIFFs could be displayed.")
@@ -2318,6 +2364,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.frame_input.set_current_index(start)
         self._generation += 1
         generation = self._generation
+        self._lineage_input.clear()
+        jump_started = time.monotonic() if lineage_jump else None
         for job in self._jobs:
             job.cancel()
         self._jobs.clear()
@@ -2339,8 +2387,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 cached = existing.get(index)
                 if cached is None:
                     cached = self.store.peek(index)
+                ready = cached is not None and finished is None and not defer_cached
+                if lineage_jump and not ready and isinstance(pane, EditorReviewPane):
+                    # Only block the editor still waiting for its image. The
+                    # timeline and other panes can take another request now.
+                    self._lineage_input.hold(pane.editor, jump_started)
+                    ready = True
                 pane.prepare_frame(index, f"Frame {self._frame_numbers_by_index[index]} · Loading…",
-                                   ready=cached is not None and finished is None and not defer_cached)
+                                   ready=ready)
                 self.camera_sync.restore(pane.viewer, camera)
                 if cached is not None:
                     if finished or defer_cached:
@@ -2433,6 +2487,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         if pane is None:
             return False
         if error:
+            if self._lineage_input.release(getattr(pane, "editor", None)) is not None:
+                pane.editor.setEnabled(False)
             pane.set_loading(False)
             pane.label.setText(f"Frame {self._frame_numbers_by_index[index]} · Could not load TIFF")
             self.status.setText(f"Frame {self._frame_numbers_by_index[index]} · TIFF load failed")
@@ -2464,6 +2520,8 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 for other in self.panes:
                     self.camera_sync.restore(other.viewer, state)
         except Exception as exc:
+            if self._lineage_input.release(getattr(pane, "editor", None)) is not None:
+                pane.editor.setEnabled(False)
             pane.label.setText(f"Frame {self._frame_numbers_by_index[index]} · Display error")
             self.status.setText(f"Frame {self._frame_numbers_by_index[index]} · Display failed")
             self.status.setToolTip(f"{self.paths[index].name}: {exc}")
@@ -2471,6 +2529,16 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             if callable(log_error):
                 log_error("synced_review_display", traceback.format_exc())
             return False
+        started = self._lineage_input.release(getattr(pane, "editor", None))
+        if started is not None:
+            frame_number = self._frame_numbers_by_index[index]
+            record_event("lineage_pane_ready", generation=generation,
+                         frame=frame_number,
+                         elapsed_ms=(time.monotonic() - started) * 1000,
+                         scope="range request to TIFF and annotation layer publication, before GPU draw")
+            # Correlate the next canvas draw and frame swap with publication.
+            # The diagnostic timer merges bursts without forcing a new draw.
+            pane.editor._queue_render_diagnostics(f"lineage-jump-{generation}-frame-{frame_number}")
         if first_image and self.isVisible():
             self._canvas_refresh.request()
         return True
@@ -2952,7 +3020,14 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             if not self.prepare_for_close():
                 event.ignore()
                 return
+            # Once the review is gone, the editor can no longer check if the
+            # user has moved away from the tree's original target.
+            target = getattr(self.editor, "_lineage_return_target", None)
+            if (target is not None and getattr(self.editor, "_synced_review_window", None) is self
+                    and self.selected_objects() != [target[1:3]]):
+                self.editor._lineage_return_target = None
             self._closed = True
+            self._lineage_input.clear()
             self._canvas_refresh.cancel()
             self.link_guide.hide()
             if hasattr(self, "_diagnostic_timer"):

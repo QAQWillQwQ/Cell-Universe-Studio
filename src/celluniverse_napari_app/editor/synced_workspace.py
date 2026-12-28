@@ -151,6 +151,15 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
         return False
 
     def eventFilter(self, watched, event):
+        # Each pane is an application event filter. Layout, repaint and style
+        # events need no lookup through every other pane's widget hierarchy.
+        if event.type() in (QtCore.QEvent.Paint, QtCore.QEvent.UpdateRequest,
+                            QtCore.QEvent.LayoutRequest, QtCore.QEvent.Timer,
+                            QtCore.QEvent.MetaCall, QtCore.QEvent.UpdateLater,
+                            QtCore.QEvent.EnabledChange, QtCore.QEvent.StyleChange,
+                            QtCore.QEvent.PaletteChange, QtCore.QEvent.FontChange,
+                            QtCore.QEvent.DynamicPropertyChange):
+            return False
         if not getattr(self, "_editor_event_filters_active", False):
             return False
         if not self._belongs_to_initializer(watched):
