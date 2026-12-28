@@ -6302,7 +6302,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.lineage_tree_button.setToolTip("Open GT lineage tree")
         self.lineage_tree_button.setAccessibleName("Open GT lineage tree")
         self.lineage_tree_button.setProperty("toolAccent", "#40D9D0")
-        self.lineage_tree_button.clicked.connect(self.open_lineage_tree)
+        self.lineage_tree_button.clicked.connect(self.open_lineage_tree_from_button)
         self.workspace_new_viewer_button = NewViewerToolButton(self.viewer_host)
         self.workspace_new_viewer_button.setObjectName("WorkspaceNewViewerButton")
         self.workspace_new_viewer_button.setFixedSize(30, 30)
@@ -9553,6 +9553,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if self.napari_viewer is not None:
             self.napari_viewer.camera.center = tuple(np.asarray((cell.z, cell.y, cell.x)) * self._layer_scale())
 
+    @QtCore.pyqtSlot()
+    def open_lineage_tree_from_button(self):
+        # Consume clicked(bool) at the Qt boundary. The timed method forwards
+        # all arguments, and Monitor can replace it after creating the toolbar.
+        try:
+            self.open_lineage_tree()
+        except Exception as exc:
+            # The global exception reporter suppresses identical failures.
+            # Give feedback for each explicit retry without disabling the icon.
+            record_exception("open_lineage_tree", traceback.format_exc())
+            QtWidgets.QMessageBox.warning(self, "Cannot open lineage tree",
+                                          f"{exc}\n\nClick the lineage tree button to retry.")
+
     @timed_stage
     def open_lineage_tree(self):
         owner = getattr(self, "_review_session_owner", self)
@@ -9565,10 +9578,19 @@ class InitialStateBuilder(QtWidgets.QWidget):
             from .lineage_tree import LineageTreeWindow
             window = LineageTreeWindow(self)
             self._lineage_tree_window = window
-            window.destroyed.connect(lambda: setattr(self, "_lineage_tree_window", None))
+
+            def forget_window():
+                # Qt may delete the old dialog after the user reopens it.
+                if self._lineage_tree_window is window:
+                    self._lineage_tree_window = None
+
+            window.finished.connect(forget_window)
+            window.destroyed.connect(forget_window)
         else:
             self._store_sequence_editable_cells()
             window.refresh_from_model()
+        if window.isMinimized():
+            window.setWindowState(window.windowState() & ~QtCore.Qt.WindowMinimized)
         window.show()
         window.raise_()
         window.activateWindow()

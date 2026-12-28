@@ -32,6 +32,51 @@ class ReviewDraftTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_tree_buttons_retry_after_failures_and_reopen_before_deferred_deletion(self):
+        from PyQt5 import QtCore, QtTest, QtWidgets
+        from celluniverse_napari_app.editor import initial_state_tool
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        owner = QtWidgets.QWidget()
+        owner._initializer_windows = set()
+        with patch.object(QtCore.QThreadPool, "globalInstance"):
+            review = AlgorithmReviewWindow(owner, self.request)
+        editor = review.builder
+        editor._close_approved = True
+        review.tree_button.setEnabled(True)
+        try:
+            with patch("sys.excepthook") as uncaught, \
+                    patch.object(initial_state_tool, "record_exception") as logged, \
+                    patch.object(QtWidgets.QMessageBox, "warning") as warning:
+                # A direct open_lineage_tree() call would miss Qt's checked argument.
+                with patch.object(editor, "open_lineage_tree", side_effect=ValueError("busy")) as open_tree:
+                    for button in (editor.lineage_tree_button, review.tree_button):
+                        QtTest.QTest.mouseClick(button, QtCore.Qt.LeftButton)
+                        open_tree.assert_called_with()
+                self.assertEqual(warning.call_count, 2)
+                self.assertEqual(logged.call_count, 2)
+                editor.lineage_tree_button.click()
+                tree = editor._lineage_tree_window
+                self.assertTrue(tree.isVisible())
+                review.tree_button.click()
+                self.assertIs(editor._lineage_tree_window, tree)
+                tree.showMinimized()
+                editor.lineage_tree_button.click()
+                self.assertFalse(tree.isMinimized())
+                tree.close()
+                review.tree_button.click()
+                replacement = editor._lineage_tree_window
+                self.assertIsNot(replacement, tree)
+                app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+                self.assertIs(editor._lineage_tree_window, replacement)
+                self.assertTrue(replacement.isVisible())
+                self.assertEqual(warning.call_count, 2)
+                uncaught.assert_not_called()
+        finally:
+            review.close()
+            owner.deleteLater()
+            app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
     def test_copy_keeps_algorithm_source_immutable_and_revision_separate(self):
         first = prepare_review_draft(self.request)
         second = prepare_review_draft(self.request)

@@ -378,6 +378,30 @@ def _check_monitor_navigation(directory: Path) -> None:
         raise RuntimeError("Monitor navigation callback failed: " + "; ".join(callback_errors))
 
 
+def _check_lineage_tree_button(editor) -> None:
+    """Exercise clicked(bool) in the packaged editor, including a second click."""
+    from unittest.mock import patch
+    from PyQt5 import QtWidgets
+    from celluniverse_napari_app.editor.initial_state_tool import ManualCell
+
+    errors = []
+    def callback_failed(kind, error, tb):
+        errors.append(f"{kind.__name__}: {error}")
+
+    editor.volume_paths = [Path("t001.tif")]
+    editor._sequence_editable_cells_by_index[0] = [ManualCell("founder", 1, "mature", 4, 4, 2)]
+    with patch.object(sys, "excepthook", callback_failed), \
+            patch.object(QtWidgets.QMessageBox, "warning", side_effect=lambda _, title, text: errors.append(text)):
+        editor.lineage_tree_button.click()
+        tree = getattr(editor, "_lineage_tree_window", None)
+        if tree is None or not tree.isVisible() or len(tree.cards) != 1 or tree.view.grab().isNull():
+            raise RuntimeError("Lineage tree button failed to show its record: " + "; ".join(errors))
+        editor.lineage_tree_button.click()
+        if errors or editor._lineage_tree_window is not tree or not tree.isVisible():
+            raise RuntimeError("Lineage tree button failed to reuse the window: " + "; ".join(errors))
+        tree.close()
+
+
 def _gui_self_test(output_parent: Path) -> dict:
     """Finite, synthetic Qt and napari check; no user data or editor is opened.
 
@@ -614,6 +638,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 if lineage_page.grab().isNull() or lineage_page.editor._workspace_id != "packaged_probe_lineage_creator":
                     raise RuntimeError("Independent Lineage Creator page could not paint or isolate its workspace")
                 lineage_page.editor._close_approved = True
+                _check_lineage_tree_button(lineage_page.editor)
                 lineage_page.editor.close()
             finally:
                 if recovery_before is None:
@@ -647,6 +672,7 @@ def _gui_self_test(output_parent: Path) -> dict:
                 "startup_artwork": "Legacy startup artwork painted. On macOS the handwriting and scan paths and floating glass entry points are checked.",
                 "automatic_lineage": "Synthetic candidate preserved inputs, founder identity and labels; controls painted",
                 "monitor_navigation": "Opened from navigation, added and closed a tab, returned to the first Monitor",
+                "lineage_tree_button": "Clicked toolbar icon, painted a synthetic record and reused the same tree",
                 "lineage_creator": "Independent page imported and painted; recovery workspace isolated",
                 "napari_viewer_mode": "model only; Qt backend has no OpenGL widget" if model_only else "hidden native Qt canvas",
                 "csv_labels": "Unicode codec and QSaveFile roundtrip passed",

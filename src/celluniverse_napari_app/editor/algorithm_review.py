@@ -136,7 +136,7 @@ class AlgorithmReviewWindow(QtWidgets.QMainWindow):
         self.tree_button = QtWidgets.QPushButton("Open lineage tree")
         self.save_button = QtWidgets.QPushButton("Save correction for Monitor")
         self.frame_button.clicked.connect(self._go_to_frame)
-        self.tree_button.clicked.connect(self.builder.open_lineage_tree)
+        self.tree_button.clicked.connect(self.builder.open_lineage_tree_from_button)
         self.save_button.clicked.connect(self.save_correction)
         for button in (self.frame_button, self.tree_button, self.save_button):
             button.setEnabled(False)
