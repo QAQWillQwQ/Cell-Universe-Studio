@@ -427,6 +427,22 @@ class SyncedReviewTests(unittest.TestCase):
             window.link_selected()
             self.assertEqual(editor.calls[-1], ('link', (0, (0,), 1, [0])))
 
+    def test_abnormal_source_accepts_unlabelled_results_in_either_order(self):
+        for count, reverse in ((2, False), (4, True)):
+            window, editor = self.window(count=count)
+            window.review_cells[0][0].cell_labels = ('Abnormal Spheroid',)
+            picks = [(0, 0), (1, 0)]
+            for pick in (picks[::-1] if reverse else picks):
+                window.select_cell(*pick)
+            self.assertTrue(window.link_button.isEnabled())
+            for index in (1, 2):
+                window.select_cell(1, index)
+            self.assertTrue(window.link_button.isEnabled())
+            self.assertFalse(any(c.cell_labels for c in window.review_cells[1]))
+            self.assertEqual(editor.calls, [])
+            window.link_selected()
+            self.assertEqual(editor.calls, [('link', (0, (0,), 1, [0, 1, 2]))])
+
     def test_abnormal_sources_can_be_picked_after_the_result(self):
         window, editor = self.window()
         for frame, index in ((0, 0), (0, 1), (0, 2), (1, 0)):

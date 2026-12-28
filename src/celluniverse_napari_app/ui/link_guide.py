@@ -125,7 +125,15 @@ class LinkGuide(QtWidgets.QWidget):
         picks = self.review.selected_objects()
         selected = [self.review.review_cells[f][i] for f, i in picks
                     if 0 <= i < len(self.review.review_cells.get(f, []))]
-        abnormal = explicitly_abnormal(selected[0]) if selected else None
+        # The earlier frame decides the link type, even for target-first picks.
+        required_label = None
+        if selected:
+            order = self.review.sequence_indices
+            if order.index(picks[0][0]) < order.index(pane.frame_index):
+                if not all(map(explicitly_abnormal, selected)):
+                    required_label = False
+            elif any(map(explicitly_abnormal, selected)):
+                required_label = True
         result = []
         viewport = QtCore.QRectF(canvas.rect()).translated(QtCore.QPointF(origin))
         chrome = (self.review.toolbar_widget, self.review.navigation_widget)
@@ -140,7 +148,7 @@ class LinkGuide(QtWidgets.QWidget):
             for (x, y, _, w), index in zip(mapped, indices):
                 if index is None or not 0 <= index < len(pane.cells) or w <= 1e-8:
                     continue
-                if abnormal is not None and explicitly_abnormal(pane.cells[index]) != abnormal:
+                if required_label is not None and explicitly_abnormal(pane.cells[index]) != required_label:
                     continue
                 x, y = x / w, y / w
                 if not (0 <= x < canvas.width() and 0 <= y < canvas.height()):

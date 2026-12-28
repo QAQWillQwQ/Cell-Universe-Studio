@@ -22,6 +22,28 @@ from celluniverse_napari_app.tracking.manual_lineage import initialize_roots
 
 
 class SyncedLineageSaveTests(unittest.TestCase):
+    def test_link_inherits_abnormal_label_and_undo_restores_both_observations(self):
+        e = self.editor
+        e.load_gallery_result_cells_csv(self.write("inherit.csv", [
+            self.row(1, cellLabels='["Abnormal Spheroid"]'),
+            self.row(2, cellLabels='["Diffuse Chromatin"]'), self.row(2, 2), self.row(3)]))
+        e.synced_review_link(0, (0,), 1, [0])
+        grouped = e._sequence_editable_cells_by_index
+        source_id = grouped[0][0].abnormal_observation_id
+        self.assertTrue(source_id)
+        target = self.root / "linked.csv"
+        e.export_merged_lineage_csv(target, adopt=False)
+        rows = result_cells_from_csv_for_sequence(target, e.volume_paths, e.z_display_scale())
+        self.assertEqual([i for i, _ in rows], [0, 1, 1, 2])
+        self.assertEqual(rows[1][1].cell_labels, ("Diffuse Chromatin", "Abnormal Spheroid"))
+        self.assertEqual(rows[1][1].abnormal_sources, (source_id,))
+        self.assertFalse(rows[2][1].cell_labels or rows[3][1].cell_labels)
+        e.undo_synced_review_link()
+        grouped = e._sequence_editable_cells_by_index
+        self.assertFalse(grouped[0][0].abnormal_observation_id)
+        self.assertFalse(grouped[1][0].abnormal_sources)
+        self.assertEqual(grouped[1][0].cell_labels, ("Diffuse Chromatin",))
+
     def test_auto_frame_extends_gt_links_saves_and_renames_repeatedly(self):
         self.editor.volume_source_path = self.root / "pos1"
         source = self.write("🎞️f1~2✅pos1_Lineage.csv", [self.row(1), self.row(2)])

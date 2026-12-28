@@ -227,7 +227,8 @@ class SyncedSelectionOrderTests(unittest.TestCase):
             window.clear_selection()
             window.select_cell(left.frame_index, 1)
             guide.refresh()
-            self.assertEqual([ring.center() - origin for ring in guide.targets], [QtCore.QPointF(168, 184)])
+            self.assertEqual([ring.center() - origin for ring in guide.targets],
+                             [QtCore.QPointF(x, 184) for x in (96, 168, 240)])
 
     def test_every_division_pick_order_keeps_all_highlights_until_explicit_link(self):
         window = self.window

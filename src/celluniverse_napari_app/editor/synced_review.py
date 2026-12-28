@@ -1539,7 +1539,7 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self.move_mode.toggled.connect(self._set_center_drag)
         self.link_button = ReviewGlassButton("Link", "link", accent="#80eadb")
         self.link_button.setProperty("starLink", True)
-        self.link_button.setToolTip("Link selected cells (L). For labelled abnormal spheroids, link each selected source to each selected result in the next frame.")
+        self.link_button.setToolTip("Link selected cells (L). If all earlier sources are labelled Abnormal Spheroid, each selected result in the next frame inherits that label and links to every selected source.")
         self.link_button.clicked.connect(self.link_selected)
         self.link_button.setEnabled(False)
         toolbar.addWidget(self.link_button)
@@ -2585,8 +2585,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             return
         item = (frame, index)
         picks = self.selected_objects() + [item]
-        abnormal = all(0 <= i < len(self.review_cells.get(f, [])) and explicitly_abnormal(self.review_cells[f][i])
-                       for f, i in picks)
+        first = next((f for f in self.sequence_indices if any(p[0] == f for p in picks)), None)
+        abnormal = first is not None and all(
+            0 <= i < len(self.review_cells.get(f, [])) and explicitly_abnormal(self.review_cells[f][i])
+            for f, i in picks if f == first)
         after, reason = _lineage_pick_state(self.mother, self.children, item,
                                            self.sequence_indices, remove=remove, abnormal=abnormal)
         rejected = {
@@ -2653,10 +2655,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         first, second = sorted(by_frame, key=self.sequence_indices.index)
         if self.sequence_indices.index(second) != self.sequence_indices.index(first) + 1:
             return None
-        labelled = [explicitly_abnormal(self.review_cells[f][i]) for f, i in selected]
-        if all(labelled):
+        if all(explicitly_abnormal(self.review_cells[first][i]) for i in by_frame[first]):
             return first, tuple(by_frame[first]), second, by_frame[second]
-        if any(labelled) or len(by_frame[first]) != 1 or len(by_frame[second]) > 2:
+        if (len(by_frame[first]) != 1 or len(by_frame[second]) > 2
+                or any(explicitly_abnormal(self.review_cells[second][i]) for i in by_frame[second])):
             return None
         return first, by_frame[first][0], second, by_frame[second]
 

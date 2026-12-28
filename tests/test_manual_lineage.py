@@ -27,11 +27,31 @@ class Cell:
 
 
 class ManualLineageTests(unittest.TestCase):
-    def test_abnormal_links_require_explicit_labels_on_all_picks(self):
+    def test_abnormal_links_require_explicit_labels_on_all_sources(self):
         labelled = Cell("light", cell_labels=("Abnormal Spheroid",))
         cells = {0: [labelled, Cell("ordinary")], 1: [Cell("result", cell_labels=labelled.cell_labels)]}
         self.assertUnchangedOnError(cells, 0, (0, 1), 1, [0])
         self.assertUnchangedOnError(cells, 0, 1, 1, [0])
+        self.assertUnchangedOnError(cells, 0, 0, 1, [0, 3])
+
+    def test_abnormal_label_follows_only_selected_results_and_keeps_other_labels(self):
+        from celluniverse_napari_app.tracking.manual_lineage import replace_link_cells
+        label = "Abnormal Spheroid"
+        cells = {19: [Cell("light", frame=20, cell_labels=(label, "source note"))],
+                 20: [Cell("a", frame=21, cell_labels=("custom",)), Cell("b", frame=21),
+                      Cell("c", frame=21, cell_labels=(label,))],
+                 21: [Cell("a", frame=22)]}
+        original = copy.deepcopy(cells)
+        result = replace_link_cells(cells, 19, (0,), 20, [2, 0])
+        self.assertEqual(result.changed_cells, ((19, 0), (20, 0), (20, 2)))
+        self.assertEqual(cells[20][0].cell_labels, ("custom", label))
+        self.assertEqual(cells[20][2].cell_labels, (label,))
+        for index in (0, 2):
+            self.assertEqual(cells[20][index].abnormal_sources, (cells[19][0].abnormal_observation_id,))
+        self.assertEqual(cells[20][1], original[20][1])
+        self.assertEqual(cells[21], original[21])
+        self.assertFalse(link_cells(cells, 19, 0, 20, [0, 2]).changed)
+        validate_lineage(cells)
 
     def test_abnormal_history_can_return_to_parent_without_rewriting_records(self):
         cells = {8: [Cell("A")],

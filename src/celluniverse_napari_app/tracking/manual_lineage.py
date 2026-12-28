@@ -17,6 +17,8 @@ import re
 import uuid
 from typing import TYPE_CHECKING
 
+from ..annotations.annotation_metadata import apply_cell_label
+
 if TYPE_CHECKING:
     from ..editor.initial_state_tool import ManualCell
 
@@ -36,7 +38,7 @@ class LineageConflictError(ValueError):
 
 _FIELDS = (
     "name", "source_node_id", "source_parent_id", "lineage_root_id",
-    "lineage_color_rgb", "manual_lineage_linked", "abnormal_observation_id", "abnormal_sources",
+    "lineage_color_rgb", "manual_lineage_linked", "abnormal_observation_id", "abnormal_sources", "cell_labels",
 )
 _DETECTION_NAME = re.compile(r"(?:.*_cell_\d+|[MPC]\d{3,})", re.IGNORECASE)
 
@@ -100,24 +102,23 @@ def parse_abnormal_sources(value):
 
 
 def _link_abnormal(cells_by_frame, before, sources, after, targets):
-    # IDs belong to individual observations, including when a track name repeats.
-    # Validate all selections before touching either frame.
-    changed = []
+    # Prepare the two frames together. Only the picked observations inherit
+    # the label, even when their track IDs also appear in later frames.
+    proposed = {frame: list(cells_by_frame[frame]) for frame in (before, after)}
     observations = []
     for index in sources:
-        cell = cells_by_frame[before][index]
+        cell = proposed[before][index] = copy.copy(cells_by_frame[before][index])
         if not getattr(cell, "abnormal_observation_id", ""):
             cell.abnormal_observation_id = uuid.uuid4().hex
-            changed.append((before, index))
         observations.append(cell.abnormal_observation_id)
     for index in targets:
-        cell = cells_by_frame[after][index]
+        cell = proposed[after][index] = copy.copy(cells_by_frame[after][index])
+        if not explicitly_abnormal(cell):
+            apply_cell_label([cell], "Abnormal Spheroid")
         incoming = getattr(cell, "abnormal_sources", ())
-        combined = tuple(dict.fromkeys((*incoming, *observations)))
-        if combined != incoming:
-            cell.abnormal_sources = combined
-            changed.append((after, index))
-    return LineageEditResult(bool(changed), tuple(changed),
+        cell.abnormal_sources = tuple(dict.fromkeys((*incoming, *observations)))
+    changed = _commit(cells_by_frame, proposed)
+    return LineageEditResult(bool(changed), changed,
                              message=f"Abnormal spheroids: {len(sources)} sources → {len(targets)} results.")
 
 
@@ -490,12 +491,11 @@ def link_cells(
             raise ValueError("Select distinct observations in both frames.")
         if any(not 0 <= index < len(cells_by_frame[frame]) for index in selected):
             raise ValueError("A selected observation no longer exists.")
-    endpoints = [cells_by_frame[mother_frame][i] for i in sources] + [cells_by_frame[child_frame][i] for i in indices]
-    abnormal = [explicitly_abnormal(cell) for cell in endpoints]
+    abnormal = [explicitly_abnormal(cells_by_frame[mother_frame][i]) for i in sources]
     if all(abnormal):
         return _link_abnormal(cells_by_frame, mother_frame, sorted(sources), child_frame, indices)
-    if any(abnormal):
-        raise ValueError("Abnormal spheroids can only link to other labelled abnormal spheroids.")
+    if any(abnormal) or any(explicitly_abnormal(cells_by_frame[child_frame][i]) for i in indices):
+        raise ValueError("An abnormal link requires every source in the earlier frame to be labelled Abnormal Spheroid.")
     if len(sources) != 1 or len(indices) not in (1, 2):
         raise ValueError("Select one mother and one or two different daughter cells.")
     mother_index = sources[0]

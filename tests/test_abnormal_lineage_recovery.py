@@ -98,31 +98,58 @@ class AbnormalRecoveryTests(unittest.TestCase):
         self.editor.set_sequence_index(2)
         return source
 
-    def test_midtrack_merge_is_atomic_unless_explicitly_abnormal(self):
-        self.prepare_split()
+    def test_deleting_one_sister_preserves_later_tracks_and_undo(self):
+        source = self.prepare_split()
+        original = source.read_bytes()
         e = self.editor
-        before = copy.deepcopy(e._sequence_editable_cells_by_index)
-        deleted = set(e._gallery_deleted_source_rows)
-        undo_count = len(e._lineage_repair_undo_stack)
-        with patch.object(QtWidgets.QMessageBox, 'warning') as warning:
-            e._merge_over_split_lineage(e.cells[0], e.cells[1])
-        warning.assert_called_once()
-        self.assertEqual(e._sequence_editable_cells_by_index, before)
-        self.assertEqual(e._gallery_deleted_source_rows, deleted)
-        self.assertEqual(len(e._lineage_repair_undo_stack), undo_count)
         e.cells[1].cell_labels = ('Abnormal Spheroid',)
-        e._merge_over_split_lineage(e.cells[0], e.cells[1])
-        self.assertEqual([c.name for c in e.cells], ['A'])
-        validate_lineage(e._sequence_editable_cells_by_index)
+        before = copy.deepcopy(e._sequence_editable_cells_by_index)
+        removed = e.cells[0].source_csv_row
+        self.assertFalse(hasattr(e, '_merge_over_split_lineage'))
+        e._select_existing_cell(0)
+        with patch.object(QtWidgets.QMessageBox, 'exec_') as prompt:
+            e.delete_selected()
+        prompt.assert_not_called()
+        self.assertEqual(e._gallery_deleted_source_rows, {removed})
+        self.assertEqual([c.name for c in e.cells], ['A1'])
+        self.assertEqual(e.cells[0].source_parent_id, 'A')
+        self.assertEqual(e._sequence_editable_cells_by_index[3], before[3])
+        target = self.root / 'frame-only.csv'
+        e.export_merged_lineage_csv(target, adopt=False)
+        loaded = result_cells_from_csv_for_sequence(target, e.volume_paths, e.z_display_scale())
+        self.assertEqual([(frame, cell.name, cell.source_parent_id) for frame, cell in loaded],
+                         [(frame, c.name, c.source_parent_id) for frame, cells in before.items()
+                          for c in cells if c.source_csv_row != removed])
+        self.assertEqual(source.read_bytes(), original)
         e.undo_last_lineage_repair()
         self.assertEqual([c.name for c in e.cells], ['A0', 'A1'])
+        self.assertFalse(e._gallery_deleted_source_rows)
+
+    def test_branch_deletion_requires_explicit_choice(self):
+        self.prepare_split()
+        e = self.editor
+        e.set_sequence_index(0)
+        e._select_existing_cell(0)
+        before = copy.deepcopy(e._sequence_editable_cells_by_index)
+
+        def cancel(dialog):
+            self.assertEqual(dialog.standardButton(dialog.defaultButton()), QtWidgets.QMessageBox.Cancel)
+            self.assertIs(dialog.escapeButton(), dialog.defaultButton())
+            return 0
+
+        with patch.object(QtWidgets.QMessageBox, 'exec_', cancel), \
+             patch.object(QtWidgets.QMessageBox, 'clickedButton', lambda dialog: dialog.defaultButton()):
+            e.delete_selected()
+        self.assertEqual(e._sequence_editable_cells_by_index, before)
+        self.assertFalse(e._gallery_deleted_source_rows)
 
     def test_recovery_prompt_and_export_preserve_abnormal_identity_and_geometry(self):
         self.prepare_split()
         e = self.editor
         e.cells[1].cell_labels = ('Abnormal Spheroid',)
         e.cells[1].x = 12.25
-        e._merge_over_split_lineage(e.cells[0], e.cells[1])
+        e._lineage_repair_messages.append('Merged wrong split back to A. Removed 1 branch cells and reconnected 1 cells.')
+        e._mark_initializer_dirty()
         payload = e._initializer_recovery_payload()
         e._initializer_recovery_path().parent.mkdir(parents=True, exist_ok=True)
         e._initializer_recovery_path().write_text(json.dumps(payload))
@@ -145,7 +172,9 @@ class AbnormalRecoveryTests(unittest.TestCase):
                   for i, c in loaded}
         self.assertEqual(actual, expected)
         validate_lineage({i: [c for f, c in loaded if f == i] for i, _ in loaded})
-        self.assertEqual(actual[(2, 'A')][1], 12.25)
+        self.assertEqual(actual[(2, 'A1')][1], 12.25)
+        e._refresh_lineage_repair_ui()
+        self.assertNotIn('wrong split', e.lineage_repair_status.text())
 
 
 if __name__ == '__main__':

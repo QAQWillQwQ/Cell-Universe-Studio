@@ -1,0 +1,13 @@
+{
+  "feature": "Merge wrong split",
+  "status": "Disabled on 2026-12-27",
+  "original_commit": "dad88d9115f8b75f0ee13947eed5ead1877c33b5",
+  "reason": "The former action removed the selected branch and its descendants in later frames and reassigned the surviving branch. Deleting a sister now affects only the selected frame.",
+  "contents": "The reverse patch contains the removed implementation, its dialog and tests. It was applied to isolated copies and checked against the original files byte for byte.",
+  "inspection": "Inspect restore.patch inside source.zip in a separate checkout. Restoring it would reenable cascading deletion.",
+  "files": [
+    "src/celluniverse_napari_app/editor/initial_state_tool.py",
+    "tests/test_abnormal_lineage_recovery.py"
+  ],
+  "restore_patch_sha256": "e3c29e0c96142b2110fd147dfe7ae97ff152ce7a0b783b913139cbf5afa25f41"
+}

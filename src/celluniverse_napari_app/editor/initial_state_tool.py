@@ -16158,89 +16158,6 @@ class InitialStateBuilder(QtWidgets.QWidget):
                 return True
         return False
 
-    def _merge_over_split_lineage(self, removed: ManualCell, kept: ManualCell) -> None:
-        removed_id = removed.source_node_id or removed.name
-        kept_id = kept.source_node_id or kept.name
-        parent_id = removed.source_parent_id
-        if not parent_id:
-            raise ValueError("The selected cell has no parent node to merge into.")
-        parent_by_node = self._gallery_parent_by_node()
-        parent_parent_id = ""
-        for frame_index in sorted(self._sequence_editable_cells_by_index, reverse=True):
-            if frame_index >= self.current_volume_index:
-                continue
-            previous = next(
-                (
-                    cell
-                    for cell in self._sequence_editable_cells_by_index[frame_index]
-                    if (cell.source_node_id or cell.name) == parent_id
-                ),
-                None,
-            )
-            if previous is not None:
-                parent_parent_id = previous.source_parent_id
-                break
-        # Validate a complete proposal before deleting any observations. A merge
-        # in the middle of a normal track used to leave an unsaveable history.
-        from ..tracking.manual_lineage import validate_lineage
-        proposed = copy.deepcopy(self._sequence_editable_cells_by_index)
-        deleted_rows = set(self._gallery_deleted_source_rows)
-        deleted_count = 0
-        renamed_count = 0
-        for frame_index in sorted(proposed):
-            if frame_index < self.current_volume_index:
-                continue
-            next_cells: list[ManualCell] = []
-            for cell in proposed[frame_index]:
-                node_id = cell.source_node_id or cell.name
-                if self._gallery_node_is_descendant(node_id, removed_id, parent_by_node):
-                    if cell.source_csv_row >= 0:
-                        deleted_rows.add(cell.source_csv_row)
-                    deleted_count += 1
-                    continue
-                if self._gallery_node_is_descendant(node_id, kept_id, parent_by_node):
-                    suffix = self._lineage_descendant_suffix(node_id, kept_id)
-                    if suffix is not None:
-                        new_node_id = parent_id + suffix
-                        if cell.name == node_id:
-                            cell.name = new_node_id
-                        elif cell.name.startswith(kept.name):
-                            cell.name = parent_id + cell.name[len(kept.name):]
-                        cell.source_node_id = new_node_id
-                        cell.source_parent_id = (
-                            parent_parent_id if not suffix else lineage_parent(new_node_id) or parent_id
-                        )
-                    elif node_id == kept_id:
-                        cell.source_node_id = parent_id
-                        cell.source_parent_id = parent_parent_id
-                    elif cell.source_parent_id == kept_id:
-                        cell.source_parent_id = parent_id
-                    renamed_count += 1
-                next_cells.append(cell)
-            for order, cell in enumerate(next_cells, start=1):
-                cell.order = order
-            proposed[frame_index] = next_cells
-        try:
-            validate_lineage(proposed)
-        except ValueError as exc:
-            QtWidgets.QMessageBox.warning(self, "Cannot merge lineage", str(exc))
-            return
-        self._push_lineage_repair_undo()
-        self._sequence_editable_cells_by_index = proposed
-        self._gallery_deleted_source_rows = deleted_rows
-        self._recalculate_gallery_divisions()
-        self._assign_gallery_lineage_ages()
-        self._gallery_ring_cache_by_index.clear()
-        message = (
-            f"Merged wrong split back to {parent_id}. Removed {deleted_count} branch cells and "
-            f"reconnected {renamed_count} cells."
-        )
-        self._lineage_repair_messages.append(message)
-        self._load_sequence_editable_cells(self.current_volume_index)
-        self._mark_initializer_dirty()
-        self._refresh_lineage_repair_ui()
-        self._show_rotation_mode_feedback("Wrong split branch merged", 1400)
-
     def _delete_gallery_branch_from_current_frame(self, removed: ManualCell) -> None:
         removed_id = removed.source_node_id or removed.name
         parent_by_node = self._gallery_parent_by_node()
@@ -16275,68 +16192,47 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _offer_gallery_delete_mode(self, cell: ManualCell) -> bool | None:
         if not self._gallery_lineage_editable:
             return False
-        siblings = [
-            other
-            for other in self.cells
-            if other is not cell
-            and bool(cell.source_parent_id)
+        # Deleting one sister must stay local to the selected observation.
+        # A shared parent does not make either sister or her descendants invalid.
+        if cell.source_parent_id and any(
+            other is not cell
             and other.source_parent_id == cell.source_parent_id
             and (other.source_node_id or other.name) != (cell.source_node_id or cell.name)
-        ]
-        if not siblings:
-            node_id = cell.source_node_id or cell.name
-            parent_by_node = self._gallery_parent_by_node()
-            future_count = sum(
-                1
-                for frame_index, frame_cells in self._sequence_editable_cells_by_index.items()
-                if frame_index >= self.current_volume_index
-                for other in frame_cells
-                if self._gallery_node_is_descendant(
-                    other.source_node_id or other.name,
-                    node_id,
-                    parent_by_node,
-                )
+            for other in self.cells
+        ):
+            return False
+        node_id = cell.source_node_id or cell.name
+        parent_by_node = self._gallery_parent_by_node()
+        future_count = sum(
+            1
+            for frame_index, frame_cells in self._sequence_editable_cells_by_index.items()
+            if frame_index >= self.current_volume_index
+            for other in frame_cells
+            if self._gallery_node_is_descendant(
+                other.source_node_id or other.name,
+                node_id,
+                parent_by_node,
             )
-            if future_count <= 1:
-                return False
-            dialog = QtWidgets.QMessageBox(self)
-            dialog.setIcon(QtWidgets.QMessageBox.Warning)
-            dialog.setWindowTitle("Delete tracked cell")
-            dialog.setText(f"This cell continues into {future_count} current or future row(s).")
-            dialog.setInformativeText(
-                "Delete branch removes this cell and its later descendants. Delete this frame only "
-                "keeps its later track unchanged."
-            )
-            branch_button = dialog.addButton("Delete branch", QtWidgets.QMessageBox.AcceptRole)
-            frame_button = dialog.addButton("Delete this frame only", QtWidgets.QMessageBox.DestructiveRole)
-            dialog.addButton(QtWidgets.QMessageBox.Cancel)
-            dialog.exec_()
-            clicked = dialog.clickedButton()
-            if clicked is branch_button:
-                self._delete_gallery_branch_from_current_frame(cell)
-                return True
-            if clicked is frame_button:
-                return False
-            return None
-        sibling = min(
-            siblings,
-            key=lambda other: (other.x - cell.x) ** 2 + (other.y - cell.y) ** 2 + (other.z - cell.z) ** 2,
         )
+        if future_count <= 1:
+            return False
         dialog = QtWidgets.QMessageBox(self)
         dialog.setIcon(QtWidgets.QMessageBox.Warning)
-        dialog.setWindowTitle("Delete cell from lineage")
-        dialog.setText("This cell has a sister node in the same frame.")
+        dialog.setWindowTitle("Delete tracked cell")
+        dialog.setText(f"This cell continues into {future_count} current or future row(s).")
         dialog.setInformativeText(
-            "Merge lineage removes this wrong branch from this frame onward and reconnects the "
-            "remaining branch to their mother. Delete this frame only leaves later lineage unchanged."
+            "Delete branch removes this cell and its later descendants. Delete this frame only "
+            "keeps its later track unchanged."
         )
-        merge_button = dialog.addButton("Merge wrong split", QtWidgets.QMessageBox.AcceptRole)
-        frame_button = dialog.addButton("Delete this frame only", QtWidgets.QMessageBox.DestructiveRole)
-        dialog.addButton(QtWidgets.QMessageBox.Cancel)
+        frame_button = dialog.addButton("Delete this frame only", QtWidgets.QMessageBox.ActionRole)
+        branch_button = dialog.addButton("Delete branch", QtWidgets.QMessageBox.DestructiveRole)
+        cancel = dialog.addButton(QtWidgets.QMessageBox.Cancel)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
         dialog.exec_()
         clicked = dialog.clickedButton()
-        if clicked is merge_button:
-            self._merge_over_split_lineage(cell, sibling)
+        if clicked is branch_button:
+            self._delete_gallery_branch_from_current_frame(cell)
             return True
         if clicked is frame_button:
             return False
@@ -22585,9 +22481,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
         if not hasattr(self, "lineage_repair_status"):
             return
         if self._gallery_lineage_editable:
-            if self._lineage_repair_messages:
-                text = self._lineage_repair_messages[-1]
-            else:
+            text = self._lineage_repair_messages[-1] if self._lineage_repair_messages else ""
+            # Keep historical draft data but suppress obsolete branch repair feedback.
+            if not text or " branch cells and reconnected " in text:
                 text = "Lineage ready. Edit geometry here; use synchronized review to repair and reconnect branches."
         else:
             text = f"Lineage repair disabled. {self._gallery_lineage_reason}."
