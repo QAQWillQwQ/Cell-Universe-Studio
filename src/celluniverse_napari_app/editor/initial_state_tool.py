@@ -4353,6 +4353,7 @@ class _CanvasPaintProbe(QtCore.QObject):
 class InitialStateBuilder(QtWidgets.QWidget):
     newViewerRequested = QtCore.pyqtSignal()
     datasetChanged = QtCore.pyqtSignal()
+    voxelDisplayChanged = QtCore.pyqtSignal()
     acquisitionFolderDropped = QtCore.pyqtSignal(str)
     tabActivationRequested = QtCore.pyqtSignal()
     lineageCreatorRequested = QtCore.pyqtSignal()
@@ -11978,6 +11979,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self._update_frame_information()
         self._update_voxel_ratio_display()
         self.refresh_views()
+        self.voxelDisplayChanged.emit()
 
     def _update_voxel_ratio_display(self):
         z, y, x = self._layer_scale()
@@ -12005,6 +12007,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
         self.voxel_status.setText("Physical XYZ sizes are separate from this display ratio.")
         self._update_voxel_ratio_display()
         self.refresh_views()
+        self.voxelDisplayChanged.emit()
 
     def restore_csv_voxel_size(self, path: Path, *, rows=None) -> bool:
         """Restore one consistent acquisition when the TIFF lacks full spacing."""
@@ -12038,6 +12041,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._voxel_scale_origin = "relative"
             self._update_voxel_ratio_display()
             self.refresh_views()
+            self.voxelDisplayChanged.emit()
             return True
         values = None
         provenance = set()
@@ -19470,6 +19474,9 @@ class InitialStateBuilder(QtWidgets.QWidget):
     def _create_napari_volume_layer(self, data, **kwargs):
         return self.napari_viewer.add_image(data, **kwargs)
 
+    def _create_edit_surface(self, data, **kwargs):
+        return self.napari_viewer.add_surface(data, **kwargs)
+
     def _napari_volume_layer(self):
         if self.napari_viewer is None or not self._napari_volume_layer_name:
             return None
@@ -20717,7 +20724,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._set_layer_attr_if_changed(layer, "opacity", opacity)
             self._set_layer_attr_if_changed(layer, "visible", True)
         else:
-            layer = self.napari_viewer.add_surface(
+            layer = self._create_edit_surface(
                 (vertices, faces), name=name, scale=scale, vertex_colors=rgba,
                 opacity=opacity, shading="none", blending="translucent_no_depth",
             )
@@ -21526,7 +21533,7 @@ class InitialStateBuilder(QtWidgets.QWidget):
             self._attach_control_layer_drag_callback(layer)
         for name in ("selected ellipsoid rings", "selected XYZ axes"):
             if name not in layers:
-                self.napari_viewer.add_surface(
+                self._create_edit_surface(
                     (np.empty((0, 3), dtype=np.float32), np.empty((0, 3), dtype=np.int32)),
                     name=name, vertex_colors=np.empty((0, 4), dtype=np.float32),
                     scale=scale, contrast_limits=(0., 1.), visible=False,

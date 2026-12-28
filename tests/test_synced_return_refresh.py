@@ -155,6 +155,17 @@ class SyncedReturnRefreshTests(unittest.TestCase):
         self.app.processEvents()
         return review
 
+    def test_application_close_keeps_shared_rows_without_rebuilding_the_editor(self):
+        calls = []
+        review = self._review_with_production_close(2, calls)
+        self.owner._close_approved = True
+        self.assertTrue(review.close())
+        self.app.processEvents()
+        self.assertEqual(calls, [("close_renderer", 0), ("close_renderer", 1),
+                                 "_load_sequence_editable_cells"])
+        self.assertFalse(self.owner._syncing_napari)
+        self.owner._schedule_display_refresh.assert_not_called()
+
     def test_production_close_refreshes_data_then_queues_canvas_after_hide(self):
         calls = []
         review = self._review_with_production_close(2, calls)

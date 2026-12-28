@@ -1030,6 +1030,17 @@ class _ReviewLayerControls(QtCore.QObject):
         return False
 
 
+@contextmanager
+def _defer_edit_layers(editor):
+    """Rebind rows without drawing a half-updated or closing workspace."""
+    previous = getattr(editor, "_syncing_napari", False)
+    editor._syncing_napari = True
+    try:
+        yield
+    finally:
+        editor._syncing_napari = previous
+
+
 class EditorReviewPane(QtWidgets.QWidget):
     """A synchronized pane containing the real, complete initializer editor."""
     cellPicked = QtCore.Signal(int, int)
@@ -1177,7 +1188,11 @@ class EditorReviewPane(QtWidgets.QWidget):
     def set_volume(self, data, scale, contrast, gamma):
         self.set_loading(False)
         self.editor.setEnabled(True)
-        self.editor.set_review_frame(self.frame_index, data)
+        # Both list reload and selection reset request a redraw before the
+        # new image is bound. _loaded calls set_cells after this step, so
+        # publish the edit layers only there, with the final frame and focus.
+        with _defer_edit_layers(self.editor):
+            self.editor.set_review_frame(self.frame_index, data)
         self._image_frame_index = self.frame_index
 
     @timed_stage
@@ -1342,7 +1357,7 @@ class EditorReviewPane(QtWidgets.QWidget):
                 if self._selection_layer is None or self._selection_layer not in self.viewer.layers:
                     active = self.viewer.layers.selection.active
                     with self.viewer.layers.selection.events.blocker_all():
-                        self._selection_layer = self.viewer.add_surface((vertices, faces),
+                        self._selection_layer = editor._create_edit_surface((vertices, faces),
                             name="Review selection outlines", scale=scale, vertex_colors=rgba,
                             opacity=1., shading="none", blending="translucent_no_depth")
                         self.viewer.layers.selection.active = active
@@ -1657,6 +1672,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         navigation.addWidget(self.timeline, 1)
         self._position_review_chrome()
         self.camera_sync = CameraSynchronizer([pane.viewer for pane in self.panes])
+        if isinstance(editor, InitialStateBuilder):
+            self._scale_editors = [editor, *(pane.editor for pane in self.panes)]
+            for workspace in self._scale_editors:
+                workspace.voxelDisplayChanged.connect(self._sync_display_scale)
         source_viewer = getattr(editor, "napari_viewer", None)
         if source_viewer is not None:
             self.camera_sync.copy_from(source_viewer)
@@ -1757,6 +1776,15 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
         self._canvas_refresh.cancel()
         super().hideEvent(event)
 
+    def _sync_display_scale(self):
+        # Applying a relative ratio doesn't change the physical spin boxes.
+        # Refresh peers immediately, even when they keep the same frame.
+        source = self.sender()
+        for workspace in self._scale_editors:
+            if workspace is not source:
+                workspace._update_voxel_ratio_display()
+                workspace.refresh_views()
+
     def _log_performance_state(self):
         if self._closed or not self.isVisible():
             return
@@ -1770,7 +1798,9 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 layers.append(dict(name=layer.name, instance=hex(id(layer)), visible=layer.visible,
                                    shape=shape, vertices=len(data[0]) if mesh else None,
                                    faces=len(data[1]) if mesh else None))
+            image = pane.image
             panes.append(dict(frame=pane.frame_index, path=str(self.paths[pane.frame_index]) if pane.frame_index is not None else None, instance=hex(id(pane)),
+                              image_scale_zyx=tuple(image.scale[-3:]) if image is not None else None,
                               camera=self.camera_sync.state(pane.viewer), layers=layers,
                               canvas=hex(id(resolve_scene_canvas(getattr(pane.viewer_widget, "canvas", None))))))
         state = dict(selection=self.selected_objects(),
@@ -2415,6 +2445,10 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
                 pane.set_volume(data, self.editor._layer_scale(),
                                 getattr(self.editor, "_volume_contrast_limits", None),
                                 getattr(self.editor, "_volume_gamma", 1.0))
+                native = getattr(getattr(pane.viewer_widget, "canvas", None), "native", None)
+                guard = getattr(native, "_studio_camera_gesture_guard", None)
+                if guard is not None:
+                    guard.set_orbit_layer(pane.image)
                 self._refresh_pane(pane)
                 if self._camera_ready:
                     self.camera_sync.restore(pane.viewer, camera)
@@ -2938,14 +2972,20 @@ class SynchronizedReviewWindow(QtWidgets.QWidget):
             if callable(release):
                 release(self)
             self.camera_sync.close()
+            for workspace in getattr(self, "_scale_editors", ()):
+                workspace.voxelDisplayChanged.disconnect(self._sync_display_scale)
             for pane in self.panes:
                 pane.close_renderer()
+            closing_owner = getattr(self.editor, "_close_approved", False)
             if any(isinstance(pane, EditorReviewPane) for pane in self.panes):
-                self.editor._load_sequence_editable_cells(self.editor.current_volume_index)
-                self.editor._refresh_editing_source_controls()
-                self.editor._configure_sequence_controls()
-                self.editor.refresh_views()
-            if callable(getattr(self.editor, "_schedule_display_refresh", None)):
+                # Keep shared edits bound for recovery, even during app exit.
+                with _defer_edit_layers(self.editor):
+                    self.editor._load_sequence_editable_cells(self.editor.current_volume_index)
+                if not closing_owner:
+                    self.editor._refresh_editing_source_controls()
+                    self.editor._configure_sequence_controls()
+                    self.editor.refresh_views()
+            if not closing_owner and callable(getattr(self.editor, "_schedule_display_refresh", None)):
                 _EditorReturnRefresh(self.editor, self)
         event.accept()
 

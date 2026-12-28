@@ -64,6 +64,41 @@ def state(camera):
                  np.asarray(camera._get_rotation_tr()).ravel()]
 
 
+@pytest.mark.parametrize('perspective', [0., 45.])
+def test_sync_drag_keeps_the_scaled_volume_midpoint_fixed_after_focus_and_pan(rendered, perspective):
+    from napari.layers import Image
+
+    camera = rendered.camera
+    adapter = rendered.adapter
+    adapter.perspective = perspective
+    adapter._on_orientation_change()
+    adapter.center = (296.8204, 164.3893, 212.5219)
+    adapter.angles = (-28.07749, -29.028, -62.70778)
+    adapter.zoom = 11.5289
+    layer = Image(np.zeros((54, 260, 500), dtype=np.uint8), scale=(.65, .1625, .1625))
+    rendered.guard.set_orbit_layer(layer)
+    zoom = adapter.zoom
+    for scale in ((.65, .1625, .1625), (6.46, 1., 1.)):
+        layer.scale = scale
+        pivot = ((np.asarray(layer.data.shape) - 1) * scale / 2)[::-1]
+        press = send(rendered, 'mouse_press').mouse_event
+        before = camera.transform.imap(np.r_[pivot, 1.])
+        angles = adapter.angles
+        for y in (201, 225, 271, 305, 254, 215):
+            send(rendered, 'mouse_move', (300., y), press=press)
+            np.testing.assert_allclose(camera.transform.imap(np.r_[pivot, 1.]), before, atol=1e-5)
+            assert adapter.zoom == pytest.approx(zoom)
+        assert not np.allclose(adapter.angles, angles)
+        send(rendered, 'mouse_release', press=press)
+        # Shift drag is still a real pan and supplies the next orbit baseline.
+        center = adapter.center
+        pan = send(rendered, 'mouse_press', modifiers=(keys.SHIFT,)).mouse_event
+        send(rendered, 'mouse_move', (340., 218.), press=pan, modifiers=(keys.SHIFT,))
+        send(rendered, 'mouse_release', press=pan)
+        assert not np.allclose(adapter.center, center)
+        assert rendered.guard._orbit is None
+
+
 def test_original_pan_then_rotate_reproduces_reported_underlying_error(rendered):
     press = event(rendered, 'mouse_press').mouse_event
     rendered.guard.original_handler(event(rendered, 'mouse_move', (320., 220.),

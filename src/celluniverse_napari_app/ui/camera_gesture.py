@@ -3,8 +3,8 @@
 Vispy stores a 2D position, a 3D center, a zoom pair or a scalar FOV in
 ``_event_value``. Changing Shift during a drag can reuse a value of the wrong
 shape. A release consumed by an editor or a popup can also leave it behind.
-This adapter rebases a changed gesture at the current view and pointer, without
-changing any camera operation or modifying the original mouse event.
+This adapter rebases a changed gesture at the current view and pointer. Sync
+panes can also supply their image layer to keep the orbit independent of pan.
 """
 from __future__ import annotations
 
@@ -57,6 +57,8 @@ class CameraGestureGuard(QtCore.QObject):
         self._press = None
         self._mode = None
         self._anchor = None
+        self._orbit_layer = self._orbit = None
+        self._last_orbit_log = -float("inf")
         # Reconnect the existing view, and replace the instance method so
         # Vispy's later 2D/3D viewbox switches use the same guarded callback.
         view = camera._viewbox
@@ -113,7 +115,39 @@ class CameraGestureGuard(QtCore.QObject):
     def reset(self, event=None):
         if not self._closed:
             self.camera._event_value = None
-        self._press = self._mode = self._anchor = None
+        self._press = self._mode = self._anchor = self._orbit = None
+
+    def set_orbit_layer(self, layer):
+        """Bind only the actual TIFF, never the combined bounds of overlay layers."""
+        self.reset()
+        self._orbit_layer = ref(layer) if layer is not None else None
+
+    def _begin_orbit(self):
+        layer = self._orbit_layer() if self._orbit_layer is not None else None
+        if layer is None or not layer.visible or self.canvas.viewer.grid.enabled:
+            return None
+        # Napari stores world bounds in ZYX order. Vispy uses XYZ.
+        bounds = np.asarray(layer.extent.world, dtype=float)
+        if bounds.ndim != 2 or bounds.shape[0] != 2 or bounds.shape[1] < 3:
+            return None
+        pivot = bounds[:, -3:].mean(axis=0)[::-1]
+        center = np.asarray(self.camera.center, dtype=float)
+        if not np.isfinite(pivot).all() or not np.isfinite(center).all():
+            return None
+        # Vispy uses row vectors. Keep the entire offset in camera space,
+        # including depth, so a previous pan or focus survives rotation.
+        basis = self.camera.transform.matrix[:3, :3]
+        try:
+            offset = np.linalg.solve(basis.T, center - pivot)
+        except np.linalg.LinAlgError:
+            return None
+        now = monotonic()
+        if now - self._last_orbit_log >= 2:
+            self._last_orbit_log = now
+            record_event('sync_volume_orbit', canvas=hex(id(self.canvas._scene_canvas)),
+                         midpoint_zyx=pivot[::-1].tolist(), center_zyx=center[::-1].tolist(),
+                         camera_offset=offset.tolist())
+        return pivot, offset
 
     @staticmethod
     def _gesture(event):
@@ -226,10 +260,16 @@ class CameraGestureGuard(QtCore.QObject):
             origin = press.pos if self._mode is None and self._press is press else event.mouse_event.pos
             self._anchor = np.asarray(origin, dtype=float).copy()
             self._mode, self._press = mode, press
+            self._orbit = self._begin_orbit() if mode == 'rotate' else None
         local = event.copy()
         local.mouse_event = _AnchoredMouseEvent(event.mouse_event, self._anchor)
         local.handled = event.handled
         self.original_handler(local)
+        if self._orbit is not None:
+            pivot, offset = self._orbit
+            center = pivot + offset @ camera.transform.matrix[:3, :3]
+            if np.max(np.abs(center - camera.center)) > 1e-9:
+                camera.center = tuple(center)
         event.handled = local.handled
 
     def eventFilter(self, watched, event):

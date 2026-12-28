@@ -19,6 +19,10 @@ from .initial_state_tool import (
 
 
 SESSION_FIELDS = (
+    # Camera centers and annotations are in the owner's display coordinates.
+    # The XYZ spin boxes alone only carry the physical TIFF spacing.
+    "_relative_voxel_xyz", "_voxel_scale_origin", "_voxel_export_override",
+    "_manual_voxel_axes", "_history_voxel_ratio",
     "volume_paths", "volume_source_path", "_sequence_store", "_sequence_shape",
     "_sequence_editable_cells_by_index", "_sequence_selected_cell_by_index",
     "_working_cells_by_index", "_working_selected_by_index", "_working_undo_stack",
@@ -82,6 +86,7 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
             source.valueChanged.connect(target.setValue)
             target.valueChanged.connect(source.setValue)
             self._calibration_connections.append((source, target))
+        self._update_voxel_ratio_display()
         self._dataset_display_native_range = owner._dataset_display_native_range
         self._volume_contrast_limits = owner._volume_contrast_limits
         self._volume_gamma = owner._volume_gamma
@@ -340,6 +345,12 @@ class SynchronizedWorkspaceEditor(InitialStateBuilder):
     def _create_napari_volume_layer(self, data, **kwargs):
         from .review_image import ReviewImage
         layer = ReviewImage(data, **kwargs)
+        self.napari_viewer.add_layer(layer)
+        return layer
+
+    def _create_edit_surface(self, data, **kwargs):
+        from .review_image import ReviewSurface
+        layer = ReviewSurface(data, **kwargs)
         self.napari_viewer.add_layer(layer)
         return layer
 

@@ -101,6 +101,35 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
         self.viewer_factory.stop()
         self.temp.cleanup()
 
+    def test_sync_uses_the_owner_display_ratio_for_images_annotations_and_focus(self):
+        # The 488_1 CSV has a relative display ratio as well as the TIFF's
+        # separate physical spacing. A camera center is only valid in one of them.
+        self.owner.voxel_x.setValue(.1625)
+        self.owner.voxel_y.setValue(.1625)
+        self.owner.voxel_z.setValue(.65)
+        self.owner._relative_voxel_xyz = (1., 1., 6.46)
+        self.owner._voxel_scale_origin = "relative"
+        scale = np.array(self.owner._layer_scale())
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        self.window.show_lineage_record(0, 0)
+        cell = self.owner._working_cells_by_index[0][0]
+        focus = scale * [cell.z, cell.y, cell.x]
+        for pane in self.window.panes:
+            np.testing.assert_allclose(pane.image.scale, scale)
+            np.testing.assert_allclose(pane.editor._layer_scale(), scale)
+            np.testing.assert_allclose(pane.viewer.camera.center, focus)
+            np.testing.assert_allclose(pane.editor._napari_volume_world_center(),
+                                       (np.array(MemoryStore.shape) - 1) * scale / 2)
+        self.owner.voxel_ratio_edit.setText("1:1:4")
+        self.owner._apply_voxel_ratio()
+        for pane in self.window.panes:
+            np.testing.assert_allclose(pane.image.scale, (4., 1., 1.))
+            np.testing.assert_allclose(pane.centers.scale, pane.image.scale)
+        self.window.panes[1].editor._confirm_voxel_sizes()
+        for pane in self.window.panes:
+            np.testing.assert_allclose(pane.image.scale, (.65, .1625, .1625))
+        self.assertIsNone(self.owner._relative_voxel_xyz)
+
     def test_tree_record_navigation_highlights_last_frame_in_two_and_four_views(self):
         for count in (2, 4):
             self.window = SynchronizedReviewWindow(self.owner, count)
@@ -350,6 +379,27 @@ class SyncedWorkspaceParityTests(unittest.TestCase):
                 self.assertTrue(surface.visible)
                 np.testing.assert_allclose(surface.vertex_colors[:, :3],
                     np.tile(mother.lineage_color_rgb, (len(surface.vertex_colors), 1)))
+
+    def test_seek_rebuilds_edit_layers_once_after_binding_the_image(self):
+        self.window = SynchronizedReviewWindow(self.owner, 2)
+        pane = self.window.panes[0]
+        editor = pane.editor
+        editor.focus_review_cell_for_edit(0)
+        with patch.object(editor, "_prepare_napari_edit_layers",
+                          wraps=editor._prepare_napari_edit_layers) as prepare:
+            self.window.show_range(2)
+        self.assertEqual(prepare.call_count, 1)
+        self.assertFalse(editor._syncing_napari)
+        self.assertEqual(editor.selected_index, -1)
+        self.assertIs(editor.cells, self.owner._working_cells_by_index[2])
+        self.assertTrue(pane.image.visible)
+        self.assertTrue(pane.centers.visible)
+        np.testing.assert_array_equal(pane.image.data, self.owner._sequence_store.peek(2))
+
+        with patch.object(editor, "set_review_frame", side_effect=RuntimeError("load failed")):
+            with self.assertRaisesRegex(RuntimeError, "load failed"):
+                pane.set_volume(editor.volume, editor._layer_scale(), (0, 10), 1)
+        self.assertFalse(editor._syncing_napari)
 
     def test_timeline_release_after_seek_keeps_maximized_and_loads_once(self):
         from qtpy import QtTest
