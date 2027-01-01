@@ -361,6 +361,57 @@ class MonitorWorkspaceTests(unittest.TestCase):
         panel.set_status({'state': 'running', 'progress': {'stage_fraction': .25}})
         self.assertEqual(panel.stage_progress.value(), 250)
 
+    def test_pause_does_not_repaint_the_seed_as_a_computed_frame(self):
+        monitor = self.monitor
+        panel = monitor.assisted_panel
+        monitor.show()
+        self.app.processEvents()
+        status = dict(start=91, first_prediction_frame=92, end=142, accepted_frame=91,
+                      frame=92, stage='texture', timing=dict(current_frame=92,
+                      active_component='segmentation', frames=[dict(frame=92)]))
+        changes = []
+        panel.progress.valueChanged.connect(changes.append)
+        publish = monitor.assisted_controller._publish
+        publish(dict(status, state='running'))
+        self.assertTrue(monitor.run_border._running)
+        self.assertTrue(panel.runtime_widget._timer.isActive())
+        self.assertEqual((panel.progress.maximum(), panel.progress.value()), (51, 0))
+        self.assertNotIn(91, changes)
+        changes.clear()
+        publish(dict(status, state='pause_requested'))
+        self.assertFalse(monitor.run_border._running)
+        self.assertFalse(panel.runtime_widget._timer.isActive())
+        self.assertFalse(panel.start_button._spinner_timer.isActive())
+        self.assertFalse(panel.start_button.isEnabled())
+        self.assertIn('Pausing', panel.state_label.text())
+        for _ in range(4):
+            publish(dict(status, state='paused', frame=91, stage='paused_at_checkpoint'))
+        self.assertEqual(changes, [])
+        self.assertEqual(panel.progress.text(), '0% · Accepted 0/51 · Computed 0/51')
+        self.assertTrue(panel.start_button.property('starLinkStill'))
+        self.assertTrue(panel.start_button.isEnabled())
+        self.assertFalse(panel.pause_button.isEnabled())
+        publish(dict(status, state='running', accepted_frame=92))
+        self.assertFalse(panel.start_button.property('starLinkStill'))
+        self.assertEqual(changes, [1])
+        self.assertTrue(monitor.run_border._running)
+        publish(dict(status, state='completed'))
+
+    def test_monitor_tabs_keep_wallpaper_still_and_other_pages_resume(self):
+        from celluniverse_napari_app.app.local_app import MonitorTabs
+        from celluniverse_napari_app.ui.visual_shell import SharedWorkspaceSurface
+        pages = QtWidgets.QStackedWidget()
+        tabs = MonitorTabs(QtWidgets.QWidget)
+        pages.addWidget(tabs)
+        pages.addWidget(QtWidgets.QWidget())
+        surface = SharedWorkspaceSurface(pages)
+        self.addCleanup(surface.deleteLater)
+        self.assertFalse(surface.backdrop._running_requested)
+        pages.setCurrentIndex(1)
+        self.assertTrue(surface.backdrop._running_requested)
+        pages.setCurrentIndex(0)
+        self.assertFalse(surface.backdrop._running_requested)
+
     def test_busy_locks_conflicts_and_protects_direct_close(self):
         m = self.monitor
         calls = []; m.busy_changed.connect(calls.append)

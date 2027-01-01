@@ -159,6 +159,20 @@ class LiveMonitorIntegrationTests(unittest.TestCase):
         self.assertEqual([pane.frame_index for pane in sync.panes], [0, None])
         self.assertEqual(self.bridge.builder.current_volume_index, 0)
 
+    def test_pause_and_resume_preserve_unchanged_read_only_tree(self):
+        self.bridge.set_snapshot(self.csv, self.input, 2)
+        self.wait_for(lambda: self.bridge.tree is not None)
+        request = dict(self.request, manual_pause=True, request_id="paused_f2", frame=2)
+        with patch.object(self.bridge, "_update_tree") as rebuild:
+            self.bridge.set_snapshot(self.csv, self.input, 2, request)
+            self.assertEqual(self.bridge._latest[3], request)
+            self.assertEqual(self.bridge._request, request)
+            self.assertIsNone(self.bridge._pending_signature)
+            self.bridge.set_snapshot(self.csv, self.input, 2)
+            self.assertIsNone(self.bridge._request)
+            self.assertIsNone(self.bridge._pending_signature)
+            rebuild.assert_not_called()
+
     def test_close_during_volume_read_keeps_only_lineage_and_does_not_reopen(self):
         from celluniverse_napari_app.core import io
         entered, release = threading.Event(), threading.Event()

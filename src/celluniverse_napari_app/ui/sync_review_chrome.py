@@ -177,6 +177,7 @@ class ReviewGlassButton(QtWidgets.QPushButton):
                                  active=self.isChecked(), pressed=self.isDown(),
                                  hovered=self.underMouse() or self.hasFocus(),
                                  details={"fontSize": 13, "starLink": self.property("starLink") is True,
+                                          "starLinkStill": self.property("starLinkStill") is True,
                                           "userGuide": self.property("userGuide") is True,
                                           "pointerInside": self.underMouse()}):
             return

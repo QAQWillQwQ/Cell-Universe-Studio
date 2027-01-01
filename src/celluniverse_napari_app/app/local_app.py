@@ -729,6 +729,10 @@ class MonitorTabs(QtWidgets.QTabWidget):
 
     def __init__(self, create_page):
         super().__init__()
+        # The workspace sees this tab container, not individual monitors.
+        # Keep the wallpaper and glass, without invalidating the transparent
+        # lineage tree and live 3D panels on every background animation tick.
+        self.setProperty("backdropFrameInterval", 0)
         self._create_page = create_page
         self._serial = 0
         self.setDocumentMode(True)

@@ -2,8 +2,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from threading import Event
 from unittest.mock import patch, Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -44,6 +46,13 @@ class AssistedControllerTests(unittest.TestCase):
 
     def write(self, name, data):
         (self.root / name).write_text(json.dumps(data))
+
+    def wait_until(self, condition):
+        clock = QtCore.QElapsedTimer()
+        clock.start()
+        while not condition() and clock.elapsed() < 3000:
+            QtTest.QTest.qWait(5)
+        self.assertTrue(condition())
 
     def test_invalid_selected_yaml_identifies_problem_before_creating_run(self):
         from celluniverse_napari_app.runtime.full_pipeline_engine import bundled_engine_root
@@ -216,6 +225,56 @@ class AssistedControllerTests(unittest.TestCase):
             self.controller.resume()
         launch.assert_called_once()
 
+    def test_pause_cancels_remaining_tiff_checks_and_never_starts_preparation(self):
+        from celluniverse_napari_app.runtime import assisted_csv_start as inputs
+        began, release = Event(), Event()
+        def check_stack(path):
+            began.set()
+            release.wait(2)
+        controller = self.controller
+        controller._publish(dict(state='preparing'))
+        config = dict(input_dir=str(self.root), start=91, end=142)
+        frames = {frame: self.root / str(frame) for frame in range(91, 143)}
+        check = module._RunInputCheck(config, self.root / 'manifest.json')
+        with patch('celluniverse_napari_app.runtime.tiff_sequence_inputs.discover_frames', return_value=frames), \
+             patch.object(inputs, '_check_stack', side_effect=check_stack) as scan, \
+             patch.object(QtCore.QProcess, 'start') as launch:
+            try:
+                controller._short_command(['prepare'], controller._prepared, check_inputs=check)
+                self.assertTrue(began.wait(2))
+                controller.pause()
+                self.assertEqual(controller.status['state'], 'pause_requested')
+            finally:
+                release.set()
+            self.wait_until(lambda: not controller.is_busy())
+            launch.assert_not_called()
+            scan.assert_called_once_with(frames[91])
+        self.assertEqual(controller.status['stage'], 'preparation_stopped')
+        self.assertFalse((self.root / 'manifest.json').exists())
+
+    def test_pause_during_hashing_waits_for_prepare_process_to_exit(self):
+        from celluniverse_napari_app.runtime import assisted_csv_start as inputs
+        script = self.root / module.ENGINE_SCRIPT
+        script.parent.mkdir()
+        script.write_text("from pathlib import Path\nimport time\nPath('started').touch()\ntime.sleep(10)\n")
+        controller = self.controller
+        controller._python = sys.executable
+        controller._publish(dict(state='preparing'))
+        check = module._RunInputCheck({}, self.root / 'manifest.json')
+        success = Mock()
+        with patch.object(inputs, 'check_run_inputs', return_value={}):
+            controller._short_command(['prepare'], success, check_inputs=check)
+            self.wait_until(lambda: (self.root / 'started').exists())
+            pid = controller._command.processId()
+            self.assertGreater(pid, 0)
+            controller.pause()
+            self.wait_until(lambda: not controller.is_busy())
+        self.assertEqual(controller.status['stage'], 'preparation_stopped')
+        self.assertTrue((self.root / 'manifest.json').is_file())
+        success.assert_not_called()
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
     def test_pause_during_setup_reaches_worker_before_first_frame(self):
         controller = self.controller
         controller._publish(dict(state='preparing', start=55, end=149))
@@ -245,6 +304,111 @@ class AssistedControllerTests(unittest.TestCase):
             self.poll()
             self.assertEqual(controller.status['state'], 'paused')
             self.assertFalse(controller.is_busy())
+            self.assertFalse(controller._timer.isActive())
+
+    def test_final_pause_waits_for_preview_then_stops_polling(self):
+        preview = self.root / 'accepted91.csv'
+        self.write('status.json', dict(state='paused', accepted_frame=91, accepted_csv=str(preview)))
+        self.controller._timer.start()
+        self.poll()
+        self.assertTrue(self.controller._timer.isActive())
+        self.assertEqual(self.events[-1]['checked_preview'], (str(preview), None))
+        count = len(self.events)
+        self.poll()
+        self.assertEqual(len(self.events), count)
+        preview.write_text('frame,name\n91,C1\n')
+        self.poll()
+        self.assertFalse(self.controller._timer.isActive())
+        self.assertIsNotNone(self.events[-1]['checked_preview'][1])
+
+    def test_external_session_waits_for_unlock_then_skips_unchanged_paused_data(self):
+        from celluniverse_napari_app.runtime.run_history import _exclusive
+        controller = self.controller
+        controller._attached = True
+        controller._timer.start()
+        lock = self.root / 'session.lock'
+        lock.touch()
+        self.write('status.json', dict(state='paused', accepted_frame=91))
+        with _exclusive(lock):
+            self.poll()
+            self.assertEqual(controller.status['state'], 'running')
+            self.assertTrue(controller.is_busy())
+            controller.pause()
+            self.wait_until(lambda: controller._pause_task is None and controller._poll_task is None)
+            self.assertEqual(controller.status['state'], 'pause_requested')
+            self.assertFalse(any(event['state'] == 'paused' for event in self.events))
+        self.poll()
+        self.assertEqual(controller.status['state'], 'paused')
+        self.assertFalse(controller.is_busy())
+        self.assertTrue(controller._timer.isActive())
+        self.assertEqual(controller._timer.interval(), module.POLL_MS)
+        count = len(self.events)
+        with patch.object(controller._timing_reader, 'collect') as timing, \
+             patch.object(controller._log_tail, 'poll') as log:
+            self.poll()
+            self.assertEqual(len(self.events), count)
+            timing.assert_not_called()
+            log.assert_not_called()
+        with _exclusive(lock):
+            self.write('status.json', dict(state='running', frame=92))
+            self.poll()
+            self.assertTrue(controller.is_busy())
+
+    @unittest.skipUnless(hasattr(os, 'killpg'), 'POSIX process groups')
+    def test_old_snapshot_pause_waits_for_surviving_frame_group(self):
+        controller = self.controller
+        controller._worker = Mock()
+        controller._worker.poll.return_value = None
+        controller._publish(dict(state='running'))
+        # Pause before the first UI poll. The frozen runner clears its PID in
+        # the final status and exits while one of its descendants still exists.
+        self.write('status.json', dict(state='running', frame=92, worker_pid=4242))
+        controller.pause()
+        self.wait_until(lambda: controller._pause_task is None and controller._poll_task is None)
+        controller._worker.poll.return_value = 0
+        self.write('status.json', dict(state='paused', accepted_frame=91, worker_pid=None))
+        with patch.object(os, 'killpg') as probe:
+            self.poll()
+            probe.assert_called_with(4242, 0)
+            self.assertTrue(controller.is_busy())
+            self.assertEqual(controller.status['state'], 'pause_requested')
+            probe.side_effect = ProcessLookupError()
+            self.poll()
+        self.assertFalse(controller.is_busy())
+        self.assertEqual(controller.status['state'], 'paused')
+        self.assertFalse(controller._timer.isActive())
+
+    def test_failed_supervisor_cannot_reuse_previous_pause(self):
+        self.write('status.json', dict(state='paused', accepted_frame=91))
+        self.controller._worker = Mock()
+        self.controller._worker.poll.return_value = 1
+        self.controller._timer.start()
+        self.poll()
+        self.assertEqual(self.controller.status['state'], 'error')
+        self.assertFalse(self.controller._timer.isActive())
+
+    def test_attached_stale_running_record_does_not_confirm_pause(self):
+        self.write('status.json', dict(state='running', frame=92))
+        (self.root / 'session.lock').touch()
+        self.controller._attached = True
+        self.poll()
+        self.controller.pause()
+        self.wait_until(lambda: not self.controller.is_busy())
+        self.assertIn('without confirming', self.controller.status['error'])
+        self.assertFalse(self.controller._timer.isActive())
+        self.assertFalse(any(event['state'] == 'paused' for event in self.events))
+
+    def test_pause_and_confirmation_do_not_queue_behind_shared_pool(self):
+        self.write('status.json', dict(state='running', frame=92))
+        self.controller._publish(dict(state='running'))
+        with patch.object(QtCore.QThreadPool, 'globalInstance', side_effect=AssertionError('pool busy')):
+            self.controller.pause()
+            self.wait_until(lambda: self.controller._pause_task is None and self.controller._poll_task is None)
+            self.assertTrue((self.root / 'pause_requested.json').is_file())
+            self.assertEqual(self.controller.status['state'], 'pause_requested')
+            self.write('status.json', dict(state='paused', accepted_frame=91))
+            self.wait_until(lambda: self.controller.status['state'] == 'paused')
+        self.assertFalse(self.controller._timer.isActive())
 
     def test_repeated_resume_waits_for_worker_even_with_old_paused_status(self):
         self.write('status.json', dict(state='paused', accepted_frame=57))
@@ -299,7 +463,7 @@ class AssistedControllerTests(unittest.TestCase):
         with patch.object(module.Path, "is_mount", return_value=False):
             with self.assertRaisesRegex(OSError, "not mounted"):
                 module._require_external(Path('/Volumes/Unplugged/custom/session'))
-            module._require_external(self.root / "my custom run folder")
+        module._require_external(self.root / "my custom run folder")
 
     def test_standalone_session_uses_its_selected_volume(self):
         session = self.root / 'runs with spaces' / 'session'

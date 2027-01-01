@@ -68,6 +68,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         self._video = None
         self._movie: QtGui.QMovie | None = None
         self._running_requested = True
+        self._still_time = 0.
         self._scroll_active = False
         self._activity_monitor = ui_activity_monitor()
         self._activity_monitor.activityChanged.connect(self._synchronize_playback)
@@ -126,6 +127,8 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         if running == self._running_requested:
             return
         self._running_requested = running
+        if not running:
+            self._still_time = time.monotonic()
         self._synchronize_playback()
 
     def set_scroll_active(self, active: bool) -> None:
@@ -193,7 +196,7 @@ class AnimatedCellBackdrop(QtWidgets.QWidget):
         if self.wallpaper != "cell_gif":
             painter = QtGui.QPainter(self)
             rect = QtCore.QRectF(self.rect())
-            seconds = time.monotonic() if fancy_effects_enabled() else 0
+            seconds = (time.monotonic() if self._running_requested else self._still_time) if fancy_effects_enabled() else 0
             if self.wallpaper == "aurora":
                 # Transparent controls can expose the same wallpaper several
                 # times per tick. Reuse its pixels until the next animation frame.
@@ -294,7 +297,8 @@ class SharedWorkspaceSurface(QtWidgets.QWidget):
         self.backdrop.setVisible(fancy or self.explicit_wallpaper)
         self.wash.setVisible(fancy and not _uses_dark_theme(self) and enabled)
         self.backdrop.set_scroll_active(bool(getattr(page, "_scroll_active", False)))
-        self.backdrop.set_running(enabled)
+        # Zero requests a still wallpaper without changing the light theme wash.
+        self.backdrop.set_running(enabled and interval != 0)
         self._layout_pages()
 
     def _layout_pages(self):

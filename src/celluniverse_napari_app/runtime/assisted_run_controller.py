@@ -15,6 +15,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from threading import Event
 
 from PyQt5 import QtCore, QtWidgets, sip
 
@@ -26,7 +27,10 @@ from ..core.io import CellSequenceReader
 
 EXPERIMENTS = Path("/Volumes/T9/🦠Cell Universe/🟣Output/1️⃣🧪Experiment🔬")
 BUSY_STATES = frozenset({'running', 'preparing', 'starting', 'approving', 'pause_requested', 'waiting'})
+POLL_MS = 1000
+STOP_CHECK_MS = 125
 STAGE_LABELS = {
+    'preparation_stopped': 'Stopped before tracking. Click Run to start again.',
     'prepared': 'Ready', 'preparing_transition': 'Preparing frame', 'starting': 'Starting engine',
     'preflight': 'Checking inputs', 'input_provenance': 'Checking inputs', 'source_snapshot': 'Checking engine',
     'baseline': 'Segmentation and tracking', 'initial_segmentation': 'Segmentation',
@@ -158,12 +162,17 @@ class _RunInputCheck(QtCore.QRunnable):
     def __init__(self, config, manifest):
         super().__init__()
         self.config, self.manifest = config, manifest
+        self.cancelled = Event()
         self.result = _PollResult()
 
     def run(self):
         from .assisted_csv_start import check_run_inputs
         try:
-            checked = check_run_inputs(self.config)
+            if self.cancelled.is_set():
+                raise InterruptedError('Input check cancelled')
+            checked = check_run_inputs(self.config, cancelled=self.cancelled.is_set)
+            if self.cancelled.is_set():
+                raise InterruptedError('Input check cancelled')
             # Commit the calibration for these exact inputs, including clearing
             # spacing inherited from a previously previewed acquisition.
             config = dict(self.config)
@@ -184,6 +193,7 @@ class _PauseWrite(QtCore.QRunnable):
         super().__init__()
         self.session = session
         self.before_launch = before_launch
+        self.frame_group = None
         self.error = None
         self.result = _PollResult()
 
@@ -191,6 +201,14 @@ class _PauseWrite(QtCore.QRunnable):
         try:
             if self.session.is_relative_to("/Volumes"):
                 _require_external(self.session)
+            # The paused record clears worker_pid. Capture the active frame
+            # even when Pause beats the first one-second status update.
+            try:
+                current = _read_json(run_path(self.session, 'status.json'))
+                if current.get('state') == 'running':
+                    self.frame_group = current.get('worker_pid')
+            except (OSError, ValueError):
+                pass  # Do not suppress the request over a missing heartbeat.
             # The active frame supervisor watches this marker, including when
             # Studio attached to an already running session.
             _write_json(run_path(self.session, 'pause_requested.json'), dict(requested_unix=time.time()), durable=True)
@@ -202,7 +220,7 @@ class _PauseWrite(QtCore.QRunnable):
 class _SessionPoll(QtCore.QRunnable):
     """Read one consistent session update without blocking the GUI on its volume."""
 
-    def __init__(self, session, reader, worker, exit_code, check_pause):
+    def __init__(self, session, reader, worker, exit_code, check_pause, settled=None):
         super().__init__()
         self.result = _PollResult()
         self.session, self.reader = session, reader
@@ -211,13 +229,40 @@ class _SessionPoll(QtCore.QRunnable):
         self.error = self.request_error = None
         self.check_pause = check_pause
         self.pause_missing = False
+        self.settled = settled
+        self.locked = self.unchanged = self.stopping = self.interrupted = False
 
     def run(self):
         try:
             self.status = _read_json(run_path(self.session, 'status.json'))
             state = self.status.get('state', self.status.get('status'))
+            terminal = state in {'paused', 'ready', 'prepared'}
+            attached_stop = self.check_pause and self.worker is None and state in {'running', 'waiting'}
+            if (terminal and (self.worker is None or self.exit_code is not None)) or attached_stop:
+                # Another Studio can resume a saved run while the old paused
+                # snapshot is still on disk. Its supervisor owns this lock
+                # through the final checkpoint write and frame cleanup.
+                from .run_history import _in_use
+                lock = run_path(self.session, 'session.lock')
+                if lock.exists():
+                    self.locked = _in_use(lock)
+                    if attached_stop and not self.locked:
+                        # The writer may have published its final state and
+                        # released the lock between the two reads.
+                        self.interrupted = self.status == _read_json(run_path(self.session, 'status.json'))
+                        self.stopping = not self.interrupted
+                        return
+            if self.status == self.settled and not self.locked:
+                self.unchanged = True
+                return
             if self.check_pause and state in {'running', 'waiting'}:
                 self.pause_missing = not run_path(self.session, 'pause_requested.json').is_file()
+            if (self.check_pause and self.exit_code is None and
+                    (state in {'running', 'waiting'} or self.locked or (self.worker is not None and terminal))):
+                # The UI already shows Pausing. Only check for acknowledgment,
+                # not timing history and CSVs at the faster stop cadence.
+                self.stopping = True
+                return
             try:
                 self.timing = self.reader.collect(self.session, self.status)
             except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -240,7 +285,8 @@ class _SessionPoll(QtCore.QRunnable):
                 self.preview = (str(path), stamp)
         except Exception as exc:
             self.error = str(exc)
-        self.result.ready.emit(self)
+        finally:
+            self.result.ready.emit(self)
 
 
 class AssistedRunController(QtCore.QObject):
@@ -262,6 +308,8 @@ class AssistedRunController(QtCore.QObject):
         self._engine: Path | None = None
         self._python = sys.executable
         self._command: QtCore.QProcess | None = None
+        self._cancel_prepare = None
+        self._attached = False
         self._worker: subprocess.Popen | None = None
         self._unexpected_exit = None
         self._last_request = ""
@@ -269,7 +317,7 @@ class AssistedRunController(QtCore.QObject):
         self._log_tail = AssistedLogTail(self)
         self._log_tail.text_ready.connect(self.log_line)
         self._timer = QtCore.QTimer(self)
-        self._timer.setInterval(1000)
+        self._timer.setInterval(POLL_MS)
         self._timer.timeout.connect(self.poll)
         self._notifications: list[QtCore.QProcess] = []
         self._last_alert = ''
@@ -277,6 +325,12 @@ class AssistedRunController(QtCore.QObject):
         self._poll_task = self._pause_task = None
         self._poll_again = False
         self._pause_session = None
+        self._pause_started = 0.
+        self._pause_group = None
+        # Pause must not queue behind long TIFF or preview work on Qt's
+        # shared pool. One thread submits the marker, one can read status.
+        self._control_pool = QtCore.QThreadPool(self)
+        self._control_pool.setMaxThreadCount(2)
 
     def is_busy(self) -> bool:
         return bool(self._command is not None or
@@ -285,6 +339,8 @@ class AssistedRunController(QtCore.QObject):
 
     def _publish(self, status: dict) -> None:
         self.status = present_status(status)
+        if self.status['state'] != 'pause_requested' and self._timer.interval() != POLL_MS:
+            self._timer.setInterval(POLL_MS)
         busy = self.is_busy()
         if busy != self._busy:
             self._busy = busy
@@ -351,6 +407,7 @@ class AssistedRunController(QtCore.QObject):
                              config.get('resume_from_session') == str(self._pause_session))
             self._timer.stop()
             self._worker = None
+            self._attached = False
             self.session_dir = output
             self.request = {}
             self._last_request = self._terminal = ""
@@ -383,6 +440,7 @@ class AssistedRunController(QtCore.QObject):
         assert self._engine is not None
         process = QtCore.QProcess(self)
         self._command = process
+        self._cancel_prepare = check_inputs.cancelled if check_inputs is not None else None
         process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         from codecs import getincrementaldecoder
         decode = getincrementaldecoder("utf-8")(errors="replace")
@@ -402,12 +460,25 @@ class AssistedRunController(QtCore.QObject):
             if complete:
                 self.log_line.emit(complete)
 
+        def finish_command():
+            cancelled = self._cancel_prepare is not None and self._cancel_prepare.is_set()
+            self._cancel_prepare = None
+            self._command = None
+            process.deleteLater()
+            if cancelled:
+                # The launch manifest and any partial snapshot are evidence,
+                # not a resumable checkpoint. Run will pick a new directory.
+                self._pause_session = None
+                self._timer.stop()
+                self._publish(dict(self.status, state='idle', stage='preparation_stopped'))
+            return cancelled
+
         def done(code, exit_status):
             if sip.isdeleted(process) or sip.isdeleted(self):
                 return
             read(final=True)
-            self._command = None
-            process.deleteLater()
+            if finish_command():
+                return
             if code != 0 or exit_status != QtCore.QProcess.NormalExit:
                 self._error("Engine command failed: " + error_tail)
             else:
@@ -420,9 +491,9 @@ class AssistedRunController(QtCore.QObject):
             if sip.isdeleted(process) or sip.isdeleted(self):
                 return
             if error == QtCore.QProcess.FailedToStart:
-                self._command = None
-                self._error("Cannot start the algorithm runtime: " + process.errorString())
-                process.deleteLater()
+                message = process.errorString()
+                if not finish_command():
+                    self._error("Cannot start the algorithm runtime: " + message)
 
         process.readyReadStandardOutput.connect(read)
         process.finished.connect(done)
@@ -435,9 +506,11 @@ class AssistedRunController(QtCore.QObject):
         def launch(checked=None):
             if sip.isdeleted(self) or sip.isdeleted(process) or self._command is not process:
                 return
+            if self._cancel_prepare is not None and self._cancel_prepare.is_set():
+                finish_command()
+                return
             if isinstance(checked, str):
-                self._command = None
-                process.deleteLater()
+                finish_command()
                 self._error(checked)
                 return
             if checked and 'requested_end' in checked:
@@ -449,8 +522,11 @@ class AssistedRunController(QtCore.QObject):
         if check_inputs is None:
             launch()
         else:
+            # A Pause arriving while QProcess is still Starting must reach
+            # the preparation process as soon as Qt owns its PID.
+            process.started.connect(lambda: process.kill() if check_inputs.cancelled.is_set() else None)
             check_inputs.result.ready.connect(launch, QtCore.Qt.QueuedConnection)
-            QtCore.QThreadPool.globalInstance().start(check_inputs)
+            self._control_pool.start(check_inputs)
 
     def _prepared(self):
         assert self.session_dir is not None and self._engine is not None
@@ -479,7 +555,8 @@ class AssistedRunController(QtCore.QObject):
                 start_new_session=True, close_fds=True)
         self._terminal = ""
         self._unexpected_exit = None
-        self._timer.start()
+        self._attached = False
+        self._timer.start(STOP_CHECK_MS if pause_written else POLL_MS)
         self._publish(dict(self.status, state='pause_requested' if pause_written else 'running',
                            stage='stopping current frame' if pause_written else 'starting worker',
                            session_dir=str(self.session_dir)))
@@ -491,6 +568,7 @@ class AssistedRunController(QtCore.QObject):
         self._log_tail.reset(None)
         self.session_dir = None
         self._worker = None
+        self._attached = False
         self._pause_session = None
         self._unexpected_exit = None
         self._poll_again = False
@@ -516,11 +594,12 @@ class AssistedRunController(QtCore.QObject):
             from .run_history import RunHistory
             RunHistory(self.settings).remember(session)
             self.session_dir = session
+            self._attached = True
             self.request = {}
             self._last_request = self._terminal = ""
             self._pause_session = None
             self._log_tail.reset(session, recent=True)
-            self._timer.start()
+            self._timer.start(POLL_MS)
             self.poll()
         except Exception as exc:
             self._error(exc)
@@ -587,8 +666,16 @@ class AssistedRunController(QtCore.QObject):
         if self._pause_session == self.session_dir:
             return
         self._pause_session = self.session_dir
+        self._pause_started = time.monotonic()
         self._status_before_pause = self.status
-        if self._command is None and self.status.get('state') != 'preparing':
+        self._pause_group = self.status.get('worker_pid')
+        if self._cancel_prepare is not None:
+            # Preparation only reads inputs and freezes a new snapshot. It
+            # has no frame children. Never interrupt an approval transaction.
+            self._cancel_prepare.set()
+            if self._command.state() == QtCore.QProcess.Running:
+                self._command.kill()
+        elif self._command is None and self.status.get('state') != 'preparing':
             self._write_pause()
         self._publish(dict(self.status, state='pause_requested', stage='stopping current frame'))
 
@@ -596,7 +683,7 @@ class AssistedRunController(QtCore.QObject):
         task = _PauseWrite(self.session_dir, before_launch)
         self._pause_task = task
         task.result.ready.connect(self._pause_written, QtCore.Qt.QueuedConnection)
-        QtCore.QThreadPool.globalInstance().start(task, 1)
+        self._control_pool.start(task, 1)
 
     def _pause_written(self, task):
         if task is not self._pause_task:
@@ -604,6 +691,8 @@ class AssistedRunController(QtCore.QObject):
         self._pause_task = None
         if self.session_dir != task.session or self._pause_session != task.session:
             return
+        if task.frame_group:
+            self._pause_group = task.frame_group
         if task.error:
             self._pause_session = None
             message = 'Could not request a safe pause: ' + task.error
@@ -620,6 +709,8 @@ class AssistedRunController(QtCore.QObject):
                 self._pause_session = None
                 self._error(exc)
             return
+        else:
+            self._timer.start(POLL_MS if time.monotonic() - self._pause_started > 3. else STOP_CHECK_MS)
         self.poll()
 
     def poll(self):
@@ -631,11 +722,17 @@ class AssistedRunController(QtCore.QObject):
         # Observe exit before reading the final on-disk state. A worker can
         # commit its last checkpoint between two visible progress updates.
         worker_exit = self._worker.poll() if self._worker is not None else None
+        check_pause = self._pause_session == self.session_dir and self._pause_task is None
+        settled = None
+        if self._attached and self._worker is None and self.status.get('state') == 'paused':
+            preview = self.status.get('checked_preview')
+            if not preview or preview[1] is not None:
+                settled = self._terminal
         task = _SessionPoll(self.session_dir, self._timing_reader, self._worker, worker_exit,
-                            self._pause_session == self.session_dir and self._pause_task is None)
+                            check_pause, settled)
         self._poll_task = task
         task.result.ready.connect(self._receive_poll, QtCore.Qt.QueuedConnection)
-        QtCore.QThreadPool.globalInstance().start(task)
+        self._control_pool.start(task)
 
     def _receive_poll(self, result):
         self._poll_task = None
@@ -644,18 +741,44 @@ class AssistedRunController(QtCore.QObject):
             if self._timer.isActive():
                 self.poll()
             return
-        if self._command is not None or (self._pause_task is not None and self._pause_task.before_launch):
+        if self._command is not None or self._pause_task is not None:
             # Disk may still describe the old review while approval is in
             # flight. It cannot supersede the pending command or its Pause.
             return
         try:
             worker_exit = result.exit_code
             status = result.status
+            if (self._timer.interval() == STOP_CHECK_MS and self._pause_session is not None
+                    and time.monotonic() - self._pause_started > 3.):
+                self._timer.setInterval(POLL_MS)
+                self._publish(dict(self.status, stage='waiting for worker to confirm stop'))
+            if result.unchanged:
+                return
+            if result.interrupted:
+                self._pause_session = None
+                self._unexpected_exit = (self.session_dir, status)
+                self._timer.stop()
+                self._error('The worker released its lock without confirming a safe pause. '
+                            'Check the last saved frame and run log.', terminal=True)
+                return
+            if self._pause_session == self.session_dir and status:
+                if status.get('state') == 'running' and status.get('worker_pid'):
+                    self._pause_group = status['worker_pid']
+                if status.get('state') == 'paused' and self._frame_group_present():
+                    # Saved sessions run their original supervisor. Older ones
+                    # waited for the group leader but not the last descendant.
+                    return
+            if result.stopping:
+                # Older supervisors can clear the first marker when starting.
+                if result.pause_missing and self._pause_session == self.session_dir:
+                    self._write_pause()
+                return
             if result.error:
                 if worker_exit is None:
                     self.log_line.emit("Cannot read session status; retrying: " + result.error)
                     return
                 self._worker = None
+                self._pause_session = None
                 self._unexpected_exit = (self.session_dir, None)
                 self._timer.stop()
                 self._log_tail.poll(dict(self.status, state="error"))
@@ -663,7 +786,11 @@ class AssistedRunController(QtCore.QObject):
                 return
             if worker_exit is not None:
                 self._worker = None
-                if status.get('state', status.get('status')) not in {'completed', 'paused', 'needs_review', 'failed'}:
+                final = status.get('state', status.get('status'))
+                if (final not in {'completed', 'paused', 'needs_review', 'failed'}
+                        or (final == 'paused' and worker_exit != 0)):
+                    # A failed launch can leave the old paused status untouched.
+                    self._pause_session = None
                     self._unexpected_exit = (self.session_dir, status)
                     self._log_tail.poll(dict(status, state="error"))
                     self._timer.stop()
@@ -682,21 +809,22 @@ class AssistedRunController(QtCore.QObject):
             # A newly launched worker may still see the old checkpoint on
             # disk. The paused worker also publishes just before releasing its
             # session lock. Enable Run only after its process really exited.
-            if self._worker is not None and status['state'] in {'ready', 'prepared', 'paused'}:
+            if result.locked:
+                status.update(state='running', stage='checking active worker')
+            elif self._worker is not None and status['state'] in {'ready', 'prepared', 'paused'}:
                 status['state'] = 'running'
                 if terminal_state.get('state') == 'paused':
                     status['stage'] = self.status.get('stage', 'starting')
             if self._pause_session == self.session_dir:
                 if status["state"] in {"running", "waiting", "starting", "prepared"}:
-                    # An older runner clears a previous pause marker when it
-                    # acquires its lock. Reassert this user's pending request.
-                    if result.pause_missing and self._pause_task is None:
-                        self._write_pause()
                     status.update(state='pause_requested', stage='stopping current frame')
                 else:
                     self._pause_session = None
             # Live clocks advance once per read. Terminal events have a
             # separate identity which excludes interpolated timing values.
+            if (status['state'] == 'paused' and self.status.get('state') == 'paused'
+                    and terminal_state == self._terminal and result.preview == self.status.get('checked_preview')):
+                return  # Keep waiting for the CSV without repainting the same status.
             self._publish(status)
             self._log_tail.poll(status)
             if status["state"] == "needs_review":
@@ -724,8 +852,10 @@ class AssistedRunController(QtCore.QObject):
             if worker_exit is not None and self._busy != self.is_busy():
                 self._busy = self.is_busy()
                 self.busy_changed.emit(self._busy)
-            waiting_for_csv = status["state"] == "completed" and result.preview and result.preview[1] is None
-            if self._worker is None and status["state"] in {"completed", "failed"} and not waiting_for_csv:
+            waiting_for_csv = (status["state"] in {"completed", "paused"}
+                               and result.preview and result.preview[1] is None)
+            settled = status["state"] in {"completed", "failed"} or (status["state"] == "paused" and not self._attached)
+            if self._worker is None and settled and not waiting_for_csv:
                 self._timer.stop()
         except (OSError, ValueError, KeyError) as exc:
             # An unplugged volume or partial write is never interpreted as success.
@@ -733,6 +863,19 @@ class AssistedRunController(QtCore.QObject):
         finally:
             if again and self._timer.isActive():
                 self.poll()
+
+    def _frame_group_present(self):
+        group = self._pause_group
+        if type(group) is not int or group <= 1 or group > 2**31 - 1 or not hasattr(os, 'killpg'):
+            return False
+        # Probe only. Never deliver a signal to a PID taken from a status file.
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
 
     def _alert(self, alert: dict, key: str) -> None:
         if key == self._last_alert:

@@ -181,12 +181,13 @@ static void CGSRunLoader(CGSNativeGlassRegion *region, BOOL running) {
 }
 
 static void CGSStyleStarLink(CGSNativeGlassRegion *region, NSGlassEffectView *glass,
-                             BOOL hovered, BOOL pressed, BOOL enabled) API_AVAILABLE(macos(26.0)) {
+                             BOOL hovered, BOOL pressed, BOOL enabled, BOOL still) API_AVAILABLE(macos(26.0)) {
     CALayer *face = glass.contentView.layer;
     CGRect bounds = region.bounds;
     CGFloat w = CGRectGetWidth(bounds), h = CGRectGetHeight(bounds);
     if (w < 6 || h < 6) return;
-    BOOL motion = enabled && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    BOOL motion = enabled && !still && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    if (still) [region.layer removeAnimationForKey:@"linkZoom"];
     NSColor *pink = CGSLinkColor(0xfe53bb), *purple = CGSLinkColor(0x8f51ea);
     glass.cornerRadius = h/2.;
     glass.layer.cornerRadius = h/2.;
@@ -1446,7 +1447,8 @@ int CGSUpdateGlassRegion(void *pointer, double x, double y, double width, double
                         fmax(0., width-textX-CGSGlassButtonRightPadding()), textHeight);
                 }
                 if (syncButton && [config[@"starLink"] boolValue]) {
-                    CGSStyleStarLink(region, glass, hovered, pressed, enabled || runningButton);
+                    CGSStyleStarLink(region, glass, hovered, pressed, enabled || runningButton,
+                                     [config[@"starLinkStill"] boolValue]);
                     if (runningButton || region.runCube) CGSRunLoader(region, runningButton);
                 }
                 if ([role isEqualToString:@"config_glow"]) {

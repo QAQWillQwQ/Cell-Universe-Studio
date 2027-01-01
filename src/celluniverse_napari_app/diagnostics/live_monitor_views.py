@@ -241,6 +241,17 @@ class LiveMonitorViews(QtCore.QObject):
         if self._window is None:
             self._generation += 1
             self._pending_signature = signature
+            # Pause changes the review token, not the accepted CSV. Keep the
+            # existing read-only tree and its zoom. Opening the editor later
+            # still uses _latest and prepares a separate editable draft.
+            if (self._signature and self._signature[:4] == signature[:4]
+                    and self.lineage_source.volume_paths and self._revision is None
+                    and (not request or request.get("manual_pause"))
+                    and (not self._request or self._request.get("manual_pause"))):
+                self._signature, self._pending_signature = signature, None
+                self._request = request
+                self.loaded.emit(frame)
+                return
             if (self._signature and self._signature[:2] == signature[:2]
                     and self._signature[3:] == signature[3:] and int(frame) <= self._signature[2]
                     and self.lineage_source.volume_paths):

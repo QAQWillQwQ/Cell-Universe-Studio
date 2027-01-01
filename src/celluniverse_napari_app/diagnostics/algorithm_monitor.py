@@ -207,7 +207,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setProperty("backdropFrameInterval", 50)
+        self.setProperty("backdropFrameInterval", 0)
         self.settings = QtCore.QSettings("CellGenesisStudio", "CellGenesisStudio")
         self.napari_viewer = None
         self._embedded_napari_widget: QtWidgets.QWidget | None = None
@@ -1153,7 +1153,7 @@ class AlgorithmMonitor(QtWidgets.QWidget):
         if self._continuation_task is not None:
             self._lock_import_controls()
             return
-        self.run_border.set_running(self.assisted_panel._state in {'running', 'pause_requested'})
+        self.run_border.set_running(self.assisted_panel._state == 'running')
         if self.assisted_panel._state != previous_phase:
             self._update_workspace_height()
         if state.get('input_dir'):

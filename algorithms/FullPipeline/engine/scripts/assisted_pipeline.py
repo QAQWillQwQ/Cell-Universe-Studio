@@ -903,6 +903,35 @@ def compute_frame(root, frame):
     os.execv(sys.executable, [sys.executable, '-B', '-u', *arguments])
 
 
+def finish_frame_group(process):
+    """Reap the owned frame and verify its private process group is empty."""
+    # Never signal a PID read from a saved session. run_frame launched this
+    # process as a session leader, so even a surviving native grandchild is
+    # addressed by the original group ID after its immediate parent exits.
+    if process.returncode is not None:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            return  # Normal exit with no remaining group members.
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait(timeout=5)
+    # wait() confirms only the leader. The OS may still be removing other
+    # members. Do not publish a paused checkpoint until the group is gone.
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'Cannot verify that frame process group {process.pid} stopped. '
+                               'Do not restart until its workers have exited.')
+        time.sleep(.01)
+
+
 def run_frame(root, session, frame, guard_fds):
     from assisted_pipeline_timing import safe_update
     name = job_key(session['config']['dataset'])
@@ -930,19 +959,13 @@ def run_frame(root, session, frame, guard_fds):
                        activity=activity if state.get('stage') in {'baseline','initial_segmentation'} else {},
                        latest_event=state.get('latest_event'))
                 next_update = time.monotonic() + 2
-            time.sleep(0.1)
-        check_pause(root)
-        if process.returncode:
-            raise RuntimeError('Complete algorithm failed; no next frame started. See session log and ' + str(loc / 'worker.log'))
-    except BaseException:
-        # Every native and Python descendant belongs to this frame's group,
-        # including children of a worker that has already exited.
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
-        raise
+            time.sleep(0.05)
+    finally:
+        # Also cover a pause racing with a normally exiting leader.
+        finish_frame_group(process)
+    check_pause(root)
+    if process.returncode:
+        raise RuntimeError('Complete algorithm failed; no next frame started. See session log and ' + str(loc / 'worker.log'))
     return loc
 
 

@@ -137,10 +137,15 @@ def test_monitor_running_keeps_the_rim_and_animates_only_the_visible_renderer():
         assert not button._spinner_timer.isActive()
         button.set_busy(False)
         button.setEnabled(True)
+        button.setProperty("starLinkStill", True)
         with patch.object(button._material, 'update', return_value=True) as native:
             transparent_render(button)
             assert native.call_args.kwargs['details']['starLink']
+            assert native.call_args.kwargs['details']['starLinkStill']
             assert not native.call_args.kwargs['details'].get('runLoader')
+            button.setProperty("starLinkStill", False)
+            transparent_render(button)
+            assert not native.call_args.kwargs['details']['starLinkStill']
     finally:
         button.close()
         sip.delete(button)

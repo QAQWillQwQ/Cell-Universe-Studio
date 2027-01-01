@@ -47,6 +47,14 @@ class AssistedTimingTests(unittest.TestCase):
         self.assertIsNone(result['active_component']);self.assertEqual(result['current_frame_seconds'],12)
         self.assertEqual(result['components'][0]['status'],'failed')
 
+    def test_reopening_paused_run_keeps_the_checkpoint_time(self):
+        self.write('session.json', dict(created_unix=100))
+        status = dict(state='paused', frame=91, updated_unix=543.25)
+        for now in (544, 1800):
+            result = self.reader.collect(self.root, status, now=now)
+            self.assertEqual(result['total_elapsed_seconds'], 443.25)
+            self.assertIsNone(result['active_component'])
+
     def test_component_solver_failure_in_completed_frame_is_only_a_call_count(self):
         frame = self.frame()
         frame['components'][0].update(key='scene_review', status='failed', failures=1)

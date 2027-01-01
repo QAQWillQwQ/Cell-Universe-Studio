@@ -490,7 +490,11 @@ class AssistedRunPanel(QtWidgets.QWidget):
             button.setToolTip(hint)
             button.setAccessibleName(hint)
         self._update_annotate_button()
-        self.start_button.set_busy(busy)
+        still = status in {'pause_requested', 'paused', 'needs_review'}
+        if self.start_button.property('starLinkStill') != still:
+            self.start_button.setProperty('starLinkStill', still)
+            self.start_button.update()
+        self.start_button.set_busy(busy and not still)
         self.attach_button.setEnabled(not busy)
         self.pause_button.setEnabled(busy and status != 'pause_requested')
         self.pause_button.setText('Pausing…' if status == 'pause_requested' else 'Pause')
@@ -505,6 +509,7 @@ class AssistedRunPanel(QtWidgets.QWidget):
         self.resume_button.setEnabled(status in {'needs_review', 'paused', 'ready', 'prepared'})
         self.resume_button.setText('Continue' if status in {'paused', 'ready', 'prepared'} and not self.request else 'Confirm && continue')
         labels = {'idle': 'Ready', 'running': 'Algorithm running', 'preparing': 'Preparing session', 'needs_review': 'Paused - inspection needed', 'paused': 'Paused safely', 'ready': 'Ready to resume', 'prepared': 'Ready to resume', 'waiting': 'Waiting for another session', 'complete': 'Complete - CSV ready', 'failed': 'Stopped - error needs attention'}
+        labels['pause_requested'] = 'Pausing… Waiting for the algorithm to stop'
         self.state_label.setText(labels.get(status, status.replace('_', ' ').capitalize()))
         color = '#ff7385' if status in {'needs_review', 'failed'} else '#59d7ca'
         state_style = f'font-weight: 600; padding: 6px; color: {color};'
@@ -518,17 +523,30 @@ class AssistedRunPanel(QtWidgets.QWidget):
             self.stage_label.setText(self.stage_label.text() + '\n' + str(state.get('error') or state.get('reason')))
         start = int(state.get('start') or self.start_frame.value()); end = int(state.get('end') or self.end_frame.value())
         completed = state.get('accepted_frame', state.get('completed_frame', start - 1))
-        self.progress.setRange(start - 1, max(start, end)); self.progress.setValue(int(completed or start - 1))
-        self.progress.setFormat(f'%p% · Accepted {completed} / {end}' if completed and int(completed) >= start else '0% · Waiting for first frame')
-        if status == 'needs_review': self.progress.setFormat(f'Frame {frame} waiting for inspection')
-        if status == 'complete': self.progress.setValue(end); self.progress.setFormat(f'Complete through frame {end}')
+        # QProgressBar.setValue can repaint synchronously. Pick *one* coordinate
+        # system before touching it, especially when the starting frame is a seed.
         if detail.get('total_frames') is not None:
-            total = max(1, int(detail['total_frames']))
+            total = int(detail['total_frames'])
             accepted = int(detail.get('accepted_frames') or 0)
             computed = int(detail.get('completed_frames') or 0)
-            self.progress.setRange(0, total); self.progress.setValue(accepted)
-            self.progress.setFormat(f'%p% · Accepted {accepted}/{total} · Computed {computed}/{total}')
-        self._update_stage_progress(state, busy)
+            low, high = 0, max(1, total)
+            value = accepted if total else int(status == 'complete')
+            label = f'%p% · Accepted {accepted}/{total} · Computed {computed}/{total}'
+        else:
+            low, high = start - 1, max(start, end)
+            value = int(completed or low)
+            label = f'%p% · Accepted {value} / {end}' if value >= start else '0% · Waiting for first frame'
+            if status == 'needs_review':
+                label = f'Frame {frame} waiting for inspection'
+            elif status == 'complete':
+                value, label = end, f'Complete through frame {end}'
+        if (low, high) != (self.progress.minimum(), self.progress.maximum()):
+            self.progress.setRange(low, high)
+        if label != self.progress.format():
+            self.progress.setFormat(label)
+        if value != self.progress.value():
+            self.progress.setValue(value)
+        self._update_stage_progress(state, busy and not still)
         self.runtime_widget.update_timing(state)
         if state.get('session_dir'):
             path = str(state['session_dir'])

@@ -245,7 +245,7 @@ class AlgorithmRuntimeView(QtWidgets.QWidget):
                 step.set_pulse(self._pulse)
 
     def _sync_pulse_timer(self):
-        busy = (self._state.get('state') or self._state.get('status')) in {'running','starting','preparing','approving','waiting','pause_requested'}
+        busy = (self._state.get('state') or self._state.get('status')) == 'running'
         animate = self.isVisible() and busy and any(step._state == 'running' for step in self.steps.values())
         if animate and not self._timer.isActive():
             self._timer.start()
@@ -263,7 +263,8 @@ class AlgorithmRuntimeView(QtWidgets.QWidget):
     def _render_steps(self, components):
         by_key = {row.get('key'): row for row in components}
         selected = self._selected_frame()
-        is_live = selected is None or selected.get('frame') == self._timing.get('current_frame', self._state.get('frame'))
+        running = (self._state.get('state') or self._state.get('status')) == 'running'
+        is_live = running and (selected is None or selected.get('frame') == self._timing.get('current_frame', self._state.get('frame')))
         active = (self._timing.get('active_component') or self._timing.get('current_component')) if is_live else None
         for key, title, keys in FLOW_GROUPS:
             rows = [by_key[k] for k in keys if k in by_key]

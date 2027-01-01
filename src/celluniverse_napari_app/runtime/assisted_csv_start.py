@@ -78,10 +78,12 @@ def _check_stack(path):
                 raise ValueError('a TIFF page is missing or extends past the end of the file')
 
 
-def _first_unusable_stack(frames, start, end):
+def _first_unusable_stack(frames, start, end, *, cancelled=None):
     from tifffile import TiffFileError
 
     for frame in range(start, end + 1):
+        if cancelled and cancelled():
+            raise InterruptedError('Input check cancelled')
         path = frames[frame]
         try:
             _check_stack(path)
@@ -115,7 +117,7 @@ def _sequence_frames(directory, engine_yaml):
     return frames
 
 
-def check_run_inputs(config):
+def check_run_inputs(config, *, cancelled=None):
     """Validate the form as submitted, including edits made after the last preview."""
     from .tiff_sequence_inputs import discover_frames
 
@@ -127,7 +129,9 @@ def check_run_inputs(config):
         raise ValueError('Choose a nonnegative start frame and a last frame at or after it.')
     frames = discover_frames(folder, start, end)
     range_update = {}
-    issue = _first_unusable_stack(frames, start, end)
+    issue = _first_unusable_stack(frames, start, end, cancelled=cancelled)
+    if cancelled and cancelled():
+        raise InterruptedError('Input check cancelled')
     if issue:
         frame, problem = issue
         first_prediction = start + bool(config.get('reviewed_csv'))

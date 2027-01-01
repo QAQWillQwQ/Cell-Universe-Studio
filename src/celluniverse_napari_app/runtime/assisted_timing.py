@@ -97,7 +97,7 @@ class AssistedTimingReader:
                 and request.get('request_id') not in (index or {}).get('review_request_ids',[])):
             pending = max(0., now-float(request['created_unix']))
             review = (review or 0.) + pending
-        stop = float(status.get('updated_unix', now)) if state in {'completed', 'failed'} else now
+        stop = float(status.get('updated_unix', now)) if state in {'completed', 'failed', 'paused'} else now
         elapsed = max(0., stop-float(session['created_unix'])) if session.get('created_unix') is not None else None
         return dict(available=available, warning=(warning or {}).get('message'), total_compute_seconds=compute, total_elapsed_seconds=elapsed,
                     total_review_wait_seconds=review,

@@ -1,8 +1,8 @@
 {
   "schema": "studio_full_pipeline_source_import_v1",
   "source_repository": "CellUniverse",
-  "source_commit": "1d2611471679f0fe9ff9ff817c2804cb65217bb4",
-  "source_worktree_changes": "M C++/scripts/assisted_pipeline.py\n M C++/scripts/assisted_pipeline_scene.py\n M C++/scripts/evaluate_hayes_demo.py\n M C++/scripts/export_hayes_studio_review.py\n M C++/scripts/export_reviewed_extension.py\n M C++/scripts/full_pipeline_review.py\n M C++/scripts/hayes_reviewed_baseline_runtime.py\n M C++/scripts/run_cell_universe_pipeline.py\n M C++/scripts/tests/test_annotation_frame_names.py\n?? C++/scripts/acquisition_native_detector.py\n?? C++/scripts/pipeline_voxel_calibration.py\n?? C++/scripts/tests/test_pipeline_voxel_calibration.py",
+  "source_commit": "e03ab0032aa188e0f7df9e2b7652557f0e1a7c32",
+  "source_worktree_changes": "M C++/scripts/assisted_pipeline.py\n M C++/scripts/tests/test_assisted_pipeline.py",
   "source_root_at_import": "/Users/wangyiding/CellUniverse/C++",
   "scientific_default_profile": "config/experimental/Cell_illuminate_TemporalOwnershipReview_20261207.1939.yaml",
   "files": {
@@ -199,8 +199,8 @@
       "purpose": "Run a pinned native detector on square lateral pixels and return raw-grid geometry."
     },
     "scripts/assisted_pipeline.py": {
-      "sha256": "312a70632b4f4c110f830670636b93cf1f752741dbe308147c6d0c1357c82c73",
-      "bytes": 61922,
+      "sha256": "20c2b386ca51286aaad603653b51551d87612081e0f90b55f71b0a83ae9e7a4d",
+      "bytes": 62915,
       "source_path": "scripts/assisted_pipeline.py",
       "purpose": "Frame barriers, human review, acceptance and resumable sessions"
     },
